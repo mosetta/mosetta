@@ -1,0 +1,35 @@
+.palette {
+  font-family: system-ui, sans-serif;
+  font-size: 13px;
+  padding: 8px;
+}
+
+.palette__title {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.palette__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.palette__item {
+  display: flex;
+  gap: 4px;
+  align-items: baseline;
+  padding: 2px 0;
+}
+
+.palette__version {
+  color: #888;
+}
+
+.palette__editor-badge {
+  color: #4a7;
+}
+
+.palette__error {
+  color: #b00;
+}

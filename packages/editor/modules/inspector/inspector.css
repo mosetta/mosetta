@@ -1,0 +1,23 @@
+.inspector {
+  font: 13px/1.5 ui-sans-serif, system-ui, sans-serif;
+}
+
+.inspector__hint {
+  color: #71717a;
+  padding: 12px;
+}
+
+.inspector__target {
+  color: #71717a;
+  font-size: 11px;
+  padding: 4px 0;
+}
+
+.inspector__ssr {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0;
+  color: #3f3f46;
+  cursor: pointer;
+}

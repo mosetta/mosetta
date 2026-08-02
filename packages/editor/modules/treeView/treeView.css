@@ -1,0 +1,57 @@
+.tree-view {
+  font: 13px/1.5 ui-sans-serif, system-ui, sans-serif;
+}
+
+.tree-view__empty {
+  color: #71717a;
+  padding: 12px;
+}
+
+.tree-view__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid #e4e4e7;
+  font-weight: 600;
+}
+
+.tree-view__dirty {
+  color: #dc2626;
+}
+
+.tree-view__save {
+  margin-left: auto;
+  cursor: pointer;
+}
+
+.tree-view__node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.tree-view__node--selected {
+  background: #e4e4e7;
+}
+
+.tree-view__slot {
+  color: #71717a;
+  font-size: 11px;
+}
+
+.tree-view__remove {
+  margin-left: auto;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  color: #a1a1aa;
+}
+
+.tree-view__error {
+  color: #dc2626;
+  padding: 4px 8px;
+}

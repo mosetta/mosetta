@@ -1,0 +1,98 @@
+// Smart widget: the edited page's node OUTLINE — selection (= insertion target), node removal,
+// save-draft. The live-preview stays pure in `canvas`; this is the structural view.
+import { defineComponentModule } from '@distrojs/react';
+import { useServerAction } from '@distrojs/react/server-action';
+import './treeView.css';
+import { useEffect } from 'react';
+import { EServerActionStart } from '@distrojs/server-action/client';
+import { IModuleTreeNodeDoc } from '@distrojs/content';
+import { savePageDraftToken } from '../content/contentCommon';
+import { useEditingSession } from '../content/useEditingSession';
+
+const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
+
+export default defineComponentModule({
+  Component: () => {
+    const { session, state } = useEditingSession();
+    const save = useServerAction({ token: savePageDraftToken, start: EServerActionStart.START_MANUAL });
+
+    useEffect(() => {
+      if (save.isSuccess() && save.serverData.ok) session.markSaved();
+    }, [save, session]);
+
+    // AUTOSAVE: drafts are drafts — a dirty session persists itself after a 1s lull;
+    // the preview iframe refreshes off savedCount. The manual button stays for impatience.
+    useEffect(() => {
+      if (!state.dirty || !state.doc || save.isLoading()) return undefined;
+      const timer = setTimeout(() => {
+        const now = session.snapshot();
+        if (now.dirty && now.doc) save.start!({ name: now.pageName!, rev: now.rev!, page: now.doc });
+      }, 1000);
+      return () => clearTimeout(timer);
+    }, [state, save, session]);
+
+    if (!state.doc) {
+      return <div className="tree-view tree-view__empty"
+                  data-tree-empty>Open a page draft (Pages panel)</div>;
+    }
+
+    const doc = state.doc;
+    const NodeRow = ({ node, depth }: { node: IModuleTreeNodeDoc; depth: number }) => (
+      <>
+        <div className={`tree-view__node${state.selectedNodeId === node.id ? ' tree-view__node--selected' : ''}`}
+             data-node-id={node.id}
+             data-selected={state.selectedNodeId === node.id || undefined}
+             style={{ paddingLeft: `${8 + depth * 14}px` }}
+             onClick={(e) => {
+               e.stopPropagation(); session.selectNode(node.id); 
+             }}>
+          <span className="tree-view__label">
+            {node.id === doc.id ? `${doc.id} (root)` : shortName(node.reference)}
+            {node.slot ? <span className="tree-view__slot">#{node.slot}</span> : null}
+          </span>
+          {node.id !== doc.id && (
+            <button type="button"
+                    className="tree-view__remove"
+                    data-action="remove"
+                    onClick={(e) => {
+                      e.stopPropagation(); session.removeNode(node.id); 
+                    }}>
+              ✕
+            </button>
+          )}
+        </div>
+        {(node.children ?? []).map((c) => <NodeRow key={c.id}
+                                                   node={c}
+                                                   depth={depth + 1} />)}
+      </>
+    );
+
+    return (
+      <div className="tree-view"
+           data-tree>
+        <div className="tree-view__header">
+          <span data-edited-page={state.pageName}>{state.pageName} · r{state.rev}</span>
+          {state.dirty && <span className="tree-view__dirty"
+                                data-dirty>●</span>}
+          <button type="button"
+                  className="tree-view__save"
+                  data-action="save"
+                  disabled={save.isLoading() || !state.dirty}
+                  onClick={() => save.start!({ name: state.pageName!, rev: state.rev!, page: doc })}>
+            Save
+          </button>
+        </div>
+        {save.isError() && <div className="tree-view__error">{save.serverError.code}</div>}
+        {save.isSuccess() && !save.serverData.ok && (
+          <div className="tree-view__error"
+               data-save-error={save.serverData.code}>{save.serverData.code}</div>
+        )}
+        <NodeRow node={doc}
+                 depth={0} />
+      </div>
+    );
+  },
+  defaultSettings() {
+    return {};
+  },
+});

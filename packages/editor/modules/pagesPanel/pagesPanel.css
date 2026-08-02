@@ -1,0 +1,55 @@
+.pages-panel {
+  font-family: system-ui, sans-serif;
+  font-size: 13px;
+  padding: 8px;
+}
+
+.pages-panel__title {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.pages-panel__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pages-panel__page {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 3px 0;
+}
+
+.pages-panel__name {
+  font-weight: 500;
+}
+
+.pages-panel__rev {
+  margin-right: 6px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: #eee;
+}
+
+.pages-panel__rev--published {
+  background: #d3f2dc;
+}
+
+.pages-panel__rev--draft {
+  background: #fdf3d0;
+}
+
+.pages-panel__rev--archived {
+  color: #999;
+}
+
+.pages-panel__action {
+  font-size: 11px;
+  margin-left: 4px;
+}
+
+.pages-panel__error {
+  color: #b00;
+}

@@ -1,0 +1,3 @@
+{
+  "extends": "@distrojs/core/tsconfig.base.json"
+}
