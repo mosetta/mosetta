@@ -1,0 +1,61 @@
+#!/usr/bin/env node
+import path from 'node:path';
+import { startDev } from '../src/dev.mjs';
+import { staticBuild } from '../src/staticBuild.mjs';
+import { runTypecheck } from '../src/typecheck.mjs';
+import { NodeFileSystem } from '../src/host/nodeFileSystem.mjs';
+import { frameworkFileOf } from '../src/scanner.mjs';
+import { packageDirOf } from '@distrojs/build/packagesResolver';
+import { loadEngine } from '../src/engineLoader.mjs';
+import { sectionLog } from '../src/log.mjs';
+
+const args = process.argv.slice(2);
+const cmd = args[0];
+
+const flag = (name) => args.includes(name);
+const opt = (name, dflt) => {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : dflt;
+};
+
+const root = path.resolve(opt('--root', process.cwd()));
+
+// Binding the build to the environment happens HERE and only here: the builder itself has no
+// defaults, otherwise a default silently drags node back into portable code.
+//   fileSystem — where sources come from (one implementation so far: disk); the package resolver
+//   is rebuilt BEFORE EVERY build iteration from the scanner catalog — inside dev/build
+//   engine — what builds the module graph. ONE for all environments: wasm (`@rollup/browser` +
+// `esbuild-wasm`) — the same set that ships into the isolate. The framework deliberately has no
+// native binaries (per-OS platform builds, CI matrices and differential verification of two
+// engines are a class of problems we do not have to own). Extra speed comes via the
+// `distro.engine.mjs` hook (see engineLoader.mjs).
+const fileSystem = new NodeFileSystem();
+// The directory GENERATED facets' imports (default router/ssr) resolve from: the @distrojs/build
+// installation, where @distrojs/router, @distrojs/server and react are declared.
+// Computed HERE and passed down — the builder must not derive its own location.
+const frameworkDir = packageDirOf(fileSystem, frameworkFileOf('@distrojs/build'));
+const engine = await loadEngine(root, { mode: cmd === 'build' ? 'production' : 'development', log: sectionLog('cli') });
+
+switch (cmd) {
+  case 'build':
+    // types gate the PROD build only (dev stays fast): tsc --noEmit against the app tsconfig
+    if (!flag('--no-typecheck') && !(await runTypecheck({ root }))) {
+      sectionLog('cli')('build: type errors above — nothing emitted (--no-typecheck to bypass)');
+      process.exit(1);
+    }
+    // build the deployable static distributive → <root>/dist (artifacts + pages→HTML + pages.json)
+    await staticBuild(root, { outDir: opt('--out', undefined), fileSystem, engine, frameworkDir });
+    break;
+  case 'dev': {
+    // one public port: workerd holds render, static assets and the content channel; node builds
+    // and watches files, opening no sockets. `--port` picks the address; a busy port is
+    // diagnosed at startup (most often a copy that survived a previous run).
+    // in-memory build by default; --write (or --emit) mirrors the raw build to <root>/dist for inspection.
+    const write = flag('--write') || flag('--emit');
+    const port = Number(opt('--port', 3000));
+    await startDev({ root, port, write, typecheck: !flag('--no-typecheck'), fileSystem, engine, frameworkDir });
+    break;
+  }
+  default:
+    sectionLog('cli')('usage: distrojs <dev|build> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck]');
+}

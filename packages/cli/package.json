@@ -1,0 +1,23 @@
+{
+  "name": "@distrojs/cli",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "distrojs CLI bundler (Rollup + SystemJS).",
+  "type": "module",
+  "bin": {
+    "distrojs": "./bin/distrojs.mjs"
+  },
+  "dependencies": {
+    "@distrojs/build": "workspace:*",
+    "@distrojs/runtime": "workspace:*",
+    "@distrojs/server": "workspace:*",
+    "@rollup/browser": "4.62.3",
+    "chokidar": "^4.0.3",
+    "esbuild-wasm": "0.24.2",
+    "systemjs": "^6.15.1",
+    "workerd": "^1.20260630.1"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

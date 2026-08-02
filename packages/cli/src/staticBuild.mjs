@@ -1,0 +1,80 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { build } from '@distrojs/build';
+import { PackagesResolver } from '@distrojs/build/packagesResolver';
+import { loadBuildConfig } from './buildConfigLoader.mjs';
+import { scanCatalog } from '@distrojs/build/scanner';
+import { frameworkResolutions } from './scanner.mjs';
+import { importServer, SERVER_RENDER_ENTRY } from './serverPackage.mjs';
+import { sectionLog, silentLog, renderBuildReport } from './log.mjs';
+
+const isAbstractRoute = (pattern) => typeof pattern === 'string' && pattern.includes('{');
+
+/**
+ * Static publish / SSG. Produces a deployable static distributive in <root>/dist, split
+ * into two top-level folders so nothing crosses the trust boundary on deploy:
+ *   dist/public/   — client-facing static (modules + co-located loaders + dependencies + non-devOnly
+ *                    prefabs + per-concrete-route <name>.html + pages.json). Its CONTENTS deploy to the CDN.
+ *   dist/private/  — server-only artifacts (server-action monoliths). Deploy to the private store (S3), not
+ *                    the public CDN. Empty for a pure SPA (server modules are devOnly / excluded here).
+ * devOnly assets and the per-file pages/ collection are NOT shipped. Abstract (param) routes would go into
+ * a catch-all index.html — deferred until the client router + patterns land.
+ */
+export async function staticBuild(root, { outDir, log = sectionLog('cli'), quiet = false, fileSystem, engine, frameworkDir }) {
+  // quiet (tests): summaries stay silent, build errors are still thrown as exceptions
+  const out = quiet ? silentLog : log;
+  const dist = outDir || path.join(root, 'dist');
+  const buildConfig = await loadBuildConfig(root);
+  // the package catalog is fresh per build iteration; the prod closure sees dependencies only:
+  // importing a devDep fails with a "move it to dependencies" explanation
+  const resolver = new PackagesResolver({
+    fileSystem,
+    catalog: { ...scanCatalog({ fileSystem, root, frameworkDir, includeDev: false }), framework: frameworkResolutions() },
+  });
+  const state = await build(root, { mode: 'production', log: out, fileSystem, resolver, engine, frameworkDir, buildConfig });
+  const report = renderBuildReport(state.report);
+  if (report && !quiet) sectionLog('assets')(report);
+
+  fs.rmSync(dist, { recursive: true, force: true });
+  const write = (rel, content) => {
+    const p = path.join(dist, rel);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, content);
+  };
+
+  // 1) copy build artifacts as-is (FS keys already carry the public/ | private/ split), EXCEPT the
+  // per-file public/pages/ collection and devOnly prefabs. system.js is a public/ artifact → shipped here.
+  const devOnlyPrefabFiles = new Set(
+    state.prefabs.filter((p) => p.json && p.json.devOnly).map((p) => `public/prefabs/${p.name}.${p.type}.json`),
+  );
+  for (const [rel, content] of state.fs.files) {
+    if (rel.startsWith('public/pages/')) continue; // pages collection is not shipped (HTML + pages.json instead)
+    if (devOnlyPrefabFiles.has(rel)) continue; // devOnly prefabs excluded from the distributive
+    write(rel, content);
+  }
+
+  // 2) pages → HTML (concrete routes, flat in public/) + pages.json (all non-devOnly pages, for SPA router).
+  // Render via @distrojs/server (the SAME renderer the dev worker uses), with relative refs.
+  const { module: server, cleanup } = await importServer(SERVER_RENDER_ENTRY);
+  const shipped = state.pages.filter((p) => !(p.json && p.json.devOnly));
+  // the unified entity catalog: boot tags + preload + styles + the slice into the envelope
+  const catalog = JSON.parse(state.fs.get('public/modules.json') ?? '[]');
+  let html = 0;
+  let skipped = 0;
+  try {
+    for (const pg of shipped) {
+      if (isAbstractRoute(pg.json.pattern)) { skipped++; continue; } // → index.html later (deferred)
+      write(`public/${pg.name}.html`, server.renderPage(pg.json, { providerOrigin: '', catalog }));
+      html++;
+    }
+  } finally {
+    cleanup();
+  }
+  write('public/pages.json', JSON.stringify(shipped.map((p) => p.json)));
+
+  out(`distrojs build → ${path.relative(root, dist) || dist}: ${html} page HTML, ${shipped.length} page(s) in pages.json`
+    + (skipped ? `, ${skipped} abstract route(s) skipped (need index.html — deferred)` : '')
+    + `, ${state.pages.length - shipped.length} devOnly page(s) excluded`);
+
+  return { dist, htmlCount: html, pages: shipped.length };
+}
