@@ -1,0 +1,31 @@
+/* Tailwind v4 entry for the OFFLINE css build (scripts/buildCss.mjs — the engine never enters the
+ * CLI module pipeline). Theme tokens + utilities, `dui` prefix; preflight is NOT
+ * imported — our theme.css ships its own scoped mini-reset, and buildCss rescopes the token
+ * :root/:host blocks under .dui-root. */
+@import 'tailwindcss/theme.css' prefix(dui);
+@import 'tailwindcss/utilities.css' prefix(dui) source(none);
+
+/* scan the library sources for dui:* classes (consumers' extra looks go into their *.styles.css) */
+@source '../src';
+
+/* shadcn semantic colors → our .dui-root-scoped vars; `inline` collapses the indirection so
+ * utilities reference var(--dui-*) directly */
+@theme inline {
+  --color-background: var(--dui-background);
+  --color-foreground: var(--dui-foreground);
+  --color-card: var(--dui-card);
+  --color-card-foreground: var(--dui-card-foreground);
+  --color-primary: var(--dui-primary);
+  --color-primary-foreground: var(--dui-primary-foreground);
+  --color-secondary: var(--dui-secondary);
+  --color-secondary-foreground: var(--dui-secondary-foreground);
+  --color-muted: var(--dui-muted);
+  --color-muted-foreground: var(--dui-muted-foreground);
+  --color-accent: var(--dui-accent);
+  --color-accent-foreground: var(--dui-accent-foreground);
+  --color-destructive: var(--dui-destructive);
+  --color-destructive-foreground: var(--dui-destructive-foreground);
+  --color-border: var(--dui-border);
+  --color-input: var(--dui-input);
+  --color-ring: var(--dui-ring);
+}

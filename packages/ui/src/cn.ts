@@ -1,0 +1,28 @@
+// Tiny clsx-style class joiner — ZERO runtime deps by design (the library bundles into
+// every consuming module as a dependency artifact; each dep is weight on every page).
+// NO tailwind-merge conflict resolution: the variants() system composes non-overlapping class sets,
+// and callers override via ORDER (later wins only when properties differ — don't fight specificity).
+export type ClassValue
+  = | string
+  | number
+  | null
+  | false
+  | undefined
+  | ClassValue[]
+  | Record<string, boolean | null | undefined>;
+
+export function cn(...inputs: ClassValue[]): string {
+  const out: string[] = [];
+  for (const input of inputs) {
+    if (!input && input !== 0) continue;
+    if (typeof input === 'string' || typeof input === 'number') {
+      out.push(String(input));
+    } else if (Array.isArray(input)) {
+      const nested = cn(...input);
+      if (nested) out.push(nested);
+    } else if (typeof input === 'object') {
+      for (const [key, on] of Object.entries(input)) if (on) out.push(key);
+    }
+  }
+  return out.join(' ');
+}
