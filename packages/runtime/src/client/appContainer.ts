@@ -1,0 +1,46 @@
+import { DiContainer } from '@distrojs/di';
+import type { IModuleTreeNode, IPage } from '@distrojs/core';
+import { DefaultPageManager, PAGE_MANAGER_TOKEN } from './pageManager';
+import { IModulesHolder, MODULES_HOLDER_TOKEN, SSR_RENDER_CHANNEL_TOKEN } from './tokens';
+import { DomHeadWriter, HEAD_WRITER_TOKEN, ISsrRenderChannel } from './headWriter';
+
+// The WELL-KNOWN global the modules holder lives under. The browser bootstrap
+// (@distrojs/runtime) publishes it, the server ssr module publishes its isolate twin — the app
+// container reads it by name in both worlds (an app Component renders on the server too, so it
+// cannot go through DOM attributes; SSR epic).
+export const MODULES_HOLDER_GLOBAL = '__distrojsModules__';
+
+interface IBrowserModulesHolder extends Record<string, IModulesHolder> {
+}
+
+// read the well-known holder global by name — works in the browser AND in the ssr isolate
+function extractClientModulesHolder(name: string): IModulesHolder {
+  const globalHolder = globalThis as unknown as IBrowserModulesHolder;
+
+  return globalHolder[name];
+}
+
+export interface ICreateAppContainerOptions {
+  moduleTreeNode: IModuleTreeNode;
+  // present ONLY during a server render — the ssr module threads its per-request head channel
+  // through the Component prop; pass the WHOLE props object so it rides along
+  ssrChannel?: ISsrRenderChannel;
+}
+
+// The BASE registrations every app root needs (modules holder + page manager). Created INSIDE the
+// app's Component via `useState(() => createAppContainer(...))` — a fresh container per mount,
+// which on the server means per request/render: nothing leaks between requests of a cached
+// isolate. App-specific services (e.g. registerServerActionClient) are added by the app right
+// after this call, in the same initializer. MUST stay pure: React StrictMode double-invokes
+// useState initializers in dev.
+export function createAppContainer({ moduleTreeNode, ssrChannel }: ICreateAppContainerOptions): DiContainer {
+  const di = new DiContainer();
+  di.registerValueOfToken(MODULES_HOLDER_TOKEN, extractClientModulesHolder(MODULES_HOLDER_GLOBAL));
+  // page manager → usePage()/the fallback path (ComponentErrorHandler reads page.fallback)
+  di.registerValueOfToken(PAGE_MANAGER_TOKEN, new DefaultPageManager(moduleTreeNode as IPage));
+  // head writing: the server channel when rendering server-side, the DOM twin otherwise
+  di.registerValueOfToken(HEAD_WRITER_TOKEN, ssrChannel ?? new DomHeadWriter());
+  // the channel as plain DATA — lazily-wired slices read it to pick their env
+  di.registerValueOfToken(SSR_RENDER_CHANNEL_TOKEN, ssrChannel ?? null);
+  return di;
+}

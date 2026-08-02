@@ -1,0 +1,28 @@
+{
+  "name": "@distrojs/runtime",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "distrojs browser runtime: start() (resolver prolog, tree loading, holder), dependency resolver, safe module loader, asset runtime. Framework-agnostic — the react mount (startAndMount) lives in @distrojs/react/start. Ships as an ordinary dependency artifact; the root export is the component-facing asset surface.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/assetRuntime.js",
+    "./bootstrap": "./src/bootstrap.ts",
+    "./client": "./src/client/client.ts",
+    "./resolver": "./src/resolver.js",
+    "./module-loader": "./src/moduleLoader.js",
+    "./naming": "./src/naming.js"
+  },
+  "dependencies": {
+    "@distrojs/core": "workspace:*",
+    "@distrojs/di": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

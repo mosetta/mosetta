@@ -1,0 +1,48 @@
+import { SingleDiToken } from '@distrojs/di';
+
+// The head-writing channel — ONE API, two worlds:
+// - during a server render the app receives the ssr module's per-request HeadChannel as the
+//   `ssrChannel` prop: writes are collected and shipped by HeadTags once the body settles;
+// - in the browser there is no channel prop and writes upsert document.head directly (head is
+//   NOT part of the hydrated tree — hydrateRoot holds #root only, so no mismatch is possible).
+
+export interface IHeadWriter {
+  /** key = tag identity: dedup, last write wins; `html` is RAW inner html — the CALLER escapes */
+  addToHead(key: string, tag: string, attributes: Record<string, string>, html?: string): void;
+}
+
+// what the server threads through the Component prop (the ssr module wraps its per-request
+// HeadChannel); the action counter and requestOrigin feed the server-actions slice
+export interface ISsrRenderChannel extends IHeadWriter {
+  beginAction(): void;
+  completeAction(): void;
+  // origin of the ORIGINAL request (the runner) — server-executed actions target the same
+  // HTTP endpoint the browser uses, but the isolate needs it absolute
+  readonly requestOrigin?: string;
+}
+
+export const HEAD_WRITER_TOKEN = new SingleDiToken<IHeadWriter>('HEAD_WRITER_TOKEN');
+
+// the server HeadTags render stamps the SAME key attribute on its tags, so a client re-write
+// REPLACES the server-rendered tag instead of duplicating it
+export const HEAD_KEY_ATTRIBUTE = 'data-distro-head-key';
+
+// Well-known FRAMEWORK head keys — module writes through useAddToHead are IGNORED (+warn).
+// The action cache script is written by the ssr recorder and read by hydration seeding; a
+// module upsert under the same key would clobber the shipped cache.
+export const ACTION_CACHE_HEAD_KEY = 'distro-action-cache';
+export const RESERVED_HEAD_KEYS: ReadonlySet<string> = new Set([ACTION_CACHE_HEAD_KEY]);
+
+export class DomHeadWriter implements IHeadWriter {
+  addToHead(key: string, tag: string, attributes: Record<string, string>, html?: string): void {
+    if (typeof document === 'undefined') return;
+    const next = document.createElement(tag);
+    next.setAttribute(HEAD_KEY_ATTRIBUTE, key);
+    for (const [name, value] of Object.entries(attributes)) next.setAttribute(name, value);
+    if (html !== undefined) next.innerHTML = html;
+    const existing = Array.from(document.head.querySelectorAll(`[${HEAD_KEY_ATTRIBUTE}]`))
+      .find((el) => el.getAttribute(HEAD_KEY_ATTRIBUTE) === key);
+    if (existing) existing.replaceWith(next);
+    else document.head.appendChild(next);
+  }
+}
