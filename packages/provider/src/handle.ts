@@ -1,0 +1,111 @@
+import { parseListing } from './listing';
+import { opsOf } from './model';
+import { signRequest } from './sigv4';
+import type { IListedObject, IProvider, IS3Credentials, ProviderOp } from './model';
+
+// A handle is five operations over a concrete connector. The provider is a dumb pipe: mapping
+// statuses to domain errors and policy (revision rules) live with the consumer, ABOVE the
+// transport. If the s3 connector has credentials, every request is SigV4-signed: the same
+// signing code works against the dev imitation and real R2/S3.
+
+/** an operation the provider does not have was requested — a SELECTION error, not a network one */
+export class ProviderOpError extends Error {
+  constructor(provider: IProvider, op: ProviderOp) {
+    super(`provider "${provider.name}" (${provider.store}, ${provider.connector.transport}) does not support "${op}"`);
+  }
+}
+
+export class ProviderHandle {
+  readonly ops: ReadonlySet<ProviderOp>;
+
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(
+    readonly provider: IProvider,
+    fetchImpl?: typeof fetch,
+  ) {
+    this.ops = opsOf(provider);
+    // bind to globalThis — workerd is strict about method-call invocation of the global fetch
+    this.fetchImpl = (fetchImpl ?? fetch).bind(globalThis);
+  }
+
+  get(key: string): Promise<Response> {
+    this.require('get');
+    return this.send('GET', this.urlFor(key));
+  }
+
+  /** conditional read: a 304 on ETag match is returned as is — revalidation is the consumer's job */
+  conditionalGet(key: string, etag: string | null): Promise<Response> {
+    this.require('conditionalGet');
+    return this.send('GET', this.urlFor(key), undefined, etag ? { 'If-None-Match': etag } : {});
+  }
+
+  /**
+   * ALL keys under a prefix: `ListObjectsV2` (`list-type=2`) paginated via
+   * `NextContinuationToken` — real S3 returns at most 1000 keys per page. The response is
+   * parsed by `parseListing` (real S3/R2 XML or the dev imitation's JSON — sniffed by body).
+   */
+  async list(prefix: string): Promise<IListedObject[]> {
+    this.require('list');
+    const { endpoint, bucket } = this.s3();
+    const out: IListedObject[] = [];
+    let token: string | null = null;
+    do {
+      const query = `list-type=2&prefix=${encodeURIComponent(prefix)}`
+        + (token ? `&continuation-token=${encodeURIComponent(token)}` : '');
+      const res = await this.send('GET', `${endpoint}${bucket}/?${query}`);
+      if (!res.ok) throw new Error(`provider "${this.provider.name}": list ${prefix} failed (${res.status})`);
+      const page = parseListing(await res.text());
+      out.push(...page.contents);
+      token = page.next;
+    } while (token !== null);
+    return out;
+  }
+
+  put(key: string, body: string): Promise<Response> {
+    this.require('put');
+    return this.send('PUT', this.urlFor(key), body);
+  }
+
+  delete(key: string): Promise<Response> {
+    this.require('delete');
+    return this.send('DELETE', this.urlFor(key));
+  }
+
+  /**
+   * The object's address on this connector — for caches and links. Actual fetching should go
+   * through the handle's operations: on a credentialed connector they sign the request, while
+   * the address stays just an address.
+   */
+  urlFor(key: string): string {
+    const { connector } = this.provider;
+    if (connector.transport === 'web') return `${connector.url}${key}`;
+    return `${connector.endpoint}${connector.bucket}/${key}`;
+  }
+
+  private async send(
+    method: string,
+    url: string,
+    body?: string,
+    extraHeaders: Record<string, string> = {},
+  ): Promise<Response> {
+    const credentials = this.credentials();
+    const signed = credentials ? await signRequest({ method, url, credentials, body }) : {};
+    return this.fetchImpl(url, { method, body, headers: { ...extraHeaders, ...signed } });
+  }
+
+  private credentials(): IS3Credentials | null {
+    const { connector } = this.provider;
+    return connector.transport === 's3' ? connector.credentials ?? null : null;
+  }
+
+  private s3() {
+    const { connector } = this.provider;
+    if (connector.transport !== 's3') throw new ProviderOpError(this.provider, 'list');
+    return connector;
+  }
+
+  private require(op: ProviderOp): void {
+    if (!this.ops.has(op)) throw new ProviderOpError(this.provider, op);
+  }
+}

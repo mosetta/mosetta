@@ -1,0 +1,19 @@
+{
+  "name": "@distrojs/provider",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "distrojs provider model: store kinds, operation contract, web/s3 connectors and the ProviderManager that picks a provider by store + required operations. Web-API clean, zero deps — usable from the browser, isolates and node.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/provider.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
