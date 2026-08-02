@@ -1,0 +1,41 @@
+{
+  "name": "distrojs",
+  "version": "0.0.1",
+  "private": true,
+  "description": "distrojs monorepo: open protocol for granular micro-frontends",
+  "license": "MIT",
+  "scripts": {
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix --cache",
+    "typecheck": "pnpm -r run typecheck",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "test:integration:exclusive": "vitest run --project integration-exclusive --no-file-parallelism",
+    "check": "pnpm run lint && pnpm run typecheck && pnpm run test:unit",
+    "test": "pnpm run check && pnpm run test:integration && pnpm run test:integration:exclusive",
+    "start:dev": "node packages/cli/bin/distrojs.mjs dev --root apps/online-store --write",
+    "start:build": "node packages/cli/bin/distrojs.mjs build --root apps/online-store",
+    "release:version": "changeset version && pnpm install --lockfile-only",
+    "release:publish": "pnpm -r publish"
+  },
+  "dependencies": {
+    "@stylistic/eslint-plugin": "^5.5.0",
+    "eslint": "^9.38.0",
+    "eslint-plugin-json-schema-validator": "^5.4.1",
+    "eslint-plugin-react": "^7.37.5",
+    "typescript": "^5",
+    "typescript-eslint": "^8.46.2",
+    "vitest": "^3.2.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "react": "19.2.0",
+      "react-dom": "19.2.0",
+      "scheduler": "0.27.0"
+    }
+  },
+  "packageManager": "pnpm@9.15.9",
+  "devDependencies": {
+    "@changesets/cli": "^2.31.1"
+  }
+}
