@@ -1,0 +1,63 @@
+// Core abstractions of the render runtime (OOP: interfaces + classes). Web API only — no node/react.
+
+// A page is a routed module tree; the renderer treats it as opaque JSON (pattern drives routing).
+export interface IPage {
+  readonly pattern?: string;
+  readonly [key: string]: unknown;
+}
+
+// Worker Loader binding: dynamically instantiates an isolate from code presented at runtime.
+// A wasm asset travels as a DECLARED module of the set — runtime wasm compilation is forbidden
+// in workerd, so a string (ESM source) and { wasm } are the only module forms.
+export interface IWasmModule {
+  readonly wasm: ArrayBuffer;
+}
+export interface IWorkerCode {
+  readonly compatibilityDate?: string;
+  readonly compatibilityFlags?: readonly string[];
+  readonly mainModule: string;
+  readonly modules: Record<string, string | IWasmModule>;
+  readonly env?: Record<string, unknown>;
+}
+export interface IWorkerStub {
+  getEntrypoint(): { fetch(request: Request): Promise<Response> };
+}
+export interface IWorkerLoader {
+  get(name: string, factory: () => IWorkerCode | Promise<IWorkerCode>): IWorkerStub;
+}
+
+// Worker env (bindings). DEFAULT_PROVIDER_ORIGIN: the app's provider when no trusted-layer headers
+// arrive (dev / single-app installs); LOADER: Worker Loader binding — the thin runner
+// composes EVERY isolate (router, monoliths, ssr) with it, absent → 501.
+export interface IRenderEnv {
+  readonly DEFAULT_PROVIDER_ORIGIN?: string;
+  readonly LOADER?: IWorkerLoader;
+}
+
+export interface IRenderOptions {
+  readonly providerOrigin: string; // '' → relative paths (portable static); otherwise an origin
+  /** preview shell (editor's canvas iframe): marks the realm so useIsPreviewMode() is true inside */
+  readonly preview?: boolean;
+  /**
+   * The provider's unified entity catalog (`modules.json` as is: an array of descriptors or a
+   * map) — the shell builds boot tags, preload hints, and styles from it, and puts the page's
+   * closure slice into the envelope. Absent → the corresponding tags are simply not emitted
+   * (a root without a script facet in the catalog ships without boot scripts).
+   */
+  readonly catalog?: unknown;
+}
+
+// Source of pages (data access). dev/SSR: HTTP provider / S3; loads the whole collection.
+export interface IPagesRepository {
+  getAll(): Promise<readonly IPage[]>;
+}
+
+// Maps a request path to a page (routing strategy). Exact pattern now; parametric later.
+export interface IRouter {
+  resolve(pages: readonly IPage[], path: string): IPage | null;
+}
+
+// Turns a page into HTML. SPA shell now; SSR (content) later.
+export interface IPageRenderer {
+  render(page: IPage, options: IRenderOptions): string;
+}

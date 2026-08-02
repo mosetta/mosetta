@@ -1,0 +1,229 @@
+import { parseContentPath, metaRejection, statusOf, publishedKeysFrom, IMMUTABLE } from '@distrojs/content/policy';
+import { PUBLISHED_PREFIX } from '@distrojs/content/paths';
+import type { ContentKind, IContentMeta } from '@distrojs/content';
+
+/**
+ * The CONTENT CHANNEL inside the dev worker.
+ *
+ * Previously the node provider owned the source folders: an action isolate reached it over HTTP
+ * and the worker proxied that. But workerd's `disk` service supports writes too
+ * (`writable = true`, verified by a spike: PUT creates nested directories, DELETE is recursive),
+ * so the worker itself can own the sources — and the node server becomes unnecessary in dev.
+ *
+ * Write boundaries are held by CONFIG, not code: the bindings point exactly at the app's
+ * `pages/` and `prefabs/` (plus a read-only root for `config.json`). The worker physically
+ * cannot write into source code — stronger than the old regex check.
+ *
+ * Revision rules are shared (`@distrojs/content/policy`): the prod provider will apply the same.
+ */
+
+interface IFetcher {
+  fetch(input: string | Request, init?: RequestInit): Promise<Response>;
+}
+
+export interface IContentEnv {
+  readonly PAGES?: IFetcher;
+  readonly PREFABS?: IFetcher;
+  /** app root, read-only — the runtime `config.json` is read from here */
+  readonly APP?: IFetcher;
+}
+
+const CONTENT_PREFIX = '/__distrojs__/content/';
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
+const JSON_HEADERS = { ...CORS, 'Content-Type': 'application/json; charset=utf-8' };
+
+const text = (status: number, body: string) => new Response(body, { status, headers: { ...CORS, 'Content-Type': 'text/plain; charset=utf-8' } });
+const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: JSON_HEADERS });
+
+const bindingFor = (env: IContentEnv, collection: ContentKind) => (collection === 'pages' ? env.PAGES : env.PREFABS);
+
+async function readJson<T>(binding: IFetcher | undefined, filePath: string): Promise<T | null> {
+  if (!binding) return null;
+  const res = await binding.fetch(`http://content/${filePath}`);
+  if (!res.ok) return null;
+  try {
+    return (await res.json()) as T;
+  } catch {
+    return null; // malformed json on disk — the channel treats it as "no document"
+  }
+}
+
+function readMeta(env: IContentEnv, collection: ContentKind, name: string): Promise<IContentMeta | null> {
+  return readJson<IContentMeta>(bindingFor(env, collection), `${name}/${collection === 'pages' ? 'page' : 'prefab'}.json`);
+}
+
+/** names of the collection's entities: directories that have a meta */
+async function entityNames(env: IContentEnv, collection: ContentKind): Promise<string[]> {
+  const binding = bindingFor(env, collection);
+  if (!binding) return [];
+  const res = await binding.fetch('http://content/');
+  if (!res.ok) return [];
+  const entries = (await res.json()) as { name: string; type: string }[];
+  const names: string[] = [];
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (entry.type !== 'directory') continue;
+    if (await readMeta(env, collection, entry.name)) names.push(entry.name);
+  }
+  return names.sort();
+}
+
+/** the route table: derived from the metas ON DISK — a publish is visible without a rebuild */
+async function publishedKeys(env: IContentEnv): Promise<string[]> {
+  const names = await entityNames(env, 'pages');
+  const entities = [];
+  for (const name of names) {
+    const meta = await readMeta(env, 'pages', name);
+    const doc = meta && typeof meta.live === 'number'
+      ? await readJson<{ pattern?: unknown }>(env.PAGES, `${name}/versions/${meta.live}.json`)
+      : null;
+    entities.push({ name, meta, doc });
+  }
+  return publishedKeysFrom(entities);
+}
+
+/**
+ * A single object of the `content` store: GET/PUT/DELETE with the revision policy. One shared
+ * implementation for TWO URL surfaces — the legacy content channel `/__distrojs__/content/<rel>`
+ * and the S3 entry `/__distrojs_s3__/content/<rel>`.
+ */
+export async function contentObject(request: Request, rel: string, env: IContentEnv): Promise<Response> {
+  // the app's runtime config is a REGULAR object of the content store; its source is read-only
+  // (the app root): the coder edits it in the repository, not the editor
+  if (rel === 'config.json') {
+    if (request.method !== 'GET') return text(405, 'config.json is read-only');
+    const res = await env.APP?.fetch('http://app/config.json');
+    if (!res?.ok) return text(404, 'no app config');
+    return new Response(res.body, { headers: JSON_HEADERS });
+  }
+
+  const target = parseContentPath(rel);
+  if (!target) return text(400, 'bad content path');
+  const binding = bindingFor(env, target.collection);
+  if (!binding) return text(501, 'content channel not configured');
+  const objectUrl = `http://content/${rel.slice(target.collection.length + 1)}`;
+
+  if (request.method === 'GET') {
+    if (target.kind === 'list') return json(await entityNames(env, target.collection));
+    const res = await binding.fetch(objectUrl);
+    if (!res.ok) return text(404, 'content: not found');
+    return new Response(res.body, { headers: JSON_HEADERS });
+  }
+
+  if (request.method === 'PUT') {
+    if (target.kind !== 'meta' && target.kind !== 'version') return text(400, 'bad content path');
+    const body = await request.text();
+    let value: unknown;
+    try {
+      value = JSON.parse(body); // reject invalid json BEFORE touching the disk
+    } catch (e) {
+      return text(400, `invalid content: ${(e as Error).message}`);
+    }
+    const meta = await readMeta(env, target.collection, target.name);
+    if (target.kind === 'meta') {
+      const rejection = metaRejection(meta, value);
+      if (rejection) return text(409, `content: ${rejection}`);
+    } else if (IMMUTABLE.has(statusOf(meta, target.rev) ?? '')) {
+      return text(409, `content: revision ${target.rev} is ${statusOf(meta, target.rev)} (immutable)`);
+    }
+    const res = await binding.fetch(new Request(objectUrl, { method: 'PUT', body }));
+    if (!res.ok) return text(500, `content: write failed (${res.status})`);
+    return json({ written: rel });
+  }
+
+  if (request.method === 'DELETE') {
+    if (target.kind === 'version') {
+      const meta = await readMeta(env, target.collection, target.name);
+      const status = statusOf(meta, target.rev);
+      if (IMMUTABLE.has(status ?? '')) return text(409, `content: revision ${target.rev} is ${status} (immutable)`);
+    } else if (target.kind !== 'entity') {
+      return text(400, 'bad content path');
+    }
+    const res = await binding.fetch(new Request(objectUrl, { method: 'DELETE' }));
+    if (!res.ok && res.status !== 404) return text(500, `content: delete failed (${res.status})`);
+    return json({ deleted: rel });
+  }
+
+  return text(405, 'method not allowed');
+}
+
+/**
+ * Source keys under a prefix — an honest S3 `list` of the `content` store: walks the binding
+ * tree, keys like `pages/<name>/versions/1.json` plus `config.json`. Size and ETag come from
+ * `content-length`/`last-modified` (the `disk` service provides nothing else).
+ */
+export async function listContentKeys(env: IContentEnv, prefix: string): Promise<{ Key: string; Size: number; ETag: string }[]> {
+  const out: { Key: string; Size: number; ETag: string }[] = [];
+  const headOf = (res: Response) => `"${res.headers.get('last-modified') ?? ''}-${res.headers.get('content-length') ?? ''}"`;
+  const walk = async (binding: IFetcher, coll: string, rel: string): Promise<void> => {
+    const res = await binding.fetch(`http://content/${rel}`);
+    if (!res.ok) return;
+    const entries = (await res.json().catch(() => null)) as { name: string; type: string }[] | null;
+    if (!Array.isArray(entries)) return;
+    for (const entry of entries) {
+      const child = `${rel}${entry.name}`;
+      if (entry.type === 'directory') {
+        await walk(binding, coll, `${child}/`);
+        continue;
+      }
+      const key = `${coll}/${child}`;
+      if (!key.startsWith(prefix)) continue;
+      const head = await binding.fetch(`http://content/${child}`);
+      out.push({ Key: key, Size: Number(head.headers.get('content-length') ?? 0), ETag: headOf(head) });
+      await head.arrayBuffer();
+    }
+  };
+  for (const coll of ['pages', 'prefabs'] as const) {
+    const binding = bindingFor(env, coll);
+    // skip foreign collections: the prefix is either inside this one or lists the root
+    if (binding && (`${coll}/`.startsWith(prefix) || prefix.startsWith(`${coll}/`))) {
+      await walk(binding, coll, '');
+    }
+  }
+  // the derived prefix `pages/published/`: in prod, publishing puts REAL marker keys here; dev
+  // owns the metas and synthesizes the same listing. A revision is immutable, so the key itself
+  // is a valid ETag.
+  if (PUBLISHED_PREFIX.startsWith(prefix) || prefix.startsWith(PUBLISHED_PREFIX)) {
+    for (const bare of await publishedKeys(env)) {
+      const key = `${PUBLISHED_PREFIX}${bare}`;
+      if (key.startsWith(prefix)) out.push({ Key: key, Size: 0, ETag: `"${key}"` });
+    }
+  }
+  if (env.APP && 'config.json'.startsWith(prefix)) {
+    const res = await env.APP.fetch('http://app/config.json');
+    if (res.ok) out.push({ Key: 'config.json', Size: Number(res.headers.get('content-length') ?? 0), ETag: headOf(res) });
+    await res.arrayBuffer();
+  }
+  return out.sort((a, b) => a.Key.localeCompare(b.Key));
+}
+
+/**
+ * Serves the content surface; `null` — not our path (let it continue down the worker's chain).
+ */
+export async function handleContent(request: Request, url: URL, env: IContentEnv): Promise<Response | null> {
+  const p = decodeURIComponent(url.pathname);
+
+  // listing of published pages + documents of published revisions
+  if (p === `/__distrojs__/${PUBLISHED_PREFIX}`) {
+    const keys = await publishedKeys(env);
+    const body = JSON.stringify(keys);
+    const etag = `"${keys.length}-${body.length}-${body.split('~')[1] ?? ''}"`;
+    if (request.headers.get('if-none-match') === etag) {
+      return new Response(null, { status: 304, headers: { ...CORS, ETag: etag, 'Cache-Control': 'no-cache' } });
+    }
+    return new Response(body, { headers: { ...JSON_HEADERS, ETag: etag, 'Cache-Control': 'no-cache' } });
+  }
+  const publishedDoc = /^\/__distrojs__\/pages\/([a-z][A-Za-z0-9]*)\/([1-9][0-9]*)\.json$/.exec(p);
+  if (publishedDoc) {
+    const [, name, rev] = publishedDoc;
+    const meta = await readMeta(env, 'pages', name);
+    if (!IMMUTABLE.has(statusOf(meta, Number(rev)) ?? '')) return text(404, 'content: revision is not published');
+    const res = await env.PAGES!.fetch(`http://content/${name}/versions/${rev}.json`);
+    if (!res.ok) return text(404, 'content: not found');
+    return new Response(res.body, {
+      headers: { ...JSON_HEADERS, 'Cache-Control': 'public, max-age=31536000, immutable' },
+    });
+  }
+
+  if (!p.startsWith(CONTENT_PREFIX)) return null;
+  return contentObject(request, p.slice(CONTENT_PREFIX.length), env);
+}

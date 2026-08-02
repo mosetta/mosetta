@@ -1,0 +1,443 @@
+import { RenderWorker } from './RenderWorker';
+import { contentObject, handleContent, listContentKeys } from './devContent';
+import type { IContentEnv } from './devContent';
+import type { IRenderEnv } from './types';
+import { parseProviders, providersFromSingleOrigin, verifyRequest } from '@distrojs/provider';
+import type { IProvider } from '@distrojs/provider';
+
+/**
+ * Workerd DEV entry: rendering AND static serving on ONE port.
+ *
+ * Why one port: the dev environment is exposed via a tunnel (cloudflared/ngrok) so code on the
+ * developer's machine connects to the prod app as a regular provider. A tunnel carries one address.
+ *
+ * Artifacts live ON DISK and are served by workerd's `disk` service (the `FILES` binding). There
+ * is no in-memory storage (Durable Object) or upload protocol anymore: node just writes files —
+ * it owns the disk anyway.
+ *
+ * Directory layout:
+ *
+ *   <dir>/current/…    ← artifacts currently being served
+ *   <dir>/next/…       ← the next build while it is being written
+ *   <dir>/lock         ← exists while a rebuild is in progress
+ *   <dir>/dev.json     ← build/typecheck status (read by the error overlay)
+ *
+ * WRITES ARE ALL-OR-NOTHING: node builds `next` in full and swaps directories with two `rename`s.
+ * A reader can therefore never see a half-built tree, and a failed build simply leaves the
+ * previous one in place. (Swapping a symlink does not work: the `disk` service resolves its path
+ * once at startup — verified by a spike; but it reads directory CONTENTS per request, so swapping
+ * INSIDE works.)
+ *
+ * LOCK: while the `lock` file exists, the worker answers NOTHING (static, render, server actions)
+ * and polls the file itself. Node sends nothing — it only creates and removes the file, and
+ * removal is guaranteed (`finally`). The timeout is a safety valve for a truly hung build.
+ *
+ * The PROD entry (`worker.ts`) knows nothing about any of this.
+ */
+
+const S3_PREFIX = '/__distrojs_s3__/';
+const CONTENT_PUBLIC_PREFIX = '/__distrojs__/';
+// base of the content-PRIVATE zone: home of the router artifact and content-public source maps
+const CONTENT_PRIVATE_PREFIX = '/__distrojs__/content/';
+const RELOAD_PATH = '/__distrojs__/reload';
+// dev build status for the error overlay
+const STATUS_PATH = '/__distrojs_dev__/status.json';
+// self-description descriptor: which providers this dev is ready to serve
+const PROVIDERS_PATH = '/__distrojs__/providers';
+const PRIVATE_PREFIX = '/private/';
+// an S3 bucket = a STORE; code buckets map onto zones of the artifact tree
+const CODE_BUCKETS: Record<string, string> = { 'public-code': 'public', 'private-code': 'private' };
+const LOCK_TIMEOUT_MS = 5000;
+const LOCK_POLL_MS = 40;
+const RELOAD_POLL_MS = 200;
+
+const CTYPES: Record<string, string> = {
+  js: 'text/javascript; charset=utf-8',
+  mjs: 'text/javascript; charset=utf-8',
+  json: 'application/json; charset=utf-8',
+  map: 'application/json; charset=utf-8',
+  css: 'text/css; charset=utf-8',
+  html: 'text/html; charset=utf-8',
+  svg: 'image/svg+xml',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  ico: 'image/x-icon',
+  woff: 'font/woff',
+  woff2: 'font/woff2',
+  ttf: 'font/ttf',
+  otf: 'font/otf',
+  wasm: 'application/wasm',
+  txt: 'text/plain; charset=utf-8',
+};
+// the `disk` service serves everything as application/octet-stream — restore the type by extension
+const ctypeOf = (key: string) => CTYPES[key.slice(key.lastIndexOf('.') + 1).toLowerCase()] ?? 'application/octet-stream';
+
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
+
+interface IFetcher {
+  fetch(input: string | Request, init?: RequestInit): Promise<Response>;
+}
+
+interface IDevEnv extends IRenderEnv, IContentEnv {
+  /** disk service: directory of artifact generations (plus the pointer, lock, and reload counter) */
+  readonly FILES?: IFetcher;
+  /** explicit provider registry with credentials: runner registry + dev-S3 key table */
+  readonly PROVIDERS?: string;
+}
+
+// --- closed-by-default dev -----------------------------------------------------------------
+
+interface IDevKey { readonly secret: string; readonly write: boolean }
+
+// the registry and key table are parsed once: env is immutable for the process lifetime
+let parsedRegistry: { raw: string; providers: IProvider[]; keys: Map<string, IDevKey> } | null = null;
+
+function registryOf(env: IDevEnv): { providers: IProvider[]; keys: Map<string, IDevKey> } {
+  const raw = env.PROVIDERS ?? '';
+  if (parsedRegistry?.raw === raw) return parsedRegistry;
+  let value: unknown = null;
+  try {
+    value = raw ? JSON.parse(raw) : null;
+  } catch { /* malformed env — treat as no registry */ }
+  const providers = parseProviders(value);
+  // only self entries count as keys to MY store: an endpoint whose path is our own S3 entry
+  // (the path survives tunneling, unlike the origin) — foreign credentials from mixed lists
+  // (prod content) must not open my storage
+  const keys = new Map<string, IDevKey>();
+  for (const p of providers) {
+    const { connector } = p;
+    if (connector.transport !== 's3' || !connector.credentials) continue;
+    try {
+      if (new URL(connector.endpoint).pathname !== S3_PREFIX) continue;
+    } catch {
+      continue;
+    }
+    keys.set(connector.credentials.accessKeyId, {
+      secret: connector.credentials.secretAccessKey,
+      write: p.intent === 'read-write',
+    });
+  }
+  parsedRegistry = { raw, providers, keys };
+  return parsedRegistry;
+}
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+const isLoopback = (url: URL) => LOOPBACK_HOSTS.has(url.hostname);
+const isWriteMethod = (method: string) => method === 'PUT' || method === 'DELETE' || method === 'POST';
+
+/**
+ * Which key this path requires; `null` — the surface is open. What is closed is the STORE, not
+ * the path: both URL forms of private (S3 entry and legacy) require a signature. What stays open
+ * is what a CDN would see: the public zone, published listing/documents, the descriptor, SSE.
+ *
+ * Two loopback exceptions: source maps (DevTools cannot sign) and build status (the in-browser
+ * overlay). Through an HTTP tunnel the Host is public — both are closed there; a raw TCP tunnel
+ * does not rewrite Host — that is the documented boundary of the exception.
+ */
+function requiredAccess(request: Request, url: URL): 'read' | 'write' | null {
+  const p = url.pathname;
+  if (p.startsWith(S3_PREFIX)) {
+    const bucket = p.slice(S3_PREFIX.length).split('/')[0];
+    if (bucket !== 'content' && bucket !== 'private-code') return null; // public-code/unknown — nothing to hide there
+    return isWriteMethod(request.method) ? 'write' : 'read';
+  }
+  if (p.startsWith(PRIVATE_PREFIX)) {
+    if (p.endsWith('.map') && isLoopback(url)) return null;
+    return 'read';
+  }
+  if (p.startsWith(CONTENT_PRIVATE_PREFIX)) return isWriteMethod(request.method) ? 'write' : 'read';
+  if (p === STATUS_PATH) return isLoopback(url) ? null : 'read';
+  return null;
+}
+
+/** `null` — allowed through; Response — refusal. An empty key table = an open library build
+ *  (closedness is guaranteed by the CLI, which ALWAYS seeds keys) */
+async function authorize(request: Request, url: URL, env: IDevEnv): Promise<Response | null> {
+  const access = requiredAccess(request, url);
+  if (!access) return null;
+  const { keys } = registryOf(env);
+  if (keys.size === 0) return null;
+  const verified = await verifyRequest(request, (id) => keys.get(id)?.secret ?? null);
+  const key = verified ? keys.get(verified.accessKeyId) : null;
+  if (!key || (access === 'write' && !key.write)) {
+    return new Response('signature required (dev is closed by default)', { status: 403, headers: CORS });
+  }
+  return null;
+}
+
+const diskGet = (env: IDevEnv, filePath: string) => env.FILES!.fetch(`http://files/${filePath}`);
+// artifacts live in `current/`, which node replaces wholesale with two `rename`s:
+// all-or-nothing, so a reader can never see a half-built tree
+const CURRENT = 'current';
+
+/**
+ * Wait for the lock to be released by POLLING the file: the `disk` service has no events, but
+ * node needs no back-channel either — it only creates and removes the file.
+ */
+async function waitUnlocked(env: IDevEnv): Promise<void> {
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  for (;;) {
+    const res = await diskGet(env, 'lock');
+    if (res.status === 404) return;
+    await res.arrayBuffer(); // body is not needed, but the stream must be closed
+    if (Date.now() >= deadline) {
+      console.warn('[distrojs dev] lock held longer than the timeout — serving the previous generation');
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
+  }
+}
+
+/**
+ * URL → artifact key within a generation (same zones as in the build tree). Check order matters:
+ * the content-PRIVATE base is nested inside the content-public one, and the router monolith lives
+ * exactly there.
+ */
+function keyFor(pathname: string): string | null {
+  if (pathname.startsWith(PRIVATE_PREFIX)) return `private/${pathname.slice(PRIVATE_PREFIX.length)}`;
+  if (pathname.startsWith(CONTENT_PRIVATE_PREFIX)) return `content-private/${pathname.slice(CONTENT_PRIVATE_PREFIX.length)}`;
+  if (pathname.startsWith(CONTENT_PUBLIC_PREFIX)) return `content-public/${pathname.slice(CONTENT_PUBLIC_PREFIX.length)}`;
+  if (pathname.startsWith('/')) return `public/${pathname.slice(1)}`;
+  return null;
+}
+
+async function serveObject(
+  env: IDevEnv,
+  key: string,
+  request: Request,
+  extraHeaders: Record<string, string> = {},
+): Promise<Response | null> {
+  const res = await diskGet(env, `${CURRENT}/${key}`);
+  if (!res.ok) return null;
+  // for a DIRECTORY, `disk` answers 200 with a JSON listing — that is a miss for us (otherwise
+  // `/` would masquerade as an artifact and rendering would never start). Files it always serves
+  // as octet-stream.
+  if ((res.headers.get('content-type') ?? '').startsWith('application/json')) {
+    await res.arrayBuffer();
+    return null;
+  }
+  // synthesize the ETag ourselves: `disk` only provides last-modified. Unchanged files move
+  // between generations as hard links, so their mtime stays put — the key is stable.
+  const etag = `"${res.headers.get('last-modified') ?? ''}-${res.headers.get('content-length') ?? ''}"`;
+  const headers: Record<string, string> = {
+    ...CORS, ...extraHeaders, 'Content-Type': ctypeOf(key), ETag: etag,
+  };
+  if (request.headers.get('if-none-match') === etag) {
+    await res.arrayBuffer();
+    return new Response(null, { status: 304, headers });
+  }
+  return new Response(res.body, { headers });
+}
+
+/** recursive walk: `disk` returns per-directory JSON listings, prefixes are assembled by us */
+async function listKeys(env: IDevEnv, prefix: string): Promise<{ Key: string; Size: number; ETag: string }[]> {
+  const out: { Key: string; Size: number; ETag: string }[] = [];
+  const walk = async (rel: string) => {
+    const res = await diskGet(env, `${CURRENT}/${rel}`);
+    if (!res.ok) return;
+    const entries = (await res.json()) as { name: string; type: string }[];
+    if (!Array.isArray(entries)) return;
+    for (const entry of entries) {
+      const child = `${rel}${entry.name}`;
+      if (entry.type === 'directory') {
+        await walk(`${child}/`);
+      } else if (child.startsWith(prefix)) {
+        const head = await diskGet(env, `${CURRENT}/${child}`);
+        out.push({
+          Key: child,
+          Size: Number(head.headers.get('content-length') ?? 0),
+          ETag: `"${head.headers.get('last-modified') ?? ''}-${head.headers.get('content-length') ?? ''}"`,
+        });
+        await head.arrayBuffer();
+      }
+    }
+  };
+  await walk(prefix.slice(0, prefix.lastIndexOf('/') + 1));
+  return out.sort((a, b) => a.Key.localeCompare(b.Key));
+}
+
+/**
+ * S3-like entry (in prod this is the storage API, not the CDN — hence a separate entry in dev
+ * too). A bucket = a store: code buckets read the disk's artifact zones, the `content` bucket is
+ * a writable source, going through the SAME policy code as the legacy content channel. `null` —
+ * not our path. Extracted as a function because TWO callers need it: the external fetch and the
+ * runner's `localFetch` (our own origin is served without a socket, and the runner now addresses
+ * content in the S3 form).
+ */
+async function serveS3(request: Request, url: URL, env: IDevEnv): Promise<Response | null> {
+  if (!env.FILES || !url.pathname.startsWith(S3_PREFIX)) return null;
+  const rest = url.pathname.slice(S3_PREFIX.length);
+  const slash = rest.indexOf('/');
+  const bucket = slash === -1 ? rest : rest.slice(0, slash);
+  const keyPart = slash === -1 ? '' : rest.slice(slash + 1);
+  const wantList = !keyPart || keyPart.endsWith('/') || url.searchParams.has('prefix');
+  const prefix = url.searchParams.get('prefix') ?? keyPart;
+  const listing = (contents: { Key: string; Size: number; ETag: string }[]) => new Response(
+    JSON.stringify({ Name: bucket, Prefix: prefix, IsTruncated: false, Contents: contents }),
+    { headers: { ...CORS, 'Content-Type': 'application/json' } },
+  );
+
+  if (bucket === 'content') {
+    if (wantList) return listing(await listContentKeys(env, prefix));
+    return contentObject(request, keyPart, env);
+  }
+  const zone = CODE_BUCKETS[bucket];
+  if (!zone) return new Response('unknown bucket', { status: 404, headers: CORS });
+  if (request.method !== 'GET') return new Response('read-only bucket', { status: 405, headers: CORS });
+  if (wantList) {
+    const contents = await listKeys(env, `${zone}/${prefix}`);
+    return listing(contents.map((c) => ({ ...c, Key: c.Key.slice(zone.length + 1) })));
+  }
+  const hit = await serveObject(env, `${zone}/${keyPart}`, request);
+  return hit ?? new Response('NoSuchKey', { status: 404, headers: CORS });
+}
+
+async function reloadStamp(env: IDevEnv): Promise<string> {
+  const res = await diskGet(env, 'reload');
+  if (!res.ok) return '';
+  return (await res.text()).trim();
+}
+
+/**
+ * SSE reload: the worker holds the connections itself and watches a counter that node bumps ONLY
+ * on code edits (content edits are written by the editor — a reload would kill its session).
+ * Polls the file, like the lock: no back-channel from node is needed at all.
+ */
+function sseReload(env: IDevEnv): Response {
+  const encoder = new TextEncoder();
+  let stopped = false;
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode('retry: 1000\n\n'));
+      const pump = async () => {
+        let last = await reloadStamp(env);
+        while (!stopped) {
+          await new Promise((resolve) => setTimeout(resolve, RELOAD_POLL_MS));
+          const now = await reloadStamp(env);
+          if (now !== last) {
+            last = now;
+            try {
+              controller.enqueue(encoder.encode('data: reload\n\n'));
+            } catch {
+              return; // client is gone
+            }
+          }
+        }
+      };
+      void pump();
+    },
+    cancel() {
+      stopped = true;
+    },
+  });
+  return new Response(stream, {
+    headers: { ...CORS, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' },
+  });
+}
+
+let worker: RenderWorker | null = null;
+// env of the CURRENT request: the runner outlives requests, but the fetcher bindings do not
+let activeEnv: IDevEnv | null = null;
+
+/**
+ * Fetch for the runner that avoids our own socket: our origin is served straight from disk.
+ * Going over loopback for every artifact is an extra hop plus socket-level errors
+ * (`connect(): Can't assign requested address`) that we have actually hit.
+ */
+function localFetch(): typeof fetch {
+  const real = fetch.bind(globalThis);
+  return async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    const env = activeEnv;
+    if (!env?.FILES) return real(request);
+    const own = env.DEFAULT_PROVIDER_ORIGIN ?? '';
+    if (!own || !request.url.startsWith(own)) return real(request);
+    const requestUrl = new URL(request.url);
+    // S3 form BEFORE keyFor: otherwise `/__distrojs_s3__/…` would match the public zone
+    const s3 = await serveS3(request, requestUrl, env);
+    if (s3) return s3;
+    const key = keyFor(requestUrl.pathname);
+    if (key) {
+      const hit = await serveObject(env, key, request);
+      if (hit) return hit;
+    }
+    // not an artifact but a content surface (the app's config.json, revisions) — serve it RIGHT
+    // HERE from our own bindings: no socket comes into play at all
+    const inside = await handleContent(request, new URL(request.url), env);
+    if (inside) return inside;
+    console.warn(`[distrojs dev] self-fetch not served locally: ${request.url}`);
+    return real(request);
+  };
+}
+
+export default {
+  async fetch(request: Request, env: IDevEnv): Promise<Response> {
+    const url = new URL(request.url);
+    activeEnv = env;
+
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+
+    // closed-by-default dev: the signature is checked BEFORE any dispatching;
+    // the runner's internal reads go through localFetch and never get here
+    const denied = await authorize(request, url, env);
+    if (denied) return denied;
+
+    if (env.FILES) {
+      // a rebuild is in progress — EVERY request waits for it to finish, not just static ones
+      await waitUnlocked(env);
+      // SSE is held by us: the connection is long-lived, the lock does not apply to it
+      if (url.pathname === RELOAD_PATH) return sseReload(env);
+      // build status for the error overlay: stored NEXT TO the tree, so it survives a crash
+      if (url.pathname === STATUS_PATH) {
+        const res = await diskGet(env, 'dev.json');
+        return new Response(res.ok ? res.body : '{"ok":true}', {
+          headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' },
+        });
+      }
+      // self-description: a provider list derived from the REQUEST origin — works through a
+      // tunnel too. Replaced `/__distrojs__/capabilities`: writable is no longer a flag but the
+      // content provider's `put` operation.
+      if (url.pathname === PROVIDERS_PATH) {
+        return new Response(JSON.stringify(providersFromSingleOrigin(url.origin)), {
+          headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' },
+        });
+      }
+    }
+
+    const s3 = await serveS3(request, url, env);
+    if (s3) return s3;
+
+    // static in "CDN form": the public zone from the root, private and content zones under their
+    // own prefixes (the same URLs the standalone node provider served — nothing below changes)
+    const key = env.FILES ? keyFor(url.pathname) : null;
+    if (env.FILES && key && request.method === 'GET') {
+      // source-map pairing: a public js file's map lives in its private twin
+      const extra: Record<string, string> = {};
+      if (key.startsWith('public/') && key.endsWith('.js')) {
+        const rel = key.slice('public/'.length);
+        const map = await diskGet(env, `${CURRENT}/private/${rel}.map`);
+        if (map.ok) extra.SourceMap = `/private/${rel}.map`;
+        await map.arrayBuffer();
+      }
+      const hit = await serveObject(env, key, request, extra);
+      if (hit) return hit;
+    }
+
+    // content channel: reading/writing revisions, listing published documents, config.json as a
+    // regular storage object. The worker itself owns the source folders (writable disk bindings).
+    const content = await handleContent(request, url, env);
+    if (content) return content;
+
+    // everything else is rendering (page routes, server actions)
+    if (!worker) {
+      worker = env.FILES
+        ? new RenderWorker(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '', localFetch(), registryOf(env).providers)
+        : RenderWorker.fromEnv(env);
+    }
+    return worker.fetch(request, env);
+  },
+};

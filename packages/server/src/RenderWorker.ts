@@ -1,0 +1,472 @@
+import {
+  ISOLATE_ENTRY_MODULE,
+  parseWireVerdict,
+  RECOMPOSE_HEADER,
+  RECOMPOSE_MANIFEST_ENTRY,
+  RECOMPOSED_HEADER,
+  storesFromSingleOrigin,
+  UNIVERSAL_GLUE_SOURCE,
+} from '@distrojs/router/core';
+import { parseTar } from '@distrojs/build/tar';
+import { ProviderManager, providersFromSingleOrigin, publicBaseOf } from '@distrojs/provider';
+import type { IProvider } from '@distrojs/provider';
+import type { IIsolateInstruction, IModuleRef, IRouterStores } from '@distrojs/router/core';
+import type { IRenderEnv, IWasmModule, IWorkerLoader } from './types';
+
+// THE THIN RUNNER: a dumb fetch-compose-run shell with a FROZEN list of duties —
+// socket (ping), mapping the request to the app's stores, fetching+caching artifacts,
+// composing isolates with the embedded UNIVERSAL GLUE, and answering "can't serve". Routing is
+// NOT its knowledge: every request goes to the app's ROUTER MODULE (an isolate), whose JSON
+// verdict is validated and executed here. New routing aspects never land in this file — they are
+// distribution code (strategies).
+
+const COMPAT_DATE = '2024-11-01';
+// isolates are composed with nodejs_compat: the build monolith (@distrojs/build inside an
+// isolate) uses node:path/node:crypto deliberately NOT behind a port — workerd provides them.
+// workerd's node:fs (a virtual /bundle, nothing from the host) hides behind a separate flag —
+// the CJS ecosystem (graceful-fs etc.) imports it at the top level
+const COMPAT_FLAGS = ['nodejs_compat', 'enable_nodejs_fs_module'];
+const PROVIDER_HEADER = 'x-distrojs-provider';
+// sized for SSR closures (a page's verdict names dozens of siblings; entries are shared across
+// pages through the same URLs) — still a bound, not a duty change
+const ARTIFACT_LRU = 256;
+// recomposition: cap on the total size of reported modules — untrusted input must not
+// inflate the composition without bound
+const RECOMPOSE_MAX_BYTES = 32 * 1024 * 1024;
+
+// Private catalog descriptor: lives next to the monolith at the formula path; for the router's
+// well-known alias it is the private/modules.json aggregate entry with a wellKnown pointer.
+// The catalog is provider data: the runner validates the shape and uses exactly two fields.
+interface IPrivateDescriptor {
+  readonly id: string;
+  readonly integrity?: string;
+  readonly assets?: readonly string[];
+}
+
+const MODULE_PATH_RE = /^modules\/([A-Za-z0-9_.-]+)\/\1\.js$/;
+const SAFE_NAME_RE = /^[A-Za-z0-9_.-]+$/;
+
+const asDescriptor = (v: unknown): IPrivateDescriptor | null => {
+  const d = v as { id?: unknown; integrity?: unknown; assets?: unknown };
+  if (typeof d?.id !== 'string' || !SAFE_NAME_RE.test(d.id)) return null;
+  if (d.integrity !== undefined && typeof d.integrity !== 'string') return null;
+  const assets = d.assets === undefined ? [] : d.assets;
+  if (!Array.isArray(assets) || assets.some((a) => typeof a !== 'string' || !SAFE_NAME_RE.test(a))) return null;
+  return { id: d.id, integrity: d.integrity, assets: assets as string[] };
+};
+
+// btoa over megabytes via spread blows the stack — convert in chunks
+const toBase64 = (bytes: Uint8Array): string => {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(s);
+};
+const sriOf = async (code: string): Promise<string> => {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
+  return `sha256-${toBase64(new Uint8Array(digest))}`;
+};
+
+const withSlash = (u: string): string => (u.endsWith('/') ? u : `${u}/`);
+const text = (status: number, body: string) => new Response(body, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+const errorJson = (status: number, error: Record<string, unknown>) => new Response(JSON.stringify({ error }), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
+const msg = (e: unknown) => String((e as Error)?.message ?? e);
+
+// Resolves store-qualified refs against the app's registry — a verdict can only SELECT
+// from registered stores, never name a URL. Credentials NEVER travel in requests: they live in
+// the runner's registry (the PROVIDER LIST — dev: providersFromSingleOrigin, no keys;
+// prod: explicit entries with S3 credentials) and never enter any isolate.
+//
+// Verdict store names remain the isolates' contract: `provider-*` map to the registry's code
+// stores, `content-*` — to URL VIEWS of the content store (they have their own path grammar —
+// published documents, drafts; these are views, not source keys).
+class StoreResolver {
+  constructor(
+    private readonly manager: ProviderManager,
+    private readonly stores: IRouterStores,
+  ) {}
+
+  url(ref: IModuleRef): string | null {
+    // a provider's identity is its publicBase (the model carries no origin concept); v1 registry
+    // holds the single selected origin — a foreign identity resolves to nothing
+    const provider = ref.provider
+      ? this.stores.providers.find((p) => p.publicBase === ref.provider)
+      : this.stores.providers[0];
+    switch (ref.store) {
+      case 'provider-public': return provider ? this.manager.pick('public-code', 'get')?.urlFor(ref.path) ?? null : null;
+      case 'provider-private': return provider ? this.manager.pick('private-code', 'get')?.urlFor(ref.path) ?? null : null;
+      case 'content-public': return this.stores.content.publicBase + ref.path;
+      case 'content-private': return this.stores.content.privateBase + ref.path;
+      default: return null;
+    }
+  }
+}
+
+interface ICachedRouter { epoch: string; isolateName: string; code: string }
+
+export class RenderWorker {
+  private readonly fetchImpl: typeof fetch;
+
+  // the serviceability registry: which content buckets this runner serves. Keys for private
+  // stores live HERE (config), never in requests. v1: the single configured origin, no keys (dev);
+  // the platform grows this into a tenant registry.
+  private readonly registry: Set<string>;
+
+  // bounded caches: the router per app origin, artifact texts per epoch|url (LRU). Isolates
+  // themselves are cached by the Worker Loader under epoch-qualified names — a provider rebuild
+  // bumps the epoch, so EVERYTHING (router, monoliths, ssr) is fresh after a rebuild.
+  private readonly routers = new Map<string, ICachedRouter>();
+
+  private readonly artifacts = new Map<string, string>();
+
+  private readonly binaries = new Map<string, ArrayBuffer>();
+
+  // ETag of the private aggregate = the provider's generation (see epochFor)
+  private epochTag: string | null = null;
+
+  constructor(
+    private readonly loader: IWorkerLoader | null,
+    private readonly defaultOrigin: string,
+    fetchImpl?: typeof fetch,
+    // explicit provider registry (with credentials, from the installation env) for the DEFAULT
+    // origin; without it the registry is derived by the single-origin formula
+    private readonly explicitRegistry: readonly IProvider[] | null = null,
+  ) {
+    // bind to globalThis — workerd is strict about method-call invocation of the global fetch
+    this.fetchImpl = (fetchImpl ?? fetch).bind(globalThis);
+    this.registry = new Set(defaultOrigin ? [withSlash(defaultOrigin)] : []);
+  }
+
+  static fromEnv(env: IRenderEnv): RenderWorker {
+    return new RenderWorker(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '');
+  }
+
+  async fetch(request: Request, _env?: IRenderEnv): Promise<Response> {
+    const { pathname } = new URL(request.url);
+    // socket readiness — answered by the runner itself (the router may not even be fetchable yet)
+    if (pathname === '/__distrojs_ping__') return new Response(null, { status: 204 });
+
+    // map the request to the app's stores. The header is a SELECTOR only — the runner
+    // serves exactly the buckets in its own registry (and holds their keys itself); an
+    // unregistered URL is simply not served. v1 registry = the single configured origin.
+    const headerOrigin = request.headers.get(PROVIDER_HEADER);
+    const origin = headerOrigin ?? this.defaultOrigin;
+    if (!origin) return text(502, 'distrojs runner: no provider (header or DEFAULT_PROVIDER_ORIGIN)');
+    if (!this.registry.has(withSlash(origin))) {
+      return text(403, `distrojs runner: bucket not served here (${origin})`);
+    }
+    const stores = storesFromSingleOrigin(origin);
+    // the runner's registry: the explicit list from the installation env (with credentials) for
+    // the default origin, otherwise derived from the origin. The registry is built HERE, never
+    // asked from the target.
+    const registry = this.explicitRegistry?.length && withSlash(origin) === withSlash(this.defaultOrigin)
+      ? this.explicitRegistry
+      : providersFromSingleOrigin(origin);
+    const manager = new ProviderManager(registry, this.fetchImpl);
+    const resolver = new StoreResolver(manager, stores);
+
+    if (!this.loader) return text(501, 'distrojs runner: no Worker Loader binding (LOADER)');
+
+    // freshness epoch: dev probes the provider's version counter (bumps on every rebuild);
+    // no probe (prod S3) → a 30s time bucket as the TTL
+    const epoch = await this.epochFor(manager);
+
+    // caches/isolates are scoped by the registry SELECTOR (what the request picked) — the store
+    // model itself carries no identity of its own
+    const selector = withSlash(origin);
+    let router: { fetch(request: Request): Promise<Response> };
+    try {
+      router = await this.routerFor(selector, registry, resolver, manager, epoch);
+    } catch (e) {
+      return text(502, `distrojs runner: router unavailable (${msg(e)})`);
+    }
+
+    // the router gets the request BODYLESS — the body flows only into the target isolate
+    const verdictRes = await router.fetch(new Request(request.url, { method: request.method, headers: request.headers }));
+    let verdict;
+    try {
+      if (verdictRes.status !== 200) {
+        throw new Error(`router answered ${verdictRes.status}: ${(await verdictRes.text()).slice(0, 200)}`);
+      }
+      verdict = parseWireVerdict(await verdictRes.json());
+    } catch (e) {
+      return text(502, `distrojs runner: bad verdict (${msg(e)})`);
+    }
+
+    if ('respond' in verdict) {
+      const { status, headers, body } = verdict.respond;
+      return new Response(body ?? null, { status, headers });
+    }
+    // the body is buffered BEFORE dispatching: a recompose response requires REPLAYING the
+    // original request into a second composition — a stream cannot be replayed
+    const body = request.method === 'GET' || request.method === 'HEAD' ? null : await request.arrayBuffer();
+    const replay = (recomposed = false) => {
+      const headers = new Headers(request.headers);
+      if (recomposed) headers.set(RECOMPOSED_HEADER, '1');
+      return new Request(request.url, { method: request.method, headers, body });
+    };
+
+    const first = await this.runIsolate(verdict.isolate, replay(), resolver, selector, epoch);
+    if (!first.headers.has(RECOMPOSE_HEADER)) return first;
+
+    // phase 2: reported modules are UNTRUSTED — validate names/size, same profile,
+    // hop = 1 (a second recompose request is a refusal, not a third composition)
+    let extra: Record<string, string | IWasmModule>;
+    try {
+      extra = this.parseRecompose(new Uint8Array(await first.arrayBuffer()));
+    } catch (e) {
+      return text(502, `distrojs runner: bad recompose payload (${msg(e)})`);
+    }
+    const second = await this.runIsolate(verdict.isolate, replay(true), resolver, selector, epoch, extra);
+    if (second.headers.has(RECOMPOSE_HEADER)) {
+      return text(502, 'distrojs runner: recompose hop limit (1) exceeded');
+    }
+    return second;
+  }
+
+  // the recompose payload is the same tar container, just in the opposite direction: manifest + modules
+  private parseRecompose(bytes: Uint8Array): Record<string, string | IWasmModule> {
+    if (bytes.length > RECOMPOSE_MAX_BYTES) throw new Error(`payload ${bytes.length} bytes > ${RECOMPOSE_MAX_BYTES}`);
+    const entries = new Map(parseTar(bytes).map((e: { name: string; data: Uint8Array }) => [e.name, e.data]));
+    const rawManifest = entries.get(RECOMPOSE_MANIFEST_ENTRY);
+    if (!rawManifest) throw new Error(`no ${RECOMPOSE_MANIFEST_ENTRY}`);
+    const manifest = JSON.parse(new TextDecoder().decode(rawManifest)) as {
+      modules?: { entry?: unknown; name?: unknown; type?: unknown }[];
+    };
+    const extra: Record<string, string | IWasmModule> = {};
+    for (const m of manifest.modules ?? []) {
+      if (typeof m.name !== 'string' || !SAFE_NAME_RE.test(m.name)) throw new Error(`bad module name ${String(m.name)}`);
+      if (m.name === 'index.js' || m.name === ISOLATE_ENTRY_MODULE) throw new Error(`reserved name ${m.name}`);
+      if (typeof m.entry !== 'string') throw new Error(`bad entry for ${m.name}`);
+      const data = entries.get(m.entry);
+      if (!data) throw new Error(`entry ${m.entry} not in payload`);
+      if (m.type === 'wasm') {
+        extra[m.name] = { wasm: data.slice().buffer };
+      } else if (m.type === 'esModule') {
+        extra[m.name] = new TextDecoder().decode(data);
+      } else {
+        throw new Error(`bad module type ${String(m.type)} for ${m.name}`);
+      }
+    }
+    return extra;
+  }
+
+  /**
+   * The freshness epoch is the PROVIDER'S GENERATION, not the page collection version.
+   *
+   * Previously this probed the dev server's `pages-version` counter: publishing a page declared
+   * artifacts stale, and an artifact rebuild invalidated all page isolates. Now the signal is
+   * taken from where it actually lives: the catalog's private aggregate (`modules.json`), via a
+   * conditional ETag request. No ETag (the provider does not serve one) — the old fallback: a
+   * TTL bucket.
+   */
+  private async epochFor(manager: ProviderManager): Promise<string> {
+    const handle = manager.pick('private-code', 'conditionalGet');
+    if (handle) {
+      try {
+        const res = await handle.conditionalGet('modules.json', this.epochTag);
+        if (res.status === 304 && this.epochTag) return this.epochTag;
+        const tag = res.ok ? res.headers.get('ETag') : null;
+        if (tag) {
+          this.epochTag = tag;
+          return tag;
+        }
+      } catch { /* provider unreachable — fall back to the TTL bucket, same as without an ETag */ }
+    }
+    return `t${Math.floor(Date.now() / 30_000)}`;
+  }
+
+  // The active router: config.json is RUNTIME data of the CONTENT store —
+  // present → follow its ref (formula path modules/<full-id>/<full-id>.js in provider-private);
+  // absent → the DEFAULT policy: the well-known defaultRouter.js alias of the DEFAULT
+  // DISTRIBUTIVE (the provider the content store pairs with — selector header /
+  // DEFAULT_PROVIDER_ORIGIN). A broken ref is a loud fetch error (502 upstream), not a silent
+  // fallback.
+  private async routerFor(selector: string, registry: readonly IProvider[], resolver: StoreResolver, manager: ProviderManager, epoch: string) {
+    let cached = this.routers.get(selector);
+    if (!cached || cached.epoch !== epoch) {
+      let path = 'defaultRouter.js';
+      const content = manager.pick('content', 'get');
+      const cfgRes = content ? await content.get('config.json').catch(() => null) : null;
+      if (cfgRes?.ok) {
+        const cfg = (await cfgRes.json().catch(() => null)) as { router?: unknown } | null;
+        if (typeof cfg?.router === 'string' && /^[A-Za-z0-9_.-]+$/.test(cfg.router)) {
+          path = `modules/${cfg.router}/${cfg.router}.js`;
+        }
+      }
+      const ref = { store: 'provider-private' as const, path };
+      const res = await this.fetchImpl(resolver.url(ref)!);
+      if (!res.ok) throw new Error(`${path} fetch ${res.status}`);
+      const code = await res.text();
+      // private catalog: a known descriptor means delivery MUST match its SRI
+      const described = await this.describe(ref, resolver, epoch);
+      if (described?.integrity && (await sriOf(code)) !== described.integrity) {
+        throw new Error(`integrity mismatch: ${described.id} does not match the catalog descriptor`);
+      }
+      cached = { epoch, code, isolateName: `router:${selector}:${epoch}` };
+      this.routers.set(selector, cached);
+      if (this.routers.size > 8) this.routers.delete(this.routers.keys().next().value!);
+    }
+    const { code, isolateName } = cached;
+    return this.loader!
+      .get(isolateName, () => ({
+        compatibilityDate: COMPAT_DATE,
+        compatibilityFlags: COMPAT_FLAGS,
+        mainModule: 'index.js',
+        modules: { 'index.js': UNIVERSAL_GLUE_SOURCE, [ISOLATE_ENTRY_MODULE]: code },
+        // Providers go into the isolate AS IS — write credentials included: selective secret
+        // provisioning per module is a future system, and a policy shim (a writer list stored in
+        // data the writers themselves write) is a one-line escalation. The write fence is the
+        // trusted module's DI opt-in of the transport; dev closedness is about the TUNNEL.
+        // PROVIDER_ORIGIN is the single-origin derivation input and the address for actions
+        // (DevContentTransport)
+        env: { PROVIDER_ORIGIN: publicBaseOf(registry), PROVIDERS: registry },
+      }))
+      .getEntrypoint();
+  }
+
+  private async runIsolate(
+    iso: IIsolateInstruction,
+    request: Request,
+    resolver: StoreResolver,
+    selector: string,
+    epoch: string,
+    extraModules: Record<string, string | IWasmModule> | null = null,
+  ): Promise<Response> {
+    const modules: Record<string, string | IWasmModule> = { 'index.js': UNIVERSAL_GLUE_SOURCE };
+    for (const [name, ref] of Object.entries(iso.modules)) {
+      if (name === 'index.js') return text(502, 'distrojs runner: "index.js" is reserved for the glue');
+      const url = resolver.url(ref);
+      if (!url) return text(502, `distrojs runner: unresolvable store ref for "${name}"`);
+      const code = await this.artifact(url, epoch);
+      if (code === null) {
+        return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name, store: ref.store, path: ref.path });
+      }
+      modules[name] = code;
+      // private catalog: the descriptor next to the monolith — delivery integrity check
+      // plus the set's assets (wasm as declared modules)
+      const described = await this.describe(ref, resolver, epoch);
+      if (described) {
+        if (described.integrity && (await sriOf(code)) !== described.integrity) {
+          return errorJson(502, { code: 'INTEGRITY_MISMATCH', name, id: described.id });
+        }
+        const missing = await this.composeAssets(modules, described, resolver, epoch);
+        if (missing) return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name: missing, store: ref.store });
+      }
+    }
+    // modules reported by recomposition override neither the glue nor the verdict's explicit
+    // names; composition identity includes their hash — same config → warm isolate
+    let suffix = '';
+    if (extraModules) {
+      for (const [name, mod] of Object.entries(extraModules)) {
+        if (modules[name] === undefined) modules[name] = mod;
+      }
+      const te = new TextEncoder();
+      const parts: Uint8Array[] = [];
+      for (const [name, mod] of Object.entries(extraModules).sort(([a], [b]) => a.localeCompare(b))) {
+        parts.push(te.encode(`${name}\0`), typeof mod === 'string' ? te.encode(mod) : new Uint8Array(mod.wasm));
+      }
+      const total = new Uint8Array(parts.reduce((n, x) => n + x.length, 0));
+      let offset = 0;
+      for (const x of parts) {
+        total.set(x, offset);
+        offset += x.length;
+      }
+      const digest = await crypto.subtle.digest('SHA-256', total.slice().buffer);
+      suffix = `+rc:${toBase64(new Uint8Array(digest)).slice(0, 16)}`;
+    }
+    const isolate = this.loader!.get(`iso:${selector}:${epoch}:${iso.cacheId}${suffix}`, () => ({
+      compatibilityDate: COMPAT_DATE,
+      compatibilityFlags: COMPAT_FLAGS,
+      mainModule: 'index.js',
+      modules,
+      env: iso.data ?? {},
+    }));
+    try {
+      // the ORIGINAL request — with its body — goes to the target; the response streams through
+      return await isolate.getEntrypoint().fetch(request);
+    } catch (e) {
+      // e.g. the isolate failed to START (broken artifact) — "can't serve", never a runner crash
+      return text(502, `distrojs runner: isolate ${iso.cacheId} failed (${msg(e)})`);
+    }
+  }
+
+  // Descriptor for a formula-shaped ref modules/<id>/<id>.js (co-located json) or for the
+  // well-known defaultRouter.js alias (an aggregate entry with a wellKnown pointer). A missing
+  // descriptor is not an error: a provider without a catalog composes as before, unchecked.
+  private async describe(ref: IModuleRef, resolver: StoreResolver, epoch: string): Promise<IPrivateDescriptor | null> {
+    if (ref.store !== 'provider-private') return null;
+    try {
+      const m = MODULE_PATH_RE.exec(ref.path);
+      if (m) {
+        const url = resolver.url({ store: 'provider-private', path: `modules/${m[1]}/${m[1]}.json` });
+        const raw = url ? await this.artifact(url, epoch) : null;
+        return raw === null ? null : asDescriptor(JSON.parse(raw));
+      }
+      if (ref.path === 'defaultRouter.js') {
+        const url = resolver.url({ store: 'provider-private', path: 'modules.json' });
+        const raw = url ? await this.artifact(url, epoch) : null;
+        if (raw === null) return null;
+        const list = JSON.parse(raw) as unknown[];
+        if (!Array.isArray(list)) return null;
+        const hit = list.find((d) => (d as { wellKnown?: unknown })?.wellKnown === 'defaultRouter.js') as
+          { wellKnownIntegrity?: unknown; integrity?: unknown } | undefined;
+        // the alias has its own bytes (different map comment) — its SRI lives in wellKnownIntegrity
+        return hit ? asDescriptor({ ...hit, integrity: hit.wellKnownIntegrity ?? hit.integrity }) : null;
+      }
+    } catch { /* catalog broken/unreadable — compose without it, like a provider with no catalog */ }
+    return null;
+  }
+
+  // Descriptor assets → set modules. The only executable form is { wasm } (compiling wasm at
+  // runtime is forbidden); source maps and other assets do not travel into the isolate's set.
+  // Returns the name of an unreachable asset, or null.
+  private async composeAssets(
+    modules: Record<string, string | IWasmModule>,
+    described: IPrivateDescriptor,
+    resolver: StoreResolver,
+    epoch: string,
+  ): Promise<string | null> {
+    for (const asset of described.assets ?? []) {
+      if (!asset.endsWith('.wasm')) continue;
+      if (modules[asset] !== undefined) continue; // an explicit verdict name wins
+      const url = resolver.url({ store: 'provider-private', path: `modules/${described.id}/${asset}` });
+      const bytes = url ? await this.artifactBytes(url, epoch) : null;
+      if (!bytes) return `${described.id}/${asset}`;
+      modules[asset] = { wasm: bytes };
+    }
+    return null;
+  }
+
+  // binary artifacts (wasm engines — megabytes): a tiny dedicated cache so neighboring
+  // compositions of the same epoch do not re-download them
+  private async artifactBytes(url: string, epoch: string): Promise<ArrayBuffer | null> {
+    const key = `${epoch}|${url}`;
+    const hit = this.binaries.get(key);
+    if (hit !== undefined) return hit;
+    const res = await this.fetchImpl(url);
+    if (!res.ok) return null;
+    const bytes = await res.arrayBuffer();
+    this.binaries.set(key, bytes);
+    if (this.binaries.size > 8) this.binaries.delete(this.binaries.keys().next().value!);
+    return bytes;
+  }
+
+  private async artifact(url: string, epoch: string): Promise<string | null> {
+    const key = `${epoch}|${url}`;
+    const hit = this.artifacts.get(key);
+    if (hit !== undefined) {
+      // refresh LRU position
+      this.artifacts.delete(key);
+      this.artifacts.set(key, hit);
+      return hit;
+    }
+    const res = await this.fetchImpl(url);
+    if (!res.ok) return null;
+    const code = await res.text();
+    this.artifacts.set(key, code);
+    if (this.artifacts.size > ARTIFACT_LRU) this.artifacts.delete(this.artifacts.keys().next().value!);
+    return code;
+  }
+}

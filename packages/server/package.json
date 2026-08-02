@@ -1,0 +1,30 @@
+{
+  "name": "@distrojs/server",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "distrojs render/server runtime: routing, pages, page rendering (SSG now; SSR / module execution later). Runs in workerd (edge) and at build time (SSG). Consumed as TS source via esbuild.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    "./worker": "./src/worker.ts",
+    "./devWorker": "./src/devWorker.ts",
+    "./render": "./src/renderNode.ts",
+    "./router": "./src/router/router.ts",
+    "./ssr": "./src/ssr/ssr.ts"
+  },
+  "dependencies": {
+    "@distrojs/build": "workspace:*",
+    "@distrojs/content": "workspace:*",
+    "@distrojs/provider": "workspace:*",
+    "@distrojs/router": "workspace:*",
+    "@distrojs/runtime": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

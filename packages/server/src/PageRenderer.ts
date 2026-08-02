@@ -1,0 +1,54 @@
+import { collectBrowserBoot, catalogOf, catalogSlice } from './scriptEntries';
+import type { IPage, IPageRenderer, IRenderOptions } from './types';
+
+// embed JSON safely inside <script> (prevent </script> / <!-- breakout)
+const safeJson = (v: unknown): string => JSON.stringify(v).replace(/</g, '\\u003c');
+const withSlash = (u: string): string => (u.endsWith('/') ? u : u + '/');
+
+// SPA shell for SSG/static hosting: page tree JSON + the boot scripts; the client draws the
+// content. base '' → relative refs from the public root, and NO hostBase is stamped — the runtime
+// resolves '.' against the page's own URL (the page sits at the provider root). The worker path
+// uses the ssr module (shellElement) instead; this string renderer stays the pure-provider-hosting
+// case. Boot: preload hints for the transitive closure + stylesheets of the
+// styled non-lazy tree, then #pageContent FIRST among boot scripts (the resolver prolog reads
+// it), the loader co-located with the root's script facet, one systemjs-module entry per script
+// facet of the tree. A root without a listed facet ships with the page data embedded but NO
+// boot scripts.
+export class ShellRenderer implements IPageRenderer {
+  render(page: IPage, { providerOrigin, preview, catalog }: IRenderOptions): string {
+    const base = providerOrigin ? withSlash(providerOrigin) : '';
+    // livereload no longer lives here: the loader's dev prolog listens to SSE itself —
+    // dev-mode knowledge stayed with the build
+    // the flag must exist BEFORE any boot script runs — ModuleTreeRoot reads it to wrap the tree
+    // in ProvidePreview (the whole iframe realm is a preview)
+    const previewMark = preview ? '\n<script>window.__distrojsPreview=true</script>' : '';
+
+    // the unified catalog: boot tags/preloads/styles come from it; the page's closure slice
+    // travels IN THE ENVELOPE — the browser runtime handles loading with the same structure
+    const cat = catalogOf(catalog);
+    const boot = collectBrowserBoot(page, cat);
+    const envelope = { ...(page as object), catalog: catalogSlice(page, cat) };
+    // SRI: cross-origin integrity requires CORS → crossorigin=anonymous
+    const sri = (l: { integrity?: string }): string => (l.integrity ? ` integrity="${l.integrity}" crossorigin="anonymous"` : '');
+    const links = boot.preloadPaths.map((l) => `\n<link rel="preload" as="script" href="${base}${l.path}"${sri(l)}>`).join('')
+      + boot.stylePaths.map((l) => `\n<link rel="stylesheet" href="${base}${l.path}"${sri(l)}>`).join('');
+    const bootTags = `\n<script id="pageContent" type="application/json">${safeJson(envelope)}</script>`
+      + (boot.scriptEntries
+        ? `\n<script src="${base}modules/${boot.scriptEntries.loaderId}/system.js"></script>`
+          + boot.scriptEntries.entryIds.map((id) => `\n<script type="systemjs-module" src="${base}modules/${id}/${id}.js"></script>`).join('')
+        : '');
+
+    return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>distrojs</title>
+<style>html,body,#root{margin:0;padding:0}</style>${links}${previewMark}${bootTags}
+</head>
+<body>
+<div id="root"></div>
+</body>
+</html>`;
+  }
+}
