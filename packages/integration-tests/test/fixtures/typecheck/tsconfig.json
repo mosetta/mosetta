@@ -1,0 +1,7 @@
+{
+  "extends": "@distrojs/core/tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": ["modules"]
+}

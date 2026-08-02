@@ -1,0 +1,17 @@
+{
+  "attributes": {
+    "pattern": "/card",
+    "fallback": "_ns_renderfx_t_component_n_fallback_v_0_0_1"
+  },
+  "root": {
+    "id": "6f1f4a52-6f0f-4a7e-9a3e-0f4f5b6c7d8e",
+    "reference": "_ns_renderfx_t_component_n_main_v_0_0_1",
+    "children": [
+      {
+        "id": "b2d5c9a1-14e7-4c0b-8f3a-2d6e7f8a9b0c",
+        "reference": "_ns_renderfx_t_component_n_hello_v_0_0_1",
+        "children": []
+      }
+    ]
+  }
+}

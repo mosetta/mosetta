@@ -1,0 +1,256 @@
+// In dev, ONE port faces the outside, and ONLY workerd holds the network side —
+// static, render, content channel and SSE. Node builds and watches files, opens no sockets.
+// The practical motive: dev is exposed through a tunnel (cloudflared/ngrok) so a production app
+// can pull a module straight from someone else's dev, and one address is tunneled. Pins:
+//  1) static of all zones is served from the same port as render, byte-identical to the build;
+//  2) S3-like entry: bucket = STORE: code buckets are readable and listable,
+//     the content bucket is writable under the SAME revision policy as the legacy channel;
+//  3) the CONTENT CHANNEL inside the worker itself: read, revision write, publish, immutability
+//     (409), delete — on top of writable disk services over pages/ and prefabs/;
+//  3a) the self-description descriptor `/__distrojs__/providers` instead of capabilities;
+//  3b) CLOSED BY DEFAULT: private surfaces respond only to a SigV4 signature, the
+//      key's intent = ACL; sourcemaps are open ONLY for loopback (DevTools cannot sign);
+//  4) writing the next build is ALL OR NOTHING: a failed build leaves the previous tree intact,
+//     the lock is released regardless, and the reason goes to status (`dev.json`) for the overlay;
+//  5) the LOCK is a file: while it exists, the worker answers NEITHER static NOR render;
+//  6) the worker holds SSE reload, and the signal is a counter node bumps on CODE edits.
+import assert from 'node:assert';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startDev } from '../../../cli/src/dev.mjs';
+import { probePort } from '../../../cli/src/workerd.mjs';
+import { nodeBinding } from '../harness/buildBinding.mjs';
+import { freePort } from '../harness/freePort.mjs';
+import { signedFetch } from '../harness/sign.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.join(here, '..', 'fixtures', 'renderapp');
+const cssFile = path.join(root, 'modules', 'hello', 'hello.styles.css');
+const componentFile = path.join(root, 'modules', 'hello', 'hello.component.tsx');
+const PROBE = 'tmpprobe'; // temporary content entity: created and removed through the channel itself
+
+function cssUrlOf(name) {
+  const id = `_ns_renderfx_t_component_n_${name}_v_0_0_1`;
+  return `/modules/${id}/${id}.css`;
+}
+
+async function waitFor(what, cond, timeoutMs = 15000) {
+  const startedAt = Date.now();
+  while (!(await cond())) {
+    if (Date.now() - startedAt > timeoutMs) throw new Error(`TIMEOUT: ${what}`);
+    await new Promise((r) => setTimeout(r, 150));
+  }
+}
+
+describe('dev single port', () => {
+  let cssOriginal = null;
+  let componentOriginal = null;
+  let port = 0;
+  let dev = null;
+  let state = null;
+  let entities = null;
+  let jsId = null;
+  let sse = null;
+
+  const get = (p, init) => fetch(`${dev.origin}${p}`, init);
+  // dev is closed by default: private surfaces require a SigV4 signature;
+  // the key's intent = ACL — read reads and lists, write also writes
+  const rget = (p, init) => signedFetch(`${dev.origin}${p}`, init, dev.keys.read);
+  const wsend = (p, init) => signedFetch(`${dev.origin}${p}`, init, dev.keys.write);
+
+  const contentUrl = (rel) => `/__distrojs__/content/${rel}`;
+  const s3ContentUrl = (rel) => `/__distrojs_s3__/content/${rel}`;
+  const put = (rel, body) => wsend(contentUrl(rel), { method: 'PUT', body: JSON.stringify(body) });
+  const doc = (pattern) => ({ id: PROBE, reference: '_ns_renderfx_t_component_n_hello_v_0_0_1', pattern, children: [] });
+
+  beforeAll(async () => {
+    cssOriginal = fs.readFileSync(cssFile, 'utf8');
+    componentOriginal = fs.readFileSync(componentFile, 'utf8');
+    port = await freePort();
+    dev = await startDev({ root, port, typecheck: false, ...nodeBinding });
+    state = dev.builder.getState();
+    entities = JSON.parse(state.fs.get('public/modules.json'));
+    jsId = entities.find((e) => state.fs.get(`public/modules/${e.id}/${e.id}.js`) !== undefined).id;
+  }, 120_000);
+
+  afterAll(async () => {
+    sse?.destroy();
+    if (dev) fs.rmSync(path.join(dev.staticDir, 'lock'), { force: true });
+    if (cssOriginal !== null) fs.writeFileSync(cssFile, cssOriginal);
+    if (componentOriginal !== null) fs.writeFileSync(componentFile, componentOriginal);
+    fs.rmSync(path.join(root, 'pages', PROBE), { recursive: true, force: true });
+    await dev?.shutdown();
+  });
+
+  it('serves static of all zones from the render port: public/private, ETag+304', async () => {
+    const catalog = await get('/modules.json');
+    expect(catalog.status, 'public zone is served from the root, like a CDN').toBe(200);
+    expect(await catalog.text(), 'bytes are the same as built').toBe(state.fs.get('public/modules.json'));
+    const js = await get(`/modules/${jsId}/${jsId}.js`);
+    expect(js.status, 'module artifact is served').toBe(200);
+    expect(js.headers.get('sourcemap'), 'sourcemap pairing preserved: the map is in the private twin')
+      .toBe(`/private/modules/${jsId}/${jsId}.js.map`);
+    // the map WITHOUT a signature but with a loopback Host — the only exception of closed dev:
+    // DevTools cannot sign; through a tunnel the Host is public and maps are closed
+    expect((await get(`/private/modules/${jsId}/${jsId}.js.map`)).status, 'private zone is on this port too').toBe(200);
+    expect((await get(`/private/modules/${jsId}/${jsId}.js`)).status,
+      'but a NON-map from the private zone without a signature is closed even from loopback').toBe(403);
+    const etag = js.headers.get('etag');
+    expect(etag, 'artifact carries an ETag').toBeTruthy();
+    expect((await get(`/modules/${jsId}/${jsId}.js`, { headers: { 'If-None-Match': etag } })).status,
+      'conditional request → 304 (browser and runner caches work)').toBe(304);
+  });
+
+  it('S3 entry: private-code listing + read by key, code buckets read-only', async () => {
+    // S3-like entry — bucket = store; private buckets require a signature
+    const listing = await (await rget('/__distrojs_s3__/private-code/?prefix=modules/')).json();
+    assert.ok(Array.isArray(listing.Contents) && listing.Contents.length > 0, 'listing by prefix returns objects');
+    assert.ok(listing.Contents.every((o) => o.Key.startsWith('modules/') && typeof o.Size === 'number' && o.ETag),
+      'keys are bucket-relative, objects carry a size and an ETag');
+    expect(await (await get('/__distrojs_s3__/public-code/modules.json')).text(), 'object read through the S3 entry')
+      .toBe(state.fs.get('public/modules.json'));
+    expect((await get('/__distrojs_s3__/nosuchbucket/x')).status, 'unknown bucket → 404').toBe(404);
+    expect((await get('/__distrojs_s3__/public-code/modules.json', { method: 'PUT', body: '{}' })).status,
+      'code buckets are read-only: nobody but the builder writes code').toBe(405);
+  });
+
+  it('renders on the same port (artifacts from disk, no network self-requests)', async () => {
+    // the runner takes the router from the content-private zone through disk
+    const page = await get('/');
+    expect(page.status, 'page renders').toBe(200);
+    const html = await page.text();
+    expect(html.includes('<html') && html.includes('pageContent'), 'this is the render shell HTML').toBe(true);
+  });
+
+  it('content channel in the worker: write, publish, immutability; closed by default, read key cannot write', async () => {
+    expect((await put(`pages/${PROBE}/versions/1.json`, doc('/tmpprobe'))).status, 'draft written').toBe(200);
+    expect(fs.existsSync(path.join(root, 'pages', PROBE, 'versions', '1.json')),
+      'file appeared on disk — the worker itself wrote it, node was not involved').toBe(true);
+    expect((await put(`pages/${PROBE}/page.json`, { live: 1, versions: { 1: 'published' } })).status,
+      'publish: meta accepted').toBe(200);
+    expect((await put(`pages/${PROBE}/versions/1.json`, doc('/tmpprobe'))).status,
+      'published revision is immutable (checked at the trust boundary)').toBe(409);
+    expect((await put(`pages/${PROBE}/page.json`, { live: null, versions: { 1: 'draft' } })).status,
+      'a published revision cannot go back to draft').toBe(409);
+    const published = await (await get('/__distrojs__/pages/published/')).json();
+    expect(published.some((k) => k.includes(`~${PROBE}~1`)), 'the published page made it into the route table').toBe(true);
+    expect((await (await get(`/__distrojs__/pages/${PROBE}/1.json`)).json()).pattern,
+      'the published revision document is served').toBe('/tmpprobe');
+    const names = await (await rget(contentUrl('pages/'))).json();
+    expect(names.includes(PROBE), 'entity is visible in the collection listing').toBe(true);
+
+    // the same object through the S3 surface of the content store: one implementation, two URL surfaces
+    const s3Keys = await (await rget(`/__distrojs_s3__/content/?prefix=pages/${PROBE}/`)).json();
+    expect(s3Keys.Contents.some((o) => o.Key === `pages/${PROBE}/versions/1.json`),
+      'S3 list of the content store enumerates source keys').toBe(true);
+    // publish markers: in prod publish puts them into the bucket, dev synthesizes them from metas
+    const markers = await (await rget('/__distrojs_s3__/content/?prefix=pages/published/')).json();
+    expect(markers.Contents.some((o) => o.Key.endsWith(`~${PROBE}~1`)),
+      'pages/published/ markers are synthesized in the S3 list — the router sees the publication via the provider').toBe(true);
+    expect((await (await rget(s3ContentUrl(`pages/${PROBE}/versions/1.json`))).json()).pattern,
+      'content object read through the S3 entry').toBe('/tmpprobe');
+    expect((await wsend(s3ContentUrl(`pages/${PROBE}/versions/1.json`), { method: 'PUT', body: JSON.stringify(doc('/x')) })).status,
+      'the revision policy applies on the S3 surface too: published is immutable').toBe(409);
+
+    // CLOSED BY DEFAULT: without a signature, private does not answer;
+    // the key's intent is a real ACL
+    expect((await get('/__distrojs_s3__/content/?prefix=pages/')).status, 'content store without a signature is closed').toBe(403);
+    expect((await get('/__distrojs_s3__/private-code/modules.json')).status, 'private-code without a signature is closed').toBe(403);
+    expect((await get(contentUrl(`pages/${PROBE}/versions/1.json`))).status, 'the legacy form is closed by the same check').toBe(403);
+    expect((await rget(s3ContentUrl('pages/authprobe/versions/1.json'), { method: 'PUT', body: '{}' })).status,
+      'the READ key does not write: write intent is an ACL, not a declaration').toBe(403);
+    expect(fs.existsSync(path.join(root, 'pages', 'authprobe')), 'the refusal happened BEFORE touching disk').toBe(false);
+  });
+
+  it('deletes the entity through the content channel, folder disappears from disk', async () => {
+    expect((await wsend(contentUrl(`pages/${PROBE}`), { method: 'DELETE' })).status, 'entity deleted as a whole').toBe(200);
+    expect(fs.existsSync(path.join(root, 'pages', PROBE)), 'entity folder disappeared from disk').toBe(false);
+  });
+
+  it('providers descriptor: content writable, endpoint from request origin', async () => {
+    // the self-description descriptor — replaced /__distrojs__/capabilities
+    const providers = await (await get('/__distrojs__/providers')).json();
+    const content = providers.find((p) => p.store === 'content');
+    const pubCode = providers.find((p) => p.store === 'public-code');
+    const privCode = providers.filter((p) => p.store === 'private-code');
+    expect(content.intent, 'the editor looks here: content has write').toBe('read-write');
+    expect(content.connector.transport, 'content is served by the S3 entry').toBe('s3');
+    expect(content.connector.endpoint.startsWith(dev.origin), 'endpoint is built from the request origin (tunnel)').toBe(true);
+    expect(pubCode.connector.transport, 'public-code is a plain fetch by URL (for SSR links)').toBe('web');
+    expect(privCode.length > 0 && privCode.every((p) => p.intent === 'read'), 'private-code is read-only').toBe(true);
+    expect([...new Set(privCode.map((p) => p.connector.transport))].sort(),
+      'private-code in two connectors: web for reads (same URLs), s3 for listing').toEqual(['s3', 'web']);
+    // the path itself is no longer special (it goes to render as a regular route) — what matters
+    // is that the `{writable}` capability response no longer exists
+    expect((await (await get('/__distrojs__/capabilities')).text()).includes('"writable"'),
+      'the old capabilities crutch is gone').toBe(false);
+  });
+
+  it('catalog layout: current/ is served, next/ is gone, status clean', async () => {
+    expect(fs.existsSync(path.join(dev.staticDir, 'current', 'public', 'modules.json')),
+      'the `current/` tree is served').toBe(true);
+    expect(fs.existsSync(path.join(dev.staticDir, 'next')), 'no `next/` remains after the swap').toBe(false);
+    expect(await (await get('/__distrojs_dev__/status.json')).json(),
+      'status: build and types are clean').toEqual({ ok: true, build: null, typescript: null, stamp: '' });
+    // the error overlay lives in the dev prolog (it ships with the LAST SUCCESSFUL build and thus
+    // works when the build is broken); check that it is in the artifact and polls the status
+    const prolog = await (await get(`/modules/${entities.find((e) => e.reference?.type === 'script').id}/system.js`)).text();
+    expect(prolog.includes('__distrojs_dev__/status.json'), 'the dev prolog polls the status (error overlay)').toBe(true);
+  });
+
+  it('build failure: previous tree intact, lock released, reason in status', async () => {
+    const beforeBytes = await (await get(cssUrlOf('hello'))).text();
+    fs.writeFileSync(componentFile, 'import { nope } from "./nowhere-at-all";\nexport default nope;\n');
+    await waitFor('the build failed and it is visible in status', async () => (await (await get('/__distrojs_dev__/status.json')).json()).ok === false);
+    const broken = await (await get('/__distrojs_dev__/status.json')).json();
+    expect(broken.build, 'status carries the real failure reason').toMatch(/nowhere-at-all/);
+    expect(broken.stamp, 'the problem has a fingerprint — the overlay remembers which one was dismissed').toBeTruthy();
+    expect(await (await get(cssUrlOf('hello'))).text(),
+      'the previous tree is served whole: writing the next build is all or nothing').toBe(beforeBytes);
+    expect((await get('/')).status, 'the lock was released despite the failure — dev is not stuck').toBe(200);
+    fs.writeFileSync(componentFile, componentOriginal);
+    await waitFor('status cleared after the fix', async () => (await (await get('/__distrojs_dev__/status.json')).json()).ok === true);
+  });
+
+  it('lock file: static and render wait under the lock, answer after removal', async () => {
+    // the LOCK is a file; node creates it, the worker polls it itself
+    const lockFile = path.join(dev.staticDir, 'lock');
+    fs.writeFileSync(lockFile, String(Date.now()));
+    let staticDone = false;
+    let renderDone = false;
+    const pendingStatic = get('/modules.json').then(() => { staticDone = true; });
+    const pendingRender = get('/').then(() => { renderDone = true; });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(staticDone, 'under the lock static is NOT served (build in progress)').toBe(false);
+    expect(renderDone, 'under the lock render waits too — otherwise the shell is new but modules are old').toBe(false);
+    fs.rmSync(lockFile, { force: true });
+    await Promise.all([pendingStatic, pendingRender]);
+  });
+
+  it('code edit: new generation is served + SSE reload arrives from the worker', async () => {
+    // the worker holds SSE reload; the signal is a counter node bumps on CODE edits
+    const reloads = [];
+    sse = http.get(`${dev.origin}/__distrojs__/reload`, (res) => {
+      res.on('data', (chunk) => { if (String(chunk).includes('reload')) reloads.push(Date.now()); });
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    fs.writeFileSync(cssFile, `${cssOriginal}\n.devSinglePort-probe { color: #123456; }\n`);
+    const cssUrl = cssUrlOf('hello');
+    await waitFor('the new css reached the worker', async () => (await (await get(cssUrl)).text()).includes('devSinglePort-probe'));
+    await waitFor('SSE event about the code edit', () => reloads.length > 0);
+    sse.destroy();
+    sse = null;
+  });
+
+  it('shutdown frees the port and kills workerd', async () => {
+    // shutdown must free the port — otherwise the next `distrojs dev` will not start
+    const workerdPid = dev.child.pid;
+    await dev.shutdown();
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    expect(alive(workerdPid), 'workerd is dead after shutdown (SIGTERM → SIGKILL, with waiting)').toBe(false);
+    expect(await probePort(port), 'the port is free right after shutdown').toBe(false);
+  });
+});

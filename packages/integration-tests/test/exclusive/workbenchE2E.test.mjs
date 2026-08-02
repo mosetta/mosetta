@@ -1,0 +1,277 @@
+// The FULL editing loop through the dock workbench, in a browser-like env:
+//   + draft  → createPageDraft opens the session (auto-open with the returned doc)
+//   insert   → palette click loads the module, SEEDS settings from defaultSettings(), node lands
+//              in the tree (root = insertion target), selected
+//   preview  → canvas renders the draft with the REAL ModuleTreeNodeRenderer (seeded text visible)
+//   settings → inspector hosts the node's `.editor.tsx` form (loaded through the protocol);
+//              typing updates the session draft → canvas re-renders live
+//   save     → savePageDraft writes the DRAFT revision to the provider's disk
+//   publish  → pagesPanel flips the revision live (meta on disk)
+// All content IO hits an ISOLATED tmp contentRoot — the repo's pages are never touched.
+import { createRequire } from 'node:module';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { MessageChannel } from 'node:worker_threads';
+import path from 'node:path';
+import os from 'node:os';
+import fs from 'node:fs';
+import assert from 'node:assert';
+import { JSDOM } from 'jsdom';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startDev } from '../../../cli/src/dev.mjs';
+import { installResolver } from '@distrojs/runtime/resolver';
+import { createModuleLoader } from '@distrojs/runtime/module-loader';
+import { freePort } from '../harness/freePort.mjs';
+import { mountRoot } from '../harness/mountRoot.mjs';
+import { nodeBinding } from '../harness/buildBinding.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, '..', '..', '..', '..', 'apps', 'online-store');
+const distro = path.join(root, 'dist', 'public');
+const require = createRequire(import.meta.url);
+const HEADING = '_ns_distrojs-ui_t_component_n_heading_v_0_0_1';
+const HOLDER = '__distrojsModules__';
+
+describe('workbench e2e (draft → insert → configure → preview → autosave → publish)', () => {
+  let contentRoot = '';
+  let dev = null;
+  let dom = null;
+  let rootEl = null;
+  let page = null;
+  let loader = null;
+  let draftFile = '';
+
+  async function until(what, cond, timeoutMs = 15000) {
+    const startedAt = Date.now();
+    while (!cond()) {
+      if (Date.now() - startedAt > timeoutMs) {
+        throw new Error(`TIMEOUT: ${what}\n--- innerHTML ---\n${rootEl.innerHTML}`);
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+
+  function click(el) {
+    el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+  }
+
+  function q(sel) {
+    return rootEl.querySelector(sel);
+  }
+
+  function savedNode() {
+    try { return JSON.parse(fs.readFileSync(draftFile, 'utf8')).children.find((n) => n.id === 'node-1'); }
+    catch { return undefined; }
+  }
+
+  beforeAll(async () => {
+    const PORT = await freePort();
+    const WORKER_ORIGIN = `http://127.0.0.1:${PORT}`;
+
+    // isolated content: one page 'sandbox' with a single published empty revision — the UI does the rest
+    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-workbench-'));
+    draftFile = path.join(contentRoot, 'pages', 'sandbox', 'versions', '2.json');
+    fs.mkdirSync(path.join(contentRoot, 'pages', 'sandbox', 'versions'), { recursive: true });
+    fs.writeFileSync(
+      path.join(contentRoot, 'pages', 'sandbox', 'page.json'),
+      JSON.stringify({ live: 1, versions: { 1: 'published' } }),
+    );
+    fs.writeFileSync(path.join(contentRoot, 'pages', 'sandbox', 'versions', '1.json'), JSON.stringify({
+      id: 'sandbox',
+      reference: '_ns_online-store_t_component_n_main_v_0_0_1',
+      pattern: '/sandbox',
+      fallback: '_ns_online-store_t_component_n_fallback_v_0_0_1',
+      children: [],
+    }));
+    // second page CONTAINING a dock — editing it must NOT recurse (dock renders a preview stub)
+    fs.mkdirSync(path.join(contentRoot, 'pages', 'meta', 'versions'), { recursive: true });
+    fs.writeFileSync(
+      path.join(contentRoot, 'pages', 'meta', 'page.json'),
+      JSON.stringify({ live: 1, versions: { 1: 'published' } }),
+    );
+    fs.writeFileSync(path.join(contentRoot, 'pages', 'meta', 'versions', '1.json'), JSON.stringify({
+      id: 'meta',
+      reference: '_ns_online-store_t_component_n_main_v_0_0_1',
+      pattern: '/meta',
+      fallback: '_ns_online-store_t_component_n_fallback_v_0_0_1',
+      children: [{
+        id: 'meta-dock',
+        reference: '_ns_distrojs-ui_t_component_n_dock_v_0_0_1',
+        settings: { storageKey: 'meta', panels: [{ slot: 'a', title: 'A', dock: 'center' }] },
+        children: [],
+      }],
+    }));
+
+    // ONE port: dev brings up workerd with static, render AND the content channel —
+    // the editor needs exactly the channel, so the test drives the real dev, not a harness provider
+    dev = await startDev({ ...nodeBinding, root, port: PORT, contentRoot, write: true, typecheck: false });
+
+    const nodeFetch = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = (input, init) =>
+      nodeFetch(typeof input === 'string' && input.startsWith('/') ? `${WORKER_ORIGIN}${input}` : input, init);
+
+    page = JSON.parse(fs.readFileSync(path.join(distro, 'pages', 'draft.json'), 'utf8'));
+    assert.ok(JSON.stringify(page).includes('_t_component_n_dock_'), 'workbench rev 4 is the dock composition');
+
+    dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+      url: `${WORKER_ORIGIN}/draft`,
+      pretendToBeVisual: true,
+    });
+    globalThis.window = dom.window;
+    globalThis.document = dom.window.document;
+    if (!globalThis.MessageChannel) globalThis.MessageChannel = MessageChannel;
+    class ResizeObserverShim { observe() {} unobserve() {} disconnect() {} }
+    globalThis.ResizeObserver = ResizeObserverShim;
+    dom.window.ResizeObserver = ResizeObserverShim;
+
+    require('systemjs/dist/system-node.cjs');
+    require('systemjs/dist/extras/named-register.js'); // artifacts are NAMED registers (SSR stage 1)
+    const System = globalThis.System;
+    installResolver(System, { base: pathToFileURL(distro).href.replace(/\/?$/, '/'), config: page.settings && page.settings.versions });
+
+    const collect = (node, acc) => {
+      if (node?.reference) acc.add(node.reference);
+      for (const c of node.children || []) collect(c, acc);
+      return acc;
+    };
+    const refs = collect(page, new Set());
+    if (page.fallback) refs.add(page.fallback);
+    loader = createModuleLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    await Promise.all([...refs].map((ref) => loader.load(ref)));
+
+    globalThis[HOLDER] = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
+    rootEl = globalThis.document.getElementById('root');
+    rootEl.setAttribute('data-modules-holder', HOLDER);
+    await mountRoot({ loader, distro, rootEl, page });
+  }, 120_000);
+
+  afterAll(async () => {
+    // SIGKILL: workerd occasionally survives SIGTERM and its stdio pipes then keep node alive forever
+    await dev?.shutdown();
+    try { fs.rmSync(contentRoot, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  it('workbench mounts: dock tree of ui-nodes + smart widgets, all panels live', async () => {
+    await until('dock panels mounted', () =>
+      ['Canvas', 'Palette', 'Tree', 'Inspector', 'Pages'].every((t) => rootEl.innerHTML.includes(t)));
+    await until('pagesPanel shows sandbox', () => q('[data-page="sandbox"]') !== null);
+    expect(q('[data-tree-empty]'), 'treeView idle before an edit session').toBeTruthy();
+    expect(q('[data-canvas-empty]'), 'canvas idle before an edit session').toBeTruthy();
+  });
+
+  it('+ draft: mutation → auto-opened editing session (rev 2)', async () => {
+    // "+ draft" → createPageDraft (rev 2) → the session AUTO-OPENS with the returned doc
+    click(q('[data-page="sandbox"] [data-action="draft"]'));
+    await until('session opened on the new draft', () => q('[data-edited-page="sandbox"]') !== null);
+    expect(rootEl.innerHTML.includes('sandbox · r2'), 'treeView header shows page + draft rev').toBe(true);
+  });
+
+  it('canvas: isolated preview iframe pointed at /sandbox?previewToken=sandbox.2', async () => {
+    // the canvas is an ISOLATED PREVIEW IFRAME on the page's REAL path + previewToken
+    await until('canvas shows the preview iframe', () =>
+      q('[data-canvas="sandbox"] iframe[data-preview-src="/sandbox?previewToken=sandbox.2"]') !== null);
+  });
+
+  it('insert: defaultSettings seed, node lands in the tree selected', async () => {
+    // palette insert → module loaded through the holder, settings SEEDED from defaultSettings()
+    await until('palette insert enabled', () => {
+      const btn = q(`[data-component="${HEADING}"] [data-action="insert"]`);
+      return btn && !btn.disabled;
+    });
+    click(q(`[data-component="${HEADING}"] [data-action="insert"]`));
+    await until('node inserted + selected', () => q('[data-node-id="node-1"][data-selected]') !== null);
+  });
+
+  it('inspector form + autosave: 1s lull → draft on disk → preview iframe refreshed', async () => {
+    // inspector hosts the heading's .editor.tsx form (loaded through the protocol)
+    await until('inspector form mounted', () => q('[data-inspector-form="node-1"] input[data-field="text"]') !== null);
+    const textInput = q('[data-inspector-form="node-1"] input[data-field="text"]');
+    expect(textInput.value, 'form draft starts from the seeded settings').toBe('Heading');
+
+    const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+    setValue.call(textInput, 'Hello Distro');
+    textInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    expect(q('[data-dirty]'), 'session marked dirty').toBeTruthy();
+
+    // AUTOSAVE (no save click): after a 1s lull the draft persists itself; the iframe re-keys
+    await until('autosave persisted the typed settings', () => savedNode()?.settings?.text === 'Hello Distro');
+    expect(savedNode().reference, 'node reference persisted').toBe(HEADING);
+    expect(savedNode().settings, 'settings persisted (seed + edit)').toEqual({ text: 'Hello Distro', level: 2 });
+    await until('dirty cleared by autosave', () => q('[data-dirty]') === null);
+    await until('preview iframe re-keyed after save', () =>
+      Number(q('[data-canvas="sandbox"] iframe')?.getAttribute('data-saved-count') ?? 0) >= 1);
+  });
+
+  it('inspector ssr toggle: branch opt-out persisted, uncheck cleans the doc', async () => {
+    // node-level SSR opt-out (SSR epic stage 4): the inspector checkbox writes `ssr:false`
+    // into the node doc; unchecking removes the field (docs stay noise-free)
+    const ssrToggle = q('[data-inspector-ssr="node-1"]');
+    expect(ssrToggle, 'ssr opt-out checkbox present on a non-root node').toBeTruthy();
+    ssrToggle.click(); // native click(): toggles checked + fires the change React listens for
+    await until('ssr:false persisted by autosave', () => savedNode()?.ssr === false);
+    q('[data-inspector-ssr="node-1"]').click();
+    await until('unchecking removes the field', () => savedNode() && !('ssr' in savedNode()));
+  });
+
+  it('previewToken: draft served as an isolated real-page shell on its real path', async () => {
+    // previewToken on the page's REAL path serves the draft shell (full new plumbing:
+    // runner → router isolate → verdict → ssr isolate)
+    const previewHtml = await (await fetch('/sandbox?previewToken=sandbox.2')).text();
+    expect(previewHtml.includes('Hello Distro'), 'preview shell embeds the saved draft doc').toBe(true);
+    expect(previewHtml.includes('__distrojsPreview'), 'preview shell carries the realm mark').toBe(true);
+    expect(previewHtml.includes('/system.js') && previewHtml.includes('systemjs-module'),
+      'preview shell boots the real runtime (script-facet loader + entries)').toBe(true);
+    expect(previewHtml.includes('EventSource'), 'no livereload inside the preview shell').toBe(false);
+    expect((await fetch('/sandbox?previewToken=sandbox.99')).status, 'unknown revision → 404').toBe(404);
+  });
+
+  it('publish: edited page went live', async () => {
+    // publish rev 2 → live flips on disk, list refetches itself
+    click(q('[data-page="sandbox"] [data-rev="2"] [data-action="publish"]'));
+    await until('rev 2 published in the UI', () =>
+      q('[data-page="sandbox"] [data-rev="2"]')?.getAttribute('data-status') === 'published');
+    const meta = JSON.parse(fs.readFileSync(path.join(contentRoot, 'pages', 'sandbox', 'page.json'), 'utf8'));
+    expect(meta, 'live flipped on disk').toEqual({ live: 2, versions: { 1: 'archived', 2: 'published' } });
+  });
+
+  it('dock arrangement persisted as a user preference', () => {
+    expect(dom.window.localStorage.getItem('distrojs-ui:workbench'), 'workbench arrangement in localStorage').toBeTruthy();
+  });
+
+  it('preview realm: live dockview inside the preview, only the canvas stub breaks the chain', async () => {
+    // PREVIEW REALM (useIsPreviewMode via the shell flag): the WORKBENCH previews ITSELF —
+    // the dock renders LIVE (iframe isolation makes self-instantiation safe; the observed
+    // absence of recursion), and the chain is broken at exactly ONE point: the canvas inside
+    // the preview realm refuses to spawn a nested preview (no iframe-in-iframe)
+    dom.window.__distrojsPreview = true;
+    const previewRootEl = globalThis.document.createElement('div');
+    previewRootEl.id = 'preview-root';
+    previewRootEl.setAttribute('data-modules-holder', HOLDER);
+    globalThis.document.body.appendChild(previewRootEl);
+    await mountRoot({ loader, distro, rootEl: previewRootEl, page: {
+      id: 'meta',
+      reference: page.reference,
+      pattern: '/meta',
+      children: [
+        {
+          id: 'meta-dock',
+          reference: '_ns_distrojs-ui_t_component_n_dock_v_0_0_1',
+          settings: {
+            storageKey: 'meta',
+            panels: [
+              { slot: 'a', title: 'A', dock: 'center' },
+              { slot: 'b', title: 'B', dock: 'left' },
+            ],
+          },
+          children: [
+            { id: 'meta-canvas', slot: 'a', reference: '_ns_distrojs-editor_t_component_n_canvas_v_0_0_1', children: [] },
+          ],
+        },
+      ],
+    } });
+    await until('dock renders LIVE in the preview realm', () => previewRootEl.querySelectorAll('.dv-dockview').length > 0);
+    expect(previewRootEl.innerHTML.includes('dv-tab'), 'dockview tabs mounted inside the preview').toBe(true);
+    await until('canvas stub breaks the chain', () => previewRootEl.querySelector('[data-canvas-preview-stub]') !== null);
+    expect(previewRootEl.querySelectorAll('iframe').length, 'no nested preview iframe — the ONLY breaker').toBe(0);
+    dom.window.__distrojsPreview = false;
+  });
+});

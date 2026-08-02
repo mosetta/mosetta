@@ -1,0 +1,287 @@
+// Shared behavior scenarios for useServerAction, bundled TWICE by the tests: once against
+// react (hookClient.mjs), once with react aliased to preact/compat (hookPreact.mjs) — the dual-runtime
+// contract is not a claim, it's a matrix. Runs inside jsdom; a FAKE executor (DI-substituted) gives the
+// test full control over response timing.
+import { ProvideComponent } from '@distrojs/react/tree';
+import { ProvideDi } from '@distrojs/react/di';
+import { useServerAction } from '@distrojs/react/server-action';
+import { Suspense, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { DiContainer } from '@distrojs/di';
+import {
+  EServerActionStart,
+  EXECUTION_ENV_TOKEN,
+  IExecuteServerActionOptions,
+  IServerActionResult,
+  SERVER_ACTION_EXECUTOR_TOKEN,
+  ServerActionToken,
+} from '@distrojs/server-action/core';
+import { SERVER_DATA_MANAGER, SSR_ACTION_RECORDER_TOKEN, ServerDataManager } from '@distrojs/server-action/client';
+
+// ---- fake transport: every call is recorded and resolved manually by the scenario ----
+// Abort semantics under test control: the fake only MARKS the signal (like a server that keeps
+// computing after the socket died) — the scenario then either resolves the zombie (pinning the
+// generation discard) or rejects it like real fetch would (pinning the manager's swallow).
+interface IPendingCall {
+  hash: string;
+  signal?: AbortSignal;
+  resolve: (r: IServerActionResult) => void;
+  reject: (e: unknown) => void;
+}
+
+export class FakeExecutor {
+  readonly calls: Array<{ fullId: string; actionName: string; input: unknown; signal?: AbortSignal }> = [];
+
+  private readonly pending: IPendingCall[] = [];
+
+  executeServerAction = <TOutput,>(options: IExecuteServerActionOptions): Promise<IServerActionResult<TOutput>> => {
+    this.calls.push({
+      fullId: options.request.fullId,
+      actionName: options.request.actionName,
+      input: options.request.input,
+      signal: options.signal,
+    });
+    return new Promise((resolve, reject) => {
+      this.pending.push({
+        hash: options.requestHash,
+        signal: options.signal,
+        resolve: resolve as (r: IServerActionResult) => void,
+        reject,
+      });
+    });
+  };
+
+  countFor(match: string): number {
+    return this.calls.filter((c) => `${c.actionName}#${JSON.stringify(c.input)}`.includes(match)).length;
+  }
+
+  abortedFor(hashMatch: string): number {
+    return this.pending.filter((p) => p.hash.includes(hashMatch) && p.signal?.aborted).length;
+  }
+
+  private take(hashMatch: string, aborted: boolean): IPendingCall {
+    const i = this.pending.findIndex((p) => p.hash.includes(hashMatch) && !!p.signal?.aborted === aborted);
+    if (i < 0) throw new Error(`no ${aborted ? 'aborted' : 'live'} pending request matching "${hashMatch}"`);
+    return this.pending.splice(i, 1)[0];
+  }
+
+  resolve(hashMatch: string, result: Omit<IServerActionResult, 'requestHash'>): void {
+    const p = this.take(hashMatch, false);
+    p.resolve({ requestHash: p.hash, ...result });
+  }
+
+  /** the zombie landing: an ABORTED request whose response arrives anyway */
+  resolveAborted(hashMatch: string, result: Omit<IServerActionResult, 'requestHash'>): void {
+    const p = this.take(hashMatch, true);
+    p.resolve({ requestHash: p.hash, ...result });
+  }
+
+  /** what real fetch does on abort */
+  rejectAborted(hashMatch: string): void {
+    const p = this.take(hashMatch, true);
+    p.reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
+  }
+}
+
+// ---- tokens under test ----
+const echoToken = new ServerActionToken<{ q: string }, { a: string }>({
+  actionName: 'echo',
+  serverModuleName: 'srv',
+  tags: ['echo'],
+});
+const bumpToken = new ServerActionToken<{ v: number }, { done: boolean }>({
+  actionName: 'bump',
+  serverModuleName: 'srv',
+  invalidates: ['echo'],
+});
+
+// structural parameter instead of ServerData<unknown, unknown>: guard methods (`this is ...`) on
+// an unknown instance collapse the negated branch into never, and typed instances are invariant in TIn
+const stateOf = (d: { isIdle(): boolean; isLoading(): boolean; isSuccess(): boolean }) => d.isIdle() ? 'idle' : d.isLoading() ? 'loading' : d.isSuccess() ? 'success' : 'error';
+
+function Echo({ q, id, suspense }: { q: string; id: string; suspense?: boolean }) {
+  const data = useServerAction({ token: echoToken, input: { q }, suspense });
+  return (
+    <div data-id={id}
+         data-state={stateOf(data)}>
+      {data.isSuccess() ? `ok:${data.serverData ? data.serverData.a : 'void'}` : stateOf(data)}
+      {data.isError() ? `:${data.serverError.code}` : ''}
+    </div>
+  );
+}
+
+function Bump() {
+  const m = useServerAction({ token: bumpToken, start: EServerActionStart.START_MANUAL });
+  return (
+    <button type="button"
+            data-id="bump"
+            data-state={stateOf(m)}
+            onClick={() => m.start!({ v: 1 })}>
+      bump
+    </button>
+  );
+}
+
+// ---- helpers ----
+const REFERENCE = { namespace: 'ed', name: 'ui', version: '0.0.1', type: 'component' };
+
+function check(cond: unknown, msg: string): void {
+  if (!cond) throw new Error(`FAIL: ${msg}`);
+}
+
+async function until(what: string, cond: () => boolean, timeoutMs = 3000): Promise<void> {
+  const startedAt = Date.now();
+  while (!cond()) {
+    if (Date.now() - startedAt > timeoutMs) throw new Error(`TIMEOUT waiting for: ${what}`);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+export async function run(log: (line: string) => void): Promise<void> {
+  const fake = new FakeExecutor();
+  const di = new DiContainer();
+  di.registerServices(ServerDataManager);
+  di.registerValueOfToken(SERVER_ACTION_EXECUTOR_TOKEN, fake);
+  di.registerValueOfToken(EXECUTION_ENV_TOKEN, 'browser');
+  di.registerValueOfToken(SSR_ACTION_RECORDER_TOKEN, null); // browser: no ssr recorder
+  const manager = di.getByToken(SERVER_DATA_MANAGER) as ServerDataManager;
+
+  // white-box peek at entry subscriptions: uSES subscribes in an EFFECT, and preact flushes effects
+  // via rAF after a SYNC render — a scenario must not unmount before the subscription actually landed
+  const listenersOf = (keyMatch: string): number => {
+    const entries = (manager as unknown as { entries: Map<string, { listeners: Set<unknown> }> }).entries;
+    for (const [k, e] of entries) if (k.includes(keyMatch)) return e.listeners.size;
+    return -1;
+  };
+
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const attr = (id: string, name: string) => host.querySelector(`[data-id="${id}"]`)?.getAttribute(name);
+  const text = (id: string) => host.querySelector(`[data-id="${id}"]`)?.textContent ?? '';
+
+  const root = createRoot(host);
+  root.render(
+    <ProvideDi di={di}>
+      <ProvideComponent reference={REFERENCE}>
+        <Echo q="x"
+              id="a" />
+        <Echo q="x"
+              id="b" />
+        <Echo q="y"
+              id="c" />
+        <Echo q="err"
+              id="e" />
+        <Echo q="void"
+              id="v" />
+        <Suspense fallback={<div data-id="sus-fallback">fallback</div>}>
+          <Echo q="s"
+                id="s"
+                suspense />
+        </Suspense>
+        <Bump />
+      </ProvideComponent>
+    </ProvideDi>,
+  );
+
+  // 1) query dedupe by key: a+b share one request; distinct inputs are distinct requests
+  await until('initial loading states', () => attr('a', 'data-state') === 'loading' && attr('c', 'data-state') === 'loading');
+  check(fake.countFor('echo#{"q":"x"}') === 1, `same-key queries deduped (got ${fake.countFor('echo#{"q":"x"}')})`);
+  check(fake.countFor('echo#{"q":"y"}') === 1, 'distinct input = distinct request');
+  log('✅ query: auto-start, cache key dedupe, distinct inputs');
+
+  // 2) suspense opt-in: the boundary shows the fallback while loading
+  check(host.querySelector('[data-id="sus-fallback"]') !== null, 'suspense fallback visible while loading');
+  check(host.querySelector('[data-id="s"]') === null, 'suspended content not mounted yet');
+
+  // 3) resolutions: success / shared success / error / VOID output is a success (legacy trap №3)
+  fake.resolve('{"q":"x"}', { output: { a: 'X1' } });
+  await until('a+b success', () => text('a') === 'ok:X1' && text('b') === 'ok:X1');
+  fake.resolve('{"q":"err"}', { error: { code: 'BOOM' } });
+  await until('e error', () => attr('e', 'data-state') === 'error' && text('e').includes('BOOM'));
+  fake.resolve('{"q":"void"}', {});
+  await until('v void success', () => text('v') === 'ok:void');
+  fake.resolve('{"q":"s"}', { output: { a: 'S' } });
+  await until('suspense resolved', () => text('s') === 'ok:S' && host.querySelector('[data-id="sus-fallback"]') === null);
+  fake.resolve('{"q":"y"}', { output: { a: 'Y' } });
+  await until('c success', () => text('c') === 'ok:Y');
+  log('✅ resolution: success, error code surfaced, void output = success, suspense boundary released');
+
+  // 4) mutation (START_MANUAL): idle until triggered; the input travels with start()
+  check(attr('bump', 'data-state') === 'idle', 'mutation idles before trigger');
+  const echoCallsBefore = fake.calls.filter((c) => c.actionName === 'echo').length;
+  host.querySelector('[data-id="bump"]')!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await until('bump loading', () => attr('bump', 'data-state') === 'loading');
+  const bumpCall = fake.calls.find((c) => c.actionName === 'bump');
+  check(!!bumpCall && JSON.stringify(bumpCall.input) === '{"v":1}', 'trigger input reaches the transport');
+
+  // 5) invalidation by tag: success refetches ACTIVE echo queries; stale data stays visible meanwhile
+  fake.resolve('bump#manual', { output: { done: true } });
+  await until('bump success', () => attr('bump', 'data-state') === 'success');
+  await until(
+    'echo queries refetch',
+    () => fake.calls.filter((c) => c.actionName === 'echo').length === echoCallsBefore + 5,
+  );
+  check(text('a') === 'ok:X1', 'stale success stays visible during refetch (no loading blink)');
+  fake.resolve('{"q":"x"}', { output: { a: 'X2' } });
+  await until('a+b fresh after invalidation', () => text('a') === 'ok:X2' && text('b') === 'ok:X2');
+  for (const q of ['y', 'err', 'void', 's']) fake.resolve(`{"q":"${q}"}`, { output: { a: `fresh-${q}` } });
+  await until('error entry recovered by refetch', () => text('e') === 'ok:fresh-err');
+  log('✅ mutation: manual trigger + tag invalidation → stale-while-refetch, error entry recovers');
+
+  // 6) cache hit across mounts: a NEW component on an existing key renders without a new request
+  const treeWith = (extra: ReactNode) => (
+    <ProvideDi di={di}>
+      <ProvideComponent reference={REFERENCE}>
+        <Echo q="x"
+              id="late" />
+        <Bump />
+        {extra}
+      </ProvideComponent>
+    </ProvideDi>
+  );
+  const callsBefore = fake.calls.length;
+  root.render(treeWith(null));
+  await until('late mount served from cache', () => text('late') === 'ok:X2');
+  check(fake.calls.length === callsBefore, 'no new request for a cached key');
+  log('✅ cache: late mount served from the existing entry, zero requests');
+
+  // 7) invalidation DURING an in-flight refetch (the race the old !inflight guard swallowed):
+  //    the pre-write try is cancelled on the wire, its zombie landing is discarded by generation
+  const clickBump = () => host.querySelector('[data-id="bump"]')!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  const xCalls = () => fake.countFor('echo#{"q":"x"}');
+  const xBefore = xCalls();
+  clickBump();
+  fake.resolve('bump#manual', { output: { done: true } });
+  await until('x refetch #1 in flight', () => xCalls() === xBefore + 1);
+  check(text('late') === 'ok:X2', 'stale success visible while refetch #1 flies');
+  clickBump();
+  fake.resolve('bump#manual', { output: { done: true } });
+  await until('x refetch #2 supersedes #1', () => xCalls() === xBefore + 2);
+  check(fake.abortedFor('{"q":"x"}') === 1, 'superseded pre-write try cancelled on the wire');
+  fake.resolveAborted('{"q":"x"}', { output: { a: 'ZOMBIE' } });
+  await new Promise((r) => setTimeout(r, 30));
+  check(text('late') === 'ok:X2', 'zombie landing discarded by generation (stale still shown)');
+  fake.resolve('{"q":"x"}', { output: { a: 'X3' } });
+  await until('newest generation wins', () => text('late') === 'ok:X3');
+  log('✅ cancellation: invalidate-during-inflight aborts + orphans the stale try, newest wins');
+
+  // 8) unmount with a request in flight → cancelled; remount → revived. Same axis covers a hook
+  //    switching cache keys (debounced-search style): the old key's entry loses its last listener.
+  root.render(treeWith(<Echo q="z"
+                             id="z" />));
+  await until('z starts loading', () => attr('z', 'data-state') === 'loading');
+  check(fake.countFor('echo#{"q":"z"}') === 1, 'fresh key fires one request');
+  await until('z subscription flushed', () => listenersOf('{"q":"z"}') === 1);
+  root.render(treeWith(null));
+  await until('z cancelled after unmount', () => fake.abortedFor('{"q":"z"}') === 1);
+  fake.rejectAborted('{"q":"z"}'); // what real fetch does on abort — the manager must swallow it
+  root.render(treeWith(<Echo q="z"
+                             id="z2" />));
+  await until('z revived on remount', () => fake.countFor('echo#{"q":"z"}') === 2);
+  fake.resolve('{"q":"z"}', { output: { a: 'Z' } });
+  await until('revived request lands', () => text('z2') === 'ok:Z');
+  log('✅ cancellation: unmount aborts the orphaned request, remount revives with a fresh one');
+
+  root.unmount();
+  host.remove();
+}

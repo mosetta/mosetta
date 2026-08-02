@@ -1,0 +1,41 @@
+{
+  "name": "@distrojs/integration-tests",
+  "version": "0.0.1",
+  "private": true,
+  "description": "System integration suite: builds fixtures with the real CLI and pins the whole stack end to end (each test runs the real process).",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@distrojs/build": "workspace:*",
+    "@distrojs/content": "workspace:*",
+    "@distrojs/core": "workspace:*",
+    "@distrojs/di": "workspace:*",
+    "@distrojs/editor": "workspace:*",
+    "@distrojs/react": "workspace:*",
+    "@distrojs/router": "workspace:*",
+    "@distrojs/runtime": "workspace:*",
+    "@distrojs/server": "workspace:*",
+    "@distrojs/server-action": "workspace:*",
+    "@distrojs/ui": "workspace:*",
+    "@distrojs/ui-kit-react": "workspace:*",
+    "@rollup/browser": "4.62.3",
+    "esbuild-wasm": "0.24.2",
+    "preact": "^10",
+    "preact-render-to-string": "^6",
+    "react": "*",
+    "react-dom": "*",
+    "scheduler": "*"
+  },
+  "devDependencies": {
+    "@distrojs/cli": "workspace:*",
+    "@types/react": "*",
+    "@types/react-dom": "*",
+    "esbuild": "^0.24",
+    "jsdom": "^29.1.1",
+    "lightningcss-wasm": "^1.30.1",
+    "systemjs": "^6.15.1",
+    "vitest": "^3.2.0"
+  }
+}

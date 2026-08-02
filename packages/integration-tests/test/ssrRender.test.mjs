@@ -1,0 +1,222 @@
+// SSR epic stage 3 — the REAL server render, end to end in node: CLI-built artifacts (ssr grain +
+// named-register modules + deps), the page closure composed as siblings (temp dir + file://, the
+// workerd module-registry emulation), the mini-System linking through the version-policy resolver,
+// and the app's Component STREAMED into #root. Pins: markup of a real component inside #root,
+// node-settings flow, asset URLs from the substituted import.meta.url, css links, holder global,
+// and the degrade-to-shell path on broken closures.
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import esbuild from 'esbuild';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { build } from '../../build/src/build.mjs';
+import { nodeBinding } from './harness/buildBinding.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const APP = '_ns_renderfx_t_component_n_main_v_0_0_1';
+const SSR = '_ns_renderfx_t_ssr_n_main_v_0_0_1';
+const HELLO = '_ns_renderfx_t_component_n_hello_v_0_0_1';
+const HEADMETA = '_ns_renderfx_t_component_n_headmeta_v_0_0_1';
+const ACTIONDEMO = '_ns_renderfx_t_component_n_actiondemo_v_0_0_1';
+
+describe('SSR render stage 3 (real server render into #root)', () => {
+  const PAGE = {
+    id: 'srv',
+    reference: APP,
+    pattern: '/',
+    ssr: true,
+    children: [
+      { id: 'n1', reference: HELLO, children: [], settings: { greeting: 'ssr-greetings' } },
+      { id: 'n2', reference: HEADMETA, children: [], settings: { content: 'ssr-meta-content' } },
+      { id: 'n3', reference: ACTIONDEMO, children: [], settings: {} },
+    ],
+  };
+
+  let state = null;
+  let artifactPath = null;
+  let actionCalls = 0;
+  let actionServer = null;
+  let requestOrigin = '';
+  let server = null;
+  let origin = '';
+  let CLIENT_MODULES = [];
+  let PROVIDERS = null;
+  let ENV = null;
+  let dirSeq = 0;
+  let tmp = '';
+  let contentSrv = null;
+
+  // compose an isolate exactly like the runner would: entry + closure siblings in a fresh dir
+  async function composeSsr({ clientModules = CLIENT_MODULES, drop = [] } = {}) {
+    const dir = path.join(tmp, String(dirSeq++));
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'module.js'), state.fs.get(`private/modules/${SSR}/${SSR}.js`));
+    for (const name of clientModules) {
+      if (drop.includes(name)) continue;
+      const code = state.fs.get(`public/${artifactPath(name.replace(/\.js$/, ''))}`);
+      expect(code, `artifact for ${name} exists in the build`).toBeTruthy();
+      fs.writeFileSync(path.join(dir, name), code);
+    }
+    return (await import(pathToFileURL(path.join(dir, 'module.js')).href)).default;
+  }
+
+  beforeAll(async () => {
+    state = await build(path.join(here, 'fixtures', 'renderapp'), { ...nodeBinding, log: () => {} });
+
+    // closure via the REAL strategy pieces (@distrojs/server router/closure)
+    const closureSrc = await esbuild.build({
+      entryPoints: [path.resolve(here, '..', '..', 'server', 'src', 'router', 'closure.ts')],
+      bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
+    });
+    const closureMod =
+      await import(`data:text/javascript;base64,${Buffer.from(closureSrc.outputFiles[0].text).toString('base64')}`);
+    artifactPath = closureMod.artifactPath;
+
+    // the runner-origin twin: server-executed actions POST to the SAME endpoint
+    // the browser uses, resolved absolutely against the ORIGINAL request's origin
+    actionServer = http.createServer((req, res) => {
+      if (req.method === 'POST' && req.url.startsWith('/api/server-action/')) {
+        actionCalls += 1;
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ answer: 'srv-answer' }));
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise((r) => actionServer.listen(0, '127.0.0.1', r));
+    requestOrigin = `http://127.0.0.1:${actionServer.address().port}`;
+
+    // a provider over the in-memory build (styles.json + anything else the isolate fetches)
+    server = http.createServer((req, res) => {
+      const file = state.fs.get(`public${new URL(req.url, 'http://x').pathname}`);
+      if (file === undefined) { res.writeHead(404).end(); return; }
+      res.writeHead(200).end(file);
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    origin = `http://127.0.0.1:${server.address().port}/`;
+
+    // the graph from the unified catalog
+    const graph = Object.fromEntries(JSON.parse(state.fs.get('public/modules.json')).map((e) => [e.id, e.dependencies ?? []]));
+    const closure = closureMod.resolveClosure(closureMod.collectSsrRefs(PAGE), graph);
+    CLIENT_MODULES = closure.map((id) => `${id}.js`);
+
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-ssr-render-'));
+
+    PROVIDERS = [{ publicBase: origin, modules: JSON.parse(state.fs.get('public/modules.json')) }];
+    ENV = {
+      PROVIDERS,
+      PAGE,
+    };
+  }, 120_000);
+
+  afterAll(() => {
+    contentSrv?.close();
+    actionServer?.close();
+    server?.close();
+    // undici keep-alive to the mock provider — drop lingering connections
+    actionServer?.closeAllConnections?.();
+    server?.closeAllConnections?.();
+    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it('streams the Component into #root: markup + settings + assets + head tag + executed action', async () => {
+    const ssr = await composeSsr();
+    const res = await ssr.fetch(new Request(`${requestOrigin}/`), ENV);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    const root = html.slice(html.indexOf('<div id="root"'), html.indexOf('</body>'));
+    expect(root.includes('hello-box') && root.includes('Hello from distrojs'),
+      'the hello module\'s markup is INSIDE #root — real server render, not a shell').toBeTruthy();
+    expect(root.includes('ssr-greetings'), 'node-settings flow through the server render').toBeTruthy();
+    expect(root.includes(`${origin}modules/${HELLO}/icon`),
+      'asset URL resolved via the substituted import.meta.url (provider URL, workerd has none)').toBeTruthy();
+    expect(html.includes('id="pageContent"') && html.includes('"hostBase"'),
+      'shell envelope intact around the rendered app').toBeTruthy();
+    // new-style boot — the loader rides the root script facet's folder on the PROVIDER
+    // (immutable URL, no ?v=), the content-store runtime files are gone from the shell
+    expect(html.includes(`${origin}modules/_ns_renderfx_t_script_n_main_v_0_0_1/system.js`),
+      'loader from the root script facet folder (provider, version-qualified)').toBeTruthy();
+    expect(!html.includes('http://content:9/'), 'no content-store runtime references on a new-style page').toBeTruthy();
+    expect(!/\$R[CX]|<template|div hidden/.test(html),
+      'buffered render: everything inline, no client-patch machinery in the shipped html').toBeTruthy();
+    const head = html.slice(0, html.indexOf('</head>'));
+    expect(
+      head.includes('name="headmeta-demo"') && head.includes('content="ssr-meta-content"')
+        && head.includes('data-distro-head-key="headmeta-demo"'),
+      'module addToHead during render → keyed tag INSIDE <head> (DI channel through Component props)',
+    ).toBeTruthy();
+    expect(root.includes('headmeta-box') && root.includes('ssr-meta-content'),
+      'the head-writing module rendered its body too').toBeTruthy();
+    // the action EXECUTED during the server render (suspense-throw waited for
+    // the data), and its result rode the head channel into the cache script
+    expect(root.includes('action-answer=srv-answer'), 'the page ships with the action DATA in #root').toBeTruthy();
+    expect(!root.includes('action-loading'), 'no Loading state in the shipped html — the render waited').toBeTruthy();
+    // the START axis: the FROM_CLIENT query ships as Loading and did NOT hit the endpoint —
+    // exactly one call, the FROM_SERVER one
+    expect(root.includes('client-action=loading'), 'START_FROM_CLIENT ships its Loading stub').toBeTruthy();
+    expect(actionCalls, 'the isolate hit the runner-origin endpoint exactly once (FROM_SERVER only)').toBe(1);
+    expect(head.includes('id="distroActionCache"') && head.includes('data-distro-head-key="distro-action-cache"'),
+      'the action cache script shipped inside <head>').toBeTruthy();
+    expect(head.includes('srv-answer') && head.includes('/greet#'),
+      'the cache carries the result under the canonical query key').toBeTruthy();
+    const cacheScript = head.slice(head.indexOf('id="distroActionCache"'), head.indexOf('</script>', head.indexOf('id="distroActionCache"')));
+    expect(!cacheScript.includes('client'),
+      'the FROM_CLIENT query is NOT in the cache — it never ran on the server').toBeTruthy();
+    expect(!head.includes('evil-meta'),
+      'a module write under the RESERVED key was ignored — the cache script is not clobbered').toBeTruthy();
+  });
+
+  it('degrades a broken closure (missing sibling) to the empty-#root shell, never 500', async () => {
+    const ssr = await composeSsr({ drop: [`${HELLO}.js`] });
+    const res = await ssr.fetch(new Request('http://render:3000/'), ENV);
+    expect(res.status, 'SSR failure is an optimization failure — not an error').toBe(200);
+    const html = await res.text();
+    expect(html.includes('<div id="root"></div>'), 'degraded to the EMPTY shell (client will render)').toBeTruthy();
+  });
+
+  // shell-only parity: a non-ssr page is the degenerate case (the signal is an
+  // empty COMPUTED closure, a separate CLIENT_MODULES no longer exists)
+  it('renders a non-ssr page as the degenerate shell (empty #root)', async () => {
+    const ssr = await composeSsr({ clientModules: [] });
+    const bare = { ...ENV, PAGE: { ...PAGE, ssr: false } };
+    const res = await ssr.fetch(new Request('http://render:3000/'), bare);
+    const html = await res.text();
+    expect(html.includes('<div id="root"></div>'), 'no closure → empty #root, exactly the old shell').toBeTruthy();
+  });
+
+  // PREVIEW through the same ssr flow: the isolate renders the PER-REQUEST draft — a
+  // settings edit is visible on the next request of the SAME isolate (the doc is never baked)
+  it('previews via the same ssr flow: server markup + preview mark; edits visible per request', async () => {
+    const draft = { ...PAGE, id: 'prev' };
+    contentSrv = http.createServer((req, res) => {
+      if (new URL(req.url, 'http://x').pathname === '/content/pages/prev/versions/7.json') {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(draft));
+      } else res.writeHead(404).end();
+    });
+    await new Promise((r) => contentSrv.listen(0, '127.0.0.1', r));
+    const contentPrivate = `http://127.0.0.1:${contentSrv.address().port}/content/`;
+
+    const ssr = await composeSsr();
+    // PAGE is the composition doc (linking), PREVIEW is an explicit mode, the render is
+    // per-request; the draft arrives through a content PROVIDER, same source key
+    const CONTENT_PROVIDER = {
+      name: 't', store: 'content', intent: 'read',
+      connector: { transport: 's3', endpoint: contentPrivate.replace(/content\/$/, ''), bucket: 'content' },
+    };
+    const env = { PROVIDERS, CONTENT_PROVIDER, PAGE: { ...PAGE, id: 'prev' }, PREVIEW: true };
+    const first = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.7`), env)).text();
+    const firstRoot = first.slice(first.indexOf('<div id="root"'), first.indexOf('<script src=', first.indexOf('<div id="root"')));
+    expect(firstRoot.includes('ssr-greetings'), 'preview renders the draft SERVER-SIDE (same ssr flow)').toBeTruthy();
+    expect(firstRoot.includes('action-answer=srv-answer'), 'preview executes actions too (WYSIWYG)').toBeTruthy();
+    expect(first.includes('window.__distrojsPreview=true'), 'preview mark still present').toBeTruthy();
+    expect(first.includes('"ssrRendered":true'), 'envelope: the server rendered the preview').toBeTruthy();
+
+    // the draft mutates under its rev (autosave) — the SAME isolate must show the edit
+    draft.children[0].settings.greeting = 'ssr-edited-greeting';
+    const second = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.7`), env)).text();
+    expect(second.includes('ssr-edited-greeting') && !second.slice(second.indexOf('<div id="root"')).includes('"greeting":"ssr-greetings"'),
+      'per-request doc: the settings edit is server-rendered by the SAME cached isolate').toBeTruthy();
+    contentSrv.close();
+  });
+});

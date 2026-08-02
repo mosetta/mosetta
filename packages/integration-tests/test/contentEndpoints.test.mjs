@@ -1,0 +1,108 @@
+// Content channel v2: folder-per-entity CRUD + the revision state machine at the
+// trust boundary, pinned against the REAL dev-worker content channel — an earlier
+// version pinned a node harness double instead of what ships to the user.
+// Native-vitest form: the dev worker boots in beforeAll and dies
+// in afterAll; every former ✅-phase is a named it() visible to the reporter.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startDev } from '../../cli/src/dev.mjs';
+import { nodeBinding } from './harness/buildBinding.mjs';
+import { freePort } from './harness/freePort.mjs';
+import { signedFetch } from './harness/sign.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.join(here, 'fixtures', 'serverbuild'); // any small buildable root — content lives in contentRoot
+
+describe('content endpoints v2 (real dev worker)', () => {
+  const page = { id: 'home', reference: '_ns_demo_t_component_n_main_v_0_0_1', pattern: '/', children: [] };
+
+  let dev = null;
+  let contentRoot = '';
+
+  function url(rel) {
+    return `${dev.origin}/__distrojs__/content/${rel}`;
+  }
+
+  // dev is closed by default: the content channel requires a signature — use the write key
+  function sfetch(rel, init) {
+    return signedFetch(url(rel), init, dev.keys.write);
+  }
+
+  function putJson(rel, json) {
+    return sfetch(rel, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(json),
+    });
+  }
+
+  beforeAll(async () => {
+    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-endpoints-'));
+    dev = await startDev({ ...nodeBinding, root, port: await freePort(), contentRoot, typecheck: false });
+  }, 120_000);
+
+  afterAll(async () => {
+    await dev?.shutdown();
+    fs.rmSync(contentRoot, { recursive: true, force: true });
+  });
+
+  it('lists an empty store and 404s a missing meta', async () => {
+    expect(await (await sfetch('pages/')).json()).toEqual([]);
+    expect((await sfetch('pages/home/page.json')).status).toBe(404);
+  });
+
+  it('creates meta + version on the folder-per-entity layout', async () => {
+    expect((await putJson('pages/home/page.json', { live: null, versions: { 1: 'draft' } })).status).toBe(200);
+    expect((await putJson('pages/home/versions/1.json', page)).status).toBe(200);
+    expect(await (await sfetch('pages/')).json()).toEqual(['home']);
+    expect(await (await sfetch('pages/home/versions/1.json')).json()).toEqual(page);
+    expect(fs.existsSync(path.join(contentRoot, 'pages', 'home', 'versions', '1.json')), 'written to source folder').toBe(true);
+  });
+
+  it('protects a published revision through version AND meta endpoints', async () => {
+    // publish via meta rewrite (draft→published is a legal transition)
+    expect((await putJson('pages/home/page.json', { live: 1, versions: { 1: 'published' } })).status).toBe(200);
+
+    // published revision is immutable: no rewrite, no delete
+    expect((await putJson('pages/home/versions/1.json', page)).status, 'write to published').toBe(409);
+    expect((await sfetch('pages/home/versions/1.json', { method: 'DELETE' })).status, 'delete published').toBe(409);
+    // ...and the meta cannot resurrect or drop it
+    expect((await putJson('pages/home/page.json', { live: null, versions: { 1: 'draft' } })).status, 'published → draft').toBe(409);
+    expect((await putJson('pages/home/page.json', { live: null, versions: {} })).status, 'dropping published').toBe(409);
+  });
+
+  it('allows draft→published→archived and rejects resurrection', async () => {
+    expect((await putJson('pages/home/page.json', { live: 1, versions: { 1: 'published', 2: 'draft' } })).status).toBe(200);
+    expect((await putJson('pages/home/versions/2.json', { ...page, pattern: '/v2' })).status).toBe(200);
+    expect((await putJson('pages/home/page.json', { live: 2, versions: { 1: 'archived', 2: 'published' } })).status).toBe(200);
+    // archived stays archived
+    expect((await putJson('pages/home/page.json', { live: 1, versions: { 1: 'published', 2: 'archived' } })).status, 're-publishing archived').toBe(409);
+  });
+
+  it('rejects insane metas: two published, dangling live, bad revision key', async () => {
+    expect((await putJson('pages/home/page.json', { live: 2, versions: { 1: 'archived', 2: 'published', 3: 'published' } })).status).toBe(409);
+    expect((await putJson('pages/home/page.json', { live: 3, versions: { 1: 'archived', 2: 'published' } })).status).toBe(409);
+    expect((await putJson('pages/home/page.json', { live: 2, versions: { 1: 'archived', 2: 'published', x: 'draft' } })).status).toBe(409);
+  });
+
+  it('enforces path discipline: traversal, naming, kind mismatch, legacy paths, methods', async () => {
+    expect((await putJson('pages/../evil.json', {})).status, 'traversal').toBe(400);
+    expect((await putJson('pages/Home/page.json', {})).status, 'non-lowerCamel entity').toBe(400);
+    expect((await putJson('pages/home/prefab.json', {})).status, 'meta file must match the kind').toBe(400);
+    expect((await putJson('pages/home.json', {})).status, 'legacy flat path').toBe(400);
+    expect((await sfetch('pages/home/page.json', { method: 'POST', body: '{}' })).status, 'POST').toBe(405);
+  });
+
+  it('deletes a draft file and then the whole entity', async () => {
+    expect((await putJson('pages/home/page.json', { live: 2, versions: { 1: 'archived', 2: 'published', 3: 'draft' } })).status).toBe(200);
+    expect((await putJson('pages/home/versions/3.json', page)).status).toBe(200);
+    expect((await sfetch('pages/home/versions/3.json', { method: 'DELETE' })).status, 'draft deletable').toBe(200);
+    expect(fs.existsSync(path.join(contentRoot, 'pages', 'home', 'versions', '3.json'))).toBe(false);
+    expect((await sfetch('pages/home', { method: 'DELETE' })).status, 'entity deletable').toBe(200);
+    expect(fs.existsSync(path.join(contentRoot, 'pages', 'home')), 'entity folder removed').toBe(false);
+    expect(await (await sfetch('pages/')).json()).toEqual([]);
+  });
+});

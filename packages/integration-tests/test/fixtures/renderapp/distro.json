@@ -1,0 +1,5 @@
+{
+  "type": "library",
+  "namespace": "renderfx",
+  "libraries": ["@distrojs/ui-kit-react"]
+}

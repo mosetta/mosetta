@@ -1,0 +1,143 @@
+// Dev-loop rebuild policy: content json is written by the EDITOR itself — a reload would kill
+// its session. So a content edit = SILENT rebuild, a code edit = rebuild + reload signal.
+// The test drives the LOOP (`startDevBuilder`) without any HTTP: serving and SSE are the
+// worker's job, covered by `devSinglePort`. Here — watch, rebuild, and resolution
+// freshness.
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startDevBuilder } from '../../../cli/src/devBuilder.mjs';
+import { nodeBinding } from '../harness/buildBinding.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.join(here, '..', 'fixtures', 'renderapp');
+
+const pageFile = path.join(root, 'pages', 'home', 'versions', '1.json');
+const cssFile = path.join(root, 'modules', 'hello', 'hello.styles.css');
+const distroFile = path.join(root, 'distro.json');
+const newModDir = path.join(root, 'modules', 'tempnew');
+const locallibDir = path.join(root, 'locallib');
+const fixtureLock = path.join(root, 'pnpm-lock.yaml');
+const NEW_FULL = '_ns_renderfx_t_component_n_tempnew_v_0_0_1';
+
+async function waitFor(what, cond, timeoutMs = 8000) {
+  const startedAt = Date.now();
+  while (!cond()) {
+    if (Date.now() - startedAt > timeoutMs) throw new Error(`TIMEOUT: ${what}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+describe('dev reload policy', () => {
+  let pageOriginal = null;
+  let cssOriginal = null;
+  let distroOriginal = null;
+  let builder = null;
+  // "a rebuild happened" and "it was a CODE edit" are facts of the loop itself, not HTTP
+  let rebuilds = 0;
+  let codeChanges = 0;
+  let r0 = 0;
+
+  function depKeys() { // unified catalog: dependencies.json is dead, modules.json carries the ids
+    return JSON.parse(builder.getState().fs.get('public/modules.json')).map((e) => e.id);
+  }
+
+  beforeAll(async () => {
+    pageOriginal = fs.readFileSync(pageFile, 'utf8');
+    cssOriginal = fs.readFileSync(cssFile, 'utf8');
+    distroOriginal = fs.readFileSync(distroFile, 'utf8');
+    fs.rmSync(newModDir, { recursive: true, force: true }); // leftovers of an aborted previous run
+
+    // a workspace-LIKE package for scenario 5. The resolver rides the CATALOG from the lock:
+    // a package on disk without a lock entry is a phantom, and that is policy. So
+    // the "install" is simulated honestly — by writing a `link:` edge into the NEAREST fixture
+    // lock (the scanner collects all locks up the chain, a nested project is legitimate); a
+    // node_modules symlink is no longer needed at all.
+    fs.rmSync(locallibDir, { recursive: true, force: true });
+    fs.rmSync(fixtureLock, { force: true });
+    fs.mkdirSync(locallibDir, { recursive: true });
+    fs.writeFileSync(path.join(locallibDir, 'package.json'),
+      JSON.stringify({ name: 'locallib', version: '1.0.0', type: 'module', exports: { './a': './a.js' } }));
+    fs.writeFileSync(path.join(locallibDir, 'a.js'), 'export const A = \'from-a\';\n');
+    fs.writeFileSync(path.join(locallibDir, 'b.js'), 'export const B = \'from-b\';\n');
+    fs.writeFileSync(fixtureLock,
+      'lockfileVersion: \'9.0\'\n'
+      + 'importers:\n'
+      + '  .:\n'
+      + '    dependencies:\n'
+      + '      locallib:\n'
+      + '        specifier: link:locallib\n'
+      + '        version: link:locallib\n');
+
+    builder = await startDevBuilder({
+      ...nodeBinding,
+      root,
+      onRebuild: (_state, { codeChange }) => {
+        rebuilds += 1;
+        if (codeChange) codeChanges += 1;
+      },
+    });
+    r0 = rebuilds;
+  }, 120_000);
+
+  afterAll(() => {
+    if (pageOriginal !== null) fs.writeFileSync(pageFile, pageOriginal);
+    if (cssOriginal !== null) fs.writeFileSync(cssFile, cssOriginal);
+    if (distroOriginal !== null) fs.writeFileSync(distroFile, distroOriginal);
+    fs.rmSync(newModDir, { recursive: true, force: true });
+    fs.rmSync(fixtureLock, { force: true });
+    fs.rmSync(locallibDir, { recursive: true, force: true });
+    builder?.close();
+  });
+
+  it('content json change → silent rebuild (no SSE reload)', async () => {
+    fs.writeFileSync(pageFile, pageOriginal.trimEnd() + '\n');
+    await waitFor('silent rebuild after content change', () => rebuilds > r0);
+    await new Promise((r) => setTimeout(r, 500)); // grace: a wrong reload would land here
+    expect(codeChanges, 'content edit is NOT marked as a code edit — no browser reload').toBe(0);
+  });
+
+  it('code change → rebuild marked as a code edit (reload signal)', async () => {
+    fs.writeFileSync(cssFile, cssOriginal + '\n/* touched by devReload test */\n');
+    await waitFor('rebuild after code edit', () => codeChanges > 0);
+    expect(rebuilds, 'code change also rebuilt').toBeGreaterThan(r0);
+  });
+
+  // checkout resilience: a brand-NEW module (entrypoint) appears mid-session → the rebuild
+  // rescans discovery from disk and starts serving its artifact, no dev-server restart
+  it('new module folder mid-session → rescan + artifact built (no restart)', async () => {
+    fs.mkdirSync(newModDir, { recursive: true });
+    fs.writeFileSync(path.join(newModDir, 'tempnew.component.tsx'),
+      'import { defineComponentModule } from \'@distrojs/react\';\n'
+      + 'export default defineComponentModule({ Component: () => <b>tempnew</b> });\n');
+    await waitFor('new module artifact appeared in the build',
+      () => builder.getState().fs.get(`public/modules/${NEW_FULL}/${NEW_FULL}.js`) !== undefined);
+  });
+
+  it('distro.json change → rebuild (composition inputs are watched)', async () => {
+    const r2 = rebuilds;
+    fs.writeFileSync(distroFile, distroOriginal.trimEnd() + '\n');
+    await waitFor('rebuild after distro.json touch', () => rebuilds > r2);
+  });
+
+  // resolution freshness: a module imports a subpath of an "installed" (= lock-recorded)
+  // package → a dependency artifact appears; then the package EXPORTS map grows mid-session,
+  // and the module imports the new subpath. The catalog is rescanned on every iteration, and
+  // package.json is read by the resolver through the port without caching — freshness by
+  // construction, no Module._readPackage patching (freshPackageReader is no longer involved)
+  it('workspace exports-map edit mid-session → fresh resolve, no restart', async () => {
+    fs.writeFileSync(path.join(newModDir, 'tempnew.component.tsx'),
+      'import { defineComponentModule } from \'@distrojs/react\';\n'
+      + 'import { A } from \'locallib/a\';\n'
+      + 'export default defineComponentModule({ Component: () => <b>{A}</b> });\n');
+    await waitFor('locallib/a dependency artifact', () => depKeys().some((k) => k.includes('locallib_a')));
+    fs.writeFileSync(path.join(locallibDir, 'package.json'),
+      JSON.stringify({ name: 'locallib', version: '1.0.0', type: 'module', exports: { './a': './a.js', './b': './b.js' } }));
+    fs.writeFileSync(path.join(newModDir, 'tempnew.component.tsx'),
+      'import { defineComponentModule } from \'@distrojs/react\';\n'
+      + 'import { B } from \'locallib/b\';\n'
+      + 'export default defineComponentModule({ Component: () => <b>{B}</b> });\n');
+    await waitFor('locallib/b resolved after mid-session exports-map edit', () => depKeys().some((k) => k.includes('locallib_b')));
+  });
+});

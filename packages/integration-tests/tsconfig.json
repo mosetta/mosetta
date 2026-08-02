@@ -1,0 +1,18 @@
+{
+  "extends": "../core/tsconfig.base.json",
+  "compilerOptions": {
+    "types": [],
+    "noEmit": true,
+    // fixtures are built by esbuild/CLI without tsc emit — decorator metadata does not exist at
+    // runtime, and enabling it requires import type for types in decorated signatures (TS1272)
+    "emitDecoratorMetadata": false,
+    // fixtures and the harness import TS sources of sibling packages directly (esbuild/CLI builds them)
+    "rootDir": "../.."
+  },
+  // the server's runtime.d.ts carries ambient types for the @distrojs/runtime js modules (otherwise
+  // resolution falls through to raw .js and types like IRuntimeResolver are not found)
+  "include": ["test/**/*.ts", "test/**/*.tsx", "../server/src/ssr/runtime.d.ts"],
+  // the typecheck fixture carries a DELIBERATE type error (pins the `distrojs build` gate) —
+  // it has its own tsconfig, our gate does not check it
+  "exclude": ["test/fixtures/typecheck"]
+}

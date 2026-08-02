@@ -1,0 +1,179 @@
+// The shell as a DEGENERATE SSR CASE. defineSsrModule (the ssr facet of an app module)
+// renders the <html> shell via react.createElement + renderToReadableStream — byte-for-byte the
+// same CONTRACT the string ShellRenderer served (scripts, pageContent JSON, empty #root, preview
+// mark, livereload by flag), but as a regular module of the protocol composed by the runner with
+// the universal glue. Exercised on REAL CLI-built artifacts (default grain + custom override).
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildSsrModule } from '../../build/src/buildServer.mjs';
+import { nodeBinding } from './harness/buildBinding.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const { fileSystem } = nodeBinding;
+const buildOpts = { resolver: nodeBinding.resolver, engine: nodeBinding.engine, frameworkDir: nodeBinding.frameworkDir };
+const importCode = (code) =>
+  import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+
+const PAGE = {
+  id: 'home',
+  reference: '_ns_app_t_component_n_main_v_0_0_1',
+  pattern: '/',
+  children: [{ id: 'n1', reference: '_ns_x_t_component_n_hero_v_1', children: [] }],
+};
+const DRAFT = { id: 'home', pattern: '/', children: [{ id: 'n2', reference: '_ns_x_t_component_n_draftonly_v_1', children: [] }] };
+
+describe('shell as a degenerate ssr module', () => {
+  let dflt = null;
+  let ssr = null;
+  let previewServer = null;
+
+  beforeAll(async () => {
+    // build the DEFAULT grain (no <name>.ssr.tsx next to the root component file)
+    dflt = await buildSsrModule(
+      fileSystem,
+      { file: path.join(here, 'fixtures', 'renderapp', 'modules', 'main', 'main.component.tsx'), name: 'main', namespace: 'renderfx', version: '0.0.1' },
+      buildOpts,
+    );
+    ({ default: ssr } = await importCode(dflt.jsCode));
+  }, 120_000);
+
+  afterAll(() => {
+    previewServer?.close();
+  });
+
+  it('builds the default ssr grain (react + react-dom/server bundled in)', () => {
+    expect(dflt.custom, 'renderapp has no ssr grain → default generated').toBe(false);
+    expect(dflt.full, 'ssr facet shares ns/name/version, type differs').toBe('_ns_renderfx_t_ssr_n_main_v_0_0_1');
+    expect(/^\s*import\s/m.test(dflt.jsCode), 'self-contained monolith').toBe(false);
+    expect(/process\.env\.NODE_ENV/.test(dflt.jsCode), 'NODE_ENV inlined (workerd has no process)').toBe(false);
+  });
+
+  it('renders the live shell: doctype, hostBase stamp, empty #root, no livereload, no boot scripts without a facet', async () => {
+    // live mode: env.PAGE → the shell (livereload lives in the dev prolog, not the shell)
+    const res = await ssr.fetch(new Request('http://render:3000/'), {
+      PROVIDERS: [{ publicBase: 'http://prov:4321/' }], PAGE,
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
+    const html = await res.text();
+    expect(html.startsWith('<!doctype html>'), 'doctype prepended to the react stream').toBe(true);
+    // an unreachable provider manifest → root facet unknown → NO boot scripts at all
+    // (page data still embedded; the fetch path warns) — no root-level runtime files exist anymore
+    expect(
+      !html.includes('system.js') && !html.includes('bootstrap.js'),
+      'no boot scripts when the root has no listed script facet',
+    ).toBe(true);
+    expect(
+      html.includes('&quot;hostBase&quot;:&quot;http://prov:4321/&quot;') || html.includes('"hostBase":"http://prov:4321/"'),
+      'the shell enriches the embedded doc with the resolved hostBase (the stored doc stays env-agnostic)',
+    ).toBe(true);
+    expect(html.includes('id="pageContent"') && html.includes('_ns_x_t_component_n_hero_v_1'), 'page doc embedded as JSON').toBe(true);
+    expect(html.includes('<div id="root"></div>'), '#root is EMPTY — Component render joins with the SSR epic').toBe(true);
+    expect(html.includes('EventSource'), 'shell carries NO livereload (the dev prolog listens to SSE itself)').toBe(false);
+    expect(html.includes('__distrojsPreview'), 'no preview mark on live pages').toBe(false);
+  });
+
+  it('emits the new-style boot: pageContent → co-located loader → entries; preload closure + declared css', async () => {
+    // new-style boot: the provider's single modules.json carries
+    // script facets, css assets and graph edges → #pageContent first, the co-located loader,
+    // systemjs-module entries, NO bootstrap.js
+    const SCRIPTS = ['_ns_renderfx_t_script_n_main_v_0_0_1', '_ns_renderfx_t_script_n_hello_v_0_0_1'];
+    const CATALOG = [ // entry → runtime/react → react-dom/client (the preload closure walks edges)
+      { id: SCRIPTS[0], dependencies: ['_ns_package_t_package_n_a_distrojs_runtime_react_v_0_0_1'] },
+      { id: SCRIPTS[1] },
+      { id: '_ns_package_t_package_n_a_distrojs_runtime_react_v_0_0_1', reference: { type: 'package' }, dependencies: ['_ns_package_t_package_n_react-dom_client_v_19_2_0'] },
+      { id: '_ns_package_t_package_n_react-dom_client_v_19_2_0', reference: { type: 'package' } },
+      { id: '_ns_renderfx_t_component_n_hello_v_0_0_1', assets: ['_ns_renderfx_t_component_n_hello_v_0_0_1.css'] },
+    ];
+    // the catalog arrives as a SNAPSHOT in env (the isolate fetches nothing) — no http provider needed
+    const origin = 'http://prov:4321/';
+    const NEW_PAGE = {
+      id: 'home',
+      reference: '_ns_renderfx_t_component_n_main_v_0_0_1',
+      pattern: '/',
+      children: [
+        { id: 'n1', reference: '_ns_renderfx_t_component_n_hello_v_0_0_1', children: [] },
+        { id: 'n2', reference: '_ns_x_t_component_n_hero_v_1', children: [] },
+      ],
+    };
+    const res = await ssr.fetch(new Request('http://render:3000/'), {
+      PROVIDERS: [{ publicBase: origin, modules: CATALOG }], PAGE: NEW_PAGE,
+    });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    const loader = `${origin}modules/${SCRIPTS[0]}/system.js`;
+    expect(html.includes(`<script src="${loader}">`), 'loader from the ROOT script facet folder (immutable URL, no ?v=)').toBe(true);
+    expect(html.includes(`type="systemjs-module" src="${origin}modules/${SCRIPTS[0]}/${SCRIPTS[0]}.js"`), 'root script facet entry tag').toBe(true);
+    expect(html.includes(`type="systemjs-module" src="${origin}modules/${SCRIPTS[1]}/${SCRIPTS[1]}.js"`), 'child script facet entry tag').toBe(true);
+    expect(html.includes('_ns_x_t_script_n_hero_v_1'), 'module without a listed facet emits no entry').toBe(false);
+    expect(html.indexOf('id="pageContent"') < html.indexOf(loader), '#pageContent precedes the loader (the prolog reads it)').toBe(true);
+    expect(html.indexOf(loader) < html.indexOf('systemjs-module'), 'loader precedes the entries').toBe(true);
+    expect(html.includes('bootstrap.js'), 'legacy runtime refs gone from the new-style shell').toBe(false);
+    expect(html.includes('EventSource'), 'no livereload in the shell').toBe(false);
+    // the DECLARED browser closure: preload hints walk the dependency graph…
+    expect(
+      html.includes(`<link rel="preload" as="script" href="${origin}modules/${SCRIPTS[0]}/${SCRIPTS[0]}.js"`),
+      'entry artifact preloaded',
+    ).toBe(true);
+    expect(
+      html.includes(`href="${origin}modules/_ns_package_t_package_n_react-dom_client_v_19_2_0/`),
+      'TRANSITIVE dependency preloaded (graph edge of a graph edge)',
+    ).toBe(true);
+    expect(
+      html.includes(`href="${origin}modules/_ns_renderfx_t_component_n_hello_v_0_0_1/`),
+      'non-lazy tree module preloaded',
+    ).toBe(true);
+    // …and the stylesheet of a styled tree module is declared even though NOTHING was server-rendered
+    expect(
+      html.includes(`<link rel="stylesheet" href="${origin}modules/_ns_renderfx_t_component_n_hello_v_0_0_1/_ns_renderfx_t_component_n_hello_v_0_0_1.css"`),
+      'styled non-lazy module gets a shell stylesheet (not just the ssr closure)',
+    ).toBe(true);
+  });
+
+  it('renders the preview shell: per-request draft fetch, mark, 404/400 paths', async () => {
+    // preview mode: per-request draft fetch from the content-private store
+    previewServer = http.createServer((req, res) => {
+      if (new URL(req.url, 'http://x').pathname === '/__distrojs__/content/pages/home/versions/4.json') {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(DRAFT));
+      } else {
+        res.writeHead(404).end();
+      }
+    });
+    await new Promise((r) => previewServer.listen(0, '127.0.0.1', r));
+    const origin = `http://127.0.0.1:${previewServer.address().port}/`;
+    // preview content PROVIDER: ssr reads the draft via a handle keyed by the source;
+    // without credentials the request is unsigned — the mock accepts it as-is
+    const env = {
+      PROVIDERS: [{ publicBase: 'http://prov:4321/' }],
+      PREVIEW: true,
+      CONTENT_PROVIDER: { name: 't', store: 'content', intent: 'read', connector: { transport: 's3', endpoint: `${origin}__distrojs__/`, bucket: 'content' } },
+    };
+
+    const ok = await ssr.fetch(new Request('http://render:3000/?previewToken=home.4'), env);
+    expect(ok.status).toBe(200);
+    const html = await ok.text();
+    expect(html.includes('window.__distrojsPreview=true'), 'preview mark before bootstrap').toBe(true);
+    expect(html.includes('_ns_x_t_component_n_draftonly_v_1'), 'DRAFT doc rendered (fetched per request)').toBe(true);
+    expect(html.includes('EventSource'), 'no livereload inside preview').toBe(false);
+
+    expect((await ssr.fetch(new Request('http://render:3000/?previewToken=home.9'), env)).status, 'unknown revision → 404').toBe(404);
+    expect((await ssr.fetch(new Request('http://render:3000/?previewToken=zzz'), env)).status, 'malformed token → 400').toBe(400);
+    previewServer.close();
+  });
+
+  it('lets a custom ssr grain override the default', async () => {
+    // convention-with-override: a custom grain replaces the default
+    const custom = await buildSsrModule(
+      fileSystem,
+      { file: path.join(here, 'fixtures', 'routerssr', 'main.app.tsx'), name: 'main', namespace: 'rssr', version: '0.0.1' },
+      buildOpts,
+    );
+    expect(custom.custom, 'sibling <name>.ssr.tsx detected').toBe(true);
+    expect(custom.jsCode.includes('X_CUSTOM_SSR'), 'the coder grain was built instead of the default').toBe(true);
+    const { default: customSsr } = await importCode(custom.jsCode);
+    const res = await customSsr.fetch(new Request('http://x/'), { PROVIDERS: [], PAGE });
+    expect((await res.text()).startsWith('<!doctype html>'), 'custom grain renders through the same contract').toBe(true);
+  });
+});

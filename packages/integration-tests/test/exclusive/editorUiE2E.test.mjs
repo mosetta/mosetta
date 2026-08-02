@@ -1,0 +1,143 @@
+// The FULL editor loop in a browser-like environment: jsdom runs the real dev-workbench
+// page (main.app + palette + pagesPanel built from real sources), useServerAction talks through
+// workerd (Worker Loader isolate → content module → provider) and a click on "publish" flips a real
+// revision on disk — with the pages list refetching itself via tag invalidation.
+import { createRequire } from 'node:module';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { MessageChannel } from 'node:worker_threads';
+import path from 'node:path';
+import os from 'node:os';
+import fs from 'node:fs';
+import { JSDOM } from 'jsdom';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startDev } from '../../../cli/src/dev.mjs';
+import { installResolver } from '@distrojs/runtime/resolver';
+import { createModuleLoader } from '@distrojs/runtime/module-loader';
+import { freePort } from '../harness/freePort.mjs';
+import { mountRoot } from '../harness/mountRoot.mjs';
+import { nodeBinding } from '../harness/buildBinding.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, '..', '..', '..', '..', 'apps', 'online-store');
+const distro = path.join(root, 'dist', 'public');
+const require = createRequire(import.meta.url);
+
+describe('editor UI e2e (browser → useServerAction → workerd → provider → disk)', () => {
+  let contentRoot = '';
+  let dev = null;
+  let dom = null;
+  let rootEl = null;
+
+  async function until(what, cond, timeoutMs = 15000) {
+    const startedAt = Date.now();
+    while (!cond()) {
+      if (Date.now() - startedAt > timeoutMs) {
+        throw new Error(`TIMEOUT: ${what}\n--- innerHTML ---\n${rootEl.innerHTML}`);
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+
+  function status(rev) {
+    return rootEl.querySelector(`[data-page="seed"] [data-rev="${rev}"]`)?.getAttribute('data-status');
+  }
+
+  beforeAll(async () => {
+    const PORT = await freePort();
+    const WORKER_ORIGIN = `http://127.0.0.1:${PORT}`;
+
+    // seed content: one page entity with a published rev 1 and a draft rev 2 → the UI will publish rev 2
+    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-editor-ui-'));
+    const seedDoc = (marker) => ({
+      id: 'seed',
+      reference: '_ns_online-store_t_component_n_main_v_0_0_1',
+      pattern: '/seed',
+      fallback: '_ns_online-store_t_component_n_fallback_v_0_0_1',
+      children: [{ id: marker, reference: '_ns_distrojs-editor_t_component_n_palette_v_0_0_1', children: [] }],
+    });
+    fs.mkdirSync(path.join(contentRoot, 'pages', 'seed', 'versions'), { recursive: true });
+    fs.writeFileSync(
+      path.join(contentRoot, 'pages', 'seed', 'page.json'),
+      JSON.stringify({ live: 1, versions: { 1: 'published', 2: 'draft' } }),
+    );
+    fs.writeFileSync(path.join(contentRoot, 'pages', 'seed', 'versions', '1.json'), JSON.stringify(seedDoc('v1')));
+    fs.writeFileSync(path.join(contentRoot, 'pages', 'seed', 'versions', '2.json'), JSON.stringify(seedDoc('v2')));
+
+    // ONE port: dev brings up workerd with static, render AND the content channel —
+    // the editor needs exactly the channel, so the test drives the real dev, not a harness provider
+    dev = await startDev({ ...nodeBinding, root, port: PORT, contentRoot, write: true, typecheck: false });
+
+    // origin-absolute /api/... fetches from the hook must reach workerd (jsdom has no own network)
+    const nodeFetch = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = (input, init) =>
+      nodeFetch(typeof input === 'string' && input.startsWith('/') ? `${WORKER_ORIGIN}${input}` : input, init);
+
+    // the dev workbench page (devOnly) — main.app root with the palette + pagesPanel children
+    const page = JSON.parse(fs.readFileSync(path.join(distro, 'pages', 'draft.json'), 'utf8'));
+
+    dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+      url: `${WORKER_ORIGIN}/draft`,
+      pretendToBeVisual: true,
+    });
+    globalThis.window = dom.window;
+    globalThis.document = dom.window.document;
+    if (!globalThis.MessageChannel) globalThis.MessageChannel = MessageChannel;
+    // the workbench is a dockview tree now (stage 5) — jsdom lacks ResizeObserver
+    class ResizeObserverShim { observe() {} unobserve() {} disconnect() {} }
+    globalThis.ResizeObserver = ResizeObserverShim;
+    dom.window.ResizeObserver = ResizeObserverShim;
+
+    require('systemjs/dist/system-node.cjs');
+    require('systemjs/dist/extras/named-register.js'); // artifacts are NAMED registers (SSR stage 1)
+    const System = globalThis.System;
+    installResolver(System, { base: pathToFileURL(distro).href.replace(/\/?$/, '/'), config: page.settings && page.settings.versions });
+
+    const collect = (node, acc) => {
+      if (node?.reference) acc.add(node.reference);
+      for (const c of node.children || []) collect(c, acc);
+      return acc;
+    };
+    const refs = collect(page, new Set());
+    if (page.fallback) refs.add(page.fallback);
+    const loader = createModuleLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    await Promise.all([...refs].map((ref) => loader.load(ref)));
+
+    const HOLDER = '__distrojsModules__';
+    globalThis[HOLDER] = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
+    rootEl = globalThis.document.getElementById('root');
+    rootEl.setAttribute('data-modules-holder', HOLDER);
+    await mountRoot({ loader, distro, rootEl, page });
+  }, 120_000);
+
+  afterAll(async () => {
+    // SIGKILL: workerd occasionally survives SIGTERM and its stdio pipes then keep node alive forever
+    await dev?.shutdown();
+    try { fs.rmSync(contentRoot, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  it('palette: real catalog arrives through workerd (query path e2e)', async () => {
+    await until('palette shows the catalog', () => rootEl.querySelectorAll('[data-component]').length > 0);
+    const shown = [...rootEl.querySelectorAll('[data-component]')].map((el) => el.getAttribute('data-component'));
+    expect(shown.includes('_ns_distrojs-editor_t_component_n_palette_v_0_0_1'), 'palette lists itself (real catalog)').toBe(true);
+    expect(shown.includes('_ns_distrojs-editor_t_component_n_pagesPanel_v_0_0_1'), 'palette lists pagesPanel').toBe(true);
+    expect(shown.includes('_ns_online-store_t_component_n_fallback_v_0_0_1'), 'palette lists app components').toBe(true);
+  });
+
+  it('pagesPanel: revisioned entity rendered from the provider', async () => {
+    await until('pagesPanel shows the seed page', () => rootEl.querySelector('[data-page="seed"]') !== null);
+    expect(status('1'), 'rev 1 shown as published').toBe('published');
+    expect(status('2'), 'rev 2 shown as draft').toBe('draft');
+  });
+
+  it('publish click: isolate mutation → disk flip → self-refetching list (tag invalidation)', async () => {
+    // click publish → mutation through the isolate → provider flips the meta on disk →
+    // 'pages' tag invalidated → the visible list refetches ITSELF (stale-while-refetch)
+    const btn = rootEl.querySelector('[data-page="seed"] [data-action="publish"]');
+    expect(btn, 'publish button present on the draft revision').toBeTruthy();
+    btn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+
+    await until('list refetched with rev 2 live', () => status('2') === 'published' && status('1') === 'archived');
+    const metaOnDisk = JSON.parse(fs.readFileSync(path.join(contentRoot, 'pages', 'seed', 'page.json'), 'utf8'));
+    expect(metaOnDisk, 'revision flipped on disk').toEqual({ live: 2, versions: { 1: 'archived', 2: 'published' } });
+  });
+});

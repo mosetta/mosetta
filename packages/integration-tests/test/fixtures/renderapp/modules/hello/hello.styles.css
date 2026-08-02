@@ -1,0 +1,5 @@
+.hello-box {
+  padding: 16px;
+  background-image: url('./bg.svg');
+  border: 1px solid #c7d2fe;
+}

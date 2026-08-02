@@ -1,0 +1,76 @@
+// The write path: a server action WRITES a page end-to-end.
+//   POST /api/server-action/<full-id>/savePage → workerd isolate → DI-injected content repository →
+//   transport PUTs to the provider's content endpoints → provider writes the folder-per-entity source
+//   (pages/<name>/page.json meta + versions/1.json) on disk.
+// Proves: outbound-fetch from the isolate + the provider descriptor + s3 write surface. Real workerd.
+import path from 'node:path';
+import os from 'node:os';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startDev } from '../../cli/src/dev.mjs';
+import { nodeBinding } from './harness/buildBinding.mjs';
+import { freePort } from './harness/freePort.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.join(here, 'fixtures', 'sawrite'); // build root (resolves @distrojs/server-action)
+const FULL = '_ns_sa_t_server_n_store_v_0_0_1';
+
+describe('server-action write path (stage 3/4)', () => {
+  let dev = null;
+  let contentRoot = '';
+  let port = 0;
+
+  beforeAll(async () => {
+    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-content-')); // writes land here (temp)
+    port = await freePort();
+    // ONE port: dev boots a workerd that serves both rendering and the content
+    // channel — no separate provider or manual spawn anymore
+    dev = await startDev({ ...nodeBinding, root, port, contentRoot, typecheck: false });
+  }, 120_000);
+
+  afterAll(async () => {
+    // SIGKILL: workerd occasionally survives SIGTERM and its stdio pipes then keep node alive forever
+    await dev?.shutdown();
+    try { fs.rmSync(contentRoot, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  // 1) providers descriptor: "writable" is no longer a flag — the editor looks for a
+  // content provider with read-write intent (the put operation)
+  it('providers descriptor: content is read-write over s3', async () => {
+    const providers = await (await fetch(`${dev.origin}/__distrojs__/providers`)).json();
+    const content = providers.find((p) => p.store === 'content');
+    expect(content?.intent, 'dev declares a writable content provider').toBe('read-write');
+    expect(content?.connector.transport, 'content travels over the S3 entry').toBe('s3');
+  });
+
+  // 2) savePage → action runs, repository writes THROUGH the transport, provider writes source files
+  it('savePage E2E: isolate → repository → transport → provider → source files on disk', async () => {
+    const page = { pattern: '/', reference: '_ns_sa_t_component_n_x_v_0_0_1', children: [] };
+    const res = await fetch(`http://127.0.0.1:${port}/api/server-action/${FULL}/savePage`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'home', page }),
+    });
+    expect(res.status, 'savePage returns 200').toBe(200);
+    expect(await res.json(), 'action reports the created revision').toEqual({ saved: true, rev: 1 });
+
+    const meta = path.join(contentRoot, 'pages', 'home', 'page.json');
+    const written = path.join(contentRoot, 'pages', 'home', 'versions', '1.json');
+    expect(fs.existsSync(meta), 'entity meta written (folder-per-entity layout)').toBe(true);
+    expect(JSON.parse(fs.readFileSync(meta, 'utf8')), 'meta = draft rev 1').toEqual({ live: null, versions: { 1: 'draft' } });
+    expect(fs.existsSync(written), 'revision written to the source folder on disk (via isolate → provider)').toBe(true);
+    expect(JSON.parse(fs.readFileSync(written, 'utf8')), 'written content matches the input page').toEqual(page);
+  });
+
+  // 3) SECURITY: a module that did NOT opt into a transport is DENIED write access — the framework blesses none
+  it('security: non-opted-in module is denied write, nothing lands on disk', async () => {
+    const rogue = await fetch(`http://127.0.0.1:${port}/api/server-action/_ns_sa_t_server_n_rogue_v_0_0_1/rogueWrite`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'rogue' }),
+    });
+    expect(rogue.status, 'rogue action (no opt-in transport) is denied — no ambient write capability').not.toBe(200);
+    expect(fs.existsSync(path.join(contentRoot, 'pages', 'rogue')), 'rogue wrote nothing to disk').toBe(false);
+  });
+});

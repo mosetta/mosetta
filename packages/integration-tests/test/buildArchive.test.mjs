@@ -1,0 +1,105 @@
+// The portable half of the build action: its body is ONE BINARY tar
+// (scan.json + gzip-tar of sources + gzip-tars of packages + meta), unpacked into a memory FS
+// INSIDE, lock+code scan INSIDE, and the build is the same build(). Single criterion: artifacts
+// are BYTE-EQUAL to a direct local build of the same distributive.
+import assert from 'node:assert';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { build } from '../../build/src/build.mjs';
+import { scanCatalog, scanToolingCatalog } from '../../build/src/scanner.mjs';
+import { PackagesResolver } from '../../build/src/packagesResolver.mjs';
+import { buildFromArchive, unpackArchive } from '../../build/src/archive.mjs';
+import { packBuildArchive } from '../../cli/src/buildArchivePacker.mjs';
+import { nodeBinding } from './harness/buildBinding.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.join(here, 'fixtures', 'renderapp');
+const { frameworkDir, engine } = nodeBinding;
+
+describe('build archive ("sources + tarballs + scan = build")', () => {
+  let archive = null;
+  let viaArchive = null;
+  let direct = null;
+
+  it('packs the container: trusted side assembles sources + lock + closure packages', async () => {
+    archive = await packBuildArchive({ root, frameworkDir, mode: 'development' });
+    expect(archive.length > 100_000, `container assembled (${archive.length} bytes)`).toBe(true);
+    const { manifest, fileSystem: unpacked } = await unpackArchive(archive);
+    expect(manifest.root.startsWith('/repo/'), 'the world is virtual: /repo mirrors the lock layout').toBe(true);
+    expect(unpacked.exists(path.join(manifest.root, 'distro.json')), 'sources unpacked').toBe(true);
+    expect(unpacked.exists('/repo/pnpm-lock.yaml'), 'the lock arrived — the inside scan is possible').toBe(true);
+  });
+
+  it('build from the container is byte-equal to the direct build', async () => {
+    // build FROM THE CONTAINER (memory FS, scan inside) against a direct build from disk
+    viaArchive = await buildFromArchive(archive, { engine });
+    direct = await build(root, { ...nodeBinding, log: () => {} });
+
+    const a = viaArchive.fs.files;
+    const b = direct.fs.files;
+    const missing = [...b.keys()].filter((k) => !a.has(k));
+    const extra = [...a.keys()].filter((k) => !b.has(k));
+    expect(missing, 'nothing lost from the archive build').toEqual([]);
+    expect(extra, 'nothing extra in the archive build').toEqual([]);
+    let diffs = 0;
+    for (const [rel, content] of b) {
+      if (Buffer.compare(Buffer.from(a.get(rel)), Buffer.from(content)) !== 0) {
+        diffs++;
+        if (diffs <= 3) console.log(`  diverged: ${rel}`);
+      }
+    }
+    expect(diffs, `byte-level divergence in ${diffs} files`).toBe(0);
+  });
+
+  it('pages and prefabs also came from the memory world', () => {
+    expect(viaArchive.pages.length, 'pages match').toBe(direct.pages.length);
+    expect(viaArchive.prefabs.length, 'prefabs match').toBe(direct.prefabs.length);
+  });
+
+  it('distro.build.mjs in sources → loud refusal with a recipe, not a silent hook-less build', async () => {
+    // a distributive WITH distro.build.mjs (build hooks) — the isolate refuses LOUDLY instead of
+    // silently building the wrong artifacts without hooks (no foreign code runs here)
+    const hooked = await packBuildArchive({ root: path.join(here, 'fixtures', 'buildconfig'), frameworkDir, mode: 'development' });
+    await assert.rejects(() => buildFromArchive(hooked, { engine }),
+      (e) => e.message.includes('distro.build.mjs') && e.message.includes('traditional way'),
+      'the refusal must name the cause and the way out');
+  });
+
+  it('two closures: tooling lives in devDependencies and never leaks into the product one', () => {
+    // TWO CLOSURES: build-config dependencies are tools, their home is
+    // devDependencies. Checked in PROD mode, where the product policy is strict.
+    const hookedRoot = path.join(here, 'fixtures', 'hookedapp');
+    const { fileSystem } = nodeBinding;
+    const product = new PackagesResolver({
+      fileSystem,
+      catalog: scanCatalog({ fileSystem, root: hookedRoot, frameworkDir, includeDev: false }),
+    });
+    const tooling = new PackagesResolver({
+      fileSystem,
+      catalog: scanToolingCatalog({ fileSystem, root: hookedRoot, frameworkDir }),
+    });
+    // the tool sits in devDependencies (its lawful home) — the tooling closure sees it
+    expect(tooling.resolve('lightningcss-wasm', hookedRoot, ['import']).includes('lightningcss-wasm'),
+      'tooling closure resolves a devDependency of the build config').toBe(true);
+    // ...while the product one REFUSES: config imports are not its seeds, no leak. In prod the
+    // refusal comes through the devDeps policy (for a PRODUCT importer the advice "move to
+    // dependencies" is right); in dev it is simply "no edge": the target is not in the closure
+    // because no product code asked for it.
+    assert.throws(() => product.resolve('lightningcss-wasm', hookedRoot, ['import']),
+      (e) => e.code === 'DEV_DEPENDENCY',
+      'prod: the tool is unavailable to product code');
+    const productDev = new PackagesResolver({
+      fileSystem,
+      catalog: scanCatalog({ fileSystem, root: hookedRoot, frameworkDir, includeDev: true }),
+    });
+    assert.throws(() => productDev.resolve('lightningcss-wasm', hookedRoot, ['import']),
+      (e) => e.code === 'MODULE_NOT_FOUND',
+      'dev: the tool does NOT leak into the product catalog — it is not in the closure');
+    // and the product policy gives no harmful advice "move the tool into dependencies"
+    const warnings = [];
+    scanCatalog({ fileSystem, root: hookedRoot, frameworkDir, includeDev: true, log: (m) => warnings.push(m) });
+    expect(warnings.some((w) => w.includes('lightningcss-wasm')),
+      `a CONFIG dependency must not be warned about, got: ${JSON.stringify(warnings)}`).toBe(false);
+  });
+});

@@ -1,0 +1,7 @@
+{
+  "type": "library",
+  "namespace": "hooked",
+  "buildConfigWasm": {
+    "lightningcss_node.wasm": "lightningcss-wasm/lightningcss_node.wasm"
+  }
+}
