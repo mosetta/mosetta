@@ -1,0 +1,23 @@
+{
+  "name": "@distrojs/ui-kit-react",
+  "version": "0.0.1",
+  "description": "distrojs-ui distributive (react component kit): declarative protocol modules over @distrojs/ui + the dock layout module (dockview)",
+  "license": "MIT",
+  "exports": {
+    ".": "./distro.json"
+  },
+  "dependencies": {
+    "@distrojs/react": "workspace:*",
+    "@distrojs/ui": "workspace:*",
+    "@types/react": "*",
+    "dockview-react": "^7.0.2",
+    "react": "*",
+    "typescript": "*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

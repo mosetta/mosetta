@@ -1,0 +1,24 @@
+.dock-host {
+  height: 100vh;
+  width: 100%;
+  overflow: hidden;
+  background: #f4f4f5;
+}
+
+.dock-panel-body {
+  /* border-box is LOAD-BEARING: height 100% + padding at content-box overflows the group's
+     content area by 2×padding — a full-height child (the canvas iframe) then shoves into the
+     neighbouring group's tab header */
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+  padding: 8px;
+}
+
+/* panel-content CONTRACT: a module that wants full bleed (e.g. the editor's preview iframe)
+   marks its root with .dock-panel-flush — the dock removes its inner padding. Descendant :has
+   on purpose: the module scope wrapper (display:contents) sits between body and content. */
+.dock-panel-body:has(.dock-panel-flush) {
+  padding: 0;
+}
+
