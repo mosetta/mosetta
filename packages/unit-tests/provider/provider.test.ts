@@ -1,0 +1,225 @@
+// Provider model: operations and client safety are COMPUTED from the connector and the intent;
+// the manager picks by store + required operations; handles build the connector's URLs.
+import { describe, expect, it } from 'vitest';
+import {
+  clientProjection,
+  clientSafe,
+  opsOf,
+  parseProviders,
+  ProviderManager,
+  ProviderOpError,
+  providersFromSingleOrigin,
+  publicBaseOf,
+  signRequest,
+  verifyRequest,
+} from '../../provider/src/provider';
+import type { IProvider } from '../../provider/src/provider';
+
+const web = (store: IProvider['store'], url = 'https://cdn.example.com/'): IProvider => ({
+  name: 'p', store, intent: 'read', connector: { transport: 'web', url },
+});
+const s3 = (store: IProvider['store'], intent: IProvider['intent'] = 'read'): IProvider => ({
+  name: 'p', store, intent, connector: { transport: 's3', endpoint: 'https://s3.example.com/', bucket: store },
+});
+
+describe('opsOf: operations are derived, not declared', () => {
+  it('web = read-only without listing (hence the pages.json branch of the SPA router)', () => {
+    expect([...opsOf(web('content'))].sort()).toEqual(['conditionalGet', 'get']);
+  });
+
+  it('s3 read = reads + list; s3 read-write = all five', () => {
+    expect(opsOf(s3('content')).has('list')).toBe(true);
+    expect(opsOf(s3('content')).has('put')).toBe(false);
+    const rw = opsOf(s3('content', 'read-write'));
+    expect(rw.has('put') && rw.has('delete')).toBe(true);
+  });
+});
+
+describe('clientSafe / clientProjection: secrets never reach the browser by construction', () => {
+  it('a web provider of public stores is safe, private-code never is', () => {
+    expect(clientSafe(web('public-code'))).toBe(true);
+    expect(clientSafe(web('content'))).toBe(true);
+    expect(clientSafe(web('private-code'))).toBe(false);
+    expect(clientSafe(s3('public-code'))).toBe(false); // an s3 connector may carry credentials
+  });
+
+  it('the client projection is a list filter', () => {
+    const all = [s3('content', 'read-write'), web('public-code'), s3('private-code')];
+    expect(clientProjection(all)).toEqual([web('public-code')]);
+  });
+});
+
+describe('ProviderManager.pick: picks by store + operations, not by transport', () => {
+  const manager = new ProviderManager([web('content'), s3('content', 'read-write'), s3('private-code')]);
+
+  it('list required → the web provider of the same store is skipped', () => {
+    expect(manager.pick('content', 'list')!.provider.connector.transport).toBe('s3');
+  });
+
+  it('get suffices → the first in the list (web)', () => {
+    expect(manager.pick('content', 'get')!.provider.connector.transport).toBe('web');
+  });
+
+  it('no provider with the required operation → null, not an error', () => {
+    expect(manager.pick('private-code', 'put')).toBeNull();
+    expect(manager.pick('public-code', 'get')).toBeNull();
+  });
+});
+
+describe('handle: connector URLs and refusal of unsupported operations', () => {
+  const calls: { url: string; method: string }[] = [];
+  const urlOf = (input: RequestInfo | URL) => {
+    if (typeof input === 'string') return input;
+    return input instanceof URL ? input.href : input.url;
+  };
+  const fake = ((input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: urlOf(input), method: init?.method ?? 'GET' });
+    return Promise.resolve(new Response('{}'));
+  }) as typeof fetch;
+
+  it('s3: <endpoint><bucket>/<key>; put/delete go out with the matching method', async () => {
+    const handle = new ProviderManager([s3('content', 'read-write')], fake).pick('content', 'put')!;
+    await handle.put('pages/home/versions/1.json', '{}');
+    expect(calls.at(-1)).toEqual({ url: 'https://s3.example.com/content/pages/home/versions/1.json', method: 'PUT' });
+    await handle.delete('pages/home');
+    expect(calls.at(-1)!.method).toBe('DELETE');
+  });
+
+  it('web: <url><key>; a write throws a SELECTION error, the network is untouched', async () => {
+    const handle = new ProviderManager([web('public-code')], fake).pick('public-code', 'get')!;
+    await handle.get('modules.json');
+    expect(calls.at(-1)).toEqual({ url: 'https://cdn.example.com/modules.json', method: 'GET' });
+    const before = calls.length;
+    expect(() => handle.put('modules.json', '{}')).toThrow(ProviderOpError);
+    expect(calls.length).toBe(before);
+  });
+
+  it('list parses the dev listing imitation (JSON)', async () => {
+    const listFetch = (() => Promise.resolve(new Response(JSON.stringify({
+      Contents: [{ Key: 'pages/home/page.json', Size: 42, ETag: '"x"' }],
+    })))) as typeof fetch;
+    const handle = new ProviderManager([s3('content')], listFetch).pick('content', 'list')!;
+    expect(await handle.list('pages/')).toEqual([{ key: 'pages/home/page.json', size: 42, etag: '"x"' }]);
+  });
+
+  it('list against real S3: XML ListObjectsV2 + continuation-token pagination', async () => {
+    const page = (keys: string[], next: string | null) => `<?xml version="1.0" encoding="UTF-8"?>
+      <ListBucketResult>
+        <IsTruncated>${next ? 'true' : 'false'}</IsTruncated>
+        ${keys.map((k) => `<Contents><Key>${k}</Key><Size>7</Size><ETag>&quot;e&quot;</ETag></Contents>`).join('')}
+        ${next ? `<NextContinuationToken>${next}</NextContinuationToken>` : ''}
+      </ListBucketResult>`;
+    const urls: string[] = [];
+    const xmlFetch = ((input: RequestInfo | URL) => {
+      const url = urlOf(input);
+      urls.push(url);
+      return Promise.resolve(new Response(url.includes('continuation-token=t2')
+        ? page(['pages/b &amp; c.json'], null)
+        : page(['pages/a.json'], 't2')));
+    }) as typeof fetch;
+    const handle = new ProviderManager([s3('content')], xmlFetch).pick('content', 'list')!;
+    const keys = await handle.list('pages/');
+    expect(keys.map((k) => k.key)).toEqual(['pages/a.json', 'pages/b & c.json']); // entity-unescape
+    expect(keys[0].etag).toBe('"e"');
+    expect(urls.length).toBe(2);
+    expect(urls[0]).toContain('list-type=2');
+    expect(urls[1]).toContain('continuation-token=t2');
+  });
+
+  it('the connector bucket is an arbitrary real bucket name (path-style URL)', () => {
+    const real: IProvider = {
+      name: 'prod', store: 'content', intent: 'read',
+      connector: { transport: 's3', endpoint: 'https://acc.r2.cloudflarestorage.com/', bucket: 'my-app-content' },
+    };
+    expect(new ProviderManager([real]).pick('content', 'get')!.urlFor('pages/home/versions/2.json'))
+      .toBe('https://acc.r2.cloudflarestorage.com/my-app-content/pages/home/versions/2.json');
+    expect(parseProviders([real])).toEqual([real]);
+  });
+});
+
+describe('publicBaseOf: the browser-reachable public-code base', () => {
+  it('web public-code wins; else the address of any readable one; else empty', () => {
+    expect(publicBaseOf([s3('public-code'), web('public-code', 'http://cdn/')])).toBe('http://cdn/');
+    expect(publicBaseOf([s3('public-code')])).toBe('https://s3.example.com/public-code/');
+    expect(publicBaseOf([s3('content')])).toBe('');
+  });
+});
+
+describe('providersFromSingleOrigin: the single-origin formula (dev descriptor = runner registry)', () => {
+  const manager = new ProviderManager(providersFromSingleOrigin('http://127.0.0.1:3000/'));
+
+  it('reading private-code needs only web (same URLs as the CDN form), list leads to s3', () => {
+    expect(manager.pick('private-code', 'get')!.urlFor('modules.json'))
+      .toBe('http://127.0.0.1:3000/private/modules.json');
+    expect(manager.pick('private-code', 'list')!.provider.connector.transport).toBe('s3');
+  });
+
+  it('content is writable through the S3 entry; the client projection is public-code only', () => {
+    expect(manager.pick('content', 'put')!.urlFor('config.json'))
+      .toBe('http://127.0.0.1:3000/__distrojs_s3__/content/config.json');
+    const client = clientProjection(providersFromSingleOrigin('http://x/'));
+    expect(client.map((p) => p.store)).toEqual(['public-code']);
+  });
+
+  it('empty origin → empty registry (the runner honestly answers "not served")', () => {
+    expect(providersFromSingleOrigin('')).toEqual([]);
+  });
+});
+
+describe('SigV4: one implementation for signing and verification', () => {
+  const creds = { accessKeyId: 'DEVR1234', secretAccessKey: 'topsecret' };
+  const lookup = (id: string) => (id === creds.accessKeyId ? creds.secretAccessKey : null);
+  const URL_ = 'http://127.0.0.1:3000/__distrojs_s3__/content/?prefix=pages%2Fpublished%2F';
+
+  async function signed(method: string, url: string, body?: string, now = new Date()) {
+    const headers = await signRequest({ method, url, credentials: creds, body, now });
+    return new Request(url, { method, body, headers: { ...headers } });
+  }
+
+  it('roundtrip: a signed request passes verification (with query and with body)', async () => {
+    expect(await verifyRequest(await signed('GET', URL_), lookup)).toEqual({ accessKeyId: creds.accessKeyId });
+    const put = await signed('PUT', 'http://127.0.0.1:3000/__distrojs_s3__/content/pages/home/versions/1.json', '{"a":1}');
+    expect(await verifyRequest(put, lookup)).toEqual({ accessKeyId: creds.accessKeyId });
+  });
+
+  it('foreign key, tampered body and expired signature are all rejected', async () => {
+    expect(await verifyRequest(await signed('GET', URL_), () => null)).toBeNull();
+    const swapped = await signed('PUT', 'http://x/__distrojs_s3__/content/pages/a/versions/1.json', '{"a":1}');
+    const tampered = new Request(swapped.url, { method: 'PUT', body: '{"a":2}', headers: swapped.headers });
+    expect(await verifyRequest(tampered, lookup)).toBeNull();
+    const old = await signed('GET', URL_, undefined, new Date(Date.now() - 16 * 60 * 1000));
+    expect(await verifyRequest(old, lookup)).toBeNull();
+    expect(await verifyRequest(new Request(URL_), lookup)).toBeNull(); // no signature at all
+  });
+
+  it('a handle with credentials signs itself: a ProviderHandle request passes verification', async () => {
+    let seen: Request | null = null;
+    const capture = ((input: RequestInfo | URL, init?: RequestInit) => {
+      seen = new Request(input, init);
+      return Promise.resolve(new Response(JSON.stringify({ Contents: [] })));
+    }) as typeof fetch;
+    const keyed = new ProviderManager([{
+      name: 'dev', store: 'content', intent: 'read-write',
+      connector: { transport: 's3', endpoint: 'http://127.0.0.1:3000/__distrojs_s3__/', bucket: 'content', credentials: creds },
+    }], capture);
+    await keyed.pick('content', 'list')!.list('pages/published/');
+    expect(await verifyRequest(seen!, lookup)).toEqual({ accessKeyId: creds.accessKeyId });
+  });
+});
+
+describe('parseProviders: the descriptor is data from the network', () => {
+  it('malformed entries are dropped, valid ones pass', () => {
+    const parsed = parseProviders([
+      s3('content', 'read-write'),
+      { name: '', store: 'content', intent: 'read', connector: { transport: 'web', url: 'x' } },
+      { name: 'p', store: 'nope', intent: 'read', connector: { transport: 'web', url: 'x' } },
+      { name: 'p', store: 'content', intent: 'read', connector: { transport: 's3', endpoint: 'e' } },
+      'garbage',
+    ]);
+    expect(parsed).toEqual([s3('content', 'read-write')]);
+  });
+
+  it('non-array → empty list', () => {
+    expect(parseProviders({ providers: [] })).toEqual([]);
+  });
+});

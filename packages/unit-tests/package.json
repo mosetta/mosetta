@@ -1,0 +1,19 @@
+{
+  "name": "@distrojs/unit-tests",
+  "version": "0.0.1",
+  "description": "Unit tests for packages (vitest). Layout: one folder per source package (di/, client/, ...).",
+  "private": true,
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "vitest": "^3.2.0",
+    "@distrojs/di": "workspace:*",
+    "@distrojs/core": "workspace:*"
+  },
+  "dependencies": {
+    "@distrojs/runtime": "workspace:*"
+  }
+}

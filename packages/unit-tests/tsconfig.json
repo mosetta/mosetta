@@ -1,0 +1,10 @@
+{
+  "extends": "../core/tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["vitest/globals"],
+    "noEmit": true,
+    // tests import TS sources of sibling packages directly (vitest transforms them)
+    "rootDir": "../.."
+  },
+  "include": ["**/*.test.ts", "*.d.ts", "vitest.config.ts"]
+}
