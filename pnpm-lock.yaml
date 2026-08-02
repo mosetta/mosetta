@@ -39,6 +39,21 @@ importers:
         specifier: ^2.31.1
         version: 2.31.1(@types/node@26.1.1)
 
+  apps/feature-map:
+    dependencies:
+      '@distrojs/react':
+        specifier: workspace:*
+        version: link:../../packages/react
+      '@types/react':
+        specifier: '*'
+        version: 19.2.17
+      react:
+        specifier: 19.2.0
+        version: 19.2.0
+      typescript:
+        specifier: '*'
+        version: 5.9.3
+
   apps/online-store:
     dependencies:
       '@distrojs/content':
