@@ -1,0 +1,163 @@
+// useServerAction v2. ONE hook, the `start` axis:
+//   START_FROM_CLIENT (default) — query: auto-starts, cached by <full-id>/<action>#<stable-input>
+//   START_MANUAL               — mutation: no cache, input arrives at data.start(input)
+//   START_FROM_SERVER          — the SSR axis; in the browser behaves as a query (a hydration
+//                                seed from the head cache script covers the precompute)
+//
+// SERVER EXECUTION: when the render carries the ssr channel (→ SsrActionRecorder
+// in DI), START_FROM_SERVER queries run for real through the shared manager — the hook throws
+// the waiter UNCONDITIONALLY (the server render must wait; Suspense-throw is the legacy protocol
+// both runtimes support) and drives the head channel's counter by its rules: begin on the render
+// that ensured the query, complete on the RETRY render that consumed the settled data.
+// The start axis decides WHO pays for the data: START_FROM_CLIENT ships a Loading stub from the
+// server (the client mirrors it and starts the fetch after hydration — parity by stub), manual
+// ships Idle. Channel-less server renders keep the v1 per-hook stubs for everything.
+//
+// DUAL-RUNTIME CONTRACT: this file must run under React (browser) AND preact/compat (the future SSR
+// renderer in the worker — the default React server renderer would tank the isolate's RPS). Only
+// cross-safe primitives: useSyncExternalStore + basic hooks. NO `use()` (absent in preact), no
+// conditional hooks (branches are value-level), no module-level shared state. Opt-in suspense throws
+// the waiter promise — the legacy protocol both runtimes (and preact's renderToStringAsync) support.
+import { useCallback, useState, useSyncExternalStore } from 'react';
+import { useComponent } from '@distrojs/react/hooks';
+import { useDi } from '@distrojs/react/di';
+import {
+  EServerActionStart,
+  EXECUTION_ENV_TOKEN,
+  fullServerModuleId,
+  ServerActionToken,
+} from '@distrojs/server-action/core';
+import { DI_CONTAINER_TOKEN } from '@distrojs/di';
+import {
+  ensureServerActionClient,
+  IdleServerData,
+  IServerDataHandle,
+  LoadingServerData,
+  SERVER_DATA_MANAGER,
+  ServerData,
+  SSR_ACTION_RECORDER_TOKEN,
+  stableStringify,
+} from '@distrojs/server-action/client';
+
+export interface IUseServerActionOptions<TIn extends {}, TOut> {
+  readonly token: ServerActionToken<TIn, TOut>;
+  /** query input; MANUAL mode ignores it (the input arrives at data.start(input)) */
+  readonly input?: TIn;
+  /** fixed at mount (changing it later is a programming error, like changing a hook's order) */
+  readonly start?: EServerActionStart;
+  /** opt-in suspense: throw the waiter while Loading (browser only; ignored on the server) */
+  readonly suspense?: boolean;
+  /** merged with token.tags / token.invalidates */
+  readonly tags?: readonly string[];
+  readonly invalidates?: readonly string[];
+}
+
+const RESOLVED = Promise.resolve();
+
+function mergeTags(a?: readonly string[], b?: readonly string[]): readonly string[] {
+  if (!a?.length) return b ?? [];
+  if (!b?.length) return a;
+  return [...new Set([...a, ...b])];
+}
+
+// v1 server behavior (SSR precompute deferred): fresh PER-HOOK stubs — never module-level singletons
+// (a shared subscriber set across concurrent isolate renders was a legacy leak).
+function createServerHandle<TIn, TOut>(isManual: boolean): IServerDataHandle<TOut, TIn> {
+  const snapshot: ServerData<TOut, TIn> = isManual
+    ? new IdleServerData<TOut, TIn>(() => {
+      throw new Error('cannot start a manual server action during server render');
+    })
+    : new LoadingServerData<TOut, TIn>(RESOLVED);
+  return { subscribe: () => () => {}, snapshot: () => snapshot };
+}
+
+export function useServerAction<TIn extends {}, TOut>(
+  options: IUseServerActionOptions<TIn, TOut>,
+): ServerData<TOut, TIn> {
+  const { token } = options;
+  // "carry your own" wiring: the hook lazily wires its own client slice into the top
+  // scope of the inherited per-request container — no root registration, no wrapper component;
+  // the slice code enters a page's closure ONLY through modules that actually call this hook.
+  const di = useDi(DI_CONTAINER_TOKEN);
+  ensureServerActionClient(di);
+  const manager = useDi(SERVER_DATA_MANAGER);
+  const { reference } = useComponent();
+
+  const env = useDi(EXECUTION_ENV_TOKEN);
+  const recorder = useDi(SSR_ACTION_RECORDER_TOKEN);
+
+  // start + env are captured once — the mode is fixed for the hook's lifetime
+  const [mode] = useState(() => {
+    const start = options.start ?? EServerActionStart.START_FROM_CLIENT;
+    const isManual = start === EServerActionStart.START_MANUAL;
+    const isServer = env === 'server';
+    // real server execution: ONLY the START_FROM_SERVER axis, and it needs the render
+    // channel's recorder; everything else on the server renders its v1 stub
+    return {
+      isManual,
+      isServer,
+      serverExecutes: isServer && start === EServerActionStart.START_FROM_SERVER && recorder !== null,
+    };
+  });
+
+  const fullId = fullServerModuleId({
+    namespace: reference.namespace,
+    version: reference.version,
+    name: token.serverModuleName ?? reference.name,
+  });
+
+  // per-hook handle for manual/stub-server modes; queries go through the shared manager cache
+  // (on an executing server render too — dedup and the recorder's per-key idempotence line up)
+  const [localHandle] = useState<IServerDataHandle<TOut, TIn> | null>(() => {
+    if (mode.isServer && !mode.serverExecutes) return createServerHandle<TIn, TOut>(mode.isManual);
+    if (mode.isManual) {
+      return manager.createManual<TIn, TOut>({
+        fullId,
+        actionName: token.actionName,
+        invalidates: mergeTags(token.invalidates, options.invalidates),
+        customSerializer: token.customSerializer,
+      });
+    }
+    return null;
+  });
+
+  const key = localHandle ? null : `${fullId}/${token.actionName}#${stableStringify(options.input)}`;
+  if (key !== null) {
+    // render-phase, but idempotent by key (start-on-first-read); a new input → a new key → a new query
+    manager.ensureQuery({
+      key,
+      tags: mergeTags(token.tags, options.tags),
+      request: { fullId, actionName: token.actionName, input: options.input },
+      customSerializer: token.customSerializer,
+    });
+    // the head channel's counter waits for this query from the SAME render that started it
+    if (mode.serverExecutes) recorder!.onQueryStart(key);
+  }
+
+  const subscribe = useCallback(
+    (listener: () => void) => (localHandle ? localHandle.subscribe(listener) : manager.subscribe(key!, listener)),
+    [manager, localHandle, key],
+  );
+  const getSnapshot = useCallback(
+    () => (localHandle ? localHandle.snapshot() : manager.snapshot<TOut>(key!) as ServerData<TOut, TIn>),
+    [manager, localHandle, key],
+  );
+
+  const data = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+
+  if (mode.serverExecutes && key !== null) {
+    // UNCONDITIONAL suspense on an executing server render — the page waits for its data;
+    // the waiter never rejects (failures fold into an Error snapshot)
+    // eslint-disable-next-line @typescript-eslint/only-throw-error -- Suspense protocol
+    if (data.isLoading()) throw data.waiter;
+    // the retry render consumed the settled data → complete the counter + record for the cache
+    recorder!.onQuerySettled(key, data);
+  }
+
+  // opt-in suspense; never on a stub server render (its snapshot is a resolved-waiter Loading
+  // stub — throwing it would loop an async server renderer forever)
+  // eslint-disable-next-line @typescript-eslint/only-throw-error -- Suspense protocol (opt-in)
+  if (options.suspense && !mode.isServer && data.isLoading()) throw data.waiter;
+
+  return data;
+}

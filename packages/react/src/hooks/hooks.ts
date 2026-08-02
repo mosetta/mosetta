@@ -1,0 +1,17 @@
+// @distrojs/react/hooks — the data-access surface of module code (data flows through hooks,
+// never props). Context-backed hooks re-export from the state-singleton entry (./context).
+export {
+  useChildren,
+  useComponent,
+  useError,
+  useIsClient,
+  useIsFirstRender,
+  useIsPreviewMode,
+  usePage,
+  useSettings,
+  useSettingsDraft,
+} from '@distrojs/react/context';
+export type { ISettingsDraft, IProvidedChild } from '@distrojs/react/context';
+export { useModule } from './useModule';
+export { useAddToHead } from './useAddToHead';
+export { useLocalStorageKey } from './useLocalStorageKey';

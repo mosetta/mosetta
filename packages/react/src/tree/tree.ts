@@ -1,0 +1,16 @@
+// @distrojs/react/tree — the render layer: the recursive tree renderer plus the context
+// providers (re-exported from the state-singleton ./context entry).
+export { ModuleTreeRoot, ModuleTreeNodeRenderer } from './ModuleTreeNodeRenderer';
+export { DefaultRootComponent } from './DefaultRootComponent';
+export { ComponentErrorHandler } from './ComponentErrorHandler';
+export {
+  ProvideChildren,
+  ProvideClient,
+  ProvideComponent,
+  ProvideError,
+  ProvidePreview,
+  ProvideSettings,
+  ProvideSettingsDraft,
+  ServerRenderScope,
+} from '@distrojs/react/context';
+export type { IProvidedChild, IWithError } from '@distrojs/react/context';

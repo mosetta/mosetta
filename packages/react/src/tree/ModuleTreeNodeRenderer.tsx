@@ -1,0 +1,124 @@
+import { IProvidedChild, ProvideChildren } from '@distrojs/react/context';
+import { ProvideComponent } from '@distrojs/react/context';
+import { ProvideSettings } from '@distrojs/react/context';
+import { ProvidePreview } from '@distrojs/react/context';
+import { inheritedServerRenderContext, ServerRenderScope, useServerRenderGate } from '@distrojs/react/context';
+import { IComponentModule } from '../definers';
+import { ComponentErrorHandler } from './ComponentErrorHandler';
+import { Suspense, useMemo } from 'react';
+import { IModuleReference, IWithModuleTreeNode } from '@distrojs/core';
+import { useModule } from '../hooks/useModule';
+import { IWithDi } from '@distrojs/di';
+import { ProvideClient } from '@distrojs/react/context';
+import { ProvideDi } from '@distrojs/react/di';
+
+enum EModuleNameTokens {
+  NAMESPACE = '_ns_',
+  MODULE_TYPE = '_t_',
+  MODULE_NAME = '_n_',
+  MODULE_VERSION = '_v_',
+}
+
+enum EModuleNameRegexTokens {
+  MODULE_NAME = 'moduleName',
+  MODULE_TYPE = 'moduleType',
+  MODULE_VERSION = 'version',
+  MODULE_NAMESPACE = 'moduleNamespace',
+}
+
+const MODULE_NAME_REGEX = new RegExp([
+  '^',
+  `${EModuleNameTokens.NAMESPACE}(?<${EModuleNameRegexTokens.MODULE_NAMESPACE}>.+)`,
+  `${EModuleNameTokens.MODULE_TYPE}(?<${EModuleNameRegexTokens.MODULE_TYPE}>.+)`,
+  `${EModuleNameTokens.MODULE_NAME}(?<${EModuleNameRegexTokens.MODULE_NAME}>.+)`,
+  `${EModuleNameTokens.MODULE_VERSION}(?<${EModuleNameRegexTokens.MODULE_VERSION}>.+)`,
+  '$',
+].join(''));
+
+
+function parseReference(reference: string): IModuleReference {
+  const tokens = MODULE_NAME_REGEX.exec(reference)?.groups;
+
+  if (!tokens) {
+    throw new Error(`Invalid module reference: ${reference}`);
+  }
+
+  return {
+    namespace: tokens[EModuleNameRegexTokens.MODULE_NAMESPACE],
+    name: tokens[EModuleNameRegexTokens.MODULE_NAME],
+    version: tokens[EModuleNameRegexTokens.MODULE_VERSION],
+    type: tokens[EModuleNameRegexTokens.MODULE_TYPE],
+  };
+}
+
+// Inner body: resolving the module (useModule) and rendering it both happen HERE, INSIDE the error
+// boundary — so a failed module load (useModule throws its IModule.error) is isolated to this subtree
+// exactly like a render-time error, and falls back instead of crashing the app.
+function ModuleTreeNodeBody({ moduleTreeNode }: IWithModuleTreeNode) {
+  const module = useModule<IComponentModule<unknown>>(moduleTreeNode.reference);
+  const Component = module.Component;
+
+  if (!Component.displayName) {
+    Component.displayName = moduleTreeNode.reference;
+  }
+
+  const children = useMemo(() => (moduleTreeNode.children ?? []).map<IProvidedChild>(childComponent => {
+    return {
+      // eslint-disable-next-line no-use-before-define -- recursive tree renderer
+      child: <ModuleTreeNodeRenderer key={childComponent.id}
+                                     moduleTreeNode={childComponent}/>,
+      slot: childComponent.slot ?? 'default',
+    };
+  }), [moduleTreeNode]);
+
+  return (
+    <ProvideChildren providedChildren={children}>
+      <ProvideSettings settings={moduleTreeNode.settings}>
+        {/* layout-neutral scope host: module CSS is prefixed with `.<reference>` */}
+        <div className={moduleTreeNode.reference}
+             style={{ display: 'contents' }}>
+          <Component />
+        </div>
+      </ProvideSettings>
+    </ProvideChildren>
+  );
+}
+
+export function ModuleTreeNodeRenderer({ moduleTreeNode }: IWithModuleTreeNode) {
+  // effective-ssr gate (SSR epic stage 4): during the hydration MIRROR PASS a node the server
+  // did not render is a HOLE (null) — the first client render reproduces the server's HTML, so
+  // hydrateRoot is safe unconditionally; after mount holes fill in. The same gate prunes the
+  // SERVER render to exactly the verdict's closure. Checked BEFORE useModule — a hole's module
+  // is not even in the server holder.
+  const { hole, rendered } = useServerRenderGate(moduleTreeNode as { ssr?: unknown });
+  if (hole) return null;
+  // reference is known from the tree node (no module load needed), so ProvideComponent + the boundary
+  // + Suspense are in place BEFORE we resolve the module. Error boundary OUTSIDE Suspense: a load/render
+  // *error* → fallback; a not-yet-loaded module *suspends* (useModule throws the load promise) → Suspense.
+  return <inheritedServerRenderContext.Provider value={rendered}>
+    <ProvideComponent reference={parseReference(moduleTreeNode.reference)}>
+      <ComponentErrorHandler>
+        <Suspense fallback={<></>}>
+          <ModuleTreeNodeBody moduleTreeNode={moduleTreeNode} />
+        </Suspense>
+      </ComponentErrorHandler>
+    </ProvideComponent>
+  </inheritedServerRenderContext.Provider>;
+}
+
+export function ModuleTreeRoot({ di, moduleTreeNode }: IWithDi & IWithModuleTreeNode) {
+  const tree = (
+    <ProvideClient>
+      <ProvideDi di={di}>
+        <ServerRenderScope>
+          <ModuleTreeNodeRenderer moduleTreeNode={moduleTreeNode} />
+        </ServerRenderScope>
+      </ProvideDi>
+    </ProvideClient>
+  );
+  // preview realm: the preview shell sets the flag before bootstrap — the WHOLE tree
+  // of the canvas iframe runs with useIsPreviewMode()===true
+  const preview = typeof window !== 'undefined'
+    && (window as { __distrojsPreview?: boolean }).__distrojsPreview === true;
+  return preview ? <ProvidePreview>{tree}</ProvidePreview> : tree;
+}
