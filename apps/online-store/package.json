@@ -1,0 +1,29 @@
+{
+  "name": "@distrojs/online-store",
+  "version": "0.0.1",
+  "private": true,
+  "description": "online store example app components",
+  "exports": {
+    ".": "./distro.json"
+  },
+  "scripts": {
+    "dev": "node ../../packages/cli/bin/distrojs.mjs dev --root . --write",
+    "build": "node ../../packages/cli/bin/distrojs.mjs build --root .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@distrojs/content": "workspace:*",
+    "@distrojs/core": "workspace:*",
+    "@distrojs/di": "workspace:*",
+    "@distrojs/editor": "workspace:*",
+    "@distrojs/react": "workspace:*",
+    "@distrojs/runtime": "workspace:*",
+    "@distrojs/ui": "workspace:*",
+    "@distrojs/ui-kit-react": "workspace:*",
+    "@types/react": "*",
+    "@types/react-dom": "*",
+    "react": "*",
+    "react-dom": "*",
+    "typescript": "*"
+  }
+}

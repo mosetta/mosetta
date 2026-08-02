@@ -1,0 +1,16 @@
+{
+  "namespace": "online-store",
+  "type": "library",
+  "libraries": [
+    "@distrojs/ui-kit-react"
+  ],
+  "devLibraries": [
+    "@distrojs/editor"
+  ],
+  "devPages": [
+    {
+      "path": "/",
+      "reference": "_ns_distrojs-editor_t_page_n_developer_v_0_0_1"
+    }
+  ]
+}
