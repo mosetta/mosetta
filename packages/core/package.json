@@ -1,0 +1,21 @@
+{
+  "name": "@distrojs/core",
+  "description": "Core application models for app state managing",
+  "version": "0.0.1",
+  "license": "MIT",
+  "type": "commonjs",
+  "exports": {
+    ".": "./src/core.ts",
+    "./tsconfig.base.json": "./tsconfig.base.json"
+  },
+  "dependencies": {
+    "@types/node": "*",
+    "typescript": "*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
