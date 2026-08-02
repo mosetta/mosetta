@@ -2,7 +2,7 @@
   "name": "@distrojs/server",
   "version": "0.0.1",
   "license": "MIT",
-  "description": "distrojs render/server runtime: routing, pages, page rendering (SSG now; SSR / module execution later). Runs in workerd (edge) and at build time (SSG). Consumed as TS source via esbuild.",
+  "description": "distrojs render runtime: the thin runner, page routing, server rendering of modules in isolates and the development worker. Runs in workerd; consumed as TS source.",
   "type": "module",
   "files": [
     "src"

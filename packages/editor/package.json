@@ -2,7 +2,7 @@
   "name": "@distrojs/editor",
   "version": "0.0.1",
   "license": "MIT",
-  "description": "Prefabricated editor components library",
+  "description": "distrojs visual editor distributive: palette, page tree, inspector, isolated draft preview and the content API behind them.",
   "exports": {
     ".": "./distro.json"
   },

@@ -13,8 +13,9 @@
     "test:integration:exclusive": "vitest run --project integration-exclusive --no-file-parallelism",
     "check": "pnpm run lint && pnpm run typecheck && pnpm run test:unit",
     "test": "pnpm run check && pnpm run test:integration && pnpm run test:integration:exclusive",
-    "start:dev": "node packages/cli/bin/distrojs.mjs dev --root apps/online-store --write",
-    "start:build": "node packages/cli/bin/distrojs.mjs build --root apps/online-store",
+    "start:online-store:dev": "node packages/cli/bin/distrojs.mjs dev --root apps/online-store --write",
+    "start:feature-map:dev": "node packages/cli/bin/distrojs.mjs dev --root apps/feature-map --write",
+    "start:online-store:build": "node packages/cli/bin/distrojs.mjs build --root apps/online-store",
     "release:version": "changeset version && pnpm install --lockfile-only",
     "release:publish": "pnpm -r publish"
   },

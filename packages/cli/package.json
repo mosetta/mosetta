@@ -2,7 +2,7 @@
   "name": "@distrojs/cli",
   "version": "0.0.1",
   "license": "MIT",
-  "description": "distrojs CLI bundler (Rollup + SystemJS).",
+  "description": "distrojs CLI: development server (single port, live reload, type-check companion) and static publishing of a deployable distributive.",
   "type": "module",
   "bin": {
     "distrojs": "./bin/distrojs.mjs"
