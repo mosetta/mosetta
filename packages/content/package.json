@@ -1,0 +1,29 @@
+{
+  "name": "@distrojs/content",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "distrojs content domain: revisioned pages/prefabs model, zod schema factories, content transport (dev HTTP / prod S3 seam) and the revision state-machine repository. Web-API clean.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/content.ts",
+    "./paths": "./src/paths.ts",
+    "./policy": "./src/policy.ts"
+  },
+  "dependencies": {
+    "@distrojs/di": "workspace:*",
+    "@distrojs/provider": "workspace:*",
+    "@distrojs/server-action": "workspace:*"
+  },
+  "devDependencies": {
+    "zod": "^3"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

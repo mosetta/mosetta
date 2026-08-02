@@ -1,0 +1,64 @@
+// Source-folder layout of a revisioned entity. Single source of truth for the transport
+// paths — the node provider mirrors these shapes with plain regexes (it cannot import TS at runtime).
+//
+//   pages/<name>/page.json            prefabs/<name>/prefab.json     ← meta
+//   pages/<name>/versions/<rev>.json  prefabs/<name>/versions/<rev>.json
+import { ContentKind, ENTITY_NAME_RE } from './model';
+
+export const META_FILE: Record<ContentKind, string> = { pages: 'page.json', prefabs: 'prefab.json' };
+
+export const metaPath = (kind: ContentKind, name: string) => `${kind}/${name}/${META_FILE[kind]}`;
+
+export const versionPath = (kind: ContentKind, name: string, rev: number) => `${kind}/${name}/versions/${rev}.json`;
+
+/** the whole entity folder — DELETE target for removing an entity with its full history */
+export const entityPath = (kind: ContentKind, name: string) => `${kind}/${name}`;
+
+/** trailing slash = "list entity names of this kind" for the transport */
+export const listPrefix = (kind: ContentKind) => `${kind}/`;
+
+// ---- published pages: the route lives in the KEY --------------------------------------------
+//
+// The route table is a LISTING of published pages, not an index: an index would have to be
+// updated on every publish and would need concurrent-publish race handling, while a listing needs
+// no maintenance at all. So the listing alone can answer "which URL is which page", the route is
+// encoded into the entry name:
+//
+//   pages/published/<encodeURIComponent(pattern)>~<name>~<rev>
+//
+// `~` never appears in `encodeURIComponent` output, entity names match `^[a-z][A-Za-z0-9]*$`,
+// the revision is an integer: parsing is unambiguous. The prod store puts such an entry on
+// publish (an empty marker object); the dev provider owns the disk and derives the same listing
+// from the metas.
+
+export const PUBLISHED_PREFIX = 'pages/published/';
+
+/** a listing entry: everything route matching needs — no document read required */
+export interface IPublishedRoute {
+  readonly pattern: string;
+  readonly name: string;
+  readonly rev: number;
+}
+
+export const publishedKey = ({ pattern, name, rev }: IPublishedRoute) => `${encodeURIComponent(pattern)}~${name}~${rev}`;
+
+export function parsePublishedKey(key: string): IPublishedRoute | null {
+  const parts = key.split('~');
+  if (parts.length !== 3) return null;
+  const rev = Number(parts[2]);
+  if (!Number.isInteger(rev) || rev <= 0 || !ENTITY_NAME_RE.test(parts[1])) return null;
+  try {
+    return { pattern: decodeURIComponent(parts[0]), name: parts[1], rev };
+  } catch {
+    return null; // broken encoding — the entry is not a route
+  }
+}
+
+/**
+ * The PUBLISHED-revision document in the public content zone. The key carries the revision and
+ * published/archived revisions are immutable — so the response is cacheable forever.
+ */
+export const publishedDocPath = (name: string, rev: number) => `pages/${name}/${rev}.json`;
+
+/** listing order matters ("first page" fallback) — do not depend on store traversal order */
+export const sortRoutes = (routes: readonly IPublishedRoute[]): IPublishedRoute[] => [...routes].sort((a, b) => (a.pattern === b.pattern ? a.name.localeCompare(b.name) : a.pattern.localeCompare(b.pattern)));

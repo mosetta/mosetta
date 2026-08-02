@@ -1,0 +1,111 @@
+// Content transport (generalizes the earlier write-only content store).
+// NOT an ambient framework capability — the framework/glue registers nothing writable. A TRUSTED module
+// (the editor) opts IN by adding a transport implementation to its `services`; an ordinary module has no
+// transport (injecting the token throws → no write access blessed by default). Prod: an S3 transport
+// gated by a store-access secret from a secret store (deferred — just the seam).
+import { DiInject, DiService, SingleDiToken } from '@distrojs/di';
+import { PROVIDER_ORIGIN_TOKEN, PROVIDERS_TOKEN } from '@distrojs/server-action/server';
+import { ProviderManager, parseProviders } from '@distrojs/provider';
+import type { IProvider, ProviderHandle, ProviderOp } from '@distrojs/provider';
+import { metaPath } from './paths';
+import type { ContentKind } from './model';
+
+export interface IContentTransport {
+  /** read a JSON document; null when it does not exist */
+  read(path: string): Promise<unknown>;
+  write(path: string, json: unknown): Promise<void>;
+  /** list entity names under a kind prefix (trailing slash, e.g. `pages/`) */
+  list(prefix: string): Promise<string[]>;
+  /** delete a revision file or a whole entity folder */
+  delete(path: string): Promise<void>;
+}
+
+export const CONTENT_TRANSPORT_TOKEN = new SingleDiToken<IContentTransport>('CONTENT_TRANSPORT_TOKEN');
+
+// Thrown on non-ok transport responses; `status` lets the repository map the provider's state-machine
+// enforcement (409 = immutable revision) to a domain error.
+export class ContentTransportError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+// DEV transport over the PROVIDER MODEL: providers arrive from the isolate ENV AS IS (including
+// the write entry — until a system of selective secret provisioning per module exists); without
+// them (old compositions) — fall back to the self-description descriptor. Selection is by the
+// REQUIRED operation; in prod only the connector changes.
+@DiService(CONTENT_TRANSPORT_TOKEN)
+export class DevContentTransport implements IContentTransport {
+  private readonly origin: string;
+
+  private readonly envProviders: readonly IProvider[];
+
+  private readonly fetchImpl: typeof fetch;
+
+  private manager: Promise<ProviderManager> | null = null;
+
+  constructor(
+    @DiInject(PROVIDER_ORIGIN_TOKEN)
+    providerOrigin: string,
+    @DiInject(PROVIDERS_TOKEN)
+    providers: readonly IProvider[],
+  ) {
+    this.origin = providerOrigin.replace(/\/$/, '');
+    this.envProviders = providers;
+    // bind to globalThis — the global fetch must NOT be called as a method of `this` (workerd is strict).
+    this.fetchImpl = fetch.bind(globalThis);
+  }
+
+  async read(path: string): Promise<unknown> {
+    const res = await (await this.handle('get')).get(path);
+    if (res.status === 404) return null;
+    if (!res.ok) throw new ContentTransportError(res.status, `content read ${path} failed: ${res.status} ${await res.text()}`);
+    return res.json();
+  }
+
+  async write(path: string, json: unknown): Promise<void> {
+    const res = await (await this.handle('put')).put(path, JSON.stringify(json));
+    if (!res.ok) throw new ContentTransportError(res.status, `content write ${path} failed: ${res.status} ${await res.text()}`);
+    await res.arrayBuffer(); // body is unused, but the stream must be closed
+  }
+
+  // Entity names from an S3-style KEY listing: an entity is a folder containing the meta file.
+  // The provider enumerates keys (an honest `list`); the domain shape is reconstructed here.
+  async list(prefix: string): Promise<string[]> {
+    const kind = prefix.replace(/\/$/, '') as ContentKind;
+    const objects = await (await this.handle('list')).list(prefix);
+    const keys = new Set(objects.map((o) => o.key));
+    const names = new Set<string>();
+    for (const o of objects) {
+      const seg = o.key.slice(prefix.length).split('/')[0];
+      if (seg && keys.has(metaPath(kind, seg))) names.add(seg);
+    }
+    return [...names].sort();
+  }
+
+  async delete(path: string): Promise<void> {
+    const res = await (await this.handle('delete')).delete(path);
+    if (res.status === 404) return; // already gone — deletion is idempotent
+    if (!res.ok) throw new ContentTransportError(res.status, `content delete ${path} failed: ${res.status} ${await res.text()}`);
+    await res.arrayBuffer();
+  }
+
+  private async handle(op: ProviderOp): Promise<ProviderHandle> {
+    this.manager ??= this.envProviders.length
+      ? Promise.resolve(new ProviderManager(this.envProviders, this.fetchImpl))
+      : (async () => {
+        // fallback for compositions without an env projection: the self-description descriptor
+        // (it carries no credentials — against a locked-down dev such a transport can only do
+        // what is open)
+        const res = await this.fetchImpl(`${this.origin}/__distrojs__/providers`);
+        if (!res.ok) throw new ContentTransportError(res.status, `provider descriptor failed: ${res.status} ${await res.text()}`);
+        return new ProviderManager(parseProviders(await res.json()), this.fetchImpl);
+      })();
+    const handle = (await this.manager).pick('content', op);
+    if (!handle) throw new ContentTransportError(501, `no content provider capable of "${op}"`);
+    return handle;
+  }
+}
