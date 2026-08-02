@@ -1,0 +1,33 @@
+{
+  "name": "@distrojs/server-action",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "distrojs server actions (RPC): shared token/serializer contract, client hook, server-side action definition. Web-API native (workerd).",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    "./core": "./src/core/core.ts",
+    "./client": "./src/client/client.ts",
+    "./server": "./src/server/server.ts",
+    "./router": "./src/router/router.ts"
+  },
+  "dependencies": {
+    "@distrojs/di": "workspace:*",
+    "@distrojs/provider": "workspace:*",
+    "@distrojs/router": "workspace:*",
+    "@distrojs/runtime": "workspace:*",
+    "react": "*",
+    "zod": "^3"
+  },
+  "devDependencies": {
+    "@types/react": "^19"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
