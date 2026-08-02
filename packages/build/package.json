@@ -1,0 +1,36 @@
+{
+  "name": "@distrojs/build",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "Distribution build core: artifact graph, dependency closure, catalog. Environment-agnostic — the port and the bundling engine are supplied from outside.",
+  "type": "module",
+  "exports": {
+    ".": "./src/build.mjs",
+    "./artifactCache": "./src/artifactCache.mjs",
+    "./fileSystem": "./src/fileSystem.mjs",
+    "./packagesResolver": "./src/packagesResolver.mjs",
+    "./scanner": "./src/scanner.mjs",
+    "./archive": "./src/archive.mjs",
+    "./tar": "./src/tar.mjs"
+  },
+  "dependencies": {
+    "@distrojs/router": "workspace:*",
+    "@distrojs/runtime": "workspace:*",
+    "@distrojs/server": "workspace:*",
+    "@distrojs/server-action": "workspace:*",
+    "@pnpm/dependency-path": "^1000.0.9",
+    "@rollup/plugin-commonjs": "^28.0.9",
+    "@rollup/plugin-replace": "^6.0.3",
+    "cjs-module-lexer": "^2.2.0",
+    "postcss": "^8.5.15",
+    "postcss-value-parser": "^4.2.0",
+    "react": "*",
+    "react-dom": "*",
+    "resolve.exports": "^2.0.3",
+    "scheduler": "*",
+    "yaml": "^2.9.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

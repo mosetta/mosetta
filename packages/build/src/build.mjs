@@ -1,0 +1,428 @@
+import { crypto, path } from './nodeApi.mjs';
+import { packageDirOf } from './packageMeta.mjs';
+import { discoverRoots, discoverModulesIn, discoverServerModulesIn, discoverRouterModulesIn, discoverPrefabsIn, discoverPagesIn, readConfig } from './discovery.mjs';
+import { buildModule, buildLoaderProlog } from './buildModules.mjs';
+import { fullModuleName } from './moduleName.mjs';
+import { buildServerModule, buildRouterModule, buildSsrModule } from './buildServer.mjs';
+import { buildDependency } from './buildDependencies.mjs';
+import { resolveSpecifier, dependencyFullId } from './specifiers.mjs';
+import { cjsNamedExports } from './cjsExports.mjs';
+import { processCss } from './css.mjs';
+import { INERT_BUILD_CONFIG } from './buildConfig.mjs';
+import { formatBytes } from './format.mjs';
+import { mtimeStamp } from './artifactCache.mjs';
+
+// entry barrel `.`: exposes the build itself and the size formatter for the host's report
+export { formatBytes };
+export { INERT_BUILD_CONFIG } from './buildConfig.mjs';
+
+// core + the named-register extra: artifacts are NAMED System.register('<full-id>', …) bundles
+// (SSR epic stage 1) — the extra links a URL load to its name (one instance both ways).
+// Read THROUGH THE PORT and lazily: importing the build module must not touch the disk by itself.
+let systemjsCache = null;
+function readSystemjs(fileSystem, resolver) {
+  if (!systemjsCache) {
+    systemjsCache = `${fileSystem.readFile(resolver.resolveFramework('systemjs/dist/system.js'), 'utf8')}\n${
+      fileSystem.readFile(resolver.resolveFramework('systemjs/dist/extras/named-register.js'), 'utf8')}`;
+  }
+  return systemjsCache;
+}
+
+// Distributive layout: the in-memory FS (and any disk mirror) is split into two top-level
+// namespaces so nothing leaks across the trust boundary on deploy:
+//   public/   — client-facing static (modules + co-located loaders, deps, prefabs, pages, manifests).
+//               Its CONTENTS are what a CDN serves at its root; the dev provider serves it at `/`.
+//   private/  — server-only artifacts (server-action monoliths, later server info). Never public;
+//               the render worker reaches it via the private channel (dev `/private`, prod S3).
+// The internal structure inside `public/` is unchanged — only the top-level folder is new.
+const PUB = 'public';
+
+// Snapshot of the artifact tree — IN MEMORY ONLY. Disk mirroring is deliberately ABSENT here:
+// the build writes nothing, the snapshot is returned by value, and what to do with it is the
+// caller's decision. This is not tidiness but a property: the port stays read-only, and the
+// build isolate has no write capability at all.
+class OutputFS {
+  constructor() {
+    this.files = new Map(); // relPath -> content
+  }
+  set(rel, content) {
+    this.files.set(rel, content);
+  }
+  get(rel) {
+    return this.files.get(rel);
+  }
+}
+
+/**
+ * Full build of a distributive into an in-memory artifact-tree snapshot.
+ * Returns { fs, prefabs, pages, watchFiles, watchDirs, report }.
+ *
+ * The function READS through the port and mutates nothing: no writes, no execution
+ * (`distro.build.mjs` arrives already loaded — `buildConfig`). `fileSystem`, `engine`, `log`,
+ * `frameworkDir` have no defaults on purpose: the environment binding is supplied from outside,
+ * otherwise a default would quietly pull node back into portable code.
+ */
+export async function build(root, { mode = 'development', log, fileSystem, resolver, engine, frameworkDir, buildConfig = INERT_BUILD_CONFIG, cache = null }) {
+  const out = new OutputFS();
+  const watchFiles = new Set();
+  const addWatch = (arr) => arr.forEach((f) => watchFiles.add(f));
+  // The cross-iteration artifact cache (`artifactCache.mjs`) is an ENVIRONMENT concern, like the
+  // port and the engine: the long-lived dev server passes one, a one-shot prod build passes
+  // nothing and builds everything.
+  const memo = cache
+    ? (key, produce, filesOf) => cache.memo(key, produce, filesOf)
+    : (key, produce) => produce();
+
+  // Sourcemap rule: a JS artifact's map lives in the PRIVATE counterpart of its store
+  // at the same relative path (public/ → private/, content-public/ → content-private/); the public
+  // js carries NO sourceMappingURL — the pairing is convention, the dev server surfaces it via the
+  // SourceMap response header. Artifacts already in a private zone keep the map NEXT to them, with
+  // the co-located comment (nothing leaks — the whole zone is behind the trust boundary).
+  const MAP_ZONES = [['public/', 'private/'], ['content-public/', 'content-private/']];
+  // the bundlers stamp their own chunk-named comment — normalize it away, writeJs owns the linkage
+  const stripMapComment = (code) => code.replace(/\n?\/\/# sourceMappingURL=\S*\s*$/, '\n');
+  const writeJs = (rel, code, map) => {
+    if (!map) {
+      out.set(rel, code);
+      return;
+    }
+    const zone = MAP_ZONES.find(([pub]) => rel.startsWith(pub));
+    if (zone) {
+      out.set(rel, stripMapComment(code));
+      out.set(`${zone[1]}${rel.slice(zone[0].length)}.map`, map);
+    } else {
+      out.set(rel, `${stripMapComment(code)}//# sourceMappingURL=${path.basename(rel)}.map\n`);
+      out.set(`${rel}.map`, map);
+    }
+  };
+
+  // SRI hash of the artifact's SERVED bytes: computed after emission (writeJs strips the map
+  // comment for the public zone — we hash exactly what goes over the wire)
+  const sriOf = (rel) => `sha256-${crypto.createHash('sha256').update(out.get(rel)).digest('base64')}`;
+
+  // 1) distributive roots (app + libraries; devLibraries only outside production) → modules
+  const roots = discoverRoots(fileSystem, root, { resolver, includeDev: mode !== 'production', log });
+  const mods = roots.flatMap((r) => discoverModulesIn(fileSystem, r));
+  log(`distrojs: ${roots.length} root(s), ${mods.length} client module(s)`);
+  // composition inputs are watched too: distro.json (library list), package.json (version feeds
+  // full-ids) of the app and every root, plus the app's runtime config.json (router selection) —
+  // a checkout or a hand edit that changes ANY of them must trigger a rescan-rebuild, not require
+  // a dev-server restart (chokidar accepts not-yet-existing paths and fires on creation)
+  for (const dir of new Set([root, ...roots.map((r) => r.dir)])) {
+    watchFiles.add(path.join(dir, 'distro.json'));
+    watchFiles.add(path.join(dir, 'package.json'));
+  }
+  watchFiles.add(path.join(root, 'config.json'));
+
+  // build-extension hooks: distro.build.mjs of the APP root, fresh per build() run
+  // (mtime cache-bust) — an edit of the config is a composition change like any other
+  if (buildConfig.file) watchFiles.add(buildConfig.file);
+  // the data-level knob rides along: extra asset extensions (a custom asset type in
+  // the simple case needs no plugin at all)
+  const assetExtensions = readConfig(fileSystem, root).assetExtensions ?? [];
+
+  // Artifact-cache EPOCH: everything that changes the build as a whole rather than through
+  // individual graph files — mode, config hooks, the package catalog (a reinstall changes
+  // resolution without touching sources) and the composition inputs (distro.json/package.json of
+  // the roots, config.json, distro.build.mjs itself). An epoch change wipes the cache entirely;
+  // within an epoch artifacts live by the mtime of their graphs.
+  cache?.epoch([mode, buildConfig?.stamp ?? 'none', resolver.stamp, mtimeStamp(fileSystem, [...watchFiles])].join('|'));
+
+  // the loader for script facets: systemjs + named-register + resolver prolog,
+  // co-located into EVERY script facet's folder — a System.register entry is not executable
+  // without the loader, and the module folder gives it a version-qualified (immutable) URL.
+  let loaderJs = null;
+  if (mods.some((m) => m.type === 'script')) {
+    const prolog = await buildLoaderProlog(fileSystem, { resolver, mode, buildConfig, engine, sourceBase: root });
+    addWatch(prolog.watchFiles);
+    loaderJs = `${readSystemjs(fileSystem, resolver)}\n${prolog.jsCode}`;
+  }
+
+  // catalog of LOGICAL artifacts for the report (renderBuildReport): distributive → module → facets
+  const catalog = new Map(); // ns -> { version, modules: Map(name -> [{facet, bytes, info}]) }
+  const record = ({ namespace, version, name }, facet, bytes, info = '') => {
+    const dist = catalog.get(namespace) ?? { version, modules: new Map() };
+    catalog.set(namespace, dist);
+    const facets = dist.modules.get(name) ?? [];
+    dist.modules.set(name, facets);
+    facets.push({ facet, bytes, info });
+  };
+
+  // dependency css: one shared UNscoped artifact per closure (identity — the dependency-artifact
+  // formula); delivery goes through the catalog graph
+  const sharedCssArtifacts = new Map(); // cssFull -> {file, specifier, version}
+  const entityDescriptors = []; // descriptors of PACKAGE entities (deps + css) for the aggregate
+
+  const moduleResults = [];
+  for (const m of mods) {
+    const cached = await memo(`module:${fullModuleName(m)}`,
+      () => buildModule(fileSystem, m, { resolver, mode, buildConfig, engine, sourceBase: root, assetExtensions }));
+    // the descriptor below gets AUGMENTED (edges to css entities, integrity) — the cached object
+    // must stay untouched, otherwise edits would accumulate from iteration to iteration
+    const r = { ...cached, descriptor: { ...cached.descriptor, dependencies: [...cached.descriptor.dependencies] } };
+    moduleResults.push(r);
+    addWatch(r.watchFiles);
+    for (const s of r.sharedCss) {
+      const cssFull = dependencyFullId(s.specifier, s.version);
+      if (!sharedCssArtifacts.has(cssFull)) sharedCssArtifacts.set(cssFull, s);
+      // a css dependency is a graph node: an edge in the importer's descriptor
+      if (!r.descriptor.dependencies.includes(cssFull)) r.descriptor.dependencies.push(cssFull);
+    }
+    writeJs(`${PUB}/modules/${r.full}/${r.full}.js`, r.jsCode, r.map);
+    r.descriptor.integrity = sriOf(`${PUB}/modules/${r.full}/${r.full}.js`);
+    out.set(`${PUB}/modules/${r.full}/${r.full}.json`, JSON.stringify(r.descriptor, null, 2));
+    if (r.css) out.set(`${PUB}/modules/${r.full}/${r.full}.css`, r.css);
+    if (m.type === 'script') out.set(`${PUB}/modules/${r.full}/system.js`, loaderJs);
+    let assetBytes = 0;
+    for (const [outName, srcAbs] of r.assets) {
+      const content = fileSystem.readFile(srcAbs);
+      out.set(`${PUB}/modules/${r.full}/${outName}`, content);
+      assetBytes += content.length;
+    }
+    record(m, m.type, r.jsCode.length, r.assets.size ? `${r.assets.size} asset(s) ${formatBytes(assetBytes)}` : '');
+    // css gets its own row right under its facet (and honestly counts into the distributive total)
+    if (r.css) record(m, 'css', r.css.length);
+  }
+
+  // 2) — the ROOT-LEVEL runtime files (bootstrap.js/system.js and their content-public copies)
+  // are GONE: the loader ships co-located with script facets (§ above), the
+  // bootstrap logic lives in @distrojs/runtime shipped as an ordinary dependency artifact.
+
+  // 3) dependency closure — keyed by version-qualified full-id. Specifiers resolve
+  // FROM THE IMPORTER (node semantics): a module's externals from its package, a
+  // dependency's transitives from its own .pnpm neighbourhood — the app manifest no longer
+  // carries foreign transitives (scheduler/dockview/zod-style leaks). Dedup builds by full-id,
+  // so distinct versions of one lib produce distinct artifacts. No import map is emitted: the
+  // runtime resolver derives each URL by formula (modules/<full-id>/<full-id>.js — flat layout).
+  const seen = new Set(); // full-ids already built
+  const queued = new Set(); // importerDir|specifier pairs already enqueued
+  const queue = []; // [specifier, importerDir]
+  const enqueue = (specs, importerDir) => specs.forEach((s) => {
+    const key = `${importerDir}|${s}`;
+    if (!queued.has(key)) {
+      queued.add(key);
+      queue.push([s, importerDir]);
+    }
+  });
+  for (let i = 0; i < mods.length; i++) enqueue(moduleResults[i].rawImports, path.dirname(mods[i].file));
+
+  let depCount = 0;
+  const depRows = []; // {specifier, version, bytes} — for the dependency-artifact report
+  while (queue.length) {
+    const [specifier, importerDir] = queue.shift();
+    const resolved = resolveSpecifier(fileSystem, resolver, specifier, importerDir, log);
+    if (!resolved) continue;
+    const { full, resolvedFile, kind } = resolved;
+    if (seen.has(full)) continue;
+    seen.add(full);
+
+    // a dependency artifact is cached together with its cjs-export scan: both read the same
+    // package files and only change together with them
+    const res = await memo(`dep:${full}`, async () => {
+      const namedExports = kind === 'builtin' ? null : await cjsNamedExports(fileSystem, resolver, resolvedFile, importerDir);
+      return buildDependency(fileSystem, { resolver, specifier, resolvedFile, full, namedExports, mode, buildConfig, engine, sourceBase: root });
+    });
+    addWatch(res.watchFiles);
+    writeJs(`${PUB}/modules/${full}/${full}.js`, res.jsCode, res.map);
+    const depVersion = (/_v_([\d_]+)$/.exec(full)?.[1] ?? '').replace(/_/g, '.');
+    const depDescriptor = {
+      id: full,
+      reference: { type: 'package', specifier, version: depVersion },
+      assets: [],
+      dependencies: res.imports,
+      integrity: sriOf(`${PUB}/modules/${full}/${full}.js`),
+    };
+    out.set(`${PUB}/modules/${full}/${full}.json`, JSON.stringify(depDescriptor, null, 2));
+    entityDescriptors.push(depDescriptor);
+    depRows.push({ specifier, version: depVersion, bytes: res.jsCode.length });
+    // this artifact's own imports resolve from ITS package next
+    enqueue(res.rawImports, packageDirOf(fileSystem, resolvedFile) ?? path.dirname(resolvedFile));
+    depCount++;
+  }
+
+  // 3b) css entities: a shared UNscoped css artifact is a full catalog entity
+  // (folder: css + url() assets + descriptor, no JS facet)
+  for (const [cssFull, s] of sharedCssArtifacts) {
+    // a dependency's css entity is the file itself plus its url() assets; there is no graph here,
+    // so we assemble the watched set ourselves (otherwise editing an image would not change its
+    // hash-based name)
+    const { css, assets: cssAssets } = await memo(`css:${cssFull}`,
+      async () => {
+        const r = await processCss({ fileSystem, cssFiles: [s.file], scopeClass: null, engine, mode });
+        return { ...r, watchFiles: [s.file, ...r.assets.values()] };
+      });
+    out.set(`${PUB}/modules/${cssFull}/${cssFull}.css`, css);
+    for (const [outName, srcAbs] of cssAssets) {
+      out.set(`${PUB}/modules/${cssFull}/${outName}`, fileSystem.readFile(srcAbs));
+    }
+    const cssDescriptor = {
+      id: cssFull,
+      // type 'css' (not 'package'): the entity has no JS facet — preloader/linking tell these apart
+      reference: { type: 'css', specifier: s.specifier, version: s.version },
+      assets: [`${cssFull}.css`, ...cssAssets.keys()],
+      dependencies: [],
+      integrity: sriOf(`${PUB}/modules/${cssFull}/${cssFull}.css`),
+    };
+    out.set(`${PUB}/modules/${cssFull}/${cssFull}.json`, JSON.stringify(cssDescriptor, null, 2));
+    entityDescriptors.push(cssDescriptor);
+    watchFiles.add(s.file);
+    depRows.push({ specifier: `${s.specifier} (css)`, version: s.version, bytes: css.length });
+  }
+
+  // 4) manifests + prefabs (namespaces.json is dead — namespaces derive from the catalog).
+  // scripts.json/styles.json/dependencies.json are dead — their roles are carried by the catalog
+  // below. The unified entity catalog: an aggregate of ALL public descriptors of the provider —
+  // modules + package entities (deps, css). Replaces scripts.json / styles.json /
+  // dependencies.json: a script facet's presence = a `_t_script_` entity in the catalog, css
+  // lives in the entity's assets, the graph is the descriptor edges. One fetch for
+  // shell/runner/editor.
+  const entityCatalog = [...moduleResults.map((r) => r.descriptor), ...entityDescriptors];
+  out.set(`${PUB}/modules.json`, JSON.stringify(entityCatalog, null, 2));
+
+  // prefabs = reusable templates (all roots); pages = routed/servable trees (app root only — they are
+  // the application's pages, not a library's). Both stored per-file; the render path reads PAGES.
+  const prefabs = roots.flatMap((r) => discoverPrefabsIn(fileSystem, r.dir, log));
+  for (const p of prefabs) out.set(`${PUB}/prefabs/${p.name}.${p.type}.json`, JSON.stringify(p.json, null, 2));
+  const pages = discoverPagesIn(fileSystem, root, log);
+  for (const pg of pages) out.set(`${PUB}/pages/${pg.name}.json`, JSON.stringify(pg.json, null, 2));
+
+  // 5) server-action modules → PRIVATE monoliths: one self-contained ESM per module, run
+  // in a Worker Loader isolate; not client artifacts, not split into deps. Legacy @distrojs/* server
+  // modules can't bundle for Web API yet (node builtins) → each is warn-skipped (not silently dropped)
+  // until the framework is consolidated into @distrojs/server-action.
+  //
+  // PRIVATE CATALOG: private entities carry the same descriptors as public ones:
+  // id + reference + assets + dependencies + integrity, a per-entity json next to the monolith
+  // plus the private/modules.json aggregate. This gives the runner the isolate's file list and an
+  // integrity check on delivery, and gives future action assets (wasm build engines) a place to be
+  // declared. dependencies is always [] — a monolith is self-contained.
+  const privateDescriptors = [];
+  const recordPrivate = (full, reference, extra = {}, moreAssets = []) => {
+    const base = `private/modules/${full}`;
+    const descriptor = {
+      id: full,
+      reference,
+      assets: [...moreAssets, ...(out.get(`${base}/${full}.js.map`) ? [`${full}.js.map`] : [])],
+      dependencies: [],
+      integrity: sriOf(`${base}/${full}.js`),
+      ...extra,
+    };
+    out.set(`${base}/${full}.json`, JSON.stringify(descriptor, null, 2));
+    privateDescriptors.push(descriptor);
+  };
+  const serverMods = roots.flatMap((r) => discoverServerModulesIn(fileSystem, r));
+  let serverCount = 0;
+  for (const sm of serverMods) {
+    try {
+      const s = await memo(`server:${fullModuleName(sm)}`,
+        () => buildServerModule(fileSystem, sm, { resolver, mode, buildConfig, engine, sourceBase: root, frameworkDir }));
+      addWatch(s.watchFiles);
+      writeJs(`private/modules/${s.full}/${s.full}.js`, s.jsCode, s.map);
+      // the facet's wasm imports travel as assets next to the monolith: the runner will declare
+      // them as bundle modules under the same relative names
+      for (const [assetName, srcFile] of s.wasmAssets) {
+        out.set(`private/modules/${s.full}/${assetName}`, fileSystem.readFile(srcFile));
+      }
+      recordPrivate(s.full, { namespace: sm.namespace, name: sm.name, type: 'server', version: sm.version },
+        {}, [...s.wasmAssets.keys()]);
+      record(sm, 'server', s.jsCode.length, 'private'
+        + (s.wasmAssets.size ? `, ${s.wasmAssets.size} wasm asset(s)` : ''));
+      serverCount++;
+    } catch (e) {
+      log(`  ! server module ${sm.name}@${sm.namespace} not bundled (${String(e.message || e)})`
+        + ` — skipped; needs @distrojs/server-action Web-API port`);
+    }
+  }
+  // no glue artifacts anymore: the UNIVERSAL glue is embedded in the runner and
+  // composed with every isolate — monoliths carry their aspects themselves.
+
+  // 6) router facets: every authored <name>.router.ts across roots → versioned
+  // private/modules/<full-id>/ (unified private layout). The app's CANONICAL router
+  // (`modules/router/router.router.ts` of the app root, or the generated default under the SAME
+  // identity) additionally lands at the WELL-KNOWN alias private/defaultRouter.js — the
+  // naming-free runner's no-config policy.
+  const routerMods = roots.flatMap((r) => discoverRouterModulesIn(fileSystem, r));
+  const appRoot = roots.find((r) => r.dir === root);
+  const isCanonical = (rm) => rm.name === 'router' && appRoot && rm.namespace === appRoot.namespace;
+  let canonical = null;
+  for (const rm of routerMods) {
+    const rr = await memo(`router:${fullModuleName(rm)}`,
+      () => buildRouterModule(fileSystem, { resolver, file: rm.file, mode, buildConfig, engine, sourceBase: root, frameworkDir }));
+    if (rr.watchFile) watchFiles.add(rr.watchFile);
+    addWatch(rr.watchFiles);
+    const full = fullModuleName(rm);
+    writeJs(`private/modules/${full}/${full}.js`, rr.jsCode, rr.map);
+    // the canonical one carries a pointer to the well-known alias — a config-less runner follows it
+    recordPrivate(full, { namespace: rm.namespace, name: rm.name, type: 'router', version: rm.version },
+      isCanonical(rm) ? { wellKnown: 'defaultRouter.js' } : {});
+    record(rm, 'router', rr.jsCode.length, isCanonical(rm) ? 'private, canonical' : 'private');
+    if (isCanonical(rm)) canonical = { full, ...rr };
+  }
+  if (!canonical) {
+    // the generated default carries the canonical MODULE identity of the app —
+    // authoring modules/router/router.router.ts later simply takes it over
+    const rr = await memo('router:default',
+      () => buildRouterModule(fileSystem, { resolver, mode, buildConfig, engine, sourceBase: root, frameworkDir }));
+    addWatch(rr.watchFiles);
+    const full = appRoot
+      ? fullModuleName({ namespace: appRoot.namespace, type: 'router', name: 'router', version: appRoot.version })
+      : null;
+    if (full) {
+      writeJs(`private/modules/${full}/${full}.js`, rr.jsCode, rr.map);
+      recordPrivate(full, { namespace: appRoot.namespace, name: 'router', type: 'router', version: appRoot.version },
+        { wellKnown: 'defaultRouter.js' });
+      record({ namespace: appRoot.namespace, version: appRoot.version, name: 'router' }, 'router', rr.jsCode.length, 'private, generated default');
+    }
+    canonical = { full, ...rr };
+  }
+  writeJs('private/defaultRouter.js', canonical.jsCode, canonical.map);
+  // the alias has ITS OWN bytes (the co-located sourceMappingURL points at defaultRouter.js.map),
+  // so its integrity is a separate field of the canonical descriptor
+  const canonicalDescriptor = privateDescriptors.find((d) => d.wellKnown === 'defaultRouter.js');
+  if (canonicalDescriptor) {
+    canonicalDescriptor.wellKnownIntegrity = sriOf('private/defaultRouter.js');
+    out.set(`private/modules/${canonicalDescriptor.id}/${canonicalDescriptor.id}.json`,
+      JSON.stringify(canonicalDescriptor, null, 2));
+  }
+  const router = canonical;
+
+  // 7) ssr facet per ROOT-CAPABLE module (the shell is a degenerate SSR case): the
+  // coder's <name>.ssr.tsx or the generated react default → private/modules/<full-id>/ —
+  // what page verdicts point at. Root-capable = component facet + script facet in one module
+  // (the script facet marks root-capability, the default ssr grain is keyed off it;
+  // script-only modules are pure early scripts — nothing to render).
+  let ssrCount = 0;
+  const scriptDirs = new Set(mods.filter((m) => m.type === 'script').map((m) => path.dirname(m.file)));
+  const ssrRoots = mods.filter((m) => m.type === 'component' && scriptDirs.has(path.dirname(m.file)));
+  for (const am of ssrRoots) {
+    const s = await memo(`ssr:${fullModuleName(am)}`,
+      () => buildSsrModule(fileSystem, am, { resolver, mode, buildConfig, engine, sourceBase: root, frameworkDir }));
+    if (s.watchFile) watchFiles.add(s.watchFile);
+    addWatch(s.watchFiles);
+    writeJs(`private/modules/${s.full}/${s.full}.js`, s.jsCode, s.map);
+    recordPrivate(s.full, { namespace: am.namespace, name: am.name, type: 'ssr', version: am.version });
+    record(am, 'ssr', s.jsCode.length, s.watchFile ? 'private' : 'private, generated default');
+    ssrCount++;
+  }
+
+  // the private-zone aggregate is the twin of public/modules.json: one fetch
+  // for the runner — composition, integrity, well-known pointers
+  out.set('private/modules.json', JSON.stringify(privateDescriptors, null, 2));
+
+  log(`distrojs: ${moduleResults.length} module(s), ${depCount} dependency artifact(s), ${prefabs.length} prefab(s), ${pages.length} page(s)`
+    + (serverCount ? `, ${serverCount} server monolith(s)` : '')
+    + `, router (${router.custom ? 'facet' : 'default'}${routerMods.length ? `, ${routerMods.length} facet(s)` : ''}), ${ssrCount} ssr`);
+  const watchDirs = [
+    ...roots.flatMap((r) => [path.join(r.dir, 'modules'), path.join(r.dir, 'prefabs')]),
+    path.join(root, 'pages'),
+  ];
+  const report = {
+    distributions: [...catalog].map(([namespace, d]) => ({
+      namespace,
+      version: d.version,
+      modules: [...d.modules].map(([name, facets]) => ({ name, facets })),
+    })),
+    dependencies: depRows,
+  };
+  return { fs: out, prefabs, pages, watchFiles: [...watchFiles], watchDirs, report };
+}
