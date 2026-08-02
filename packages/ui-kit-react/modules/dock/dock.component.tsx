@@ -18,7 +18,7 @@ const SIDE_SIZE: Partial<Record<keyof typeof DIRECTION, { initialWidth?: number;
 };
 
 function PanelContent({ params }: IDockviewPanelProps<{ slot: string }>) {
-  const children = useChildren(params.slot);
+  const children = useChildren({ slot: params.slot, max: 'many' });
   return <div className="dock-panel-body">{children}</div>;
 }
 

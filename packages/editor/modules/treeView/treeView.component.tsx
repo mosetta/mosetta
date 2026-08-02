@@ -3,8 +3,9 @@
 import { defineComponentModule } from '@distrojs/react';
 import { useServerAction } from '@distrojs/react/server-action';
 import './treeView.css';
-import { useEffect } from 'react';
+import { Fragment, useEffect } from 'react';
 import { EServerActionStart } from '@distrojs/server-action/client';
+import { DEFAULT_SLOT } from '@distrojs/react/hooks';
 import { IModuleTreeNodeDoc } from '@distrojs/content';
 import { savePageDraftToken } from '../content/contentCommon';
 import { useEditingSession } from '../content/useEditingSession';
@@ -37,35 +38,60 @@ export default defineComponentModule({
     }
 
     const doc = state.doc;
-    const NodeRow = ({ node, depth }: { node: IModuleTreeNodeDoc; depth: number }) => (
-      <>
-        <div className={`tree-view__node${state.selectedNodeId === node.id ? ' tree-view__node--selected' : ''}`}
-             data-node-id={node.id}
-             data-selected={state.selectedNodeId === node.id || undefined}
-             style={{ paddingLeft: `${8 + depth * 14}px` }}
-             onClick={(e) => {
-               e.stopPropagation(); session.selectNode(node.id); 
-             }}>
-          <span className="tree-view__label">
-            {node.id === doc.id ? `${doc.id} (root)` : shortName(node.reference)}
-            {node.slot ? <span className="tree-view__slot">#{node.slot}</span> : null}
-          </span>
-          {node.id !== doc.id && (
-            <button type="button"
-                    className="tree-view__remove"
-                    data-action="remove"
-                    onClick={(e) => {
-                      e.stopPropagation(); session.removeNode(node.id); 
-                    }}>
-              ✕
-            </button>
-          )}
-        </div>
-        {(node.children ?? []).map((c) => <NodeRow key={c.id}
-                                                   node={c}
-                                                   depth={depth + 1} />)}
-      </>
-    );
+    // children of the default slot hang directly under their parent; every NAMED slot gets its own
+    // titled section, so the outline shows WHERE a node sits, not just that it has a name
+    const NodeRow = ({ node, depth }: { node: IModuleTreeNodeDoc; depth: number }) => {
+      const children = node.children ?? [];
+      const inDefaultSlot = (child: IModuleTreeNodeDoc) => !child.slot || child.slot === DEFAULT_SLOT;
+      const named = new Map<string, IModuleTreeNodeDoc[]>();
+      for (const child of children) {
+        if (inDefaultSlot(child)) continue;
+        named.set(child.slot!, [...(named.get(child.slot!) ?? []), child]);
+      }
+      return (
+        <>
+          <div className={`tree-view__node${state.selectedNodeId === node.id ? ' tree-view__node--selected' : ''}`}
+               data-node-id={node.id}
+               data-selected={state.selectedNodeId === node.id || undefined}
+               style={{ paddingLeft: `${8 + depth * 14}px` }}
+               onClick={(e) => {
+                 e.stopPropagation(); session.selectNode(node.id);
+               }}>
+            <span className="tree-view__label">
+              {node.id === doc.id ? `${doc.id} (root)` : shortName(node.reference)}
+            </span>
+            {node.id !== doc.id && (
+              <button type="button"
+                      className="tree-view__remove"
+                      data-action="remove"
+                      title="remove node"
+                      onClick={(e) => {
+                        e.stopPropagation(); session.removeNode(node.id);
+                      }}>
+                ✕
+              </button>
+            )}
+          </div>
+          {children.filter(inDefaultSlot).map((c) => (
+            <NodeRow key={c.id}
+                     node={c}
+                     depth={depth + 1} />
+          ))}
+          {[...named].map(([slot, slotChildren]) => (
+            <Fragment key={slot}>
+              <div className="tree-view__slot"
+                   data-slot={slot}
+                   style={{ paddingLeft: `${8 + (depth + 1) * 14}px` }}>#{slot}</div>
+              {slotChildren.map((c) => (
+                <NodeRow key={c.id}
+                         node={c}
+                         depth={depth + 2} />
+              ))}
+            </Fragment>
+          ))}
+        </>
+      );
+    };
 
     return (
       <div className="tree-view"

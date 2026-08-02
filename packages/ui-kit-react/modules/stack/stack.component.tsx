@@ -9,7 +9,7 @@ import { IStackSettings } from './stackCommon';
 export default defineComponentModule<IStackSettings>({
   Component() {
     const { direction, gap, align } = useSettings<IStackSettings>();
-    const children = useChildren();
+    const children = useChildren({ max: 'many' });
     return (
       <Stack className="dui-root"
              direction={direction}

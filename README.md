@@ -48,7 +48,8 @@ interface IGreetingSettings { text: string }
 export default defineComponentModule<IGreetingSettings>({
   Component() {
     const { text } = useSettings<IGreetingSettings>();
-    return <section><h1>{text}</h1>{useChildren()}</section>;
+    // a slot exists only where the module renders one; `max` tells the editor how much fits
+    return <section><h1>{text}</h1>{useChildren({ max: 'many' })}</section>;
   },
   defaultSettings() {
     return { text: 'Hello' };

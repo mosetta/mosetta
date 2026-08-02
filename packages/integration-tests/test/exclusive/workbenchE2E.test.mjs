@@ -80,7 +80,20 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       reference: '_ns_online-store_t_component_n_main_v_0_0_1',
       pattern: '/sandbox',
       fallback: '_ns_online-store_t_component_n_fallback_v_0_0_1',
-      children: [],
+      // a card with a child in its NAMED slot: the outline must show that child under a titled
+      // section, not inline with the default-slot ones
+      children: [{
+        id: 'card',
+        reference: '_ns_distrojs-ui_t_component_n_card_v_0_0_1',
+        settings: { title: 'Card', description: '' },
+        children: [{
+          id: 'badge',
+          reference: '_ns_distrojs-ui_t_component_n_text_v_0_0_1',
+          slot: 'footer',
+          settings: {},
+          children: [],
+        }],
+      }],
     }));
     // second page CONTAINING a dock — editing it must NOT recurse (dock renders a preview stub)
     fs.mkdirSync(path.join(contentRoot, 'pages', 'meta', 'versions'), { recursive: true });
@@ -163,6 +176,15 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q('[data-page="sandbox"] [data-action="draft"]'));
     await until('session opened on the new draft', () => q('[data-edited-page="sandbox"]') !== null);
     expect(rootEl.innerHTML.includes('sandbox · r2'), 'treeView header shows page + draft rev').toBe(true);
+  });
+
+  it('tree: a named slot gets its own titled section, deeper than the default-slot children', () => {
+    const section = q('[data-slot="footer"]');
+    expect(section, 'the outline titles the slot itself').toBeTruthy();
+    expect(section.textContent).toBe('#footer');
+    const pad = (sel) => Number(/(\d+)px/.exec(q(sel).getAttribute('style'))?.[1] ?? 0);
+    expect(pad('[data-node-id="badge"]'), 'the slot child sits under its section, not next to the card')
+      .toBeGreaterThan(pad('[data-node-id="card"]'));
   });
 
   it('canvas: isolated preview iframe pointed at /sandbox?previewToken=sandbox.2', async () => {

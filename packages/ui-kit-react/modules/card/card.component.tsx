@@ -10,8 +10,8 @@ import { ICardSettings } from './cardCommon';
 export default defineComponentModule<ICardSettings>({
   Component() {
     const { title, description } = useSettings<ICardSettings>();
-    const content = useChildren();
-    const footer = useChildren('footer');
+    const content = useChildren({ max: 'many' });
+    const footer = useChildren({ slot: 'footer', max: 'many' });
     return (
       <Card className="dui-root">
         {(title || description) ? (

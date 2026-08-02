@@ -38,17 +38,34 @@
   background: #e4e4e7;
 }
 
+/* a named slot's section title — the children under it live in that slot, not in the default one */
 .tree-view__slot {
   color: #71717a;
   font-size: 11px;
+  padding: 2px 8px;
+  letter-spacing: 0.02em;
 }
 
+/* destructive action, so it stays out of sight until the row is under the pointer (or the button
+   itself is keyboard-focused — hover must not be the only way to reach it) */
 .tree-view__remove {
   margin-left: auto;
   border: 0;
   background: none;
   cursor: pointer;
   color: #a1a1aa;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tree-view__node:hover .tree-view__remove,
+.tree-view__remove:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.tree-view__remove:hover {
+  color: #dc2626;
 }
 
 .tree-view__error {
