@@ -1,0 +1,25 @@
+{
+  "name": "@distrojs/router",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "distrojs router-module contract: defineRouterModule + strategies, verdict schema, router glue. Routing is distribution code executed in an isolate; the runner stays a dumb fetch-compose-run shell.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/router.ts",
+    "./core": "./src/core/core.ts"
+  },
+  "dependencies": {
+    "@distrojs/di": "workspace:*",
+    "@distrojs/provider": "workspace:*",
+    "zod": "^3"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
