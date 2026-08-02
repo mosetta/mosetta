@@ -36,6 +36,20 @@ const MODULE_NAME_REGEX = new RegExp([
 ].join(''));
 
 
+/**
+ * The tree node's identity in the DOM, carried by the scope host of every rendered node.
+ * The editor's preview agent hit-tests and measures through it (`closest('[data-distro-node]')`);
+ * integration tests address nodes by it too.
+ *
+ * Emitted ALWAYS, not only under preview: the preview flag is a browser-side realm mark, so a
+ * conditional attribute would make the client's first render disagree with the server's HTML and
+ * break hydration. The cost is one short attribute per node.
+ *
+ * The host is `display: contents`, so it generates no box of its own — a reader wanting geometry
+ * measures the CONTENTS (a Range over the element), not the element.
+ */
+export const NODE_ID_ATTRIBUTE = 'data-distro-node';
+
 function parseReference(reference: string): IModuleReference {
   const tokens = MODULE_NAME_REGEX.exec(reference)?.groups;
 
@@ -76,6 +90,7 @@ function ModuleTreeNodeBody({ moduleTreeNode }: IWithModuleTreeNode) {
       <ProvideSettings settings={moduleTreeNode.settings}>
         {/* layout-neutral scope host: module CSS is prefixed with `.<reference>` */}
         <div className={moduleTreeNode.reference}
+             {...{ [NODE_ID_ATTRIBUTE]: moduleTreeNode.id }}
              style={{ display: 'contents' }}>
           <Component />
         </div>

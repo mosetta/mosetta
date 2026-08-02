@@ -1,0 +1,218 @@
+// The editor's AGENT inside the preview realm. Draws nothing (the overlay lives in the editor's
+// own document, where it cannot collide with the application's UI) — it measures, hit-tests, and
+// reports over the channel described in previewBridgeCommon.
+//
+// Why an agent is needed at all: geometry and hit-testing only exist inside the iframe. The editor
+// knows the page TREE; the iframe knows where that tree landed on screen.
+//
+// While armed it also SWALLOWS the application's pointer handling: inside the editor a click on a
+// block means "select this block", not "follow the link". Suppression happens in the capture phase
+// at the document root, above react's root container, so the application's handlers never run —
+// nothing to undo afterwards.
+import { NODE_ID_ATTRIBUTE } from '@distrojs/react/tree';
+import {
+  INodeBox,
+  isPreviewPortOffer,
+  PREVIEW_HELLO,
+  PREVIEW_PROTOCOL_VERSION,
+  TPreviewCommand,
+  TPreviewEvent,
+} from './previewBridgeCommon';
+
+const NODE_SELECTOR = `[${NODE_ID_ATTRIBUTE}]`;
+
+// the greeting repeats until the embedder answers: the agent may well mount before the editor
+// side is listening (a reloaded iframe races the overlay's own effects)
+const HELLO_INTERVAL_MS = 300;
+const HELLO_ATTEMPTS = 20;
+
+// events the agent eats while armed. Pointer and touch events stay untouched on purpose —
+// swallowing them would take native scrolling and hovering with them.
+const SUPPRESSED_EVENTS = ['click', 'auxclick', 'dblclick', 'mousedown', 'mouseup', 'submit'] as const;
+
+function nodeIdOf(target: EventTarget | null): string | null {
+  const host = target instanceof Element ? target.closest(NODE_SELECTOR) : null;
+  return host?.getAttribute(NODE_ID_ATTRIBUTE) ?? null;
+}
+
+function depthOf(element: Element): number {
+  let depth = 0;
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    if (parent.hasAttribute(NODE_ID_ATTRIBUTE)) depth++;
+  }
+  return depth;
+}
+
+/**
+ * Where a node's contents landed. The scope host is `display: contents`, so it generates no box of
+ * its own — the union of what it CONTAINS is measured instead; an element that does produce a box
+ * still answers directly.
+ */
+function boxOf(element: Element, range: Range): INodeBox | null {
+  const id = element.getAttribute(NODE_ID_ATTRIBUTE);
+  if (!id) return null;
+  range.selectNodeContents(element);
+  let rect = range.getBoundingClientRect();
+  if (!rect.width && !rect.height) rect = element.getBoundingClientRect();
+  if (!rect.width && !rect.height) return null; // renders nothing — nothing to outline
+  return {
+    id,
+    reference: element.className.trim(),
+    depth: depthOf(element),
+    x: rect.x,
+    y: rect.y,
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
+export class PreviewAgent {
+  private port: MessagePort | null = null;
+
+  private armed = true;
+
+  private helloTimer: ReturnType<typeof setInterval> | null = null;
+
+  private frame: number | null = null;
+
+  private hovered: string | null = null;
+
+  private readonly range = document.createRange();
+
+  private resizeObserver: ResizeObserver | null = null;
+
+  private readonly mutationObserver = new MutationObserver(() => this.schedule());
+
+  start(): void {
+    // not embedded → nobody to talk to (a preview URL opened directly, for instance)
+    if (window.parent === window) return;
+    window.addEventListener('message', this.onWindowMessage);
+    let attempts = 0;
+    const greet = (): void => {
+      if (this.port || attempts++ >= HELLO_ATTEMPTS) return this.stopGreeting();
+      // the greeting carries no page data, so an unknown embedder learns nothing from it; the
+      // channel that follows is what actually opens the conversation
+      window.parent.postMessage({ distrojs: PREVIEW_HELLO, protocol: PREVIEW_PROTOCOL_VERSION }, '*');
+    };
+    greet();
+    this.helloTimer = setInterval(greet, HELLO_INTERVAL_MS);
+  }
+
+  stop(): void {
+    this.stopGreeting();
+    window.removeEventListener('message', this.onWindowMessage);
+    this.detachDocument();
+    if (this.frame !== null) cancelAnimationFrame(this.frame);
+    this.port?.close();
+    this.port = null;
+  }
+
+  private stopGreeting(): void {
+    if (this.helloTimer !== null) clearInterval(this.helloTimer);
+    this.helloTimer = null;
+  }
+
+  private readonly onWindowMessage = (event: MessageEvent): void => {
+    if (this.port || !isPreviewPortOffer(event.data)) return;
+    const port = event.ports[0];
+    if (!port) return;
+    this.port = port;
+    this.stopGreeting();
+    port.onmessage = (message: MessageEvent) => this.onCommand(message.data as TPreviewCommand);
+    port.start();
+    this.attachDocument();
+    this.schedule();
+  };
+
+  private onCommand(command: TPreviewCommand): void {
+    if (command.t === 'armed') this.armed = command.armed;
+    else if (command.t === 'measure') this.schedule();
+    else if (command.t === 'reveal') {
+      document.querySelector(`[${NODE_ID_ATTRIBUTE}="${CSS.escape(command.nodeId)}"]`)
+        ?.firstElementChild?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
+
+  private attachDocument(): void {
+    for (const type of SUPPRESSED_EVENTS) {
+      document.addEventListener(type, this.onSuppressed, true);
+    }
+    document.addEventListener('pointermove', this.onPointerMove, { capture: true, passive: true });
+    // on the ROOT element and without capture: leaving any nested element would otherwise read as
+    // leaving the preview altogether
+    document.documentElement.addEventListener('pointerleave', this.onPointerLeave, { passive: true });
+    // anything that can move a box: the viewport, scrolling of ANY container (capture — scroll
+    // does not bubble), layout changes, and late-arriving images and fonts
+    window.addEventListener('resize', this.schedule, { passive: true });
+    window.addEventListener('load', this.schedule, { passive: true });
+    document.addEventListener('scroll', this.schedule, { capture: true, passive: true });
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.schedule());
+      this.resizeObserver.observe(document.documentElement);
+    }
+    this.mutationObserver.observe(document.documentElement, {
+      subtree: true, childList: true, attributes: true, characterData: true,
+    });
+  }
+
+  private detachDocument(): void {
+    for (const type of SUPPRESSED_EVENTS) {
+      document.removeEventListener(type, this.onSuppressed, true);
+    }
+    document.removeEventListener('pointermove', this.onPointerMove, true);
+    document.documentElement.removeEventListener('pointerleave', this.onPointerLeave);
+    window.removeEventListener('resize', this.schedule);
+    window.removeEventListener('load', this.schedule);
+    document.removeEventListener('scroll', this.schedule, true);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    this.mutationObserver.disconnect();
+  }
+
+  private readonly onSuppressed = (event: Event): void => {
+    if (!this.armed) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.type === 'click') this.send({ t: 'pick', nodeId: nodeIdOf(event.target) });
+  };
+
+  private readonly onPointerMove = (event: Event): void => {
+    if (!this.armed) return;
+    const nodeId = nodeIdOf(event.target);
+    if (nodeId === this.hovered) return;
+    this.hovered = nodeId;
+    this.send({ t: 'hover', nodeId });
+  };
+
+  private readonly onPointerLeave = (): void => {
+    if (this.hovered === null) return;
+    this.hovered = null;
+    this.send({ t: 'hover', nodeId: null });
+  };
+
+  /** one measurement per frame however many signals arrive */
+  private readonly schedule = (): void => {
+    if (this.frame !== null) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = null;
+      this.measure();
+    });
+  };
+
+  private measure(): void {
+    const boxes: INodeBox[] = [];
+    for (const element of document.querySelectorAll(NODE_SELECTOR)) {
+      const box = boxOf(element, this.range);
+      if (box) boxes.push(box);
+    }
+    this.send({
+      t: 'geometry',
+      boxes,
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+    });
+  }
+
+  private send(event: TPreviewEvent): void {
+    this.port?.postMessage(event);
+  }
+}

@@ -219,4 +219,51 @@ describe('SSR render stage 3 (real server render into #root)', () => {
       'per-request doc: the settings edit is server-rendered by the SAME cached isolate').toBeTruthy();
     contentSrv.close();
   });
+
+  // The EDITOR'S AGENT rides into the preview only when the canvas asks for it (?isEditor) and
+  // only when the provider offers it: the URL shared with observers stays the honest page, and a
+  // production distributive without the editor simply has nothing to attach.
+  it('attaches the editor agent to an editable preview, and to nothing else', async () => {
+    const BRIDGE = '_ns_distrojs-editor_t_component_n_previewBridge_v_0_0_1';
+    const draft = { ...PAGE, id: 'prev' };
+    contentSrv = http.createServer((req, res) => {
+      if (new URL(req.url, 'http://x').pathname === '/content/pages/prev/versions/8.json') {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(draft));
+      } else res.writeHead(404).end();
+    });
+    await new Promise((r) => contentSrv.listen(0, '127.0.0.1', r));
+    const contentPrivate = `http://127.0.0.1:${contentSrv.address().port}/content/`;
+
+    const ssr = await composeSsr();
+    const CONTENT_PROVIDER = {
+      name: 't', store: 'content', intent: 'read',
+      connector: { transport: 's3', endpoint: contentPrivate.replace(/content\/$/, ''), bucket: 'content' },
+    };
+    // the agent as the provider offers it: a catalog entity, no artifact needed here — an
+    // ssr:false node never enters the isolate's link set
+    const withAgent = [{ publicBase: origin, modules: [...PROVIDERS[0].modules, { id: BRIDGE, reference: { type: 'component' }, dependencies: [] }] }];
+    const env = { PROVIDERS: withAgent, CONTENT_PROVIDER, PAGE: { ...PAGE, id: 'prev' }, PREVIEW: true };
+    const editable = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.8&isEditor=1`), env)).text();
+    const envelope = JSON.parse(/<script id="pageContent" type="application\/json">([\s\S]*?)<\/script>/
+      .exec(editable)[1].replace(/\\u003c/g, '<'));
+    const attached = envelope.children[envelope.children.length - 1];
+    expect(attached.reference, 'the agent is the root\'s last child').toBe(BRIDGE);
+    expect(attached.ssr, 'opted out of server rendering — a browser-only agent').toBe(false);
+    expect(editable.slice(editable.indexOf('<div id="root"')).includes(BRIDGE),
+      'nothing of the agent is server-rendered into #root').toBeFalsy();
+    expect(Object.keys(envelope.catalog).includes(BRIDGE),
+      'the agent is in the envelope\'s closure slice — the browser will load it').toBeTruthy();
+    expect(editable.slice(0, editable.indexOf('<div id="root"')).includes(`modules/${BRIDGE}/${BRIDGE}.js`),
+      'and it is preloaded like any other node of the tree').toBeTruthy();
+
+    // the plain preview URL — what an observer gets — carries no agent at all
+    const plain = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.8`), env)).text();
+    expect(plain.includes(BRIDGE), 'a shared preview stays exactly what publishing would ship').toBeFalsy();
+
+    // an application whose provider ships no editor gets no attachment even when asked
+    const bare = { ...env, PROVIDERS };
+    const noAgent = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.8&isEditor=1`), bare)).text();
+    expect(noAgent.includes(BRIDGE), 'no agent in the catalog → nothing attached, no failure').toBeFalsy();
+    contentSrv.close();
+  });
 });

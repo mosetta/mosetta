@@ -3,6 +3,11 @@
   background: #ffffff;
 }
 
+.canvas-view__stage {
+  position: relative;
+  height: 100%;
+}
+
 .canvas-view__frame {
   display: block;
   width: 100%;
@@ -14,4 +19,43 @@
   color: #71717a;
   font: 13px/1.5 ui-sans-serif, system-ui, sans-serif;
   padding: 12px;
+}
+
+/* the drawing layer: covers the frame exactly and lets every event through to it — hit-testing
+   happens inside the preview, on the real DOM */
+.canvas-view__overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.canvas-view__outline {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+}
+
+.canvas-view__outline--hover {
+  outline: 1px dashed #60a5fa;
+  outline-offset: -1px;
+  background: rgb(96 165 250 / 6%);
+}
+
+.canvas-view__outline--selected {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+}
+
+.canvas-view__tag {
+  position: absolute;
+  top: -18px;
+  left: -2px;
+  padding: 1px 6px;
+  border-radius: 3px 3px 0 0;
+  background: #2563eb;
+  color: #ffffff;
+  font: 11px/16px ui-sans-serif, system-ui, sans-serif;
+  white-space: nowrap;
 }

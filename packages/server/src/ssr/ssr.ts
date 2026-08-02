@@ -10,6 +10,7 @@
 // version-policy resolution the client uses, and renders it INTO #root of the shell stream.
 // No CLIENT_MODULES → the degenerate case: the empty-#root shell (the client renders).
 // Any server-render failure degrades to the shell too — SSR is an optimization, never a 500.
+import { findEditorBridgeId, isEditorPreviewRequest, withEditorBridge } from '../editorBridge';
 import { parsePreviewToken } from '../previewToken';
 import { collectBrowserBoot, catalogOf, catalogSlice, graphOf } from '../scriptEntries';
 import { collectSsrRefs, resolveClosure, isCssEntityId } from '../router/closure';
@@ -374,7 +375,8 @@ export function defineSsrModule(runtime: ISsrRuntime): ISsrModule {
       // into the cacheId), so an effective-ssr draft renders its Component here too — WYSIWYG,
       // the preview shows exactly what publish would. The link is still an isolate constant
       // (closure + versions are pinned by the hash); only the DOC is per-request.
-      const target = parsePreviewToken(new URL(request.url).searchParams.get('previewToken') ?? '');
+      const previewUrl = new URL(request.url);
+      const target = parsePreviewToken(previewUrl.searchParams.get('previewToken') ?? '');
       if (!target) {
         return new Response('preview: expected ?previewToken=<page>.<rev>', { status: 400 });
       }
@@ -389,7 +391,13 @@ export function defineSsrModule(runtime: ISsrRuntime): ISsrModule {
       if (!res.ok) {
         return new Response(`preview: revision ${target.page}/${target.rev} not found`, { status: 404 });
       }
-      const doc = (await res.json()) as IPage;
+      const stored = (await res.json()) as IPage;
+      // an EDITABLE preview (the editor's canvas asks with ?isEditor) carries the editor's agent
+      // as an extra root child — attached to the render copy only, before boot/slice are computed
+      // off the doc, so the agent's artifacts enter the browser closure like any other node's.
+      // A plain preview URL — the one shared with observers — is untouched.
+      const bridgeId = isEditorPreviewRequest(previewUrl) ? findEditorBridgeId(Object.keys(catalog)) : null;
+      const doc = bridgeId ? withEditorBridge(stored, bridgeId) : stored;
       const { boot: previewBoot, slice: previewSlice } = bootOf(doc); // the DOC is per-request
       const previewShell = (ssrRendered: boolean): IShellOptions => ({
         envelope: { ...doc, hostBase: base, ssrRendered, catalog: previewSlice },

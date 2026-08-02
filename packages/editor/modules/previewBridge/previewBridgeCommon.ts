@@ -1,0 +1,72 @@
+// The editor ↔ preview contract. Shared by the two halves that speak it: the agent module riding
+// inside the canvas iframe (previewBridge.component.tsx) and the overlay drawing on top of that
+// iframe (modules/canvas).
+//
+// TRANSPORT — a MessageChannel, not bare window.postMessage in both directions. The agent
+// announces itself to whoever embeds it (a greeting carrying nothing but "a distrojs preview is
+// here"), and the editor answers by handing over one end of a fresh channel. From then on the
+// port IS the permission to talk: nothing to forge, no origin to re-check on every message, and
+// the same code works once previews move to a tenant's own subdomain.
+//
+// COORDINATES — every box is viewport-relative, measured inside the iframe. The iframe element in
+// the editor spans exactly that viewport, so the overlay draws the numbers as they arrive: no
+// scroll arithmetic, and no way for the two sides to disagree about the origin of the axes.
+
+/** bumped when the shape below changes incompatibly — an older agent is ignored, not crashed */
+export const PREVIEW_PROTOCOL_VERSION = 1;
+
+/** the agent's greeting (window-level, iframe → embedder) */
+export const PREVIEW_HELLO = 'distrojs:preview-hello';
+
+/** the editor's answer (window-level, embedder → iframe), carrying the channel port */
+export const PREVIEW_PORT = 'distrojs:preview-port';
+
+export interface IPreviewHello {
+  readonly distrojs: typeof PREVIEW_HELLO;
+  readonly protocol: number;
+}
+
+export interface IPreviewPortOffer {
+  readonly distrojs: typeof PREVIEW_PORT;
+  readonly protocol: number;
+}
+
+export function isPreviewHello(data: unknown): data is IPreviewHello {
+  const message = data as IPreviewHello | null;
+  return !!message && message.distrojs === PREVIEW_HELLO && message.protocol === PREVIEW_PROTOCOL_VERSION;
+}
+
+export function isPreviewPortOffer(data: unknown): data is IPreviewPortOffer {
+  const message = data as IPreviewPortOffer | null;
+  return !!message && message.distrojs === PREVIEW_PORT && message.protocol === PREVIEW_PROTOCOL_VERSION;
+}
+
+/** where a tree node landed on screen; `depth` breaks ties when boxes nest exactly */
+export interface INodeBox {
+  readonly id: string;
+  readonly reference: string;
+  readonly depth: number;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface IPreviewViewport {
+  readonly width: number;
+  readonly height: number;
+}
+
+/** agent → editor */
+export type TPreviewEvent
+  = | { readonly t: 'geometry'; readonly boxes: readonly INodeBox[]; readonly viewport: IPreviewViewport }
+  | { readonly t: 'hover'; readonly nodeId: string | null }
+  | { readonly t: 'pick'; readonly nodeId: string | null };
+
+/** editor → agent */
+export type TPreviewCommand
+  // suppression of the application's own click handling, so a click means "select this block"
+  // instead of following a link. Off = the preview behaves like the live page.
+  = | { readonly t: 'armed'; readonly armed: boolean }
+  | { readonly t: 'measure' }
+  | { readonly t: 'reveal'; readonly nodeId: string };

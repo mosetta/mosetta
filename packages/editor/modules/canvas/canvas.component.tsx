@@ -1,17 +1,135 @@
-// Smart widget: the PREVIEW — an IFRAME onto the page's real path + ?previewToken.
+// Smart widget: the PREVIEW — an IFRAME onto the page's real path + ?previewToken, and the
+// SELECTION OVERLAY drawn on top of it.
 // Full realm isolation by design (the user's constructor experience: shared modules + shared
 // memory inevitably collide): the iframe runs the REAL bootstrap with its own System/react/DI/
 // caches, and the same URL is shareable with other observers. Refresh = key bump on savedCount
 // (autosave in treeView keeps the draft on disk close to the session).
+//
+// The overlay lives HERE, in the editor's own document — never inside the previewed application,
+// whose UI and stacking context it would otherwise have to fight. It is a pointer-transparent
+// layer: hovering and clicking happen in the iframe, where the agent hit-tests the real DOM and
+// reports back over a MessageChannel. Boxes arrive in the iframe's viewport coordinates, which is
+// exactly this layer's coordinate space.
 import { defineComponentModule } from '@distrojs/react';
 import { useIsPreviewMode } from '@distrojs/react/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { findNodeDoc } from '@distrojs/content';
 import './canvas.css';
 import { useEditingSession } from '../content/useEditingSession';
+import {
+  INodeBox,
+  isPreviewHello,
+  PREVIEW_PORT,
+  PREVIEW_PROTOCOL_VERSION,
+  TPreviewCommand,
+  TPreviewEvent,
+} from '../previewBridge/previewBridgeCommon';
+
+const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
+
+interface IPreviewLink {
+  readonly boxes: readonly INodeBox[];
+  readonly hoveredId: string | null;
+  readonly connected: boolean;
+  readonly command: (command: TPreviewCommand) => void;
+}
+
+/**
+ * The editor's end of the preview conversation: waits for the agent's greeting, hands it one end
+ * of a fresh MessageChannel, and keeps the geometry it reports. Re-runs whenever the iframe is
+ * replaced (a new src/key means a new realm and a new agent).
+ */
+function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => void): IPreviewLink {
+  const [boxes, setBoxes] = useState<readonly INodeBox[]>([]);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [connected, setConnected] = useState(false);
+  const portRef = useRef<MessagePort | null>(null);
+  // the pick handler changes with the session; the port must not be reopened for that
+  const pickRef = useRef(onPick);
+  pickRef.current = onPick;
+
+  useEffect(() => {
+    setBoxes([]);
+    setHoveredId(null);
+    setConnected(false);
+
+    const onEvent = (event: TPreviewEvent): void => {
+      if (event.t === 'geometry') setBoxes(event.boxes);
+      else if (event.t === 'hover') setHoveredId(event.nodeId);
+      else pickRef.current(event.nodeId);
+    };
+    const onGreeting = (event: MessageEvent): void => {
+      if (portRef.current || !isPreviewHello(event.data) || !event.source) return;
+      const channel = new MessageChannel();
+      channel.port1.onmessage = (message: MessageEvent) => onEvent(message.data as TPreviewEvent);
+      channel.port1.start();
+      portRef.current = channel.port1;
+      // the greeting's own origin is the honest target; a sandboxed realm reports "null", which
+      // is not a usable targetOrigin — those get the wildcard, and the port keeps the
+      // conversation private either way
+      const targetOrigin = event.origin && event.origin !== 'null' ? event.origin : '*';
+      (event.source as Window).postMessage(
+        { distrojs: PREVIEW_PORT, protocol: PREVIEW_PROTOCOL_VERSION },
+        { targetOrigin, transfer: [channel.port2] },
+      );
+      setConnected(true);
+    };
+
+    window.addEventListener('message', onGreeting);
+    return () => {
+      window.removeEventListener('message', onGreeting);
+      portRef.current?.close();
+      portRef.current = null;
+    };
+  }, [frameKey]);
+
+  const command = useCallback((message: TPreviewCommand) => portRef.current?.postMessage(message), []);
+  return { boxes, hoveredId, connected, command };
+}
+
+function Outline({ box, kind, label }: { box: INodeBox; kind: 'hover' | 'selected'; label?: string }) {
+  return (
+    <div className={`canvas-view__outline canvas-view__outline--${kind}`}
+         data-outline={kind}
+         data-outline-node={box.id}
+         style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: `${box.width}px`, height: `${box.height}px` }}>
+      {label ? <span className="canvas-view__tag">{label}</span> : null}
+    </div>
+  );
+}
 
 export default defineComponentModule({
   Component: () => {
-    const { state } = useEditingSession();
+    const { session, state } = useEditingSession();
     const preview = useIsPreviewMode();
+    // a pick already IS the selection — revealing it would yank the page under the pointer
+    const pickedRef = useRef<string | null>(null);
+    const onPick = useCallback((nodeId: string | null) => {
+      const doc = session.snapshot().doc;
+      // ids the draft no longer knows (an edit landed after the frame rendered) are dropped
+      if (!doc || !nodeId || !findNodeDoc(doc, nodeId)) return;
+      pickedRef.current = nodeId;
+      session.selectNode(nodeId);
+    }, [session]);
+
+    const pattern = (state.doc as { pattern?: string } | null)?.pattern ?? '/';
+    // previewToken: the token carries the revision identity; the PATH stays the page's real
+    // pattern so modules inside the preview see an honest location. isEditor asks the render
+    // runtime for the agent — the URL shared with observers is the same address without it.
+    const src = `${pattern}?previewToken=${state.pageName}.${state.rev}&isEditor=1`;
+    const frameKey = `${src}#${state.savedCount}`;
+    const { boxes, hoveredId, connected, command } = usePreviewLink(frameKey, onPick);
+
+    const selectedId = state.selectedNodeId;
+    useEffect(() => {
+      if (!connected || !selectedId) return;
+      if (pickedRef.current === selectedId) return; // selected from inside — already in view
+      command({ t: 'reveal', nodeId: selectedId });
+    }, [connected, selectedId, command]);
+
+    const byId = useMemo(() => new Map(boxes.map((box) => [box.id, box])), [boxes]);
+    const selectedBox = selectedId ? byId.get(selectedId) : undefined;
+    const hoveredBox = hoveredId && hoveredId !== selectedId ? byId.get(hoveredId) : undefined;
 
     // inside a preview realm the canvas must NOT spawn another preview (iframe-in-iframe forever
     // when the workbench page previews itself)
@@ -24,20 +142,27 @@ export default defineComponentModule({
                   data-canvas-empty>The preview of the opened page will appear here</div>;
     }
 
-    // previewToken: the token carries the revision identity; the PATH stays the
-    // page's real pattern so modules inside the preview see an honest location
-    const pattern = (state.doc as { pattern?: string }).pattern ?? '/';
-    const src = `${pattern}?previewToken=${state.pageName}.${state.rev}`;
     return (
       // dock-panel-flush: opt-in to the dock's full-bleed panel contract (no padding around the iframe)
       <div className="canvas-view dock-panel-flush"
            data-canvas={state.pageName ?? undefined}>
-        <iframe key={`${src}#${state.savedCount}`}
-                className="canvas-view__frame"
-                title={`preview: ${state.pageName} r${state.rev}`}
-                data-preview-src={src}
-                data-saved-count={state.savedCount}
-                src={src} />
+        <div className="canvas-view__stage">
+          <iframe key={frameKey}
+                  className="canvas-view__frame"
+                  title={`preview: ${state.pageName} r${state.rev}`}
+                  data-preview-src={src}
+                  data-saved-count={state.savedCount}
+                  src={src} />
+          <div className="canvas-view__overlay"
+               data-overlay-connected={connected || undefined}
+               data-overlay-boxes={boxes.length}>
+            {hoveredBox ? <Outline box={hoveredBox}
+                                   kind="hover" /> : null}
+            {selectedBox ? <Outline box={selectedBox}
+                                    kind="selected"
+                                    label={shortName(selectedBox.reference)} /> : null}
+          </div>
+        </div>
       </div>
     );
   },
