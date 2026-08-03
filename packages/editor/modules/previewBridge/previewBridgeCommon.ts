@@ -11,9 +11,26 @@
 // COORDINATES — every box is viewport-relative, measured inside the iframe. The iframe element in
 // the editor spans exactly that viewport, so the overlay draws the numbers as they arrive: no
 // scroll arithmetic, and no way for the two sides to disagree about the origin of the axes.
+import type { IModuleReference } from '@distrojs/core';
 
 /** bumped when the shape below changes incompatibly — an older agent is ignored, not crashed */
 export const PREVIEW_PROTOCOL_VERSION = 1;
+
+/** the agent's module name — the one thing about it that is a constant */
+const PREVIEW_BRIDGE_NAME = 'previewBridge';
+
+/**
+ * The agent's full id, derived from ANY reference of the same editor build (in practice: the
+ * canvas's own, through useComponent). Namespace and version are shared — only the name differs —
+ * so the agent that rides into the preview is exactly the build that will talk to it, and the two
+ * halves of the protocol can never drift apart in version.
+ *
+ * The editor naming its own module is also what keeps the render runtime free of any knowledge
+ * about the editor: it is told which entity to attach, it does not go looking for one.
+ */
+export function previewBridgeIdOf({ namespace, version }: IModuleReference): string {
+  return `_ns_${namespace}_t_component_n_${PREVIEW_BRIDGE_NAME}_v_${version}`;
+}
 
 /** the agent's greeting (window-level, iframe → embedder) */
 export const PREVIEW_HELLO = 'distrojs:preview-hello';

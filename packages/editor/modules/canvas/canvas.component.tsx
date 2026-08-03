@@ -11,7 +11,7 @@
 // reports back over a MessageChannel. Boxes arrive in the iframe's viewport coordinates, which is
 // exactly this layer's coordinate space.
 import { defineComponentModule } from '@distrojs/react';
-import { useIsPreviewMode } from '@distrojs/react/hooks';
+import { useComponent, useIsPreviewMode } from '@distrojs/react/hooks';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { findNodeDoc } from '@distrojs/content';
 import './canvas.css';
@@ -21,6 +21,7 @@ import {
   isPreviewHello,
   PREVIEW_PORT,
   PREVIEW_PROTOCOL_VERSION,
+  previewBridgeIdOf,
   TPreviewCommand,
   TPreviewEvent,
 } from '../previewBridge/previewBridgeCommon';
@@ -114,9 +115,11 @@ export default defineComponentModule({
 
     const pattern = (state.doc as { pattern?: string } | null)?.pattern ?? '/';
     // previewToken: the token carries the revision identity; the PATH stays the page's real
-    // pattern so modules inside the preview see an honest location. isEditor asks the render
-    // runtime for the agent — the URL shared with observers is the same address without it.
-    const src = `${pattern}?previewToken=${state.pageName}.${state.rev}&isEditor=1`;
+    // pattern so modules inside the preview see an honest location. editorBridge NAMES the agent
+    // to attach — derived from this module's own reference, so the preview gets the agent of THIS
+    // editor build. The URL shared with observers is the same address without that parameter.
+    const bridgeId = previewBridgeIdOf(useComponent().reference);
+    const src = `${pattern}?previewToken=${state.pageName}.${state.rev}&editorBridge=${bridgeId}`;
     const frameKey = `${src}#${state.savedCount}`;
     const { boxes, hoveredId, connected, command } = usePreviewLink(frameKey, onPick);
 

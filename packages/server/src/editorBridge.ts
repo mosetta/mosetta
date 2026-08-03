@@ -7,38 +7,37 @@
 // MessageChannel.
 //
 // The agent is attached HERE, in the preview branch of the render, and only when the canvas asks
-// for it (`?isEditor` next to the preview token) — the plain preview URL stays shareable with
-// observers and renders exactly what publishing would. The node is never stored: the draft on
-// disk knows nothing about it.
+// for it — by NAMING the module it wants in `?editorBridge=<full-id>`. That keeps the render
+// runtime free of any knowledge about the editor: it does not know the agent's name, namespace or
+// version, only how to attach what it was pointed at. The editor derives the id from its own
+// module reference, so the agent that arrives is exactly the build that will talk to it — no
+// version drift between the two halves of the protocol.
 //
-// Discovery is a NAME CONVENTION for now. The render runtime must not depend on the editor
-// package, and entity descriptors carry no capability declarations yet — once they do, this
-// lookup becomes "the entity that declares itself a preview agent" and the constant below goes
-// away. An application whose provider ships no agent (any production distributive) simply gets
-// no attachment: the editor then works from the page tree alone.
+// A URL is untrusted input, so the request only picks WHICH entity, never introduces one: the id
+// must be a component facet the provider actually offers. That bounds the attachment to code the
+// application already ships. Once preview tokens are signed, the agent's id can ride inside the
+// token instead, and even that choice stops being the URL's to make.
+//
+// A plain preview URL — the one shared with observers — names no agent and renders exactly what
+// publishing would.
 import type { IPage } from './types';
 
-const BRIDGE_ID_PREFIX = '_ns_distrojs-editor_t_component_n_previewBridge_v_';
+const COMPONENT_FACET = '_t_component_n_';
 
 /**
- * Reserved node id — outside the `node-<n>` space the editor allocates, so the attached node can
- * never collide with a real one, and the editor can tell it apart in the tree it gets back.
+ * Reserved id — outside the `node-<n>` space the editor allocates, so the attached node can never
+ * collide with a real one, and the editor can tell it apart in the tree it gets back.
  */
 export const EDITOR_BRIDGE_NODE_ID = '__distrojsEditorBridge';
 
-/** the canvas asks for an editable preview; any value but an explicit denial counts */
-export function isEditorPreviewRequest(url: URL): boolean {
-  const value = url.searchParams.get('isEditor');
-  return value !== null && value !== '0' && value !== 'false';
-}
-
-/** the agent's full id in the provider's catalog — the highest version offered, or null */
-export function findEditorBridgeId(catalogIds: Iterable<string>): string | null {
-  let found: string | null = null;
-  for (const id of catalogIds) {
-    if (id.startsWith(BRIDGE_ID_PREFIX) && (found === null || id > found)) found = id;
-  }
-  return found;
+/**
+ * The agent this request asks for, or null. Anything the provider's catalog does not offer as a
+ * component is ignored — including the plain case of no request at all.
+ */
+export function requestedEditorBridge(url: URL, catalog: Readonly<Record<string, unknown>>): string | null {
+  const requested = url.searchParams.get('editorBridge');
+  if (!requested || !requested.includes(COMPONENT_FACET)) return null;
+  return requested in catalog ? requested : null;
 }
 
 /**

@@ -10,7 +10,7 @@
 // version-policy resolution the client uses, and renders it INTO #root of the shell stream.
 // No CLIENT_MODULES → the degenerate case: the empty-#root shell (the client renders).
 // Any server-render failure degrades to the shell too — SSR is an optimization, never a 500.
-import { findEditorBridgeId, isEditorPreviewRequest, withEditorBridge } from '../editorBridge';
+import { requestedEditorBridge, withEditorBridge } from '../editorBridge';
 import { parsePreviewToken } from '../previewToken';
 import { collectBrowserBoot, catalogOf, catalogSlice, graphOf } from '../scriptEntries';
 import { collectSsrRefs, resolveClosure, isCssEntityId } from '../router/closure';
@@ -392,11 +392,11 @@ export function defineSsrModule(runtime: ISsrRuntime): ISsrModule {
         return new Response(`preview: revision ${target.page}/${target.rev} not found`, { status: 404 });
       }
       const stored = (await res.json()) as IPage;
-      // an EDITABLE preview (the editor's canvas asks with ?isEditor) carries the editor's agent
-      // as an extra root child — attached to the render copy only, before boot/slice are computed
-      // off the doc, so the agent's artifacts enter the browser closure like any other node's.
-      // A plain preview URL — the one shared with observers — is untouched.
-      const bridgeId = isEditorPreviewRequest(previewUrl) ? findEditorBridgeId(Object.keys(catalog)) : null;
+      // an EDITABLE preview (the canvas names the agent it wants) carries that agent as an extra
+      // root child — attached to the render copy only, before boot/slice are computed off the doc,
+      // so the agent's artifacts enter the browser closure like any other node's. A plain preview
+      // URL — the one shared with observers — names nothing and is untouched.
+      const bridgeId = requestedEditorBridge(previewUrl, catalog);
       const doc = bridgeId ? withEditorBridge(stored, bridgeId) : stored;
       const { boot: previewBoot, slice: previewSlice } = bootOf(doc); // the DOC is per-request
       const previewShell = (ssrRendered: boolean): IShellOptions => ({

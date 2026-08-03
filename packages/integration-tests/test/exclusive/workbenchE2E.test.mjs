@@ -188,11 +188,13 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   });
 
   it('canvas: isolated preview iframe pointed at /sandbox?previewToken=sandbox.2', async () => {
-    // the canvas is an ISOLATED PREVIEW IFRAME on the page's REAL path + previewToken, asked for
-    // as EDITABLE (isEditor) — that is what makes the render runtime attach the editor's agent
+    // the canvas is an ISOLATED PREVIEW IFRAME on the page's REAL path + previewToken, naming the
+    // agent to attach — derived from the canvas's OWN reference, so the preview gets the agent of
+    // this very editor build.
     // matched in parts: jsdom's selector engine does not handle "&" inside an exact attribute match
     await until('canvas shows the preview iframe', () =>
-      q('[data-canvas="sandbox"] iframe[data-preview-src^="/sandbox?previewToken=sandbox.2"][data-preview-src$="isEditor=1"]') !== null);
+      q('[data-canvas="sandbox"] iframe[data-preview-src^="/sandbox?previewToken=sandbox.2"]'
+        + '[data-preview-src$="editorBridge=_ns_distrojs-editor_t_component_n_previewBridge_v_0_0_1"]') !== null);
     // and the pointer-transparent overlay it draws selection on, still empty (no agent report yet)
     expect(q('[data-canvas="sandbox"] .canvas-view__overlay'), 'selection overlay layer present').toBeTruthy();
   });
