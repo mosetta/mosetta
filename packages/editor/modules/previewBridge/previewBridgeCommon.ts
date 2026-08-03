@@ -97,7 +97,14 @@ export type TPreviewEvent
     readonly boxes: readonly INodeBox[];
     readonly slots: readonly ISlotBox[];
     readonly viewport: IPreviewViewport;
+    /** where the page stood when this was measured — the baseline for every 'scroll' after it */
+    readonly scroll: { readonly x: number; readonly y: number };
   }
+  // Scrolling the page moves everything by the same amount and changes no layout, so it is
+  // reported as a POSITION, not as new geometry: the editor slides its whole overlay by the
+  // difference. Re-measuring every block on every scroll event is what put the outlines a
+  // visible step behind the page.
+  | { readonly t: 'scroll'; readonly x: number; readonly y: number }
   | { readonly t: 'hover'; readonly nodeId: string | null }
   | { readonly t: 'pick'; readonly nodeId: string | null };
 

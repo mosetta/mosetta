@@ -152,6 +152,22 @@ describe('preview bridge protocol (agent side, jsdom)', () => {
     expect(lastOf('geometry').slots, 'an insertion point nobody can see is worse than none').toEqual([]);
   });
 
+  it('a page scroll is a position, not new geometry — the overlay slides instead of re-measuring', async () => {
+    await connect();
+    const measurements = () => events.filter((event) => event.t === 'geometry').length;
+    const before = measurements();
+    dom.window.scrollX = 0;
+    dom.window.scrollY = 240;
+    dom.window.document.dispatchEvent(new dom.window.Event('scroll'));
+    await settle();
+    expect(lastOf('scroll'), 'the new position goes out at once').toMatchObject({ x: 0, y: 240 });
+    expect(measurements(), 'and nothing was measured for it').toBe(before);
+    // …but once the page settles, one honest measurement follows: anything fixed or sticky did
+    // not move with the rest
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(measurements()).toBeGreaterThan(before);
+  });
+
   it('re-measures on demand', async () => {
     await connect();
     const before = events.filter((event) => event.t === 'geometry').length;

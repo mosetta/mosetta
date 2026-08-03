@@ -63,6 +63,8 @@ interface IPreviewLink {
   readonly command: (command: TPreviewCommand) => void;
   /** the frame itself — its size changes are the editor's own business, see useRemeasureOnResize */
   readonly stageRef: RefObject<HTMLDivElement | null>;
+  /** the drawing layer; scrolling slides it directly, without going through react */
+  readonly overlayRef: RefObject<HTMLDivElement | null>;
 }
 
 /**
@@ -99,6 +101,9 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
   const [connected, setConnected] = useState(false);
   const portRef = useRef<MessagePort | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  // where the page stood when the boxes were measured — every scroll is read against it
+  const scrollBase = useRef({ x: 0, y: 0 });
   // the pick handler changes with the session; the port must not be reopened for that
   const pickRef = useRef(onPick);
   pickRef.current = onPick;
@@ -109,11 +114,24 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
     setHoveredId(null);
     setConnected(false);
 
+    const slide = (x: number, y: number): void => {
+      const layer = overlayRef.current;
+      if (!layer) return;
+      const { x: baseX, y: baseY } = scrollBase.current;
+      // written straight to the node: a react state update per scroll event would re-render every
+      // outline and every control, and that is precisely the cost that shows up as lag
+      layer.style.transform = x === baseX && y === baseY
+        ? ''
+        : `translate(${baseX - x}px, ${baseY - y}px)`;
+    };
     const onEvent = (event: TPreviewEvent): void => {
       if (event.t === 'geometry') {
+        scrollBase.current = event.scroll;
+        slide(event.scroll.x, event.scroll.y);
         setBoxes(event.boxes);
         setSlots(event.slots);
-      } else if (event.t === 'hover') setHoveredId(event.nodeId);
+      } else if (event.t === 'scroll') slide(event.x, event.y);
+      else if (event.t === 'hover') setHoveredId(event.nodeId);
       else pickRef.current(event.nodeId);
     };
     const onGreeting = (event: MessageEvent): void => {
@@ -148,7 +166,7 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
 
   const command = useCallback((message: TPreviewCommand) => portRef.current?.postMessage(message), []);
   useRemeasureOnResize(stageRef, connected, command);
-  return { boxes, slots, hoveredId, connected, command, stageRef };
+  return { boxes, slots, hoveredId, connected, command, stageRef, overlayRef };
 }
 
 function Outline({ box, kind, label }: { box: INodeBox; kind: 'hover' | 'selected'; label?: string }) {
@@ -286,7 +304,7 @@ export default defineComponentModule<ICanvasSettings>({
     const bridgeId = previewBridgeIdOf(useComponent().reference);
     const src = `${pattern}?previewToken=${state.pageName}.${state.rev}&editorBridge=${bridgeId}`;
     const frameKey = `${src}#${state.savedCount}`;
-    const { boxes, slots, hoveredId, connected, command, stageRef } = usePreviewLink(frameKey, onPick);
+    const { boxes, slots, hoveredId, connected, command, stageRef, overlayRef } = usePreviewLink(frameKey, onPick);
 
     const selectedId = state.selectedNodeId;
     useEffect(() => {
@@ -432,6 +450,7 @@ export default defineComponentModule<ICanvasSettings>({
                   data-saved-count={state.savedCount}
                   src={src} />
           <div className="canvas-view__overlay"
+               ref={overlayRef}
                data-overlay-connected={connected || undefined}
                data-overlay-boxes={boxes.length}
                data-overlay-slots={slots.length}>

@@ -31,6 +31,9 @@ const HELLO_ATTEMPTS = 20;
 // swallowing them would take native scrolling and hovering with them.
 const SUPPRESSED_EVENTS = ['click', 'auxclick', 'dblclick', 'mousedown', 'mouseup', 'submit'] as const;
 
+/** how long after the last scroll event the page is considered still, and worth measuring again */
+const SCROLL_SETTLE_MS = 150;
+
 function nodeIdOf(target: EventTarget | null): string | null {
   const host = target instanceof Element ? target.closest(NODE_SELECTOR) : null;
   return host?.getAttribute(NODE_ID_ATTRIBUTE) ?? null;
@@ -84,6 +87,8 @@ export class PreviewAgent {
 
   /** elements currently under the size observer — see watchSizes */
   private readonly watched = new Set<Element>();
+
+  private settleTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly mutationObserver = new MutationObserver(() => this.schedule());
 
@@ -163,7 +168,7 @@ export class PreviewAgent {
     // does not bubble), layout changes, and late-arriving images and fonts
     window.addEventListener('resize', this.schedule, { passive: true });
     window.addEventListener('load', this.schedule, { passive: true });
-    document.addEventListener('scroll', this.schedule, { capture: true, passive: true });
+    document.addEventListener('scroll', this.onScroll, { capture: true, passive: true });
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => this.schedule());
       this.resizeObserver.observe(document.documentElement);
@@ -181,7 +186,9 @@ export class PreviewAgent {
     document.documentElement.removeEventListener('pointerleave', this.onPointerLeave);
     window.removeEventListener('resize', this.schedule);
     window.removeEventListener('load', this.schedule);
-    document.removeEventListener('scroll', this.schedule, true);
+    document.removeEventListener('scroll', this.onScroll, true);
+    if (this.settleTimer !== null) clearTimeout(this.settleTimer);
+    this.settleTimer = null;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.watched.clear();
@@ -209,6 +216,27 @@ export class PreviewAgent {
     this.send({ t: 'hover', nodeId: null });
   };
 
+  /**
+   * The page scrolled. Nothing about the layout changed — every block moved by exactly the same
+   * amount — so the editor is told the new POSITION and slides its overlay by the difference. A
+   * full re-measurement here is what made the outlines trail the page by a visible step.
+   *
+   * An inner scroller is a different matter: it moves its own contents and nothing else, so that
+   * one is measured as usual. And once the page settles, one honest measurement follows anyway —
+   * anything fixed or sticky did NOT move with the rest.
+   */
+  private readonly onScroll = (event: Event): void => {
+    const target = event.target;
+    const isPage = target === document || target === document.scrollingElement || target === document.documentElement;
+    if (!isPage) {
+      this.schedule();
+      return;
+    }
+    this.send({ t: 'scroll', x: window.scrollX, y: window.scrollY });
+    if (this.settleTimer !== null) clearTimeout(this.settleTimer);
+    this.settleTimer = setTimeout(this.schedule, SCROLL_SETTLE_MS);
+  };
+
   /** one measurement per frame however many signals arrive */
   private readonly schedule = (): void => {
     if (this.frame !== null) return;
@@ -233,6 +261,7 @@ export class PreviewAgent {
       boxes,
       slots: this.measureSlots(),
       viewport: { width: window.innerWidth, height: window.innerHeight },
+      scroll: { x: window.scrollX, y: window.scrollY },
     });
   }
 

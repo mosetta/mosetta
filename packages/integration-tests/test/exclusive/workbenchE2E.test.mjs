@@ -88,6 +88,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       boxes: [],
       slots,
       viewport: { width: 800, height: 600 },
+      scroll: { x: 0, y: 0 },
     });
   }
 
