@@ -1,11 +1,118 @@
 .canvas-view {
+  display: flex;
+  flex-direction: column;
   height: 100%;
   background: #ffffff;
 }
 
+/* Actions above the frame — and the room the topmost label needs: an outline's tag hangs above
+   what it names, so for a block at the very top of the page it used to be cut off by the panel's
+   edge. Overflow on the sides is accepted: pushing a label back inside would take more machinery
+   than it is worth. */
+.canvas-view__bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border-bottom: 1px solid #e4e4e7;
+  background: #fafafa;
+}
+
+.canvas-view__action {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: #52525b;
+  cursor: pointer;
+}
+
+.canvas-view__action svg {
+  width: 14px;
+  height: 14px;
+}
+
+.canvas-view__action:hover {
+  background: #e4e4e7;
+}
+
+.canvas-view__action--play {
+  color: #16a34a;
+}
+
+.canvas-view__action--picker {
+  color: #2563eb;
+}
+
+/* the inspector is off — the one state of this bar worth shouting about */
+.canvas-view__action--off {
+  color: #dc2626;
+}
+
+/* one tooltip mechanism for the whole bar: the label is the attribute, no state, no re-render */
+.canvas-view__action:hover::after,
+.canvas-view__close:hover::after {
+  content: attr(data-title);
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 1;
+  margin-top: 4px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: #27272a;
+  color: #ffffff;
+  font: 11px/16px ui-sans-serif, system-ui, sans-serif;
+  white-space: nowrap;
+}
+
+.canvas-view__close:hover::after {
+  right: 0;
+  left: auto;
+}
+
 .canvas-view__stage {
   position: relative;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
+}
+
+/* the page over everything else. Fixed rather than moved into another container on purpose:
+   re-parenting an iframe reloads it, and "look at the page" must not restart the page. */
+.canvas-view--fullscreen .canvas-view__stage {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  background: #ffffff;
+}
+
+.canvas-view__close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: #dc2626;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.canvas-view__close svg {
+  width: 12px;
+  height: 12px;
 }
 
 .canvas-view__frame {

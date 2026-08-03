@@ -26,13 +26,20 @@ export interface IEditingState {
   readonly selectedNodeId: string | null;
   /** picked in the preview; absent → an insert lands at the end of the selected node */
   readonly insertionPoint: IInsertionPoint | null;
+  /**
+   * Whether the preview is being INSPECTED: outlines drawn, clicks taken as selection. Turned off,
+   * the preview behaves like the live page — which is the only way to try a menu or a form inside
+   * it — and nothing can be composed until it is back on.
+   */
+  readonly inspecting: boolean;
   readonly dirty: boolean;
   /** bumped on every successful save — the canvas keys its preview iframe on it (refresh signal) */
   readonly savedCount: number;
 }
 
 const IDLE: IEditingState = {
-  pageName: null, rev: null, doc: null, selectedNodeId: null, insertionPoint: null, dirty: false, savedCount: 0,
+  pageName: null, rev: null, doc: null, selectedNodeId: null, insertionPoint: null,
+  inspecting: true, dirty: false, savedCount: 0,
 };
 
 // ---- pure immutable tree ops (unit-testable without a session) ----
@@ -143,7 +150,9 @@ export class EditingSession {
 
   /** open a DRAFT revision for editing; the root starts selected (= default insertion target) */
   openPage(pageName: string, rev: number, doc: IPageDoc): void {
-    this.set({ pageName, rev, doc, selectedNodeId: doc.id, insertionPoint: null, dirty: false, savedCount: 0 });
+    this.set({
+      ...this.state, pageName, rev, doc, selectedNodeId: doc.id, insertionPoint: null, dirty: false, savedCount: 0,
+    });
   }
 
   closePage(): void {
@@ -153,6 +162,11 @@ export class EditingSession {
   selectNode(id: string | null): void {
     if (!this.state.doc) return;
     this.set({ ...this.state, selectedNodeId: id });
+  }
+
+  /** the preview is handed back to the visitor, or taken back for editing */
+  setInspecting(inspecting: boolean): void {
+    this.set({ ...this.state, inspecting, ...(inspecting ? {} : { insertionPoint: null }) });
   }
 
   /** a "+" in the preview was pressed (or dismissed) — the next insert targets exactly this place */

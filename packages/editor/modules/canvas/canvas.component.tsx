@@ -330,11 +330,86 @@ function InsertionOffer({ offer, chosen, onPick }: {
   );
 }
 
+/**
+ * The bar above the frame. It earns its place twice: it holds the actions a preview needs, and its
+ * height is the room the topmost outline's label needs — hanging off the very top of the frame,
+ * that label used to be cut off by the panel's edge.
+ */
+function ActionBar({ inspecting, onRestart, onFullscreen, onInspecting }: {
+  inspecting: boolean;
+  onRestart: () => void;
+  onFullscreen: () => void;
+  onInspecting: (on: boolean) => void;
+}) {
+  return (
+    <div className="canvas-view__bar">
+      <button type="button"
+              className="canvas-view__action"
+              data-action="restart"
+              data-title="Restart the preview — a fresh page, nothing remembered"
+              aria-label="Restart the preview"
+              onClick={onRestart}>
+        <svg viewBox="0 0 16 16"
+             aria-hidden="true">
+          <path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.7"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6" />
+          <path d="M12.4 1.6v3.4H9"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6" />
+        </svg>
+      </button>
+      <button type="button"
+              className="canvas-view__action canvas-view__action--play"
+              data-action="fullscreen"
+              data-title="Full screen — the page over everything else"
+              aria-label="Full screen"
+              onClick={onFullscreen}>
+        <svg viewBox="0 0 16 16"
+             aria-hidden="true">
+          <path d="M4.5 3l8 5-8 5z"
+                fill="currentColor" />
+        </svg>
+      </button>
+      <button type="button"
+              className={`canvas-view__action canvas-view__action--picker${inspecting ? '' : ' canvas-view__action--off'}`}
+              data-action="inspect"
+              data-inspecting={inspecting || undefined}
+              data-title={inspecting
+                ? 'Inspector on — clicks select blocks. Turn it off to use the page itself'
+                : 'Inspector off — the page behaves as it will for a visitor'}
+              aria-label={inspecting ? 'Turn the inspector off' : 'Turn the inspector on'}
+              aria-pressed={inspecting}
+              onClick={() => onInspecting(!inspecting)}>
+        <svg viewBox="0 0 16 16"
+             aria-hidden="true">
+          <rect x="1.6"
+                y="1.6"
+                width="8.6"
+                height="8.6"
+                rx="1.2"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5" />
+          <path d="M8.2 8.2l6.2 2.4-2.6.8-.8 2.6z"
+                fill="currentColor" />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
 export default defineComponentModule<ICanvasSettings>({
   Component: () => {
     const { session, state } = useEditingSession();
     const { paletteSlot = DEFAULT_PALETTE_SLOT } = useSettings<ICanvasSettings>();
     const preview = useIsPreviewMode();
+    // a restart throws the frame away and builds a new one: the surest way to a preview that
+    // remembers nothing of what was clicked in it
+    const [restarts, setRestarts] = useState(0);
+    const [fullscreen, setFullscreen] = useState(false);
     // a pick already IS the selection — revealing it would yank the page under the pointer
     const pickedRef = useRef<string | null>(null);
     const onPick = useCallback((nodeId: string | null) => {
@@ -360,8 +435,14 @@ export default defineComponentModule<ICanvasSettings>({
     // editor build. The URL shared with observers is the same address without that parameter.
     const bridgeId = previewBridgeIdOf(useComponent().reference);
     const src = `${pattern}?previewToken=${state.pageName}.${state.rev}&editorBridge=${bridgeId}`;
-    const frameKey = `${src}#${state.savedCount}`;
+    const frameKey = `${src}#${state.savedCount}#${restarts}`;
     const { boxes, slots, hoveredId, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick);
+
+    // the agent stops swallowing the application's clicks the moment the inspector is off
+    const inspecting = state.inspecting;
+    useEffect(() => {
+      if (connected) command({ t: 'armed', armed: inspecting });
+    }, [connected, inspecting, command]);
 
     const selectedId = state.selectedNodeId;
     useEffect(() => {
@@ -496,10 +577,30 @@ export default defineComponentModule<ICanvasSettings>({
 
     return (
       // dock-panel-flush: opt-in to the dock's full-bleed panel contract (no padding around the iframe)
-      <div className="canvas-view dock-panel-flush"
-           data-canvas={state.pageName ?? undefined}>
+      <div className={`canvas-view dock-panel-flush${fullscreen ? ' canvas-view--fullscreen' : ''}`}
+           data-canvas={state.pageName ?? undefined}
+           data-fullscreen={fullscreen || undefined}>
+        <ActionBar inspecting={inspecting}
+                   onRestart={() => setRestarts((count) => count + 1)}
+                   onFullscreen={() => setFullscreen(true)}
+                   onInspecting={(on) => session.setInspecting(on)} />
         <div className="canvas-view__stage"
              ref={stageRef}>
+          {fullscreen ? (
+            <button type="button"
+                    className="canvas-view__close"
+                    data-action="exit-fullscreen"
+                    data-title="Leave full screen"
+                    aria-label="Leave full screen"
+                    onClick={() => setFullscreen(false)}>
+              <svg viewBox="0 0 16 16"
+                   aria-hidden="true">
+                <path d="M4.5 4.5l7 7M11.5 4.5l-7 7"
+                      stroke="currentColor"
+                      strokeWidth="1.8" />
+              </svg>
+            </button>
+          ) : null}
           <iframe key={frameKey}
                   ref={frameRef}
                   className="canvas-view__frame"
@@ -513,23 +614,28 @@ export default defineComponentModule<ICanvasSettings>({
                data-overlay-slots={slots.length}>
             <div className="canvas-view__layer"
                  ref={overlayRef}>
-              {/* the selected block's places first, so its own outline stays on top of them */}
-              {selectedSlots.map(({ slot, area }) => (
-                <SlotArea key={`area:${slot.ownerId}:${slot.slot}`}
-                          slot={slot}
-                          area={area} />
-              ))}
-              {hoveredBox ? <Outline box={hoveredBox}
-                                     kind="hover" /> : null}
-              {selectedBox ? <Outline box={selectedBox}
-                                      kind="selected"
-                                      label={shortName(selectedBox.reference)} /> : null}
-              {addOffers.map((offer) => (
-                <InsertionOffer key={offer.key}
-                                offer={offer}
-                                chosen={isChosen}
-                                onPick={pickPlace} />
-              ))}
+              {/* inspector off: the page is the visitor's for a moment, and nothing is drawn on it */}
+              {inspecting ? (
+                <>
+                  {/* the selected block's places first, so its own outline stays on top of them */}
+                  {selectedSlots.map(({ slot, area }) => (
+                    <SlotArea key={`area:${slot.ownerId}:${slot.slot}`}
+                              slot={slot}
+                              area={area} />
+                  ))}
+                  {hoveredBox ? <Outline box={hoveredBox}
+                                         kind="hover" /> : null}
+                  {selectedBox ? <Outline box={selectedBox}
+                                          kind="selected"
+                                          label={shortName(selectedBox.reference)} /> : null}
+                  {addOffers.map((offer) => (
+                    <InsertionOffer key={offer.key}
+                                    offer={offer}
+                                    chosen={isChosen}
+                                    onPick={pickPlace} />
+                  ))}
+                </>
+              ) : null}
             </div>
           </div>
         </div>

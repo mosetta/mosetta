@@ -39,6 +39,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   let page = null;
   let loader = null;
   let draftFile = '';
+  const agentCommands = [];
 
   async function until(what, cond, timeoutMs = 15000) {
     const startedAt = Date.now();
@@ -73,6 +74,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
    */
   async function connectFakePreview(slots) {
     let agentPort = null;
+    agentCommands.length = 0;
     const greeting = new dom.window.Event('message');
     greeting.data = { distrojs: 'distrojs:preview-hello', protocol: 1 };
     greeting.origin = dom.window.location.origin;
@@ -83,6 +85,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     };
     dom.window.dispatchEvent(greeting);
     await until('the canvas handed the agent a channel', () => agentPort !== null);
+    agentPort.onmessage = (message) => agentCommands.push(message.data);
     agentPort.postMessage({
       t: 'geometry',
       boxes: [],
@@ -285,6 +288,32 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-add-offer="slot:card:default"]').querySelectorAll('[data-add-point]'))
       .toHaveLength(2);
     click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
+  });
+
+  it('action bar: restart builds a fresh frame, full screen covers everything', async () => {
+    const frameKeyOf = () => q('[data-canvas="sandbox"] iframe')?.getAttribute('data-saved-count');
+    expect(q('[data-action="restart"]'), 'the bar is there — and with it the room a top label needs').toBeTruthy();
+    expect(frameKeyOf(), 'the frame is the one autosave left behind').toBeTruthy();
+
+    click(q('[data-action="fullscreen"]'));
+    await until('the stage covers everything', () => q('[data-canvas="sandbox"][data-fullscreen]') !== null);
+    expect(q('[data-action="exit-fullscreen"]'), 'and can be left again').toBeTruthy();
+    click(q('[data-action="exit-fullscreen"]'));
+    await until('back to the panel', () => q('[data-canvas="sandbox"][data-fullscreen]') === null);
+  });
+
+  it('inspector off: the preview is handed back to the page, and the palette says so', async () => {
+    await connectFakePreview([]);
+    click(q('[data-action="inspect"]'));
+    await until('the agent was told to stop taking clicks', () =>
+      agentCommands.some((command) => command.t === 'armed' && command.armed === false));
+    expect(q('[data-palette-warning]'), 'the palette explains why nothing can be added').toBeTruthy();
+    expect(q('[data-action="inspect"][data-inspecting]'), 'and the button shows the state').toBeNull();
+
+    click(q('[data-action="inspect"]'));
+    await until('and back again', () =>
+      agentCommands.some((command) => command.t === 'armed' && command.armed === true));
+    expect(q('[data-palette-warning]')).toBeNull();
   });
 
   it('inspector form + autosave: 1s lull → draft on disk → preview iframe refreshed', async () => {

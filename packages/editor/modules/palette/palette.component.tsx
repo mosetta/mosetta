@@ -61,6 +61,13 @@ export default defineComponentModule({
 
     return (
       <div className="palette">
+        {!state.inspecting && (
+          <div className="palette__warning"
+               data-palette-warning>
+            <span aria-hidden="true">⚠</span>
+            <span>The inspector is off — turn it back on in the preview to add anything</span>
+          </div>
+        )}
         <div className="palette__hint"
              data-palette-hint={state.doc ? (point ? 'pick-component' : 'pick-place') : 'no-draft'}>{hint}</div>
         <ul className="palette__tree">
