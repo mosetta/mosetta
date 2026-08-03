@@ -33,10 +33,15 @@ const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? r
 // block of another system (@distrojs/ui-kit-react) and the editor does not depend on it — the two
 // meet at a window event, which is the whole point of the dock exposing one.
 const DOCK_FOCUS_EVENT = 'distrojs-ui:dock-focus';
+const DEFAULT_PALETTE_SLOT = 'palette';
 
 interface ICanvasSettings {
-  /** dock panel that holds the palette — pressing "+" brings it forward */
-  readonly paletteSlot: string;
+  /**
+   * Dock panel that holds the palette — pressing "+" brings it forward. Optional with a default:
+   * settings are copied into a node when it is INSERTED and never merged at runtime, so a page
+   * composed before this setting existed carries no value for it.
+   */
+  readonly paletteSlot?: string;
 }
 
 interface IPreviewLink {
@@ -171,7 +176,7 @@ function InsertionPoint({ slot, owner, active, onPick }: {
 export default defineComponentModule<ICanvasSettings>({
   Component: () => {
     const { session, state } = useEditingSession();
-    const { paletteSlot } = useSettings<ICanvasSettings>();
+    const { paletteSlot = DEFAULT_PALETTE_SLOT } = useSettings<ICanvasSettings>();
     const preview = useIsPreviewMode();
     // a pick already IS the selection — revealing it would yank the page under the pointer
     const pickedRef = useRef<string | null>(null);
@@ -211,8 +216,10 @@ export default defineComponentModule<ICanvasSettings>({
       session.setInsertionPoint(chosen ? null : { parentId: slot.ownerId, slot: slot.slot, index: slot.filled });
       // …and the palette is where the block comes from, so it had better be on screen. The dock
       // is a generic block: it is asked by a window event, and knows nothing of the editor.
+      // The event is built from the SAME window it is dispatched on — a foreign realm's Event is
+      // not an Event as far as the target is concerned.
       if (!chosen) {
-        window.dispatchEvent(new CustomEvent(DOCK_FOCUS_EVENT, { detail: { slot: paletteSlot } }));
+        window.dispatchEvent(new window.CustomEvent(DOCK_FOCUS_EVENT, { detail: { slot: paletteSlot } }));
       }
     };
     const ownerOf = (slot: ISlotBox) => {
@@ -264,6 +271,6 @@ export default defineComponentModule<ICanvasSettings>({
     );
   },
   defaultSettings() {
-    return { paletteSlot: 'palette' };
+    return { paletteSlot: DEFAULT_PALETTE_SLOT };
   },
 });

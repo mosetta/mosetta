@@ -206,6 +206,18 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(rootEl.innerHTML.includes('sandbox · r2'), 'treeView header shows page + draft rev').toBe(true);
   });
 
+  it('edit on an already-open draft asks for the preview panel instead of doing nothing', async () => {
+    // the load is answered from cache and the session already holds this page, so without the
+    // panel request the button would look dead — exactly what happens with the canvas closed
+    const asked = [];
+    const onFocus = (event) => asked.push(event.detail.slot);
+    dom.window.addEventListener('distrojs-ui:dock-focus', onFocus);
+    click(q('[data-page="sandbox"] [data-rev="2"] [data-action="edit"]'));
+    await until('the canvas panel was asked for', () => asked.includes('canvas'));
+    dom.window.removeEventListener('distrojs-ui:dock-focus', onFocus);
+    expect(q('[data-edited-page="sandbox"]'), 'and the open draft stays open').toBeTruthy();
+  });
+
   it('tree: a named slot gets its own titled section, deeper than the default-slot children', () => {
     const section = q('[data-slot="footer"]');
     expect(section, 'the outline titles the slot itself').toBeTruthy();
@@ -231,6 +243,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // no place picked yet → the palette offers no action at all: picking is the preview's job
     expect(q(`[data-component="${HEADING}"] [data-action="insert"]`),
       'nothing to insert into until the preview says where').toBeNull();
+    expect(q('[data-palette-hint="pick-place"]'), 'and the palette says so').toBeTruthy();
 
     // the agent reports one rendered slot — the card's default one, empty
     await connectFakePreview([
@@ -243,6 +256,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       const button = q(`[data-component="${HEADING}"] [data-action="insert"]`);
       return button && button.textContent.includes('insert into card');
     });
+    expect(q('[data-palette-hint="pick-component"]').textContent,
+      'and now asks for a block, naming the place').toContain('card');
 
     // palette insert → module loaded through the holder, settings SEEDED from defaultSettings()
     click(q(`[data-component="${HEADING}"] [data-action="insert"]`));

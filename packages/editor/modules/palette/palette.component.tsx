@@ -51,14 +51,18 @@ export default defineComponentModule({
       groups.set(branch, [...(groups.get(branch) ?? []), component]);
     }
 
+    // Always the same strip, whatever it says — a hint that appears and disappears would shift the
+    // whole list under the pointer. The panel's own tab already says "Palette", so no title here.
+    const hint = !state.doc
+      ? 'Open a page draft to insert blocks'
+      : point
+        ? `Pick a block to insert into ${point.parentId}`
+        : 'Press “+” in the preview to choose where a block goes';
+
     return (
       <div className="palette">
-        <div className="palette__title">Components</div>
-        {!state.doc && <div className="palette__hint">Open a draft to insert nodes</div>}
-        {state.doc && !point && (
-          <div className="palette__hint"
-               data-palette-idle>Press “+” in the preview to choose where a block goes</div>
-        )}
+        <div className="palette__hint"
+             data-palette-hint={state.doc ? (point ? 'pick-component' : 'pick-place') : 'no-draft'}>{hint}</div>
         <ul className="palette__tree">
           {[...groups].map(([branch, components]) => (
             <li key={branch}
@@ -72,8 +76,6 @@ export default defineComponentModule({
                       data-component={c.id}
                       data-has-editor={c.hasEditor}>
                     <span className="palette__name">{c.reference.name}</span>
-                    {c.hasEditor && <span className="palette__editor-badge"
-                                          title="has settings form">✎</span>}
                     {point && (
                       <button type="button"
                               className="palette__insert"

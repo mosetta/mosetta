@@ -1,5 +1,6 @@
 import { defineComponentModule } from '@distrojs/react';
 import { useServerAction } from '@distrojs/react/server-action';
+import { useSettings } from '@distrojs/react/hooks';
 import './pagesPanel.css';
 import { useEffect } from 'react';
 import { EServerActionStart } from '@distrojs/server-action/client';
@@ -7,15 +8,49 @@ import { IContentEntity } from '@distrojs/content';
 import { createPageDraftToken, listPagesToken, loadPageToken, publishPageToken } from '../content/contentCommon';
 import { useEditingSession } from '../content/useEditingSession';
 
+// The dock's "bring this panel forward" event — spelled out rather than imported: the dock is a
+// block of another system (@distrojs/ui-kit-react) and the editor does not depend on it.
+const DOCK_FOCUS_EVENT = 'distrojs-ui:dock-focus';
+const DEFAULT_CANVAS_SLOT = 'canvas';
+
+interface IPagesPanelSettings {
+  /**
+   * Dock panel that holds the preview — opening a draft for editing brings it forward. Optional
+   * with a default: settings are copied into a node when it is INSERTED and never merged at
+   * runtime, so a page composed before this setting existed carries no value for it.
+   */
+  readonly canvasSlot?: string;
+}
+
 // The pages panel: revisioned pages of the connected provider with draft/publish controls —
 // the first genuine consumer of the client slice's MUTATION path: both mutations invalidate
 // the 'pages' tag, so the visible list refetches by itself (stale-while-refetch, no spinner blink).
-function PageRow({ entity }: { entity: IContentEntity }) {
+function PageRow({ entity, canvasSlot }: { entity: IContentEntity; canvasSlot: string }) {
   const createDraft = useServerAction({ token: createPageDraftToken, start: EServerActionStart.START_MANUAL });
   const publish = useServerAction({ token: publishPageToken, start: EServerActionStart.START_MANUAL });
   const load = useServerAction({ token: loadPageToken, start: EServerActionStart.START_MANUAL });
   const { session } = useEditingSession();
   const busy = createDraft.isLoading() || publish.isLoading();
+
+  /**
+   * "edit" has to work every time it is pressed, and pressing it means "show me this draft" — so
+   * the preview panel comes forward too. Without that, editing a revision that is ALREADY open
+   * with the canvas panel closed looked like a dead button: the load is answered from cache, the
+   * session already holds that page, and nothing on screen moved.
+   */
+  const openForEdit = (rev: number): void => {
+    const open = session.snapshot();
+    const loaded = load.isSuccess() && load.serverData.ok ? load.serverData.page : null;
+    if (open.pageName !== entity.name || open.rev !== rev) {
+      // a cached answer will not re-run the effect below — open it here instead of waiting
+      if (loaded && loaded.name === entity.name && loaded.rev === rev) {
+        session.openPage(loaded.name, loaded.rev, loaded.doc);
+      } else {
+        load.start!({ name: entity.name, rev });
+      }
+    }
+    window.dispatchEvent(new window.CustomEvent(DOCK_FOCUS_EVENT, { detail: { slot: canvasSlot } }));
+  };
 
   // stage 5: editing opens THROUGH the session — an explicit "edit" on a draft rev loads its doc,
   // and a freshly created draft opens itself (createPageDraft returns { rev, page })
@@ -52,7 +87,7 @@ function PageRow({ entity }: { entity: IContentEntity }) {
                         className="pages-panel__action"
                         data-action="edit"
                         disabled={busy}
-                        onClick={() => load.start!({ name: entity.name, rev })}>
+                        onClick={() => openForEdit(rev)}>
                   edit
                 </button>
                 <button type="button"
@@ -85,9 +120,10 @@ function PageRow({ entity }: { entity: IContentEntity }) {
   );
 }
 
-export default defineComponentModule({
+export default defineComponentModule<IPagesPanelSettings>({
   Component: () => {
     const pages = useServerAction({ token: listPagesToken, input: {} });
+    const { canvasSlot = DEFAULT_CANVAS_SLOT } = useSettings<IPagesPanelSettings>();
 
     if (pages.isLoading()) return <div className="pages-panel pages-panel__loading">Loading pages…</div>;
     if (pages.isError()) {
@@ -103,12 +139,13 @@ export default defineComponentModule({
         <div className="pages-panel__title">Pages</div>
         <ul className="pages-panel__list">
           {result.pages.map((entity) => <PageRow key={entity.name}
-                                                 entity={entity} />)}
+                                                 entity={entity}
+                                                 canvasSlot={canvasSlot} />)}
         </ul>
       </div>
     );
   },
   defaultSettings() {
-    return {};
+    return { canvasSlot: DEFAULT_CANVAS_SLOT };
   },
 });

@@ -1,5 +1,5 @@
-// Smart widget: the edited page's node OUTLINE — selection (= insertion target), node removal,
-// save-draft. The live-preview stays pure in `canvas`; this is the structural view.
+// Smart widget: the edited page's node OUTLINE — selection, node removal, autosave. The
+// live-preview stays pure in `canvas`; this is the structural view.
 import { defineComponentModule } from '@distrojs/react';
 import { useServerAction } from '@distrojs/react/server-action';
 import './treeView.css';
@@ -22,7 +22,8 @@ export default defineComponentModule({
     }, [save, session]);
 
     // AUTOSAVE: drafts are drafts — a dirty session persists itself after a 1s lull;
-    // the preview iframe refreshes off savedCount. The manual button stays for impatience.
+    // the preview iframe refreshes off savedCount. There is no manual save: a button that can
+    // only be pressed while the dot is showing adds a decision where none exists.
     useEffect(() => {
       if (!state.dirty || !state.doc || save.isLoading()) return undefined;
       const timer = setTimeout(() => {
@@ -96,17 +97,13 @@ export default defineComponentModule({
     return (
       <div className="tree-view"
            data-tree>
+        {/* no save button: the draft saves itself after a lull, and a button that is disabled
+            whenever there is nothing to save only ever says what the dot already says */}
         <div className="tree-view__header">
           <span data-edited-page={state.pageName}>{state.pageName} · r{state.rev}</span>
           {state.dirty && <span className="tree-view__dirty"
-                                data-dirty>●</span>}
-          <button type="button"
-                  className="tree-view__save"
-                  data-action="save"
-                  disabled={save.isLoading() || !state.dirty}
-                  onClick={() => save.start!({ name: state.pageName!, rev: state.rev!, page: doc })}>
-            Save
-          </button>
+                                data-dirty
+                                title="unsaved — the draft persists itself after a pause">●</span>}
         </div>
         {save.isError() && <div className="tree-view__error">{save.serverError.code}</div>}
         {save.isSuccess() && !save.serverData.ok && (

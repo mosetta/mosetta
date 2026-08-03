@@ -4,15 +4,14 @@
   padding: 8px 0;
 }
 
-.palette__title {
-  font-weight: 600;
-  margin: 0 10px 6px;
-}
-
+/* the strip is always there, whatever it says: a hint that comes and goes would shift the list
+   under the pointer. Two lines' worth of room, so a long node id does not resize it either. */
 .palette__hint {
+  min-height: 32px;
   margin: 0 10px 6px;
   color: #71717a;
   font-size: 12px;
+  line-height: 16px;
 }
 
 .palette__tree,
@@ -44,10 +43,6 @@
 
 .palette__name {
   color: #18181b;
-}
-
-.palette__editor-badge {
-  color: #16a34a;
 }
 
 /* the action only exists once the preview named a place, and only surfaces on the row under the

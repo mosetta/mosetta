@@ -34,6 +34,12 @@ export interface IChildrenSlot {
   readonly max: number | 'many';
   /** how many the module needs to look right; below it publishing warns. Default 0. */
   readonly min?: number;
+  /**
+   * How tall the editor's insertion marker should be here, in pixels. A hint, not a rule: it only
+   * affects what the EDITOR sees (markers exist under preview alone), and it is worth setting when
+   * the default block of a few pixels looks wrong in this particular place.
+   */
+  readonly markerHeight?: number;
 }
 
 interface IChildrenScope {
@@ -77,6 +83,7 @@ export function useChildren(place: IChildrenSlot): ReactNode[] {
                 slot={slot}
                 max={place.max}
                 min={place.min ?? 0}
-                filled={children.length} />,
+                filled={children.length}
+                height={place.markerHeight} />,
   ];
 }

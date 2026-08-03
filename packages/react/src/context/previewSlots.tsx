@@ -94,11 +94,18 @@ class PreviewSlots {
 export const previewSlots = new PreviewSlots();
 
 /**
- * The marker itself: an empty anchor at the exact spot where the next child would land. Absolutely
- * positioned and sizeless, so it takes no room in flex or grid layouts — its static position is
- * the insertion point, which is all the editor needs to place a "+".
+ * How tall the marker is when the module says nothing. A sizeless anchor was the first attempt —
+ * layout-neutral, but an empty slot then encloses nothing, and the editor had a "+" hovering over
+ * a hairline. A block of a few pixels gives every rendered slot something to see and aim at.
  */
-export function SlotMarker(declaration: ISlotDeclaration) {
+export const DEFAULT_MARKER_HEIGHT = 15;
+
+/**
+ * The marker itself: an empty block at the exact spot where the next child would land. It exists
+ * only under an armed preview, so the room it takes is room in the EDITOR's view of the page,
+ * never in the published one.
+ */
+export function SlotMarker({ height, ...declaration }: ISlotDeclaration & { height?: number }) {
   const { ownerId, slot, max, min, filled } = declaration;
   useEffect(
     () => previewSlots.register({ ownerId, slot, max, min, filled }),
@@ -106,5 +113,5 @@ export function SlotMarker(declaration: ISlotDeclaration) {
   );
   return <span aria-hidden="true"
                {...{ [SLOT_ATTRIBUTE]: slotKey(ownerId, slot) }}
-               style={{ position: 'absolute', width: 0, height: 0 }} />;
+               style={{ display: 'block', flex: '0 0 auto', minHeight: `${height ?? DEFAULT_MARKER_HEIGHT}px` }} />;
 }

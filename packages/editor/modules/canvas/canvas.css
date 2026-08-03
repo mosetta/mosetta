@@ -59,7 +59,9 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: #2563eb;
+  /* green, not the blue of hover and selection: those point at blocks that are already there,
+     this one adds one — the two must not read as the same gesture */
+  background: #059669;
   color: #ffffff;
   font: 15px/22px ui-sans-serif, system-ui, sans-serif;
   cursor: pointer;
@@ -73,7 +75,7 @@
 
 .canvas-view__plus--active {
   opacity: 1;
-  box-shadow: 0 0 0 3px rgb(37 99 235 / 30%);
+  box-shadow: 0 0 0 3px rgb(5 150 105 / 30%);
 }
 
 /* an empty slot has no size of its own — outline what encloses it, so the "+" is not floating */
@@ -82,8 +84,8 @@
   top: 0;
   left: 0;
   box-sizing: border-box;
-  border: 1px dashed #93c5fd;
-  background: rgb(37 99 235 / 4%);
+  border: 1px dashed #6ee7b7;
+  background: rgb(5 150 105 / 5%);
 }
 
 /* the same tag an outlined block carries, but anchored by transform instead of by its outline:
@@ -92,6 +94,7 @@
   top: 0;
   left: 0;
   margin: -18px 0 0 -2px;
+  background: #059669;
 }
 
 .canvas-view__tag {
