@@ -33,3 +33,24 @@
 .palette__error {
   color: #b00;
 }
+
+/* where the next block lands, when the preview named a place */
+.palette__target {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 8px 6px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-size: 12px;
+}
+
+.palette__target-clear {
+  margin-left: auto;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}

@@ -1,0 +1,106 @@
+// Tree edits of a draft: where an inserted block actually lands. The slot/index arithmetic is the
+// interesting part — children of one slot are scattered through a single array, so "third in
+// #footer" is not "third child".
+import { describe, expect, it } from 'vitest';
+import { EditingSession, insertChildInDoc } from '../../content/src/editing';
+import type { IModuleTreeNodeDoc, IPageDoc } from '../../content/src/model';
+
+const node = (id: string, slot?: string): IModuleTreeNodeDoc => ({ id, reference: `_ns_shop_t_component_n_${id}_v_0_0_1`, children: [], ...(slot ? { slot } : {}) });
+
+const page = (children: IModuleTreeNodeDoc[]): IPageDoc => ({ id: 'home', reference: '_ns_shop_t_component_n_main_v_0_0_1', pattern: '/', children });
+
+const idsOf = (doc: IPageDoc) => doc.children.map((c) => `${c.id}${c.slot ? `#${c.slot}` : ''}`);
+
+describe('insertChildInDoc', () => {
+  it('without a place: at the very end, as before', () => {
+    const doc = page([node('a'), node('b', 'footer')]);
+    expect(idsOf(insertChildInDoc(doc, 'home', node('fresh')))).toEqual(['a', 'b#footer', 'fresh']);
+  });
+
+  it('into a named slot: the child is STAMPED with that slot', () => {
+    const doc = page([node('a')]);
+    const inserted = insertChildInDoc(doc, 'home', node('fresh'), { slot: 'footer', index: 0 });
+    expect(inserted.children.find((c) => c.id === 'fresh')?.slot).toBe('footer');
+  });
+
+  it('the default slot leaves the child unmarked — stored docs stay free of noise', () => {
+    const doc = page([node('a')]);
+    const inserted = insertChildInDoc(doc, 'home', node('fresh'), { slot: 'default', index: 0 });
+    expect('slot' in inserted.children.find((c) => c.id === 'fresh')!).toBe(false);
+  });
+
+  it('the index counts within the slot, not within the array', () => {
+    // array: a, f1#footer, b, f2#footer. "Second in #footer" means f1 → fresh → f2 in that slot;
+    // the array position lands right before the sibling it now precedes
+    const doc = page([node('a'), node('f1', 'footer'), node('b'), node('f2', 'footer')]);
+    const inserted = insertChildInDoc(doc, 'home', node('fresh'), { slot: 'footer', index: 1 });
+    expect(idsOf(inserted)).toEqual(['a', 'f1#footer', 'b', 'fresh#footer', 'f2#footer']);
+    expect(inserted.children.filter((c) => c.slot === 'footer').map((c) => c.id),
+      'what the slot renders is the order that matters').toEqual(['f1', 'fresh', 'f2']);
+  });
+
+  it('past the last child of a slot: right after it, not at the end of everything', () => {
+    const doc = page([node('f1', 'footer'), node('a'), node('b')]);
+    const inserted = insertChildInDoc(doc, 'home', node('fresh'), { slot: 'footer', index: 1 });
+    expect(idsOf(inserted)).toEqual(['f1#footer', 'fresh#footer', 'a', 'b']);
+  });
+
+  it('an empty slot: at the end, where a first child would naturally go', () => {
+    const doc = page([node('a')]);
+    expect(idsOf(insertChildInDoc(doc, 'home', node('fresh'), { slot: 'footer', index: 0 })))
+      .toEqual(['a', 'fresh#footer']);
+  });
+
+  it('a deeper parent is found; untouched branches keep identity', () => {
+    const child = node('a');
+    const parent: IModuleTreeNodeDoc = { ...node('card'), children: [child] };
+    const doc = page([node('untouched'), parent]);
+    const inserted = insertChildInDoc(doc, 'card', node('fresh'), { slot: 'footer', index: 0 });
+    const card = inserted.children.find((c) => c.id === 'card')!;
+    expect(card.children.map((c) => c.id)).toEqual(['a', 'fresh']);
+    expect(inserted.children[0], 'a branch nothing happened in is the same object').toBe(doc.children[0]);
+  });
+});
+
+describe('EditingSession: the place picked in the preview', () => {
+  const open = () => {
+    const session = new EditingSession();
+    session.openPage('home', 2, page([{ ...node('card'), children: [] }]));
+    return session;
+  };
+
+  it('an insert lands in the picked place and consumes it', () => {
+    const session = open();
+    session.setInsertionPoint({ parentId: 'card', slot: 'footer', index: 0 });
+    session.insertNode('_ns_shop_t_component_n_text_v_0_0_1', { text: 'hi' });
+
+    const card = session.snapshot().doc!.children[0];
+    expect(card.children).toHaveLength(1);
+    expect(card.children[0].slot).toBe('footer');
+    expect(card.children[0].settings, 'defaultSettings seed rides along').toEqual({ text: 'hi' });
+    expect(session.snapshot().selectedNodeId, 'the new node is selected').toBe(card.children[0].id);
+    expect(session.snapshot().insertionPoint, 'the index described a tree that no longer exists').toBeNull();
+  });
+
+  it('with nothing picked: the end of the selected node, as before', () => {
+    const session = open();
+    session.selectNode('card');
+    session.insertNode('_ns_shop_t_component_n_text_v_0_0_1', {});
+    expect(session.snapshot().doc!.children[0].children).toHaveLength(1);
+  });
+
+  it('removing the picked place takes the choice with it', () => {
+    const session = open();
+    session.setInsertionPoint({ parentId: 'card', slot: 'footer', index: 0 });
+    session.removeNode('card');
+    expect(session.snapshot().insertionPoint).toBeNull();
+  });
+
+  it('removing something else leaves the choice alone', () => {
+    const session = new EditingSession();
+    session.openPage('home', 2, page([node('card'), node('other')]));
+    session.setInsertionPoint({ parentId: 'card', slot: 'footer', index: 0 });
+    session.removeNode('other');
+    expect(session.snapshot().insertionPoint?.parentId).toBe('card');
+  });
+});

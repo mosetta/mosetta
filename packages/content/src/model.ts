@@ -18,6 +18,9 @@ export interface IContentMeta {
   readonly type?: PrefabType;
 }
 
+/** the slot a child belongs to when it names none — spelled out where the tree is manipulated */
+export const DEFAULT_SLOT = 'default';
+
 // A tree node as persisted in content documents. Deliberately self-contained (not imported from the
 // legacy @distrojs/core): the JSON contract is owned by this package — includes the
 // node-settings target model (`settings`) the runtime types will converge to.

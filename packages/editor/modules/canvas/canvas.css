@@ -48,6 +48,44 @@
   outline-offset: -2px;
 }
 
+/* the insertion points: islands of interactivity in a layer that otherwise lets everything through */
+.canvas-view__plus {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: -11px 0 0 -11px; /* centred on the point where the next child would land */
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #2563eb;
+  color: #ffffff;
+  font: 15px/22px ui-sans-serif, system-ui, sans-serif;
+  cursor: pointer;
+  opacity: 0.55;
+  pointer-events: auto;
+}
+
+.canvas-view__plus:hover {
+  opacity: 1;
+}
+
+.canvas-view__plus--active {
+  opacity: 1;
+  box-shadow: 0 0 0 3px rgb(37 99 235 / 30%);
+}
+
+/* an empty slot has no size of its own — outline what encloses it, so the "+" is not floating */
+.canvas-view__slot-area {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  border: 1px dashed #93c5fd;
+  background: rgb(37 99 235 / 4%);
+}
+
 .canvas-view__tag {
   position: absolute;
   top: -18px;

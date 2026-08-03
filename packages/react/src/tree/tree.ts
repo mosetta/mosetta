@@ -4,6 +4,9 @@ export { ModuleTreeRoot, ModuleTreeNodeRenderer, NODE_ID_ATTRIBUTE } from './Mod
 export { DefaultRootComponent } from './DefaultRootComponent';
 export { ComponentErrorHandler } from './ComponentErrorHandler';
 export {
+  previewSlots,
+  slotKey,
+  SLOT_ATTRIBUTE,
   ProvideChildren,
   ProvideClient,
   ProvideComponent,
@@ -13,4 +16,4 @@ export {
   ProvideSettingsDraft,
   ServerRenderScope,
 } from '@distrojs/react/context';
-export type { IProvidedChild, IWithError } from '@distrojs/react/context';
+export type { IProvidedChild, IWithError, ISlotDeclaration } from '@distrojs/react/context';

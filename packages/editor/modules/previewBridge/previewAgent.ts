@@ -9,10 +9,11 @@
 // block means "select this block", not "follow the link". Suppression happens in the capture phase
 // at the document root, above react's root container, so the application's handlers never run —
 // nothing to undo afterwards.
-import { NODE_ID_ATTRIBUTE } from '@distrojs/react/tree';
+import { NODE_ID_ATTRIBUTE, previewSlots, SLOT_ATTRIBUTE, slotKey } from '@distrojs/react/tree';
 import {
   INodeBox,
   isPreviewPortOffer,
+  ISlotBox,
   PREVIEW_HELLO,
   PREVIEW_PROTOCOL_VERSION,
   TPreviewCommand,
@@ -83,6 +84,8 @@ export class PreviewAgent {
 
   private readonly mutationObserver = new MutationObserver(() => this.schedule());
 
+  private unwatchSlots: (() => void) | null = null;
+
   start(): void {
     // not embedded → nobody to talk to (a preview URL opened directly, for instance)
     if (window.parent === window) return;
@@ -101,6 +104,8 @@ export class PreviewAgent {
   stop(): void {
     this.stopGreeting();
     window.removeEventListener('message', this.onWindowMessage);
+    this.unwatchSlots?.();
+    this.unwatchSlots = null;
     this.detachDocument();
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.port?.close();
@@ -121,6 +126,11 @@ export class PreviewAgent {
     port.onmessage = (message: MessageEvent) => this.onCommand(message.data as TPreviewCommand);
     port.start();
     this.attachDocument();
+    // arming happens HERE and not a moment earlier: markers appearing during the first client
+    // render would disagree with the server's HTML and break hydration. The channel being open
+    // means the app is mounted.
+    this.unwatchSlots = previewSlots.subscribe(this.schedule);
+    previewSlots.arm();
     this.schedule();
   };
 
@@ -128,8 +138,13 @@ export class PreviewAgent {
     if (command.t === 'armed') this.armed = command.armed;
     else if (command.t === 'measure') this.schedule();
     else if (command.t === 'reveal') {
-      document.querySelector(`[${NODE_ID_ATTRIBUTE}="${CSS.escape(command.nodeId)}"]`)
-        ?.firstElementChild?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      // scanned rather than selected: node ids come from a content document — any string at all,
+      // and a selector built out of one is a quoting accident waiting to happen
+      for (const element of document.querySelectorAll(NODE_SELECTOR)) {
+        if (element.getAttribute(NODE_ID_ATTRIBUTE) !== command.nodeId) continue;
+        element.firstElementChild?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        break;
+      }
     }
   }
 
@@ -208,8 +223,36 @@ export class PreviewAgent {
     this.send({
       t: 'geometry',
       boxes,
+      slots: this.measureSlots(),
       viewport: { width: window.innerWidth, height: window.innerHeight },
     });
+  }
+
+  /**
+   * The insertion points, from the slots registered RIGHT NOW. A declaration whose marker is not in
+   * the document is dropped: it belongs to a render that has already been replaced, and an
+   * insertion point nobody can see is worse than none.
+   */
+  private measureSlots(): ISlotBox[] {
+    const markers = new Map<string, Element>();
+    for (const element of document.querySelectorAll(`[${SLOT_ATTRIBUTE}]`)) {
+      markers.set(element.getAttribute(SLOT_ATTRIBUTE)!, element);
+    }
+    const slots: ISlotBox[] = [];
+    for (const declaration of previewSlots.list()) {
+      const marker = markers.get(slotKey(declaration.ownerId, declaration.slot));
+      if (!marker) continue;
+      const point = marker.getBoundingClientRect();
+      // the marker is sizeless — for an empty slot the area worth highlighting is what encloses it
+      const parent = marker.parentElement?.getBoundingClientRect();
+      slots.push({
+        ...declaration,
+        x: point.x,
+        y: point.y,
+        area: parent ? { x: parent.x, y: parent.y, width: parent.width, height: parent.height } : null,
+      });
+    }
+    return slots;
   }
 
   private send(event: TPreviewEvent): void {

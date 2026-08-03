@@ -19,6 +19,7 @@ import { useEditingSession } from '../content/useEditingSession';
 import {
   INodeBox,
   isPreviewHello,
+  ISlotBox,
   PREVIEW_PORT,
   PREVIEW_PROTOCOL_VERSION,
   previewBridgeIdOf,
@@ -30,10 +31,14 @@ const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? r
 
 interface IPreviewLink {
   readonly boxes: readonly INodeBox[];
+  readonly slots: readonly ISlotBox[];
   readonly hoveredId: string | null;
   readonly connected: boolean;
   readonly command: (command: TPreviewCommand) => void;
 }
+
+/** a slot with room takes another block; a full one offers nothing */
+const hasRoom = (slot: ISlotBox): boolean => slot.max === 'many' || slot.filled < slot.max;
 
 /**
  * The editor's end of the preview conversation: waits for the agent's greeting, hands it one end
@@ -42,6 +47,7 @@ interface IPreviewLink {
  */
 function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => void): IPreviewLink {
   const [boxes, setBoxes] = useState<readonly INodeBox[]>([]);
+  const [slots, setSlots] = useState<readonly ISlotBox[]>([]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const portRef = useRef<MessagePort | null>(null);
@@ -51,12 +57,15 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
 
   useEffect(() => {
     setBoxes([]);
+    setSlots([]);
     setHoveredId(null);
     setConnected(false);
 
     const onEvent = (event: TPreviewEvent): void => {
-      if (event.t === 'geometry') setBoxes(event.boxes);
-      else if (event.t === 'hover') setHoveredId(event.nodeId);
+      if (event.t === 'geometry') {
+        setBoxes(event.boxes);
+        setSlots(event.slots);
+      } else if (event.t === 'hover') setHoveredId(event.nodeId);
       else pickRef.current(event.nodeId);
     };
     const onGreeting = (event: MessageEvent): void => {
@@ -85,7 +94,7 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
   }, [frameKey]);
 
   const command = useCallback((message: TPreviewCommand) => portRef.current?.postMessage(message), []);
-  return { boxes, hoveredId, connected, command };
+  return { boxes, slots, hoveredId, connected, command };
 }
 
 function Outline({ box, kind, label }: { box: INodeBox; kind: 'hover' | 'selected'; label?: string }) {
@@ -96,6 +105,34 @@ function Outline({ box, kind, label }: { box: INodeBox; kind: 'hover' | 'selecte
          style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: `${box.width}px`, height: `${box.height}px` }}>
       {label ? <span className="canvas-view__tag">{label}</span> : null}
     </div>
+  );
+}
+
+/**
+ * An insertion point the preview is currently offering. An empty slot has no size of its own, so
+ * the enclosing area gets outlined too — otherwise the "+" would float over nothing.
+ */
+function InsertionPoint({ slot, active, onPick }: { slot: ISlotBox; active: boolean; onPick: () => void }) {
+  const label = slot.slot === 'default' ? 'add a block' : `add a block to #${slot.slot}`;
+  return (
+    <>
+      {slot.filled === 0 && slot.area ? (
+        <div className="canvas-view__slot-area"
+             style={{
+               transform: `translate(${slot.area.x}px, ${slot.area.y}px)`,
+               width: `${slot.area.width}px`,
+               height: `${slot.area.height}px`,
+             }} />
+      ) : null}
+      <button type="button"
+              className={`canvas-view__plus${active ? ' canvas-view__plus--active' : ''}`}
+              data-slot-plus={`${slot.ownerId}:${slot.slot}`}
+              data-slot-active={active || undefined}
+              title={label}
+              aria-label={label}
+              style={{ transform: `translate(${slot.x}px, ${slot.y}px)` }}
+              onClick={onPick}>+</button>
+    </>
   );
 }
 
@@ -121,7 +158,7 @@ export default defineComponentModule({
     const bridgeId = previewBridgeIdOf(useComponent().reference);
     const src = `${pattern}?previewToken=${state.pageName}.${state.rev}&editorBridge=${bridgeId}`;
     const frameKey = `${src}#${state.savedCount}`;
-    const { boxes, hoveredId, connected, command } = usePreviewLink(frameKey, onPick);
+    const { boxes, slots, hoveredId, connected, command } = usePreviewLink(frameKey, onPick);
 
     const selectedId = state.selectedNodeId;
     useEffect(() => {
@@ -133,6 +170,13 @@ export default defineComponentModule({
     const byId = useMemo(() => new Map(boxes.map((box) => [box.id, box])), [boxes]);
     const selectedBox = selectedId ? byId.get(selectedId) : undefined;
     const hoveredBox = hoveredId && hoveredId !== selectedId ? byId.get(hoveredId) : undefined;
+    const point = state.insertionPoint;
+    // pressing "+" only NAMES the place; the palette puts a block there. Pressing the chosen one
+    // again takes the choice back.
+    const pickSlot = (slot: ISlotBox) => {
+      const chosen = point?.parentId === slot.ownerId && point.slot === slot.slot;
+      session.setInsertionPoint(chosen ? null : { parentId: slot.ownerId, slot: slot.slot, index: slot.filled });
+    };
 
     // inside a preview realm the canvas must NOT spawn another preview (iframe-in-iframe forever
     // when the workbench page previews itself)
@@ -158,12 +202,19 @@ export default defineComponentModule({
                   src={src} />
           <div className="canvas-view__overlay"
                data-overlay-connected={connected || undefined}
-               data-overlay-boxes={boxes.length}>
+               data-overlay-boxes={boxes.length}
+               data-overlay-slots={slots.length}>
             {hoveredBox ? <Outline box={hoveredBox}
                                    kind="hover" /> : null}
             {selectedBox ? <Outline box={selectedBox}
                                     kind="selected"
                                     label={shortName(selectedBox.reference)} /> : null}
+            {slots.filter(hasRoom).map((slot) => (
+              <InsertionPoint key={`${slot.ownerId}:${slot.slot}`}
+                              slot={slot}
+                              active={point?.parentId === slot.ownerId && point.slot === slot.slot}
+                              onPick={() => pickSlot(slot)} />
+            ))}
           </div>
         </div>
       </div>

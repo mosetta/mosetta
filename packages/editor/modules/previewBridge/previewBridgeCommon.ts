@@ -74,9 +74,30 @@ export interface IPreviewViewport {
   readonly height: number;
 }
 
+/**
+ * A place a block can go, as the preview currently renders it: the module opened this slot, and
+ * this is where the next child would land. `area` is the box of whatever encloses the marker —
+ * for an empty slot that is the region to highlight, since a bare insertion point has no size.
+ */
+export interface ISlotBox {
+  readonly ownerId: string;
+  readonly slot: string;
+  readonly max: number | 'many';
+  readonly min: number;
+  readonly filled: number;
+  readonly x: number;
+  readonly y: number;
+  readonly area: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null;
+}
+
 /** agent → editor */
 export type TPreviewEvent
-  = | { readonly t: 'geometry'; readonly boxes: readonly INodeBox[]; readonly viewport: IPreviewViewport }
+  = | {
+    readonly t: 'geometry';
+    readonly boxes: readonly INodeBox[];
+    readonly slots: readonly ISlotBox[];
+    readonly viewport: IPreviewViewport;
+  }
   | { readonly t: 'hover'; readonly nodeId: string | null }
   | { readonly t: 'pick'; readonly nodeId: string | null };
 

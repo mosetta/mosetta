@@ -8,6 +8,7 @@ export * from './ComponentContext';
 export * from './ErrorContext';
 export * from './PageContext';
 export * from './PreviewContext';
+export * from './previewSlots';
 export * from './ServerRenderContext';
 export * from './SettingsContext';
 export * from './SettingsDraftContext';

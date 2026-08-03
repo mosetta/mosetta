@@ -1,0 +1,110 @@
+// SLOT DISCOVERY for the editor's preview.
+//
+// A slot is not declared anywhere ahead of time — it exists exactly when a module renders
+// `useChildren`, and only in the configuration where it does. That is a feature: the editor must
+// offer an insertion point where one truly is, not where a manifest once promised it. But nothing
+// observable comes out of a hook call, so under preview each rendered slot also plants a MARKER:
+// an empty anchor that registers itself here on mount and takes itself off on unmount. Whatever is
+// registered right now IS the set of places a block can go.
+//
+// Nothing of this happens outside preview: the registry stays disarmed, `useChildren` returns the
+// children and not a thing more, and production pages carry no markers at all.
+//
+// ARMING is deliberate, not automatic: the editor's agent arms the registry only after its channel
+// is open — that is, after mount. Markers appearing during the first client render would disagree
+// with the server's HTML and break hydration.
+import { useEffect } from 'react';
+
+/** what a module told the editor about a place it opened for children */
+export interface ISlotDeclaration {
+  /** the tree node whose module rendered the slot */
+  readonly ownerId: string;
+  readonly slot: string;
+  /** how many children fit — see IChildrenSlot */
+  readonly max: number | 'many';
+  readonly min: number;
+  /** how many the document has put there */
+  readonly filled: number;
+}
+
+/** the marker's identity in the DOM; the editor measures where the "+" should go by it */
+export const SLOT_ATTRIBUTE = 'data-distro-slot';
+
+export const slotKey = (ownerId: string, slot: string): string => `${ownerId}:${slot}`;
+
+class PreviewSlots {
+  private armed = false;
+
+  private readonly declarations = new Map<string, ISlotDeclaration>();
+
+  // two audiences, two subscriptions on purpose: `useChildren` only ever needs to know whether
+  // markers are wanted, and must NOT re-render every module on the page each time some other
+  // slot registers. The agent, which does want exactly that, subscribes to the declarations.
+  private readonly armedListeners = new Set<() => void>();
+
+  private readonly listeners = new Set<() => void>();
+
+  readonly isArmed = (): boolean => this.armed;
+
+  /** server snapshot: there are no markers in a server render, ever */
+  readonly neverArmed = (): boolean => false;
+
+  readonly subscribeArmed = (listener: () => void): (() => void) => {
+    this.armedListeners.add(listener);
+    return () => this.armedListeners.delete(listener);
+  };
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  /** the editor's agent is live — from now on rendered slots plant their markers */
+  arm(): void {
+    if (this.armed) return;
+    this.armed = true;
+    for (const listener of this.armedListeners) listener();
+  }
+
+  /** a slot is being rendered; the returned callback is its death notice */
+  register(declaration: ISlotDeclaration): () => void {
+    const key = slotKey(declaration.ownerId, declaration.slot);
+    this.declarations.set(key, declaration);
+    this.emit();
+    return () => {
+      // a re-registration under the same key may already have replaced it (settings edit) —
+      // only the current entry may remove itself
+      if (this.declarations.get(key) === declaration) {
+        this.declarations.delete(key);
+        this.emit();
+      }
+    };
+  }
+
+  /** the places a block can go, as of this moment */
+  list(): ISlotDeclaration[] {
+    return [...this.declarations.values()];
+  }
+
+  private emit(): void {
+    for (const listener of this.listeners) listener();
+  }
+}
+
+export const previewSlots = new PreviewSlots();
+
+/**
+ * The marker itself: an empty anchor at the exact spot where the next child would land. Absolutely
+ * positioned and sizeless, so it takes no room in flex or grid layouts — its static position is
+ * the insertion point, which is all the editor needs to place a "+".
+ */
+export function SlotMarker(declaration: ISlotDeclaration) {
+  const { ownerId, slot, max, min, filled } = declaration;
+  useEffect(
+    () => previewSlots.register({ ownerId, slot, max, min, filled }),
+    [ownerId, slot, max, min, filled],
+  );
+  return <span aria-hidden="true"
+               {...{ [SLOT_ATTRIBUTE]: slotKey(ownerId, slot) }}
+               style={{ position: 'absolute', width: 0, height: 0 }} />;
+}

@@ -4,7 +4,19 @@
 // useSyncExternalStore. The session never touches the content API: transport stays in the widgets
 // (useServerAction), the session is the single source of the draft being edited.
 import { DiContainer, SingleDiToken } from '@distrojs/di';
-import { IModuleTreeNodeDoc, IPageDoc } from './model';
+import { DEFAULT_SLOT, IModuleTreeNodeDoc, IPageDoc } from './model';
+
+/**
+ * Where the next block goes, as picked in the preview: a place inside a parent's slot, at a
+ * position among that slot's children. Only slots the preview actually RENDERS can be picked —
+ * the editor learns them from the running page, not from a manifest.
+ */
+export interface IInsertionPoint {
+  readonly parentId: string;
+  readonly slot: string;
+  /** position among the children of THIS slot (children of other slots are not counted) */
+  readonly index: number;
+}
 
 export interface IEditingState {
   readonly pageName: string | null;
@@ -12,13 +24,15 @@ export interface IEditingState {
   readonly rev: number | null;
   readonly doc: IPageDoc | null;
   readonly selectedNodeId: string | null;
+  /** picked in the preview; absent → an insert lands at the end of the selected node */
+  readonly insertionPoint: IInsertionPoint | null;
   readonly dirty: boolean;
   /** bumped on every successful save — the canvas keys its preview iframe on it (refresh signal) */
   readonly savedCount: number;
 }
 
 const IDLE: IEditingState = {
-  pageName: null, rev: null, doc: null, selectedNodeId: null, dirty: false, savedCount: 0,
+  pageName: null, rev: null, doc: null, selectedNodeId: null, insertionPoint: null, dirty: false, savedCount: 0,
 };
 
 // ---- pure immutable tree ops (unit-testable without a session) ----
@@ -53,8 +67,31 @@ export function updateNodeSettingsInDoc(doc: IPageDoc, id: string, patch: Record
   return transformNode(doc, id, (n) => ({ ...n, settings: { ...n.settings, ...patch } })) as IPageDoc;
 }
 
-export function insertChildInDoc(doc: IPageDoc, parentId: string, child: IModuleTreeNodeDoc): IPageDoc {
-  return transformNode(doc, parentId, (n) => ({ ...n, children: [...(n.children ?? []), child] })) as IPageDoc;
+const slotOf = (node: IModuleTreeNodeDoc): string => node.slot ?? DEFAULT_SLOT;
+
+/**
+ * Insert under `parentId`. Without `at` the child lands at the very end (the old behaviour, used
+ * when nothing was picked in the preview). With `at` it lands at that position WITHIN ITS SLOT:
+ * children of one slot are scattered through the array, so the index is resolved against the
+ * slot's own sequence and the array position is derived from it.
+ */
+export function insertChildInDoc(
+  doc: IPageDoc,
+  parentId: string,
+  child: IModuleTreeNodeDoc,
+  at?: { slot: string; index: number },
+): IPageDoc {
+  return transformNode(doc, parentId, (n) => {
+    const children = [...(n.children ?? [])];
+    if (!at) return { ...n, children: [...children, child] };
+    const placed = at.slot === DEFAULT_SLOT ? child : { ...child, slot: at.slot };
+    const sameSlot = children.map((c, i) => ({ c, i })).filter(({ c }) => slotOf(c) === at.slot);
+    // past the last child of the slot → right after it; the slot being empty → the very end
+    const position = sameSlot[at.index]?.i
+      ?? (sameSlot.length ? sameSlot[sameSlot.length - 1].i + 1 : children.length);
+    children.splice(position, 0, placed);
+    return { ...n, children };
+  }) as IPageDoc;
 }
 
 // node-level `ssr` flag (SSR epic stage 4): true on the ROOT enables server rendering of the
@@ -106,7 +143,7 @@ export class EditingSession {
 
   /** open a DRAFT revision for editing; the root starts selected (= default insertion target) */
   openPage(pageName: string, rev: number, doc: IPageDoc): void {
-    this.set({ pageName, rev, doc, selectedNodeId: doc.id, dirty: false, savedCount: 0 });
+    this.set({ pageName, rev, doc, selectedNodeId: doc.id, insertionPoint: null, dirty: false, savedCount: 0 });
   }
 
   closePage(): void {
@@ -116,6 +153,12 @@ export class EditingSession {
   selectNode(id: string | null): void {
     if (!this.state.doc) return;
     this.set({ ...this.state, selectedNodeId: id });
+  }
+
+  /** a "+" in the preview was pressed (or dismissed) — the next insert targets exactly this place */
+  setInsertionPoint(point: IInsertionPoint | null): void {
+    if (!this.state.doc) return;
+    this.set({ ...this.state, insertionPoint: point });
   }
 
   updateNodeSettings(id: string, patch: Record<string, unknown>): void {
@@ -129,22 +172,37 @@ export class EditingSession {
     this.set({ ...this.state, doc: setNodeSsrInDoc(this.state.doc, id, ssr), dirty: true });
   }
 
-  /** insert under the selected node (root when nothing is selected); the new node gets selected */
+  /**
+   * Insert into the place picked in the preview; with nothing picked — at the end of the selected
+   * node (the root when nothing is selected). The new node gets selected, and the picked place is
+   * consumed: its index describes a tree that no longer exists.
+   */
   insertNode(reference: string, settings: Record<string, unknown>): void {
-    const { doc, selectedNodeId } = this.state;
+    const { doc, selectedNodeId, insertionPoint } = this.state;
     if (!doc) return;
     const node: IModuleTreeNodeDoc = { id: nextNodeId(doc), reference, settings, children: [] };
-    const parentId = selectedNodeId ?? doc.id;
-    this.set({ ...this.state, doc: insertChildInDoc(doc, parentId, node), selectedNodeId: node.id, dirty: true });
+    const parentId = insertionPoint?.parentId ?? selectedNodeId ?? doc.id;
+    const at = insertionPoint ? { slot: insertionPoint.slot, index: insertionPoint.index } : undefined;
+    this.set({
+      ...this.state,
+      doc: insertChildInDoc(doc, parentId, node, at),
+      selectedNodeId: node.id,
+      insertionPoint: null,
+      dirty: true,
+    });
   }
 
   removeNode(id: string): void {
-    const { doc, selectedNodeId } = this.state;
+    const { doc, selectedNodeId, insertionPoint } = this.state;
     if (!doc || doc.id === id) return;
     this.set({
       ...this.state,
       doc: removeNodeFromDoc(doc, id),
       selectedNodeId: selectedNodeId === id ? doc.id : selectedNodeId,
+      // the picked place lived inside what just left
+      insertionPoint: insertionPoint && findNodeDoc(removeNodeFromDoc(doc, id), insertionPoint.parentId)
+        ? insertionPoint
+        : null,
       dirty: true,
     });
   }

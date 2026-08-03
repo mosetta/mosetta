@@ -7,13 +7,16 @@
 // the geometry itself — that one only a real browser can answer.
 import { MessageChannel } from 'node:worker_threads';
 import { JSDOM } from 'jsdom';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { previewSlots } from '@distrojs/react/tree';
 import { PreviewAgent } from '../../editor/modules/previewBridge/previewAgent';
 import { PREVIEW_HELLO, PREVIEW_PORT, PREVIEW_PROTOCOL_VERSION } from '../../editor/modules/previewBridge/previewBridgeCommon';
 
 const PAGE = `<!doctype html><html><body>
   <div data-distro-node="node-1" class="_ns_shop_t_component_n_card_v_0_0_1" data-rect="10,20,300,120">
-    <section id="inside"><a id="link" href="/elsewhere">go</a></section>
+    <section id="inside" data-rect="10,20,300,80"><a id="link" href="/elsewhere">go</a>
+      <span data-distro-slot="node-1:default" data-rect="12,95,0,0"></span>
+    </section>
   </div>
   <div data-distro-node="node-2" class="_ns_shop_t_component_n_empty_v_0_0_1">
     <span id="invisible"></span>
@@ -26,6 +29,7 @@ describe('preview bridge protocol (agent side, jsdom)', () => {
   let greetings = [];
   let events = [];
   let editorPort = null;
+  let unregisterSlot = null;
 
   // long enough for a jsdom animation frame (measurements are coalesced into one) plus the port's
   // own delivery turns
@@ -86,6 +90,8 @@ describe('preview bridge protocol (agent side, jsdom)', () => {
   afterEach(() => {
     agent?.stop();
     editorPort?.close();
+    unregisterSlot?.();
+    unregisterSlot = null;
     dom.window.close();
     for (const key of ['window', 'document', 'Element', 'MutationObserver', 'requestAnimationFrame', 'cancelAnimationFrame']) {
       delete globalThis[key];
@@ -114,6 +120,36 @@ describe('preview bridge protocol (agent side, jsdom)', () => {
     }]);
     // node-2 paints nothing: no box to outline, so the editor is not told about it at all
     expect(geometry.boxes.some((box) => box.id === 'node-2')).toBe(false);
+  });
+
+  it('arms slot discovery only once the channel is open — hydration must not see markers', async () => {
+    // arming is one-way and the registry is a realm singleton, so the invariant is pinned on the
+    // CALL rather than on the flag (another test in this file may have armed it already)
+    const arm = vi.spyOn(previewSlots, 'arm');
+    await settle();
+    expect(arm, 'a greeting alone changes nothing').not.toHaveBeenCalled();
+    await connect();
+    expect(arm, 'the app is mounted by the time the channel exists').toHaveBeenCalled();
+    arm.mockRestore();
+  });
+
+  it('reports a rendered slot with its capacity and where the next child would land', async () => {
+    await connect();
+    // what a module's useChildren does under an armed preview: plant a marker, register the place
+    unregisterSlot = previewSlots.register({ ownerId: 'node-1', slot: 'default', max: 'many', min: 0, filled: 1 });
+    await settle();
+    const slots = lastOf('geometry').slots;
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatchObject({ ownerId: 'node-1', slot: 'default', max: 'many', filled: 1, x: 12, y: 95 });
+    expect(slots[0].area, 'what encloses the marker — the region to highlight for an empty slot')
+      .toMatchObject({ x: 10, y: 20, width: 300, height: 80 });
+  });
+
+  it('a slot whose marker left the document is no longer offered', async () => {
+    await connect();
+    unregisterSlot = previewSlots.register({ ownerId: 'ghost', slot: 'side', max: 1, min: 0, filled: 0 });
+    await settle();
+    expect(lastOf('geometry').slots, 'an insertion point nobody can see is worse than none').toEqual([]);
   });
 
   it('re-measures on demand', async () => {

@@ -1,5 +1,6 @@
-import { createContext, ReactNode, useContext } from 'react';
+import { createContext, ReactNode, useContext, useSyncExternalStore } from 'react';
 import { IWithChildren } from '../commonModels';
+import { previewSlots, slotKey, SlotMarker } from './previewSlots';
 
 export interface IProvidedChild {
   readonly slot: string;
@@ -7,6 +8,8 @@ export interface IProvidedChild {
 }
 
 export interface IWithProvidedChildren {
+  /** the tree node these children belong to — the owner of every slot rendered under it */
+  readonly ownerId: string;
   readonly providedChildren: IProvidedChild[];
 }
 
@@ -33,14 +36,20 @@ export interface IChildrenSlot {
   readonly min?: number;
 }
 
-const ChildrenContext = createContext<IProvidedChild[]>(undefined!);
+interface IChildrenScope {
+  readonly ownerId: string;
+  readonly children: IProvidedChild[];
+}
+
+const ChildrenContext = createContext<IChildrenScope>(undefined!);
 
 export function ProvideChildren({
   children,
   providedChildren,
+  ownerId,
 }: IWithChildren & IWithProvidedChildren) {
   return (
-    <ChildrenContext.Provider value={providedChildren}>
+    <ChildrenContext.Provider value={{ ownerId, children: providedChildren }}>
       {children}
     </ChildrenContext.Provider>
   );
@@ -50,10 +59,24 @@ export function ProvideChildren({
  * The children placed into this slot. Whatever the document holds is rendered as is: `max` and
  * `min` are a declaration for the editor, never a filter — content is never silently dropped
  * because the code changed its mind about capacity.
+ *
+ * Under an armed preview the returned list ends with an invisible MARKER, which is how the editor
+ * learns that this slot is being rendered at all (previewSlots). Everywhere else the list holds
+ * the children and nothing more.
  */
 export function useChildren(place: IChildrenSlot): ReactNode[] {
   const slot = place.slot ?? DEFAULT_SLOT;
-  return useContext(ChildrenContext)
-    .filter(c => c.slot === slot)
-    .map(c => c.child);
+  const scope = useContext(ChildrenContext);
+  const armed = useSyncExternalStore(previewSlots.subscribeArmed, previewSlots.isArmed, previewSlots.neverArmed);
+  const children = scope.children.filter(c => c.slot === slot).map(c => c.child);
+  if (!armed) return children;
+  return [
+    ...children,
+    <SlotMarker key={`__slot__${slotKey(scope.ownerId, slot)}`}
+                ownerId={scope.ownerId}
+                slot={slot}
+                max={place.max}
+                min={place.min ?? 0}
+                filled={children.length} />,
+  ];
 }

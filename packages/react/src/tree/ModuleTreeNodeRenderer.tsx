@@ -86,7 +86,8 @@ function ModuleTreeNodeBody({ moduleTreeNode }: IWithModuleTreeNode) {
   }), [moduleTreeNode]);
 
   return (
-    <ProvideChildren providedChildren={children}>
+    <ProvideChildren ownerId={moduleTreeNode.id}
+                     providedChildren={children}>
       <ProvideSettings settings={moduleTreeNode.settings}>
         {/* layout-neutral scope host: module CSS is prefixed with `.<reference>` */}
         <div className={moduleTreeNode.reference}

@@ -40,10 +40,24 @@ export default defineComponentModule({
       session.insertNode(full, settings);
     };
 
+    // a place picked in the preview ("+" on a slot) is where the next insert lands; without one an
+    // insert still goes to the end of the selected node
+    const point = state.insertionPoint;
     return (
       <div className="palette">
         <div className="palette__title">Components</div>
         {!canInsert && <div className="palette__hint">Open a draft to insert nodes</div>}
+        {point && (
+          <div className="palette__target"
+               data-insert-target={`${point.parentId}:${point.slot}`}>
+            <span>into {point.slot === 'default' ? point.parentId : `#${point.slot} of ${point.parentId}`}</span>
+            <button type="button"
+                    className="palette__target-clear"
+                    data-action="clear-target"
+                    title="insert at the end of the selected node instead"
+                    onClick={() => session.setInsertionPoint(null)}>✕</button>
+          </div>
+        )}
         <ul className="palette__list">
           {result.components.map((c) => (
             <li key={c.id}
