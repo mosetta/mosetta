@@ -3,6 +3,7 @@ import { defineComponentModule } from '@distrojs/react';
 import { useDi } from '@distrojs/react/di';
 import { useServerAction } from '@distrojs/react/server-action';
 import './palette.css';
+import { ICatalogEntry } from '@distrojs/content';
 import { listComponentsToken } from '../content/contentCommon';
 import { useEditingSession } from '../content/useEditingSession';
 
@@ -29,7 +30,6 @@ export default defineComponentModule({
     const result = catalog.serverData;
     if (!result.ok) return <div className="palette palette__error">catalog failed: {result.code}</div>;
 
-    const canInsert = !!state.doc;
     const insert = async (full: string) => {
       if (!session.snapshot().doc) return;
       const loaded: { module?: unknown } | undefined = holder.loadModule
@@ -40,43 +40,53 @@ export default defineComponentModule({
       session.insertNode(full, settings);
     };
 
-    // a place picked in the preview ("+" on a slot) is where the next insert lands; without one an
-    // insert still goes to the end of the selected node
+    // The place picked in the preview ("+" on a slot) is what an insert needs: without one there is
+    // nowhere to put a block, so the rows offer nothing but themselves. Picking is the preview's
+    // job, which keeps a single insertion path instead of two competing ones.
     const point = state.insertionPoint;
+    // one branch per provider namespace at a version — the shape a page author thinks in
+    const groups = new Map<string, ICatalogEntry[]>();
+    for (const component of result.components) {
+      const branch = `${component.reference.namespace}@${component.reference.version}`;
+      groups.set(branch, [...(groups.get(branch) ?? []), component]);
+    }
+
     return (
       <div className="palette">
         <div className="palette__title">Components</div>
-        {!canInsert && <div className="palette__hint">Open a draft to insert nodes</div>}
-        {point && (
-          <div className="palette__target"
-               data-insert-target={`${point.parentId}:${point.slot}`}>
-            <span>into {point.slot === 'default' ? point.parentId : `#${point.slot} of ${point.parentId}`}</span>
-            <button type="button"
-                    className="palette__target-clear"
-                    data-action="clear-target"
-                    title="insert at the end of the selected node instead"
-                    onClick={() => session.setInsertionPoint(null)}>✕</button>
-          </div>
+        {!state.doc && <div className="palette__hint">Open a draft to insert nodes</div>}
+        {state.doc && !point && (
+          <div className="palette__hint"
+               data-palette-idle>Press “+” in the preview to choose where a block goes</div>
         )}
-        <ul className="palette__list">
-          {result.components.map((c) => (
-            <li key={c.id}
-                className="palette__item"
-                data-component={c.id}
-                data-has-editor={c.hasEditor}>
-              <span className="palette__name">{c.reference.namespace}/{c.reference.name}</span>
-              <span className="palette__version">@{c.reference.version}</span>
-              {c.hasEditor && <span className="palette__editor-badge"
-                                    title="has settings form">✎</span>}
-              <button type="button"
-                      className="palette__insert"
-                      data-action="insert"
-                      disabled={!canInsert}
-                      onClick={() => {
-                        void insert(c.id); 
-                      }}>
-                + insert
-              </button>
+        <ul className="palette__tree">
+          {[...groups].map(([branch, components]) => (
+            <li key={branch}
+                className="palette__branch"
+                data-branch={branch}>
+              <div className="palette__branch-title">{branch}</div>
+              <ul className="palette__leaves">
+                {components.map((c) => (
+                  <li key={c.id}
+                      className="palette__item"
+                      data-component={c.id}
+                      data-has-editor={c.hasEditor}>
+                    <span className="palette__name">{c.reference.name}</span>
+                    {c.hasEditor && <span className="palette__editor-badge"
+                                          title="has settings form">✎</span>}
+                    {point && (
+                      <button type="button"
+                              className="palette__insert"
+                              data-action="insert"
+                              onClick={() => {
+                                void insert(c.id);
+                              }}>
+                        insert into {point.parentId}
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
             </li>
           ))}
         </ul>

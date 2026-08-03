@@ -7,7 +7,8 @@ import { useChildren, useSettings } from '@distrojs/react/hooks';
 import { DockviewApi, DockviewReact, IDockviewPanelProps, themeLight } from 'dockview-react';
 import 'dockview-react/dist/styles/dockview.css';
 import './dock.styles.css';
-import { IDockPanel, IDockSettings } from './dockCommon';
+import { useEffect, useRef } from 'react';
+import { DOCK_FOCUS_EVENT, IDockFocusDetail, IDockPanel, IDockSettings } from './dockCommon';
 
 const DIRECTION = { left: 'left', right: 'right', bottom: 'below', center: 'within' } as const;
 // sane default proportions for side groups (the user's drag overrides persist anyway)
@@ -49,6 +50,30 @@ function buildDefaultLayout(api: DockviewApi, panels: IDockPanel[]): void {
   }
 }
 
+/**
+ * Bring a panel forward. A panel the user has closed is gone from the layout, so it is re-created
+ * next to whatever is on screen — better a panel back in an unexpected corner than a command that
+ * silently does nothing.
+ */
+function focusPanel(api: DockviewApi, panels: IDockPanel[], slot: string): void {
+  const open = api.getPanel(slot);
+  if (open) {
+    open.api.setActive();
+    return;
+  }
+  const wanted = panels.find((p) => p.slot === slot);
+  if (!wanted) return;
+  const reference = api.panels[0]?.id;
+  api.addPanel({
+    id: wanted.slot,
+    component: 'content',
+    title: wanted.title,
+    params: { slot: wanted.slot },
+    ...SIDE_SIZE[wanted.dock],
+    ...(reference ? { position: { referencePanel: reference, direction: DIRECTION[wanted.dock] } } : {}),
+  });
+}
+
 function storedArrangement(key: string, panels: IDockPanel[]): object | null {
   try {
     const raw = window.localStorage.getItem(key);
@@ -68,6 +93,17 @@ export default defineComponentModule<IDockSettings>({
   Component() {
     const { storageKey, panels } = useSettings<IDockSettings>();
     const key = `distrojs-ui:${storageKey}`;
+    const apiRef = useRef<DockviewApi | null>(null);
+
+    // anyone may ask for a panel by slot (DOCK_FOCUS_EVENT) — the dock stays ignorant of who and why
+    useEffect(() => {
+      const onFocus = (event: Event): void => {
+        const slot = (event as CustomEvent<IDockFocusDetail>).detail?.slot;
+        if (apiRef.current && slot) focusPanel(apiRef.current, panels, slot);
+      };
+      window.addEventListener(DOCK_FOCUS_EVENT, onFocus);
+      return () => window.removeEventListener(DOCK_FOCUS_EVENT, onFocus);
+    }, [panels]);
 
     // The dock renders LIVE in a preview realm too: the iframe isolation makes
     // self-instantiation safe — the recursion breaker is the CANVAS (no preview-in-preview).
@@ -80,6 +116,7 @@ export default defineComponentModule<IDockSettings>({
         <DockviewReact theme={themeLight}
                        components={{ content: PanelContent }}
                        onReady={({ api }) => {
+                         apiRef.current = api;
                          // subscribe BEFORE building: the initial arrangement (default or restored) is itself
                          // a burst of layout-change events — subscribing after would persist nothing until the
                          // first user drag

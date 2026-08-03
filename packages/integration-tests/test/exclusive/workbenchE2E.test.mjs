@@ -59,8 +59,36 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   }
 
   function savedNode() {
-    try { return JSON.parse(fs.readFileSync(draftFile, 'utf8')).children.find((n) => n.id === 'node-1'); }
+    const find = (node) => (node.id === 'node-1'
+      ? node
+      : (node.children ?? []).reduce((hit, child) => hit ?? find(child), undefined));
+    try { return find(JSON.parse(fs.readFileSync(draftFile, 'utf8'))); }
     catch { return undefined; }
+  }
+
+  /**
+   * Stand in for the preview agent: the iframe never loads in jsdom, so the canvas is fed the same
+   * conversation a real preview would have — a greeting, the channel it hands back, and the
+   * geometry that makes insertion points appear.
+   */
+  async function connectFakePreview(slots) {
+    let agentPort = null;
+    const greeting = new dom.window.Event('message');
+    greeting.data = { distrojs: 'distrojs:preview-hello', protocol: 1 };
+    greeting.origin = dom.window.location.origin;
+    greeting.source = {
+      postMessage: (_message, options) => {
+        agentPort = options.transfer[0];
+      },
+    };
+    dom.window.dispatchEvent(greeting);
+    await until('the canvas handed the agent a channel', () => agentPort !== null);
+    agentPort.postMessage({
+      t: 'geometry',
+      boxes: [],
+      slots,
+      viewport: { width: 800, height: 600 },
+    });
   }
 
   beforeAll(async () => {
@@ -199,14 +227,31 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-canvas="sandbox"] .canvas-view__overlay'), 'selection overlay layer present').toBeTruthy();
   });
 
-  it('insert: defaultSettings seed, node lands in the tree selected', async () => {
-    // palette insert → module loaded through the holder, settings SEEDED from defaultSettings()
-    await until('palette insert enabled', () => {
-      const btn = q(`[data-component="${HEADING}"] [data-action="insert"]`);
-      return btn && !btn.disabled;
+  it('insert: a place picked in the preview, then the palette puts a block there', async () => {
+    // no place picked yet → the palette offers no action at all: picking is the preview's job
+    expect(q(`[data-component="${HEADING}"] [data-action="insert"]`),
+      'nothing to insert into until the preview says where').toBeNull();
+
+    // the agent reports one rendered slot — the card's default one, empty
+    await connectFakePreview([
+      { ownerId: 'card', slot: 'default', max: 'many', min: 0, filled: 0, x: 40, y: 60, area: { x: 20, y: 40, width: 200, height: 80 } },
+    ]);
+    await until('the "+" of the reported slot is drawn', () => q('[data-slot-plus="card:default"]') !== null);
+
+    click(q('[data-slot-plus="card:default"]'));
+    await until('the palette offers to insert into the picked node', () => {
+      const button = q(`[data-component="${HEADING}"] [data-action="insert"]`);
+      return button && button.textContent.includes('insert into card');
     });
+
+    // palette insert → module loaded through the holder, settings SEEDED from defaultSettings()
     click(q(`[data-component="${HEADING}"] [data-action="insert"]`));
     await until('node inserted + selected', () => q('[data-node-id="node-1"][data-selected]') !== null);
+    await until('and it landed INSIDE the card, not at the root', () =>
+      savedNode() !== undefined && JSON.parse(fs.readFileSync(draftFile, 'utf8'))
+        .children.find((n) => n.id === 'card')?.children.some((c) => c.id === 'node-1'));
+    expect(q(`[data-component="${HEADING}"] [data-action="insert"]`),
+      'the picked place is spent — the palette goes quiet again').toBeNull();
   });
 
   it('inspector form + autosave: 1s lull → draft on disk → preview iframe refreshed', async () => {

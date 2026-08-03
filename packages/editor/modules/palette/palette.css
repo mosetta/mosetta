@@ -1,56 +1,81 @@
 .palette {
   font-family: system-ui, sans-serif;
   font-size: 13px;
-  padding: 8px;
+  padding: 8px 0;
 }
 
 .palette__title {
   font-weight: 600;
-  margin-bottom: 6px;
+  margin: 0 10px 6px;
 }
 
-.palette__list {
+.palette__hint {
+  margin: 0 10px 6px;
+  color: #71717a;
+  font-size: 12px;
+}
+
+.palette__tree,
+.palette__leaves {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.palette__item {
-  display: flex;
-  gap: 4px;
-  align-items: baseline;
-  padding: 2px 0;
+/* one branch per provider namespace at a version */
+.palette__branch-title {
+  padding: 3px 10px;
+  color: #3f3f46;
+  font-weight: 600;
 }
 
-.palette__version {
-  color: #888;
+.palette__item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 24px;
+  cursor: default;
+}
+
+.palette__item:hover,
+.palette__item:focus-within {
+  background: #f4f4f5;
+}
+
+.palette__name {
+  color: #18181b;
 }
 
 .palette__editor-badge {
-  color: #4a7;
+  color: #16a34a;
+}
+
+/* the action only exists once the preview named a place, and only surfaces on the row under the
+   pointer — a palette full of buttons reads as a wall */
+.palette__insert {
+  margin-left: auto;
+  border: 0;
+  border-radius: 4px;
+  padding: 2px 8px;
+  background: #2563eb;
+  color: #ffffff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  visibility: hidden;
+}
+
+.palette__item:hover .palette__insert,
+.palette__insert:focus-visible {
+  visibility: visible;
 }
 
 .palette__error {
   color: #b00;
+  padding: 8px 10px;
 }
 
-/* where the next block lands, when the preview named a place */
-.palette__target {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 8px 6px;
-  padding: 4px 8px;
-  border-radius: 4px;
-  background: #dbeafe;
-  color: #1d4ed8;
-  font-size: 12px;
-}
-
-.palette__target-clear {
-  margin-left: auto;
-  border: 0;
-  background: none;
-  color: inherit;
-  cursor: pointer;
+.palette__loading {
+  color: #71717a;
+  padding: 8px 10px;
 }

@@ -92,8 +92,16 @@ describe('dev reload policy', () => {
   });
 
   it('content json change → silent rebuild (no SSE reload)', async () => {
-    fs.writeFileSync(pageFile, pageOriginal.trimEnd() + '\n');
-    await waitFor('silent rebuild after content change', () => rebuilds > r0);
+    // the write is REPEATED while waiting: the first edit can land in the gap before the watcher
+    // is attached, and then nothing would ever come — a flake that only showed up when this suite
+    // ran right after a heavy one. Extra writes only mean extra rebuilds, which is what is asserted.
+    const touch = () => fs.writeFileSync(pageFile, pageOriginal.trimEnd() + '\n');
+    touch();
+    await waitFor('silent rebuild after content change', () => {
+      if (rebuilds > r0) return true;
+      touch();
+      return false;
+    });
     await new Promise((r) => setTimeout(r, 500)); // grace: a wrong reload would land here
     expect(codeChanges, 'content edit is NOT marked as a code edit — no browser reload').toBe(0);
   });

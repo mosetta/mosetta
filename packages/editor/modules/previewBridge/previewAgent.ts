@@ -82,6 +82,9 @@ export class PreviewAgent {
 
   private resizeObserver: ResizeObserver | null = null;
 
+  /** elements currently under the size observer — see watchSizes */
+  private readonly watched = new Set<Element>();
+
   private readonly mutationObserver = new MutationObserver(() => this.schedule());
 
   private unwatchSlots: (() => void) | null = null;
@@ -181,6 +184,7 @@ export class PreviewAgent {
     document.removeEventListener('scroll', this.schedule, true);
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
+    this.watched.clear();
     this.mutationObserver.disconnect();
   }
 
@@ -239,9 +243,11 @@ export class PreviewAgent {
       markers.set(element.getAttribute(SLOT_ATTRIBUTE)!, element);
     }
     const slots: ISlotBox[] = [];
+    const containers = new Set<Element>();
     for (const declaration of previewSlots.list()) {
       const marker = markers.get(slotKey(declaration.ownerId, declaration.slot));
       if (!marker) continue;
+      if (marker.parentElement) containers.add(marker.parentElement);
       const point = marker.getBoundingClientRect();
       // the marker is sizeless — for an empty slot the area worth highlighting is what encloses it
       const parent = marker.parentElement?.getBoundingClientRect();
@@ -252,7 +258,28 @@ export class PreviewAgent {
         area: parent ? { x: parent.x, y: parent.y, width: parent.width, height: parent.height } : null,
       });
     }
+    this.watchSizes(containers);
     return slots;
+  }
+
+  /**
+   * Keep an eye on the containers a slot lives in. A container grows the moment a block lands in
+   * it, and that growth is often pure layout — no mutation to notice, no scroll, nothing the other
+   * signals would catch. Only NEW elements are observed: re-observing on every measurement would
+   * make the observer fire on its own output, forever.
+   */
+  private watchSizes(containers: Set<Element>): void {
+    if (!this.resizeObserver) return;
+    for (const element of containers) {
+      if (this.watched.has(element)) continue;
+      this.watched.add(element);
+      this.resizeObserver.observe(element);
+    }
+    for (const element of this.watched) {
+      if (containers.has(element)) continue; // gone from the page, or its slot no longer rendered
+      this.resizeObserver.unobserve(element);
+      this.watched.delete(element);
+    }
   }
 
   private send(event: TPreviewEvent): void {

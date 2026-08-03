@@ -86,6 +86,14 @@
   background: rgb(37 99 235 / 4%);
 }
 
+/* the same tag an outlined block carries, but anchored by transform instead of by its outline:
+   an insertion point has no box of its own to hang from */
+.canvas-view__tag--floating {
+  top: 0;
+  left: 0;
+  margin: -18px 0 0 -2px;
+}
+
 .canvas-view__tag {
   position: absolute;
   top: -18px;

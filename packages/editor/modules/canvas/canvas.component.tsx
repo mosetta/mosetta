@@ -11,7 +11,7 @@
 // reports back over a MessageChannel. Boxes arrive in the iframe's viewport coordinates, which is
 // exactly this layer's coordinate space.
 import { defineComponentModule } from '@distrojs/react';
-import { useComponent, useIsPreviewMode } from '@distrojs/react/hooks';
+import { useComponent, useIsPreviewMode, useSettings } from '@distrojs/react/hooks';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { findNodeDoc } from '@distrojs/content';
 import './canvas.css';
@@ -28,6 +28,16 @@ import {
 } from '../previewBridge/previewBridgeCommon';
 
 const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
+
+// The dock's "bring this panel forward" event. Spelled out rather than imported: the dock is a
+// block of another system (@distrojs/ui-kit-react) and the editor does not depend on it — the two
+// meet at a window event, which is the whole point of the dock exposing one.
+const DOCK_FOCUS_EVENT = 'distrojs-ui:dock-focus';
+
+interface ICanvasSettings {
+  /** dock panel that holds the palette — pressing "+" brings it forward */
+  readonly paletteSlot: string;
+}
 
 interface IPreviewLink {
   readonly boxes: readonly INodeBox[];
@@ -108,37 +118,60 @@ function Outline({ box, kind, label }: { box: INodeBox; kind: 'hover' | 'selecte
   );
 }
 
+/** a container with no width or height encloses nothing worth outlining — the "+" speaks for itself */
+const drawableArea = (slot: ISlotBox) => (slot.area && slot.area.width > 0 && slot.area.height > 0 ? slot.area : null);
+
 /**
- * An insertion point the preview is currently offering. An empty slot has no size of its own, so
- * the enclosing area gets outlined too — otherwise the "+" would float over nothing.
+ * An insertion point the preview is currently offering. An empty slot inside a container that has
+ * some size gets that container outlined, so the "+" does not float over nothing; a flat container
+ * gets the button alone. Either way, hovering names the place — the button by itself says WHERE a
+ * block would go, not WHAT it would go into.
  */
-function InsertionPoint({ slot, active, onPick }: { slot: ISlotBox; active: boolean; onPick: () => void }) {
-  const label = slot.slot === 'default' ? 'add a block' : `add a block to #${slot.slot}`;
+function InsertionPoint({ slot, owner, active, onPick }: {
+  slot: ISlotBox;
+  owner: string;
+  active: boolean;
+  onPick: () => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const area = slot.filled === 0 ? drawableArea(slot) : null;
+  const title = slot.slot === 'default' ? `add into ${owner}` : `add into ${owner} · #${slot.slot}`;
+  // the tag sits above the outlined area when there is one, otherwise above the button itself —
+  // same top-left anchoring as a selected block's tag
+  const tag = area ?? { x: slot.x, y: slot.y };
   return (
     <>
-      {slot.filled === 0 && slot.area ? (
+      {area ? (
         <div className="canvas-view__slot-area"
+             data-slot-area={`${slot.ownerId}:${slot.slot}`}
              style={{
-               transform: `translate(${slot.area.x}px, ${slot.area.y}px)`,
-               width: `${slot.area.width}px`,
-               height: `${slot.area.height}px`,
+               transform: `translate(${area.x}px, ${area.y}px)`,
+               width: `${area.width}px`,
+               height: `${area.height}px`,
              }} />
+      ) : null}
+      {hovered ? (
+        <span className="canvas-view__tag canvas-view__tag--floating"
+              data-slot-tag={`${slot.ownerId}:${slot.slot}`}
+              style={{ transform: `translate(${tag.x}px, ${tag.y}px)` }}>{title}</span>
       ) : null}
       <button type="button"
               className={`canvas-view__plus${active ? ' canvas-view__plus--active' : ''}`}
               data-slot-plus={`${slot.ownerId}:${slot.slot}`}
               data-slot-active={active || undefined}
-              title={label}
-              aria-label={label}
+              aria-label={title}
               style={{ transform: `translate(${slot.x}px, ${slot.y}px)` }}
+              onPointerEnter={() => setHovered(true)}
+              onPointerLeave={() => setHovered(false)}
               onClick={onPick}>+</button>
     </>
   );
 }
 
-export default defineComponentModule({
+export default defineComponentModule<ICanvasSettings>({
   Component: () => {
     const { session, state } = useEditingSession();
+    const { paletteSlot } = useSettings<ICanvasSettings>();
     const preview = useIsPreviewMode();
     // a pick already IS the selection — revealing it would yank the page under the pointer
     const pickedRef = useRef<string | null>(null);
@@ -176,6 +209,15 @@ export default defineComponentModule({
     const pickSlot = (slot: ISlotBox) => {
       const chosen = point?.parentId === slot.ownerId && point.slot === slot.slot;
       session.setInsertionPoint(chosen ? null : { parentId: slot.ownerId, slot: slot.slot, index: slot.filled });
+      // …and the palette is where the block comes from, so it had better be on screen. The dock
+      // is a generic block: it is asked by a window event, and knows nothing of the editor.
+      if (!chosen) {
+        window.dispatchEvent(new CustomEvent(DOCK_FOCUS_EVENT, { detail: { slot: paletteSlot } }));
+      }
+    };
+    const ownerOf = (slot: ISlotBox) => {
+      const box = byId.get(slot.ownerId);
+      return box ? shortName(box.reference) : slot.ownerId;
     };
 
     // inside a preview realm the canvas must NOT spawn another preview (iframe-in-iframe forever
@@ -212,6 +254,7 @@ export default defineComponentModule({
             {slots.filter(hasRoom).map((slot) => (
               <InsertionPoint key={`${slot.ownerId}:${slot.slot}`}
                               slot={slot}
+                              owner={ownerOf(slot)}
                               active={point?.parentId === slot.ownerId && point.slot === slot.slot}
                               onPick={() => pickSlot(slot)} />
             ))}
@@ -221,6 +264,6 @@ export default defineComponentModule({
     );
   },
   defaultSettings() {
-    return {};
+    return { paletteSlot: 'palette' };
   },
 });
