@@ -53,17 +53,22 @@
   position: absolute;
   top: 0;
   left: 0;
-  margin: -11px 0 0 -11px; /* centred on the point where the next child would land */
-  width: 22px;
-  height: 22px;
+  /* The point it is given is the TOP-LEFT of what a block would go into (or of the block it would
+     go next to). The button straddles that top edge, a few pixels in from the corner: sitting on
+     the edge it belongs to reads as "here", while a button centred on an anchor deep inside the
+     container looked like it belonged to whatever it happened to cover. */
+  margin: -8px 0 0 4px;
+  /* a square inscribed in the old 22px circle, corners rounded */
+  width: 16px;
+  height: 16px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: 4px;
   /* green, not the blue of hover and selection: those point at blocks that are already there,
      this one adds one — the two must not read as the same gesture */
   background: #059669;
   color: #ffffff;
-  font: 15px/22px ui-sans-serif, system-ui, sans-serif;
+  font: 13px/16px ui-sans-serif, system-ui, sans-serif;
   cursor: pointer;
   opacity: 0.55;
   pointer-events: auto;
@@ -93,7 +98,7 @@
 .canvas-view__tag--floating {
   top: 0;
   left: 0;
-  margin: -18px 0 0 -2px;
+  margin: -20px 0 0 22px; /* beside the button that owns it, above the edge they share */
   background: #059669;
 }
 

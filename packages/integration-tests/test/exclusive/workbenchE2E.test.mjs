@@ -249,9 +249,13 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await connectFakePreview([
       { ownerId: 'card', slot: 'default', max: 'many', min: 0, filled: 0, x: 40, y: 60, area: { x: 20, y: 40, width: 200, height: 80 } },
     ]);
-    await until('the "+" of the reported slot is drawn', () => q('[data-slot-plus="card:default"]') !== null);
+    // offers follow the SELECTION: with the page root selected the preview offers the page's own
+    // ends, and the card's place appears only once the card is the selected block
+    expect(q('[data-add-point="card:default:0"]'), 'not offered while the root is selected').toBeNull();
+    click(q('[data-node-id="card"]'));
+    await until('the card\'s place is offered', () => q('[data-add-point="card:default:0"]') !== null);
 
-    click(q('[data-slot-plus="card:default"]'));
+    click(q('[data-add-point="card:default:0"]'));
     await until('the palette offers to insert into the picked node', () => {
       const button = q(`[data-component="${HEADING}"] [data-action="insert"]`);
       return button && button.textContent.includes('insert into card');

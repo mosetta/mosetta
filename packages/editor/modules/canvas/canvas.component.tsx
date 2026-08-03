@@ -14,7 +14,7 @@ import { defineComponentModule } from '@distrojs/react';
 import { windowEvents } from '@distrojs/runtime/dom';
 import { useComponent, useIsPreviewMode, useSettings } from '@distrojs/react/hooks';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { findNodeDoc } from '@distrojs/content';
+import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@distrojs/content';
 import './canvas.css';
 import { useEditingSession } from '../content/useEditingSession';
 import {
@@ -29,6 +29,16 @@ import {
 } from '../previewBridge/previewBridgeCommon';
 
 const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
+
+/** the node holding `id`, or null for the root (and for an id the document does not know) */
+function parentOfNode(root: IPageDoc | IModuleTreeNodeDoc, id: string): IModuleTreeNodeDoc | null {
+  for (const child of root.children ?? []) {
+    if (child.id === id) return root;
+    const deeper = parentOfNode(child, id);
+    if (deeper) return deeper;
+  }
+  return null;
+}
 
 // The dock's "bring this panel forward" event. Spelled out rather than imported: the dock is a
 // block of another system (@distrojs/ui-kit-react) and the editor does not depend on it — the two
@@ -145,34 +155,35 @@ function SlotArea({ slot, area }: { slot: ISlotBox; area: NonNullable<ISlotBox['
   );
 }
 
+/** one offer to put a block somewhere: where it is drawn, what it says, and what it would do */
+interface IAddPoint {
+  readonly key: string;
+  readonly x: number;
+  readonly y: number;
+  readonly title: string;
+  readonly at: IInsertionPoint;
+}
+
 /**
  * An insertion point the preview is currently offering. The button alone says WHERE a block would
  * go, not WHAT it would go into — so hovering it names the place, the same way a selected block
  * names itself.
  */
-function InsertionPoint({ slot, owner, active, onPick }: {
-  slot: ISlotBox;
-  owner: string;
-  active: boolean;
-  onPick: () => void;
-}) {
+function InsertionPoint({ add, active, onPick }: { add: IAddPoint; active: boolean; onPick: () => void }) {
   const [hovered, setHovered] = useState(false);
-  const title = slot.slot === 'default' ? `add into ${owner}` : `add into ${owner} · #${slot.slot}`;
-  // the tag sits above the outlined container when there is one, otherwise above the button itself
-  const tag = drawableArea(slot) ?? { x: slot.x, y: slot.y };
   return (
     <>
       {hovered ? (
         <span className="canvas-view__tag canvas-view__tag--floating"
-              data-slot-tag={`${slot.ownerId}:${slot.slot}`}
-              style={{ transform: `translate(${tag.x}px, ${tag.y}px)` }}>{title}</span>
+              data-add-tag={add.key}
+              style={{ transform: `translate(${add.x}px, ${add.y}px)` }}>{add.title}</span>
       ) : null}
       <button type="button"
               className={`canvas-view__plus${active ? ' canvas-view__plus--active' : ''}`}
-              data-slot-plus={`${slot.ownerId}:${slot.slot}`}
-              data-slot-active={active || undefined}
-              aria-label={title}
-              style={{ transform: `translate(${slot.x}px, ${slot.y}px)` }}
+              data-add-point={add.key}
+              data-add-active={active || undefined}
+              aria-label={add.title}
+              style={{ transform: `translate(${add.x}px, ${add.y}px)` }}
               onPointerEnter={() => setHovered(true)}
               onPointerLeave={() => setHovered(false)}
               onClick={onPick}>+</button>
@@ -224,18 +235,19 @@ export default defineComponentModule<ICanvasSettings>({
     const selectedBox = selectedId ? byId.get(selectedId) : undefined;
     const hoveredBox = hoveredId && hoveredId !== selectedId ? byId.get(hoveredId) : undefined;
     const point = state.insertionPoint;
+    const isChosen = (at: IInsertionPoint) => point?.parentId === at.parentId && point.slot === at.slot && point.index === at.index;
     // pressing "+" only NAMES the place; the palette puts a block there. Pressing the chosen one
     // again takes the choice back.
-    const pickSlot = (slot: ISlotBox) => {
-      const chosen = point?.parentId === slot.ownerId && point.slot === slot.slot;
-      session.setInsertionPoint(chosen ? null : { parentId: slot.ownerId, slot: slot.slot, index: slot.filled });
+    const pickPlace = (at: IInsertionPoint) => {
+      const chosen = isChosen(at);
+      session.setInsertionPoint(chosen ? null : at);
       // …and the palette is where the block comes from, so it had better be on screen. The dock
       // is a generic block: it is asked by a window event, and knows nothing of the editor.
       if (!chosen) windowEvents.emit(DOCK_FOCUS_EVENT, { slot: paletteSlot });
     };
-    const ownerOf = (slot: ISlotBox) => {
-      const box = byId.get(slot.ownerId);
-      return box ? shortName(box.reference) : slot.ownerId;
+    const nameOf = (nodeId: string) => {
+      const box = byId.get(nodeId);
+      return box ? shortName(box.reference) : nodeId;
     };
     // every place the SELECTED block offers, filled ones included: "what can go inside this block"
     // is the question a selection asks, and a slot with children is still a place
@@ -244,6 +256,84 @@ export default defineComponentModule<ICanvasSettings>({
       .map((slot) => ({ slot, area: drawableArea(slot) }))
       .filter((entry): entry is { slot: ISlotBox; area: NonNullable<ISlotBox['area']> } => entry.area !== null),
     [slots, selectedId]);
+
+    /**
+     * Where a block may go RIGHT NOW. Offers follow the selection instead of covering the page:
+     *
+     * - a selected block offers its own places (top-left of each slot's container) and the two
+     *   next to itself, above and below, so a sibling can land without selecting the parent first;
+     * - with nothing selected — or the page root selected, which is the same thing — the offers are
+     *   the page's own ends: before the first block and after the last, one if the page is empty.
+     *
+     * The page root is a special case throughout: its children are rendered by the root component
+     * itself, not through `useChildren`, so no marker is ever planted for it and its geometry comes
+     * from the children's own boxes.
+     */
+    const addPoints = useMemo((): IAddPoint[] => {
+      const doc = state.doc;
+      if (!doc) return [];
+      const points: IAddPoint[] = [];
+      const roomIn = (parentId: string, slotName: string) => {
+        const declared = slots.find((s) => s.ownerId === parentId && s.slot === slotName);
+        return !declared || hasRoom(declared); // the root's slot is never declared — assume room
+      };
+
+      if (!selectedId || selectedId === doc.id) {
+        const children = doc.children ?? [];
+        const drawn = children.map((child) => byId.get(child.id)).filter((box) => box !== undefined);
+        const at = (index: number) => ({ parentId: doc.id, slot: DEFAULT_SLOT, index });
+        if (!drawn.length) {
+          // nothing on the page yet: a single offer, parked at the top-left of the preview
+          return [{ key: `${doc.id}:${DEFAULT_SLOT}:0`, x: 8, y: 8, title: 'add the first block', at: at(0) }];
+        }
+        const first = drawn[0];
+        const last = drawn[drawn.length - 1];
+        points.push({ key: `${doc.id}:${DEFAULT_SLOT}:0`, x: first.x, y: first.y, title: 'add a block above', at: at(0) });
+        points.push({
+          key: `${doc.id}:${DEFAULT_SLOT}:${children.length}`,
+          x: last.x,
+          y: last.y + last.height,
+          title: 'add a block below',
+          at: at(children.length),
+        });
+        return points;
+      }
+
+      // inside the selected block: one offer per slot, on the top edge of its container
+      for (const slot of slots.filter((s) => s.ownerId === selectedId && hasRoom(s))) {
+        const area = drawableArea(slot);
+        const anchor = area ?? { x: slot.x, y: slot.y };
+        const inside = slot.slot === DEFAULT_SLOT ? nameOf(slot.ownerId) : `${nameOf(slot.ownerId)} · #${slot.slot}`;
+        points.push({
+          key: `${slot.ownerId}:${slot.slot}:${slot.filled}`,
+          x: anchor.x,
+          y: anchor.y,
+          title: `add into ${inside}`,
+          at: { parentId: slot.ownerId, slot: slot.slot, index: slot.filled },
+        });
+      }
+
+      // …and next to it: the parent's slot, at the selected block's own position and just after it
+      const parent = parentOfNode(doc, selectedId);
+      const box = byId.get(selectedId);
+      if (parent && box) {
+        const slotName = findNodeDoc(doc, selectedId)?.slot ?? DEFAULT_SLOT;
+        const siblings = (parent.children ?? []).filter((child) => (child.slot ?? DEFAULT_SLOT) === slotName);
+        const index = siblings.findIndex((child) => child.id === selectedId);
+        if (index >= 0 && roomIn(parent.id, slotName)) {
+          const at = (position: number) => ({ parentId: parent.id, slot: slotName, index: position });
+          points.push({ key: `${parent.id}:${slotName}:${index}`, x: box.x, y: box.y, title: 'add a block above', at: at(index) });
+          points.push({
+            key: `${parent.id}:${slotName}:${index + 1}`,
+            x: box.x,
+            y: box.y + box.height,
+            title: 'add a block below',
+            at: at(index + 1),
+          });
+        }
+      }
+      return points;
+    }, [state.doc, selectedId, slots, byId]);
 
     // inside a preview realm the canvas must NOT spawn another preview (iframe-in-iframe forever
     // when the workbench page previews itself)
@@ -282,12 +372,11 @@ export default defineComponentModule<ICanvasSettings>({
             {selectedBox ? <Outline box={selectedBox}
                                     kind="selected"
                                     label={shortName(selectedBox.reference)} /> : null}
-            {slots.filter(hasRoom).map((slot) => (
-              <InsertionPoint key={`${slot.ownerId}:${slot.slot}`}
-                              slot={slot}
-                              owner={ownerOf(slot)}
-                              active={point?.parentId === slot.ownerId && point.slot === slot.slot}
-                              onPick={() => pickSlot(slot)} />
+            {addPoints.map((add) => (
+              <InsertionPoint key={add.key}
+                              add={add}
+                              active={isChosen(add.at)}
+                              onPick={() => pickPlace(add.at)} />
             ))}
           </div>
         </div>
