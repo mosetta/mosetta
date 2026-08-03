@@ -11,6 +11,7 @@
 // reports back over a MessageChannel. Boxes arrive in the iframe's viewport coordinates, which is
 // exactly this layer's coordinate space.
 import { defineComponentModule } from '@distrojs/react';
+import { windowEvents } from '@distrojs/runtime/dom';
 import { useComponent, useIsPreviewMode, useSettings } from '@distrojs/react/hooks';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { findNodeDoc } from '@distrojs/content';
@@ -127,10 +128,27 @@ function Outline({ box, kind, label }: { box: INodeBox; kind: 'hover' | 'selecte
 const drawableArea = (slot: ISlotBox) => (slot.area && slot.area.width > 0 && slot.area.height > 0 ? slot.area : null);
 
 /**
- * An insertion point the preview is currently offering. An empty slot inside a container that has
- * some size gets that container outlined, so the "+" does not float over nothing; a flat container
- * gets the button alone. Either way, hovering names the place — the button by itself says WHERE a
- * block would go, not WHAT it would go into.
+ * The container a slot fills, outlined. Drawn for EVERY slot of the selected block — including the
+ * ones that already hold children: "where can something go inside this block" is exactly what a
+ * selected block should answer, and a slot with children is still a place. Other blocks' slots stay
+ * unoutlined, or the page would be a grid of dashed rectangles.
+ */
+function SlotArea({ slot, area }: { slot: ISlotBox; area: NonNullable<ISlotBox['area']> }) {
+  return (
+    <div className="canvas-view__slot-area"
+         data-slot-area={`${slot.ownerId}:${slot.slot}`}
+         style={{
+           transform: `translate(${area.x}px, ${area.y}px)`,
+           width: `${area.width}px`,
+           height: `${area.height}px`,
+         }} />
+  );
+}
+
+/**
+ * An insertion point the preview is currently offering. The button alone says WHERE a block would
+ * go, not WHAT it would go into — so hovering it names the place, the same way a selected block
+ * names itself.
  */
 function InsertionPoint({ slot, owner, active, onPick }: {
   slot: ISlotBox;
@@ -139,22 +157,11 @@ function InsertionPoint({ slot, owner, active, onPick }: {
   onPick: () => void;
 }) {
   const [hovered, setHovered] = useState(false);
-  const area = slot.filled === 0 ? drawableArea(slot) : null;
   const title = slot.slot === 'default' ? `add into ${owner}` : `add into ${owner} · #${slot.slot}`;
-  // the tag sits above the outlined area when there is one, otherwise above the button itself —
-  // same top-left anchoring as a selected block's tag
-  const tag = area ?? { x: slot.x, y: slot.y };
+  // the tag sits above the outlined container when there is one, otherwise above the button itself
+  const tag = drawableArea(slot) ?? { x: slot.x, y: slot.y };
   return (
     <>
-      {area ? (
-        <div className="canvas-view__slot-area"
-             data-slot-area={`${slot.ownerId}:${slot.slot}`}
-             style={{
-               transform: `translate(${area.x}px, ${area.y}px)`,
-               width: `${area.width}px`,
-               height: `${area.height}px`,
-             }} />
-      ) : null}
       {hovered ? (
         <span className="canvas-view__tag canvas-view__tag--floating"
               data-slot-tag={`${slot.ownerId}:${slot.slot}`}
@@ -182,8 +189,16 @@ export default defineComponentModule<ICanvasSettings>({
     const pickedRef = useRef<string | null>(null);
     const onPick = useCallback((nodeId: string | null) => {
       const doc = session.snapshot().doc;
+      if (!doc) return;
+      // a click that landed on no block at all means "never mind" — the page background is how one
+      // steps back out of a selection
+      if (!nodeId) {
+        pickedRef.current = null;
+        session.selectNode(null);
+        return;
+      }
       // ids the draft no longer knows (an edit landed after the frame rendered) are dropped
-      if (!doc || !nodeId || !findNodeDoc(doc, nodeId)) return;
+      if (!findNodeDoc(doc, nodeId)) return;
       pickedRef.current = nodeId;
       session.selectNode(nodeId);
     }, [session]);
@@ -216,16 +231,19 @@ export default defineComponentModule<ICanvasSettings>({
       session.setInsertionPoint(chosen ? null : { parentId: slot.ownerId, slot: slot.slot, index: slot.filled });
       // …and the palette is where the block comes from, so it had better be on screen. The dock
       // is a generic block: it is asked by a window event, and knows nothing of the editor.
-      // The event is built from the SAME window it is dispatched on — a foreign realm's Event is
-      // not an Event as far as the target is concerned.
-      if (!chosen) {
-        window.dispatchEvent(new window.CustomEvent(DOCK_FOCUS_EVENT, { detail: { slot: paletteSlot } }));
-      }
+      if (!chosen) windowEvents.emit(DOCK_FOCUS_EVENT, { slot: paletteSlot });
     };
     const ownerOf = (slot: ISlotBox) => {
       const box = byId.get(slot.ownerId);
       return box ? shortName(box.reference) : slot.ownerId;
     };
+    // every place the SELECTED block offers, filled ones included: "what can go inside this block"
+    // is the question a selection asks, and a slot with children is still a place
+    const selectedSlots = useMemo(() => slots
+      .filter((slot) => slot.ownerId === selectedId)
+      .map((slot) => ({ slot, area: drawableArea(slot) }))
+      .filter((entry): entry is { slot: ISlotBox; area: NonNullable<ISlotBox['area']> } => entry.area !== null),
+    [slots, selectedId]);
 
     // inside a preview realm the canvas must NOT spawn another preview (iframe-in-iframe forever
     // when the workbench page previews itself)
@@ -253,6 +271,12 @@ export default defineComponentModule<ICanvasSettings>({
                data-overlay-connected={connected || undefined}
                data-overlay-boxes={boxes.length}
                data-overlay-slots={slots.length}>
+            {/* the selected block's places first, so its own outline stays on top of them */}
+            {selectedSlots.map(({ slot, area }) => (
+              <SlotArea key={`area:${slot.ownerId}:${slot.slot}`}
+                        slot={slot}
+                        area={area} />
+            ))}
             {hoveredBox ? <Outline box={hoveredBox}
                                    kind="hover" /> : null}
             {selectedBox ? <Outline box={selectedBox}
