@@ -105,24 +105,9 @@
   background: rgb(5 150 105 / 5%);
 }
 
-/* the same tag an outlined block carries, but anchored by transform instead of by its outline:
-   an insertion point has no box of its own to hang from */
-/* beside the control that owns it, on the free side: the control is already at the right edge */
-.canvas-view__tag--floating {
-  top: 0;
-  right: 100%;
-  left: auto;
-  margin-right: 6px;
-  background: #059669;
-  white-space: nowrap;
-}
-
-/* the size of the selected block, in the corner opposite its name */
-.canvas-view__tag--size {
-  right: -2px;
-  left: auto;
-}
-
+/* A label hanging off the top-left corner of what it names. MODIFIERS BELOW, NEVER ABOVE: they
+   carry the same specificity as this rule, so whichever comes last in the file wins — put one
+   above and it silently loses its own position back to the base. */
 .canvas-view__tag {
   position: absolute;
   top: -18px;
@@ -133,4 +118,19 @@
   color: #ffffff;
   font: 11px/16px ui-sans-serif, system-ui, sans-serif;
   white-space: nowrap;
+}
+
+/* beside the control that owns it, on the free side: the control is already at the right edge */
+.canvas-view__tag--floating {
+  top: 0;
+  right: 100%;
+  left: auto;
+  margin-right: 6px;
+  background: #059669;
+}
+
+/* the size of the selected block, in the corner opposite its name */
+.canvas-view__tag--size {
+  right: -2px;
+  left: auto;
 }
