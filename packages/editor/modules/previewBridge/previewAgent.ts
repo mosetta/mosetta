@@ -219,6 +219,10 @@ export class PreviewAgent {
   };
 
   private measure(): void {
+    // A measurement taken while the frame has no viewport is not a measurement: every rect comes
+    // back zero, blocks vanish from the report and the editor's outlines go with them. That is
+    // what a hidden or mid-relayout iframe looks like — the editor re-asks once it is on screen.
+    if (!window.innerWidth || !window.innerHeight) return;
     const boxes: INodeBox[] = [];
     for (const element of document.querySelectorAll(NODE_SELECTOR)) {
       const box = boxOf(element, this.range);

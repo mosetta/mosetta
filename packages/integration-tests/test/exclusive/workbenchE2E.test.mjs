@@ -273,6 +273,19 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       'the picked place is spent — the palette goes quiet again').toBeNull();
   });
 
+  it('a slot that already holds children offers both of its ends in one control', async () => {
+    click(q('[data-node-id="card"]'));
+    await connectFakePreview([
+      { ownerId: 'card', slot: 'default', max: 'many', min: 0, filled: 2, x: 40, y: 60, area: { x: 20, y: 40, width: 200, height: 80 } },
+    ]);
+    await until('both ends of the filled slot are offered', () =>
+      q('[data-add-point="card:default:0"]') !== null && q('[data-add-point="card:default:2"]') !== null);
+    // one control, two places: reaching the start otherwise means selecting the first child first
+    expect(q('[data-add-offer="slot:card:default"]').querySelectorAll('[data-add-point]'))
+      .toHaveLength(2);
+    click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
+  });
+
   it('inspector form + autosave: 1s lull → draft on disk → preview iframe refreshed', async () => {
     // inspector hosts the heading's .editor.tsx form (loaded through the protocol)
     await until('inspector form mounted', () => q('[data-inspector-form="node-1"] input[data-field="text"]') !== null);

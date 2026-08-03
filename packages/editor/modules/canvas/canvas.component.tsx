@@ -13,7 +13,7 @@
 import { defineComponentModule } from '@distrojs/react';
 import { windowEvents } from '@distrojs/runtime/dom';
 import { useComponent, useIsPreviewMode, useSettings } from '@distrojs/react/hooks';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@distrojs/content';
 import './canvas.css';
 import { useEditingSession } from '../content/useEditingSession';
@@ -61,6 +61,27 @@ interface IPreviewLink {
   readonly hoveredId: string | null;
   readonly connected: boolean;
   readonly command: (command: TPreviewCommand) => void;
+  /** the frame itself — its size changes are the editor's own business, see useRemeasureOnResize */
+  readonly stageRef: RefObject<HTMLDivElement | null>;
+}
+
+/**
+ * Geometry is only true while the frame is on screen at its final size. Panels get closed, resized
+ * and re-laid out around it, and none of that reaches the agent inside — so the editor watches its
+ * own stage and asks for a fresh measurement whenever it changes.
+ */
+function useRemeasureOnResize(
+  stage: RefObject<HTMLDivElement | null>,
+  connected: boolean,
+  command: (command: TPreviewCommand) => void,
+): void {
+  useEffect(() => {
+    const element = stage.current;
+    if (!element || !connected || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => command({ t: 'measure' }));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [stage, connected, command]);
 }
 
 /** a slot with room takes another block; a full one offers nothing */
@@ -77,6 +98,7 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const portRef = useRef<MessagePort | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   // the pick handler changes with the session; the port must not be reopened for that
   const pickRef = useRef(onPick);
   pickRef.current = onPick;
@@ -95,7 +117,12 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
       else pickRef.current(event.nodeId);
     };
     const onGreeting = (event: MessageEvent): void => {
-      if (portRef.current || !isPreviewHello(event.data) || !event.source) return;
+      if (!isPreviewHello(event.data) || !event.source) return;
+      // A greeting always means a FRESH agent, so it always gets a fresh channel. The iframe can
+      // reload without its src changing — moving it in the DOM is enough, which is exactly what a
+      // dock re-layout does — and holding on to the previous port would leave the editor talking
+      // to a realm that no longer exists.
+      portRef.current?.close();
       const channel = new MessageChannel();
       channel.port1.onmessage = (message: MessageEvent) => onEvent(message.data as TPreviewEvent);
       channel.port1.start();
@@ -120,7 +147,8 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
   }, [frameKey]);
 
   const command = useCallback((message: TPreviewCommand) => portRef.current?.postMessage(message), []);
-  return { boxes, slots, hoveredId, connected, command };
+  useRemeasureOnResize(stageRef, connected, command);
+  return { boxes, slots, hoveredId, connected, command, stageRef };
 }
 
 function Outline({ box, kind, label }: { box: INodeBox; kind: 'hover' | 'selected'; label?: string }) {
@@ -130,6 +158,11 @@ function Outline({ box, kind, label }: { box: INodeBox; kind: 'hover' | 'selecte
          data-outline-node={box.id}
          style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: `${box.width}px`, height: `${box.height}px` }}>
       {label ? <span className="canvas-view__tag">{label}</span> : null}
+      {/* the other corner answers the other question a selection raises: how big is this thing */}
+      {label ? (
+        <span className="canvas-view__tag canvas-view__tag--size"
+              data-outline-size>{Math.round(box.width)}×{Math.round(box.height)}</span>
+      ) : null}
     </div>
   );
 }
@@ -155,39 +188,70 @@ function SlotArea({ slot, area }: { slot: ISlotBox; area: NonNullable<ISlotBox['
   );
 }
 
-/** one offer to put a block somewhere: where it is drawn, what it says, and what it would do */
+/** one place a block may go: what it says and what it would do */
 interface IAddPoint {
   readonly key: string;
-  readonly x: number;
-  readonly y: number;
   readonly title: string;
   readonly at: IInsertionPoint;
 }
 
 /**
- * An insertion point the preview is currently offering. The button alone says WHERE a block would
- * go, not WHAT it would go into — so hovering it names the place, the same way a selected block
- * names itself.
+ * A control offering one or two of those places, anchored to a corner of what they insert into.
+ * Two when a slot already holds children and takes more — then the ends are genuinely different
+ * places, and one control offers both: "+ ▤ +", start on the left, end on the right.
  */
-function InsertionPoint({ add, active, onPick }: { add: IAddPoint; active: boolean; onPick: () => void }) {
-  const [hovered, setHovered] = useState(false);
+interface IAddOffer {
+  readonly key: string;
+  /** the RIGHT edge of what is being inserted into, and its top */
+  readonly x: number;
+  readonly y: number;
+  readonly points: readonly IAddPoint[];
+}
+
+// the control hangs off the corner: a square button per place, a content glyph between a pair
+const ADD_BUTTON_SIZE = 16;
+const ADD_GLYPH_SIZE = 14;
+const ADD_EDGE_INSET = 4;
+
+/**
+ * The offer as drawn. It sits on the TOP-RIGHT corner of what it inserts into: on the edge it
+ * belongs to, on the side where page content usually thins out — the left corner covered text far
+ * too often. Hovering a button names its place, since the button alone says where, not what into.
+ */
+function InsertionOffer({ offer, chosen, onPick }: {
+  offer: IAddOffer;
+  chosen: (at: IInsertionPoint) => boolean;
+  onPick: (at: IInsertionPoint) => void;
+}) {
+  const [hovered, setHovered] = useState<string | null>(null);
+  const pair = offer.points.length > 1;
+  const width = offer.points.length * ADD_BUTTON_SIZE + (pair ? ADD_GLYPH_SIZE : 0);
+  const left = offer.x - width - ADD_EDGE_INSET;
+  const top = offer.y - ADD_BUTTON_SIZE / 2;
+  const hoveredTitle = offer.points.find((point) => point.key === hovered)?.title;
   return (
-    <>
-      {hovered ? (
+    <div className="canvas-view__add"
+         data-add-offer={offer.key}
+         style={{ transform: `translate(${left}px, ${top}px)` }}>
+      {hoveredTitle ? (
         <span className="canvas-view__tag canvas-view__tag--floating"
-              data-add-tag={add.key}
-              style={{ transform: `translate(${add.x}px, ${add.y}px)` }}>{add.title}</span>
+              data-add-tag={hovered ?? undefined}>{hoveredTitle}</span>
       ) : null}
-      <button type="button"
-              className={`canvas-view__plus${active ? ' canvas-view__plus--active' : ''}`}
-              data-add-point={add.key}
-              data-add-active={active || undefined}
-              aria-label={add.title}
-              style={{ transform: `translate(${add.x}px, ${add.y}px)` }}
-              onPointerEnter={() => setHovered(true)}
-              onPointerLeave={() => setHovered(false)}
-              onClick={onPick}>+</button>
-    </>
+      {offer.points.map((point, index) => (
+        <Fragment key={point.key}>
+          {pair && index === 1 ? <span className="canvas-view__add-glyph"
+                                       aria-hidden="true">▤</span> : null}
+          <button type="button"
+                  className={`canvas-view__plus${chosen(point.at) ? ' canvas-view__plus--active' : ''}`}
+                  data-add-point={point.key}
+                  data-add-active={chosen(point.at) || undefined}
+                  aria-label={point.title}
+                  onPointerEnter={() => setHovered(point.key)}
+                  onPointerLeave={() => setHovered(null)}
+                  onClick={() => onPick(point.at)}>+</button>
+        </Fragment>
+      ))}
+    </div>
   );
 }
 
@@ -222,7 +286,7 @@ export default defineComponentModule<ICanvasSettings>({
     const bridgeId = previewBridgeIdOf(useComponent().reference);
     const src = `${pattern}?previewToken=${state.pageName}.${state.rev}&editorBridge=${bridgeId}`;
     const frameKey = `${src}#${state.savedCount}`;
-    const { boxes, slots, hoveredId, connected, command } = usePreviewLink(frameKey, onPick);
+    const { boxes, slots, hoveredId, connected, command, stageRef } = usePreviewLink(frameKey, onPick);
 
     const selectedId = state.selectedNodeId;
     useEffect(() => {
@@ -260,8 +324,9 @@ export default defineComponentModule<ICanvasSettings>({
     /**
      * Where a block may go RIGHT NOW. Offers follow the selection instead of covering the page:
      *
-     * - a selected block offers its own places (top-left of each slot's container) and the two
-     *   next to itself, above and below, so a sibling can land without selecting the parent first;
+     * - a selected block offers its own places (top-right corner of each slot's container, both
+     *   ends at once when the slot already holds children) and the two next to itself, above and
+     *   below, so a sibling can land without selecting the parent first;
      * - with nothing selected — or the page root selected, which is the same thing — the offers are
      *   the page's own ends: before the first block and after the last, one if the page is empty.
      *
@@ -269,10 +334,11 @@ export default defineComponentModule<ICanvasSettings>({
      * itself, not through `useChildren`, so no marker is ever planted for it and its geometry comes
      * from the children's own boxes.
      */
-    const addPoints = useMemo((): IAddPoint[] => {
+    const addOffers = useMemo((): IAddOffer[] => {
       const doc = state.doc;
       if (!doc) return [];
-      const points: IAddPoint[] = [];
+      const offers: IAddOffer[] = [];
+      const pointAt = (parentId: string, slotName: string, index: number, title: string): IAddPoint => ({ key: `${parentId}:${slotName}:${index}`, title, at: { parentId, slot: slotName, index } });
       const roomIn = (parentId: string, slotName: string) => {
         const declared = slots.find((s) => s.ownerId === parentId && s.slot === slotName);
         return !declared || hasRoom(declared); // the root's slot is never declared — assume room
@@ -281,36 +347,39 @@ export default defineComponentModule<ICanvasSettings>({
       if (!selectedId || selectedId === doc.id) {
         const children = doc.children ?? [];
         const drawn = children.map((child) => byId.get(child.id)).filter((box) => box !== undefined);
-        const at = (index: number) => ({ parentId: doc.id, slot: DEFAULT_SLOT, index });
         if (!drawn.length) {
           // nothing on the page yet: a single offer, parked at the top-left of the preview
-          return [{ key: `${doc.id}:${DEFAULT_SLOT}:0`, x: 8, y: 8, title: 'add the first block', at: at(0) }];
+          const first = pointAt(doc.id, DEFAULT_SLOT, 0, 'add the first block');
+          return [{ key: 'page', x: ADD_BUTTON_SIZE + ADD_EDGE_INSET + 8, y: 8, points: [first] }];
         }
         const first = drawn[0];
         const last = drawn[drawn.length - 1];
-        points.push({ key: `${doc.id}:${DEFAULT_SLOT}:0`, x: first.x, y: first.y, title: 'add a block above', at: at(0) });
-        points.push({
-          key: `${doc.id}:${DEFAULT_SLOT}:${children.length}`,
-          x: last.x,
-          y: last.y + last.height,
-          title: 'add a block below',
-          at: at(children.length),
+        // the page's own ends are far apart on screen, so they stay two separate controls
+        offers.push({
+          key: 'page:start',
+          x: first.x + first.width,
+          y: first.y,
+          points: [pointAt(doc.id, DEFAULT_SLOT, 0, 'add to start')],
         });
-        return points;
+        offers.push({
+          key: 'page:end',
+          x: last.x + last.width,
+          y: last.y + last.height,
+          points: [pointAt(doc.id, DEFAULT_SLOT, children.length, 'add to end')],
+        });
+        return offers;
       }
 
-      // inside the selected block: one offer per slot, on the top edge of its container
+      // inside the selected block: one control per slot, on the top-right corner of its container.
+      // A slot that already holds children and takes more offers BOTH ends — the two are different
+      // places, and reaching the start otherwise means selecting the first child first.
       for (const slot of slots.filter((s) => s.ownerId === selectedId && hasRoom(s))) {
-        const area = drawableArea(slot);
-        const anchor = area ?? { x: slot.x, y: slot.y };
+        const anchor = drawableArea(slot) ?? { x: slot.x, y: slot.y, width: 0 };
         const inside = slot.slot === DEFAULT_SLOT ? nameOf(slot.ownerId) : `${nameOf(slot.ownerId)} · #${slot.slot}`;
-        points.push({
-          key: `${slot.ownerId}:${slot.slot}:${slot.filled}`,
-          x: anchor.x,
-          y: anchor.y,
-          title: `add into ${inside}`,
-          at: { parentId: slot.ownerId, slot: slot.slot, index: slot.filled },
-        });
+        const ends = slot.filled > 0
+          ? [pointAt(slot.ownerId, slot.slot, 0, 'add to start'), pointAt(slot.ownerId, slot.slot, slot.filled, 'add to end')]
+          : [pointAt(slot.ownerId, slot.slot, 0, `add into ${inside}`)];
+        offers.push({ key: `slot:${slot.ownerId}:${slot.slot}`, x: anchor.x + anchor.width, y: anchor.y, points: ends });
       }
 
       // …and next to it: the parent's slot, at the selected block's own position and just after it
@@ -321,18 +390,22 @@ export default defineComponentModule<ICanvasSettings>({
         const siblings = (parent.children ?? []).filter((child) => (child.slot ?? DEFAULT_SLOT) === slotName);
         const index = siblings.findIndex((child) => child.id === selectedId);
         if (index >= 0 && roomIn(parent.id, slotName)) {
-          const at = (position: number) => ({ parentId: parent.id, slot: slotName, index: position });
-          points.push({ key: `${parent.id}:${slotName}:${index}`, x: box.x, y: box.y, title: 'add a block above', at: at(index) });
-          points.push({
-            key: `${parent.id}:${slotName}:${index + 1}`,
-            x: box.x,
+          const right = box.x + box.width;
+          offers.push({
+            key: `before:${selectedId}`,
+            x: right,
+            y: box.y,
+            points: [pointAt(parent.id, slotName, index, 'add a block above')],
+          });
+          offers.push({
+            key: `after:${selectedId}`,
+            x: right,
             y: box.y + box.height,
-            title: 'add a block below',
-            at: at(index + 1),
+            points: [pointAt(parent.id, slotName, index + 1, 'add a block below')],
           });
         }
       }
-      return points;
+      return offers;
     }, [state.doc, selectedId, slots, byId]);
 
     // inside a preview realm the canvas must NOT spawn another preview (iframe-in-iframe forever
@@ -350,7 +423,8 @@ export default defineComponentModule<ICanvasSettings>({
       // dock-panel-flush: opt-in to the dock's full-bleed panel contract (no padding around the iframe)
       <div className="canvas-view dock-panel-flush"
            data-canvas={state.pageName ?? undefined}>
-        <div className="canvas-view__stage">
+        <div className="canvas-view__stage"
+             ref={stageRef}>
           <iframe key={frameKey}
                   className="canvas-view__frame"
                   title={`preview: ${state.pageName} r${state.rev}`}
@@ -372,11 +446,11 @@ export default defineComponentModule<ICanvasSettings>({
             {selectedBox ? <Outline box={selectedBox}
                                     kind="selected"
                                     label={shortName(selectedBox.reference)} /> : null}
-            {addPoints.map((add) => (
-              <InsertionPoint key={add.key}
-                              add={add}
-                              active={isChosen(add.at)}
-                              onPick={() => pickPlace(add.at)} />
+            {addOffers.map((offer) => (
+              <InsertionOffer key={offer.key}
+                              offer={offer}
+                              chosen={isChosen}
+                              onPick={pickPlace} />
             ))}
           </div>
         </div>

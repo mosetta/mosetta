@@ -49,38 +49,50 @@
 }
 
 /* the insertion points: islands of interactivity in a layer that otherwise lets everything through */
-.canvas-view__plus {
+/* The control hangs off the TOP-RIGHT corner of what it inserts into: on the edge it belongs to
+   (a button centred on an anchor deep inside the container looked like it belonged to whatever it
+   covered), and on the side where page content usually thins out — the left corner covered text
+   far too often. Green, not the blue of hover and selection: those point at blocks that are
+   already there, this one adds one. */
+.canvas-view__add {
   position: absolute;
   top: 0;
   left: 0;
-  /* The point it is given is the TOP-LEFT of what a block would go into (or of the block it would
-     go next to). The button straddles that top edge, a few pixels in from the corner: sitting on
-     the edge it belongs to reads as "here", while a button centred on an anchor deep inside the
-     container looked like it belonged to whatever it happened to cover. */
-  margin: -8px 0 0 4px;
-  /* a square inscribed in the old 22px circle, corners rounded */
+  display: flex;
+  align-items: center;
+  border-radius: 4px;
+  background: #059669;
+  opacity: 0.55;
+  pointer-events: auto;
+}
+
+.canvas-view__add:hover {
+  opacity: 1;
+}
+
+/* a square inscribed in the circle this used to be */
+.canvas-view__plus {
   width: 16px;
   height: 16px;
   padding: 0;
   border: 0;
   border-radius: 4px;
-  /* green, not the blue of hover and selection: those point at blocks that are already there,
-     this one adds one — the two must not read as the same gesture */
-  background: #059669;
+  background: none;
   color: #ffffff;
   font: 13px/16px ui-sans-serif, system-ui, sans-serif;
   cursor: pointer;
-  opacity: 0.55;
-  pointer-events: auto;
-}
-
-.canvas-view__plus:hover {
-  opacity: 1;
 }
 
 .canvas-view__plus--active {
-  opacity: 1;
-  box-shadow: 0 0 0 3px rgb(5 150 105 / 30%);
+  background: rgb(255 255 255 / 30%);
+}
+
+/* what sits between a pair of ends: the content that would go between them */
+.canvas-view__add-glyph {
+  width: 14px;
+  color: rgb(255 255 255 / 70%);
+  font-size: 10px;
+  text-align: center;
 }
 
 /* an empty slot has no size of its own — outline what encloses it, so the "+" is not floating */
@@ -95,11 +107,20 @@
 
 /* the same tag an outlined block carries, but anchored by transform instead of by its outline:
    an insertion point has no box of its own to hang from */
+/* beside the control that owns it, on the free side: the control is already at the right edge */
 .canvas-view__tag--floating {
   top: 0;
-  left: 0;
-  margin: -20px 0 0 22px; /* beside the button that owns it, above the edge they share */
+  right: 100%;
+  left: auto;
+  margin-right: 6px;
   background: #059669;
+  white-space: nowrap;
+}
+
+/* the size of the selected block, in the corner opposite its name */
+.canvas-view__tag--size {
+  right: -2px;
+  left: auto;
 }
 
 .canvas-view__tag {
