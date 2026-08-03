@@ -21,13 +21,22 @@
   padding: 12px;
 }
 
-/* the drawing layer: covers the frame exactly and lets every event through to it — hit-testing
-   happens inside the preview, on the real DOM */
+/* The drawing surface: covers the frame exactly, clips whatever hangs outside it, and lets every
+   event through — hit-testing happens inside the preview, on the real DOM.
+   It CLIPS but never moves: the layer inside is what slides with the page. Sliding the clipping
+   box itself takes the visible window with it, and outlines start disappearing towards the edge
+   you scrolled away from. */
 .canvas-view__overlay {
   position: absolute;
   inset: 0;
   overflow: hidden;
   pointer-events: none;
+}
+
+/* what actually follows the page's scroll (see the canvas module: written straight to the node) */
+.canvas-view__layer {
+  position: absolute;
+  inset: 0;
 }
 
 .canvas-view__outline {

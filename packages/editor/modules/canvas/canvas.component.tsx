@@ -46,6 +46,9 @@ function parentOfNode(root: IPageDoc | IModuleTreeNodeDoc, id: string): IModuleT
 const DOCK_FOCUS_EVENT = 'distrojs-ui:dock-focus';
 const DEFAULT_PALETTE_SLOT = 'palette';
 
+/** how often a panel being dragged is worth a fresh measurement of the page inside */
+const RESIZE_MEASURE_MS = 120;
+
 interface ICanvasSettings {
   /**
    * Dock panel that holds the palette — pressing "+" brings it forward. Optional with a default:
@@ -63,7 +66,7 @@ interface IPreviewLink {
   readonly command: (command: TPreviewCommand) => void;
   /** the frame itself — its size changes are the editor's own business, see useRemeasureOnResize */
   readonly stageRef: RefObject<HTMLDivElement | null>;
-  /** the drawing layer; scrolling slides it directly, without going through react */
+  /** the sliding layer INSIDE the clipping surface; scrolling moves it straight in the DOM */
   readonly overlayRef: RefObject<HTMLDivElement | null>;
   /** the frame itself — read every animation frame to follow its scroll without a message */
   readonly frameRef: RefObject<HTMLIFrameElement | null>;
@@ -82,9 +85,29 @@ function useRemeasureOnResize(
   useEffect(() => {
     const element = stage.current;
     if (!element || !connected || typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(() => command({ t: 'measure' }));
+    // Dragging a panel edge fires this every frame, and every one of them costs the preview a full
+    // measurement of the page — while the browser is re-laying that page out anyway. So: one
+    // measurement at the start of a drag, one after it stops, nothing in between. The outlines are
+    // briefly out of date mid-drag, which is the moment nobody is aiming at them.
+    let trailing: ReturnType<typeof setTimeout> | null = null;
+    let last = 0;
+    const observer = new ResizeObserver(() => {
+      const now = performance.now();
+      if (now - last > RESIZE_MEASURE_MS) {
+        last = now;
+        command({ t: 'measure' });
+      }
+      if (trailing !== null) clearTimeout(trailing);
+      trailing = setTimeout(() => {
+        last = performance.now();
+        command({ t: 'measure' });
+      }, RESIZE_MEASURE_MS);
+    });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      if (trailing !== null) clearTimeout(trailing);
+      observer.disconnect();
+    };
   }, [stage, connected, command]);
 }
 
@@ -485,27 +508,29 @@ export default defineComponentModule<ICanvasSettings>({
                   data-saved-count={state.savedCount}
                   src={src} />
           <div className="canvas-view__overlay"
-               ref={overlayRef}
                data-overlay-connected={connected || undefined}
                data-overlay-boxes={boxes.length}
                data-overlay-slots={slots.length}>
-            {/* the selected block's places first, so its own outline stays on top of them */}
-            {selectedSlots.map(({ slot, area }) => (
-              <SlotArea key={`area:${slot.ownerId}:${slot.slot}`}
-                        slot={slot}
-                        area={area} />
-            ))}
-            {hoveredBox ? <Outline box={hoveredBox}
-                                   kind="hover" /> : null}
-            {selectedBox ? <Outline box={selectedBox}
-                                    kind="selected"
-                                    label={shortName(selectedBox.reference)} /> : null}
-            {addOffers.map((offer) => (
-              <InsertionOffer key={offer.key}
-                              offer={offer}
-                              chosen={isChosen}
-                              onPick={pickPlace} />
-            ))}
+            <div className="canvas-view__layer"
+                 ref={overlayRef}>
+              {/* the selected block's places first, so its own outline stays on top of them */}
+              {selectedSlots.map(({ slot, area }) => (
+                <SlotArea key={`area:${slot.ownerId}:${slot.slot}`}
+                          slot={slot}
+                          area={area} />
+              ))}
+              {hoveredBox ? <Outline box={hoveredBox}
+                                     kind="hover" /> : null}
+              {selectedBox ? <Outline box={selectedBox}
+                                      kind="selected"
+                                      label={shortName(selectedBox.reference)} /> : null}
+              {addOffers.map((offer) => (
+                <InsertionOffer key={offer.key}
+                                offer={offer}
+                                chosen={isChosen}
+                                onPick={pickPlace} />
+              ))}
+            </div>
           </div>
         </div>
       </div>
