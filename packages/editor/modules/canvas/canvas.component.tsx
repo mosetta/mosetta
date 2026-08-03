@@ -65,6 +65,8 @@ interface IPreviewLink {
   readonly stageRef: RefObject<HTMLDivElement | null>;
   /** the drawing layer; scrolling slides it directly, without going through react */
   readonly overlayRef: RefObject<HTMLDivElement | null>;
+  /** the frame itself — read every animation frame to follow its scroll without a message */
+  readonly frameRef: RefObject<HTMLIFrameElement | null>;
 }
 
 /**
@@ -101,6 +103,7 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
   const [connected, setConnected] = useState(false);
   const portRef = useRef<MessagePort | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   // where the page stood when the boxes were measured — every scroll is read against it
   const scrollBase = useRef({ x: 0, y: 0 });
@@ -114,9 +117,11 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
     setHoveredId(null);
     setConnected(false);
 
+    let slid = { x: 0, y: 0 };
     const slide = (x: number, y: number): void => {
       const layer = overlayRef.current;
-      if (!layer) return;
+      if (!layer || (slid.x === x && slid.y === y)) return; // nothing moved: no style to invalidate
+      slid = { x, y };
       const { x: baseX, y: baseY } = scrollBase.current;
       // written straight to the node: a react state update per scroll event would re-render every
       // outline and every control, and that is precisely the cost that shows up as lag
@@ -124,9 +129,37 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
         ? ''
         : `translate(${baseX - x}px, ${baseY - y}px)`;
     };
+
+    /**
+     * The outlines have to move with the page, and a message cannot do that in time: the frame
+     * scrolls, its scroll event fires a frame later, the message arrives a task after that, and by
+     * then the page has moved again — the visible trailing.
+     *
+     * A SAME-ORIGIN frame can simply be read: once per animation frame, take its scroll position
+     * and slide the layer. Nothing is asked of the preview and nothing crosses the channel, so the
+     * overlay lands in the same frame the browser paints the scroll in. A cross-origin preview —
+     * a tenant's own subdomain, one day — cannot be read, and falls back to the messages below.
+     */
+    // window.requestAnimationFrame, not the bare global: this module reads and drives ANOTHER
+    // realm's frame, so it takes its timing from the window it was given (same lesson as building
+    // an event with the target's constructor)
+    let frameLoop = 0;
+    const follow = (): void => {
+      frameLoop = window.requestAnimationFrame(follow);
+      const view = frameRef.current?.contentWindow;
+      if (!view) return;
+      try {
+        slide(view.scrollX, view.scrollY);
+      } catch {
+        window.cancelAnimationFrame(frameLoop); // cross-origin: the messages take over
+        frameLoop = 0;
+      }
+    };
+    frameLoop = window.requestAnimationFrame(follow);
     const onEvent = (event: TPreviewEvent): void => {
       if (event.t === 'geometry') {
         scrollBase.current = event.scroll;
+        slid = { x: NaN, y: NaN }; // the baseline moved — whatever is on the layer is stale
         slide(event.scroll.x, event.scroll.y);
         setBoxes(event.boxes);
         setSlots(event.slots);
@@ -159,6 +192,7 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
     window.addEventListener('message', onGreeting);
     return () => {
       window.removeEventListener('message', onGreeting);
+      if (frameLoop) window.cancelAnimationFrame(frameLoop);
       portRef.current?.close();
       portRef.current = null;
     };
@@ -166,7 +200,7 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
 
   const command = useCallback((message: TPreviewCommand) => portRef.current?.postMessage(message), []);
   useRemeasureOnResize(stageRef, connected, command);
-  return { boxes, slots, hoveredId, connected, command, stageRef, overlayRef };
+  return { boxes, slots, hoveredId, connected, command, stageRef, overlayRef, frameRef };
 }
 
 function Outline({ box, kind, label }: { box: INodeBox; kind: 'hover' | 'selected'; label?: string }) {
@@ -304,7 +338,7 @@ export default defineComponentModule<ICanvasSettings>({
     const bridgeId = previewBridgeIdOf(useComponent().reference);
     const src = `${pattern}?previewToken=${state.pageName}.${state.rev}&editorBridge=${bridgeId}`;
     const frameKey = `${src}#${state.savedCount}`;
-    const { boxes, slots, hoveredId, connected, command, stageRef, overlayRef } = usePreviewLink(frameKey, onPick);
+    const { boxes, slots, hoveredId, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick);
 
     const selectedId = state.selectedNodeId;
     useEffect(() => {
@@ -444,6 +478,7 @@ export default defineComponentModule<ICanvasSettings>({
         <div className="canvas-view__stage"
              ref={stageRef}>
           <iframe key={frameKey}
+                  ref={frameRef}
                   className="canvas-view__frame"
                   title={`preview: ${state.pageName} r${state.rev}`}
                   data-preview-src={src}
