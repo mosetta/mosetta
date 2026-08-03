@@ -11,6 +11,7 @@
     ".": "./src/assetRuntime.js",
     "./bootstrap": "./src/bootstrap.ts",
     "./client": "./src/client/client.ts",
+    "./dom": "./src/domEvents.ts",
     "./resolver": "./src/resolver.js",
     "./module-loader": "./src/moduleLoader.js",
     "./naming": "./src/naming.js"

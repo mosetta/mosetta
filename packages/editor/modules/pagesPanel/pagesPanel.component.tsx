@@ -1,4 +1,5 @@
 import { defineComponentModule } from '@distrojs/react';
+import { windowEvents } from '@distrojs/runtime/dom';
 import { useServerAction } from '@distrojs/react/server-action';
 import { useSettings } from '@distrojs/react/hooks';
 import './pagesPanel.css';
@@ -49,7 +50,7 @@ function PageRow({ entity, canvasSlot }: { entity: IContentEntity; canvasSlot: s
         load.start!({ name: entity.name, rev });
       }
     }
-    window.dispatchEvent(new window.CustomEvent(DOCK_FOCUS_EVENT, { detail: { slot: canvasSlot } }));
+    windowEvents.emit(DOCK_FOCUS_EVENT, { slot: canvasSlot });
   };
 
   // stage 5: editing opens THROUGH the session — an explicit "edit" on a draft rev loads its doc,
