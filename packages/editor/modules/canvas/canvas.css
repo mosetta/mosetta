@@ -1,4 +1,6 @@
 .canvas-view {
+  --canvas-bar: 30px;
+
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -11,8 +13,10 @@
    than it is worth. */
 .canvas-view__bar {
   display: flex;
+  box-sizing: border-box;
   align-items: center;
   gap: 2px;
+  height: var(--canvas-bar);
   padding: 4px 6px;
   border-bottom: 1px solid #e4e4e7;
   background: #fafafa;
@@ -135,15 +139,24 @@
    you scrolled away from. */
 .canvas-view__overlay {
   position: absolute;
-  inset: 0;
+  top: calc(-1 * var(--canvas-bar));
+  right: 0;
+  bottom: 0;
+  left: 0;
   overflow: hidden;
   pointer-events: none;
 }
 
-/* what actually follows the page's scroll (see the canvas module: written straight to the node) */
+/* What actually follows the page's scroll (see the canvas module: written straight to the node).
+   It starts at the FRAME's top, not at the surface's — the surface reaches a bar's height higher
+   so that a label belonging to the topmost block has somewhere to hang; every coordinate the
+   preview reports is still measured from the frame. */
 .canvas-view__layer {
   position: absolute;
-  inset: 0;
+  top: var(--canvas-bar);
+  right: 0;
+  bottom: 0;
+  left: 0;
 }
 
 .canvas-view__outline {
