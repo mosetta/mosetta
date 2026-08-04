@@ -190,13 +190,29 @@
   display: flex;
   overflow: hidden;
   align-items: center;
-  border-radius: 0 0 4px 4px;
   background: #059669;
   opacity: 0.55;
   pointer-events: auto;
 }
 
+/* square where it meets the frame, rounded where it does not: a corner control keeps its top
+   edges, a side control keeps the edge it touches */
+.canvas-view__add--corner {
+  border-radius: 0 0 4px 4px;
+}
+
+.canvas-view__add--left {
+  border-radius: 0 4px 4px 0;
+}
+
+.canvas-view__add--right {
+  border-radius: 4px 0 0 4px;
+}
+
+/* under the pointer it turns the brighter green of the frame it is about to draw — the control
+   and the place it marks are one thing, so they are one colour */
 .canvas-view__add:hover {
+  background: #10b981;
   opacity: 1;
 }
 
@@ -283,13 +299,14 @@
   white-space: nowrap;
 }
 
-/* under the control that owns it: above, it would sit on the frame's own label */
+/* under the control that owns it: above, it would sit on the frame's own label. The same bright
+   green as the frame — hovering a control and the frame it draws are one gesture. */
 .canvas-view__tag--floating {
   top: 100%;
   right: 0;
   left: auto;
   margin-top: 2px;
-  background: #059669;
+  background: #10b981;
 }
 
 /* the size of the selected block, in the corner opposite its name */
