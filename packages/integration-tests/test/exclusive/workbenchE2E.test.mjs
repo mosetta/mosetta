@@ -322,6 +322,30 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-palette-warning]')).toBeNull();
   });
 
+  it('a click cancels the picked place first, and the selection only after it', async () => {
+    click(q('[data-node-id="card"]'));
+    await connectFakePreview([
+      { ownerId: 'card', slot: 'default', max: 'many', min: 0, filled: 0, x: 40, y: 60, area: { x: 20, y: 40, width: 200, height: 80 } },
+    ]);
+    await until('the card offers its place', () => q('[data-add-point="card:default:0"]') !== null);
+    // the pointer is ON the control when it is pressed — and the control then leaves the screen
+    // without a pointer-leave, which is how a hover used to survive its own control
+    q('[data-add-point="card:default:0"]')
+      .dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true }));
+    click(q('[data-add-point="card:default:0"]'));
+    await until('the place is waiting', () => q('[data-slot-target]') !== null);
+
+    agentPort.postMessage({ t: 'pick', nodeId: null });
+    await until('the first click takes the place back', () => q('[data-slot-target]') === null);
+    expect(q('[data-node-id="card"][data-selected]'), 'and leaves the block selected').toBeTruthy();
+
+    agentPort.postMessage({ t: 'pick', nodeId: null });
+    await until('the second click lets the block go', () => q('[data-node-id="card"][data-selected]') === null);
+    click(q('[data-node-id="card"]'));
+    expect(q('[data-slot-target]'), 'and nothing green comes back with the selection').toBeNull();
+    click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
+  });
+
   it('a click on nothing in the preview clears the selection', async () => {
     click(q('[data-node-id="card"]'));
     await until('the card is selected', () => q('[data-node-id="card"][data-selected]') !== null);

@@ -530,6 +530,10 @@ export default defineComponentModule<ICanvasSettings>({
     const selectedBox = selectedId ? byId.get(selectedId) : undefined;
     const hoveredBox = hoveredId && hoveredId !== selectedId ? byId.get(hoveredId) : undefined;
     const point = state.insertionPoint;
+    // A picked place takes its control off the screen, and an unpicked one puts it back — neither
+    // sends the pointer anywhere, so a hover from before would survive both and keep drawing a
+    // frame nobody is pointing at. It looked exactly like a place that would not let go.
+    useEffect(() => setHoveredAdd(null), [point]);
     const isChosen = (at: IInsertionPoint) => point?.parentId === at.parentId && point.slot === at.slot && point.index === at.index;
     // pressing "+" only NAMES the place; the palette puts a block there. Pressing the chosen one
     // again takes the choice back.
