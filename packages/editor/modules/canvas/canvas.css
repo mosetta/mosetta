@@ -246,20 +246,20 @@
 .canvas-view__slot-area--target {
   background-color: rgb(16 185 129 / 10%);
   background-image:
-    repeating-linear-gradient(90deg, #10b981 0 8px, transparent 8px 16px),
-    repeating-linear-gradient(90deg, #10b981 0 8px, transparent 8px 16px),
-    repeating-linear-gradient(0deg, #10b981 0 8px, transparent 8px 16px),
-    repeating-linear-gradient(0deg, #10b981 0 8px, transparent 8px 16px);
+    repeating-linear-gradient(90deg, #10b981 0 3px, transparent 3px 6px),
+    repeating-linear-gradient(90deg, #10b981 0 3px, transparent 3px 6px),
+    repeating-linear-gradient(0deg, #10b981 0 3px, transparent 3px 6px),
+    repeating-linear-gradient(0deg, #10b981 0 3px, transparent 3px 6px);
   background-repeat: repeat-x, repeat-x, repeat-y, repeat-y;
   background-position: 0 0, 0 100%, 0 0, 100% 0;
-  background-size: 16px 2px, 16px 2px, 2px 16px, 2px 16px;
-  animation: distrojs-marching-border 1.6s linear infinite;
+  background-size: 6px 1px, 6px 1px, 1px 6px, 1px 6px;
+  animation: distrojs-marching-border 1s linear infinite;
 }
 
 /* top rightwards, bottom leftwards, left upwards, right downwards — one circuit of the perimeter */
 @keyframes distrojs-marching-border {
   to {
-    background-position: 16px 0, -16px 100%, 0 -16px, 100% 16px;
+    background-position: 6px 0, -6px 100%, 0 -6px, 100% 6px;
   }
 }
 
@@ -298,4 +298,9 @@
 .canvas-view__tag--size {
   right: -2px;
   left: auto;
+}
+
+/* a place wears the same two corners as a block, in the colour of the frame around it */
+.canvas-view__tag--slot {
+  background: #10b981;
 }

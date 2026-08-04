@@ -30,6 +30,9 @@ import {
 
 const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
 
+/** how a place is named on screen: the block that opened it, and the slot when it has a name */
+const slotLabel = (owner: string, slot: string) => (slot === DEFAULT_SLOT ? owner : `${owner}#${slot}`);
+
 /** the node holding `id`, or null for the root (and for an id the document does not know) */
 function parentOfNode(root: IPageDoc | IModuleTreeNodeDoc, id: string): IModuleTreeNodeDoc | null {
   for (const child of root.children ?? []) {
@@ -251,18 +254,31 @@ const drawableArea = (slot: ISlotBox) => (slot.area && slot.area.width > 0 && sl
  * selected block should answer, and a slot with children is still a place. Other blocks' slots stay
  * unoutlined, or the page would be a grid of dashed rectangles.
  */
-function SlotArea({ slot, area, target }: {
+function SlotArea({ slot, area, target, label }: {
   slot: ISlotBox;
   area: NonNullable<ISlotBox['area']> | null;
   target?: boolean;
+  /** named the way a selected block is named — the place deserves the same two corners */
+  label?: string;
 }) {
   const className = `canvas-view__slot-area${target ? ' canvas-view__slot-area--target' : ''}`;
+  const tags = label ? (
+    <>
+      <span className="canvas-view__tag canvas-view__tag--slot">{label}</span>
+      {area ? (
+        <span className="canvas-view__tag canvas-view__tag--slot canvas-view__tag--size"
+              data-slot-size>{Math.round(area.width)}×{Math.round(area.height)}</span>
+      ) : null}
+    </>
+  ) : null;
   // no container to point at (the page itself takes the block) — the whole frame is the answer
   if (!area) {
-    return <div className={className}
-                data-slot-area={`${slot.ownerId}:${slot.slot}`}
-                data-slot-target={target || undefined}
-                style={{ inset: 0 }} />;
+    return (
+      <div className={className}
+           data-slot-area={`${slot.ownerId}:${slot.slot}`}
+           data-slot-target={target || undefined}
+           style={{ inset: 0 }}>{tags}</div>
+    );
   }
   return (
     <div className={className}
@@ -272,7 +288,7 @@ function SlotArea({ slot, area, target }: {
            transform: `translate(${area.x}px, ${area.y}px)`,
            width: `${area.width}px`,
            height: `${area.height}px`,
-         }} />
+         }}>{tags}</div>
   );
 }
 
@@ -644,6 +660,7 @@ export default defineComponentModule<ICanvasSettings>({
                   ownerId: point.parentId, slot: point.slot, max: 'many', min: 0, filled: 0, x: 0, y: 0, area: null,
                 }}
                           area={targetSlot ? drawableArea(targetSlot) : null}
+                          label={slotLabel(nameOf(point.parentId), point.slot)}
                           target />
               ) : null}
               {inspecting && !point ? (
