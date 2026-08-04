@@ -30,8 +30,8 @@ import {
 
 const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
 
-/** how a place is named on screen: the block that opened it, and the slot when it has a name */
-const slotLabel = (owner: string, slot: string) => (slot === DEFAULT_SLOT ? owner : `${owner}#${slot}`);
+/** how a place is named on screen — the block that opened it and the slot, default one included */
+const slotLabel = (owner: string, slot: string) => `${owner}#${slot}`;
 
 /** the node holding `id`, or null for the root (and for an id the document does not know) */
 function parentOfNode(root: IPageDoc | IModuleTreeNodeDoc, id: string): IModuleTreeNodeDoc | null {
@@ -254,50 +254,68 @@ const drawableArea = (slot: ISlotBox) => (slot.area && slot.area.width > 0 && sl
  * selected block should answer, and a slot with children is still a place. Other blocks' slots stay
  * unoutlined, or the page would be a grid of dashed rectangles.
  */
-function SlotArea({ slot, area, target, label }: {
-  slot: ISlotBox;
-  area: NonNullable<ISlotBox['area']> | null;
-  target?: boolean;
-  /** named the way a selected block is named — the place deserves the same two corners */
-  label?: string;
-}) {
-  const className = `canvas-view__slot-area${target ? ' canvas-view__slot-area--target' : ''}`;
-  const tags = label ? (
-    <>
-      <span className="canvas-view__tag canvas-view__tag--slot">{label}</span>
-      {area ? (
-        <span className="canvas-view__tag canvas-view__tag--slot canvas-view__tag--size"
-              data-slot-size>{Math.round(area.width)}×{Math.round(area.height)}</span>
-      ) : null}
-    </>
-  ) : null;
-  // no container to point at (the page itself takes the block) — the whole frame is the answer
-  if (!area) {
-    return (
-      <div className={className}
-           data-slot-area={`${slot.ownerId}:${slot.slot}`}
-           data-slot-target={target || undefined}
-           style={{ inset: 0 }}>{tags}</div>
-    );
-  }
+function SlotArea({ slot, area }: { slot: ISlotBox; area: NonNullable<ISlotBox['area']> }) {
   return (
-    <div className={className}
+    <div className="canvas-view__slot-area"
          data-slot-area={`${slot.ownerId}:${slot.slot}`}
-         data-slot-target={target || undefined}
          style={{
            transform: `translate(${area.x}px, ${area.y}px)`,
            width: `${area.width}px`,
            height: `${area.height}px`,
-         }}>{tags}</div>
+         }} />
   );
 }
 
-/** one place a block may go: what it says and what it would do */
+interface IRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * The place a block is about to land in, marked: a container, or a band at a block's edge. Named
+ * in both corners the way a selected block is — what it is on the left, how big it is on the
+ * right. The travelling dashes make it the one thing moving on the overlay.
+ */
+function TargetFrame({ rect, label, area }: { rect: IRect | null; label: string; area: string }) {
+  const style = rect
+    ? { transform: `translate(${rect.x}px, ${rect.y}px)`, width: `${rect.width}px`, height: `${rect.height}px` }
+    : { inset: 0 }; // nothing measurable to point at — the frame is the answer
+  return (
+    <div className="canvas-view__slot-area canvas-view__slot-area--target"
+         data-slot-area={area}
+         data-slot-target
+         style={style}>
+      <span className="canvas-view__tag canvas-view__tag--slot">{label}</span>
+      {rect ? (
+        <span className="canvas-view__tag canvas-view__tag--slot canvas-view__tag--size"
+              data-slot-size>{Math.round(rect.width)}×{Math.round(rect.height)}</span>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * What a place lights up while it is hovered or picked. A place INSIDE a container lights the
+ * container. A place next to a block has no container of its own — the page root is not a rendered
+ * slot at all — so it lights a band at that block's edge, roughly where the new block will appear:
+ * a whole-viewport rectangle answered "somewhere on this page", which is not an answer.
+ */
+type TAddTarget
+  = | { readonly of: 'container' }
+  | { readonly of: 'band'; readonly x: number; readonly y: number; readonly width: number };
+
+/** one place a block may go: what it says, what it would do, and what it lights up */
 interface IAddPoint {
   readonly key: string;
   readonly title: string;
   readonly at: IInsertionPoint;
+  readonly target: TAddTarget;
 }
+
+/** as tall as a label — the band stands where the block's own labels would */
+const ADD_BAND_HEIGHT = 18;
 
 /**
  * A control offering one or two of those places, anchored to a corner of what they insert into.
@@ -322,10 +340,11 @@ const ADD_EDGE_INSET = 4;
  * belongs to, on the side where page content usually thins out — the left corner covered text far
  * too often. Hovering a button names its place, since the button alone says where, not what into.
  */
-function InsertionOffer({ offer, chosen, onPick }: {
+function InsertionOffer({ offer, chosen, onPick, onHover }: {
   offer: IAddOffer;
   chosen: (at: IInsertionPoint) => boolean;
   onPick: (at: IInsertionPoint) => void;
+  onHover: (point: IAddPoint | null) => void;
 }) {
   const [hovered, setHovered] = useState<string | null>(null);
   const pair = offer.points.length > 1;
@@ -350,8 +369,12 @@ function InsertionOffer({ offer, chosen, onPick }: {
                   data-add-point={point.key}
                   data-add-active={chosen(point.at) || undefined}
                   aria-label={point.title}
-                  onPointerEnter={() => setHovered(point.key)}
-                  onPointerLeave={() => setHovered(null)}
+                  onPointerEnter={() => {
+                    setHovered(point.key); onHover(point);
+                  }}
+                  onPointerLeave={() => {
+                    setHovered(null); onHover(null);
+                  }}
                   onClick={() => onPick(point.at)}>+</button>
         </Fragment>
       ))}
@@ -439,6 +462,9 @@ export default defineComponentModule<ICanvasSettings>({
     // remembers nothing of what was clicked in it
     const [restarts, setRestarts] = useState(0);
     const [fullscreen, setFullscreen] = useState(false);
+    // the place under the pointer, so its container (or the band at a block's edge) can light up
+    // before it is picked — hovering a "+" should answer "where" before the click, not after
+    const [hoveredAdd, setHoveredAdd] = useState<IAddPoint | null>(null);
     // a pick already IS the selection — revealing it would yank the page under the pointer
     const pickedRef = useRef<string | null>(null);
     const onPick = useCallback((nodeId: string | null) => {
@@ -499,10 +525,14 @@ export default defineComponentModule<ICanvasSettings>({
       // is a generic block: it is asked by a window event, and knows nothing of the editor.
       if (!chosen) windowEvents.emit(DOCK_FOCUS_EVENT, { slot: paletteSlot });
     };
-    // the container the picked place lives in — the one thing left on screen while it waits
-    const targetSlot = point
-      ? slots.find((slot) => slot.ownerId === point.parentId && slot.slot === point.slot)
-      : undefined;
+    // what a place takes on screen: its container, or the band it drew for itself
+    const rectOf = (add: IAddPoint): IRect | null => {
+      if (add.target.of === 'band') {
+        return { x: add.target.x, y: add.target.y, width: add.target.width, height: ADD_BAND_HEIGHT };
+      }
+      const slot = slots.find((s) => s.ownerId === add.at.parentId && s.slot === add.at.slot);
+      return slot ? drawableArea(slot) : null;
+    };
     const nameOf = (nodeId: string) => {
       const box = byId.get(nodeId);
       return box ? shortName(box.reference) : nodeId;
@@ -532,7 +562,16 @@ export default defineComponentModule<ICanvasSettings>({
       const doc = state.doc;
       if (!doc) return [];
       const offers: IAddOffer[] = [];
-      const pointAt = (parentId: string, slotName: string, index: number, title: string): IAddPoint => ({ key: `${parentId}:${slotName}:${index}`, title, at: { parentId, slot: slotName, index } });
+      const pointAt = (
+        parentId: string,
+        slotName: string,
+        index: number,
+        title: string,
+        target: TAddTarget = { of: 'container' },
+      ): IAddPoint => ({ key: `${parentId}:${slotName}:${index}`, title, at: { parentId, slot: slotName, index }, target });
+      // a place next to a block stands where that block's own labels would: same height, same width
+      const above = (box: INodeBox): TAddTarget => ({ of: 'band', x: box.x, y: box.y - ADD_BAND_HEIGHT, width: box.width });
+      const below = (box: INodeBox): TAddTarget => ({ of: 'band', x: box.x, y: box.y + box.height, width: box.width });
       const roomIn = (parentId: string, slotName: string) => {
         const declared = slots.find((s) => s.ownerId === parentId && s.slot === slotName);
         return !declared || hasRoom(declared); // the root's slot is never declared — assume room
@@ -553,13 +592,13 @@ export default defineComponentModule<ICanvasSettings>({
           key: 'page:start',
           x: first.x + first.width,
           y: first.y,
-          points: [pointAt(doc.id, DEFAULT_SLOT, 0, 'add to start')],
+          points: [pointAt(doc.id, DEFAULT_SLOT, 0, 'add to start', above(first))],
         });
         offers.push({
           key: 'page:end',
           x: last.x + last.width,
           y: last.y + last.height,
-          points: [pointAt(doc.id, DEFAULT_SLOT, children.length, 'add to end')],
+          points: [pointAt(doc.id, DEFAULT_SLOT, children.length, 'add to end', below(last))],
         });
         return offers;
       }
@@ -589,18 +628,25 @@ export default defineComponentModule<ICanvasSettings>({
             key: `before:${selectedId}`,
             x: right,
             y: box.y,
-            points: [pointAt(parent.id, slotName, index, 'add a block above')],
+            points: [pointAt(parent.id, slotName, index, 'add a block above', above(box))],
           });
           offers.push({
             key: `after:${selectedId}`,
             x: right,
             y: box.y + box.height,
-            points: [pointAt(parent.id, slotName, index + 1, 'add a block below')],
+            points: [pointAt(parent.id, slotName, index + 1, 'add a block below', below(box))],
           });
         }
       }
       return offers;
     }, [state.doc, selectedId, slots, byId]);
+
+    // the picked place is found among the same offers, so what it lights up is what the "+" that
+    // was pressed promised — the two can never describe different places
+    const pickedAdd = point
+      ? addOffers.flatMap((offer) => offer.points).find((add) => isChosen(add.at))
+      : undefined;
+    const marked = pickedAdd ?? (point ? null : hoveredAdd);
 
     // inside a preview realm the canvas must NOT spawn another preview (iframe-in-iframe forever
     // when the workbench page previews itself)
@@ -653,15 +699,13 @@ export default defineComponentModule<ICanvasSettings>({
             <div className="canvas-view__layer"
                  ref={overlayRef}>
               {/* inspector off: the page is the visitor's for a moment, and nothing is drawn on it */}
-              {inspecting && point ? (
-                /* a place is picked: everything else steps back, so the one green frame on screen
-                   is the answer to "where will it land" — and the palette wears the same frame */
-                <SlotArea slot={targetSlot ?? {
-                  ownerId: point.parentId, slot: point.slot, max: 'many', min: 0, filled: 0, x: 0, y: 0, area: null,
-                }}
-                          area={targetSlot ? drawableArea(targetSlot) : null}
-                          label={slotLabel(nameOf(point.parentId), point.slot)}
-                          target />
+              {inspecting && marked ? (
+                /* picked: everything else steps back, so the one green frame on screen is the
+                   answer to "where will it land" — and the palette wears the same frame.
+                   Hovered: the same frame, shown before the click rather than after it. */
+                <TargetFrame rect={rectOf(marked)}
+                             area={`${marked.at.parentId}:${marked.at.slot}`}
+                             label={slotLabel(nameOf(marked.at.parentId), marked.at.slot)} />
               ) : null}
               {inspecting && !point ? (
                 <>
@@ -680,7 +724,8 @@ export default defineComponentModule<ICanvasSettings>({
                     <InsertionOffer key={offer.key}
                                     offer={offer}
                                     chosen={isChosen}
-                                    onPick={pickPlace} />
+                                    onPick={pickPlace}
+                                    onHover={setHoveredAdd} />
                   ))}
                 </>
               ) : null}
