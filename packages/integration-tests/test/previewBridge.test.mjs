@@ -199,6 +199,15 @@ describe('preview bridge protocol (agent side, jsdom)', () => {
     expect(lastOf('pick').nodeId).toBe('node-1');
   });
 
+  it('a click on nothing at all is reported as nothing selected', async () => {
+    await connect();
+    const click = new dom.window.MouseEvent('click', { bubbles: true, cancelable: true });
+    dom.window.document.body.dispatchEvent(click);
+    await settle();
+    expect(lastOf('pick'), 'the page background is how one steps out of a selection')
+      .toMatchObject({ nodeId: null });
+  });
+
   it('disarming hands the preview back to the application', async () => {
     await connect();
     editorPort.postMessage({ t: 'armed', armed: false });

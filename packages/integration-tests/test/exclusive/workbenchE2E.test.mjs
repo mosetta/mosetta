@@ -40,6 +40,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   let loader = null;
   let draftFile = '';
   const agentCommands = [];
+  let agentPort = null;
 
   async function until(what, cond, timeoutMs = 15000) {
     const startedAt = Date.now();
@@ -73,7 +74,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
    * geometry that makes insertion points appear.
    */
   async function connectFakePreview(slots) {
-    let agentPort = null;
+    agentPort = null;
     agentCommands.length = 0;
     const greeting = new dom.window.Event('message');
     greeting.data = { distrojs: 'distrojs:preview-hello', protocol: 1 };
@@ -319,6 +320,16 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('and back again', () =>
       agentCommands.some((command) => command.t === 'armed' && command.armed === true));
     expect(q('[data-palette-warning]')).toBeNull();
+  });
+
+  it('a click on nothing in the preview clears the selection', async () => {
+    click(q('[data-node-id="card"]'));
+    await until('the card is selected', () => q('[data-node-id="card"][data-selected]') !== null);
+    await connectFakePreview([]);
+    agentPort.postMessage({ t: 'pick', nodeId: null });
+    await until('and a click on the page background lets it go', () =>
+      q('[data-node-id="card"][data-selected]') === null);
+    click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 
   it('inspector form + autosave: 1s lull → draft on disk → preview iframe refreshed', async () => {

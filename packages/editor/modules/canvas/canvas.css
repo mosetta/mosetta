@@ -224,14 +224,17 @@
   text-align: center;
 }
 
-/* A place is drawn only while it is hovered or picked — one at a time, and always the marching
-   one. Resting outlines around every slot used to sit here; they collided with the live frame and
-   with each other, and a page with several of them said nothing in particular. */
 .canvas-view__slot-area {
   position: absolute;
   top: 0;
   left: 0;
   box-sizing: border-box;
+}
+
+/* the map of where things can go — shown only while nothing in particular is being pointed at */
+.canvas-view__slot-area--resting {
+  border: 1px dashed #6ee7b7;
+  background: rgb(5 150 105 / 5%);
 }
 
 /* The MARCHING BORDER: the one signal that a place is waiting for a block. The same border is

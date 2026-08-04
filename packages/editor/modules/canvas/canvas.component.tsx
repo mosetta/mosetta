@@ -248,6 +248,23 @@ function Outline({ box, kind, label }: { box: INodeBox; kind: 'hover' | 'selecte
 /** a container with no width or height encloses nothing worth outlining — the "+" speaks for itself */
 const drawableArea = (slot: ISlotBox) => (slot.area && slot.area.width > 0 && slot.area.height > 0 ? slot.area : null);
 
+/**
+ * A place of the selected block at rest: every slot it opens, outlined quietly. This is the map of
+ * where things can go. It disappears the moment one place is hovered or picked — two greens on
+ * screen, one still and one travelling, collided both with each other and with the live frame.
+ */
+function SlotArea({ slot, area }: { slot: ISlotBox; area: NonNullable<ISlotBox['area']> }) {
+  return (
+    <div className="canvas-view__slot-area canvas-view__slot-area--resting"
+         data-slot-area={`${slot.ownerId}:${slot.slot}`}
+         style={{
+           transform: `translate(${area.x}px, ${area.y}px)`,
+           width: `${area.width}px`,
+           height: `${area.height}px`,
+         }} />
+  );
+}
+
 interface IRect {
   readonly x: number;
   readonly y: number;
@@ -618,10 +635,19 @@ export default defineComponentModule<ICanvasSettings>({
 
     // the picked place is found among the same offers, so what it lights up is what the "+" that
     // was pressed promised — the two can never describe different places
-    const pickedAdd = point
-      ? addOffers.flatMap((offer) => offer.points).find((add) => isChosen(add.at))
-      : undefined;
-    const marked = pickedAdd ?? (point ? null : hoveredAdd);
+    const points = addOffers.flatMap((offer) => offer.points);
+    const pickedAdd = point ? points.find((add) => isChosen(add.at)) : undefined;
+    // a hover only counts while its control is still on screen: pressing a "+" takes the control
+    // away without a pointer-leave, and a hover left behind would freeze a frame on the overlay
+    const hovered = hoveredAdd && points.some((add) => add.key === hoveredAdd.key) ? hoveredAdd : null;
+    const marked = pickedAdd ?? (point ? null : hovered);
+
+    // every place the SELECTED block offers, filled ones included: "what can go inside this block"
+    // is the question a selection asks, and a slot with children is still a place
+    const restingSlots = marked ? [] : slots
+      .filter((slot) => slot.ownerId === selectedId)
+      .map((slot) => ({ slot, area: drawableArea(slot) }))
+      .filter((entry): entry is { slot: ISlotBox; area: NonNullable<ISlotBox['area']> } => entry.area !== null);
 
     // inside a preview realm the canvas must NOT spawn another preview (iframe-in-iframe forever
     // when the workbench page previews itself)
@@ -684,6 +710,11 @@ export default defineComponentModule<ICanvasSettings>({
               ) : null}
               {inspecting && !point ? (
                 <>
+                  {restingSlots.map(({ slot, area }) => (
+                    <SlotArea key={`area:${slot.ownerId}:${slot.slot}`}
+                              slot={slot}
+                              area={area} />
+                  ))}
                   {hoveredBox ? <Outline box={hoveredBox}
                                          kind="hover" /> : null}
                   {selectedBox ? <Outline box={selectedBox}
