@@ -91,3 +91,40 @@
   font-size: 12px;
   line-height: 16px;
 }
+
+/* the palette wears the same frame as the place waiting in the preview: one answer, two halves */
+.palette__waiting {
+  box-sizing: border-box;
+  margin: 0 8px 6px;
+  padding: 4px 2px;
+}
+
+/* The MARCHING BORDER: the one signal that a place is waiting for a block. The same border is
+   drawn twice — around the container in the preview and around the palette (see canvas.css) — so the
+   two halves of one answer look like one thing. Painted as four gradients rather than a dashed
+   border because a border's dashes cannot be moved: it is the travel that catches the eye. */
+.palette--waiting {
+  background-color: rgb(16 185 129 / 10%);
+  background-image:
+    repeating-linear-gradient(90deg, #10b981 0 8px, transparent 8px 16px),
+    repeating-linear-gradient(90deg, #10b981 0 8px, transparent 8px 16px),
+    repeating-linear-gradient(0deg, #10b981 0 8px, transparent 8px 16px),
+    repeating-linear-gradient(0deg, #10b981 0 8px, transparent 8px 16px);
+  background-repeat: repeat-x, repeat-x, repeat-y, repeat-y;
+  background-position: 0 0, 0 100%, 0 0, 100% 0;
+  background-size: 16px 2px, 16px 2px, 2px 16px, 2px 16px;
+  animation: distrojs-marching-border 1.6s linear infinite;
+}
+
+/* top rightwards, bottom leftwards, left upwards, right downwards — one circuit of the perimeter */
+@keyframes distrojs-marching-border {
+  to {
+    background-position: 16px 0, -16px 100%, 0 -16px, 100% 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .palette--waiting {
+    animation: none;
+  }
+}

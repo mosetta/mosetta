@@ -266,6 +266,11 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     });
     expect(q('[data-palette-hint="pick-component"]').textContent,
       'and now asks for a block, naming the place').toContain('card');
+    // one signal in two places: the picked container in the preview and the palette holding the
+    // answer wear the same marching frame, and nothing else is left drawn on the overlay
+    expect(q('[data-slot-target]'), 'the picked container is marked in the preview').toBeTruthy();
+    expect(q('[data-palette-waiting="card:default"]'), 'and the palette is marked to match').toBeTruthy();
+    expect(q('[data-outline="selected"]'), 'the rest of the overlay steps back').toBeNull();
 
     // palette insert → module loaded through the holder, settings SEEDED from defaultSettings()
     click(q(`[data-component="${HEADING}"] [data-action="insert"]`));

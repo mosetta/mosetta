@@ -251,10 +251,23 @@ const drawableArea = (slot: ISlotBox) => (slot.area && slot.area.width > 0 && sl
  * selected block should answer, and a slot with children is still a place. Other blocks' slots stay
  * unoutlined, or the page would be a grid of dashed rectangles.
  */
-function SlotArea({ slot, area }: { slot: ISlotBox; area: NonNullable<ISlotBox['area']> }) {
+function SlotArea({ slot, area, target }: {
+  slot: ISlotBox;
+  area: NonNullable<ISlotBox['area']> | null;
+  target?: boolean;
+}) {
+  const className = `canvas-view__slot-area${target ? ' canvas-view__slot-area--target' : ''}`;
+  // no container to point at (the page itself takes the block) — the whole frame is the answer
+  if (!area) {
+    return <div className={className}
+                data-slot-area={`${slot.ownerId}:${slot.slot}`}
+                data-slot-target={target || undefined}
+                style={{ inset: 0 }} />;
+  }
   return (
-    <div className="canvas-view__slot-area"
+    <div className={className}
          data-slot-area={`${slot.ownerId}:${slot.slot}`}
+         data-slot-target={target || undefined}
          style={{
            transform: `translate(${area.x}px, ${area.y}px)`,
            width: `${area.width}px`,
@@ -415,6 +428,11 @@ export default defineComponentModule<ICanvasSettings>({
     const onPick = useCallback((nodeId: string | null) => {
       const doc = session.snapshot().doc;
       if (!doc) return;
+      // a place is waiting for a block: whatever was clicked, the click means "never mind"
+      if (session.snapshot().insertionPoint) {
+        session.setInsertionPoint(null);
+        return;
+      }
       // a click that landed on no block at all means "never mind" — the page background is how one
       // steps back out of a selection
       if (!nodeId) {
@@ -465,6 +483,10 @@ export default defineComponentModule<ICanvasSettings>({
       // is a generic block: it is asked by a window event, and knows nothing of the editor.
       if (!chosen) windowEvents.emit(DOCK_FOCUS_EVENT, { slot: paletteSlot });
     };
+    // the container the picked place lives in — the one thing left on screen while it waits
+    const targetSlot = point
+      ? slots.find((slot) => slot.ownerId === point.parentId && slot.slot === point.slot)
+      : undefined;
     const nameOf = (nodeId: string) => {
       const box = byId.get(nodeId);
       return box ? shortName(box.reference) : nodeId;
@@ -615,7 +637,16 @@ export default defineComponentModule<ICanvasSettings>({
             <div className="canvas-view__layer"
                  ref={overlayRef}>
               {/* inspector off: the page is the visitor's for a moment, and nothing is drawn on it */}
-              {inspecting ? (
+              {inspecting && point ? (
+                /* a place is picked: everything else steps back, so the one green frame on screen
+                   is the answer to "where will it land" — and the palette wears the same frame */
+                <SlotArea slot={targetSlot ?? {
+                  ownerId: point.parentId, slot: point.slot, max: 'many', min: 0, filled: 0, x: 0, y: 0, area: null,
+                }}
+                          area={targetSlot ? drawableArea(targetSlot) : null}
+                          target />
+              ) : null}
+              {inspecting && !point ? (
                 <>
                   {/* the selected block's places first, so its own outline stays on top of them */}
                   {selectedSlots.map(({ slot, area }) => (

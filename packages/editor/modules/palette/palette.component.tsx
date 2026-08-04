@@ -70,35 +70,39 @@ export default defineComponentModule({
         )}
         <div className="palette__hint"
              data-palette-hint={state.doc ? (point ? 'pick-component' : 'pick-place') : 'no-draft'}>{hint}</div>
-        <ul className="palette__tree">
-          {[...groups].map(([branch, components]) => (
-            <li key={branch}
-                className="palette__branch"
-                data-branch={branch}>
-              <div className="palette__branch-title">{branch}</div>
-              <ul className="palette__leaves">
-                {components.map((c) => (
-                  <li key={c.id}
-                      className="palette__item"
-                      data-component={c.id}
-                      data-has-editor={c.hasEditor}>
-                    <span className="palette__name">{c.reference.name}</span>
-                    {point && (
-                      <button type="button"
-                              className="palette__insert"
-                              data-action="insert"
-                              onClick={() => {
-                                void insert(c.id);
-                              }}>
-                        insert into {point.parentId}
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </li>
-          ))}
-        </ul>
+        {/* the frame that says "the answer is in here" — the same one the preview is wearing */}
+        <div className={point ? 'palette__waiting palette--waiting' : undefined}
+             data-palette-waiting={point ? `${point.parentId}:${point.slot}` : undefined}>
+          <ul className="palette__tree">
+            {[...groups].map(([branch, components]) => (
+              <li key={branch}
+                  className="palette__branch"
+                  data-branch={branch}>
+                <div className="palette__branch-title">{branch}</div>
+                <ul className="palette__leaves">
+                  {components.map((c) => (
+                    <li key={c.id}
+                        className="palette__item"
+                        data-component={c.id}
+                        data-has-editor={c.hasEditor}>
+                      <span className="palette__name">{c.reference.name}</span>
+                      {point && (
+                        <button type="button"
+                                className="palette__insert"
+                                data-action="insert"
+                                onClick={() => {
+                                  void insert(c.id);
+                                }}>
+                          insert into {point.parentId}
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        </div>
       </div>
     );
   },
