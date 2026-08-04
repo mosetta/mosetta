@@ -248,24 +248,6 @@ function Outline({ box, kind, label }: { box: INodeBox; kind: 'hover' | 'selecte
 /** a container with no width or height encloses nothing worth outlining — the "+" speaks for itself */
 const drawableArea = (slot: ISlotBox) => (slot.area && slot.area.width > 0 && slot.area.height > 0 ? slot.area : null);
 
-/**
- * The container a slot fills, outlined. Drawn for EVERY slot of the selected block — including the
- * ones that already hold children: "where can something go inside this block" is exactly what a
- * selected block should answer, and a slot with children is still a place. Other blocks' slots stay
- * unoutlined, or the page would be a grid of dashed rectangles.
- */
-function SlotArea({ slot, area }: { slot: ISlotBox; area: NonNullable<ISlotBox['area']> }) {
-  return (
-    <div className="canvas-view__slot-area"
-         data-slot-area={`${slot.ownerId}:${slot.slot}`}
-         style={{
-           transform: `translate(${area.x}px, ${area.y}px)`,
-           width: `${area.width}px`,
-           height: `${area.height}px`,
-         }} />
-  );
-}
-
 interface IRect {
   readonly x: number;
   readonly y: number;
@@ -336,9 +318,10 @@ const ADD_GLYPH_SIZE = 14;
 const ADD_EDGE_INSET = 4;
 
 /**
- * The offer as drawn. It sits on the TOP-RIGHT corner of what it inserts into: on the edge it
- * belongs to, on the side where page content usually thins out — the left corner covered text far
- * too often. Hovering a button names its place, since the button alone says where, not what into.
+ * The offer as drawn. It sits INSIDE the top-right corner of what it inserts into, touching both
+ * edges: outside, straddling the top edge, it ran into the frame's own label. Inside, with its top
+ * corners square, it reads as part of the frame rather than something floating over it. The side
+ * is where page content usually thins out — the left corner covered text far too often.
  */
 function InsertionOffer({ offer, chosen, onPick, onHover }: {
   offer: IAddOffer;
@@ -349,8 +332,8 @@ function InsertionOffer({ offer, chosen, onPick, onHover }: {
   const [hovered, setHovered] = useState<string | null>(null);
   const pair = offer.points.length > 1;
   const width = offer.points.length * ADD_BUTTON_SIZE + (pair ? ADD_GLYPH_SIZE : 0);
-  const left = offer.x - width - ADD_EDGE_INSET;
-  const top = offer.y - ADD_BUTTON_SIZE / 2;
+  const left = offer.x - width;
+  const top = offer.y;
   const hoveredTitle = offer.points.find((point) => point.key === hovered)?.title;
   return (
     <div className="canvas-view__add"
@@ -537,14 +520,6 @@ export default defineComponentModule<ICanvasSettings>({
       const box = byId.get(nodeId);
       return box ? shortName(box.reference) : nodeId;
     };
-    // every place the SELECTED block offers, filled ones included: "what can go inside this block"
-    // is the question a selection asks, and a slot with children is still a place
-    const selectedSlots = useMemo(() => slots
-      .filter((slot) => slot.ownerId === selectedId)
-      .map((slot) => ({ slot, area: drawableArea(slot) }))
-      .filter((entry): entry is { slot: ISlotBox; area: NonNullable<ISlotBox['area']> } => entry.area !== null),
-    [slots, selectedId]);
-
     /**
      * Where a block may go RIGHT NOW. Offers follow the selection instead of covering the page:
      *
@@ -709,12 +684,6 @@ export default defineComponentModule<ICanvasSettings>({
               ) : null}
               {inspecting && !point ? (
                 <>
-                  {/* the selected block's places first, so its own outline stays on top of them */}
-                  {selectedSlots.map(({ slot, area }) => (
-                    <SlotArea key={`area:${slot.ownerId}:${slot.slot}`}
-                              slot={slot}
-                              area={area} />
-                  ))}
                   {hoveredBox ? <Outline box={hoveredBox}
                                          kind="hover" /> : null}
                   {selectedBox ? <Outline box={selectedBox}

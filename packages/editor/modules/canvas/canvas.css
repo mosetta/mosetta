@@ -178,18 +178,19 @@
 }
 
 /* the insertion points: islands of interactivity in a layer that otherwise lets everything through */
-/* The control hangs off the TOP-RIGHT corner of what it inserts into: on the edge it belongs to
-   (a button centred on an anchor deep inside the container looked like it belonged to whatever it
-   covered), and on the side where page content usually thins out — the left corner covered text
-   far too often. Green, not the blue of hover and selection: those point at blocks that are
-   already there, this one adds one. */
+/* The control sits INSIDE the top-right corner of what it inserts into, touching both edges: its
+   top corners stay square so it meets the frame's border and its label instead of crossing them.
+   The right is where page content usually thins out — the left corner covered text far too often.
+   Green, not the blue of hover and selection: those point at blocks that are already there, this
+   one adds one. */
 .canvas-view__add {
   position: absolute;
   top: 0;
   left: 0;
   display: flex;
+  overflow: hidden;
   align-items: center;
-  border-radius: 4px;
+  border-radius: 0 0 4px 4px;
   background: #059669;
   opacity: 0.55;
   pointer-events: auto;
@@ -199,13 +200,12 @@
   opacity: 1;
 }
 
-/* a square inscribed in the circle this used to be */
+/* a square inscribed in the circle this used to be; the container carries the rounding now */
 .canvas-view__plus {
   width: 16px;
   height: 16px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
   background: none;
   color: #ffffff;
   font: 13px/16px ui-sans-serif, system-ui, sans-serif;
@@ -224,19 +224,14 @@
   text-align: center;
 }
 
-/* an empty slot has no size of its own — outline what encloses it, so the "+" is not floating */
+/* A place is drawn only while it is hovered or picked — one at a time, and always the marching
+   one. Resting outlines around every slot used to sit here; they collided with the live frame and
+   with each other, and a page with several of them said nothing in particular. */
 .canvas-view__slot-area {
   position: absolute;
   top: 0;
   left: 0;
   box-sizing: border-box;
-  border: 1px dashed #6ee7b7;
-  background: rgb(5 150 105 / 5%);
-}
-
-/* the picked place: brighter than the resting outlines, and the only thing left on the overlay */
-.canvas-view__slot-area--target {
-  border: 0;
 }
 
 /* The MARCHING BORDER: the one signal that a place is waiting for a block. The same border is
@@ -285,12 +280,12 @@
   white-space: nowrap;
 }
 
-/* beside the control that owns it, on the free side: the control is already at the right edge */
+/* under the control that owns it: above, it would sit on the frame's own label */
 .canvas-view__tag--floating {
-  top: 0;
-  right: 100%;
+  top: 100%;
+  right: 0;
   left: auto;
-  margin-right: 6px;
+  margin-top: 2px;
   background: #059669;
 }
 
