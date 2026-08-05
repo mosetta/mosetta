@@ -399,6 +399,15 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     const anchorOf = (key) => Number(/translate\((-?[\d.]+)px/.exec(q(`[data-add-offer="${key}"]`).getAttribute('style'))[1]);
     expect(anchorOf('page:start'), 'the viewport\'s right side (800), not the block\'s (140)').toBe(800);
     expect(anchorOf('page:end'), 'both ends of the page share that side').toBe(800);
+
+    // and the band the place lights up spans the page's own width — a row of the page, not the
+    // column of whichever block it stands next to
+    click(q('[data-add-point="sandbox:default:0"]'));
+    await until('the place is marked', () => q('[data-slot-target]') !== null);
+    expect(q('[data-slot-target]').getAttribute('style'), 'the page is 800 wide, the block 120')
+      .toContain('width: 800px');
+    agentPort.postMessage({ t: 'pick', nodeId: null });
+    await until('the place is taken back', () => q('[data-slot-target]') === null);
     click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 

@@ -619,11 +619,20 @@ export default defineComponentModule<ICanvasSettings>({
         target: TAddTarget = { of: 'container' },
       ): IAddPoint => ({ key: `${parentId}:${slotName}:${index}`, title, at: { parentId, slot: slotName, index }, target });
       // A place next to a block, when there is no container to light up — the page root is not a
-      // rendered slot — stands at that block's edge, as thick as a label and as wide as the block.
+      // rendered slot — stands at that block's edge, as thick as a label. It spans the PAGE, not
+      // the block it stands next to: the row belongs to the page, and a band as wide as the narrow
+      // button that happens to be first said the new block would land in that button's column.
       // Above the FIRST block there may be no room left: a band drawn off the top of the page takes
       // its own label with it, out of the frame and under the action bar. It stays inside instead.
-      const bandBefore = (box: INodeBox): TAddTarget => ({ of: 'band', x: box.x, y: Math.max(0, box.y - ADD_BAND_HEIGHT), width: box.width, height: ADD_BAND_HEIGHT });
-      const bandAfter = (box: INodeBox): TAddTarget => ({ of: 'band', x: box.x, y: box.y + box.height, width: box.width, height: ADD_BAND_HEIGHT });
+      const band = (box: INodeBox, y: number): TAddTarget => ({
+        of: 'band',
+        x: viewport ? 0 : box.x,
+        y,
+        width: viewport ? viewport.width : box.width,
+        height: ADD_BAND_HEIGHT,
+      });
+      const bandBefore = (box: INodeBox): TAddTarget => band(box, Math.max(0, box.y - ADD_BAND_HEIGHT));
+      const bandAfter = (box: INodeBox): TAddTarget => band(box, box.y + box.height);
       const roomIn = (parentId: string, slotName: string) => {
         const declared = slots.find((s) => s.ownerId === parentId && s.slot === slotName);
         return !declared || hasRoom(declared); // the root's slot is never declared — assume room

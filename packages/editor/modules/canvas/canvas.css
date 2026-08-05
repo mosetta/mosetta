@@ -1,6 +1,12 @@
 .canvas-view {
   --canvas-bar: 30px;
 
+  /* Room under the page for the control that adds a block AFTER the last one. That control stands
+     at the page's bottom edge, so a page whose content ends exactly at the bottom of the frame
+     leaves it nowhere to be: outside, where the surface clips it. The strip is both where it can
+     be drawn and the few pixels of scroll that bring the page's own end into view. */
+  --canvas-foot: 24px;
+
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -86,10 +92,16 @@
   left: auto;
 }
 
+/* The frame lives in the stage's CONTENT box, the overlay in its padding box — so the foot strip
+   below the frame is drawable while the frame itself ends above it. Its colour is the bar's: the
+   page is bracketed by two neutral strips, and neither is mistaken for the page. */
 .canvas-view__stage {
   position: relative;
+  box-sizing: border-box;
   flex: 1;
   min-height: 0;
+  padding-bottom: var(--canvas-foot);
+  background: #fafafa;
 }
 
 /* the page over everything else. Fixed rather than moved into another container on purpose:
