@@ -388,6 +388,20 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 
+  it('the page\'s own ends hang off the page, not off whatever block sits at the top', async () => {
+    click(q('[data-node-id="sandbox"]'));
+    // a narrow first block: hung off ITS right edge, the control lands in the far top corner with
+    // its label unfolding off the screen — the place belongs to the page, so it takes the page's side
+    await connectFakePreview([], [
+      { id: 'card', reference: '_ns_distrojs-ui_t_component_n_card_v_0_0_1', depth: 0, x: 20, y: 0, width: 120, height: 60 },
+    ]);
+    await until('the page offers its ends', () => q('[data-add-offer="page:start"]') !== null);
+    const anchorOf = (key) => Number(/translate\((-?[\d.]+)px/.exec(q(`[data-add-offer="${key}"]`).getAttribute('style'))[1]);
+    expect(anchorOf('page:start'), 'the viewport\'s right side (800), not the block\'s (140)').toBe(800);
+    expect(anchorOf('page:end'), 'both ends of the page share that side').toBe(800);
+    click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
+  });
+
   it('inspector form + autosave: 1s lull → draft on disk → preview iframe refreshed', async () => {
     // inspector hosts the heading's .editor.tsx form (loaded through the protocol)
     await until('inspector form mounted', () => q('[data-inspector-form="node-1"] input[data-field="text"]') !== null);

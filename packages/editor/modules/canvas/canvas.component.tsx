@@ -64,6 +64,8 @@ interface ICanvasSettings {
 interface IPreviewLink {
   readonly boxes: readonly INodeBox[];
   readonly slots: readonly ISlotBox[];
+  /** the previewed page's own viewport — what "the right side of the page" means */
+  readonly viewport: { readonly width: number; readonly height: number } | null;
   readonly hoveredId: string | null;
   readonly connected: boolean;
   readonly command: (command: TPreviewCommand) => void;
@@ -125,6 +127,7 @@ const hasRoom = (slot: ISlotBox): boolean => slot.max === 'many' || slot.filled 
 function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => void): IPreviewLink {
   const [boxes, setBoxes] = useState<readonly INodeBox[]>([]);
   const [slots, setSlots] = useState<readonly ISlotBox[]>([]);
+  const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const portRef = useRef<MessagePort | null>(null);
@@ -140,6 +143,7 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
   useEffect(() => {
     setBoxes([]);
     setSlots([]);
+    setViewport(null);
     setHoveredId(null);
     setConnected(false);
 
@@ -189,6 +193,7 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
         slide(event.scroll.x, event.scroll.y);
         setBoxes(event.boxes);
         setSlots(event.slots);
+        setViewport(event.viewport);
       } else if (event.t === 'scroll') slide(event.x, event.y);
       else if (event.t === 'hover') setHoveredId(event.nodeId);
       else pickRef.current(event.nodeId);
@@ -226,7 +231,7 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
 
   const command = useCallback((message: TPreviewCommand) => portRef.current?.postMessage(message), []);
   useRemeasureOnResize(stageRef, connected, command);
-  return { boxes, slots, hoveredId, connected, command, stageRef, overlayRef, frameRef };
+  return { boxes, slots, viewport, hoveredId, connected, command, stageRef, overlayRef, frameRef };
 }
 
 function Outline({ box, kind, label, size, onRemove }: {
@@ -543,7 +548,7 @@ export default defineComponentModule<ICanvasSettings>({
     const bridgeId = previewBridgeIdOf(useComponent().reference);
     const src = `${pattern}?previewToken=${state.pageName}.${state.rev}&editorBridge=${bridgeId}`;
     const frameKey = `${src}#${state.savedCount}#${restarts}`;
-    const { boxes, slots, hoveredId, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick);
+    const { boxes, slots, viewport, hoveredId, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick);
 
     // the agent stops swallowing the application's clicks the moment the inspector is off
     const inspecting = state.inspecting;
@@ -615,7 +620,9 @@ export default defineComponentModule<ICanvasSettings>({
       ): IAddPoint => ({ key: `${parentId}:${slotName}:${index}`, title, at: { parentId, slot: slotName, index }, target });
       // A place next to a block, when there is no container to light up — the page root is not a
       // rendered slot — stands at that block's edge, as thick as a label and as wide as the block.
-      const bandBefore = (box: INodeBox): TAddTarget => ({ of: 'band', x: box.x, y: box.y - ADD_BAND_HEIGHT, width: box.width, height: ADD_BAND_HEIGHT });
+      // Above the FIRST block there may be no room left: a band drawn off the top of the page takes
+      // its own label with it, out of the frame and under the action bar. It stays inside instead.
+      const bandBefore = (box: INodeBox): TAddTarget => ({ of: 'band', x: box.x, y: Math.max(0, box.y - ADD_BAND_HEIGHT), width: box.width, height: ADD_BAND_HEIGHT });
       const bandAfter = (box: INodeBox): TAddTarget => ({ of: 'band', x: box.x, y: box.y + box.height, width: box.width, height: ADD_BAND_HEIGHT });
       const roomIn = (parentId: string, slotName: string) => {
         const declared = slots.find((s) => s.ownerId === parentId && s.slot === slotName);
@@ -632,16 +639,23 @@ export default defineComponentModule<ICanvasSettings>({
         }
         const first = drawn[0];
         const last = drawn[drawn.length - 1];
+        // These two places belong to the PAGE, not to the blocks they happen to sit next to, so
+        // they hang off the page's own right side — where every other control lives. Hung off the
+        // first block's edge instead, they land wherever that block happens to end: a narrow one
+        // at the top of the page puts the control in the far corner, with its label unfolding off
+        // the screen. The block's edge is the fallback for a preview that has not reported a
+        // viewport yet.
+        const pageRight = viewport?.width ?? Math.max(first.x + first.width, last.x + last.width);
         // the page's own ends are far apart on screen, so they stay two separate controls
         offers.push({
           key: 'page:start',
-          x: first.x + first.width,
+          x: pageRight,
           y: first.y,
           points: [pointAt(doc.id, DEFAULT_SLOT, 0, `add above ${nameOf(children[0].id)}`, bandBefore(first))],
         });
         offers.push({
           key: 'page:end',
-          x: last.x + last.width,
+          x: pageRight,
           y: last.y + last.height,
           points: [pointAt(
             doc.id,
@@ -702,7 +716,7 @@ export default defineComponentModule<ICanvasSettings>({
         }
       }
       return offers;
-    }, [state.doc, selectedId, slots, byId]);
+    }, [state.doc, selectedId, slots, byId, viewport]);
 
     // the picked place is found among the same offers, so what it lights up is what the "+" that
     // was pressed promised — the two can never describe different places

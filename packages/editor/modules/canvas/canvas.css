@@ -329,11 +329,14 @@
    square and only the ENDS of the strip are rounded — by position, not by clipping: the button's
    tooltip hangs below it, and an overflow:hidden here would cut it off.
    Order matters (see the tag above): the square reset must come BEFORE the two ends, or it takes
-   their rounding back off. */
+   their rounding back off.
+   Flush with the block's edge, NOT 2px past it like the name tag opposite: a block that reaches
+   the right side of the page puts that overhang outside the frame, where the surface clips it —
+   and a clipped square reads as a button whose icon sits off-centre. */
 .canvas-view__corner {
   position: absolute;
   top: -18px;
-  right: -2px;
+  right: 0;
   display: flex;
   align-items: stretch;
 }
@@ -351,10 +354,13 @@
   border-top-right-radius: 3px;
 }
 
-/* the destructive one — the only red on the overlay, and the only thing on it that is pressed */
+/* The destructive one — the only red on the overlay, and the only thing on it that is pressed.
+   A square: `flex: none` so it keeps its width whatever the strip is asked to fit into, and the
+   glyph centred by margins rather than by the box, which stays right even if the box is not. */
 .canvas-view__tag-action {
   position: relative;
   display: flex;
+  flex: none;
   width: 18px;
   align-items: center;
   justify-content: center;
@@ -370,6 +376,15 @@
   display: block;
   width: 11px;
   height: 11px;
+  margin: auto;
+}
+
+/* A tooltip has to be readable, and this one hangs over the block, where the insertion control
+   also lives — which sits ABOVE the outlines by design (a place under the pointer wins over the
+   selection). The outline as a whole steps forward for as long as the button is pointed at, which
+   is the only moment the tooltip exists. */
+.canvas-view__outline:has(.canvas-view__tag-action:hover) {
+  z-index: 4;
 }
 
 .canvas-view__tag-action:hover {
