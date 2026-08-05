@@ -48,6 +48,13 @@
   background: #f4f4f5;
 }
 
+/* while a place is waiting, the row under the pointer answers in the colour of that place —
+   the same green as the frame around the preview's container, one shade deeper than the panel */
+.palette--waiting .palette__item:hover,
+.palette--waiting .palette__item:focus-within {
+  background: rgb(16 185 129 / 22%);
+}
+
 .palette__name {
   color: #18181b;
 }

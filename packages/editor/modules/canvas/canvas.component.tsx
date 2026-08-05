@@ -335,11 +335,13 @@ const ADD_BAND_HEIGHT = 18;
  */
 interface IAddOffer {
   readonly key: string;
-  /** the edge named by `anchor`, and the top */
+  /**
+   * The RIGHT edge of what the control hangs off, and its top. Always the right edge: the label
+   * unfolds leftwards, so the buttons keep their place under the pointer while it does — anchored
+   * by the left edge, the control would slide out from under the very pointer that opened it.
+   */
   readonly x: number;
   readonly y: number;
-  /** which edge `x` is: the control unfolds away from it. Default 'right'. */
-  readonly anchor?: 'right' | 'left';
   readonly points: readonly IAddPoint[];
 }
 
@@ -364,13 +366,12 @@ function InsertionOffer({ offer, chosen, onPick, onHover }: {
   const [hovered, setHovered] = useState<string | null>(null);
   const pair = offer.points.length > 1;
   const hoveredTitle = offer.points.find((point) => point.key === hovered)?.title;
-  const fromRight = (offer.anchor ?? 'right') === 'right';
   return (
     // the pointer leaves the CONTROL, not a button: crossing the glyph between a pair used to drop
     // the hover and take the frame with it, and the three of them are one thing to point at
     <div className="canvas-view__add"
          data-add-offer={offer.key}
-         style={{ transform: `translate(${offer.x}px, ${offer.y}px)${fromRight ? ' translateX(-100%)' : ''}` }}
+         style={{ transform: `translate(${offer.x}px, ${offer.y}px) translateX(-100%)` }}
          onPointerLeave={() => {
            setHovered(null); onHover(null);
          }}>
@@ -661,14 +662,13 @@ export default defineComponentModule<ICanvasSettings>({
           const intoPage = parent.id === doc.id;
           const name = nameOf(selectedId);
           // A short block cannot carry a control over its own content — half of it would be
-          // covered, and the corner is crowded already. Below the block, from its left edge, the
-          // control has the page's margin to unfold into and hides nothing.
+          // covered, and the corner is crowded already. It goes under the block instead, keeping
+          // the same right edge, so nothing about it moves except which side of the line it is on.
           const roomInside = box.height >= ADD_INSIDE_MIN_HEIGHT;
           offers.push({
             key: `beside:${selectedId}`,
-            x: roomInside ? box.x + box.width : box.x,
+            x: box.x + box.width,
             y: roomInside ? box.y : box.y + box.height,
-            anchor: roomInside ? 'right' : 'left',
             points: [
               pointAt(parent.id, slotName, index, `add before ${name}`,
                 intoPage ? bandBefore(box) : { of: 'container' }),
