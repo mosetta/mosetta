@@ -229,12 +229,14 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
   return { boxes, slots, hoveredId, connected, command, stageRef, overlayRef, frameRef };
 }
 
-function Outline({ box, kind, label, size }: {
+function Outline({ box, kind, label, size, onRemove }: {
   box: INodeBox;
   kind: 'hover' | 'selected';
   /** the block's name — dropped on a block too short to carry it without covering itself */
   label?: string;
   size?: boolean;
+  /** given for a block that may leave the page — the root may not, and gets no button */
+  onRemove?: () => void;
 }) {
   return (
     <div className={`canvas-view__outline canvas-view__outline--${kind}`}
@@ -242,10 +244,31 @@ function Outline({ box, kind, label, size }: {
          data-outline-node={box.id}
          style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: `${box.width}px`, height: `${box.height}px` }}>
       {label ? <span className="canvas-view__tag">{label}</span> : null}
-      {/* the other corner answers the other question a selection raises: how big is this thing */}
+      {/* The other corner answers the other question a selection raises: how big is this thing —
+          and carries the one action that acts on the whole block. The two are one unbroken chip:
+          a red button floating on its own would read as part of the page under the overlay. */}
       {size ? (
-        <span className="canvas-view__tag canvas-view__tag--size"
-              data-outline-size>{Math.round(box.width)}×{Math.round(box.height)}</span>
+        <div className="canvas-view__corner"
+             data-outline-corner={box.id}>
+          <span className="canvas-view__tag canvas-view__tag--size"
+                data-outline-size>{Math.round(box.width)}×{Math.round(box.height)}</span>
+          {onRemove ? (
+            <button type="button"
+                    className="canvas-view__tag-action"
+                    data-action="remove-node"
+                    data-title="Delete this block"
+                    aria-label="Delete this block"
+                    onClick={onRemove}>
+              <svg viewBox="0 0 16 16"
+                   aria-hidden="true">
+                <path d="M3.4 4.6h9.2M6.4 4.6V3.2h3.2v1.4M4.9 4.6l.6 8.2h5l.6-8.2"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.4" />
+              </svg>
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
@@ -765,12 +788,17 @@ export default defineComponentModule<ICanvasSettings>({
                   ))}
                   {hoveredBox ? <Outline box={hoveredBox}
                                          kind="hover" /> : null}
-                  {selectedBox ? <Outline box={selectedBox}
-                                          kind="selected"
-                                          size
-                                          label={selectedBox.height >= ADD_INSIDE_MIN_HEIGHT
-                                            ? shortName(selectedBox.reference)
-                                            : undefined} /> : null}
+                  {selectedBox ? (
+                    <Outline box={selectedBox}
+                             kind="selected"
+                             size
+                             label={selectedBox.height >= ADD_INSIDE_MIN_HEIGHT
+                               ? shortName(selectedBox.reference)
+                               : undefined}
+                             onRemove={selectedBox.id === state.doc.id
+                               ? undefined // the root IS the page — there is no page without it
+                               : () => session.removeNode(selectedBox.id)} />
+                  ) : null}
                   {addOffers.map((offer) => (
                     <InsertionOffer key={offer.key}
                                     offer={offer}

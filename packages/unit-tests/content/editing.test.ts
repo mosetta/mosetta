@@ -96,6 +96,21 @@ describe('EditingSession: the place picked in the preview', () => {
     expect(session.snapshot().insertionPoint).toBeNull();
   });
 
+  it('a save answers for the document it carried, not for the one on screen now', () => {
+    // autosave fires on a lull, but nothing stops the next keystroke from landing while the
+    // request is in the air. Clearing the flag for it would put the draft on disk one edit behind
+    // AND take away the only signal that says so — no dot, no next save.
+    const session = open();
+    const sent = session.snapshot().doc!;
+    session.updateNodeSettings('card', { title: 'typed while saving' });
+    session.markSaved(sent);
+    expect(session.snapshot().dirty, 'the draft moved on — it is still unsaved').toBe(true);
+    expect(session.snapshot().savedCount, 'the preview still gets its refresh: disk did change').toBe(1);
+
+    session.markSaved(session.snapshot().doc!);
+    expect(session.snapshot().dirty, 'and the save that carried the latest doc settles it').toBe(false);
+  });
+
   it('removing something else leaves the choice alone', () => {
     const session = new EditingSession();
     session.openPage('home', 2, page([node('card'), node('other')]));

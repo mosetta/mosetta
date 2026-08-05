@@ -59,8 +59,10 @@
   color: #dc2626;
 }
 
-/* one tooltip mechanism for the whole bar: the label is the attribute, no state, no re-render */
+/* one tooltip mechanism for every button drawn over the preview: the label is the attribute,
+   no state, no re-render */
 .canvas-view__action:hover::after,
+.canvas-view__tag-action:hover::after,
 .canvas-view__close:hover::after {
   content: attr(data-title);
   position: absolute;
@@ -76,7 +78,10 @@
   white-space: nowrap;
 }
 
-.canvas-view__close:hover::after {
+/* both of these sit AT a right edge — a tooltip growing rightwards from there would leave the
+   surface, which clips it */
+.canvas-view__close:hover::after,
+.canvas-view__tag-action:hover::after {
   right: 0;
   left: auto;
 }
@@ -315,6 +320,60 @@
 .canvas-view__tag--size {
   right: -2px;
   left: auto;
+}
+
+/* The right corner of a SELECTION is a strip rather than a single tag: what the block measures, and
+   the one action that takes the whole block away. They share one rounded rectangle with nothing
+   between them — a red button standing alone over the page would read as page content, and the
+   overlay's whole point is that nothing on it belongs to the application. So the tags inside go
+   square and only the ENDS of the strip are rounded — by position, not by clipping: the button's
+   tooltip hangs below it, and an overflow:hidden here would cut it off.
+   Order matters (see the tag above): the square reset must come BEFORE the two ends, or it takes
+   their rounding back off. */
+.canvas-view__corner {
+  position: absolute;
+  top: -18px;
+  right: -2px;
+  display: flex;
+  align-items: stretch;
+}
+
+.canvas-view__corner .canvas-view__tag {
+  position: static;
+  border-radius: 0;
+}
+
+.canvas-view__corner > :first-child {
+  border-top-left-radius: 3px;
+}
+
+.canvas-view__corner > :last-child {
+  border-top-right-radius: 3px;
+}
+
+/* the destructive one — the only red on the overlay, and the only thing on it that is pressed */
+.canvas-view__tag-action {
+  position: relative;
+  display: flex;
+  width: 18px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: #dc2626;
+  color: #ffffff;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.canvas-view__tag-action svg {
+  display: block;
+  width: 11px;
+  height: 11px;
+}
+
+.canvas-view__tag-action:hover {
+  background: #b91c1c;
 }
 
 /* a place wears the same two corners as a block, in the colour of the frame around it */

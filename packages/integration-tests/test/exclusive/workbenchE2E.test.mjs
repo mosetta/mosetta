@@ -73,7 +73,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
    * conversation a real preview would have — a greeting, the channel it hands back, and the
    * geometry that makes insertion points appear.
    */
-  async function connectFakePreview(slots) {
+  async function connectFakePreview(slots, boxes = []) {
     agentPort = null;
     agentCommands.length = 0;
     const greeting = new dom.window.Event('message');
@@ -89,7 +89,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     agentPort.onmessage = (message) => agentCommands.push(message.data);
     agentPort.postMessage({
       t: 'geometry',
-      boxes: [],
+      boxes,
       slots,
       viewport: { width: 800, height: 600 },
       scroll: { x: 0, y: 0 },
@@ -360,6 +360,31 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     agentPort.postMessage({ t: 'pick', nodeId: null });
     await until('and a click on the page background lets it go', () =>
       q('[data-node-id="card"][data-selected]') === null);
+    click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
+  });
+
+  it('the selection carries its own delete — the root does not', async () => {
+    const box = (id) => ({ id, reference: '_ns_distrojs-ui_t_component_n_text_v_0_0_1', depth: 1, x: 20, y: 40, width: 200, height: 120 });
+    // the geometry of both, so either can be the selected one without another conversation (a save
+    // re-keys the frame, and the boxes of the realm that is gone go with it)
+    await connectFakePreview([], [box('sandbox'), box('badge')]);
+
+    // the root IS the page: there is no page left without it, so it is offered no way out
+    click(q('[data-node-id="sandbox"]'));
+    await until('the selection is outlined with its size', () => q('[data-outline-corner="sandbox"]') !== null);
+    expect(q('[data-outline-corner="sandbox"] [data-action="remove-node"]'),
+      'the page itself cannot be deleted from its own preview').toBeNull();
+
+    click(q('[data-node-id="badge"]'));
+    // one unbroken chip: what the block measures, and the action on the block it measures
+    await until('a block does carry one, in the same corner as its size', () =>
+      q('[data-outline-corner="badge"] [data-outline-size]') !== null
+      && q('[data-outline-corner="badge"] [data-action="remove-node"]') !== null);
+
+    click(q('[data-outline-corner="badge"] [data-action="remove-node"]'));
+    await until('the block left the draft', () => q('[data-node-id="badge"]') === null);
+    await until('and the removal reached disk on the next lull', () =>
+      !JSON.stringify(JSON.parse(fs.readFileSync(draftFile, 'utf8'))).includes('"badge"'));
     click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 

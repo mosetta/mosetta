@@ -221,10 +221,16 @@ export class EditingSession {
     });
   }
 
-  /** a savePageDraft mutation landed ok — the draft on disk now matches the session */
-  markSaved(): void {
+  /**
+   * A savePageDraft mutation landed ok. `saved` is the document that was SENT, and the flag is
+   * cleared only if the session still holds it: an edit made while the request was in flight is
+   * NOT on disk, and clearing the flag for it would leave the last change unsaved with nothing
+   * saying so — the dot goes out, no further save is scheduled, and the next thing to touch the
+   * draft decides whether it survives.
+   */
+  markSaved(saved: IPageDoc): void {
     if (!this.state.doc) return;
-    this.set({ ...this.state, dirty: false, savedCount: this.state.savedCount + 1 });
+    this.set({ ...this.state, dirty: saved !== this.state.doc, savedCount: this.state.savedCount + 1 });
   }
 }
 

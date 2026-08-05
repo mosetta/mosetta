@@ -3,10 +3,10 @@
 import { defineComponentModule } from '@distrojs/react';
 import { useServerAction } from '@distrojs/react/server-action';
 import './treeView.css';
-import { Fragment, useEffect } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 import { EServerActionStart } from '@distrojs/server-action/client';
 import { DEFAULT_SLOT } from '@distrojs/react/hooks';
-import { IModuleTreeNodeDoc } from '@distrojs/content';
+import { IModuleTreeNodeDoc, IPageDoc } from '@distrojs/content';
 import { savePageDraftToken } from '../content/contentCommon';
 import { useEditingSession } from '../content/useEditingSession';
 
@@ -17,8 +17,11 @@ export default defineComponentModule({
     const { session, state } = useEditingSession();
     const save = useServerAction({ token: savePageDraftToken, start: EServerActionStart.START_MANUAL });
 
+    // what the request in flight is carrying: the session may move on before the answer comes back,
+    // and only the document that was actually sent can be called saved
+    const sent = useRef<IPageDoc | null>(null);
     useEffect(() => {
-      if (save.isSuccess() && save.serverData.ok) session.markSaved();
+      if (save.isSuccess() && save.serverData.ok && sent.current) session.markSaved(sent.current);
     }, [save, session]);
 
     // AUTOSAVE: drafts are drafts — a dirty session persists itself after a 1s lull;
@@ -28,7 +31,9 @@ export default defineComponentModule({
       if (!state.dirty || !state.doc || save.isLoading()) return undefined;
       const timer = setTimeout(() => {
         const now = session.snapshot();
-        if (now.dirty && now.doc) save.start!({ name: now.pageName!, rev: now.rev!, page: now.doc });
+        if (!now.dirty || !now.doc) return;
+        sent.current = now.doc;
+        save.start!({ name: now.pageName!, rev: now.rev!, page: now.doc });
       }, 1000);
       return () => clearTimeout(timer);
     }, [state, save, session]);
