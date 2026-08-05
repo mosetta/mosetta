@@ -25,6 +25,15 @@
   --dui-ring: #18181b;
   --dui-radius: 0.5rem;
 
+}
+
+/* The INHERITED defaults, at zero specificity on purpose. A protocol module has no shared
+ * ancestor to put the palette on, so every one of them wears .dui-root ITSELF — and then a rule
+ * here and a utility class on the same element carry the same weight, leaving the winner to
+ * whichever stylesheet the page happened to load last. That is how a dark button ended up with
+ * dark text. `:where` takes this rule out of the contest: it is what applies when nothing else
+ * says otherwise, which is all a default should ever be. */
+:where(.dui-root) {
   color: var(--dui-foreground);
   font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: 14px;
@@ -32,10 +41,14 @@
   -webkit-font-smoothing: antialiased;
 }
 
-/* mini-preflight, scoped: the subset of tailwind's reset our primitives actually rely on */
-.dui-root *,
-.dui-root ::before,
-.dui-root ::after {
+/* The mini-preflight: the subset of tailwind's reset our primitives rely on, and the SAME rule as
+ * above applies to it — a reset is a default, and a default must never outweigh a utility. Written
+ * with an ancestor class it would carry MORE weight than the utilities it is meant to yield to:
+ * `.dui-root h2 { font-size: inherit }` beats `.dui:text-3xl`, and a heading inside a card would
+ * quietly lose its size. `:where` keeps the whole layer at zero. */
+:where(.dui-root) *,
+:where(.dui-root) ::before,
+:where(.dui-root) ::after {
   box-sizing: border-box;
   border-width: 0;
   border-style: solid;
@@ -44,35 +57,27 @@
   padding: 0;
 }
 
-.dui-root h1,
-.dui-root h2,
-.dui-root h3,
-.dui-root h4,
-.dui-root p {
+:where(.dui-root) :where(h1, h2, h3, h4, p) {
   font-size: inherit;
   font-weight: inherit;
 }
 
-.dui-root button,
-.dui-root input,
-.dui-root select,
-.dui-root textarea {
+:where(.dui-root) :where(button, input, select, textarea) {
   font: inherit;
   color: inherit;
   background: transparent;
 }
 
-.dui-root button {
+:where(.dui-root) :where(button) {
   appearance: none;
 }
 
-.dui-root img,
-.dui-root svg {
+:where(.dui-root) :where(img, svg) {
   display: block;
   max-width: 100%;
 }
 
-.dui-root a {
+:where(.dui-root) :where(a) {
   color: inherit;
   text-decoration: inherit;
 }
