@@ -327,32 +327,22 @@ const ADD_BAND_HEIGHT = 18;
  * Two when a slot already holds children and takes more — then the ends are genuinely different
  * places, and one control offers both: "+ ▤ +", start on the left, end on the right.
  */
-/**
- * Where a control hangs off the block it belongs to. A stacked container puts its places above and
- * below, so the control takes a top corner; a row puts them left and right, and the control takes
- * the middle of that side — a "+" above a block in a row would point at the wrong gap entirely.
- */
-type TAddAlign = 'corner' | 'left' | 'right';
-
 interface IAddOffer {
   readonly key: string;
-  /** 'corner': the right edge and the top. 'left'/'right': that edge and the middle. */
+  /** the RIGHT edge of what is being inserted into, and its top */
   readonly x: number;
   readonly y: number;
-  readonly align?: TAddAlign;
   readonly points: readonly IAddPoint[];
 }
 
-// the control hangs off the corner: a square button per place, a content glyph between a pair
+// the control hangs off a corner: a square button per place, a content glyph between a pair
 const ADD_BUTTON_SIZE = 16;
-const ADD_GLYPH_SIZE = 14;
-const ADD_EDGE_INSET = 4;
 
 /**
  * The offer as drawn. It sits INSIDE the top-right corner of what it inserts into, touching both
- * edges: outside, straddling the top edge, it ran into the frame's own label. Inside, with its top
- * corners square, it reads as part of the frame rather than something floating over it. The side
- * is where page content usually thins out — the left corner covered text far too often.
+ * edges: outside, straddling the top edge, it ran into the frame's own label. Anchored by its
+ * RIGHT edge, so hovering — which unfolds the name of the place inside the green — grows it
+ * leftwards, into the room a page usually has, instead of pushing the button off its corner.
  */
 function InsertionOffer({ offer, chosen, onPick, onHover }: {
   offer: IAddOffer;
@@ -362,19 +352,13 @@ function InsertionOffer({ offer, chosen, onPick, onHover }: {
 }) {
   const [hovered, setHovered] = useState<string | null>(null);
   const pair = offer.points.length > 1;
-  const width = offer.points.length * ADD_BUTTON_SIZE + (pair ? ADD_GLYPH_SIZE : 0);
-  const align = offer.align ?? 'corner';
-  const left = align === 'left' ? offer.x : offer.x - width;
-  const top = align === 'corner' ? offer.y : offer.y - ADD_BUTTON_SIZE / 2;
   const hoveredTitle = offer.points.find((point) => point.key === hovered)?.title;
   return (
-    <div className={`canvas-view__add canvas-view__add--${align}`}
+    <div className="canvas-view__add"
          data-add-offer={offer.key}
-         style={{ transform: `translate(${left}px, ${top}px)` }}>
-      {hoveredTitle ? (
-        <span className="canvas-view__tag canvas-view__tag--floating"
-              data-add-tag={hovered ?? undefined}>{hoveredTitle}</span>
-      ) : null}
+         style={{ transform: `translate(${offer.x}px, ${offer.y}px) translateX(-100%)` }}>
+      {hoveredTitle ? <span className="canvas-view__add-label"
+                            data-add-label>{hoveredTitle}</span> : null}
       {offer.points.map((point, index) => (
         <Fragment key={point.key}>
           {pair && index === 1 ? <span className="canvas-view__add-glyph"
@@ -582,28 +566,9 @@ export default defineComponentModule<ICanvasSettings>({
         target: TAddTarget = { of: 'container' },
       ): IAddPoint => ({ key: `${parentId}:${slotName}:${index}`, title, at: { parentId, slot: slotName, index }, target });
       // A place next to a block, when there is no container to light up — the page root is not a
-      // rendered slot — stands at that block's edge, as thick as a label and as long as the side it
-      // runs along. Which side depends on how the blocks around it are laid out.
-      const bandBefore = (box: INodeBox, row: boolean): TAddTarget => (row
-        ? { of: 'band', x: box.x - ADD_BAND_HEIGHT, y: box.y, width: ADD_BAND_HEIGHT, height: box.height }
-        : { of: 'band', x: box.x, y: box.y - ADD_BAND_HEIGHT, width: box.width, height: ADD_BAND_HEIGHT });
-      const bandAfter = (box: INodeBox, row: boolean): TAddTarget => (row
-        ? { of: 'band', x: box.x + box.width, y: box.y, width: ADD_BAND_HEIGHT, height: box.height }
-        : { of: 'band', x: box.x, y: box.y + box.height, width: box.width, height: ADD_BAND_HEIGHT });
-
-      /**
-       * Is this place a row or a column? Nobody declares it, so it is READ off the page: do the
-       * blocks already in the slot start to the right of one another, or below? One block tells
-       * nothing — a column is the safer guess, and the commoner one.
-       */
-      const isRow = (siblings: readonly IModuleTreeNodeDoc[]): boolean => {
-        const drawn = siblings.map((child) => byId.get(child.id)).filter((box) => box !== undefined);
-        let sideways = 0;
-        for (let i = 1; i < drawn.length; i++) {
-          sideways += drawn[i].x >= drawn[i - 1].x + drawn[i - 1].width / 2 ? 1 : -1;
-        }
-        return sideways > 0;
-      };
+      // rendered slot — stands at that block's edge, as thick as a label and as wide as the block.
+      const bandBefore = (box: INodeBox): TAddTarget => ({ of: 'band', x: box.x, y: box.y - ADD_BAND_HEIGHT, width: box.width, height: ADD_BAND_HEIGHT });
+      const bandAfter = (box: INodeBox): TAddTarget => ({ of: 'band', x: box.x, y: box.y + box.height, width: box.width, height: ADD_BAND_HEIGHT });
       const roomIn = (parentId: string, slotName: string) => {
         const declared = slots.find((s) => s.ownerId === parentId && s.slot === slotName);
         return !declared || hasRoom(declared); // the root's slot is never declared — assume room
@@ -615,25 +580,28 @@ export default defineComponentModule<ICanvasSettings>({
         if (!drawn.length) {
           // nothing on the page yet: a single offer, parked at the top-left of the preview
           const first = pointAt(doc.id, DEFAULT_SLOT, 0, 'add the first block');
-          return [{ key: 'page', x: ADD_BUTTON_SIZE + ADD_EDGE_INSET + 8, y: 8, points: [first] }];
+          return [{ key: 'page', x: ADD_BUTTON_SIZE + 8, y: 8, points: [first] }];
         }
         const first = drawn[0];
         const last = drawn[drawn.length - 1];
-        const row = isRow(children);
         // the page's own ends are far apart on screen, so they stay two separate controls
         offers.push({
           key: 'page:start',
-          x: row ? first.x : first.x + first.width,
-          y: row ? first.y + first.height / 2 : first.y,
-          align: row ? 'left' : 'corner',
-          points: [pointAt(doc.id, DEFAULT_SLOT, 0, 'add to start', bandBefore(first, row))],
+          x: first.x + first.width,
+          y: first.y,
+          points: [pointAt(doc.id, DEFAULT_SLOT, 0, `add above ${nameOf(children[0].id)}`, bandBefore(first))],
         });
         offers.push({
           key: 'page:end',
           x: last.x + last.width,
-          y: row ? last.y + last.height / 2 : last.y + last.height,
-          align: row ? 'right' : 'corner',
-          points: [pointAt(doc.id, DEFAULT_SLOT, children.length, 'add to end', bandAfter(last, row))],
+          y: last.y + last.height,
+          points: [pointAt(
+            doc.id,
+            DEFAULT_SLOT,
+            children.length,
+            `add below ${nameOf(children[children.length - 1].id)}`,
+            bandAfter(last),
+          )],
         });
         return offers;
       }
@@ -643,9 +611,12 @@ export default defineComponentModule<ICanvasSettings>({
       // places, and reaching the start otherwise means selecting the first child first.
       for (const slot of slots.filter((s) => s.ownerId === selectedId && hasRoom(s))) {
         const anchor = drawableArea(slot) ?? { x: slot.x, y: slot.y, width: 0 };
-        const inside = slot.slot === DEFAULT_SLOT ? nameOf(slot.ownerId) : `${nameOf(slot.ownerId)} · #${slot.slot}`;
+        const inside = slotLabel(nameOf(slot.ownerId), slot.slot); // the same name the frame wears
         const ends = slot.filled > 0
-          ? [pointAt(slot.ownerId, slot.slot, 0, 'add to start'), pointAt(slot.ownerId, slot.slot, slot.filled, 'add to end')]
+          ? [
+            pointAt(slot.ownerId, slot.slot, 0, `add to start of ${inside}`),
+            pointAt(slot.ownerId, slot.slot, slot.filled, `add to end of ${inside}`),
+          ]
           : [pointAt(slot.ownerId, slot.slot, 0, `add into ${inside}`)];
         offers.push({ key: `slot:${slot.ownerId}:${slot.slot}`, x: anchor.x + anchor.width, y: anchor.y, points: ends });
       }
@@ -658,26 +629,23 @@ export default defineComponentModule<ICanvasSettings>({
         const siblings = (parent.children ?? []).filter((child) => (child.slot ?? DEFAULT_SLOT) === slotName);
         const index = siblings.findIndex((child) => child.id === selectedId);
         if (index >= 0 && roomIn(parent.id, slotName)) {
-          const row = isRow(siblings);
-          // A slot of a real block lights the CONTAINER the child will land in — that is the
-          // honest answer, and the block's neighbours stay unpainted. Only the page root, which is
-          // no container at all, falls back to a band at the edge.
+          // BOTH neighbours from one control, the way a filled slot offers both of its ends: which
+          // side of the block a place is on is what the words say, and words do not need the
+          // layout guessed at.
+          // A slot of a real block lights the CONTAINER the child will land in — the honest
+          // answer. Only the page root, which is no container at all, falls back to a band.
           const intoPage = parent.id === doc.id;
-          const before = intoPage ? bandBefore(box, row) : { of: 'container' as const };
-          const after = intoPage ? bandAfter(box, row) : { of: 'container' as const };
+          const name = nameOf(selectedId);
           offers.push({
-            key: `before:${selectedId}`,
-            x: row ? box.x : box.x + box.width,
-            y: row ? box.y + box.height / 2 : box.y,
-            align: row ? 'left' : 'corner',
-            points: [pointAt(parent.id, slotName, index, row ? 'add a block before' : 'add a block above', before)],
-          });
-          offers.push({
-            key: `after:${selectedId}`,
+            key: `beside:${selectedId}`,
             x: box.x + box.width,
-            y: row ? box.y + box.height / 2 : box.y + box.height,
-            align: row ? 'right' : 'corner',
-            points: [pointAt(parent.id, slotName, index + 1, row ? 'add a block after' : 'add a block below', after)],
+            y: box.y,
+            points: [
+              pointAt(parent.id, slotName, index, `add before ${name}`,
+                intoPage ? bandBefore(box) : { of: 'container' }),
+              pointAt(parent.id, slotName, index + 1, `add after ${name}`,
+                intoPage ? bandAfter(box) : { of: 'container' }),
+            ],
           });
         }
       }

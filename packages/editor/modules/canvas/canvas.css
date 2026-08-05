@@ -159,10 +159,15 @@
   left: 0;
 }
 
+/* Layers, from the back: the map of resting places, then the block outlines (a selection has to
+   be visible over the places it offers), then the place being pointed at, then the control that
+   points at it. Under the pointer the green has to close around its own control — over the blue
+   outline and over the selection's labels, or the two borders cut each other. */
 .canvas-view__outline {
   position: absolute;
   top: 0;
   left: 0;
+  z-index: 1;
   box-sizing: border-box;
 }
 
@@ -187,26 +192,23 @@
   position: absolute;
   top: 0;
   left: 0;
+  z-index: 3;
   display: flex;
   overflow: hidden;
   align-items: center;
+  border-radius: 0 0 4px 4px;
   background: #059669;
   opacity: 0.55;
   pointer-events: auto;
 }
 
-/* square where it meets the frame, rounded where it does not: a corner control keeps its top
-   edges, a side control keeps the edge it touches */
-.canvas-view__add--corner {
-  border-radius: 0 0 4px 4px;
-}
-
-.canvas-view__add--left {
-  border-radius: 0 4px 4px 0;
-}
-
-.canvas-view__add--right {
-  border-radius: 4px 0 0 4px;
+/* the name of the place, unfolded inside the green: no second box floating next to the control,
+   and nothing for the frame's own labels to collide with */
+.canvas-view__add-label {
+  padding: 0 6px 0 8px;
+  color: #ffffff;
+  font: 11px/16px ui-sans-serif, system-ui, sans-serif;
+  white-space: nowrap;
 }
 
 /* under the pointer it turns the brighter green of the frame it is about to draw — the control
@@ -232,23 +234,29 @@
   background: rgb(255 255 255 / 30%);
 }
 
-/* what sits between a pair of ends: the content that would go between them */
+/* what sits between a pair of ends: the content that would go between them. A flex box of the
+   buttons' own height — left to its baseline, the glyph rode above them. */
 .canvas-view__add-glyph {
+  display: flex;
   width: 14px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
   color: rgb(255 255 255 / 70%);
   font-size: 10px;
-  text-align: center;
 }
 
 .canvas-view__slot-area {
   position: absolute;
   top: 0;
   left: 0;
+  z-index: 2;
   box-sizing: border-box;
 }
 
 /* the map of where things can go — shown only while nothing in particular is being pointed at */
 .canvas-view__slot-area--resting {
+  z-index: 0;
   border: 1px dashed #6ee7b7;
   background: rgb(5 150 105 / 5%);
 }
@@ -297,16 +305,6 @@
   color: #ffffff;
   font: 11px/16px ui-sans-serif, system-ui, sans-serif;
   white-space: nowrap;
-}
-
-/* under the control that owns it: above, it would sit on the frame's own label. The same bright
-   green as the frame — hovering a control and the frame it draws are one gesture. */
-.canvas-view__tag--floating {
-  top: 100%;
-  right: 0;
-  left: auto;
-  margin-top: 2px;
-  background: #10b981;
 }
 
 /* the size of the selected block, in the corner opposite its name */

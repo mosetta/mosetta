@@ -293,6 +293,13 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // one control, two places: reaching the start otherwise means selecting the first child first
     expect(q('[data-add-offer="slot:card:default"]').querySelectorAll('[data-add-point]'))
       .toHaveLength(2);
+    // each end says which one it is and of what — the same words the control unfolds on hover
+    // (react synthesises pointer-enter from events jsdom does not produce, so the wording is
+    // pinned where it also lives: the accessible name)
+    expect(q('[data-add-point="card:default:0"]').getAttribute('aria-label'))
+      .toBe('add to start of card#default');
+    expect(q('[data-add-point="card:default:2"]').getAttribute('aria-label'))
+      .toBe('add to end of card#default');
     click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 
