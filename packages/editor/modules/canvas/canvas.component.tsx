@@ -2,8 +2,12 @@
 // SELECTION OVERLAY drawn on top of it.
 // Full realm isolation by design (the user's constructor experience: shared modules + shared
 // memory inevitably collide): the iframe runs the REAL bootstrap with its own System/react/DI/
-// caches, and the same URL is shareable with other observers. Refresh = key bump on savedCount
-// (autosave in treeView keeps the draft on disk close to the session).
+// caches, and the same URL is shareable with other observers.
+//
+// The edited tree reaches it LIVE, over the same channel: the preview's page manager is handed the
+// new tree and the application re-renders around it. The frame is rebuilt only when a block needs
+// a module the running realm never loaded — everything else, including every keystroke in the
+// inspector, arrives without a reload.
 //
 // The overlay lives HERE, in the editor's own document — never inside the previewed application,
 // whose UI and stacking context it would otherwise have to fight. It is a pointer-transparent
@@ -32,6 +36,15 @@ const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? r
 
 /** how a place is named on screen — the block that opened it and the slot, default one included */
 const slotLabel = (owner: string, slot: string) => `${owner}#${slot}`;
+
+/** every module a tree names — the set a realm has to hold already to be able to render it */
+function referencesOf(node: IModuleTreeNodeDoc | IPageDoc | null): string[] {
+  if (!node) return [];
+  return (node.children ?? []).reduce<string[]>(
+    (all, child) => [...all, ...referencesOf(child)],
+    [node.reference],
+  );
+}
 
 /** the node holding `id`, or null for the root (and for an id the document does not know) */
 function parentOfNode(root: IPageDoc | IModuleTreeNodeDoc, id: string): IModuleTreeNodeDoc | null {
@@ -513,6 +526,9 @@ export default defineComponentModule<ICanvasSettings>({
     // a restart throws the frame away and builds a new one: the surest way to a preview that
     // remembers nothing of what was clicked in it
     const [restarts, setRestarts] = useState(0);
+    // …and a rebuild does the same for the one reason the editor cannot talk its way out of: a
+    // block whose module the running realm never loaded (see the effects below)
+    const [rebuilds, setRebuilds] = useState(0);
     const [fullscreen, setFullscreen] = useState(false);
     // the place under the pointer, so its container (or the band at a block's edge) can light up
     // before it is picked — hovering a "+" should answer "where" before the click, not after
@@ -547,8 +563,47 @@ export default defineComponentModule<ICanvasSettings>({
     // editor build. The URL shared with observers is the same address without that parameter.
     const bridgeId = previewBridgeIdOf(useComponent().reference);
     const src = `${pattern}?previewToken=${state.pageName}.${state.rev}&editorBridge=${bridgeId}`;
-    const frameKey = `${src}#${state.savedCount}#${restarts}`;
+    const frameKey = `${src}#${rebuilds}#${restarts}`;
     const { boxes, slots, viewport, hoveredId, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick);
+
+    // What the LIVE realm can render: the modules it loaded when it booted. Kept as it was at boot
+    // and not widened afterwards — a live update never adds a module, and a block whose type was
+    // taken off the page leaves its module loaded, so putting one back is still free.
+    const bootedRefs = useRef<Set<string>>(new Set());
+    useEffect(() => {
+      bootedRefs.current = new Set(referencesOf(session.snapshot().doc));
+    }, [frameKey, session]);
+
+    // the set as an id, so the two effects below depend on WHAT it is rather than on the array's
+    // identity. Whether it FITS the realm is asked inside them, never during a render: the answer
+    // changes in an effect (a rebuild), and a render that read it would read it stale.
+    const docRefs = useMemo(() => referencesOf(state.doc), [state.doc]);
+    const refsKey = docRefs.join('|');
+    const fitsRealm = (): boolean => docRefs.every((reference) => bootedRefs.current.has(reference));
+
+    /**
+     * LIVE COMPOSITION: the tree the editor holds goes straight into the preview's page manager and
+     * the application re-renders around it. No reload, so nothing the realm built up is thrown
+     * away — and no window in which the overlay draws geometry of a tree that has already changed.
+     *
+     * What can degrade: a block that appears this way has no server-rendered data waiting for it,
+     * so its queries fetch from the client. That is a Loading flash where a reload would have shown
+     * the server's answer immediately — and the price of never reloading at all.
+     */
+    useEffect(() => {
+      if (!connected || !state.doc || !fitsRealm()) return;
+      command({ t: 'page', page: state.doc });
+    }, [connected, state.doc, refsKey, command]);
+
+    /**
+     * …and the one case that cannot be pushed: a block of a type this realm never loaded. The frame
+     * is rebuilt for it — but only once the draft on disk carries the block, because the shell that
+     * answers `?previewToken` renders the SAVED revision. Until then the preview is one block behind
+     * and says nothing about it, which is the same second the autosave takes anyway.
+     */
+    useEffect(() => {
+      if (state.doc && !state.dirty && !fitsRealm()) setRebuilds((count) => count + 1);
+    }, [refsKey, state.dirty]);
 
     // the agent stops swallowing the application's clicks the moment the inspector is off
     const inspecting = state.inspecting;
@@ -785,7 +840,9 @@ export default defineComponentModule<ICanvasSettings>({
                   className="canvas-view__frame"
                   title={`preview: ${state.pageName} r${state.rev}`}
                   data-preview-src={src}
-                  data-saved-count={state.savedCount}
+                  /* which build of the frame this is: bumped only when the preview cannot be
+                     updated in place, so a save that changes nothing structural leaves it alone */
+                  data-frame-build={rebuilds}
                   src={src} />
           <div className="canvas-view__overlay"
                data-overlay-connected={connected || undefined}

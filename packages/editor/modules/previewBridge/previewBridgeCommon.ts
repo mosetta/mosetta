@@ -11,7 +11,7 @@
 // COORDINATES — every box is viewport-relative, measured inside the iframe. The iframe element in
 // the editor spans exactly that viewport, so the overlay draws the numbers as they arrive: no
 // scroll arithmetic, and no way for the two sides to disagree about the origin of the axes.
-import type { IModuleReference } from '@distrojs/core';
+import type { IModuleReference, IPage } from '@distrojs/core';
 
 /** bumped when the shape below changes incompatibly — an older agent is ignored, not crashed */
 export const PREVIEW_PROTOCOL_VERSION = 1;
@@ -114,4 +114,10 @@ export type TPreviewCommand
   // instead of following a link. Off = the preview behaves like the live page.
   = | { readonly t: 'armed'; readonly armed: boolean }
   | { readonly t: 'measure' }
-  | { readonly t: 'reveal'; readonly nodeId: string };
+  | { readonly t: 'reveal'; readonly nodeId: string }
+  /**
+   * The tree as the editor now holds it, rendered in place of the one the preview booted with.
+   * Only ever sent while the MODULE SET is unchanged: a block of a type this realm never loaded
+   * cannot appear by re-rendering, and that case rebuilds the frame instead.
+   */
+  | { readonly t: 'page'; readonly page: IPage };

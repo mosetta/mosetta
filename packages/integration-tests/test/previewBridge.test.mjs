@@ -9,7 +9,7 @@ import { MessageChannel } from 'node:worker_threads';
 import { JSDOM } from 'jsdom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { previewSlots } from '@distrojs/react/tree';
-import { PreviewAgent } from '../../editor/modules/previewBridge/previewAgent';
+import { PreviewAgent, withAgentNode } from '../../editor/modules/previewBridge/previewAgent';
 import { PREVIEW_HELLO, PREVIEW_PORT, PREVIEW_PROTOCOL_VERSION } from '../../editor/modules/previewBridge/previewBridgeCommon';
 
 const PAGE = `<!doctype html><html><body>
@@ -30,6 +30,8 @@ describe('preview bridge protocol (agent side, jsdom)', () => {
   let events = [];
   let editorPort = null;
   let unregisterSlot = null;
+  /** trees handed to the realm — in the real preview this is the page manager's setCurrentPage */
+  let applied = [];
 
   // long enough for a jsdom animation frame (measurements are coalesced into one) plus the port's
   // own delivery turns
@@ -82,7 +84,8 @@ describe('preview bridge protocol (agent side, jsdom)', () => {
     globalThis.requestAnimationFrame = dom.window.requestAnimationFrame.bind(dom.window);
     globalThis.cancelAnimationFrame = dom.window.cancelAnimationFrame.bind(dom.window);
 
-    agent = new PreviewAgent();
+    applied = [];
+    agent = new PreviewAgent({ applyPage: (page) => applied.push(page) });
     agent.start();
     await settle();
   });
@@ -206,6 +209,35 @@ describe('preview bridge protocol (agent side, jsdom)', () => {
     await settle();
     expect(lastOf('pick'), 'the page background is how one steps out of a selection')
       .toMatchObject({ nodeId: null });
+  });
+
+  it('a new tree is handed to the realm instead of reloading it', async () => {
+    await connect();
+    const page = { id: 'home', reference: 'root', pattern: '/', children: [{ id: 'a', reference: 'x', children: [] }] };
+    editorPort.postMessage({ t: 'page', page });
+    await settle();
+    expect(applied, 'the tree goes where the application reads it from').toHaveLength(1);
+    expect(applied[0].children.map((child) => child.id)).toEqual(['a']);
+  });
+
+  it('the agent survives the trees it is handed — the editor does not know it exists', () => {
+    // the node was attached on the way out, by the render runtime, so no editor document mentions
+    // it: an incoming tree taken literally would unmount the very module that received it
+    const current = {
+      id: 'home',
+      reference: 'root',
+      pattern: '/',
+      ssrRendered: true, // stamped by the shell; lives in the envelope, never in the document
+      children: [
+        { id: 'card', reference: 'card-v1', children: [] },
+        { id: '__distrojsEditorBridge', reference: 'agent-v1', children: [] },
+      ],
+    };
+    const next = { id: 'home', reference: 'root', pattern: '/', children: [{ id: 'card', reference: 'card-v1', children: [] }] };
+    const merged = withAgentNode(current, next, 'agent-v1');
+    expect(merged.children.map((child) => child.id), 'the agent rides on, last as always')
+      .toEqual(['card', '__distrojsEditorBridge']);
+    expect(merged.ssrRendered, 'and what the boot envelope added on top of the document stays').toBe(true);
   });
 
   it('disarming hands the preview back to the application', async () => {

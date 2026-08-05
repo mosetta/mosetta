@@ -10,6 +10,7 @@
 // at the document root, above react's root container, so the application's handlers never run —
 // nothing to undo afterwards.
 import { NODE_ID_ATTRIBUTE, previewSlots, SLOT_ATTRIBUTE, slotKey } from '@distrojs/react/tree';
+import type { IModuleTreeNode, IPage } from '@distrojs/core';
 import {
   INodeBox,
   isPreviewPortOffer,
@@ -70,6 +71,27 @@ function boxOf(element: Element, range: Range): INodeBox | null {
   };
 }
 
+/**
+ * The tree to render after a live update. The editor's document knows nothing of the agent — the
+ * node was attached on the way out, by the render runtime — so an incoming tree would quietly
+ * unmount the very module that received it. What the realm already holds wins twice here: the
+ * agent's own node is carried over, and so is everything the boot envelope added on top of the
+ * document (the catalog slice, the host base, the ssr stamp), which no editor ever sees.
+ */
+export function withAgentNode(current: IPage, next: IPage, agentReference: string): IPage {
+  const arriving = new Set((next.children ?? []).map((child) => child.id));
+  const mine = (current.children ?? []).filter(
+    (child) => child.reference === agentReference && !arriving.has(child.id),
+  );
+  const children: IModuleTreeNode[] = mine.length ? [...(next.children ?? []), ...mine] : (next.children ?? []);
+  return { ...current, ...next, children };
+}
+
+export interface IPreviewAgentOptions {
+  /** what a live tree update does in this realm — in practice the page manager's setCurrentPage */
+  readonly applyPage?: (page: IPage) => void;
+}
+
 export class PreviewAgent {
   private port: MessagePort | null = null;
 
@@ -93,6 +115,8 @@ export class PreviewAgent {
   private readonly mutationObserver = new MutationObserver(() => this.schedule());
 
   private unwatchSlots: (() => void) | null = null;
+
+  constructor(private readonly options: IPreviewAgentOptions = {}) {}
 
   start(): void {
     // not embedded → nobody to talk to (a preview URL opened directly, for instance)
@@ -145,7 +169,12 @@ export class PreviewAgent {
   private onCommand(command: TPreviewCommand): void {
     if (command.t === 'armed') this.armed = command.armed;
     else if (command.t === 'measure') this.schedule();
-    else if (command.t === 'reveal') {
+    else if (command.t === 'page') {
+      // the re-render lands after this turn, so the measurement worth reporting is the one the
+      // mutation observer takes then; this one keeps a layout-only change from going unnoticed
+      this.options.applyPage?.(command.page);
+      this.schedule();
+    } else if (command.t === 'reveal') {
       // scanned rather than selected: node ids come from a content document — any string at all,
       // and a selector built out of one is a quoting accident waiting to happen
       for (const element of document.querySelectorAll(NODE_SELECTOR)) {

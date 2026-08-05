@@ -86,6 +86,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     };
     dom.window.dispatchEvent(greeting);
     await until('the canvas handed the agent a channel', () => agentPort !== null);
+    // …and took it for its own: the port is handed out during the message handler, the state that
+    // says the link is live lands with the render after it
+    await until('the canvas is on the channel', () => q('[data-overlay-connected]') !== null);
     agentPort.onmessage = (message) => agentCommands.push(message.data);
     agentPort.postMessage({
       t: 'geometry',
@@ -281,6 +284,14 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
         .children.find((n) => n.id === 'card')?.children.some((c) => c.id === 'node-1'));
     expect(q(`[data-component="${HEADING}"] [data-action="insert"]`),
       'the picked place is spent — the palette goes quiet again').toBeNull();
+    // a block of a kind this realm never loaded cannot be re-rendered into the running preview:
+    // that one case rebuilds the frame — and only once the draft on disk carries the block, since
+    // the shell behind ?previewToken renders the SAVED revision
+    await until('the frame was rebuilt for the new kind of block', () =>
+      q('[data-canvas="sandbox"] iframe').getAttribute('data-frame-build') === '1');
+    // and the rebuild is not over until the link is: the new frame is a new realm, so the editor
+    // drops the channel it had and waits to be greeted again
+    await until('the rebuilt frame is waiting for its agent', () => q('[data-overlay-connected]') === null);
   });
 
   it('a slot that already holds children offers both of its ends in one control', async () => {
@@ -304,9 +315,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   });
 
   it('action bar: restart builds a fresh frame, full screen covers everything', async () => {
-    const frameKeyOf = () => q('[data-canvas="sandbox"] iframe')?.getAttribute('data-saved-count');
     expect(q('[data-action="restart"]'), 'the bar is there — and with it the room a top label needs').toBeTruthy();
-    expect(frameKeyOf(), 'the frame is the one autosave left behind').toBeTruthy();
+    expect(q('[data-canvas="sandbox"] iframe[data-frame-build]'), 'the frame says which build it is').toBeTruthy();
 
     click(q('[data-action="fullscreen"]'));
     await until('the stage covers everything', () => q('[data-canvas="sandbox"][data-fullscreen]') !== null);
@@ -411,7 +421,10 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 
-  it('inspector form + autosave: 1s lull → draft on disk → preview iframe refreshed', async () => {
+  it('inspector form + autosave: typing reaches the preview live, the frame is not rebuilt', async () => {
+    await connectFakePreview([]);
+    const buildOf = () => q('[data-canvas="sandbox"] iframe').getAttribute('data-frame-build');
+    const build = buildOf();
     // inspector hosts the heading's .editor.tsx form (loaded through the protocol)
     await until('inspector form mounted', () => q('[data-inspector-form="node-1"] input[data-field="text"]') !== null);
     const textInput = q('[data-inspector-form="node-1"] input[data-field="text"]');
@@ -422,13 +435,19 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     textInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     expect(q('[data-dirty]'), 'session marked dirty').toBeTruthy();
 
-    // AUTOSAVE (no save click): after a 1s lull the draft persists itself; the iframe re-keys
+    // LIVE: the edited tree goes over the channel as it is typed — no wait for a save, no reload
+    await until('the typed tree reached the preview', () => agentCommands.some(
+      (command) => command.t === 'page' && JSON.stringify(command.page).includes('Hello Distro'),
+    ));
+
+    // AUTOSAVE (no save click): after a 1s lull the draft persists itself
     await until('autosave persisted the typed settings', () => savedNode()?.settings?.text === 'Hello Distro');
     expect(savedNode().reference, 'node reference persisted').toBe(HEADING);
     expect(savedNode().settings, 'settings persisted (seed + edit)').toEqual({ text: 'Hello Distro', level: 2 });
     await until('dirty cleared by autosave', () => q('[data-dirty]') === null);
-    await until('preview iframe re-keyed after save', () =>
-      Number(q('[data-canvas="sandbox"] iframe')?.getAttribute('data-saved-count') ?? 0) >= 1);
+    // …and the frame it all happened in is the same one: rebuilding is for a module the realm
+    // does not hold, not for every save
+    expect(buildOf(), 'the preview was never rebuilt for any of this').toBe(build);
   });
 
   it('inspector ssr toggle: branch opt-out persisted, uncheck cleans the doc', async () => {
