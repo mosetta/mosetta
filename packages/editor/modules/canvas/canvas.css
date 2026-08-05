@@ -234,8 +234,7 @@
   background: rgb(255 255 255 / 30%);
 }
 
-/* what sits between a pair of ends: the content that would go between them. A flex box of the
-   buttons' own height — left to its baseline, the glyph rode above them. */
+/* what sits between a pair of ends: the content that would go between them */
 .canvas-view__add-glyph {
   display: flex;
   width: 14px;
@@ -243,7 +242,12 @@
   align-items: center;
   justify-content: center;
   color: rgb(255 255 255 / 70%);
-  font-size: 10px;
+}
+
+.canvas-view__add-glyph svg {
+  display: block;
+  width: 10px;
+  height: 10px;
 }
 
 .canvas-view__slot-area {

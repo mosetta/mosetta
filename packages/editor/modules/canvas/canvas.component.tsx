@@ -229,7 +229,13 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
   return { boxes, slots, hoveredId, connected, command, stageRef, overlayRef, frameRef };
 }
 
-function Outline({ box, kind, label }: { box: INodeBox; kind: 'hover' | 'selected'; label?: string }) {
+function Outline({ box, kind, label, size }: {
+  box: INodeBox;
+  kind: 'hover' | 'selected';
+  /** the block's name — dropped on a block too short to carry it without covering itself */
+  label?: string;
+  size?: boolean;
+}) {
   return (
     <div className={`canvas-view__outline canvas-view__outline--${kind}`}
          data-outline={kind}
@@ -237,7 +243,7 @@ function Outline({ box, kind, label }: { box: INodeBox; kind: 'hover' | 'selecte
          style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: `${box.width}px`, height: `${box.height}px` }}>
       {label ? <span className="canvas-view__tag">{label}</span> : null}
       {/* the other corner answers the other question a selection raises: how big is this thing */}
-      {label ? (
+      {size ? (
         <span className="canvas-view__tag canvas-view__tag--size"
               data-outline-size>{Math.round(box.width)}×{Math.round(box.height)}</span>
       ) : null}
@@ -329,11 +335,16 @@ const ADD_BAND_HEIGHT = 18;
  */
 interface IAddOffer {
   readonly key: string;
-  /** the RIGHT edge of what is being inserted into, and its top */
+  /** the edge named by `anchor`, and the top */
   readonly x: number;
   readonly y: number;
+  /** which edge `x` is: the control unfolds away from it. Default 'right'. */
+  readonly anchor?: 'right' | 'left';
   readonly points: readonly IAddPoint[];
 }
+
+/** a block this short has no room to carry a control over its content */
+const ADD_INSIDE_MIN_HEIGHT = 100;
 
 // the control hangs off a corner: a square button per place, a content glyph between a pair
 const ADD_BUTTON_SIZE = 16;
@@ -353,16 +364,32 @@ function InsertionOffer({ offer, chosen, onPick, onHover }: {
   const [hovered, setHovered] = useState<string | null>(null);
   const pair = offer.points.length > 1;
   const hoveredTitle = offer.points.find((point) => point.key === hovered)?.title;
+  const fromRight = (offer.anchor ?? 'right') === 'right';
   return (
+    // the pointer leaves the CONTROL, not a button: crossing the glyph between a pair used to drop
+    // the hover and take the frame with it, and the three of them are one thing to point at
     <div className="canvas-view__add"
          data-add-offer={offer.key}
-         style={{ transform: `translate(${offer.x}px, ${offer.y}px) translateX(-100%)` }}>
+         style={{ transform: `translate(${offer.x}px, ${offer.y}px)${fromRight ? ' translateX(-100%)' : ''}` }}
+         onPointerLeave={() => {
+           setHovered(null); onHover(null);
+         }}>
       {hoveredTitle ? <span className="canvas-view__add-label"
                             data-add-label>{hoveredTitle}</span> : null}
       {offer.points.map((point, index) => (
         <Fragment key={point.key}>
-          {pair && index === 1 ? <span className="canvas-view__add-glyph"
-                                       aria-hidden="true">▤</span> : null}
+          {pair && index === 1 ? (
+            /* the content that would go between the two ends. An svg, not a glyph: a character
+               sits on its own baseline and rode above the buttons whatever the box around it */
+            <span className="canvas-view__add-glyph"
+                  aria-hidden="true">
+              <svg viewBox="0 0 10 10">
+                <path d="M0.5 1.5h9M0.5 5h9M0.5 8.5h9"
+                      stroke="currentColor"
+                      strokeWidth="1.4" />
+              </svg>
+            </span>
+          ) : null}
           <button type="button"
                   className={`canvas-view__plus${chosen(point.at) ? ' canvas-view__plus--active' : ''}`}
                   data-add-point={point.key}
@@ -370,9 +397,6 @@ function InsertionOffer({ offer, chosen, onPick, onHover }: {
                   aria-label={point.title}
                   onPointerEnter={() => {
                     setHovered(point.key); onHover(point);
-                  }}
-                  onPointerLeave={() => {
-                    setHovered(null); onHover(null);
                   }}
                   onClick={() => onPick(point.at)}>+</button>
         </Fragment>
@@ -636,10 +660,15 @@ export default defineComponentModule<ICanvasSettings>({
           // answer. Only the page root, which is no container at all, falls back to a band.
           const intoPage = parent.id === doc.id;
           const name = nameOf(selectedId);
+          // A short block cannot carry a control over its own content — half of it would be
+          // covered, and the corner is crowded already. Below the block, from its left edge, the
+          // control has the page's margin to unfold into and hides nothing.
+          const roomInside = box.height >= ADD_INSIDE_MIN_HEIGHT;
           offers.push({
             key: `beside:${selectedId}`,
-            x: box.x + box.width,
-            y: box.y,
+            x: roomInside ? box.x + box.width : box.x,
+            y: roomInside ? box.y : box.y + box.height,
+            anchor: roomInside ? 'right' : 'left',
             points: [
               pointAt(parent.id, slotName, index, `add before ${name}`,
                 intoPage ? bandBefore(box) : { of: 'container' }),
@@ -738,7 +767,10 @@ export default defineComponentModule<ICanvasSettings>({
                                          kind="hover" /> : null}
                   {selectedBox ? <Outline box={selectedBox}
                                           kind="selected"
-                                          label={shortName(selectedBox.reference)} /> : null}
+                                          size
+                                          label={selectedBox.height >= ADD_INSIDE_MIN_HEIGHT
+                                            ? shortName(selectedBox.reference)
+                                            : undefined} /> : null}
                   {addOffers.map((offer) => (
                     <InsertionOffer key={offer.key}
                                     offer={offer}
