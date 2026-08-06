@@ -1,8 +1,16 @@
+/* The font is set HERE, on the host, because dockview declares none of its own: its tab titles
+   inherit from the page, which for a bare document means the browser's serif default — next to
+   the kit's own blocks that looked like a different application. Inherited by everything the
+   widget draws, and by any panel content that does not state a font itself.
+   The stack is the one the kit's theme states (@distrojs/ui base.css, the canonical copy). It is
+   repeated rather than referenced on purpose: a module's css is its own delivered artifact, and
+   this one does not carry the theme — a page may hold a dock and no other kit block at all. */
 .dock-host {
   height: 100vh;
   width: 100%;
   overflow: hidden;
   background: #f4f4f5;
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
 .dock-panel-body {

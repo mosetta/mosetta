@@ -62,6 +62,10 @@ describe('distrojs-ui dock e2e', () => {
     expect(/(^|[}\n])\s*body\s*[{,]/.test(dockviewCss), 'no UNSCOPED body rule survives (neutralized)').toBe(false);
     const dockCss = fs.readFileSync(path.join(distro, 'modules', DOCK, `${DOCK}.css`), 'utf8');
     expect(dockCss.includes(`.${DOCK} .dock-host`), 'module own css scoped too').toBeTruthy();
+    // dockview states no font of its own, so its tabs would inherit the document's — a bare page
+    // means the browser's serif default next to the kit's own blocks
+    expect(dockCss.includes('font-family:ui-sans-serif') || dockCss.includes('font-family: ui-sans-serif'),
+      'the host states the kit\'s font for everything the widget draws').toBe(true);
   });
 
   it('renders /bench headless: 3 panels from settings, tree children routed into panels by slot', async () => {
