@@ -24,6 +24,7 @@ import { ModuleTreeRoot } from '@distrojs/react/tree';
 import { ProvideClient } from '@distrojs/react/context';
 import { ProvideDi } from '@distrojs/react/di';
 import type { IModuleTreeNode, IPage } from '@distrojs/core';
+import type { DiContainer } from '@distrojs/di';
 
 /** the bubble, in editor pixels */
 const BOX_WIDTH = 320;
@@ -102,13 +103,20 @@ class PreviewBoundary extends Component<{ children: ReactNode }, { failed: boole
   }
 }
 
+interface IPreviewPlan {
+  readonly Custom?: FC;
+  readonly settings: Record<string, unknown>;
+}
+
 /**
- * Loads the facets, then renders the specimen inside a container of its own. Mounted fresh per
- * component (the caller keys it by reference), so nothing of one preview survives into the next.
+ * Loads the facets and builds the container the specimen will render in. Kept OUT of the specimen
+ * itself so the bubble knows whether there is anything to show before it opens the scaler: a
+ * status message must never go through it — at a thumbnail's scale, readable text becomes
+ * three pixels tall.
  */
-function PreviewSpecimen({ reference, hasEditor }: { reference: string; hasEditor: boolean }) {
+function usePreviewPlan(reference: string, hasEditor: boolean) {
   const holder = useDi(MODULES_HOLDER_TOKEN);
-  const [plan, setPlan] = useState<{ Custom?: FC; settings: Record<string, unknown> } | null>(null);
+  const [plan, setPlan] = useState<IPreviewPlan | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -139,30 +147,25 @@ function PreviewSpecimen({ reference, hasEditor }: { reference: string; hasEdito
     headWriter: new NullHeadWriter(),
   }));
 
-  if (failed) return <PreviewFailed />;
-  if (!plan) return <div className="palette-preview__loading">…</div>;
+  return { plan, failed, di };
+}
 
+/** the specimen itself, and nothing else — this is what the scaler contains */
+function PreviewSpecimen({ reference, plan, di }: { reference: string; plan: IPreviewPlan; di: DiContainer }) {
   if (plan.Custom) {
     const { Custom } = plan;
     return (
-      <PreviewBoundary>
-        <ProvideClient>
-          <ProvideDi di={di}>
-            <Custom />
-          </ProvideDi>
-        </ProvideClient>
-      </PreviewBoundary>
+      <ProvideClient>
+        <ProvideDi di={di}>
+          <Custom />
+        </ProvideDi>
+      </ProvideClient>
     );
   }
-
   // the ordinary path: the block as the page would render it, seeded with its own defaults
   const node: IModuleTreeNode = { id: '__preview-node', reference, settings: plan.settings, children: [] };
-  return (
-    <PreviewBoundary>
-      <ModuleTreeRoot di={di}
-                      moduleTreeNode={node} />
-    </PreviewBoundary>
-  );
+  return <ModuleTreeRoot di={di}
+                         moduleTreeNode={node} />;
 }
 
 /** where the bubble goes: beside the row, clamped into the window, beak left on the row's line */
@@ -186,18 +189,29 @@ function place(anchor: IPreviewTarget['anchor']): { top: number; left: number; b
  */
 export function ComponentPreview({ target }: { target: IPreviewTarget }) {
   const [box] = useState(() => place(target.anchor));
+  const { plan, failed, di } = usePreviewPlan(target.reference, target.hasEditor);
   return createPortal(
     <div className={`palette-preview${box.flipped ? ' palette-preview--flipped' : ''}`}
          data-component-preview={target.reference}
          style={{ top: `${box.top}px`, left: `${box.left}px`, width: `${BOX_WIDTH}px`, height: `${BOX_HEIGHT}px` }}>
       <span className="palette-preview__beak"
             style={{ top: `${box.beak}px` }} />
-      <div className="palette-preview__stage"
-           style={{ width: `${VIRTUAL_WIDTH}px`, height: `${BOX_HEIGHT / SCALE}px`, transform: `scale(${SCALE})` }}>
-        <PreviewSpecimen key={target.reference}
-                         reference={target.reference}
-                         hasEditor={target.hasEditor} />
-      </div>
+      {/* the states are drawn in the BUBBLE's own pixels; only the specimen goes through the
+          scaler, where a sentence would come out three pixels tall */}
+      {failed && <PreviewFailed />}
+      {!failed && !plan && <div className="palette-preview__loading">…</div>}
+      {!failed && plan && (
+        // the boundary is OUTSIDE the scaler for the same reason: what it renders is a message
+        <PreviewBoundary>
+          <div className="palette-preview__stage"
+               style={{ width: `${VIRTUAL_WIDTH}px`, height: `${BOX_HEIGHT / SCALE}px`, transform: `scale(${SCALE})` }}>
+            <PreviewSpecimen key={target.reference}
+                             reference={target.reference}
+                             plan={plan}
+                             di={di} />
+          </div>
+        </PreviewBoundary>
+      )}
     </div>,
     document.body,
   );

@@ -333,6 +333,10 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     row.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
     await until('the bubble says what happened instead of showing nothing', () =>
       bubble()?.querySelector('[data-preview-failed]') !== null && bubble()?.querySelector('[data-preview-failed]') !== undefined);
+    // …and says it in the BUBBLE's pixels: the stage is a page scaled down by four, where a
+    // sentence comes out three pixels tall — which is how "it shows nothing" happened before
+    expect(bubble().querySelector('.palette-preview__stage [data-preview-failed]'),
+      'a message never goes through the scaler').toBeNull();
     row.dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, relatedTarget: rootEl }));
     await until('gone with the pointer, like any other preview', () => bubble() === null);
     holder.loadModule = load;

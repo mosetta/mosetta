@@ -1,5 +1,8 @@
-/* Fills whatever box the preview was given, so a failure looks like a deliberate state of the
-   bubble rather than a stray line of text in the corner of it. */
+/* Fills whatever box the preview was given, so a failure looks like a deliberate state rather
+   than a stray line of text in a corner.
+   Sized in PAGE pixels, not in the editor's: this renders as content of the previewed page, and
+   the palette's bubble scales that page down by a factor of four — at 13px the sentence would
+   come out three pixels tall. */
 .preview-fallback {
   display: flex;
   height: 100%;
@@ -7,6 +10,6 @@
   justify-content: center;
   padding: 16px;
   color: #a1a1aa;
-  font: 13px/1.4 ui-sans-serif, system-ui, sans-serif;
+  font: 48px/1.3 ui-sans-serif, system-ui, sans-serif;
   text-align: center;
 }
