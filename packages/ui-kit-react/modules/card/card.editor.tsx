@@ -1,5 +1,4 @@
 import { defineEditorModule } from '@distrojs/react';
-import { DefaultPreviewComponent } from '@distrojs/react/tree';
 import { useSettingsDraft } from '@distrojs/react/hooks';
 import { Input, Text } from '@distrojs/ui';
 import '@distrojs/ui/base.css';
@@ -10,7 +9,7 @@ import { ICardSettings } from './cardCommon';
 
 export default defineEditorModule({
   // stands on its own with its default settings — the common preview says everything
-  PreviewComponent: DefaultPreviewComponent,
+  preview: 'self',
   Component() {
     const { draft, update } = useSettingsDraft<ICardSettings>();
     return (

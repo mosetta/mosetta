@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createAppContainer, PAGE_MANAGER_TOKEN } from '@distrojs/runtime/client';
 import { usePageOf } from '@distrojs/react/context';
 import type { IRootComponentProps } from '../definers';
@@ -16,6 +16,12 @@ export function DefaultRootComponent(props: IRootComponentProps) {
   // a live composition tool puts a new tree (see PageManager), and the first snapshot is that very
   // prop — so the mirror pass renders exactly what the server sent
   const manager = useMemo(() => di.getByToken(PAGE_MANAGER_TOKEN), [di]);
+  // A HOST that mounted this app hands over new trees through the prop (IMountHandle.render), a
+  // live composition tool puts them straight into the manager — and the manager is what everything
+  // below reads either way. Keyed on the prop, so a tree that arrived the other way is not undone.
+  useEffect(() => {
+    manager.setCurrentPage(props.moduleTreeNode as Parameters<typeof manager.setCurrentPage>[0]);
+  }, [manager, props.moduleTreeNode]);
   const moduleTreeNode = usePageOf(manager);
   return (
     <>

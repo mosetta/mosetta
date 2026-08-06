@@ -1,29 +1,29 @@
 // The palette's HOVER PREVIEW: a bubble beside the row, showing what a block looks like.
 //
-// DECLARED, never guessed. A preview exists only where the module's editor facet names a
-// `PreviewComponent` — most say `DefaultPreviewComponent` and are done; whoever needs children or
-// services of their own writes a specimen instead. A block rendered alone, out of any composition,
-// is a guess, and a guess shown as "this is what you are about to place" is worse than no answer.
+// DECLARED AS DATA. A preview exists where the module's editor facet says so — `preview: 'self'`
+// for a block that stands on its own, or a tree for anything richer. Nothing to declare, nothing
+// shown: a block rendered alone out of any composition is a guess, and a guess presented as "this
+// is what you are about to place" is worse than no answer.
 //
-// SIZED BY WHAT IT SHOWS. The box follows its content up to a ceiling and never shrinks while one
-// preview is open. The version before this laid the block out at a page's width and scaled the
-// result into a fixed box: every preview came out an unreadable postage stamp — "guess the width
-// the author meant" does not survive contact with real blocks.
+// MOUNTED, NOT RENDERED (ADR-0034). The editor does not render the specimen with its own react —
+// it hands an element and a tree to a ROOT module and asks it to mount them. That is what keeps
+// the protocol from being react-only: a provider whose blocks are written in something else ships
+// a root of its own, and the same call renders them. The root used here is, in order: the one the
+// preview tree names, the one the block's own library ships, and failing both the editor's.
 //
-// WHERE IT RENDERS. In the editor's realm, in an app container of its own (own DI, own cache,
-// nothing shared) with a head writer that drops everything — a block that sets a page title must
-// not retitle the workbench. The editor's cascade is still around it, which no container fixes;
-// only an isolate would, and that is the storybook's job. Hosting the specimen through the
-// runtime's own mount contract — so the editor need not know react at all — is the step after this.
+// ONE MOUNT, MANY PREVIEWS. The application lives as long as the panel; a new row hands it a new
+// tree (IMountHandle.render → the page manager). No mounting on hover, no empty box while a
+// module loads.
+//
+// SIZED BY WHAT IT SHOWS, up to a ceiling, never shrinking while one preview is open.
 import { createPortal } from 'react-dom';
-import { Component, ErrorInfo, FC, ReactNode, Suspense, useEffect, useRef, useState } from 'react';
-import { createAppContainer, IModule, IModulesHolder, MODULES_HOLDER_TOKEN, NullHeadWriter } from '@distrojs/runtime/client';
+import { useEffect, useRef, useState } from 'react';
+import { IModule, IModulesHolder, MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
 import { useComponent } from '@distrojs/react/hooks';
 import { useDi } from '@distrojs/react/di';
 import { moduleScopeClass } from '@distrojs/react/tree';
-import { ProvideClient, ProvideComponent } from '@distrojs/react/context';
-import { ProvideDi } from '@distrojs/react/di';
-import type { IModuleReference, IPage } from '@distrojs/core';
+import type { IMountHandle, IPreviewTree, IRootComponentModule, TPreviewSpec } from '@distrojs/react';
+import type { IModuleTreeNode } from '@distrojs/core';
 
 /** the bubble grows with its content, between these */
 const MIN_WIDTH = 160;
@@ -36,28 +36,28 @@ const EDGE = 8;
 
 export interface IPreviewTarget {
   readonly reference: string;
-  /** from the catalog: no editor facet, no preview — nothing to load and nothing to ask */
+  /** from the catalog: no editor facet, no declaration — nothing to load and nothing to ask */
   readonly hasEditor: boolean;
+  /** a root module of the block's OWN library, when it ships one (catalog `isRoot`) */
+  readonly libraryRoot?: string;
   /** the hovered row, in window coordinates */
   readonly anchor: { readonly top: number; readonly left: number; readonly right: number };
 }
 
 const editorReferenceOf = (reference: string) => reference.replace('_t_component_', '_t_editor_');
 
-/** the editor's own fallback facet — what a preview that threw shows instead of the exception */
+/** the editor's own root — the one that exists to be hosted (see previewRoot.component.tsx) */
+const previewRootOf = ({ namespace, version }: { namespace: string; version: string }) => `_ns_${namespace}_t_component_n_previewRoot_v_${version}`;
+
+/** what a preview that threw shows instead of the exception — the tree renderer reaches for it */
 const PREVIEW_FALLBACK = '_ns_distrojs-editor_t_component_n_previewFallback_v_0_0_1';
 
-const MODULE_NAME_RE = /^_ns_(?<namespace>.+)_t_(?<type>.+)_n_(?<name>.+)_v_(?<version>.+)$/;
-
-function referenceOf(full: string): IModuleReference | null {
-  const parts = MODULE_NAME_RE.exec(full)?.groups;
-  return parts
-    ? { namespace: parts.namespace, name: parts.name, type: parts.type, version: parts.version }
-    : null;
+interface IComponentFacet {
+  defaultSettings?: () => Record<string, unknown>;
 }
 
 interface IEditorFacet {
-  PreviewComponent?: FC;
+  preview?: TPreviewSpec;
 }
 
 async function loadModule(holder: IModulesHolder, reference: string): Promise<IModule | undefined> {
@@ -65,115 +65,78 @@ async function loadModule(holder: IModulesHolder, reference: string): Promise<IM
   return loaded?.error ? undefined : loaded;
 }
 
-/** the synthetic page a preview renders as: nothing of its own, and a fallback for when it throws */
-const previewPageOf = (reference: string): IPage => ({
-  id: '__preview',
-  reference,
-  pattern: '/',
-  fallback: PREVIEW_FALLBACK,
-  children: [],
-});
-
-function PreviewFailed() {
-  return (
-    <div className="palette-preview__failed"
-         data-preview-failed>Could not render this preview</div>
-  );
+/** the page a specimen is mounted as: its own root, its own fallback, and the specimen inside */
+function previewPage(rootReference: string, children: readonly IModuleTreeNode[]): IModuleTreeNode {
+  return {
+    id: '__preview',
+    reference: rootReference,
+    children: children as IModuleTreeNode[],
+    ...{ pattern: '/', fallback: PREVIEW_FALLBACK },
+  };
 }
 
-/**
- * A preview that throws must not take the palette with it. The tree renderer has a boundary of its
- * own (which is why the synthetic page names a fallback facet), but a specimen renders outside it —
- * and a module that fails to LOAD never reaches a boundary at all.
- */
-class PreviewBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  constructor(props: { children: ReactNode }) {
-    super(props);
-    this.state = { failed: false };
-  }
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  componentDidCatch(_error: Error, _info: ErrorInfo) {
-    // the message belongs in the console the developer already has open, not in the bubble
-  }
-
-  render() {
-    if (this.state.failed) return <PreviewFailed />;
-    return this.props.children;
-  }
-}
-
-type TPreviewState
+type TPlan
   = | { readonly status: 'looking' }
   /** the module says nothing about how it looks alone — then the palette says nothing either */
   | { readonly status: 'none' }
   | { readonly status: 'failed' }
-  | { readonly status: 'ready'; readonly Specimen: FC };
+  | { readonly status: 'ready'; readonly root: IRootComponentModule; readonly tree: IModuleTreeNode };
 
-/** loads the editor facet, and with it the answer to "is there a preview at all" */
-function usePreviewState(reference: string, hasEditor: boolean): TPreviewState {
+/**
+ * Reads the declaration, turns it into a tree, and finds the root that can mount it. Everything
+ * here is data and module loading — no rendering of anyone else's UI.
+ */
+function usePreviewPlan(target: IPreviewTarget | null, self: { namespace: string; version: string }): TPlan {
   const holder = useDi(MODULES_HOLDER_TOKEN);
-  const [state, setState] = useState<TPreviewState>({ status: 'looking' });
+  const [plan, setPlan] = useState<TPlan>({ status: 'looking' });
 
   useEffect(() => {
     let alive = true;
-    if (!hasEditor) {
-      setState({ status: 'none' });
+    if (!target) return undefined;
+    if (!target.hasEditor) {
+      setPlan({ status: 'none' });
       return undefined;
     }
+    setPlan({ status: 'looking' });
     void (async () => {
       try {
-        // the fallback rides along: the tree renderer reads it from the holder WITHOUT loading
-        // (it must not throw while handling an error), so it has to be there before anything fails
-        const [editor] = await Promise.all([
-          loadModule(holder, editorReferenceOf(reference)),
-          loadModule(holder, reference),
+        const [editor, component] = await Promise.all([
+          loadModule(holder, editorReferenceOf(target.reference)),
+          loadModule(holder, target.reference),
+          // the tree renderer reads the fallback from the holder WITHOUT loading (it must not
+          // throw while handling an error), so it has to be there before anything fails
           loadModule(holder, PREVIEW_FALLBACK),
         ]);
-        if (!editor?.module) throw new Error(`preview: the editor facet of ${reference} did not load`);
-        const Specimen = (editor.module as IEditorFacet).PreviewComponent;
-        if (alive) setState(Specimen ? { status: 'ready', Specimen } : { status: 'none' });
+        const spec = (editor?.module as IEditorFacet | undefined)?.preview;
+        if (!spec) {
+          if (alive) setPlan({ status: 'none' });
+          return;
+        }
+        const declared: IPreviewTree = spec === 'self'
+          ? {
+            children: [{
+              id: '__preview-node',
+              reference: target.reference,
+              settings: (component?.module as IComponentFacet | undefined)?.defaultSettings?.() ?? {},
+              children: [],
+            }],
+          }
+          : spec;
+        // whose root: the one the declaration names, the block's own library, or ours
+        const rootReference = declared.reference ?? target.libraryRoot ?? previewRootOf(self);
+        const rootModule = (await loadModule(holder, rootReference))?.module as IRootComponentModule | undefined;
+        if (!rootModule?.mount) throw new Error(`preview: ${rootReference} cannot mount anything`);
+        if (alive) setPlan({ status: 'ready', root: rootModule, tree: previewPage(rootReference, declared.children) });
       } catch {
-        if (alive) setState({ status: 'failed' });
+        if (alive) setPlan({ status: 'failed' });
       }
     })();
     return () => {
       alive = false;
     };
-  }, [holder, reference, hasEditor]);
+  }, [holder, target, self.namespace, self.version]);
 
-  return state;
-}
-
-/**
- * The specimen, in a realm of its own: its own container, its own page (whose fallback catches a
- * module that throws), and the component context that tells DefaultPreviewComponent what it is
- * previewing — so a specimen never has to name itself.
- */
-function PreviewStage({ reference, Specimen }: { reference: string; Specimen: FC }) {
-  const [di] = useState(() => createAppContainer({
-    moduleTreeNode: previewPageOf(reference),
-    // a previewed block writes into no head at all, least of all the workbench's
-    headWriter: new NullHeadWriter(),
-  }));
-  const parsed = referenceOf(reference);
-  if (!parsed) return <PreviewFailed />;
-  return (
-    <ProvideClient>
-      <ProvideDi di={di}>
-        <ProvideComponent reference={parsed}>
-          {/* the module is loaded before the specimen is mounted, but a specimen may reach for
-              another one — and a suspension that escaped here would suspend the palette itself */}
-          <Suspense fallback={null}>
-            <Specimen />
-          </Suspense>
-        </ProvideComponent>
-      </ProvideDi>
-    </ProvideClient>
-  );
+  return plan;
 }
 
 /** where the bubble goes: beside the row, clamped into the window, beak on the row's own line */
@@ -195,15 +158,35 @@ function place(anchor: IPreviewTarget['anchor'], size: { width: number; height: 
  * markup portalled onto the body would otherwise arrive with no styles at all. Pointer-transparent:
  * something to look at, never to reach, so it can never steal the hover that opened it.
  */
-export function ComponentPreview({ target }: { target: IPreviewTarget }) {
-  const state = usePreviewState(target.reference, target.hasEditor);
-  const scope = moduleScopeClass(useComponent().reference);
-  const content = useRef<HTMLDivElement | null>(null);
-  // measured after the specimen renders, and never allowed to shrink while this preview is open:
-  // a box that followed its content downwards would twitch as data arrived
+export function ComponentPreview({ target }: { target: IPreviewTarget | null }) {
+  const self = useComponent().reference;
+  const plan = usePreviewPlan(target, self);
+  const stage = useRef<HTMLDivElement | null>(null);
+  const mounted = useRef<{ handle: IMountHandle; root: IRootComponentModule } | null>(null);
   const [size, setSize] = useState({ width: MIN_WIDTH, height: MIN_HEIGHT });
+
+  // THE application: mounted on first need, handed a new tree afterwards. A different root (a
+  // provider with a binding of its own) means a different application — that one is remounted.
   useEffect(() => {
-    const element = content.current;
+    if (plan.status !== 'ready' || !stage.current) return;
+    if (mounted.current && mounted.current.root !== plan.root) {
+      mounted.current.handle.unmount();
+      mounted.current = null;
+    }
+    if (mounted.current) mounted.current.handle.render(plan.tree);
+    else mounted.current = { root: plan.root, handle: plan.root.mount!(stage.current, { tree: plan.tree }) };
+    setSize({ width: MIN_WIDTH, height: MIN_HEIGHT }); // measured again for the new specimen
+  }, [plan]);
+
+  useEffect(() => () => {
+    mounted.current?.handle.unmount();
+    mounted.current = null;
+  }, []);
+
+  // measured after the specimen renders, and never allowed to shrink while it is shown: a box
+  // that followed its content downwards would twitch as data arrived
+  useEffect(() => {
+    const element = stage.current;
     if (!element || typeof ResizeObserver === 'undefined') return undefined;
     const grow = () => setSize((seen) => ({
       width: Math.min(MAX_WIDTH, Math.max(seen.width, element.scrollWidth)),
@@ -213,31 +196,27 @@ export function ComponentPreview({ target }: { target: IPreviewTarget }) {
     observer.observe(element);
     grow();
     return () => observer.disconnect();
-  }, [state.status]);
+  }, [plan.status]);
 
-  // nothing to show yet, or nothing to show at all: no box, not even an empty one
-  if (state.status === 'looking' || state.status === 'none') return null;
-  const box = place(target.anchor, size);
+  const shown = target !== null && (plan.status === 'ready' || plan.status === 'failed');
+  const box = place(target?.anchor ?? { top: 0, left: 0, right: 0 }, size);
   return createPortal(
-    <div className={scope}
+    <div className={moduleScopeClass(self)}
          style={{ display: 'contents' }}>
+      {/* the application outlives the hover, so the bubble is always in the document and merely
+          hidden — unmounting it on every pointer-out would defeat the point of mounting once */}
       <div className={`palette-preview${box.flipped ? ' palette-preview--flipped' : ''}`}
-           data-component-preview={target.reference}
+           data-component-preview={shown ? target.reference : undefined}
+           hidden={!shown}
            style={{ top: `${box.top}px`, left: `${box.left}px`, width: `${size.width}px`, height: `${size.height}px` }}>
         <span className="palette-preview__beak"
               style={{ top: `${box.beak}px` }} />
+        {plan.status === 'failed' && (
+          <div className="palette-preview__failed"
+               data-preview-failed>Could not render this preview</div>
+        )}
         <div className="palette-preview__content"
-             ref={content}>
-          {state.status === 'failed'
-            ? <PreviewFailed />
-            : (
-              <PreviewBoundary>
-                <PreviewStage key={target.reference}
-                              reference={target.reference}
-                              Specimen={state.Specimen} />
-              </PreviewBoundary>
-            )}
-        </div>
+             ref={stage} />
       </div>
     </div>,
     document.body,

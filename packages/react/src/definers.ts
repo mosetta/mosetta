@@ -10,17 +10,27 @@ export interface IComponentModule<TSettings> extends IWithComponent {
   readonly defaultSettings: () => TSettings;
 }
 
+/**
+ * How a block asks to be SHOWN before it is placed (the palette's hover preview) — as DATA, so
+ * that showing it never requires being written in the host's framework.
+ *
+ * - `'self'` — "me, with my own default settings"; the common answer, and one word long.
+ * - a tree — anything richer: the block with children, inside a wrapper, or under a root module
+ *   of its own (`reference`) which is free to register whatever services the specimen needs.
+ *
+ * No declaration, no preview: a block rendered alone out of any composition is a guess, and a
+ * guess shown as "this is what you are about to place" is worse than no answer.
+ */
+export type TPreviewSpec = 'self' | IPreviewTree;
+
+export interface IPreviewTree {
+  /** root module to mount the specimen with; omitted → the host's own */
+  readonly reference?: string;
+  readonly children: readonly IModuleTreeNode[];
+}
+
 export interface IEditorModule extends IWithComponent {
-  /**
-   * What the editor shows when someone wants to SEE this block before placing it (the palette's
-   * hover preview). Optional: without it the editor renders the component facet itself, seeded
-   * with its own `defaultSettings()`, which is right for a block that stands on its own.
-   *
-   * Write one when a bare block says nothing — it needs children, a surrounding composition, or
-   * services from the application's own DI. Then this is the specimen: whatever it renders IS
-   * the preview.
-   */
-  readonly PreviewComponent?: FC;
+  readonly preview?: TPreviewSpec;
 }
 
 export interface IFallbackModule<TSettings> extends IComponentModule<TSettings> {
@@ -31,17 +41,47 @@ export interface IFallbackModule<TSettings> extends IComponentModule<TSettings> 
 // and a cached server isolate gets a fresh container per request for free.
 export interface IRootComponentProps {
   moduleTreeNode: IModuleTreeNode;
+  /** what the host handed over (see IMountOptions.host); absent for a page's own boot */
+  readonly host?: Record<string, unknown>;
   // stamped by the ssr module during a server render, absent in the browser;
   // the root passes the WHOLE props object into createAppContainer so the channel rides along
   readonly ssrChannel?: ISsrRenderChannel;
 }
 
+/** what a host hands over when it asks for a tree to be put somewhere */
+export interface IMountOptions {
+  /** an ordinary page document: the root's chrome plus its children */
+  readonly tree: IModuleTreeNode;
+  /**
+   * Contracts the HOST provides to what it mounts, as data under string names — never tokens
+   * (an object of one package) and never a react context (visible only to the same react). The
+   * binding puts them where its own modules can read them.
+   */
+  readonly host?: Record<string, unknown>;
+}
+
+export interface IMountHandle {
+  /** put a different tree in the same application, without building it again */
+  render(tree: IModuleTreeNode): void;
+  unmount(): void;
+}
+
 // The ROOT component module: an ordinary component facet whose Component is the page
-// tree's root (chrome around the tree; DI is born inside it). There is NO browser-mount member —
-// mounting lives in the module's SCRIPT facet (`startAndMount()` from @distrojs/runtime/react,
-// or a custom facet body); the ssr facet renders this same Component into #root.
+// tree's root (chrome around the tree; DI is born inside it) — and, optionally, the way to PUT
+// that tree somewhere.
+//
+// `mount` exists because rendering a distribution must not require being the page: a host (the
+// editor previewing a block, a panel showing a settings form) has an element and a tree, and asks
+// the root — the only thing that knows how to render its own tree — to do it. The page's own boot
+// goes through the very same call, from the script facet.
+//
+// It is NOT filled in by the definer: this file is imported by every component facet, and a react
+// implementation would drag react-dom into the closure of every block. The react binding hands out
+// a ready pair instead (`defaultReactRoot` / `reactRoot(...)` from @distrojs/react/start).
+// A root without `mount` stays legal — its page boots as before; it simply cannot be hosted.
 export interface IRootComponentModule {
   Component: FC<IRootComponentProps>;
+  mount?: (element: HTMLElement, options: IMountOptions) => IMountHandle;
 }
 
 export function defineRootComponentModule(module: IRootComponentModule) {

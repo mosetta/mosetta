@@ -74,6 +74,12 @@ export default defineComponentModule({
         : [...collapsed.value, branch]);
     };
 
+    // a block's OWN library may ship a root module (the catalog marks one), and that root is who
+    // knows how to render its blocks — a provider on another binding is hosted through it
+    const libraryRootOf = (component: ICatalogEntry) => result.components.find((entry) => entry.isRoot
+      && entry.reference.namespace === component.reference.namespace
+      && entry.reference.version === component.reference.version)?.id;
+
     const armPreview = (component: ICatalogEntry, row: HTMLElement) => {
       if (previewTimer.current !== null) clearTimeout(previewTimer.current);
       // a preview is DECLARED on the editor facet; without one there is nothing to load and
@@ -81,7 +87,12 @@ export default defineComponentModule({
       if (!component.hasEditor) return;
       const { top, left, right } = row.getBoundingClientRect();
       previewTimer.current = setTimeout(
-        () => setPreview({ reference: component.id, hasEditor: component.hasEditor, anchor: { top, left, right } }),
+        () => setPreview({
+          reference: component.id,
+          hasEditor: component.hasEditor,
+          libraryRoot: libraryRootOf(component),
+          anchor: { top, left, right },
+        }),
         PREVIEW_DELAY_MS,
       );
     };
@@ -173,7 +184,9 @@ export default defineComponentModule({
             </li>
           ))}
         </ul>
-        {preview && <ComponentPreview target={preview} />}
+        {/* always rendered: the preview application lives as long as the panel, and a new row
+            only hands it a new tree (ADR-0034) */}
+        <ComponentPreview target={preview} />
       </div>
     );
   },

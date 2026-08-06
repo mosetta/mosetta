@@ -323,6 +323,14 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(bubble().closest('._ns_distrojs-editor_t_component_n_palette_v_0_0_1'),
       'the portal carries the module scope its css is written against').toBeTruthy();
 
+    // the SAME application serves the next row — the tree is handed over, not mounted again
+    // (a remount would have to load and boot everything a second time)
+    const textRow = q(`[data-component="${TEXT}"]`);
+    textRow.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
+    await until('the next block takes its place in the bubble', () =>
+      bubble()?.getAttribute('data-component-preview') === TEXT && bubble().textContent.includes('Text'));
+    textRow.dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, relatedTarget: rootEl }));
+
     row.dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, relatedTarget: rootEl }));
     await until('and it goes with the pointer', () => bubble() === null);
 
