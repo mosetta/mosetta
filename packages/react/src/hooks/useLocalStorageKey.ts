@@ -1,6 +1,23 @@
 import { useEffect, useState } from 'react';
 import { useForceRerender } from './useForceRerender';
 
+/**
+ * A value kept in the browser's local storage — an arrangement or a preference, never content.
+ *
+ * The store is taken from the WINDOW this component renders in, not from the bare global: a host
+ * may run a tree in another realm (the editor previews a block; a test drives a jsdom window it
+ * did not publish globally), and a bare `localStorage` reference is then a ReferenceError instead
+ * of a preference. Where there is no window at all — a server render — the initial value stands
+ * and nothing is written; the first client render agrees with it, so hydration is unaffected.
+ */
+function storage(): Storage | null {
+  try {
+    return typeof window === 'undefined' ? null : window.localStorage;
+  } catch {
+    return null; // a document that denies storage (sandboxed iframe, blocked cookies)
+  }
+}
+
 export function useLocalStorageKey<T>(key: string, initialValue: T) {
   const [firstRender, setFirstRender] = useState(true);
   const { rerender } = useForceRerender(key);
@@ -8,13 +25,13 @@ export function useLocalStorageKey<T>(key: string, initialValue: T) {
   function setValueToStorage(value: T) {
     const serialized = JSON.stringify(value);
 
-    localStorage.setItem(key, serialized);
+    storage()?.setItem(key, serialized);
 
     return serialized;
   }
 
   function getValueFromStorage(): T {
-    let rawValue = localStorage.getItem(key);
+    let rawValue = storage()?.getItem(key);
 
     if (!rawValue) {
       rawValue = setValueToStorage(initialValue);

@@ -25,11 +25,48 @@
   padding: 0;
 }
 
-/* one branch per provider namespace at a version */
+/* One branch per provider namespace at a version — and a button, because it folds. A whole
+   provider is a lot of rows to scroll past when the block you want is in the next one. */
 .palette__branch-title {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 4px;
   padding: 3px 10px;
+  border: 0;
+  background: none;
   color: #3f3f46;
+  font: inherit;
   font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.palette__branch-title:hover {
+  background: #f4f4f5;
+}
+
+/* points down when the branch is open, right when it is folded — the fold is the state, the
+   chevron only reports it */
+.palette__chevron {
+  display: flex;
+  width: 10px;
+  height: 10px;
+  align-items: center;
+  justify-content: center;
+  color: #a1a1aa;
+  transform: rotate(90deg);
+  transition: transform 120ms ease;
+}
+
+.palette__branch[data-collapsed] .palette__chevron {
+  transform: rotate(0deg);
+}
+
+.palette__chevron svg {
+  display: block;
+  width: 10px;
+  height: 10px;
 }
 
 /* the row keeps its height whether or not it carries an action: the button appears the moment a
@@ -133,4 +170,63 @@
   .palette--waiting {
     animation: none;
   }
+}
+
+/* THE PREVIEW BUBBLE. In a portal on the document body — the panel scrolls and clips, and this
+   has to leave the dock entirely — so it is positioned in WINDOW coordinates and given a z-index
+   above the dock but below a full-screen preview (which owns the screen outright).
+   Pointer-transparent: it is to be looked at, never reached, and so can never steal the hover
+   that opened it. */
+.palette-preview {
+  position: fixed;
+  z-index: 2147482000;
+  overflow: hidden;
+  border: 1px solid #e4e4e7;
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  pointer-events: none;
+
+  /* the panel's own font and size are the EDITOR's; a block previewed inside them would inherit
+     a look it will never have on a page. This is as close to "no inherited styles" as the
+     bubble can honestly get. */
+  color: #18181b;
+  font: 16px/1.5 ui-sans-serif, system-ui, sans-serif;
+}
+
+/* the beak, on the row's own line: a square turned 45°, showing the two sides that face out */
+.palette-preview__beak {
+  position: absolute;
+  left: -5px;
+  width: 8px;
+  height: 8px;
+  border-bottom: 1px solid #e4e4e7;
+  border-left: 1px solid #e4e4e7;
+  background: #ffffff;
+  transform: rotate(45deg);
+}
+
+.palette-preview--flipped .palette-preview__beak {
+  right: -5px;
+  left: auto;
+  border-top: 1px solid #e4e4e7;
+  border-right: 1px solid #e4e4e7;
+  border-bottom: 0;
+  border-left: 0;
+}
+
+/* The block is rendered at a PAGE's width and scaled into the box, not squeezed into it: laid out
+   at the bubble's own width it would be a phone-sized rendering of something authored for a page. */
+.palette-preview__stage {
+  transform-origin: top left;
+}
+
+.palette-preview__loading,
+.palette-preview__failed {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  color: #a1a1aa;
+  font-size: 40px; /* scaled down with everything else on the stage */
 }

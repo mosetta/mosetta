@@ -29,6 +29,7 @@ const root = path.resolve(here, '..', '..', '..', '..', 'apps', 'online-store');
 const distro = path.join(root, 'dist', 'public');
 const require = createRequire(import.meta.url);
 const HEADING = '_ns_distrojs-ui_t_component_n_heading_v_0_0_1';
+const TEXT = '_ns_distrojs-ui_t_component_n_text_v_0_0_1';
 const HOLDER = '__distrojsModules__';
 
 describe('workbench e2e (draft → insert → configure → preview → autosave → publish)', () => {
@@ -292,6 +293,49 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // and the rebuild is not over until the link is: the new frame is a new realm, so the editor
     // drops the channel it had and waits to be greeted again
     await until('the rebuilt frame is waiting for its agent', () => q('[data-overlay-connected]') === null);
+  });
+
+  it('palette: a provider branch folds away, and remembers being folded', async () => {
+    const branch = '[data-branch="distrojs-ui@0.0.1"]';
+    expect(q(`${branch} [data-component="${HEADING}"]`), 'the branch starts open').toBeTruthy();
+    click(q(`${branch} [data-action="toggle-branch"]`));
+    await until('the branch folded', () => q(`${branch} [data-component="${HEADING}"]`) === null);
+    expect(q(`${branch}[data-collapsed]`), 'and says so').toBeTruthy();
+    // an arrangement of the workbench, like the dock's own layout — never content
+    expect(dom.window.localStorage.getItem('distrojs-editor:palette-collapsed'))
+      .toContain('distrojs-ui@0.0.1');
+    click(q(`${branch} [data-action="toggle-branch"]`));
+    await until('and opens again', () => q(`${branch} [data-component="${HEADING}"]`) !== null);
+  });
+
+  it('palette: holding a component shows it, rendered from its own defaults', async () => {
+    // the bubble lives in a PORTAL on the document body — the panel it belongs to clips its own
+    // content, and this has to leave the dock entirely
+    const bubble = () => dom.window.document.querySelector('[data-component-preview]');
+    const row = q(`[data-component="${HEADING}"]`);
+    row.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
+    await until('the preview appears once the row is held', () => bubble() !== null);
+    await until('with the block itself inside it', () => bubble().textContent.includes('Heading'));
+    expect(bubble().getAttribute('data-component-preview')).toBe(HEADING);
+
+    row.dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, relatedTarget: rootEl }));
+    await until('and it goes with the pointer', () => bubble() === null);
+  });
+
+  it('palette: a preview that cannot be rendered says so', async () => {
+    const holder = globalThis[HOLDER];
+    const load = holder.loadModule;
+    holder.loadModule = (reference) => (reference === TEXT
+      ? Promise.reject(new Error('the module refuses to load'))
+      : load(reference));
+    const bubble = () => dom.window.document.querySelector('[data-component-preview]');
+    const row = q(`[data-component="${TEXT}"]`);
+    row.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
+    await until('the bubble says what happened instead of showing nothing', () =>
+      bubble()?.querySelector('[data-preview-failed]') !== null && bubble()?.querySelector('[data-preview-failed]') !== undefined);
+    row.dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, relatedTarget: rootEl }));
+    await until('gone with the pointer, like any other preview', () => bubble() === null);
+    holder.loadModule = load;
   });
 
   it('a slot that already holds children offers both of its ends in one control', async () => {

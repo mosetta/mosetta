@@ -33,6 +33,17 @@ export const HEAD_KEY_ATTRIBUTE = 'data-distro-head-key';
 export const ACTION_CACHE_HEAD_KEY = 'distro-action-cache';
 export const RESERVED_HEAD_KEYS: ReadonlySet<string> = new Set([ACTION_CACHE_HEAD_KEY]);
 
+/**
+ * Writes nothing. For a host that renders SOMEONE ELSE'S module inside its own document — the
+ * editor previewing a block from the catalog — where a `useAddToHead` in that module would
+ * otherwise retitle the host's page or overwrite its meta.
+ */
+export class NullHeadWriter implements IHeadWriter {
+  addToHead(): void {
+    // deliberate: the module renders, its head writes are dropped
+  }
+}
+
 export class DomHeadWriter implements IHeadWriter {
   addToHead(key: string, tag: string, attributes: Record<string, string>, html?: string): void {
     if (typeof document === 'undefined') return;

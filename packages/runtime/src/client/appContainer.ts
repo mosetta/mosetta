@@ -2,7 +2,7 @@ import { DiContainer } from '@distrojs/di';
 import type { IModuleTreeNode, IPage } from '@distrojs/core';
 import { DefaultPageManager, PAGE_MANAGER_TOKEN } from './pageManager';
 import { IModulesHolder, MODULES_HOLDER_TOKEN, SSR_RENDER_CHANNEL_TOKEN } from './tokens';
-import { DomHeadWriter, HEAD_WRITER_TOKEN, ISsrRenderChannel } from './headWriter';
+import { DomHeadWriter, HEAD_WRITER_TOKEN, IHeadWriter, ISsrRenderChannel } from './headWriter';
 
 // The WELL-KNOWN global the modules holder lives under. The browser bootstrap
 // (@distrojs/runtime) publishes it, the server ssr module publishes its isolate twin — the app
@@ -25,6 +25,12 @@ export interface ICreateAppContainerOptions {
   // present ONLY during a server render — the ssr module threads its per-request head channel
   // through the Component prop; pass the WHOLE props object so it rides along
   ssrChannel?: ISsrRenderChannel;
+  /**
+   * Where the tree's head writes go, when the default is wrong. A page writes into its own
+   * document; a HOST that renders someone else's module inside ITS document (the editor
+   * previewing a block) must not let those writes reach its own head — see NullHeadWriter.
+   */
+  headWriter?: IHeadWriter;
 }
 
 // The BASE registrations every app root needs (modules holder + page manager). Created INSIDE the
@@ -33,13 +39,14 @@ export interface ICreateAppContainerOptions {
 // isolate. App-specific services (e.g. registerServerActionClient) are added by the app right
 // after this call, in the same initializer. MUST stay pure: React StrictMode double-invokes
 // useState initializers in dev.
-export function createAppContainer({ moduleTreeNode, ssrChannel }: ICreateAppContainerOptions): DiContainer {
+export function createAppContainer({ moduleTreeNode, ssrChannel, headWriter }: ICreateAppContainerOptions): DiContainer {
   const di = new DiContainer();
   di.registerValueOfToken(MODULES_HOLDER_TOKEN, extractClientModulesHolder(MODULES_HOLDER_GLOBAL));
   // page manager → usePage()/the fallback path (ComponentErrorHandler reads page.fallback)
   di.registerValueOfToken(PAGE_MANAGER_TOKEN, new DefaultPageManager(moduleTreeNode as IPage));
-  // head writing: the server channel when rendering server-side, the DOM twin otherwise
-  di.registerValueOfToken(HEAD_WRITER_TOKEN, ssrChannel ?? new DomHeadWriter());
+  // head writing: what the host asked for, else the server channel when rendering server-side,
+  // else the DOM twin
+  di.registerValueOfToken(HEAD_WRITER_TOKEN, headWriter ?? ssrChannel ?? new DomHeadWriter());
   // the channel as plain DATA — lazily-wired slices read it to pick their env
   di.registerValueOfToken(SSR_RENDER_CHANNEL_TOKEN, ssrChannel ?? null);
   return di;

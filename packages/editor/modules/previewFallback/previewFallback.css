@@ -1,0 +1,12 @@
+/* Fills whatever box the preview was given, so a failure looks like a deliberate state of the
+   bubble rather than a stray line of text in the corner of it. */
+.preview-fallback {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  color: #a1a1aa;
+  font: 13px/1.4 ui-sans-serif, system-ui, sans-serif;
+  text-align: center;
+}

@@ -10,7 +10,18 @@ export interface IComponentModule<TSettings> extends IWithComponent {
   readonly defaultSettings: () => TSettings;
 }
 
-export interface IEditorModule extends IWithComponent {}
+export interface IEditorModule extends IWithComponent {
+  /**
+   * What the editor shows when someone wants to SEE this block before placing it (the palette's
+   * hover preview). Optional: without it the editor renders the component facet itself, seeded
+   * with its own `defaultSettings()`, which is right for a block that stands on its own.
+   *
+   * Write one when a bare block says nothing — it needs children, a surrounding composition, or
+   * services from the application's own DI. Then this is the specimen: whatever it renders IS
+   * the preview.
+   */
+  readonly PreviewComponent?: FC;
+}
 
 export interface IFallbackModule<TSettings> extends IComponentModule<TSettings> {
 }

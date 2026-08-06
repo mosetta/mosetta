@@ -1,11 +1,14 @@
 import { MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
 import { defineComponentModule } from '@distrojs/react';
 import { useDi } from '@distrojs/react/di';
+import { useLocalStorageKey } from '@distrojs/react/hooks';
 import { useServerAction } from '@distrojs/react/server-action';
 import './palette.css';
+import { useEffect, useRef, useState } from 'react';
 import { ICatalogEntry } from '@distrojs/content';
 import { listComponentsToken } from '../content/contentCommon';
 import { useEditingSession } from '../content/useEditingSession';
+import { ComponentPreview, IPreviewTarget } from './componentPreview';
 
 // The component palette: the REAL provider catalog (public/modules.json via the `content` server
 // module). Stage 5: clicking an item INSERTS a node into the edited draft — the
@@ -15,11 +18,34 @@ interface IComponentModuleShape {
   defaultSettings?: () => Record<string, unknown>;
 }
 
+/** which branches the user folded away — an arrangement, like the dock's; never content */
+const COLLAPSED_KEY = 'distrojs-editor:palette-collapsed';
+
+/**
+ * How long a row must be held before its preview appears. Sweeping the list would otherwise mount
+ * a module tree per row it passed under — and fire whatever those modules ask their server for.
+ */
+const PREVIEW_DELAY_MS = 200;
+
 export default defineComponentModule({
   Component: () => {
     const catalog = useServerAction({ token: listComponentsToken, input: {} });
     const holder = useDi(MODULES_HOLDER_TOKEN);
     const { session, state } = useEditingSession();
+    const collapsed = useLocalStorageKey<string[]>(COLLAPSED_KEY, []);
+    const [preview, setPreview] = useState<IPreviewTarget | null>(null);
+    const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const dropPreview = () => {
+      if (previewTimer.current !== null) clearTimeout(previewTimer.current);
+      previewTimer.current = null;
+      setPreview(null);
+    };
+    // a preview outlives neither the panel nor a scroll of the list: it is placed once, in window
+    // coordinates, and a row that moved under it would leave it pointing at nothing
+    useEffect(() => () => {
+      if (previewTimer.current !== null) clearTimeout(previewTimer.current);
+    }, []);
 
     if (catalog.isLoading()) return <div className="palette palette__loading">Loading catalog…</div>;
     if (catalog.isError()) {
@@ -38,6 +64,23 @@ export default defineComponentModule({
       const mod = loaded?.module as IComponentModuleShape | undefined;
       const settings = mod?.defaultSettings ? mod.defaultSettings() : {};
       session.insertNode(full, settings);
+    };
+
+    const isCollapsed = (branch: string) => collapsed.value.includes(branch);
+    const toggleBranch = (branch: string) => {
+      dropPreview();
+      collapsed.setValue(isCollapsed(branch)
+        ? collapsed.value.filter((name) => name !== branch)
+        : [...collapsed.value, branch]);
+    };
+
+    const armPreview = (component: ICatalogEntry, row: HTMLElement) => {
+      if (previewTimer.current !== null) clearTimeout(previewTimer.current);
+      const { top, left, right } = row.getBoundingClientRect();
+      previewTimer.current = setTimeout(
+        () => setPreview({ reference: component.id, hasEditor: component.hasEditor, anchor: { top, left, right } }),
+        PREVIEW_DELAY_MS,
+      );
     };
 
     // The place picked in the preview ("+" on a slot) is what an insert needs: without one there is
@@ -63,7 +106,8 @@ export default defineComponentModule({
       // dock-panel-flush: the panel's own padding goes away, so the waiting frame can run along
       // its inner edge instead of floating inside a gutter
       <div className={`palette dock-panel-flush${point ? ' palette--waiting' : ''}`}
-           data-palette-waiting={point ? `${point.parentId}:${point.slot}` : undefined}>
+           data-palette-waiting={point ? `${point.parentId}:${point.slot}` : undefined}
+           onScroll={dropPreview}>
         {!state.inspecting && (
           <div className="palette__warning"
                data-palette-warning>
@@ -77,31 +121,53 @@ export default defineComponentModule({
           {[...groups].map(([branch, components]) => (
             <li key={branch}
                 className="palette__branch"
-                data-branch={branch}>
-              <div className="palette__branch-title">{branch}</div>
-              <ul className="palette__leaves">
-                {components.map((c) => (
-                  <li key={c.id}
-                      className="palette__item"
-                      data-component={c.id}
-                      data-has-editor={c.hasEditor}>
-                    <span className="palette__name">{c.reference.name}</span>
-                    {point && (
-                      <button type="button"
-                              className="palette__insert"
-                              data-action="insert"
-                              onClick={() => {
-                                void insert(c.id);
-                              }}>
-                        insert into {point.parentId}
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
+                data-branch={branch}
+                data-collapsed={isCollapsed(branch) || undefined}>
+              <button type="button"
+                      className="palette__branch-title"
+                      data-action="toggle-branch"
+                      aria-expanded={!isCollapsed(branch)}
+                      onClick={() => toggleBranch(branch)}>
+                <span className="palette__chevron"
+                      aria-hidden="true">
+                  <svg viewBox="0 0 10 10">
+                    <path d="M3 1.5L6.5 5L3 8.5"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.6" />
+                  </svg>
+                </span>
+                {branch}
+              </button>
+              {!isCollapsed(branch) && (
+                <ul className="palette__leaves">
+                  {components.map((c) => (
+                    <li key={c.id}
+                        className="palette__item"
+                        data-component={c.id}
+                        data-has-editor={c.hasEditor}
+                        onMouseEnter={(e) => armPreview(c, e.currentTarget)}
+                        onMouseLeave={dropPreview}>
+                      <span className="palette__name">{c.reference.name}</span>
+                      {point && (
+                        <button type="button"
+                                className="palette__insert"
+                                data-action="insert"
+                                onClick={() => {
+                                  dropPreview();
+                                  void insert(c.id);
+                                }}>
+                          insert into {point.parentId}
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </li>
           ))}
         </ul>
+        {preview && <ComponentPreview target={preview} />}
       </div>
     );
   },
