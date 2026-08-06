@@ -49,8 +49,8 @@ const editorReferenceOf = (reference: string) => reference.replace('_t_component
 /** the editor's own root — every root can host, so this is simply ours (ADR-0034 §5) */
 const previewRootOf = ({ namespace, version }: { namespace: string; version: string }) => `_ns_${namespace}_t_component_n_page_v_${version}`;
 
-/** what a preview that threw shows instead of the exception — the tree renderer reaches for it */
-const PREVIEW_FALLBACK = '_ns_distrojs-editor_t_component_n_previewFallback_v_0_0_1';
+/** what anything the editor HOSTED shows when it threw — the tree renderer reaches for it */
+const HOST_FALLBACK = '_ns_distrojs-editor_t_component_n_hostFallback_v_0_0_1';
 
 interface IComponentFacet {
   defaultSettings?: () => Record<string, unknown>;
@@ -71,7 +71,7 @@ function previewPage(rootReference: string, children: readonly IModuleTreeNode[]
     id: '__preview',
     reference: rootReference,
     children: children as IModuleTreeNode[],
-    ...{ pattern: '/', fallback: PREVIEW_FALLBACK },
+    ...{ pattern: '/', fallback: HOST_FALLBACK },
   };
 }
 
@@ -105,7 +105,7 @@ function usePreviewPlan(target: IPreviewTarget | null, self: { namespace: string
           loadModule(holder, target.reference),
           // the tree renderer reads the fallback from the holder WITHOUT loading (it must not
           // throw while handling an error), so it has to be there before anything fails
-          loadModule(holder, PREVIEW_FALLBACK),
+          loadModule(holder, HOST_FALLBACK),
         ]);
         const spec = (editor?.module as IEditorFacet | undefined)?.preview;
         if (!spec) {

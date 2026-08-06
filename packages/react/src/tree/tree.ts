@@ -13,7 +13,6 @@ export {
   ProvideError,
   ProvidePreview,
   ProvideSettings,
-  ProvideSettingsDraft,
   ServerRenderScope,
 } from '@distrojs/react/context';
 export type { IProvidedChild, IWithError, ISlotDeclaration } from '@distrojs/react/context';

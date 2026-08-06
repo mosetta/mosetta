@@ -1,0 +1,28 @@
+// What the editor shows in place of anything it HOSTED that failed to render — a block's preview
+// in the palette, a settings form in the inspector.
+//
+// A fallback FACET rather than a message hard-coded into a panel: what a host mounts renders
+// through the ordinary tree renderer, so a module that throws is caught by the ordinary error
+// boundary — which renders the page's fallback. Every synthetic page the editor mounts names this
+// one, and what cannot render says so in the editor's words instead of the exception's.
+import { defineFallbackModule } from '@distrojs/react';
+import { useError } from '@distrojs/react/hooks';
+import './hostFallback.css';
+
+export default defineFallbackModule({
+  Component() {
+    const error = useError();
+    return (
+      // the message is for a content manager; the exception itself is one hover away, for whoever
+      // wrote the block
+      <div className="host-fallback"
+           data-host-failed
+           title={error?.message ?? ''}>
+        Could not render this
+      </div>
+    );
+  },
+  defaultSettings() {
+    return {};
+  },
+});

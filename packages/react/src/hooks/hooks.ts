@@ -11,8 +11,9 @@ export {
   usePage,
   useSettings,
   useSettingsDraft,
+  SETTINGS_DRAFT_CONTRACT,
 } from '@distrojs/react/context';
-export type { ISettingsDraft, IProvidedChild, IChildrenSlot } from '@distrojs/react/context';
+export type { ISettingsDraft, ISettingsDraftContract, IProvidedChild, IChildrenSlot } from '@distrojs/react/context';
 export { useModule } from './useModule';
 export { useAddToHead } from './useAddToHead';
 export { useLocalStorageKey } from './useLocalStorageKey';
