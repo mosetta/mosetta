@@ -99,7 +99,16 @@ function withSettings(tree: IPage, id: string, settings: Record<string, unknown>
   return transform(tree);
 }
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 20));
+const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+/** waits for what the render actually produced — a fixed delay is a race on a busy machine */
+async function waitFor(what: string, done: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 300; attempt++) {
+    if (done()) return;
+    await tick();
+  }
+  throw new Error(`timeout waiting for ${what}`);
+}
 
 export async function run(): Promise<{ mounted: Record<string, number>; afterEdit: Record<string, number> }> {
   (globalThis as unknown as Record<string, unknown>)[MODULES_HOLDER_GLOBAL] = {
@@ -109,12 +118,16 @@ export async function run(): Promise<{ mounted: Record<string, number>; afterEdi
   document.body.appendChild(host);
   const tree = page();
   createRoot(host).render(<DefaultRootComponent moduleTreeNode={tree} />);
-  await flush();
+  // the LAST node of the tree on screen means every one before it is too, and the probe has by
+  // then handed over the manager
+  await waitFor('the page to mount', () => manager !== null && host.textContent!.includes('right-2'));
+  await tick();
   const mounted = { ...renders };
 
   // ONE node's settings change — the live update the editor sends on every keystroke
   manager!.setCurrentPage(withSettings(tree, 'left-1', { id: 'left-1', text: 'typed' }));
-  await flush();
+  await waitFor('the edit to land', () => host.textContent!.includes('typed'));
+  await tick();
   const afterEdit: Record<string, number> = {};
   for (const [name, total] of Object.entries(renders)) afterEdit[name] = total - (mounted[name] ?? 0);
   return { mounted, afterEdit };

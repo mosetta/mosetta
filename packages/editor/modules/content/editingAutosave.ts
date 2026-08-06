@@ -1,0 +1,101 @@
+// Keeping the DRAFT ON DISK close to the session — a service of the workbench, not of a panel.
+//
+// It used to be an effect inside the tree panel, which made persistence a property of a piece of
+// UI: closing that tab took the layout's panel out of the tree, unmounted the module, and the
+// draft quietly stopped being written. The session is shared through DI precisely because it
+// belongs to no panel — whoever renders first brings it into being and everyone else pokes at it —
+// and what keeps it on disk belongs at the same level.
+//
+// Written against the DI surface of server actions rather than the react hook: a mutation handle
+// (`createManual`) is a plain subscribe/snapshot pair, and cache invalidation rides along exactly
+// as it does for a panel's own mutation.
+import { DiContainer, SingleDiToken } from '@distrojs/di';
+import { EditingSession, IPageDoc } from '@distrojs/content';
+import { fullServerModuleId } from '@distrojs/server-action/core';
+import {
+  ensureServerActionClient,
+  IServerDataHandle,
+  SERVER_DATA_MANAGER,
+} from '@distrojs/server-action/client';
+import type { IModuleReference } from '@distrojs/core';
+import { ContentActionResult, savePageDraftToken } from './contentCommon';
+
+/** how long the session has to stay still before the draft is worth writing */
+const LULL_MS = 1000;
+
+type TSaveInput = { name: string; rev: number; page: IPageDoc };
+type TSaveOutput = ContentActionResult<{ warnings: string[] }>;
+
+export class EditingAutosave {
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  /** the document the request in flight is carrying — only IT can be called saved when it lands */
+  private sent: IPageDoc | null = null;
+
+  constructor(
+    private readonly session: EditingSession,
+    private readonly handle: IServerDataHandle<TSaveOutput, TSaveInput>,
+  ) {
+    this.session.subscribe(this.onSessionChanged);
+    this.handle.subscribe(this.onSaveSettled);
+  }
+
+  /**
+   * Every change re-arms the timer, so a burst of keystrokes costs ONE write, a second after the
+   * last of them. A save already in flight is left alone: whatever came after it keeps the session
+   * dirty, and the landing re-arms.
+   */
+  private readonly onSessionChanged = (): void => {
+    const state = this.session.snapshot();
+    if (!state.dirty || !state.doc || this.sent) return;
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = setTimeout(this.save, LULL_MS);
+  };
+
+  private readonly save = (): void => {
+    this.timer = null;
+    const { doc, pageName, rev, dirty } = this.session.snapshot();
+    if (!dirty || !doc || pageName === null || rev === null) return;
+    this.sent = doc;
+    this.handle.snapshot().start!({ name: pageName, rev, page: doc });
+  };
+
+  private readonly onSaveSettled = (): void => {
+    const data = this.handle.snapshot();
+    if (data.isLoading() || !this.sent) return;
+    const sent = this.sent;
+    this.sent = null;
+    if (data.isError()) this.session.markSaveFailed(data.serverError.code);
+    else if (data.isSuccess() && !data.serverData.ok) this.session.markSaveFailed(data.serverData.code);
+    // …and only the document that was actually written counts as saved: the session may well have
+    // moved on while the request was in the air
+    else if (data.isSuccess()) this.session.markSaved(sent);
+    // whatever the session holds now is either newer than what landed or was never written —
+    // either way the next write is scheduled by the same rule as any other change
+    this.onSessionChanged();
+  };
+}
+
+export const EDITING_AUTOSAVE_TOKEN = new SingleDiToken<EditingAutosave>('EDITING_AUTOSAVE_TOKEN');
+
+/**
+ * Bring the autosave into being on first use, the way the session itself is brought into being:
+ * any widget that touches the session arms it, and none of them owns it. `reference` is the
+ * caller's own module name — the namespace and version of the server module live there, which is
+ * the one thing about a server action that a container cannot know by itself.
+ */
+export function ensureEditingAutosave(di: DiContainer, session: EditingSession, reference: IModuleReference): void {
+  if (di.hasByToken(EDITING_AUTOSAVE_TOKEN)) return;
+  ensureServerActionClient(di);
+  const manager = di.getByToken(SERVER_DATA_MANAGER);
+  const handle = manager.createManual<TSaveInput, TSaveOutput>({
+    fullId: fullServerModuleId({
+      namespace: reference.namespace,
+      version: reference.version,
+      name: savePageDraftToken.serverModuleName ?? reference.name,
+    }),
+    actionName: savePageDraftToken.actionName,
+    invalidates: savePageDraftToken.invalidates ?? [],
+  });
+  di.registerValueOfToken(EDITING_AUTOSAVE_TOKEN, new EditingAutosave(session, handle));
+}

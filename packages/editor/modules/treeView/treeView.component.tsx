@@ -1,13 +1,14 @@
-// Smart widget: the edited page's node OUTLINE — selection, node removal, autosave. The
-// live-preview stays pure in `canvas`; this is the structural view.
+// Smart widget: the edited page's node OUTLINE — selection and node removal. The live-preview
+// stays pure in `canvas`; this is the structural view.
+//
+// It shows whether the draft is on disk, but does not put it there: writing is the workbench's
+// business (EditingAutosave, armed by useEditingSession), not this panel's. It used to live here,
+// which meant closing this tab silently stopped saving the page.
 import { defineComponentModule } from '@distrojs/react';
-import { useServerAction } from '@distrojs/react/server-action';
 import './treeView.css';
-import { Fragment, useEffect, useRef } from 'react';
-import { EServerActionStart } from '@distrojs/server-action/client';
+import { Fragment } from 'react';
 import { DEFAULT_SLOT } from '@distrojs/react/hooks';
-import { IModuleTreeNodeDoc, IPageDoc } from '@distrojs/content';
-import { savePageDraftToken } from '../content/contentCommon';
+import { IModuleTreeNodeDoc } from '@distrojs/content';
 import { useEditingSession } from '../content/useEditingSession';
 
 const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
@@ -15,28 +16,6 @@ const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? r
 export default defineComponentModule({
   Component: () => {
     const { session, state } = useEditingSession();
-    const save = useServerAction({ token: savePageDraftToken, start: EServerActionStart.START_MANUAL });
-
-    // what the request in flight is carrying: the session may move on before the answer comes back,
-    // and only the document that was actually sent can be called saved
-    const sent = useRef<IPageDoc | null>(null);
-    useEffect(() => {
-      if (save.isSuccess() && save.serverData.ok && sent.current) session.markSaved(sent.current);
-    }, [save, session]);
-
-    // AUTOSAVE: drafts are drafts — a dirty session persists itself after a 1s lull;
-    // the preview iframe refreshes off savedCount. There is no manual save: a button that can
-    // only be pressed while the dot is showing adds a decision where none exists.
-    useEffect(() => {
-      if (!state.dirty || !state.doc || save.isLoading()) return undefined;
-      const timer = setTimeout(() => {
-        const now = session.snapshot();
-        if (!now.dirty || !now.doc) return;
-        sent.current = now.doc;
-        save.start!({ name: now.pageName!, rev: now.rev!, page: now.doc });
-      }, 1000);
-      return () => clearTimeout(timer);
-    }, [state, save, session]);
 
     if (!state.doc) {
       return <div className="tree-view tree-view__empty"
@@ -110,10 +89,9 @@ export default defineComponentModule({
                                 data-dirty
                                 title="unsaved — the draft persists itself after a pause">●</span>}
         </div>
-        {save.isError() && <div className="tree-view__error">{save.serverError.code}</div>}
-        {save.isSuccess() && !save.serverData.ok && (
+        {state.saveFailure && (
           <div className="tree-view__error"
-               data-save-error={save.serverData.code}>{save.serverData.code}</div>
+               data-save-error={state.saveFailure}>{state.saveFailure}</div>
         )}
         <NodeRow node={doc}
                  depth={0} />

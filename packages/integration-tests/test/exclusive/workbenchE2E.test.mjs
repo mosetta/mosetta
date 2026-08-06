@@ -450,6 +450,34 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(buildOf(), 'the preview was never rebuilt for any of this').toBe(build);
   });
 
+  it('the draft is saved by the workbench, not by a panel: closing the tree keeps it saving', async () => {
+    // Autosave used to be an effect inside the tree panel, which made persistence a property of a
+    // piece of UI — and a closed panel is GONE from the dock's layout, module and all. The draft
+    // then stopped being written with nothing to show for it: the dirty dot lived in that same
+    // panel and left with it.
+    const treeTab = [...rootEl.querySelectorAll('.dv-tab')]
+      .find((tab) => tab.textContent.includes('Tree'));
+    click(treeTab.querySelector('.dv-default-tab-action'));
+    await until('the tree panel is gone', () => q('[data-tree]') === null);
+
+    const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+    const type = (text) => {
+      const input = q('[data-inspector-form="node-1"] input[data-field="text"]');
+      setValue.call(input, text);
+      input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    };
+    type('Saved with the tree closed');
+    await until('the draft still reaches the disk', () =>
+      savedNode()?.settings?.text === 'Saved with the tree closed');
+    // back to what the rest of this file expects on disk — and a second write with no tree panel
+    type('Hello Distro');
+    await until('and keeps reaching it', () => savedNode()?.settings?.text === 'Hello Distro');
+
+    // bring it back for the tests after this one (the dock re-creates a closed panel on request)
+    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'tree' } }));
+    await until('the tree panel is back', () => q('[data-tree]') !== null);
+  });
+
   it('inspector ssr toggle: branch opt-out persisted, uncheck cleans the doc', async () => {
     // node-level SSR opt-out (SSR epic stage 4): the inspector checkbox writes `ssr:false`
     // into the node doc; unchecking removes the field (docs stay noise-free)

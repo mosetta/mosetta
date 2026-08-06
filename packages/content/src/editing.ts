@@ -1,8 +1,9 @@
 // The client-side EDITING SESSION (stage 5): shared state of "which page draft is
 // open, what's selected, what changed" for the workbench's smart widgets. Lives HERE because it
 // operates purely on content-model documents — zero react, plain listeners; widgets subscribe via
-// useSyncExternalStore. The session never touches the content API: transport stays in the widgets
-// (useServerAction), the session is the single source of the draft being edited.
+// useSyncExternalStore. The session never touches the content API: it is the single source of the
+// draft being edited, and WRITING that draft out belongs to a service alongside it (the editor's
+// EditingAutosave) — not to this class, and not to whichever panel happens to be open.
 import { DiContainer, SingleDiToken } from '@distrojs/di';
 import { DEFAULT_SLOT, IModuleTreeNodeDoc, IPageDoc } from './model';
 
@@ -33,13 +34,19 @@ export interface IEditingState {
    */
   readonly inspecting: boolean;
   readonly dirty: boolean;
+  /**
+   * Why the draft is not on disk, when a write was tried and refused — a code for the widget that
+   * shows it. The session carries it because "is my work saved" is a question about the session,
+   * not about whichever panel happens to be open.
+   */
+  readonly saveFailure: string | null;
   /** bumped on every successful save — the canvas keys its preview iframe on it (refresh signal) */
   readonly savedCount: number;
 }
 
 const IDLE: IEditingState = {
   pageName: null, rev: null, doc: null, selectedNodeId: null, insertionPoint: null,
-  inspecting: true, dirty: false, savedCount: 0,
+  inspecting: true, dirty: false, saveFailure: null, savedCount: 0,
 };
 
 // ---- pure immutable tree ops (unit-testable without a session) ----
@@ -151,7 +158,15 @@ export class EditingSession {
   /** open a DRAFT revision for editing; the root starts selected (= default insertion target) */
   openPage(pageName: string, rev: number, doc: IPageDoc): void {
     this.set({
-      ...this.state, pageName, rev, doc, selectedNodeId: doc.id, insertionPoint: null, dirty: false, savedCount: 0,
+      ...this.state,
+      pageName,
+      rev,
+      doc,
+      selectedNodeId: doc.id,
+      insertionPoint: null,
+      dirty: false,
+      saveFailure: null,
+      savedCount: 0,
     });
   }
 
@@ -230,7 +245,17 @@ export class EditingSession {
    */
   markSaved(saved: IPageDoc): void {
     if (!this.state.doc) return;
-    this.set({ ...this.state, dirty: saved !== this.state.doc, savedCount: this.state.savedCount + 1 });
+    this.set({
+      ...this.state,
+      dirty: saved !== this.state.doc,
+      saveFailure: null,
+      savedCount: this.state.savedCount + 1,
+    });
+  }
+
+  /** a write was refused — the draft stays dirty, and now says why */
+  markSaveFailed(code: string): void {
+    this.set({ ...this.state, saveFailure: code });
   }
 }
 
