@@ -6,7 +6,7 @@ import { versionPath } from '@distrojs/content/paths';
 import { PublishedPagesRepository } from '../PagesRepository';
 import { PatternRouter } from '../Router';
 import { parsePreviewToken } from '../previewToken';
-import { artifactPath, closureHash, collectSsrRefs, isCssEntityId, resolveClosure } from './closure';
+import { artifactPath, closureHash, collectSsrRefs, isCssEntityId, isRuntimeSubstitutedId, resolveClosure } from './closure';
 import type { TDependencyGraph } from './closure';
 import { catalogOf, graphOf } from '../scriptEntries';
 import type { ICatalogEntity, TCatalog } from '../scriptEntries';
@@ -117,7 +117,8 @@ export class PageRenderStrategy implements IRouterStrategy {
       const snap = await catalogFor(publicBase);
       const ssrRefs = collectSsrRefs(doc);
       if (ssrRefs.length) {
-        closure = resolveClosure(ssrRefs, snap.graph).filter((id) => !isCssEntityId(id));
+        closure = resolveClosure(ssrRefs, snap.graph)
+          .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id));
         for (const id of closure) {
           siblings[`${id}.js`] = { store: 'provider-public', path: artifactPath(id) };
         }
@@ -167,7 +168,8 @@ export class PageRenderStrategy implements IRouterStrategy {
     const snap = await catalogFor(publicBase);
     const ssrRefs = collectSsrRefs(page as { ssr?: unknown });
     if (ssrRefs.length) {
-      const closure = resolveClosure(ssrRefs, snap.graph).filter((id) => !isCssEntityId(id));
+      const closure = resolveClosure(ssrRefs, snap.graph)
+        .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id));
       for (const id of closure) {
         siblings[`${id}.js`] = { store: 'provider-public', path: artifactPath(id) };
       }

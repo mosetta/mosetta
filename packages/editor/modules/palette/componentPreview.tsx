@@ -46,8 +46,8 @@ export interface IPreviewTarget {
 
 const editorReferenceOf = (reference: string) => reference.replace('_t_component_', '_t_editor_');
 
-/** the editor's own root — the one that exists to be hosted (see previewRoot.component.tsx) */
-const previewRootOf = ({ namespace, version }: { namespace: string; version: string }) => `_ns_${namespace}_t_component_n_previewRoot_v_${version}`;
+/** the editor's own root — every root can host, so this is simply ours (ADR-0034 §5) */
+const previewRootOf = ({ namespace, version }: { namespace: string; version: string }) => `_ns_${namespace}_t_component_n_page_v_${version}`;
 
 /** what a preview that threw shows instead of the exception — the tree renderer reaches for it */
 const PREVIEW_FALLBACK = '_ns_distrojs-editor_t_component_n_previewFallback_v_0_0_1';
@@ -174,7 +174,7 @@ export function ComponentPreview({ target }: { target: IPreviewTarget | null }) 
       mounted.current = null;
     }
     if (mounted.current) mounted.current.handle.render(plan.tree);
-    else mounted.current = { root: plan.root, handle: plan.root.mount!(stage.current, { tree: plan.tree }) };
+    else mounted.current = { root: plan.root, handle: plan.root.mount(stage.current, { tree: plan.tree }) };
     setSize({ width: MIN_WIDTH, height: MIN_HEIGHT }); // measured again for the new specimen
   }, [plan]);
 

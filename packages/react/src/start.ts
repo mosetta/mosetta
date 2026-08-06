@@ -50,10 +50,10 @@ export const defaultReactRoot = reactRoot(DefaultRootComponent);
  * `start()` + mount of the page's own root module. Idempotent: two mounting script facets on one
  * page is an authoring error — the second call warns and skips.
  *
- * A root that declares no `mount` is mounted by the BINDING's — this file's — which is why an
- * ordinary page root needs no react-dom of its own. That matters: the ssr isolate loads the root
- * module to render it, and react-dom in that closure would ride into every server render. A root
- * declares `mount` when it wants to be HOSTED (the editor's preview root), and pays for it there.
+ * The root mounts ITSELF: `defineRootComponentModule(defaultReactRoot)` is what an app's root
+ * module says, and the same member serves a host that wants this tree somewhere else. react-dom
+ * riding into the root's closure costs the server nothing — the isolate substitutes the react
+ * family at link time and no longer composes its artifacts (server closure.ts).
  */
 export async function startAndMount(): Promise<void> {
   const g = globalThis as Record<string, unknown>;
@@ -72,7 +72,7 @@ export async function startAndMount(): Promise<void> {
     boot.rootEl.textContent = '[distrojs] runtime failed: root module has no Component export';
     return;
   }
-  const mount = module.mount ?? reactRoot(module.Component).mount!;
+  const mount = module.mount ?? reactRoot(module.Component).mount;
   // the boot envelope is a page tree with extras (catalog, host base, ssr stamp) — a superset of
   // what a mount needs
   mount(boot.rootEl, { tree: boot.tree as unknown as IModuleTreeNode });

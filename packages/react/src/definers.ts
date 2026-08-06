@@ -77,11 +77,15 @@ export interface IMountHandle {
 //
 // It is NOT filled in by the definer: this file is imported by every component facet, and a react
 // implementation would drag react-dom into the closure of every block. The react binding hands out
-// a ready pair instead (`defaultReactRoot` / `reactRoot(...)` from @distrojs/react/start).
-// A root without `mount` stays legal — its page boots as before; it simply cannot be hosted.
+// a ready pair instead — `defineRootComponentModule(defaultReactRoot)`, or `reactRoot(MyChrome)`
+// for a root with its own chrome.
+//
+// Required, not optional: a half-contract ("some roots can be hosted") would leave every host
+// guessing. The server render pays nothing for it — the isolate substitutes the react family at
+// link time and no longer composes its artifacts at all (server closure.ts).
 export interface IRootComponentModule {
   Component: FC<IRootComponentProps>;
-  mount?: (element: HTMLElement, options: IMountOptions) => IMountHandle;
+  mount: (element: HTMLElement, options: IMountOptions) => IMountHandle;
 }
 
 export function defineRootComponentModule(module: IRootComponentModule) {

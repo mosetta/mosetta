@@ -3,6 +3,8 @@
 // transitive closure over the build's dependency-graph manifest (public dependencies.json).
 // Pure and fetch-free — the strategy supplies the graph; pinned by unit tests.
 
+import { parseDependencyFullId } from '@distrojs/runtime/naming';
+
 interface ITreeNode {
   readonly reference?: unknown;
   readonly children?: readonly ITreeNode[];
@@ -62,6 +64,25 @@ export function artifactPath(id: string): string {
 
 /** a package entity (the cascade's dependency layer: a JS package or css) — by the naming canon */
 export const isPackageEntityId = (id: string): boolean => id.startsWith(DEP_PREFIX);
+
+/**
+ * The packages the SSR RUNTIME provides itself — the react family the isolate substitutes at link
+ * time (see the substitution map in ssr.ts). Their artifacts have no business in an isolate: the
+ * runtime's own namespaces are what every client artifact links against, so composing and running
+ * a browser build of react (or worse, of react-dom) next to them is pure weight — and for
+ * `react-dom/client` it is weight that only exists so that a module which never calls it on the
+ * server can be linked.
+ *
+ * Kept HERE, next to the closure, because it is the closure's business: the router must not
+ * compose what the isolate will not use. Normalized specifiers (naming canon).
+ */
+export const RUNTIME_SUBSTITUTED = new Set(['react', 'react_jsx-runtime', 'react-dom', 'react-dom_client']);
+
+/** a package artifact the ssr runtime substitutes — excluded from the isolate's closure */
+export function isRuntimeSubstitutedId(id: string): boolean {
+  const parsed = parseDependencyFullId(id);
+  return parsed !== null && RUNTIME_SUBSTITUTED.has(parsed.normSpecifier);
+}
 
 /**
  * A css entity: package form whose specifier ends in `.css` — it has no JS facet (enters

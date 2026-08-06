@@ -11,12 +11,14 @@
     "./tree": "./src/tree/tree.ts",
     "./di": "./src/di.tsx",
     "./server-action": "./src/serverAction.ts",
+    "./ssr": "./src/ssr.ts",
     "./start": "./src/start.ts"
   },
   "dependencies": {
     "@distrojs/core": "workspace:*",
     "@distrojs/di": "workspace:*",
     "@distrojs/runtime": "workspace:*",
+    "@distrojs/server": "workspace:*",
     "@distrojs/server-action": "workspace:*",
     "@types/react": "*",
     "@types/react-dom": "*",

@@ -135,20 +135,12 @@ export async function buildRouterModule(fileSystem, { resolver, file = null, mod
 // ---- ssr facet of app modules (the shell is a degenerate SSR case) --------------------------
 
 // The DEFAULT ssr grain: react-based, generated when the app module has no <name>.ssr.tsx of its
-// own (convention-with-override, like the router facet). A coder's grain replaces it entirely — that is
-// also where preact/compat plugs in (the react runtime is a PARAMETER of defineSsrModule).
-const DEFAULT_SSR_SOURCE = `import * as react from 'react';
-import * as jsxRuntime from 'react/jsx-runtime';
-import * as reactDom from 'react-dom/server.edge';
-import { renderToReadableStream } from 'react-dom/server.edge';
-import { defineSsrModule } from '@distrojs/server/ssr';
+// own (convention-with-override, like the router facet). A coder's grain replaces it entirely —
+// that is also where another binding plugs in: the definer lives WITH its binding
+// (@distrojs/react/ssr over the server's engine), so a preact page writes preact's.
+const DEFAULT_SSR_SOURCE = `import { defineSsrModule } from '@distrojs/react/ssr';
 
-export default defineSsrModule({
-  react,
-  jsxRuntime,
-  reactDom,
-  renderToReadableStream: (element, options) => renderToReadableStream(element, options),
-});
+export default defineSsrModule();
 `;
 
 // the default bundles react-dom/server — identical across app modules and rebuilds, so memoize

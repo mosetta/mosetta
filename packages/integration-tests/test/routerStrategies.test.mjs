@@ -58,6 +58,9 @@ describe('router strategies (domain packages)', () => {
   const HERO = '_ns_x_t_component_n_hero_v_1';
   const REACT = '_ns_package_t_package_n_react_v_19_2_0';
   const JSXR = '_ns_package_t_package_n_react_jsx-runtime_v_19_2_0';
+  // an ORDINARY package dependency: the closure carries these, unlike the react family the ssr
+  // runtime provides itself
+  const DEP = '_ns_package_t_package_n_zod_v_3_0_0';
   const SSRPAGE = {
     id: 'srv',
     reference: APP,
@@ -69,8 +72,9 @@ describe('router strategies (domain packages)', () => {
       { id: 'n3', reference: '_ns_x_t_component_n_lz_v_1', lazy: true, children: [] },
     ],
   };
-  // the dependency-graph manifest the strategy closes over (jsx-runtime is a dep-of-dep via hero)
-  const GRAPH = { [APP]: [REACT], [HERO]: [JSXR], [JSXR]: [REACT], [REACT]: [] };
+  // the dependency-graph manifest the strategy closes over (zod is a dep-of-dep via hero, and the
+  // react family rides along the way it does in a real build — to be filtered out of the isolate)
+  const GRAPH = { [APP]: [REACT], [HERO]: [JSXR, DEP], [JSXR]: [REACT], [REACT]: [], [DEP]: [] };
   // The provider serves a LISTING of published entries (the key carries the route) and
   // revision documents under immutable keys — the collection aggregate and version counter are gone
   const state = { pages: [{ name: 'home', rev: 1, doc: HOME }, { name: 'srv', rev: 1, doc: SSRPAGE }] };
@@ -181,10 +185,14 @@ describe('router strategies (domain packages)', () => {
     expect(mods[`${HERO}.js`], 'tree module → modules/ sibling').toEqual(
       { store: 'provider-public', path: `modules/${HERO}/${HERO}.js` },
     );
-    expect(mods[`${JSXR}.js`], 'dep-of-dep → flat modules/ sibling (all entities under modules/)').toEqual(
-      { store: 'provider-public', path: `modules/${JSXR}/${JSXR}.js` },
+    expect(mods[`${DEP}.js`], 'dep-of-dep → flat modules/ sibling (all entities under modules/)').toEqual(
+      { store: 'provider-public', path: `modules/${DEP}/${DEP}.js` },
     );
-    expect(mods[`${APP}.js`] && mods[`${REACT}.js`], 'app module + shared dep in the closure').toBeTruthy();
+    expect(mods[`${APP}.js`], 'the app module is in the closure').toBeTruthy();
+    // the react family is what the ssr RUNTIME provides — every client artifact links against its
+    // namespaces, so composing a browser build of react next to them is weight for nothing
+    expect(mods[`${REACT}.js`] || mods[`${JSXR}.js`],
+      'what the runtime substitutes is not composed at all').toBeFalsy();
     expect(!Object.keys(mods).some((k) => k.includes('optout') || k.includes('_n_lz_')),
       'ssr:false and lazy branches are pruned from the closure').toBeTruthy();
   });
@@ -231,7 +239,8 @@ describe('router strategies (domain packages)', () => {
     expect(mods[`${HERO}.js`], 'draft closure sibling composed').toEqual(
       { store: 'provider-public', path: `modules/${HERO}/${HERO}.js` },
     );
-    expect(mods[`${JSXR}.js`] && mods[`${APP}.js`], 'deps-of-deps in the preview closure too').toBeTruthy();
+    expect(mods[`${DEP}.js`] && mods[`${APP}.js`], 'deps-of-deps in the preview closure too').toBeTruthy();
+    expect(mods[`${JSXR}.js`], 'and the substituted react family is left out here too').toBeFalsy();
     expect(ssrVerdict.isolate.data.PAGE.id, 'composition doc rides for preview linking').toBe('home');
     expect(ssrVerdict.isolate.data.PREVIEW, 'preview mode explicit').toBe(true);
     expect(ssrVerdict.isolate.cacheId,

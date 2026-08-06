@@ -1,8 +1,10 @@
-// defineSsrModule: the SSR facet of an APP MODULE. The coder's
-// `<name>.ssr.tsx` (or the CLI-generated default) supplies the react runtime (react OR
-// preact/compat — hence a parameter, not an import) and gets back the universal `module.fetch`
-// isolate contract. NO JSX in this file: react arrives from outside, so a fixed jsx-runtime
-// cannot be assumed — everything is spelled as react.createElement.
+// createSsrModule: the ENGINE behind the SSR facet of an app module — closure linking, the shell,
+// streaming, the head channel, preview tokens. Everything here is protocol and server; the render
+// RUNTIME arrives as a parameter (react, preact/compat, whatever renders a tree into a stream).
+//
+// The DEFINER a coder writes lives with its binding — `defineSsrModule()` in @distrojs/react/ssr —
+// because the choice of renderer is the binding's, not the protocol's. NO JSX in this file: react
+// arrives from outside, so a fixed jsx-runtime cannot be assumed — everything is react.createElement.
 //
 // An effective-ssr page's verdict composes the page's module CLOSURE as map siblings and lists
 // their names in data.CLIENT_MODULES (stage 2). This module imports the siblings (they
@@ -13,7 +15,7 @@
 import { requestedEditorBridge, withEditorBridge } from '../editorBridge';
 import { parsePreviewToken } from '../previewToken';
 import { collectBrowserBoot, catalogOf, catalogSlice, graphOf } from '../scriptEntries';
-import { collectSsrRefs, resolveClosure, isCssEntityId } from '../router/closure';
+import { collectSsrRefs, resolveClosure, isCssEntityId, isRuntimeSubstitutedId } from '../router/closure';
 import type { TCatalog } from '../scriptEntries';
 import type { IBrowserBoot } from '../scriptEntries';
 import type { IPage } from '../types';
@@ -250,7 +252,7 @@ function withDoctype(stream: ReadableStream): ReadableStream {
   return readable;
 }
 
-export function defineSsrModule(runtime: ISsrRuntime): ISsrModule {
+export function createSsrModule(runtime: ISsrRuntime): ISsrModule {
   // the linked closure is an isolate-level constant (env/data are fixed per cacheId) — link once
   let linked: Promise<ILinkedClosure> | null = null;
 
@@ -261,7 +263,10 @@ export function defineSsrModule(runtime: ISsrRuntime): ISsrModule {
       const catalog = catalogOf((env?.PROVIDERS ?? []).flatMap((p) => p.modules ?? []));
       // the link closure is the same pure function the strategy applied to the same data:
       // agreement with the isolate's map is guaranteed by construction
-      const linkIdsOf = (doc: IPage): string[] => resolveClosure(collectSsrRefs(doc as { ssr?: unknown }), graphOf(catalog)).filter((id) => !isCssEntityId(id));
+      // the same set the ROUTER composed as siblings: css has no js artifact, and the react
+      // family is provided by this runtime — its artifacts are neither composed nor linked
+      const linkIdsOf = (doc: IPage): string[] => resolveClosure(collectSsrRefs(doc as { ssr?: unknown }), graphOf(catalog))
+        .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id));
       const h = runtime.react.createElement.bind(runtime.react);
       const Suspense = runtime.react.Suspense;
       const render = async (options: IShellOptions) => {
