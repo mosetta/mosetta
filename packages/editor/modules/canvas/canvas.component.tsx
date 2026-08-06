@@ -605,8 +605,15 @@ export default defineComponentModule<ICanvasSettings>({
       if (state.doc && !state.dirty && !fitsRealm()) setRebuilds((count) => count + 1);
     }, [refsKey, state.dirty]);
 
-    // the agent stops swallowing the application's clicks the moment the inspector is off
-    const inspecting = state.inspecting;
+    /**
+     * Whether the preview is being INSPECTED right now — the toggle, and full screen.
+     *
+     * Full screen is the page and nothing else: it exists to be used, not composed. So the overlay
+     * draws nothing over it and the agent stops swallowing clicks for as long as it lasts — a
+     * frame that covers the screen while links still refuse to open would be the worst of both.
+     * The toggle's own state is untouched; leaving full screen puts the editor back as it was.
+     */
+    const inspecting = state.inspecting && !fullscreen;
     useEffect(() => {
       if (connected) command({ t: 'armed', armed: inspecting });
     }, [connected, inspecting, command]);
@@ -814,7 +821,9 @@ export default defineComponentModule<ICanvasSettings>({
       <div className={`canvas-view dock-panel-flush${fullscreen ? ' canvas-view--fullscreen' : ''}`}
            data-canvas={state.pageName ?? undefined}
            data-fullscreen={fullscreen || undefined}>
-        <ActionBar inspecting={inspecting}
+        {/* the BUTTON shows the toggle's own state, not the full-screen override — leaving full
+            screen puts the editor back exactly as it was found */}
+        <ActionBar inspecting={state.inspecting}
                    onRestart={() => setRestarts((count) => count + 1)}
                    onFullscreen={() => setFullscreen(true)}
                    onInspecting={(on) => session.setInspecting(on)} />

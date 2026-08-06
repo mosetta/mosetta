@@ -104,12 +104,15 @@
   background: #fafafa;
 }
 
-/* the page over everything else. Fixed rather than moved into another container on purpose:
-   re-parenting an iframe reloads it, and "look at the page" must not restart the page. */
+/* The page over everything else. Fixed rather than moved into another container on purpose:
+   re-parenting an iframe reloads it, and "look at the page" must not restart the page.
+   No foot strip either: it is room for a control that is not drawn here (nothing of the editor
+   is), and full screen means the page gets the whole screen. */
 .canvas-view--fullscreen .canvas-view__stage {
   position: fixed;
   inset: 0;
   z-index: 2147483000;
+  padding-bottom: 0;
   background: #ffffff;
 }
 

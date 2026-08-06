@@ -318,11 +318,27 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-action="restart"]'), 'the bar is there — and with it the room a top label needs').toBeTruthy();
     expect(q('[data-canvas="sandbox"] iframe[data-frame-build]'), 'the frame says which build it is').toBeTruthy();
 
+    // something IS drawn while the preview is a panel: the selected block's outline
+    await connectFakePreview([], [
+      { id: 'node-1', reference: HEADING, depth: 1, x: 10, y: 10, width: 200, height: 120 },
+    ]);
+    await until('the selection is outlined', () => q('[data-outline="selected"]') !== null);
+
     click(q('[data-action="fullscreen"]'));
     await until('the stage covers everything', () => q('[data-canvas="sandbox"][data-fullscreen]') !== null);
     expect(q('[data-action="exit-fullscreen"]'), 'and can be left again').toBeTruthy();
+    // full screen is the page and nothing else — the editor draws nothing over it, and the agent
+    // is told to stop swallowing clicks: a frame covering the screen whose links refuse to open
+    // would be the worst of both
+    expect(q('[data-outline="selected"]'), 'nothing of the editor is drawn over it').toBeNull();
+    await until('the page is handed back for the duration', () =>
+      agentCommands.filter((command) => command.t === 'armed').at(-1)?.armed === false);
+
     click(q('[data-action="exit-fullscreen"]'));
     await until('back to the panel', () => q('[data-canvas="sandbox"][data-fullscreen]') === null);
+    await until('and the editor takes the preview back', () =>
+      agentCommands.filter((command) => command.t === 'armed').at(-1)?.armed === true);
+    expect(q('[data-outline="selected"]'), 'with what it was drawing').toBeTruthy();
   });
 
   it('inspector off: the preview is handed back to the page, and the palette says so', async () => {
