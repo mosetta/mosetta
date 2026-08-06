@@ -1,10 +1,13 @@
-// createSsrModule: the ENGINE behind the SSR facet of an app module — closure linking, the shell,
-// streaming, the head channel, preview tokens. Everything here is protocol and server; the render
-// RUNTIME arrives as a parameter (react, preact/compat, whatever renders a tree into a stream).
+// createSsrModule: the ENGINE behind the SSR facet of an app module. Everything here is PROTOCOL:
+// which artifacts enter the isolate and how they link (MiniSystem), the head channel's counting,
+// preview tokens and the per-request draft, the boot data a shell has to carry, the timeouts and
+// the rule that a failed render degrades to the shell rather than to a 500.
 //
-// The DEFINER a coder writes lives with its binding — `defineSsrModule()` in @distrojs/react/ssr —
-// because the choice of renderer is the binding's, not the protocol's. NO JSX in this file: react
-// arrives from outside, so a fixed jsx-runtime cannot be assumed — everything is react.createElement.
+// What it does NOT do is render. Turning a tree into a stream of html is the BINDING's — element
+// factory, suspense semantics, streaming and the root's props are all its dialect, and this file
+// names none of them (it used to name all of them, through a react-shaped `runtime` parameter).
+// The binding hands over an ISsrBinding: the namespaces it substitutes at link time, and a
+// renderShell that gets the shell as DATA and gives back a stream. @distrojs/react/ssr is one.
 //
 // An effective-ssr page's verdict composes the page's module CLOSURE as map siblings and lists
 // their names in data.CLIENT_MODULES (stage 2). This module imports the siblings (they
@@ -20,35 +23,55 @@ import type { TCatalog } from '../scriptEntries';
 import type { IBrowserBoot } from '../scriptEntries';
 import type { IPage } from '../types';
 import { HeadChannel } from './headChannel';
+import type { IHeadEntry } from './headChannel';
 import { MiniSystem } from './miniSystem';
 import { normalizeSpecifier } from '@distrojs/runtime/naming';
 import { parseProviders, ProviderHandle } from '@distrojs/provider';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type TElement = any;
-
-export interface ISsrReact {
-  createElement(type: unknown, props?: unknown, ...children: unknown[]): TElement;
-  Fragment?: unknown;
-  // Suspense hosts HeadTags inside <head>; absent → the head channel degenerates
-  // (collected tags are dropped, everything else renders as before)
-  Suspense?: unknown;
+/**
+ * What a binding hands the engine. Two things, and neither of them is a component:
+ *
+ * - `substitutions`: specifier → namespace that client artifacts link against INSTEAD of the
+ *   artifact. Every composed version of a substituted package collapses onto one namespace —
+ *   singleton-by-runtime — and the artifacts themselves never enter the isolate (see
+ *   isRuntimeSubstitutedId).
+ * - `renderShell`: the shell as DATA in, a stream of html out. Everything dialect-specific lives
+ *   there — how an element is made, how the head boundary waits, how the stream is produced.
+ */
+export interface ISsrBinding {
+  readonly substitutions: Readonly<Record<string, unknown>>;
+  renderShell(request: IShellRequest): Promise<ReadableStream>;
 }
 
-export interface ISsrRuntime {
-  react: ISsrReact;
-  // namespaces for the substitution registry — what client artifacts link their externalized
-  // react-family deps against (EVERY composed version collapses onto these: singleton-by-runtime)
-  jsxRuntime?: unknown; // 'react/jsx-runtime'
-  reactDom?: unknown; // 'react-dom' (client/server split is the coder's concern)
-  // NORMALIZED streaming signature: react-dom/server and preact differ radically — the coder
-  // adapts their runtime to this shape. `options.signal` powers the render timeout;
-  // an adapter that cannot abort (preact) may ignore it — the hard deadline still degrades.
-  // A react-style result carries `allReady`, awaited before a byte is read (buffered mode).
-  renderToReadableStream(
-    element: TElement,
-    options?: { signal?: AbortSignal },
-  ): ReadableStream | Promise<ReadableStream>;
+// The page envelope: the tree PLUS what only the server knows (host base, and whether the app
+// was really rendered — a preview or a degraded page carries ssr:true yet arrives with an empty
+// #root). The SAME object is stamped into #pageContent AND handed to the server-rendered root.
+type TEnvelope = IPage & { hostBase: string; ssrRendered: boolean };
+
+/** the per-request head channel as the app's props carry it (createAppContainer reads it) */
+export interface IShellChannel {
+  addToHead(key: string, tag: string, attributes: Record<string, string>, html?: string): void;
+  beginAction(): void;
+  completeAction(): void;
+  readonly requestOrigin: string;
+}
+
+export interface IShellRequest {
+  /** #pageContent: the same object the server-rendered root gets as its tree */
+  readonly envelope: TEnvelope;
+  readonly preview: boolean;
+  /** boot scripts, preload hints and stylesheets — resolved paths, nothing to compute */
+  readonly boot: IBrowserBoot;
+  /** the linked ROOT module to render into #root; null → the empty shell (the client renders) */
+  readonly app: { Component: unknown } | null;
+  /** what the root's props must carry so head writes and action counting reach the channel */
+  readonly channel: IShellChannel;
+  /** resolves when the body settled — the binding decides how to hold the head until then */
+  waitHead(): Promise<void>;
+  /** the tags collected by then; call after waitHead resolves */
+  headTags(): ReadonlyArray<[string, IHeadEntry]>;
+  /** the render timeout, already armed by the engine */
+  readonly signal: AbortSignal;
 }
 
 // snapshot of the provider at composition time: base + catalog entities
@@ -85,9 +108,6 @@ interface ILinkedClosure {
   app: { Component: unknown } | null;
 }
 
-// embed JSON safely inside <script> (prevent </script> / <!-- breakout) — same rule as the
-// string ShellRenderer
-const safeJson = (v: unknown): string => JSON.stringify(v).replace(/</g, '\\u003c');
 const withSlash = (u: string): string => (u && !u.endsWith('/') ? `${u}/` : u);
 
 const DEP_PREFIX = '_ns_package_t_package_n_';
@@ -111,19 +131,15 @@ let warnedNoBoot = false; // once per isolate — dev-log noise, not a per-reque
 // module level. `versions`/`rootRef` come as PARAMETERS: live pages read them from env.PAGE,
 // previews from the per-request-fetched draft (same values on every request of one isolate).
 async function linkClosure(
-  runtime: ISsrRuntime,
+  binding: ISsrBinding,
   { base, ids, versions, rootRef }: { base: string; ids: readonly string[]; versions: unknown; rootRef: unknown },
 ): Promise<ILinkedClosure> {
+  // the binding's namespaces, keyed by NORMALIZED specifier (naming canon) — every composed
+  // version of a substituted package links against the same one
   const substitutions = new Map<string, Record<string, unknown>>();
-  const sub = (spec: string, ns: unknown): void => {
-    if (ns) substitutions.set(normalizeSpecifier(spec), ns as Record<string, unknown>);
-  };
-  sub('react', runtime.react);
-  sub('react/jsx-runtime', runtime.jsxRuntime);
-  sub('react-dom', runtime.reactDom ?? {});
-  // client artifacts import createRoot/hydrateRoot at top level but only CALL them when
-  // mounting (script facets — never on the server): an empty namespace links fine
-  sub('react-dom/client', runtime.reactDom ?? {});
+  for (const [specifier, ns] of Object.entries(binding.substitutions)) {
+    substitutions.set(normalizeSpecifier(specifier), (ns ?? {}) as Record<string, unknown>);
+  }
 
   const system = new MiniSystem(base, versions, substitutions);
   (globalThis as Record<string, unknown>).System = system;
@@ -167,10 +183,6 @@ async function linkClosure(
 // environment-agnostic): `hostBase` (the provider root bootstrap resolves against) and
 // `ssrRendered` (whether the server ACTUALLY rendered the app — the client's hydration mirror
 // pass keys off THIS, not the raw `ssr` flag: previews and degraded pages carry ssr:true but
-// arrive with an empty #root). The SAME envelope object is stamped into #pageContent AND handed
-// to the server-rendered Component — parity by construction.
-type TEnvelope = IPage & { hostBase: string; ssrRendered: boolean };
-
 interface IShellOptions {
   envelope: TEnvelope;
   preview: boolean;
@@ -185,62 +197,8 @@ interface IShellOptions {
   app: { Component: unknown } | null;
 }
 
-// what the render helper adds on top of the caller's options
-interface IShellRenderOptions extends IShellOptions {
-  appElement: TElement | null;
-  // HeadTags under Suspense — collected head tags ship once the body settled
-  headTags: TElement | null;
-}
-
-// the <html> shell as an element tree — the createElement twin of ShellRenderer.render
-function shellElement(h: ISsrReact['createElement'], { envelope, preview, boot, appElement, headTags }: IShellRenderOptions): TElement {
-  const raw = (html: string) => ({ dangerouslySetInnerHTML: { __html: html } });
-  const base = envelope.hostBase;
-  const { scriptEntries } = boot;
-  // boot order matters: #pageContent BEFORE the loader (the resolver prolog reads
-  // it synchronously), entries after the loader (processed on DOMContentLoaded). Boot artifacts
-  // live in version-qualified module folders — immutable URLs, no ?v=. No script facet on the
-  // root → no boot scripts at all (the page data is still embedded).
-  const bootTags = [
-    h('script', { id: 'pageContent', type: 'application/json', ...raw(safeJson(envelope)) }),
-    ...(scriptEntries
-      ? [
-        h('script', { src: `${base}modules/${scriptEntries.loaderId}/system.js` }),
-        ...scriptEntries.entryIds.map((id) => h('script', { type: 'systemjs-module', src: `${base}modules/${id}/${id}.js` })),
-      ]
-      : []),
-  ];
-  return h(
-    'html',
-    null,
-    h(
-      'head',
-      null,
-      h('meta', { charSet: 'utf-8' }),
-      h('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }),
-      h('title', null, 'distrojs'),
-      h('style', raw('html,body,#root{margin:0;padding:0}')),
-      // the declared browser closure: warm the whole artifact wave during parsing
-      // (systemjs loads via script injection → classic-script destination, `as="script"`)…
-      // SRI: cross-origin integrity requires CORS → crossorigin=anonymous
-      ...boot.preloadPaths.map((l) => h('link', { rel: 'preload', as: 'script', href: `${base}${l.path}`, ...(l.integrity ? { integrity: l.integrity, crossOrigin: 'anonymous' } : {}) })),
-      // …and the css of EVERY styled non-lazy tree module — client-rendered parts included
-      ...boot.stylePaths.map((l) => h('link', { rel: 'stylesheet', href: `${base}${l.path}`, ...(l.integrity ? { integrity: l.integrity, crossOrigin: 'anonymous' } : {}) })),
-      headTags ?? null,
-      // the flag must exist BEFORE any boot script runs — ModuleTreeRoot reads it to wrap the
-      // tree in ProvidePreview (the whole iframe realm is a preview)
-      preview ? h('script', raw('window.__distrojsPreview=true')) : null,
-      ...bootTags,
-    ),
-    h(
-      'body',
-      null,
-      h('div', { id: 'root' }, appElement),
-    ),
-  );
-}
-
-// react's stream starts at <html> — the doctype is prepended on the wire
+// The doctype is the PROTOCOL's, not the renderer's: no html renderer emits it, and a document
+// without it is quirks mode. Prepended to whatever stream the binding produced.
 function withDoctype(stream: ReadableStream): ReadableStream {
   const { readable, writable } = new TransformStream();
   void (async () => {
@@ -252,7 +210,7 @@ function withDoctype(stream: ReadableStream): ReadableStream {
   return readable;
 }
 
-export function createSsrModule(runtime: ISsrRuntime): ISsrModule {
+export function createSsrModule(binding: ISsrBinding): ISsrModule {
   // the linked closure is an isolate-level constant (env/data are fixed per cacheId) — link once
   let linked: Promise<ILinkedClosure> | null = null;
 
@@ -267,53 +225,37 @@ export function createSsrModule(runtime: ISsrRuntime): ISsrModule {
       // family is provided by this runtime — its artifacts are neither composed nor linked
       const linkIdsOf = (doc: IPage): string[] => resolveClosure(collectSsrRefs(doc as { ssr?: unknown }), graphOf(catalog))
         .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id));
-      const h = runtime.react.createElement.bind(runtime.react);
-      const Suspense = runtime.react.Suspense;
       const render = async (options: IShellOptions) => {
         // the head channel is PER RENDER — the isolate is cached and serves requests
         // concurrently, so no globals
         const channel = new HeadChannel(RENDER_TIMEOUT_MS);
-        const HeadTags = () => {
-          // eslint-disable-next-line @typescript-eslint/only-throw-error -- Suspense protocol
-          if (!channel.settled) throw channel.waitSettled();
-          // the key attribute lets the browser twin (DomHeadWriter) UPSERT over these tags
-          return channel.entries().map(([key, e]) => h(e.tag, {
-            key,
-            'data-distro-head-key': key,
-            ...e.attributes,
-            ...(e.html !== undefined ? { dangerouslySetInnerHTML: { __html: e.html } } : {}),
-          }));
-        };
-        const headTags = Suspense ? h(Suspense, { fallback: null }, h(HeadTags, null)) : null;
-        // the app element is built HERE so the per-request channel rides the Component props
-        // (→ createAppContainer → HEAD_WRITER_TOKEN); the envelope object is the
-        // SAME one stamped into #pageContent — parity by construction. requestOrigin lets
-        // server-executed actions target the SAME endpoint the browser uses (absolute).
-        const ssrChannel = {
+        // the channel rides the ROOT's props (→ createAppContainer → HEAD_WRITER_TOKEN) so head
+        // writes and action counting from anywhere in the tree reach this render. requestOrigin
+        // lets server-executed actions target the SAME endpoint the browser uses (absolute).
+        const shellChannel: IShellChannel = {
           addToHead: channel.addToHead.bind(channel),
           beginAction: channel.beginAction.bind(channel),
           completeAction: channel.completeAction.bind(channel),
           requestOrigin: new URL(request.url).origin,
         };
-        const appElement = options.app
-          ? h((options.app).Component, { moduleTreeNode: options.envelope, ssrChannel })
-          : null;
 
         // timeout order matters: force-resolve FIRST (head ships with what was collected),
-        // abort a beat later (hung boundaries fall back inline instead of hanging allReady)
+        // abort a beat later (hung boundaries fall back inline instead of hanging the render)
         const abort = new AbortController();
         void channel.waitSettled().then(() => {
           if (channel.forced) setTimeout(() => abort.abort(new Error('distrojs ssr render timeout')), ABORT_DELAY_MS);
         });
 
-        const produce = (async () => {
-          const stream = await runtime.renderToReadableStream(shellElement(h, { ...options, appElement, headTags }), { signal: abort.signal });
-          // buffered mode: await allReady before a byte is read — a late-resolving
-          // head boundary would otherwise ship as a fallback plus a patch script
-          const buffered = stream as ReadableStream & { allReady?: Promise<unknown> };
-          if (buffered.allReady) await buffered.allReady;
-          return stream;
-        })();
+        const produce = binding.renderShell({
+          envelope: options.envelope,
+          preview: options.preview,
+          boot: options.boot,
+          app: options.app,
+          channel: shellChannel,
+          waitHead: () => channel.waitSettled(),
+          headTags: () => channel.entries(),
+          signal: abort.signal,
+        });
         // adapters that cannot abort (preact) hang past the guard — the hard deadline turns
         // that into a rejection the callers degrade to the shell
         let hardTimer: ReturnType<typeof setTimeout>;
@@ -358,7 +300,7 @@ export function createSsrModule(runtime: ISsrRuntime): ISsrModule {
           // Failures — linking OR rendering — degrade to the empty shell (client renders).
           try {
             const pageMeta = page as { settings?: { versions?: unknown }; reference?: unknown };
-            const closure = await (linked ??= linkClosure(runtime, { base, ids: linkIds, versions: pageMeta.settings?.versions, rootRef: pageMeta.reference }));
+            const closure = await (linked ??= linkClosure(binding, { base, ids: linkIds, versions: pageMeta.settings?.versions, rootRef: pageMeta.reference }));
             // the render helper builds the Component element itself — same-envelope parity plus
             // the per-request head channel on the props
             return await render({
@@ -415,7 +357,7 @@ export function createSsrModule(runtime: ISsrRuntime): ISsrModule {
       if (previewLinkIds.length) {
         try {
           const docMeta = (composed ?? doc) as { settings?: { versions?: unknown }; reference?: unknown };
-          const closure = await (linked ??= linkClosure(runtime, { base, ids: previewLinkIds, versions: docMeta.settings?.versions, rootRef: docMeta.reference }));
+          const closure = await (linked ??= linkClosure(binding, { base, ids: previewLinkIds, versions: docMeta.settings?.versions, rootRef: docMeta.reference }));
           return await render({
             ...previewShell(closure.app !== null),
             app: closure.app,
