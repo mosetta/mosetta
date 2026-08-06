@@ -317,6 +317,11 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the preview appears once the row is held', () => bubble() !== null);
     await until('with the block itself inside it', () => bubble().textContent.includes('Heading'));
     expect(bubble().getAttribute('data-component-preview')).toBe(HEADING);
+    // …and it is inside a scope host of the palette's own module: a module's css is scoped to its
+    // class, and markup portalled onto the body would otherwise arrive with no styles at all —
+    // present in the DOM, invisible on the screen
+    expect(bubble().closest('._ns_distrojs-editor_t_component_n_palette_v_0_0_1'),
+      'the portal carries the module scope its css is written against').toBeTruthy();
 
     row.dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, relatedTarget: rootEl }));
     await until('and it goes with the pointer', () => bubble() === null);

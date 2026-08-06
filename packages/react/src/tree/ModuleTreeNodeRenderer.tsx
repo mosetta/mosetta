@@ -50,6 +50,23 @@ const MODULE_NAME_REGEX = new RegExp([
  */
 export const NODE_ID_ATTRIBUTE = 'data-distro-node';
 
+/**
+ * The class a module's own css is scoped by — the one the scope host below carries.
+ *
+ * Needed by any module that renders part of itself OUTSIDE its own subtree: a portal (an overlay,
+ * a popover, anything that must escape a scrolling panel) lands somewhere else in the document,
+ * where `.<reference> .thing` no longer matches and the markup arrives with no styles at all.
+ * Wrap what the portal renders in an element carrying this, and the module's css applies again.
+ */
+export function moduleScopeClass({ namespace, name, type, version }: IModuleReference): string {
+  return [
+    EModuleNameTokens.NAMESPACE, namespace,
+    EModuleNameTokens.MODULE_TYPE, type,
+    EModuleNameTokens.MODULE_NAME, name,
+    EModuleNameTokens.MODULE_VERSION, version,
+  ].join('');
+}
+
 function parseReference(reference: string): IModuleReference {
   const tokens = MODULE_NAME_REGEX.exec(reference)?.groups;
 

@@ -19,8 +19,9 @@
 import { createPortal } from 'react-dom';
 import { Component, ErrorInfo, FC, ReactNode, useEffect, useState } from 'react';
 import { createAppContainer, IModule, IModulesHolder, MODULES_HOLDER_TOKEN, NullHeadWriter } from '@distrojs/runtime/client';
+import { useComponent } from '@distrojs/react/hooks';
 import { useDi } from '@distrojs/react/di';
-import { ModuleTreeRoot } from '@distrojs/react/tree';
+import { moduleScopeClass, ModuleTreeRoot } from '@distrojs/react/tree';
 import { ProvideClient } from '@distrojs/react/context';
 import { ProvideDi } from '@distrojs/react/di';
 import type { IModuleTreeNode, IPage } from '@distrojs/core';
@@ -190,28 +191,35 @@ function place(anchor: IPreviewTarget['anchor']): { top: number; left: number; b
 export function ComponentPreview({ target }: { target: IPreviewTarget }) {
   const [box] = useState(() => place(target.anchor));
   const { plan, failed, di } = usePreviewPlan(target.reference, target.hasEditor);
+  // A module's css is scoped to its own class, and this markup lands on the BODY — outside the
+  // scope host the renderer put around the palette. Without a host of its own the bubble arrives
+  // with no styles whatever: not fixed, not sized, no background, parked under a full-height dock.
+  const scope = moduleScopeClass(useComponent().reference);
   return createPortal(
-    <div className={`palette-preview${box.flipped ? ' palette-preview--flipped' : ''}`}
-         data-component-preview={target.reference}
-         style={{ top: `${box.top}px`, left: `${box.left}px`, width: `${BOX_WIDTH}px`, height: `${BOX_HEIGHT}px` }}>
-      <span className="palette-preview__beak"
-            style={{ top: `${box.beak}px` }} />
-      {/* the states are drawn in the BUBBLE's own pixels; only the specimen goes through the
+    <div className={scope}
+         style={{ display: 'contents' }}>
+      <div className={`palette-preview${box.flipped ? ' palette-preview--flipped' : ''}`}
+           data-component-preview={target.reference}
+           style={{ top: `${box.top}px`, left: `${box.left}px`, width: `${BOX_WIDTH}px`, height: `${BOX_HEIGHT}px` }}>
+        <span className="palette-preview__beak"
+              style={{ top: `${box.beak}px` }} />
+        {/* the states are drawn in the BUBBLE's own pixels; only the specimen goes through the
           scaler, where a sentence would come out three pixels tall */}
-      {failed && <PreviewFailed />}
-      {!failed && !plan && <div className="palette-preview__loading">…</div>}
-      {!failed && plan && (
+        {failed && <PreviewFailed />}
+        {!failed && !plan && <div className="palette-preview__loading">…</div>}
+        {!failed && plan && (
         // the boundary is OUTSIDE the scaler for the same reason: what it renders is a message
-        <PreviewBoundary>
-          <div className="palette-preview__stage"
-               style={{ width: `${VIRTUAL_WIDTH}px`, height: `${BOX_HEIGHT / SCALE}px`, transform: `scale(${SCALE})` }}>
-            <PreviewSpecimen key={target.reference}
-                             reference={target.reference}
-                             plan={plan}
-                             di={di} />
-          </div>
-        </PreviewBoundary>
-      )}
+          <PreviewBoundary>
+            <div className="palette-preview__stage"
+                 style={{ width: `${VIRTUAL_WIDTH}px`, height: `${BOX_HEIGHT / SCALE}px`, transform: `scale(${SCALE})` }}>
+              <PreviewSpecimen key={target.reference}
+                               reference={target.reference}
+                               plan={plan}
+                               di={di} />
+            </div>
+          </PreviewBoundary>
+        )}
+      </div>
     </div>,
     document.body,
   );

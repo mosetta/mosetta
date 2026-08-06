@@ -19,7 +19,10 @@ export function DefaultRootComponent(props: IRootComponentProps) {
   const moduleTreeNode = usePageOf(manager);
   return (
     <>
-      {(moduleTreeNode.children ?? []).map((child) => (
+      {/* a ROOT rendered without a tree renders nothing: it is what the palette does when it
+          previews a root module as if it were a block, and a crash there says less than an empty
+          box does */}
+      {(moduleTreeNode?.children ?? []).map((child) => (
         <ModuleTreeRoot key={child.id}
                         di={di}
                         moduleTreeNode={child} />
