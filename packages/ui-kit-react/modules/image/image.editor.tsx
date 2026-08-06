@@ -1,4 +1,5 @@
 import { defineEditorModule } from '@distrojs/react';
+import { DefaultPreviewComponent } from '@distrojs/react/tree';
 import { useSettingsDraft } from '@distrojs/react/hooks';
 import { Input, Text } from '@distrojs/ui';
 import '@distrojs/ui/base.css';
@@ -8,6 +9,8 @@ import '@distrojs/ui/form.css';
 import { IImageSettings } from './imageCommon';
 
 export default defineEditorModule({
+  // stands on its own with its default settings — the common preview says everything
+  PreviewComponent: DefaultPreviewComponent,
   Component() {
     const { draft, update } = useSettingsDraft<IImageSettings>();
     return (

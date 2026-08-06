@@ -215,13 +215,13 @@
   border-left: 0;
 }
 
-/* The block is rendered at a PAGE's width and scaled into the box, not squeezed into it: laid out
-   at the bubble's own width it would be a phone-sized rendering of something authored for a page. */
-.palette-preview__stage {
-  transform-origin: top left;
+/* the box is the bubble's; what it holds is measured to size it, and clipped past the ceiling */
+.palette-preview__content {
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
 }
 
-.palette-preview__loading,
 .palette-preview__failed {
   display: flex;
   height: 100%;

@@ -325,6 +325,24 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     row.dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, relatedTarget: rootEl }));
     await until('and it goes with the pointer', () => bubble() === null);
+
+    // a preview is DECLARED: a module whose editor facet names none — or that has no editor facet
+    // at all — shows nothing, rather than a guess at how it looks alone
+    const dockRow = q('[data-component="_ns_distrojs-ui_t_component_n_dock_v_0_0_1"]');
+    expect(dockRow.getAttribute('data-has-editor'), 'the dock ships no editor facet').toBe('false');
+    dockRow.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 400)); // twice the hold, and then some
+    expect(bubble(), 'nothing declared, nothing shown').toBeNull();
+    dockRow.dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, relatedTarget: rootEl }));
+  });
+
+  it('palette: a page root is not a block, and is not offered as one', () => {
+    // the build marks the facet that imported defineRootComponentModule; a root takes the page's
+    // tree as a prop and can never be someone's child, so the list leaves it out
+    expect(q('[data-component="_ns_online-store_t_component_n_main_v_0_0_1"]'),
+      'the demo app\'s root module is not in the palette').toBeNull();
+    expect(q('[data-component="_ns_online-store_t_component_n_fallback_v_0_0_1"]'),
+      'a fallback IS ui like any other, and stays').toBeTruthy();
   });
 
   it('palette: a preview that cannot be rendered says so', async () => {

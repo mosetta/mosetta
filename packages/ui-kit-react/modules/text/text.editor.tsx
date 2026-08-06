@@ -1,4 +1,5 @@
 import { defineEditorModule } from '@distrojs/react';
+import { DefaultPreviewComponent } from '@distrojs/react/tree';
 import { useSettingsDraft } from '@distrojs/react/hooks';
 import { Input, Text } from '@distrojs/ui';
 import '@distrojs/ui/base.css';
@@ -11,6 +12,8 @@ const SELECT_CLASSES
   = 'dui:flex dui:h-9 dui:w-full dui:rounded-md dui:border dui:border-input dui:bg-transparent dui:px-3 dui:text-sm';
 
 export default defineEditorModule({
+  // stands on its own with its default settings — the common preview says everything
+  PreviewComponent: DefaultPreviewComponent,
   Component() {
     const { draft, update } = useSettingsDraft<ITextSettings>();
     return (

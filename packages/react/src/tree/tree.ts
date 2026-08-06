@@ -2,6 +2,7 @@
 // providers (re-exported from the state-singleton ./context entry).
 export { ModuleTreeRoot, ModuleTreeNodeRenderer, NODE_ID_ATTRIBUTE, moduleScopeClass } from './ModuleTreeNodeRenderer';
 export { DefaultRootComponent } from './DefaultRootComponent';
+export { DefaultPreviewComponent } from './DefaultPreviewComponent';
 export { ComponentErrorHandler } from './ComponentErrorHandler';
 export {
   previewSlots,

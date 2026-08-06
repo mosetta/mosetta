@@ -76,6 +76,9 @@ export default defineComponentModule({
 
     const armPreview = (component: ICatalogEntry, row: HTMLElement) => {
       if (previewTimer.current !== null) clearTimeout(previewTimer.current);
+      // a preview is DECLARED on the editor facet; without one there is nothing to load and
+      // nothing to show, so the pointer costs nothing here
+      if (!component.hasEditor) return;
       const { top, left, right } = row.getBoundingClientRect();
       previewTimer.current = setTimeout(
         () => setPreview({ reference: component.id, hasEditor: component.hasEditor, anchor: { top, left, right } }),
@@ -90,6 +93,9 @@ export default defineComponentModule({
     // one branch per provider namespace at a version — the shape a page author thinks in
     const groups = new Map<string, ICatalogEntry[]>();
     for (const component of result.components) {
+      // a page ROOT is not a block: it is what a page names as its own root, it takes the tree as
+      // a prop and can never be someone's child. The build marks it; the palette skips it.
+      if (component.isRoot) continue;
       const branch = `${component.reference.namespace}@${component.reference.version}`;
       groups.set(branch, [...(groups.get(branch) ?? []), component]);
     }

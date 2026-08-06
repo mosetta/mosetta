@@ -150,10 +150,20 @@ export async function buildModule(fileSystem, mod, { resolver, mode = 'developme
     },
     assets: [...(css ? [`${full}.css`] : []), ...allAssets.keys()],
     dependencies: imports, // version-qualified full-ids (declared intent)
+    // A PAGE ROOT is a component facet only by file type: it takes the page's tree as a prop,
+    // it is what `page.reference` names, and it can never be someone's child — so the editor
+    // must not offer it as a block to place. Read off the import the facet actually made:
+    // the binding is emitted as a property access on the imported namespace, which survives
+    // minification (property names are not renamed), and merely importing the definer IS the
+    // declaration. Absent rather than false — descriptors stay free of noise.
+    ...(ROOT_DEFINER_RE.test(code) ? { isRoot: true } : {}),
   };
 
   return { full, descriptor, jsCode: code, map, css, sharedCss, assets: allAssets, watchFiles, rawImports };
 }
+
+/** how `import { defineRootComponentModule } from '@distrojs/react'` looks once bundled */
+const ROOT_DEFINER_RE = /\.defineRootComponentModule\b/;
 
 const VIRTUAL_PROLOG = '\0distrojs-loader-prolog-entry';
 

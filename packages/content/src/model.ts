@@ -77,6 +77,11 @@ export interface IModuleDescriptor {
   readonly reference: IModuleDescriptorReference;
   readonly assets?: readonly string[];
   readonly dependencies?: readonly string[];
+  /**
+   * A PAGE ROOT: the module a page names as its own root, not a block to place inside one. Stamped
+   * by the build from the definer the facet imported; absent on everything else.
+   */
+  readonly isRoot?: boolean;
 }
 
 export interface ICatalogEntry extends IModuleDescriptor {

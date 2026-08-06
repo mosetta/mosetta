@@ -1,4 +1,5 @@
 import { defineEditorModule } from '@distrojs/react';
+import { DefaultPreviewComponent } from '@distrojs/react/tree';
 import { useSettingsDraft } from '@distrojs/react/hooks';
 import { Text } from '@distrojs/ui';
 import '@distrojs/ui/base.css';
@@ -27,6 +28,8 @@ function Select<T extends string>({ field, value, options, onPick }: {
 }
 
 export default defineEditorModule({
+  // stands on its own with its default settings — the common preview says everything
+  PreviewComponent: DefaultPreviewComponent,
   Component() {
     const { draft, update } = useSettingsDraft<IStackSettings>();
     return (
