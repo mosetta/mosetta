@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { ISsrFlags, isNodeServerRendered } from '@distrojs/runtime/client';
+import type { IPage } from '@distrojs/core';
 import { IWithChildren } from '../commonModels';
-import { usePage } from './PageContext';
+import { usePageValue } from './PageContext';
 
 // Effective-ssr — the CLIENT half of the rule the server's closure walk applies
 // (server router/closure.ts), SSR epic stage 4. A node is server-rendered iff the SHELL
@@ -25,9 +26,11 @@ export const inheritedServerRenderContext = createContext<boolean>(false);
 // that never comes. The scope below provides the real false→true two-pass.
 export const mountedContext = createContext<boolean>(true);
 
+/** the stamp is written once, by the shell — a scope has no business re-rendering for anything else */
+const selectSsrRendered = (page: IPage): boolean => (page as { ssrRendered?: unknown }).ssrRendered === true;
+
 export function ServerRenderScope({ children }: IWithChildren) {
-  const page = usePage() as ISsrFlags & { ssrRendered?: unknown };
-  const enabled = page?.ssrRendered === true;
+  const enabled = usePageValue(selectSsrRendered);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
   return (

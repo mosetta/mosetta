@@ -18,3 +18,17 @@ export function usePageOf(manager: PageManager): IPage {
 export function usePage(): IPage {
   return usePageOf(useDi(PAGE_MANAGER_TOKEN));
 }
+
+/**
+ * One value out of the page, for readers that need a flag rather than the tree. Subscribing to the
+ * whole page to read one field means re-rendering on every live update — including the ones that
+ * changed a node somewhere else entirely.
+ *
+ * `select` must be a stable function (module scope), and must return something comparable by
+ * Object.is: a primitive, or a value the page itself holds.
+ */
+export function usePageValue<TValue>(select: (page: IPage) => TValue): TValue {
+  const manager = useDi(PAGE_MANAGER_TOKEN);
+  const snapshot = useCallback(() => select(manager.getCurrentPage()), [manager, select]);
+  return useSyncExternalStore(manager.subscribe, snapshot, snapshot);
+}

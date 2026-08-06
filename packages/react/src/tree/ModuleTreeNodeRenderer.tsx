@@ -5,7 +5,7 @@ import { ProvidePreview } from '@distrojs/react/context';
 import { inheritedServerRenderContext, ServerRenderScope, useServerRenderGate } from '@distrojs/react/context';
 import { IComponentModule } from '../definers';
 import { ComponentErrorHandler } from './ComponentErrorHandler';
-import { Suspense, useMemo } from 'react';
+import { memo, Suspense, useMemo } from 'react';
 import { IModuleReference, IWithModuleTreeNode } from '@distrojs/core';
 import { useModule } from '../hooks/useModule';
 import { IWithDi } from '@distrojs/di';
@@ -100,7 +100,17 @@ function ModuleTreeNodeBody({ moduleTreeNode }: IWithModuleTreeNode) {
   );
 }
 
-export function ModuleTreeNodeRenderer({ moduleTreeNode }: IWithModuleTreeNode) {
+/**
+ * MEMOIZED, and that is the whole reason a live tree update is affordable. A content edit builds
+ * new objects only along the path to the node it touches (see the content model's tree ops) — every
+ * other subtree keeps its identity, so an unchanged node here gets the very same prop and is
+ * skipped entirely, together with everything under it. Without this, re-rendering the root would
+ * walk the page: siblings of the edited node, and every top-level branch, would render again for
+ * a keystroke that has nothing to do with them.
+ *
+ * Contexts are unaffected — memo never blocks a context update from reaching its consumers.
+ */
+export const ModuleTreeNodeRenderer = memo(function ModuleTreeNodeRenderer({ moduleTreeNode }: IWithModuleTreeNode) {
   // effective-ssr gate (SSR epic stage 4): during the hydration MIRROR PASS a node the server
   // did not render is a HOLE (null) — the first client render reproduces the server's HTML, so
   // hydrateRoot is safe unconditionally; after mount holes fill in. The same gate prunes the
@@ -120,9 +130,11 @@ export function ModuleTreeNodeRenderer({ moduleTreeNode }: IWithModuleTreeNode) 
       </ComponentErrorHandler>
     </ProvideComponent>
   </inheritedServerRenderContext.Provider>;
-}
+});
 
-export function ModuleTreeRoot({ di, moduleTreeNode }: IWithDi & IWithModuleTreeNode) {
+// memoized for the same reason as the node renderer: the root maps the page's children on every
+// live update, and a branch whose node did not change must not be walked again
+export const ModuleTreeRoot = memo(function ModuleTreeRoot({ di, moduleTreeNode }: IWithDi & IWithModuleTreeNode) {
   const tree = (
     <ProvideClient>
       <ProvideDi di={di}>
@@ -137,4 +149,4 @@ export function ModuleTreeRoot({ di, moduleTreeNode }: IWithDi & IWithModuleTree
   const preview = typeof window !== 'undefined'
     && (window as { __distrojsPreview?: boolean }).__distrojsPreview === true;
   return preview ? <ProvidePreview>{tree}</ProvidePreview> : tree;
-}
+});
