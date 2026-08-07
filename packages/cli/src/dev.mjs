@@ -24,9 +24,14 @@ import { sectionLog, silentLog, renderBuildReport } from './log.mjs';
 // `current` (generation pointer), `reload` (counter, bumped only on CODE edits). The worker polls
 // them, node only writes — there is no back channel.
 export async function startDev({
-  root, port = 3000, write = false, typecheck = true, quiet = false, contentRoot,
+  root, port, write = false, typecheck = true, quiet = false, contentRoot,
   fileSystem, engine, frameworkDir,
 }) {
+  // NO port default here: 3000 is the DEVELOPER's port, and the human-facing default lives in
+  // the CLI bin alone. Every other caller — tests, harnesses, tooling — states its port, and
+  // takes a dynamic one (freePort). A library default would let any of them land on 3000 by
+  // simply forgetting the field.
+  if (!Number.isInteger(port)) throw new Error('startDev: an explicit port is required (the CLI default lives in bin/distrojs.mjs)');
   // quiet (tests): mute summaries — [assets], static counters, the dev address; warnings
   // ([cli] warnings, [workerd], [esbuild]) stay loud
   const clog = sectionLog('cli');
