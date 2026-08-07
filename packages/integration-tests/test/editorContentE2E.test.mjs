@@ -73,9 +73,11 @@ describe('editor content API e2e (real workerd)', () => {
     expect(fulls.includes('_ns_online-store_t_component_n_fallback_v_0_0_1'), 'app components too').toBe(true);
     expect(catalog.components.every((c) => c.reference.type === 'component'), 'default filter = components').toBe(true);
     // facet pairing BOTH ways: distrojs-ui modules ship real `.editor.tsx` forms →
-    // hasEditor=true; modules without a form (palette) stay false
+    // hasEditor=true; modules without a facet (the canvas — the preview-recursion breaker,
+    // deliberately unpreviewable) stay false
     const byFull = new Map(catalog.components.map((c) => [c.id, c]));
-    expect(byFull.get(CMP_REF)?.hasEditor, 'no editor facet (palette) → hasEditor=false').toBe(false);
+    expect(byFull.get('_ns_distrojs-editor_t_component_n_canvas_v_0_0_1')?.hasEditor,
+      'no editor facet (canvas) → hasEditor=false').toBe(false);
     const uiHeading = byFull.get('_ns_distrojs-ui_t_component_n_heading_v_0_0_1');
     expect(uiHeading, 'distrojs-ui modules joined the app catalog (libraries root)').toBeTruthy();
     expect(uiHeading.hasEditor, 'editor facet shipped → hasEditor=true (pairing positive)').toBe(true);
