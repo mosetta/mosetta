@@ -6,10 +6,10 @@
 // is what you are about to place" is worse than no answer.
 //
 // MOUNTED, NOT RENDERED (ADR-0034). The editor does not render the specimen with its own react —
-// it hands an element and a tree to a ROOT module and asks it to mount them. That is what keeps
-// the protocol from being react-only: a provider whose blocks are written in something else ships
-// a root of its own, and the same call renders them. The root used here is, in order: the one the
-// preview tree names, the one the block's own library ships, and failing both the editor's.
+// the hosting itself is `useMountedTree`, the same one the inspector's settings form goes through.
+// What this file owns is the PLAN: reading the declaration and turning it into a tree for a ROOT —
+// in order, the one the preview tree names, the one the block's own library ships, and failing
+// both the editor's.
 //
 // ONE MOUNT, MANY PREVIEWS. The application lives as long as the panel; a new row hands it a new
 // tree (IMountHandle.render → the page manager). No mounting on hover, no empty box while a
@@ -17,13 +17,14 @@
 //
 // SIZED BY WHAT IT SHOWS, up to a ceiling, never shrinking while one preview is open.
 import { createPortal } from 'react-dom';
-import { useEffect, useRef, useState } from 'react';
-import { IModule, IModulesHolder, MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
+import { useEffect, useState } from 'react';
+import { MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
 import { useComponent } from '@distrojs/react/hooks';
 import { useDi } from '@distrojs/react/di';
 import { moduleScopeClass } from '@distrojs/react/tree';
-import type { IMountHandle, IPreviewTree, IRootComponentModule, TPreviewSpec } from '@distrojs/react';
-import type { IModuleTreeNode } from '@distrojs/core';
+import type { IPreviewTree, TPreviewSpec } from '@distrojs/react';
+import { hostedPage, loadModule, useMountedTree } from '../content/useMountedTree';
+import type { IMountSpec } from '../content/useMountedTree';
 
 /** the bubble grows with its content, between these */
 const MIN_WIDTH = 160;
@@ -49,9 +50,6 @@ const editorReferenceOf = (reference: string) => reference.replace('_t_component
 /** the editor's own root — every root can host, so this is simply ours (ADR-0034 §5) */
 const previewRootOf = ({ namespace, version }: { namespace: string; version: string }) => `_ns_${namespace}_t_component_n_page_v_${version}`;
 
-/** what anything the editor HOSTED shows when it threw — the tree renderer reaches for it */
-const HOST_FALLBACK = '_ns_distrojs-editor_t_component_n_hostFallback_v_0_0_1';
-
 interface IComponentFacet {
   defaultSettings?: () => Record<string, unknown>;
 }
@@ -60,31 +58,17 @@ interface IEditorFacet {
   preview?: TPreviewSpec;
 }
 
-async function loadModule(holder: IModulesHolder, reference: string): Promise<IModule | undefined> {
-  const loaded = holder.loadModule ? await holder.loadModule(reference) : holder.getModule(reference);
-  return loaded?.error ? undefined : loaded;
-}
-
-/** the page a specimen is mounted as: its own root, its own fallback, and the specimen inside */
-function previewPage(rootReference: string, children: readonly IModuleTreeNode[]): IModuleTreeNode {
-  return {
-    id: '__preview',
-    reference: rootReference,
-    children: children as IModuleTreeNode[],
-    ...{ pattern: '/', fallback: HOST_FALLBACK },
-  };
-}
-
 type TPlan
   = | { readonly status: 'looking' }
   /** the module says nothing about how it looks alone — then the palette says nothing either */
   | { readonly status: 'none' }
   | { readonly status: 'failed' }
-  | { readonly status: 'ready'; readonly root: IRootComponentModule; readonly tree: IModuleTreeNode };
+  | { readonly status: 'ready'; readonly spec: IMountSpec };
 
 /**
- * Reads the declaration, turns it into a tree, and finds the root that can mount it. Everything
- * here is data and module loading — no rendering of anyone else's UI.
+ * Reads the declaration and turns it into a mount spec — what to show, and whose root shows it.
+ * Everything here is data and module loading — no rendering of anyone else's UI, no mounting:
+ * the spec goes to `useMountedTree`, which owns the application.
  */
 function usePreviewPlan(target: IPreviewTarget | null, self: { namespace: string; version: string }): TPlan {
   const holder = useDi(MODULES_HOLDER_TOKEN);
@@ -103,9 +87,6 @@ function usePreviewPlan(target: IPreviewTarget | null, self: { namespace: string
         const [editor, component] = await Promise.all([
           loadModule(holder, editorReferenceOf(target.reference)),
           loadModule(holder, target.reference),
-          // the tree renderer reads the fallback from the holder WITHOUT loading (it must not
-          // throw while handling an error), so it has to be there before anything fails
-          loadModule(holder, HOST_FALLBACK),
         ]);
         const spec = (editor?.module as IEditorFacet | undefined)?.preview;
         if (!spec) {
@@ -124,9 +105,9 @@ function usePreviewPlan(target: IPreviewTarget | null, self: { namespace: string
           : spec;
         // whose root: the one the declaration names, the block's own library, or ours
         const rootReference = declared.reference ?? target.libraryRoot ?? previewRootOf(self);
-        const rootModule = (await loadModule(holder, rootReference))?.module as IRootComponentModule | undefined;
-        if (!rootModule?.mount) throw new Error(`preview: ${rootReference} cannot mount anything`);
-        if (alive) setPlan({ status: 'ready', root: rootModule, tree: previewPage(rootReference, declared.children) });
+        if (alive) {
+          setPlan({ status: 'ready', spec: { rootReference, tree: hostedPage(rootReference, declared.children) } });
+        }
       } catch {
         if (alive) setPlan({ status: 'failed' });
       }
@@ -161,27 +142,14 @@ function place(anchor: IPreviewTarget['anchor'], size: { width: number; height: 
 export function ComponentPreview({ target }: { target: IPreviewTarget | null }) {
   const self = useComponent().reference;
   const plan = usePreviewPlan(target, self);
-  const stage = useRef<HTMLDivElement | null>(null);
-  const mounted = useRef<{ handle: IMountHandle; root: IRootComponentModule } | null>(null);
+  // a null spec leaves the application as it is — the bubble outlives the hover on purpose
+  const { ref: stage, failed } = useMountedTree(plan.status === 'ready' ? plan.spec : null);
   const [size, setSize] = useState({ width: MIN_WIDTH, height: MIN_HEIGHT });
 
-  // THE application: mounted on first need, handed a new tree afterwards. A different root (a
-  // provider with a binding of its own) means a different application — that one is remounted.
+  // measured again for each new specimen
   useEffect(() => {
-    if (plan.status !== 'ready' || !stage.current) return;
-    if (mounted.current && mounted.current.root !== plan.root) {
-      mounted.current.handle.unmount();
-      mounted.current = null;
-    }
-    if (mounted.current) mounted.current.handle.render(plan.tree);
-    else mounted.current = { root: plan.root, handle: plan.root.mount(stage.current, { tree: plan.tree }) };
-    setSize({ width: MIN_WIDTH, height: MIN_HEIGHT }); // measured again for the new specimen
+    if (plan.status === 'ready') setSize({ width: MIN_WIDTH, height: MIN_HEIGHT });
   }, [plan]);
-
-  useEffect(() => () => {
-    mounted.current?.handle.unmount();
-    mounted.current = null;
-  }, []);
 
   // measured after the specimen renders, and never allowed to shrink while it is shown: a box
   // that followed its content downwards would twitch as data arrived
@@ -198,7 +166,9 @@ export function ComponentPreview({ target }: { target: IPreviewTarget | null }) 
     return () => observer.disconnect();
   }, [plan.status]);
 
-  const shown = target !== null && (plan.status === 'ready' || plan.status === 'failed');
+  // `failed` counts only against the plan that asked for the mount — not the one being replaced
+  const broken = plan.status === 'failed' || (plan.status === 'ready' && failed);
+  const shown = target !== null && (plan.status === 'ready' || broken);
   const box = place(target?.anchor ?? { top: 0, left: 0, right: 0 }, size);
   return createPortal(
     <div className={moduleScopeClass(self)}
@@ -211,7 +181,7 @@ export function ComponentPreview({ target }: { target: IPreviewTarget | null }) 
            style={{ top: `${box.top}px`, left: `${box.left}px`, width: `${size.width}px`, height: `${size.height}px` }}>
         <span className="palette-preview__beak"
               style={{ top: `${box.beak}px` }} />
-        {plan.status === 'failed' && (
+        {broken && (
           <div className="palette-preview__failed"
                data-preview-failed>Could not render this preview</div>
         )}
