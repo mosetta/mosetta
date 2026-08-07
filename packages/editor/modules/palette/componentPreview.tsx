@@ -35,6 +35,10 @@ const MAX_HEIGHT = 320;
 /** distance from the row, and the margin the bubble keeps from the window's edges */
 const GAP = 12;
 const EDGE = 8;
+/** the frame between the border and the specimen, so they never touch */
+const PAD = 12;
+/** what the frame adds to the measured content: the padding and the 1px borders */
+const FRAME = PAD * 2 + 2;
 
 export interface IPreviewTarget {
   readonly reference: string;
@@ -170,24 +174,28 @@ export function ComponentPreview({ target }: { target: IPreviewTarget | null }) 
   // `failed` counts only against the plan that asked for the mount — not the one being replaced
   const broken = plan.status === 'failed' || (plan.status === 'ready' && failed);
   const shown = target !== null && (plan.status === 'ready' || broken);
-  const box = place(target?.anchor ?? { top: 0, left: 0, right: 0 }, size);
+  // the window sees the FULL box — the frame included — while the styles carry the content's size
+  const outer = { width: size.width + FRAME, height: size.height + FRAME };
+  const at = place(target?.anchor ?? { top: 0, left: 0, right: 0 }, outer);
   return createPortal(
     <div className={moduleScopeClass(self)}
          style={{ display: 'contents' }}>
       {/* the application outlives the hover, so the bubble is always in the document and merely
           hidden — unmounting it on every pointer-out would defeat the point of mounting once */}
-      <div className={`palette-preview${box.flipped ? ' palette-preview--flipped' : ''}`}
+      <div className={`palette-preview${at.flipped ? ' palette-preview--flipped' : ''}`}
            data-component-preview={shown ? target.reference : undefined}
            hidden={!shown}
-           style={{ top: `${box.top}px`, left: `${box.left}px`, width: `${size.width}px`, height: `${size.height}px` }}>
+           style={{ top: `${at.top}px`, left: `${at.left}px`, width: `${size.width}px`, height: `${size.height}px`, padding: `${PAD}px` }}>
         <span className="palette-preview__beak"
-              style={{ top: `${box.beak}px` }} />
+              style={{ top: `${at.beak}px` }} />
         {broken && (
           <div className="palette-preview__failed"
                data-preview-failed>Could not render this preview</div>
         )}
-        <div className="palette-preview__content"
-             ref={stage} />
+        <div className="palette-preview__viewport">
+          <div className="palette-preview__content"
+               ref={stage} />
+        </div>
       </div>
     </div>,
     document.body,
