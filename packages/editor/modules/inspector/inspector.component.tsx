@@ -18,7 +18,8 @@ import { useMemo, useState } from 'react';
 import { findNodeDoc, ICatalogEntry } from '@distrojs/content';
 import { listComponentsToken } from '../content/contentCommon';
 import { useEditingSession } from '../content/useEditingSession';
-import { hostedPage, useMountedTree } from '../content/useMountedTree';
+import { hostedPage } from '../content/mountedTree';
+import { useMountedTree } from '../content/useMountedTree';
 
 /** the settings of a node that has none — one object, so a snapshot never changes identity */
 const NO_SETTINGS: Record<string, unknown> = {};

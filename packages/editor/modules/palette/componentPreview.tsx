@@ -23,8 +23,9 @@ import { useComponent } from '@distrojs/react/hooks';
 import { useDi } from '@distrojs/react/di';
 import { moduleScopeClass } from '@distrojs/react/tree';
 import type { IPreviewTree, TPreviewSpec } from '@distrojs/react';
-import { hostedPage, loadModule, useMountedTree } from '../content/useMountedTree';
-import type { IMountSpec } from '../content/useMountedTree';
+import { hostedPage, loadModule } from '../content/mountedTree';
+import type { IMountSpec } from '../content/mountedTree';
+import { useMountedTree } from '../content/useMountedTree';
 
 /** the bubble grows with its content, between these */
 const MIN_WIDTH = 160;
