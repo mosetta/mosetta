@@ -26,9 +26,30 @@ function Select<T extends string>({ field, value, options, onPick }: {
   );
 }
 
+/** a sibling of the SAME distribution at the SAME version — a preview tree names full references */
+const TEXT = '_ns_distrojs-ui_t_component_n_text_v_0_0_1';
+
+const line = (id: string, text: string) => ({
+  id,
+  reference: TEXT,
+  settings: { text, tone: 'default', size: 'default' },
+  children: [],
+});
+
 export default defineEditorModule({
-  // stands on its own with its default settings — the common preview says everything
-  preview: 'self',
+  // an empty stack renders as nothing — the specimen shows the default layout doing its job
+  preview: {
+    children: [{
+      id: 'stack',
+      reference: '_ns_distrojs-ui_t_component_n_stack_v_0_0_1',
+      settings: { direction: 'vertical', gap: 'md', align: 'stretch' },
+      children: [
+        line('stack-1', 'The stack lays out its children.'),
+        line('stack-2', 'Vertical by default,'),
+        line('stack-3', 'with a medium gap between them.'),
+      ],
+    }],
+  },
   Component() {
     const { draft, update } = useSettingsDraft<IStackSettings>();
     return (

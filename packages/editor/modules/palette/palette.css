@@ -226,15 +226,17 @@
   overflow: hidden;
   width: 100%;
   height: 100%;
-  align-items: center;
-  justify-content: center;
 }
 
 /* measured at its NATURAL size — the box grows to what it shows, never the other way around;
-   `flex: none` keeps the measurement honest when the specimen is wider than the box */
+   `flex: none` keeps the measurement honest when the specimen is wider than the box.
+   `margin: auto` rather than the container centering: a specimen that FITS floats in the middle,
+   a specimen past the ceiling is cut from its TOP-LEFT — the corner where widgets keep their
+   headers — instead of showing a headless middle slice */
 .palette-preview__content {
   flex: none;
   width: max-content;
+  margin: auto;
 }
 
 /* an overlay, not a row: the stage stays mounted underneath, whatever state it is in */

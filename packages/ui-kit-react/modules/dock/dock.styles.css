@@ -8,6 +8,10 @@
 .dock-host {
   height: 100vh;
   width: 100%;
+
+  /* a definite floor: dockview measures its container, and in a content-sized context (the
+     palette's preview stage) a percentage width resolves to the content's — which is zero */
+  min-width: 420px;
   overflow: hidden;
   background: #f4f4f5;
   font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;

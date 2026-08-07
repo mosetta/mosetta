@@ -14,6 +14,12 @@ export default defineComponentModule<IImageSettings>({
                 alt={alt} />;
   },
   defaultSettings() {
-    return { src: '', alt: '', rounded: true };
+    // a real sample, not an empty placeholder: the hmac-pinned picsum URL is stable, and the
+    // dimensions (200×300) ride in the URL itself
+    return {
+      src: 'https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U',
+      alt: 'A black puppy looking up (sample image, 200×300)',
+      rounded: true,
+    };
   },
 });

@@ -26,6 +26,6 @@ export default defineComponentModule<ICardSettings>({
     );
   },
   defaultSettings() {
-    return { title: 'Card', description: '' };
+    return { title: 'Card', description: 'A short description under the title.' };
   },
 });

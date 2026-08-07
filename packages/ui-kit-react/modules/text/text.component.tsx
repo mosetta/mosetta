@@ -13,6 +13,10 @@ export default defineComponentModule<ITextSettings>({
                  size={size}>{text}</Text>;
   },
   defaultSettings() {
-    return { text: 'Text', tone: 'default', size: 'default' };
+    return {
+      text: 'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.',
+      tone: 'default',
+      size: 'default',
+    };
   },
 });

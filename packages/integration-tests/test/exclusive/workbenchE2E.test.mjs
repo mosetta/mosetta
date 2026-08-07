@@ -328,7 +328,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     const textRow = q(`[data-component="${TEXT}"]`);
     textRow.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
     await until('the next block takes its place in the bubble', () =>
-      bubble()?.getAttribute('data-component-preview') === TEXT && bubble().textContent.includes('Text'));
+      bubble()?.getAttribute('data-component-preview') === TEXT && bubble().textContent.includes('Lorem ipsum'));
     textRow.dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, relatedTarget: rootEl }));
 
     row.dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, relatedTarget: rootEl }));
@@ -336,12 +336,12 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     // a preview is DECLARED: a module whose editor facet names none — or that has no editor facet
     // at all — shows nothing, rather than a guess at how it looks alone
-    const dockRow = q('[data-component="_ns_distrojs-ui_t_component_n_dock_v_0_0_1"]');
-    expect(dockRow.getAttribute('data-has-editor'), 'the dock ships no editor facet').toBe('false');
-    dockRow.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
+    const plainRow = q('[data-component="_ns_online-store_t_component_n_fallback_v_0_0_1"]');
+    expect(plainRow.getAttribute('data-has-editor'), 'the app\'s fallback ships no editor facet').toBe('false');
+    plainRow.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 400)); // twice the hold, and then some
     expect(bubble(), 'nothing declared, nothing shown').toBeNull();
-    dockRow.dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, relatedTarget: rootEl }));
+    plainRow.dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, relatedTarget: rootEl }));
   });
 
   it('palette: a page root is not a block, and is not offered as one', () => {

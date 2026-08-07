@@ -193,7 +193,9 @@ export function ComponentPreview({ target }: { target: IPreviewTarget | null }) 
                data-preview-failed>Could not render this preview</div>
         )}
         <div className="palette-preview__viewport">
+          {/* capped at the box ceiling so long text WRAPS there instead of leaving as one line */}
           <div className="palette-preview__content"
+               style={{ maxWidth: `${MAX_WIDTH}px` }}
                ref={stage} />
         </div>
       </div>
