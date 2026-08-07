@@ -10,14 +10,14 @@
     "./fileSystem": "./src/fileSystem.mjs",
     "./packagesResolver": "./src/packagesResolver.mjs",
     "./scanner": "./src/scanner.mjs",
-    "./archive": "./src/archive.mjs",
-    "./tar": "./src/tar.mjs"
+    "./archive": "./src/archive.mjs"
   },
   "dependencies": {
     "@distrojs/router": "workspace:*",
     "@distrojs/runtime": "workspace:*",
     "@distrojs/server": "workspace:*",
     "@distrojs/server-action": "workspace:*",
+    "@distrojs/tar": "workspace:*",
     "@pnpm/dependency-path": "^1000.0.9",
     "@rollup/plugin-commonjs": "^28.0.9",
     "@rollup/plugin-replace": "^6.0.3",

@@ -7,7 +7,7 @@ import {
   storesFromSingleOrigin,
   UNIVERSAL_GLUE_SOURCE,
 } from '@distrojs/router/core';
-import { parseTar } from '@distrojs/build/tar';
+import { parseTar } from '@distrojs/tar';
 import { ProviderManager, providersFromSingleOrigin, publicBaseOf } from '@distrojs/provider';
 import type { IProvider } from '@distrojs/provider';
 import type { IIsolateInstruction, IModuleRef, IRouterStores } from '@distrojs/router/core';

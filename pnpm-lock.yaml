@@ -110,6 +110,9 @@ importers:
       '@distrojs/server-action':
         specifier: workspace:*
         version: link:../server-action
+      '@distrojs/tar':
+        specifier: workspace:*
+        version: link:../tar
       '@pnpm/dependency-path':
         specifier: ^1000.0.9
         version: 1000.0.9
@@ -271,6 +274,9 @@ importers:
       '@distrojs/server-action':
         specifier: workspace:*
         version: link:../server-action
+      '@distrojs/tar':
+        specifier: workspace:*
+        version: link:../tar
       '@distrojs/ui':
         specifier: workspace:*
         version: link:../ui
@@ -337,6 +343,9 @@ importers:
       '@distrojs/runtime':
         specifier: workspace:*
         version: link:../runtime
+      '@distrojs/server':
+        specifier: workspace:*
+        version: link:../server
       '@distrojs/server-action':
         specifier: workspace:*
         version: link:../server-action
@@ -379,9 +388,6 @@ importers:
 
   packages/server:
     dependencies:
-      '@distrojs/build':
-        specifier: workspace:*
-        version: link:../build
       '@distrojs/content':
         specifier: workspace:*
         version: link:../content
@@ -394,6 +400,9 @@ importers:
       '@distrojs/runtime':
         specifier: workspace:*
         version: link:../runtime
+      '@distrojs/tar':
+        specifier: workspace:*
+        version: link:../tar
 
   packages/server-action:
     dependencies:
@@ -419,6 +428,8 @@ importers:
       '@types/react':
         specifier: ^19
         version: 19.2.17
+
+  packages/tar: {}
 
   packages/ui:
     dependencies:

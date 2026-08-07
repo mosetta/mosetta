@@ -15,11 +15,11 @@
     "./ssr": "./src/ssr/ssr.ts"
   },
   "dependencies": {
-    "@distrojs/build": "workspace:*",
     "@distrojs/content": "workspace:*",
     "@distrojs/provider": "workspace:*",
     "@distrojs/router": "workspace:*",
-    "@distrojs/runtime": "workspace:*"
+    "@distrojs/runtime": "workspace:*",
+    "@distrojs/tar": "workspace:*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

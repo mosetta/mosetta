@@ -1,5 +1,5 @@
 import { path } from './nodeApi.mjs';
-import { parseTar, gunzip } from './tar.mjs';
+import { parseTar, gunzip } from '@distrojs/tar';
 import { MemoryFileSystem } from './memoryFileSystem.mjs';
 import { PackagesResolver } from './packagesResolver.mjs';
 import { scanCatalog, scanToolingCatalog, BUILD_CONFIG_FILE } from './scanner.mjs';
@@ -30,7 +30,7 @@ export { BUILD_CONFIG_FILE } from './scanner.mjs';
  */
 
 export { MemoryFileSystem } from './memoryFileSystem.mjs';
-export { parseTar, writeTar, gzip, gunzip } from './tar.mjs';
+export { parseTar, writeTar, gzip, gunzip } from '@distrojs/tar';
 
 export const SCAN_ENTRY = 'scan.json';
 

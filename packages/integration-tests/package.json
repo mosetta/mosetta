@@ -18,6 +18,7 @@
     "@distrojs/runtime": "workspace:*",
     "@distrojs/server": "workspace:*",
     "@distrojs/server-action": "workspace:*",
+    "@distrojs/tar": "workspace:*",
     "@distrojs/ui": "workspace:*",
     "@distrojs/ui-kit-react": "workspace:*",
     "@rollup/browser": "4.62.3",

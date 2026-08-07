@@ -1,0 +1,16 @@
+{
+  "name": "@distrojs/tar",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "Portable tar and gzip with no dependencies: a ustar/pax/GNU-longname reader, a deterministic ustar writer, and gzip over Web streams. Runs unchanged in node, workerd and the browser.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/tar.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

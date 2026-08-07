@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeWorkerLoader } from './fakeWorkerLoader.mjs';
-import { writeTar } from '../../build/src/tar.mjs';
+import { writeTar } from '@distrojs/tar';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const importCode = (code) =>
