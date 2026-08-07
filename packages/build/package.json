@@ -14,7 +14,6 @@
     "./tar": "./src/tar.mjs"
   },
   "dependencies": {
-    "@distrojs/react": "workspace:*",
     "@distrojs/router": "workspace:*",
     "@distrojs/runtime": "workspace:*",
     "@distrojs/server": "workspace:*",

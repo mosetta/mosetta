@@ -12,7 +12,15 @@ import { nodeBinding } from './harness/buildBinding.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const { fileSystem } = nodeBinding;
-const buildOpts = { resolver: nodeBinding.resolver, engine: nodeBinding.engine, frameworkDir: nodeBinding.frameworkDir };
+// sourceBase is the APP being built, as in a real build: the GENERATED ssr grain imports the
+// binding's definer (@distrojs/react/ssr), and which binding renders a page is the app's choice —
+// so it resolves from the app's directory, not the framework's
+const buildOpts = {
+  resolver: nodeBinding.resolver,
+  engine: nodeBinding.engine,
+  frameworkDir: nodeBinding.frameworkDir,
+  sourceBase: path.join(here, 'fixtures', 'renderapp'),
+};
 const importCode = (code) =>
   import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 

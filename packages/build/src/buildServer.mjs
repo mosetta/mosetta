@@ -134,10 +134,14 @@ export async function buildRouterModule(fileSystem, { resolver, file = null, mod
 
 // ---- ssr facet of app modules (the shell is a degenerate SSR case) --------------------------
 
-// The DEFAULT ssr grain: react-based, generated when the app module has no <name>.ssr.tsx of its
-// own (convention-with-override, like the router facet). A coder's grain replaces it entirely —
-// that is also where another binding plugs in: the definer lives WITH its binding
-// (@distrojs/react/ssr over the server's engine), so a preact page writes preact's.
+// The DEFAULT ssr grain: generated when the app module has no <name>.ssr.tsx of its own
+// (convention-with-override, like the router facet). A coder's grain replaces it entirely — that
+// is also where another binding plugs in: the definer lives WITH its binding (@distrojs/react/ssr
+// over the server's engine), so a preact page writes preact's.
+//
+// It resolves from the APP's directory, not the framework's, precisely because of that import:
+// which binding renders a page is the APP's choice, and the app is what has it installed. The
+// router's generated facet stays framework-resolved — what it imports is framework-internal.
 const DEFAULT_SSR_SOURCE = `import { defineSsrModule } from '@distrojs/react/ssr';
 
 export default defineSsrModule();
@@ -168,7 +172,7 @@ export async function buildSsrModule(fileSystem, { file, name, namespace, versio
     ...portOptions(fileSystem, resolver, sourceBase, frameworkDir, null, watched),
     ...(custom
       ? { entryPoints: [grain] }
-      : { stdin: { contents: DEFAULT_SSR_SOURCE, resolveDir: frameworkDir, sourcefile: `${name}.ssr.default.ts`, loader: 'ts' } }),
+      : { stdin: { contents: DEFAULT_SSR_SOURCE, resolveDir: sourceBase ?? frameworkDir, sourcefile: `${name}.ssr.default.ts`, loader: 'ts' } }),
     bundle: true,
     format: 'esm',
     platform: 'neutral',
