@@ -1,7 +1,7 @@
 import { MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
 import { defineComponentModule } from '@distrojs/react';
-import { useDi } from '@distrojs/react/di';
-import { useIsPreviewMode, useLocalStorageKey } from '@distrojs/react/hooks';
+import { useDi } from '@distrojs/react';
+import { useIsPreviewMode, useLocalStorageKey } from '@distrojs/react';
 import { useServerAction } from '@distrojs/react/server-action';
 import './palette.css';
 import { useEffect, useRef, useState } from 'react';

@@ -1,5 +1,5 @@
 import { defineComponentModule } from '@distrojs/react';
-import { useAddToHead, useSettings } from '@distrojs/react/hooks';
+import { useAddToHead, useSettings } from '@distrojs/react';
 
 interface IHeadMetaSettings {
   readonly content?: string;

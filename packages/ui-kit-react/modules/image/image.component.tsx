@@ -1,7 +1,7 @@
 // Image node. Its looks live in image.styles.css (plain css, scoped by the pipeline) — the
 // consumer-side styling path when the library's utility set isn't needed.
 import { defineComponentModule } from '@distrojs/react';
-import { useSettings } from '@distrojs/react/hooks';
+import { useSettings } from '@distrojs/react';
 import { IImageSettings } from './imageCommon';
 import './image.styles.css';
 

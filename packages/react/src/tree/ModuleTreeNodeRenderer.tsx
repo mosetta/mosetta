@@ -1,15 +1,16 @@
-import { INodePointer, IProvidedChild, nodeStatesOf, ProvideNode, useHydrated, usePageOf } from '@distrojs/react/context';
+import { INodePointer, IProvidedChild, nodeStatesOf, ProvideNode } from '../NodeContext';
+import { useHydrated } from '../hooks/clientState';
+import { usePageOf } from '../hooks/usePage';
 import { IComponentModule } from '../definers';
 import { ComponentErrorHandler } from './ComponentErrorHandler';
 import { memo, Suspense, useEffect, useMemo } from 'react';
 import { IWithModuleTreeNode } from '@distrojs/core';
 import { useModule } from '../hooks/useModule';
 import { DI_CONTAINER_TOKEN, IWithDi } from '@distrojs/di';
-import { ProvideDi, useDi } from '@distrojs/react/di';
+import { ProvideDi, useDi } from '../di';
 import { isNodeServerRendered, PAGE_MANAGER_TOKEN } from '@distrojs/runtime/client';
 import type { ISsrFlags } from '@distrojs/runtime/client';
 
-export { moduleScopeClass } from '@distrojs/react/context';
 
 /**
  * The tree node's identity in the DOM, carried by the scope host of every rendered node.

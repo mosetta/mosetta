@@ -1,7 +1,7 @@
 import { defineComponentModule } from '@distrojs/react';
 import { windowEvents } from '@distrojs/runtime/dom';
 import { useServerAction } from '@distrojs/react/server-action';
-import { useSettings } from '@distrojs/react/hooks';
+import { useSettings } from '@distrojs/react';
 import './pagesPanel.css';
 import { useEffect } from 'react';
 import { EServerActionStart } from '@distrojs/server-action/client';

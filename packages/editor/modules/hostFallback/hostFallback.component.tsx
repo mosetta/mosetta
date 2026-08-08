@@ -6,7 +6,7 @@
 // boundary — which renders the page's fallback. Every synthetic page the editor mounts names this
 // one, and what cannot render says so in the editor's words instead of the exception's.
 import { defineFallbackModule } from '@distrojs/react';
-import { useError } from '@distrojs/react/hooks';
+import { useError } from '@distrojs/react';
 import './hostFallback.css';
 
 export default defineFallbackModule({

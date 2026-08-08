@@ -16,7 +16,7 @@
 // exactly this layer's coordinate space.
 import { defineComponentModule } from '@distrojs/react';
 import { windowEvents } from '@distrojs/runtime/dom';
-import { useComponent, useIsPreviewMode, useSettings } from '@distrojs/react/hooks';
+import { useComponent, useIsPreviewMode, useSettings } from '@distrojs/react';
 import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@distrojs/content';
 import './canvas.css';

@@ -1,0 +1,23 @@
+// @distrojs/react — the whole react binding in ONE entry. The former /context, /hooks, /tree
+// and /di subpaths were one organism pretending to be four: everything depends on the same two
+// context instances, a version mismatch kills all of them at once, and every application uses
+// them together. One entry → ONE dependency artifact → the singleton discipline holds by
+// construction. The subpaths that remain (`/start`, `/ssr`, `/server-action`) stay out for
+// closure reasons — react-dom and the action client must not ride into every block — and they
+// link THIS artifact externally.
+export * from './definers';
+export * from './di';
+export * from './ProvidedContext';
+export * from './NodeContext';
+export * from './moduleReference';
+export * from './previewSlots';
+export * from './hooks/clientState';
+export * from './hooks/usePage';
+export * from './hooks/usePreviewType';
+export * from './hooks/useSettingsDraft';
+export * from './hooks/useModule';
+export * from './hooks/useAddToHead';
+export * from './hooks/useLocalStorageKey';
+export { ModuleTreeRoot, ModuleTreeNodeRenderer, NODE_ID_ATTRIBUTE } from './tree/ModuleTreeNodeRenderer';
+export { DefaultRootComponent } from './tree/DefaultRootComponent';
+export { ComponentErrorHandler } from './tree/ComponentErrorHandler';

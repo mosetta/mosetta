@@ -7,7 +7,7 @@
 import { defineComponentModule } from '@distrojs/react';
 import './treeView.css';
 import { Fragment } from 'react';
-import { DEFAULT_SLOT } from '@distrojs/react/hooks';
+import { DEFAULT_SLOT } from '@distrojs/react';
 import { IModuleTreeNodeDoc } from '@distrojs/content';
 import { useEditingSession } from '../content/useEditingSession';
 

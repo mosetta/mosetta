@@ -1,7 +1,7 @@
 // Declarative button node: renders an ANCHOR styled via buttonVariants — the v0 behavior model is
 // navigation-from-settings only; event/action wiring is a future extension.
 import { defineComponentModule } from '@distrojs/react';
-import { useSettings } from '@distrojs/react/hooks';
+import { useSettings } from '@distrojs/react';
 import { buttonVariants, cn } from '@distrojs/ui';
 import '@distrojs/ui/base.css';
 import '@distrojs/ui/button.css';

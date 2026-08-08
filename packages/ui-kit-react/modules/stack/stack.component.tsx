@@ -1,6 +1,6 @@
 // Composition node: lays out its tree children (default slot) via the library Stack.
 import { defineComponentModule } from '@distrojs/react';
-import { useChildren, useSettings } from '@distrojs/react/hooks';
+import { useChildren, useSettings } from '@distrojs/react';
 import { Stack } from '@distrojs/ui';
 import '@distrojs/ui/base.css';
 import '@distrojs/ui/stack.css';

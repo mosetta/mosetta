@@ -1,7 +1,7 @@
 // Settings form facet (node-settings model): reads/writes the inspector host's draft via
 // useSettingsDraft — never touches the content API itself.
 import { defineEditorModule } from '@distrojs/react';
-import { useSettingsDraft } from '@distrojs/react/hooks';
+import { useSettingsDraft } from '@distrojs/react';
 import { Input, Text } from '@distrojs/ui';
 import '@distrojs/ui/base.css';
 import '@distrojs/ui/input.css';

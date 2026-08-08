@@ -3,7 +3,7 @@
 // localStorage — a preference, never content. dockview's css ships scoped like any module css
 // (its one global `body{}` rule dies under the scope prefix — by design).
 import { defineComponentModule } from '@distrojs/react';
-import { useChildren, useSettings } from '@distrojs/react/hooks';
+import { useChildren, useSettings } from '@distrojs/react';
 import { DockviewApi, DockviewReact, IDockviewPanelProps, themeLight } from 'dockview-react';
 import 'dockview-react/dist/styles/dockview.css';
 import './dock.styles.css';

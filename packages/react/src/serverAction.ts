@@ -19,8 +19,8 @@
 // conditional hooks (branches are value-level), no module-level shared state. Opt-in suspense throws
 // the waiter promise — the legacy protocol both runtimes (and preact's renderToStringAsync) support.
 import { useCallback, useState, useSyncExternalStore } from 'react';
-import { useComponent } from '@distrojs/react/hooks';
-import { useDi } from '@distrojs/react/di';
+import { useComponent } from '@distrojs/react';
+import { useDi } from '@distrojs/react';
 import {
   EServerActionStart,
   EXECUTION_ENV_TOKEN,

@@ -6,8 +6,8 @@
 // A component facet, not a page-level script, on purpose: the agent then arrives, loads and dies
 // through the very protocol it serves — one code path for every module of a page.
 import { defineComponentModule } from '@distrojs/react';
-import { useComponent, usePreviewType, PALETTE_PREVIEW } from '@distrojs/react/hooks';
-import { useDi } from '@distrojs/react/di';
+import { useComponent, usePreviewType, PALETTE_PREVIEW } from '@distrojs/react';
+import { useDi } from '@distrojs/react';
 import { PAGE_MANAGER_TOKEN } from '@distrojs/runtime/client';
 import { useEffect } from 'react';
 import { PreviewAgent, withAgentNode } from './previewAgent';

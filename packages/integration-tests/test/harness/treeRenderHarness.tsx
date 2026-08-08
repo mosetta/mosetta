@@ -8,10 +8,10 @@
 //
 // Runs in jsdom, bundled with one pinned react copy (see the test that imports this).
 import { createRoot } from 'react-dom/client';
-import { DefaultRootComponent } from '@distrojs/react/tree';
-import { useChildren } from '@distrojs/react/context';
-import { useSettings } from '@distrojs/react/hooks';
-import { useDi } from '@distrojs/react/di';
+import { DefaultRootComponent } from '@distrojs/react';
+import { useChildren } from '@distrojs/react';
+import { useSettings } from '@distrojs/react';
+import { useDi } from '@distrojs/react';
 import { MODULES_HOLDER_GLOBAL, PAGE_MANAGER_TOKEN, PageManager } from '@distrojs/runtime/client';
 import type { IModuleTreeNode, IPage } from '@distrojs/core';
 

@@ -1,5 +1,5 @@
 import { IModule, MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
-import { useDi } from '@distrojs/react/di';
+import { useDi } from '../di';
 
 
 export function useModule<T>(reference: string): T {

@@ -1,6 +1,6 @@
 // Declarative ui node: content comes from node.settings, no events/bindings.
 import { defineComponentModule } from '@distrojs/react';
-import { useSettings } from '@distrojs/react/hooks';
+import { useSettings } from '@distrojs/react';
 import { Heading } from '@distrojs/ui';
 import '@distrojs/ui/base.css';
 import '@distrojs/ui/typography.css';

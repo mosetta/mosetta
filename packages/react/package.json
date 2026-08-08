@@ -1,15 +1,11 @@
 {
   "name": "@distrojs/react",
   "version": "0.0.1",
-  "description": "React binding of the distrojs protocol: definers, hooks, tree renderer, DI adapter, server-action hook, startAndMount. Subpath exports only (no barrel) — each entry ships as its own dependency artifact; ./context is the internal state-singleton entry the others re-export from.",
+  "description": "React binding of the distrojs protocol: definers, hooks, tree renderer, DI adapter, server-action hook, startAndMount. Subpath exports only (no barrel) \u2014 each entry ships as its own dependency artifact; ./context is the internal state-singleton entry the others re-export from.",
   "license": "MIT",
   "type": "commonjs",
   "exports": {
-    ".": "./src/definers.ts",
-    "./context": "./src/context/context.ts",
-    "./hooks": "./src/hooks/hooks.ts",
-    "./tree": "./src/tree/tree.ts",
-    "./di": "./src/di.tsx",
+    ".": "./src/react.ts",
     "./server-action": "./src/serverAction.ts",
     "./ssr": "./src/ssr.tsx",
     "./start": "./src/start.ts"

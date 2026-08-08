@@ -4,9 +4,9 @@
 // Touching the session also brings its AUTOSAVE into being. Both are properties of the workbench
 // rather than of any panel: whichever widget renders first creates them, the rest just poke at
 // them, and closing a panel takes nothing with it.
-import { useDi } from '@distrojs/react/di';
+import { useDi } from '@distrojs/react';
 import { useSyncExternalStore } from 'react';
-import { useComponent } from '@distrojs/react/hooks';
+import { useComponent } from '@distrojs/react';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import { EditingSession, ensureEditingSession, IEditingState } from '@distrojs/content';
 import { ensureEditingAutosave } from './editingAutosave';

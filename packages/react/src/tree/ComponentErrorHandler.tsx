@@ -1,9 +1,9 @@
 import { Component, ErrorInfo, useMemo } from 'react';
 import { IWithChildren } from '../commonModels';
-import { INodePointer, IWithError, nodeStatesOf, ProvideNode } from '@distrojs/react/context';
-import { usePage } from '@distrojs/react/context';
+import { INodePointer, IWithError, nodeStatesOf, ProvideNode } from '../NodeContext';
+import { usePage } from '../hooks/usePage';
 import { IFallbackModule } from '../definers';
-import { useDi } from '@distrojs/react/di';
+import { useDi } from '../di';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import { MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
 import type { IWithModuleTreeNode } from '@distrojs/core';

@@ -1,5 +1,5 @@
 import { defineComponentModule } from '@distrojs/react';
-import { useSettings } from '@distrojs/react/hooks';
+import { useSettings } from '@distrojs/react';
 import { Text } from '@distrojs/ui';
 import '@distrojs/ui/base.css';
 import '@distrojs/ui/typography.css';

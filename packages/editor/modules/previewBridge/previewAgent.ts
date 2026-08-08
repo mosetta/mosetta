@@ -9,7 +9,7 @@
 // block means "select this block", not "follow the link". Suppression happens in the capture phase
 // at the document root, above react's root container, so the application's handlers never run —
 // nothing to undo afterwards.
-import { NODE_ID_ATTRIBUTE, previewSlots, SLOT_ATTRIBUTE, slotKey } from '@distrojs/react/tree';
+import { NODE_ID_ATTRIBUTE, previewSlots, SLOT_ATTRIBUTE, slotKey } from '@distrojs/react';
 import type { IModuleTreeNode, IPage } from '@distrojs/core';
 import {
   INodeBox,

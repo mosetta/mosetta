@@ -9,8 +9,8 @@
 // parent-container door (PARENT_DI_TOKEN). One store for the workbench's lifetime, reading the
 // session when asked, so selecting another node hands the same application a new tree.
 import { defineComponentModule } from '@distrojs/react';
-import { useComponent } from '@distrojs/react/hooks';
-import { useDi } from '@distrojs/react/di';
+import { useComponent } from '@distrojs/react';
+import { useDi } from '@distrojs/react';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import { useServerAction } from '@distrojs/react/server-action';
 import './inspector.css';

@@ -2,9 +2,9 @@
 // react (hookClient.mjs), once with react aliased to preact/compat (hookPreact.mjs) — the dual-runtime
 // contract is not a claim, it's a matrix. Runs inside jsdom; a FAKE executor (DI-substituted) gives the
 // test full control over response timing.
-import { moduleScopeClass, nodeStatesOf, ProvideNode } from '@distrojs/react/tree';
-import type { INodePointer } from '@distrojs/react/tree';
-import { ProvideDi } from '@distrojs/react/di';
+import { moduleScopeClass, nodeStatesOf, ProvideNode } from '@distrojs/react';
+import type { INodePointer } from '@distrojs/react';
+import { ProvideDi } from '@distrojs/react';
 import { useServerAction } from '@distrojs/react/server-action';
 import { Suspense, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';

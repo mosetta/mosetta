@@ -8,7 +8,7 @@
 import { MessageChannel } from 'node:worker_threads';
 import { JSDOM } from 'jsdom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { previewSlots } from '@distrojs/react/tree';
+import { previewSlots } from '@distrojs/react';
 import { PreviewAgent, withAgentNode } from '../../editor/modules/previewBridge/previewAgent';
 import { PREVIEW_HELLO, PREVIEW_PORT, PREVIEW_PROTOCOL_VERSION } from '../../editor/modules/previewBridge/previewBridgeCommon';
 

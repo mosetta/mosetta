@@ -13,8 +13,8 @@ import { createElement, type FC } from 'react';
 import { hydrateRoot } from 'react-dom/client';
 import { start } from '@distrojs/runtime/bootstrap';
 import type { IModuleTreeNode } from '@distrojs/core';
-import type { IMountHandle, IMountOptions, IRootComponentModule, IRootComponentProps } from './definers';
-import { DefaultRootComponent } from './tree/DefaultRootComponent';
+import type { IMountHandle, IMountOptions, IRootComponentModule, IRootComponentProps } from '@distrojs/react';
+import { DefaultRootComponent } from '@distrojs/react';
 
 const MOUNTED = '__distrojsMounted__';
 

@@ -1,5 +1,5 @@
 import { defineComponentModule } from '@distrojs/react';
-import { useComponent, useSettings } from '@distrojs/react/hooks';
+import { useComponent, useSettings } from '@distrojs/react';
 import icon from './icon.svg';
 import './hello.styles.css';
 

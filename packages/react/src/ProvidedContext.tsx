@@ -29,7 +29,7 @@ export class ProvidedContext<T> {
 
     // synthetic on purpose (one Provide per instance), so the name is stated explicitly —
     // the convention for every component a factory builds
-    Provide.displayName = name;
+    Provide.displayName = `${name}.Context`;
 
     function use(): T {
       const box = useContext(context);

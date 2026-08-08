@@ -1,5 +1,5 @@
 import { defineFallbackModule } from '@distrojs/react';
-import { useComponent, useError } from '@distrojs/react/hooks';
+import { useComponent, useError } from '@distrojs/react';
 
 export default defineFallbackModule({
   Component() {

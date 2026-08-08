@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createAppContainer, PAGE_MANAGER_TOKEN } from '@distrojs/runtime/client';
-import { usePageOf } from '@distrojs/react/context';
+import { usePageOf } from '../hooks/usePage';
 import type { IRootComponentProps } from '../definers';
 import { ModuleTreeRoot } from './ModuleTreeNodeRenderer';
 

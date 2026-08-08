@@ -6,7 +6,7 @@
 // immutable, so a node's settings object is exactly that).
 import { DiContainer } from '@distrojs/di';
 import { EditingSession, findNodeDoc } from '@distrojs/content';
-import { SETTINGS_DRAFT_TOKEN } from '@distrojs/react/hooks';
+import { SETTINGS_DRAFT_TOKEN } from '@distrojs/react';
 
 /** the settings of a node that has none — one object, so a snapshot never changes identity */
 const NO_SETTINGS: Record<string, unknown> = {};

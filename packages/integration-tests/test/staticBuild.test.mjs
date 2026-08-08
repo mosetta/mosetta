@@ -102,7 +102,9 @@ describe('static publish (stage 4, SSG)', () => {
     }
     const deps = fs.readdirSync(path.join(outDir, 'public', 'modules')).filter((d) => d.startsWith('_ns_package_')); // flat layout
     expect(deps.some((d) => d.includes('a_distrojs_react_start')), '@distrojs/react/start shipped as a dependency artifact').toBeTruthy();
-    expect(deps.some((d) => d.includes('a_distrojs_react_context')), 'the context state-singleton entry is its OWN artifact (subpath split)').toBeTruthy();
+    expect(deps.some((d) => /a_distrojs_react_v/.test(d)), 'the react binding is ONE root artifact (the singleton entry)').toBeTruthy();
+    expect(deps.some((d) => d.includes('a_distrojs_react_context') || d.includes('a_distrojs_react_hooks')),
+      'the merged subpaths no longer ship as artifacts of their own').toBe(false);
     expect(deps.some((d) => d.includes('react-dom') && d.includes('client')), 'react-dom/client in the closure (seeded via the script facet)').toBeTruthy();
     const reactDomDir = deps.find((d) => d.includes('react-dom') && d.includes('client'));
     expect(read(`public/modules/${reactDomDir}/${reactDomDir}.js`).split('\n').length < 50,

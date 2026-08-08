@@ -1,9 +1,9 @@
 // Server-environment scenario: with EXECUTION_ENV_TOKEN = 'server' the hook must render
 // synchronous per-hook stubs (query → loading, manual → idle) and NEVER touch the transport. Rendered
 // to a string by the runtime-specific renderer the test injects (react-dom/server / preact-render-to-string).
-import { moduleScopeClass, nodeStatesOf, ProvideNode } from '@distrojs/react/tree';
-import type { INodePointer } from '@distrojs/react/tree';
-import { ProvideDi } from '@distrojs/react/di';
+import { moduleScopeClass, nodeStatesOf, ProvideNode } from '@distrojs/react';
+import type { INodePointer } from '@distrojs/react';
+import { ProvideDi } from '@distrojs/react';
 import { useServerAction } from '@distrojs/react/server-action';
 import { DiContainer } from '@distrojs/di';
 import {

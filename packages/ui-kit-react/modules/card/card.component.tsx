@@ -1,7 +1,7 @@
 // Card node: title/description from settings; tree children fill the NAMED slots
 // 'default' (content) and 'footer' — the named-slots proof.
 import { defineComponentModule } from '@distrojs/react';
-import { useChildren, useSettings } from '@distrojs/react/hooks';
+import { useChildren, useSettings } from '@distrojs/react';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@distrojs/ui';
 import '@distrojs/ui/base.css';
 import '@distrojs/ui/card.css';

@@ -1,11 +1,8 @@
-// @distrojs/react/di — the react adapter of the DI container (the former @distrojs/di-client).
-// A state singleton like the contexts entry: the di context must exist exactly once. Built on
-// the ONE context wrapper (ProvidedContext) — a bare relative import on purpose: the context
-// barrel imports this entry back (PreviewContext reads DI), and the factory must not ride that
-// cycle.
+// The react adapter of the DI container: the `di` context instance — one of the binding's two
+// contexts (ProvidedContext), living in the root entry with everything that depends on it.
 import { DiContainer, IWithDi, MultiDiToken, SingleDiToken } from '@distrojs/di';
 import { ReactNode } from 'react';
-import { ProvidedContext } from './context/providedContext';
+import { ProvidedContext } from './ProvidedContext';
 
 const DiContext = new ProvidedContext<DiContainer>('di');
 
