@@ -1,5 +1,5 @@
 // What the editor shows in place of anything it HOSTED that failed to render — a block's preview
-// in the palette, a settings form in the inspector.
+// in the palette, a settings form in the settings panel.
 //
 // A fallback FACET rather than a message hard-coded into a panel: what a host mounts renders
 // through the ordinary tree renderer, so a module that throws is caught by the ordinary error

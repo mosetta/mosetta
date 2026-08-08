@@ -6,7 +6,7 @@
 // is what you are about to place" is worse than no answer.
 //
 // MOUNTED, NOT RENDERED (ADR-0034). The editor does not render the specimen with its own react —
-// the hosting itself is `useMountedTree`, the same one the inspector's settings form goes through.
+// the hosting itself is `useMountedTree`, the same one the settings panel's form goes through.
 // What this file owns is the PLAN: reading the declaration and turning it into a tree for a ROOT —
 // in order, the one the preview tree names, the one the block's own library ships, and failing
 // both the editor's.

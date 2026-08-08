@@ -7,7 +7,7 @@
 // The edited tree reaches it LIVE, over the same channel: the preview's page manager is handed the
 // new tree and the application re-renders around it. The frame is rebuilt only when a block needs
 // a module the running realm never loaded — everything else, including every keystroke in the
-// inspector, arrives without a reload.
+// settings panel, arrives without a reload.
 //
 // The overlay lives HERE, in the editor's own document — never inside the previewed application,
 // whose UI and stacking context it would otherwise have to fight. It is a pointer-transparent
@@ -18,7 +18,7 @@ import { defineComponentModule } from '@distrojs/react';
 import { windowEvents } from '@distrojs/runtime/dom';
 import { useComponent, useIsPreviewMode, useSettings } from '@distrojs/react';
 import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@distrojs/content';
+import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc, isMultiSelected } from '@distrojs/content';
 import './canvas.css';
 import { useEditingSession } from '../content/useEditingSession';
 import { useCtrlHeld } from '../content/useCtrlHeld';
@@ -263,8 +263,8 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null, ctrl: 
 
 function Outline({ box, kind, label, size, onRemove }: {
   box: INodeBox;
-  /** the two blue kinds are the ordinary mode; the two yellow ones are the Ctrl (multi) mode */
-  kind: 'hover' | 'selected' | 'hover-multi' | 'multi';
+  /** the two blue kinds are the ordinary mode; the yellow ones are the Ctrl (multi) mode */
+  kind: 'hover' | 'selected' | 'hover-multi' | 'multi' | 'multi-covered';
   /** the block's name — dropped on a block too short to carry it without covering itself */
   label?: string;
   size?: boolean;
@@ -697,9 +697,15 @@ function Canvas() {
   const byId = useMemo(() => new Map(boxes.map((box) => [box.id, box])), [boxes]);
   const selectedBox = selectedId ? byId.get(selectedId) : undefined;
   const hoveredBox = hoveredId && hoveredId !== selectedId ? byId.get(hoveredId) : undefined;
-  // the yellow mode: the picked branch roots (children sit inside their boxes), and whether the
-  // CURRENT hover should wear yellow — from either side's account of the modifier
+  // the yellow mode: the picked branch roots, and whether the CURRENT hover should wear yellow —
+  // from either side's account of the modifier
   const multiBoxes = state.multiSelectedIds.map((id) => byId.get(id)).filter((box) => box !== undefined);
+  // …and every COVERED descendant, each with its own thin frame: the tree lights the whole branch
+  // row by row, and an overlay that framed only the root looked like a different selection
+  const coveredBoxes = state.doc !== null && state.multiSelectedIds.length
+    ? boxes.filter((box) => !state.multiSelectedIds.includes(box.id)
+        && isMultiSelected(state.doc!, state.multiSelectedIds, box.id))
+    : [];
   const hoverCtrl = hoveredCtrl || ctrlHeld;
   const point = state.insertionPoint;
   // A picked place takes its control off the screen, and an unpicked one puts it back — neither
@@ -961,7 +967,13 @@ function Canvas() {
                 ))}
                 {hoveredBox ? <Outline box={hoveredBox}
                                        kind={hoverCtrl ? 'hover-multi' : 'hover'} /> : null}
-                {/* every picked branch root wears the yellow frame; its children live inside it */}
+                {/* the whole branch is picked, so the whole branch is shown: covered descendants
+                      first (thin frames), the roots' strong frames over them */}
+                {coveredBoxes.map((box) => (
+                  <Outline key={`multi-covered:${box.id}`}
+                           box={box}
+                           kind="multi-covered" />
+                ))}
                 {multiBoxes.map((box) => (
                   <Outline key={`multi:${box.id}`}
                            box={box}

@@ -1,4 +1,5 @@
-// Smart widget: the INSPECTOR — hosts the selected node's `.editor.tsx` settings form.
+// Smart widget: the SETTINGS panel (ex-"inspector" — that name now belongs to the canvas
+// overlay) — hosts the selected node's `.editor.tsx` settings form.
 //
 // HOSTS, not renders (ADR-0034): the form is a MOUNTED application, put into this panel by a root
 // module — the block's own library's when it ships one, the editor's otherwise. A form written in
@@ -13,7 +14,7 @@ import { useComponent } from '@distrojs/react';
 import { useDi } from '@distrojs/react';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import { useServerAction } from '@distrojs/react/server-action';
-import './inspector.css';
+import './settings.css';
 import { useMemo } from 'react';
 import { findNodeDoc, ICatalogEntry } from '@distrojs/content';
 import { listComponentsToken } from '../content/contentCommon';
@@ -28,7 +29,7 @@ const versionOf = (reference: string) => /_v_(.+)$/.exec(reference)?.[1] ?? '';
 // ONE component, live in the bubble too: the specimen renders against a real session that the
 // editor facet's previewServices seed — with the canvas node selected, so this panel shows its
 // real selected-node shape (id, ssr toggle, no-form hint) without knowing it is being looked at.
-function Inspector() {
+function Settings() {
   const { session, state } = useEditingSession();
   const di = useDi(DI_CONTAINER_TOKEN);
   // what the workbench EXPOSES to hosted forms, in its own container — the form's side of the
@@ -58,7 +59,7 @@ function Inspector() {
     ? {
       rootReference,
       tree: hostedPage(rootReference, [{
-        id: `inspector-form-${node.id}`,
+        id: `settings-form-${node.id}`,
         reference: node.reference.replace('_t_component_', '_t_editor_'),
         children: [],
       }]),
@@ -67,8 +68,8 @@ function Inspector() {
   const { ref, failed } = useMountedTree(spec);
 
   if (!state.doc || !node) {
-    return <div className="inspector inspector__hint"
-                data-inspector-empty>Select a node in the Tree</div>;
+    return <div className="settings settings__hint"
+                data-settings-empty>Select a node in the Tree</div>;
   }
   // node-level ssr flag (SSR epic stage 4): the ROOT checkbox enables server rendering of the
   // whole page; on any other node the checkbox opts its BRANCH out (ssr:false — cannot be
@@ -76,9 +77,9 @@ function Inspector() {
   const flags = node as { ssr?: boolean };
   const isRoot = node.id === state.doc.id;
   const ssrToggle = (
-    <label className="inspector__ssr">
+    <label className="settings__ssr">
       <input type="checkbox"
-             data-inspector-ssr={node.id}
+             data-settings-ssr={node.id}
              checked={isRoot ? flags.ssr === true : flags.ssr === false}
              onChange={(e) => session.setNodeSsr(
                node.id,
@@ -89,31 +90,31 @@ function Inspector() {
   );
   if (isRoot) {
     return (
-      <div className="inspector"
-           data-inspector-root>
+      <div className="settings"
+           data-settings-root>
         {ssrToggle}
-        <div className="inspector__hint">Root — page settings; no forms for it yet</div>
+        <div className="settings__hint">Root — page settings; no forms for it yet</div>
       </div>
     );
   }
-  if (!entry) return <div className="inspector inspector__hint">Loading the catalog…</div>;
+  if (!entry) return <div className="settings settings__hint">Loading the catalog…</div>;
   if (!entry.hasEditor) {
     return (
-      <div className="inspector"
+      <div className="settings"
            data-no-editor={node.reference}>
         {ssrToggle}
-        <div className="inspector__hint">The module has no settings form</div>
+        <div className="settings__hint">The module has no settings form</div>
       </div>
     );
   }
 
   return (
-    <div className="inspector"
-         data-inspector-form={node.id}>
-      <div className="inspector__target">{node.id}</div>
+    <div className="settings"
+         data-settings-form={node.id}>
+      <div className="settings__target">{node.id}</div>
       {ssrToggle}
       {failed && (
-        <div className="inspector__hint"
+        <div className="settings__hint"
              data-host-failed>Could not render this form</div>
       )}
       {/* the element the form's own application lives in — nothing of ours goes inside it */}
@@ -123,7 +124,7 @@ function Inspector() {
 }
 
 export default defineComponentModule({
-  Component: Inspector,
+  Component: Settings,
   defaultSettings() {
     return {};
   },

@@ -3,7 +3,7 @@
 //   insert   → palette click loads the module, SEEDS settings from defaultSettings(), node lands
 //              in the tree (root = insertion target), selected
 //   preview  → canvas renders the draft with the REAL ModuleTreeNodeRenderer (seeded text visible)
-//   settings → inspector hosts the node's `.editor.tsx` form (loaded through the protocol);
+//   settings → the settings panel hosts the node's `.editor.tsx` form (loaded through the protocol);
 //              typing updates the session draft → canvas re-renders live
 //   save     → savePageDraft writes the DRAFT revision to the provider's disk
 //   publish  → pagesPanel flips the revision live (meta on disk)
@@ -202,7 +202,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
   it('workbench mounts: dock tree of ui-nodes + smart widgets, all panels live', async () => {
     await until('dock panels mounted', () =>
-      ['Canvas', 'Palette', 'Tree', 'Inspector', 'Pages'].every((t) => rootEl.innerHTML.includes(t)));
+      ['Canvas', 'Palette', 'Tree', 'Settings', 'Pages'].every((t) => rootEl.innerHTML.includes(t)));
     await until('pagesPanel shows sandbox', () => q('[data-page="sandbox"]') !== null);
     expect(q('[data-tree-empty]'), 'treeView idle before an edit session').toBeTruthy();
     expect(q('[data-canvas-empty]'), 'canvas idle before an edit session').toBeTruthy();
@@ -500,6 +500,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-node-id="card"][data-multi-selected]'), 'the tree row lights up to match').toBeTruthy();
     expect(q('[data-node-id="node-1"][data-multi-selected]'), 'children light up through their root').toBeTruthy();
     expect(q('[data-node-id="badge"][data-multi-selected]')).toBeTruthy();
+    // …and the overlay tells the same story box for box: a covered child wears its own thin frame
+    expect(q('[data-outline="multi-covered"][data-outline-node="node-1"]'),
+      'the covered child is framed in the canvas too, not only in the tree').toBeTruthy();
 
     // the editor realm's own key state colours the tree's hover — the container wears the mode
     dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Control', ctrlKey: true }));
@@ -586,13 +589,13 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 
-  it('inspector form + autosave: typing reaches the preview live, the frame is not rebuilt', async () => {
+  it('settings form + autosave: typing reaches the preview live, the frame is not rebuilt', async () => {
     await connectFakePreview([]);
     const buildOf = () => q('[data-canvas="sandbox"] iframe').getAttribute('data-frame-build');
     const build = buildOf();
-    // inspector hosts the heading's .editor.tsx form (loaded through the protocol)
-    await until('inspector form mounted', () => q('[data-inspector-form="node-1"] input[data-field="text"]') !== null);
-    const textInput = q('[data-inspector-form="node-1"] input[data-field="text"]');
+    // the settings panel hosts the heading's .editor.tsx form (loaded through the protocol)
+    await until('settings form mounted', () => q('[data-settings-form="node-1"] input[data-field="text"]') !== null);
+    const textInput = q('[data-settings-form="node-1"] input[data-field="text"]');
     expect(textInput.value, 'form draft starts from the seeded settings').toBe('Heading');
 
     const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
@@ -627,7 +630,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
     const type = (text) => {
-      const input = q('[data-inspector-form="node-1"] input[data-field="text"]');
+      const input = q('[data-settings-form="node-1"] input[data-field="text"]');
       setValue.call(input, text);
       input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     };
@@ -643,14 +646,14 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the tree panel is back', () => q('[data-tree]') !== null);
   });
 
-  it('inspector ssr toggle: branch opt-out persisted, uncheck cleans the doc', async () => {
-    // node-level SSR opt-out (SSR epic stage 4): the inspector checkbox writes `ssr:false`
+  it('settings ssr toggle: branch opt-out persisted, uncheck cleans the doc', async () => {
+    // node-level SSR opt-out (SSR epic stage 4): the settings checkbox writes `ssr:false`
     // into the node doc; unchecking removes the field (docs stay noise-free)
-    const ssrToggle = q('[data-inspector-ssr="node-1"]');
+    const ssrToggle = q('[data-settings-ssr="node-1"]');
     expect(ssrToggle, 'ssr opt-out checkbox present on a non-root node').toBeTruthy();
     ssrToggle.click(); // native click(): toggles checked + fires the change React listens for
     await until('ssr:false persisted by autosave', () => savedNode()?.ssr === false);
-    q('[data-inspector-ssr="node-1"]').click();
+    q('[data-settings-ssr="node-1"]').click();
     await until('unchecking removes the field', () => savedNode() && !('ssr' in savedNode()));
   });
 
@@ -663,23 +666,23 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // First, the same chord born inside a form input must do NOTHING: fields own their native
     // undo, so a leak here would show up as a SECOND step back (unchecked checkbox below).
     const chord = (init) => new dom.window.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, ...init });
-    q('[data-inspector-form="node-1"] input[data-field="text"]').dispatchEvent(chord());
+    q('[data-settings-form="node-1"] input[data-field="text"]').dispatchEvent(chord());
 
     dom.window.document.body.dispatchEvent(chord());
-    await until('exactly one step back: the ssr opt-out returned', () => q('[data-inspector-ssr="node-1"]').checked);
+    await until('exactly one step back: the ssr opt-out returned', () => q('[data-settings-ssr="node-1"]').checked);
     await until('the redo button lights up with the parked step', () => q('[data-action="redo"]').disabled === false);
     // both directions live in the DOCUMENT: after the lull the draft on disk holds the redo list
     await until('and the undone step is parked on disk', () =>
       Array.isArray(JSON.parse(fs.readFileSync(draftFile, 'utf8')).redo));
 
     dom.window.document.body.dispatchEvent(chord({ shiftKey: true }));
-    await until('redo takes it forward again', () => !q('[data-inspector-ssr="node-1"]').checked);
+    await until('redo takes it forward again', () => !q('[data-settings-ssr="node-1"]').checked);
 
     // the buttons drive the very same session methods the chords do
     click(q('[data-action="undo"]'));
-    await until('the undo button steps back too', () => q('[data-inspector-ssr="node-1"]').checked);
+    await until('the undo button steps back too', () => q('[data-settings-ssr="node-1"]').checked);
     click(q('[data-action="redo"]'));
-    await until('and the redo button steps forward', () => !q('[data-inspector-ssr="node-1"]').checked);
+    await until('and the redo button steps forward', () => !q('[data-settings-ssr="node-1"]').checked);
     await until('the redo button goes gray again — the list is spent', () => q('[data-action="redo"]').disabled === true);
     await until('and the disk is back to the clean field', () =>
       savedNode() && !('ssr' in savedNode()) && !('redo' in JSON.parse(fs.readFileSync(draftFile, 'utf8'))));

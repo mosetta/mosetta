@@ -25,7 +25,7 @@
           { "slot": "canvas", "title": "Canvas", "dock": "center" },
           { "slot": "palette", "title": "Palette", "dock": "left" },
           { "slot": "tree", "title": "Tree", "dock": "left" },
-          { "slot": "inspector", "title": "Inspector", "dock": "right" },
+          { "slot": "settings", "title": "Settings", "dock": "right" },
           { "slot": "pages", "title": "Pages", "dock": "bottom" }
         ]
       },
@@ -49,14 +49,14 @@
           "children": []
         },
         {
-          "id": "wb-inspector",
-          "slot": "inspector",
+          "id": "wb-settings",
+          "slot": "settings",
           "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
           "settings": { "title": "Node settings", "description": "" },
           "children": [
             {
-              "id": "wb-inspector-form",
-              "reference": "_ns_distrojs-editor_t_component_n_inspector_v_0_0_1",
+              "id": "wb-settings-form",
+              "reference": "_ns_distrojs-editor_t_component_n_settings_v_0_0_1",
               "children": []
             }
           ]

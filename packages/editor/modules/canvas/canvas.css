@@ -235,6 +235,13 @@
   outline-offset: -2px;
 }
 
+/* …and every covered descendant wears a thin frame of the same colour: the tree lights the whole
+   branch row by row, and the overlay answers box for box */
+.canvas-view__outline--multi-covered {
+  outline: 1px solid #eab308;
+  outline-offset: -1px;
+}
+
 /* the insertion points: islands of interactivity in a layer that otherwise lets everything through */
 /* The control sits INSIDE the top-right corner of what it inserts into, touching both edges: its
    top corners stay square so it meets the frame's border and its label instead of crossing them.

@@ -6,8 +6,8 @@ import { EDITING_SESSION_TOKEN, EditingSession, IPageDoc } from '@distrojs/conte
 
 const editorRef = (name: string) => `_ns_distrojs-editor_t_component_n_${name}_v_0_0_1`;
 
-// References are the editor's OWN modules: present in every workbench catalog, so the inspector's
-// entry lookup resolves. A branch, a named slot and a selection — enough for every panel to have
+// References are the editor's OWN modules: present in every workbench catalog, so the settings
+// panel's entry lookup resolves. A branch, a named slot and a selection — enough for every panel to have
 // something true to say.
 const DEMO_PAGE: IPageDoc = {
   id: 'workbench',
@@ -16,13 +16,13 @@ const DEMO_PAGE: IPageDoc = {
   children: [
     { id: 'palette-1', reference: editorRef('palette'), children: [] },
     { id: 'canvas-1', reference: editorRef('canvas'), children: [] },
-    { id: 'inspector-1', reference: editorRef('inspector'), slot: 'side', children: [] },
+    { id: 'settings-1', reference: editorRef('settings'), slot: 'side', children: [] },
   ],
 };
 
 /**
- * A session already looking at something: the outline has a tree to draw, the inspector has a
- * selected node — the canvas one, which ships no editor facet, so the inspector shows its id,
+ * A session already looking at something: the outline has a tree to draw, the settings panel
+ * has a selected node — the canvas one, which ships no editor facet, so the panel shows its id,
  * the ssr toggle and the no-form hint. Opened clean (not dirty): the autosave that comes along
  * with any session use never has a reason to write.
  */

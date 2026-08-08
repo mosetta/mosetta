@@ -1,7 +1,7 @@
 // The react ADAPTER over the mounter (treeMounter.ts): the mechanism of keeping one hosted
 // application lives in DI, and all this hook adds is react's own bookkeeping — a ref for the
 // element, a failed flag, effects for the panel's lifetime. Shared by the two panels that host:
-// the palette's preview bubble and the inspector's settings form.
+// the palette's preview bubble and the settings panel's form.
 import { useEffect, useRef, useState } from 'react';
 import { useDi } from '@distrojs/react';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
