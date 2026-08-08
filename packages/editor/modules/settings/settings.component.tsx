@@ -69,6 +69,7 @@ function Settings() {
 
   if (!state.doc || !node) {
     return <div className="settings settings__hint"
+                data-test-id="settings"
                 data-settings-empty>Select a node in the Tree</div>;
   }
   // node-level ssr flag (SSR epic stage 4): the ROOT checkbox enables server rendering of the
@@ -79,6 +80,7 @@ function Settings() {
   const ssrToggle = (
     <label className="settings__ssr">
       <input type="checkbox"
+             data-test-id="settings-ssr-toggle"
              data-settings-ssr={node.id}
              checked={isRoot ? flags.ssr === true : flags.ssr === false}
              onChange={(e) => session.setNodeSsr(
@@ -91,6 +93,7 @@ function Settings() {
   if (isRoot) {
     return (
       <div className="settings"
+           data-test-id="settings"
            data-settings-root>
         {ssrToggle}
         <div className="settings__hint">Root — page settings; no forms for it yet</div>
@@ -110,6 +113,7 @@ function Settings() {
 
   return (
     <div className="settings"
+         data-test-id="settings"
          data-settings-form={node.id}>
       <div className="settings__target">{node.id}</div>
       {ssrToggle}

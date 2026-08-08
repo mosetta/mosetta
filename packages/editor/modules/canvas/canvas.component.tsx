@@ -261,10 +261,13 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null, ctrl: 
   };
 }
 
+// The INSPECTOR's vocabulary (docs/code-conventions: structural naming): every rect it draws is
+// an "inspector box" — select (blue), pick (yellow — EVERY picked element wears it, the branch
+// root thick and the covered ones thin), and the hover twins. The green "child box" is not here:
+// that name belongs to the container frame an insert lights up (TargetFrame below).
 function Outline({ box, kind, label, size, onRemove }: {
   box: INodeBox;
-  /** the two blue kinds are the ordinary mode; the yellow ones are the Ctrl (multi) mode */
-  kind: 'hover' | 'selected' | 'hover-multi' | 'multi' | 'multi-covered';
+  kind: 'hover' | 'select' | 'hover-pick' | 'pick' | 'pick-covered';
   /** the block's name — dropped on a block too short to carry it without covering itself */
   label?: string;
   size?: boolean;
@@ -273,10 +276,12 @@ function Outline({ box, kind, label, size, onRemove }: {
 }) {
   return (
     <div className={`canvas-view__outline canvas-view__outline--${kind}`}
+         data-test-id={`inspector-${kind === 'pick-covered' ? 'pick' : kind}-box`}
          data-outline={kind}
          data-outline-node={box.id}
          style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: `${box.width}px`, height: `${box.height}px` }}>
-      {label ? <span className="canvas-view__tag">{label}</span> : null}
+      {label ? <span className="canvas-view__tag"
+                     data-test-id="inspector-name-tip">{label}</span> : null}
       {/* The other corner answers the other question a selection raises: how big is this thing —
           and carries the one action that acts on the whole block. The two are one unbroken chip:
           a red button floating on its own would read as part of the page under the overlay. */}
@@ -284,10 +289,12 @@ function Outline({ box, kind, label, size, onRemove }: {
         <div className="canvas-view__corner"
              data-outline-corner={box.id}>
           <span className="canvas-view__tag canvas-view__tag--size"
+                data-test-id="inspector-size-tip"
                 data-outline-size>{Math.round(box.width)}×{Math.round(box.height)}</span>
           {onRemove ? (
             <button type="button"
                     className="canvas-view__tag-action"
+                    data-test-id="inspector-remove-button"
                     data-action="remove-node"
                     data-title="Delete this block"
                     aria-label="Delete this block"
@@ -345,6 +352,7 @@ function TargetFrame({ rect, label, area }: { rect: IRect | null; label: string;
     : { inset: 0 }; // nothing measurable to point at — the frame is the answer
   return (
     <div className="canvas-view__slot-area canvas-view__slot-area--target"
+         data-test-id="inspector-child-box"
          data-slot-area={area}
          data-slot-target
          style={style}>
@@ -377,6 +385,10 @@ type TAddTarget
 interface IAddPoint {
   readonly key: string;
   readonly title: string;
+  /** the structural name (docs/code-conventions): add-child-before/after — into the block's own
+   * slot, at either end; add-before/after — next to the block, among its siblings */
+  readonly testId: 'inspector-add-child-before-button' | 'inspector-add-child-after-button'
+  | 'inspector-add-before-button' | 'inspector-add-after-button';
   readonly at: IInsertionPoint;
   readonly target: TAddTarget;
 }
@@ -449,6 +461,7 @@ function InsertionOffer({ offer, chosen, onPick, onHover }: {
           ) : null}
           <button type="button"
                   className={`canvas-view__plus${chosen(point.at) ? ' canvas-view__plus--active' : ''}`}
+                  data-test-id={point.testId}
                   data-add-point={point.key}
                   data-add-active={chosen(point.at) || undefined}
                   aria-label={point.title}
@@ -481,6 +494,7 @@ function ActionBar({ inspecting, canUndo, canRedo, onRestart, onFullscreen, onIn
     <div className="canvas-view__bar">
       <button type="button"
               className="canvas-view__action"
+              data-test-id="canvas-restart-button"
               data-action="restart"
               data-title="Restart the preview — a fresh page, nothing remembered"
               aria-label="Restart the preview"
@@ -499,6 +513,7 @@ function ActionBar({ inspecting, canUndo, canRedo, onRestart, onFullscreen, onIn
       </button>
       <button type="button"
               className="canvas-view__action canvas-view__action--play"
+              data-test-id="canvas-fullscreen-button"
               data-action="fullscreen"
               data-title="Full screen — the page over everything else"
               aria-label="Full screen"
@@ -511,6 +526,7 @@ function ActionBar({ inspecting, canUndo, canRedo, onRestart, onFullscreen, onIn
       </button>
       <button type="button"
               className={`canvas-view__action canvas-view__action--picker${inspecting ? '' : ' canvas-view__action--off'}`}
+              data-test-id="canvas-inspect-toggle"
               data-action="inspect"
               data-inspecting={inspecting || undefined}
               data-title={inspecting
@@ -537,6 +553,7 @@ function ActionBar({ inspecting, canUndo, canRedo, onRestart, onFullscreen, onIn
             left-side actions drive. Disabled IS the empty stack: the colour is the whole status UI */}
       <button type="button"
               className="canvas-view__action canvas-view__action--history canvas-view__action--undo"
+              data-test-id="canvas-undo-button"
               data-action="undo"
               data-title="Undo (Ctrl+Z)"
               aria-label="Undo"
@@ -556,6 +573,7 @@ function ActionBar({ inspecting, canUndo, canRedo, onRestart, onFullscreen, onIn
       </button>
       <button type="button"
               className="canvas-view__action canvas-view__action--history"
+              data-test-id="canvas-redo-button"
               data-action="redo"
               data-title="Redo (Ctrl+Shift+Z)"
               aria-label="Redo"
@@ -757,10 +775,12 @@ function Canvas() {
       slotName: string,
       index: number,
       title: string,
+      testId: IAddPoint['testId'],
       target: TAddTarget = { of: 'container' },
     ): IAddPoint => ({
       key: `${parentId}:${slotName}:${index}`,
       title,
+      testId,
       // the title travels WITH the pick: whoever answers it (the palette) repeats the same
       // relative words the "+" spoke, instead of translating the place back into node ids
       at: { parentId, slot: slotName, index, label: title },
@@ -791,7 +811,7 @@ function Canvas() {
       const drawn = children.map((child) => byId.get(child.id)).filter((box) => box !== undefined);
       if (!drawn.length) {
         // nothing on the page yet: a single offer, parked at the top-left of the preview
-        const first = pointAt(doc.id, DEFAULT_SLOT, 0, 'add the first block');
+        const first = pointAt(doc.id, DEFAULT_SLOT, 0, 'add the first block', 'inspector-add-child-after-button');
         return [{ key: 'page', x: ADD_BUTTON_SIZE + 8, y: 8, points: [first] }];
       }
       const first = drawn[0];
@@ -808,7 +828,7 @@ function Canvas() {
         key: 'page:start',
         x: pageRight,
         y: first.y,
-        points: [pointAt(doc.id, DEFAULT_SLOT, 0, `add above ${nameOf(children[0].id)}`, bandBefore(first))],
+        points: [pointAt(doc.id, DEFAULT_SLOT, 0, `add above ${nameOf(children[0].id)}`, 'inspector-add-child-before-button', bandBefore(first))],
       });
       offers.push({
         key: 'page:end',
@@ -819,6 +839,7 @@ function Canvas() {
           DEFAULT_SLOT,
           children.length,
           `add below ${nameOf(children[children.length - 1].id)}`,
+          'inspector-add-child-after-button',
           bandAfter(last),
         )],
       });
@@ -833,10 +854,10 @@ function Canvas() {
       const inside = slotLabel(nameOf(slot.ownerId), slot.slot); // the same name the frame wears
       const ends = slot.filled > 0
         ? [
-          pointAt(slot.ownerId, slot.slot, 0, `add to start of ${inside}`),
-          pointAt(slot.ownerId, slot.slot, slot.filled, `add to end of ${inside}`),
+          pointAt(slot.ownerId, slot.slot, 0, `add to start of ${inside}`, 'inspector-add-child-before-button'),
+          pointAt(slot.ownerId, slot.slot, slot.filled, `add to end of ${inside}`, 'inspector-add-child-after-button'),
         ]
-        : [pointAt(slot.ownerId, slot.slot, 0, `add into ${inside}`)];
+        : [pointAt(slot.ownerId, slot.slot, 0, `add into ${inside}`, 'inspector-add-child-after-button')];
       offers.push({ key: `slot:${slot.ownerId}:${slot.slot}`, x: anchor.x + anchor.width, y: anchor.y, points: ends });
     }
 
@@ -864,9 +885,9 @@ function Canvas() {
           x: box.x + box.width,
           y: roomInside ? box.y : box.y + box.height,
           points: [
-            pointAt(parent.id, slotName, index, `add before ${name}`,
+            pointAt(parent.id, slotName, index, `add before ${name}`, 'inspector-add-before-button',
               intoPage ? bandBefore(box) : { of: 'container' }),
-            pointAt(parent.id, slotName, index + 1, `add after ${name}`,
+            pointAt(parent.id, slotName, index + 1, `add after ${name}`, 'inspector-add-after-button',
               intoPage ? bandAfter(box) : { of: 'container' }),
           ],
         });
@@ -922,6 +943,7 @@ function Canvas() {
         {fullscreen ? (
           <button type="button"
                   className="canvas-view__close"
+                  data-test-id="canvas-exit-fullscreen-button"
                   data-action="exit-fullscreen"
                   data-title="Leave full screen"
                   aria-label="Leave full screen"
@@ -944,6 +966,7 @@ function Canvas() {
                 data-frame-build={rebuilds}
                 src={src} />
         <div className="canvas-view__overlay"
+             data-test-id="inspector"
              data-overlay-connected={connected || undefined}
              data-overlay-boxes={boxes.length}
              data-overlay-slots={slots.length}>
@@ -966,22 +989,22 @@ function Canvas() {
                             area={area} />
                 ))}
                 {hoveredBox ? <Outline box={hoveredBox}
-                                       kind={hoverCtrl ? 'hover-multi' : 'hover'} /> : null}
+                                       kind={hoverCtrl ? 'hover-pick' : 'hover'} /> : null}
                 {/* the whole branch is picked, so the whole branch is shown: covered descendants
                       first (thin frames), the roots' strong frames over them */}
                 {coveredBoxes.map((box) => (
-                  <Outline key={`multi-covered:${box.id}`}
+                  <Outline key={`pick-covered:${box.id}`}
                            box={box}
-                           kind="multi-covered" />
+                           kind="pick-covered" />
                 ))}
                 {multiBoxes.map((box) => (
-                  <Outline key={`multi:${box.id}`}
+                  <Outline key={`pick:${box.id}`}
                            box={box}
-                           kind="multi" />
+                           kind="pick" />
                 ))}
                 {selectedBox ? (
                   <Outline box={selectedBox}
-                           kind="selected"
+                           kind="select"
                            size
                            label={selectedBox.height >= ADD_INSIDE_MIN_HEIGHT
                              ? shortName(selectedBox.reference)

@@ -158,16 +158,19 @@ function Palette() {
   // dock-panel-flush: the panel's own padding goes away, so the waiting frame can run along
   // its inner edge instead of floating inside a gutter
     <div className={`palette dock-panel-flush${point ? ' palette--waiting' : ''}`}
+         data-test-id="palette"
          data-palette-waiting={point ? `${point.parentId}:${point.slot}` : undefined}
          onScroll={dropPreview}>
       {!state.inspecting && (
         <div className="palette__warning"
+             data-test-id="palette-warning"
              data-palette-warning>
           <span aria-hidden="true">⚠</span>
           <span>The inspector is off — turn it back on in the preview to add anything</span>
         </div>
       )}
       <div className="palette__hint"
+           data-test-id="palette-hint"
            data-palette-hint={state.doc ? (point ? 'pick-component' : 'pick-place') : 'no-draft'}>{hint}</div>
       <ul className="palette__tree">
         {[...groups].map(([branch, components]) => (
@@ -177,6 +180,7 @@ function Palette() {
               data-collapsed={isCollapsed(branch) || undefined}>
             <button type="button"
                     className="palette__branch-title"
+                    data-test-id="palette-branch-toggle"
                     data-action="toggle-branch"
                     aria-expanded={!isCollapsed(branch)}
                     onClick={() => toggleBranch(branch)}>
@@ -198,6 +202,7 @@ function Palette() {
                   // insert follow the pointer as a tooltip instead of taking room in the row
                   <li key={c.id}
                       className="palette__item"
+                      data-test-id="palette-item-row"
                       data-component={c.id}
                       data-has-editor={c.hasEditor}
                       onMouseEnter={(e) => {
@@ -230,6 +235,7 @@ function Palette() {
         <div className={moduleScopeClass(self)}
              style={{ display: 'contents' }}>
           <div className="palette__insert-tip"
+               data-test-id="palette-insert-tip"
                data-insert-tip
                style={{ top: `${hintAt.bottom}px`, left: `${hintAt.right}px` }}>
             {placeWords}

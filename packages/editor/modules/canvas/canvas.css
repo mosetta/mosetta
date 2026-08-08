@@ -217,27 +217,27 @@
   background: rgb(96 165 250 / 6%);
 }
 
-.canvas-view__outline--selected {
+.canvas-view__outline--select {
   outline: 2px solid #2563eb;
   outline-offset: -2px;
 }
 
-/* The Ctrl (multi) mode wears YELLOW — the semantic colour of picking parts of the tree for
+/* The PICK (Ctrl) mode wears YELLOW — the semantic colour of picking parts of the tree for
    copy/paste. Same shapes as the blue pair: the mode changes the colour, never the language. */
-.canvas-view__outline--hover-multi {
+.canvas-view__outline--hover-pick {
   outline: 1px dashed #facc15;
   outline-offset: -1px;
   background: rgb(250 204 21 / 8%);
 }
 
-.canvas-view__outline--multi {
+.canvas-view__outline--pick {
   outline: 2px solid #eab308;
   outline-offset: -2px;
 }
 
-/* …and every covered descendant wears a thin frame of the same colour: the tree lights the whole
-   branch row by row, and the overlay answers box for box */
-.canvas-view__outline--multi-covered {
+/* everything a pick covers is PICKED, so it wears the same yellow — thinner, so the branch root
+   (what was actually clicked) still reads at a glance */
+.canvas-view__outline--pick-covered {
   outline: 1px solid #eab308;
   outline-offset: -1px;
 }

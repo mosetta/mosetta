@@ -43,6 +43,7 @@ function TreeView() {
     return (
       <>
         <div className={`tree-view__node${state.selectedNodeId === node.id ? ' tree-view__node--selected' : ''}${inMulti ? ' tree-view__node--multi' : ''}`}
+             data-test-id="tree-node-row"
              data-node-id={node.id}
              data-selected={state.selectedNodeId === node.id || undefined}
              data-multi-selected={inMulti || undefined}
@@ -58,6 +59,7 @@ function TreeView() {
           {node.id !== doc.id && (
             <button type="button"
                     className="tree-view__remove"
+                    data-test-id="tree-remove-button"
                     data-action="remove"
                     title="remove node"
                     onClick={(e) => {
@@ -92,6 +94,7 @@ function TreeView() {
     // the container knows the modifier so a plain :hover can wear the mode's colour — with Ctrl
     // down, pointing at a row promises the yellow pick, exactly like hovering in the canvas
     <div className={`tree-view${ctrlHeld ? ' tree-view--ctrl' : ''}`}
+         data-test-id="tree"
          data-tree>
       {/* no save button: the draft saves itself after a lull, and a button that is disabled
             whenever there is nothing to save only ever says what the dot already says */}

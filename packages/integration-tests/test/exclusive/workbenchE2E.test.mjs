@@ -284,7 +284,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // answer wear the same marching frame, and nothing else is left drawn on the overlay
     expect(q('[data-slot-target]'), 'the picked container is marked in the preview').toBeTruthy();
     expect(q('[data-palette-waiting="card:default"]'), 'and the palette is marked to match').toBeTruthy();
-    expect(q('[data-outline="selected"]'), 'the rest of the overlay steps back').toBeNull();
+    expect(q('[data-test-id="inspector-select-box"]'), 'the rest of the overlay steps back').toBeNull();
 
     // palette insert → module loaded through the holder, settings SEEDED from defaultSettings().
     // The ROW is the trigger (the tooltip is words, not a second target) — click the row itself
@@ -411,7 +411,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await connectFakePreview([], [
       { id: 'node-1', reference: HEADING, depth: 1, x: 10, y: 10, width: 200, height: 120 },
     ]);
-    await until('the selection is outlined', () => q('[data-outline="selected"]') !== null);
+    await until('the selection is outlined', () => q('[data-test-id="inspector-select-box"]') !== null);
 
     click(q('[data-action="fullscreen"]'));
     await until('the stage covers everything', () => q('[data-canvas="sandbox"][data-fullscreen]') !== null);
@@ -419,7 +419,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // full screen is the page and nothing else — the editor draws nothing over it, and the agent
     // is told to stop swallowing clicks: a frame covering the screen whose links refuse to open
     // would be the worst of both
-    expect(q('[data-outline="selected"]'), 'nothing of the editor is drawn over it').toBeNull();
+    expect(q('[data-test-id="inspector-select-box"]'), 'nothing of the editor is drawn over it').toBeNull();
     await until('the page is handed back for the duration', () =>
       agentCommands.filter((command) => command.t === 'armed').at(-1)?.armed === false);
 
@@ -427,7 +427,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('back to the panel', () => q('[data-canvas="sandbox"][data-fullscreen]') === null);
     await until('and the editor takes the preview back', () =>
       agentCommands.filter((command) => command.t === 'armed').at(-1)?.armed === true);
-    expect(q('[data-outline="selected"]'), 'with what it was drawing').toBeTruthy();
+    expect(q('[data-test-id="inspector-select-box"]'), 'with what it was drawing').toBeTruthy();
   });
 
   it('inspector off: the preview is handed back to the page, and the palette says so', async () => {
@@ -487,21 +487,22 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     ]);
     // the owner's example starts from an ordinary blue selection…
     agentPort.postMessage({ t: 'pick', nodeId: 'card' });
-    await until('the ordinary selection is blue', () => q('[data-outline="selected"][data-outline-node="card"]') !== null);
+    await until('the ordinary selection is blue', () => q('[data-test-id="inspector-select-box"][data-outline-node="card"]') !== null);
 
     // …a ctrl-hover is the usual hover in the mode's colour…
     agentPort.postMessage({ t: 'hover', nodeId: 'node-1', ctrl: true });
-    await until('a ctrl-hover wears yellow', () => q('[data-outline="hover-multi"]') !== null);
+    await until('a ctrl-hover wears yellow', () => q('[data-test-id="inspector-hover-pick-box"]') !== null);
 
     // …and a ctrl-click dissolves the blue mode and picks the branch WHOLE
     agentPort.postMessage({ t: 'pick', nodeId: 'card', ctrl: true });
-    await until('the branch wears the yellow frame', () => q('[data-outline="multi"][data-outline-node="card"]') !== null);
-    expect(q('[data-outline="selected"]'), 'the blue mode dissolved').toBeNull();
+    await until('the branch wears the yellow frame', () => q('[data-test-id="inspector-pick-box"][data-outline-node="card"]') !== null);
+    expect(q('[data-test-id="inspector-select-box"]'), 'the blue mode dissolved').toBeNull();
     expect(q('[data-node-id="card"][data-multi-selected]'), 'the tree row lights up to match').toBeTruthy();
     expect(q('[data-node-id="node-1"][data-multi-selected]'), 'children light up through their root').toBeTruthy();
     expect(q('[data-node-id="badge"][data-multi-selected]')).toBeTruthy();
-    // …and the overlay tells the same story box for box: a covered child wears its own thin frame
-    expect(q('[data-outline="multi-covered"][data-outline-node="node-1"]'),
+    // …and the inspector tells the same story box for box: everything picked is yellow — the
+    // covered child wears its own thin pick box, not only a lit tree row
+    expect(q('[data-test-id="inspector-pick-box"][data-outline-node="node-1"]'),
       'the covered child is framed in the canvas too, not only in the tree').toBeTruthy();
 
     // the editor realm's own key state colours the tree's hover — the container wears the mode
@@ -516,7 +517,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the clicked subtree left the selection', () => q('[data-node-id="node-1"][data-multi-selected]') === null);
     expect(q('[data-node-id="badge"][data-multi-selected]'), 'its sibling branch is what remains').toBeTruthy();
     expect(q('[data-node-id="card"][data-multi-selected]'), 'the parent is no longer covered whole').toBeNull();
-    expect(q('[data-outline="multi"][data-outline-node="card"]'), 'and the canvas frame went with it').toBeNull();
+    expect(q('[data-test-id="inspector-pick-box"][data-outline-node="card"]'), 'and the canvas frame went with it').toBeNull();
 
     // pick the whole branch back for the release step
     agentPort.postMessage({ t: 'pick', nodeId: 'card', ctrl: true });
@@ -529,7 +530,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // the tree speaks through the same door: ctrl-click a row, the canvas mirrors it
     q('[data-node-id="node-1"]').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, ctrlKey: true }));
     await until('a tree ctrl-click picks the branch', () => q('[data-node-id="node-1"][data-multi-selected]') !== null);
-    await until('and the canvas wears the same yellow', () => q('[data-outline="multi"][data-outline-node="node-1"]') !== null);
+    await until('and the canvas wears the same yellow', () => q('[data-test-id="inspector-pick-box"][data-outline-node="node-1"]') !== null);
 
     // back to the ordinary world for the tests after this one
     click(q('[data-node-id="node-1"]'));
@@ -546,16 +547,16 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // the root IS the page: there is no page left without it, so it is offered no way out
     click(q('[data-node-id="sandbox"]'));
     await until('the selection is outlined with its size', () => q('[data-outline-corner="sandbox"]') !== null);
-    expect(q('[data-outline-corner="sandbox"] [data-action="remove-node"]'),
+    expect(q('[data-outline-corner="sandbox"] [data-test-id="inspector-remove-button"]'),
       'the page itself cannot be deleted from its own preview').toBeNull();
 
     click(q('[data-node-id="badge"]'));
     // one unbroken chip: what the block measures, and the action on the block it measures
     await until('a block does carry one, in the same corner as its size', () =>
-      q('[data-outline-corner="badge"] [data-outline-size]') !== null
-      && q('[data-outline-corner="badge"] [data-action="remove-node"]') !== null);
+      q('[data-outline-corner="badge"] [data-test-id="inspector-size-tip"]') !== null
+      && q('[data-outline-corner="badge"] [data-test-id="inspector-remove-button"]') !== null);
 
-    click(q('[data-outline-corner="badge"] [data-action="remove-node"]'));
+    click(q('[data-outline-corner="badge"] [data-test-id="inspector-remove-button"]'));
     await until('the block left the draft', () => q('[data-node-id="badge"]') === null);
     // only the TREE must have let the block go — the draft's history legitimately remembers it
     // (the removal itself is recorded with a before-snapshot that still holds "badge")

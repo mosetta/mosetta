@@ -73,12 +73,14 @@ function PageRow({ entity, canvasSlot }: { entity: IContentEntity; canvasSlot: s
 
   return (
     <li className="pages-panel__page"
+        data-test-id="pages-page-row"
         data-page={entity.name}>
       <span className="pages-panel__name">{entity.name}</span>
       <span className="pages-panel__revisions">
         {revisions.map(({ rev, status }) => (
           <span key={rev}
                 className={`pages-panel__rev pages-panel__rev--${status}`}
+                data-test-id="pages-rev-chip"
                 data-rev={rev}
                 data-status={status}>
             r{rev}
@@ -86,6 +88,7 @@ function PageRow({ entity, canvasSlot }: { entity: IContentEntity; canvasSlot: s
               <>
                 <button type="button"
                         className="pages-panel__action"
+                        data-test-id="pages-edit-button"
                         data-action="edit"
                         disabled={busy}
                         onClick={() => openForEdit(rev)}>
@@ -93,6 +96,7 @@ function PageRow({ entity, canvasSlot }: { entity: IContentEntity; canvasSlot: s
                 </button>
                 <button type="button"
                         className="pages-panel__action"
+                        data-test-id="pages-publish-button"
                         data-action="publish"
                         disabled={busy}
                         onClick={() => publish.start!({ name: entity.name, rev })}>
@@ -105,6 +109,7 @@ function PageRow({ entity, canvasSlot }: { entity: IContentEntity; canvasSlot: s
       </span>
       <button type="button"
               className="pages-panel__action"
+              data-test-id="pages-draft-button"
               data-action="draft"
               disabled={busy}
               onClick={() => createDraft.start!({ name: entity.name })}>
