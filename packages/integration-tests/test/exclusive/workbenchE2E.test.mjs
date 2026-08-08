@@ -593,6 +593,10 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   });
 
   it('Ctrl+Z steps the draft back, Ctrl+Shift+Z forward — and a form field keeps its own keys', async () => {
+    // the toolbar mirrors the stacks: steps behind us → undo lit; nothing undone yet → redo gray
+    expect(q('[data-action="undo"]').disabled, 'undo is offered — the history holds steps').toBe(false);
+    expect(q('[data-action="redo"]').disabled, 'redo is gray — nothing was undone').toBe(true);
+
     // the last recorded step is the ssr UNCHECK (the test above) — its undo brings ssr:false back.
     // First, the same chord born inside a form input must do NOTHING: fields own their native
     // undo, so a leak here would show up as a SECOND step back (unchecked checkbox below).
@@ -601,12 +605,20 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     dom.window.document.body.dispatchEvent(chord());
     await until('exactly one step back: the ssr opt-out returned', () => q('[data-inspector-ssr="node-1"]').checked);
+    await until('the redo button lights up with the parked step', () => q('[data-action="redo"]').disabled === false);
     // both directions live in the DOCUMENT: after the lull the draft on disk holds the redo list
     await until('and the undone step is parked on disk', () =>
       Array.isArray(JSON.parse(fs.readFileSync(draftFile, 'utf8')).redo));
 
     dom.window.document.body.dispatchEvent(chord({ shiftKey: true }));
     await until('redo takes it forward again', () => !q('[data-inspector-ssr="node-1"]').checked);
+
+    // the buttons drive the very same session methods the chords do
+    click(q('[data-action="undo"]'));
+    await until('the undo button steps back too', () => q('[data-inspector-ssr="node-1"]').checked);
+    click(q('[data-action="redo"]'));
+    await until('and the redo button steps forward', () => !q('[data-inspector-ssr="node-1"]').checked);
+    await until('the redo button goes gray again — the list is spent', () => q('[data-action="redo"]').disabled === true);
     await until('and the disk is back to the clean field', () =>
       savedNode() && !('ssr' in savedNode()) && !('redo' in JSON.parse(fs.readFileSync(draftFile, 'utf8'))));
   });

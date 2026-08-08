@@ -452,11 +452,15 @@ function InsertionOffer({ offer, chosen, onPick, onHover }: {
  * height is the room the topmost outline's label needs — hanging off the very top of the frame,
  * that label used to be cut off by the panel's edge.
  */
-function ActionBar({ inspecting, onRestart, onFullscreen, onInspecting }: {
+function ActionBar({ inspecting, canUndo, canRedo, onRestart, onFullscreen, onInspecting, onUndo, onRedo }: {
   inspecting: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
   onRestart: () => void;
   onFullscreen: () => void;
   onInspecting: (on: boolean) => void;
+  onUndo: () => void;
+  onRedo: () => void;
 }) {
   return (
     <div className="canvas-view__bar">
@@ -512,6 +516,46 @@ function ActionBar({ inspecting, onRestart, onFullscreen, onInspecting }: {
                 strokeWidth="1.5" />
           <path d="M8.2 8.2l6.2 2.4-2.6.8-.8 2.6z"
                 fill="currentColor" />
+        </svg>
+      </button>
+      {/* undo/redo keep to the right edge — history is about the draft, not about the frame the
+            left-side actions drive. Disabled IS the empty stack: the colour is the whole status UI */}
+      <button type="button"
+              className="canvas-view__action canvas-view__action--history canvas-view__action--undo"
+              data-action="undo"
+              data-title="Undo (Ctrl+Z)"
+              aria-label="Undo"
+              disabled={!canUndo}
+              onClick={onUndo}>
+        <svg viewBox="0 0 16 16"
+             aria-hidden="true">
+          <path d="M2 4.7v4h4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6" />
+          <path d="M14 11.3a6 6 0 0 0-10-4.4L2 8.7"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6" />
+        </svg>
+      </button>
+      <button type="button"
+              className="canvas-view__action canvas-view__action--history"
+              data-action="redo"
+              data-title="Redo (Ctrl+Shift+Z)"
+              aria-label="Redo"
+              disabled={!canRedo}
+              onClick={onRedo}>
+        <svg viewBox="0 0 16 16"
+             aria-hidden="true">
+          <path d="M14 4.7v4h-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6" />
+          <path d="M2 11.3a6 6 0 0 1 10-4.4L14 8.7"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6" />
         </svg>
       </button>
     </div>
@@ -824,9 +868,13 @@ function Canvas() {
       {/* the BUTTON shows the toggle's own state, not the full-screen override — leaving full
             screen puts the editor back exactly as it was found */}
       <ActionBar inspecting={state.inspecting}
+                 canUndo={(state.doc?.history?.length ?? 0) > 0}
+                 canRedo={(state.doc?.redo?.length ?? 0) > 0}
                  onRestart={() => setRestarts((count) => count + 1)}
                  onFullscreen={() => setFullscreen(true)}
-                 onInspecting={(on) => session.setInspecting(on)} />
+                 onInspecting={(on) => session.setInspecting(on)}
+                 onUndo={() => session.undo()}
+                 onRedo={() => session.redo()} />
       <div className="canvas-view__stage"
            ref={stageRef}>
         {fullscreen ? (

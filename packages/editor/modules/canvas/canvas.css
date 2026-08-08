@@ -65,6 +65,25 @@
   color: #dc2626;
 }
 
+/* undo/redo at the right edge: blue while there is a step to take, gray while there is not —
+   the colour IS the whole status UI, no counter needed */
+.canvas-view__action--undo {
+  margin-left: auto;
+}
+
+.canvas-view__action--history {
+  color: #2563eb;
+}
+
+.canvas-view__action--history:disabled {
+  color: #a1a1aa;
+  cursor: default;
+}
+
+.canvas-view__action--history:disabled:hover {
+  background: none;
+}
+
 /* one tooltip mechanism for every button drawn over the preview: the label is the attribute,
    no state, no re-render */
 .canvas-view__action:hover::after,
