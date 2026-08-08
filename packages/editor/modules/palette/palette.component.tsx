@@ -1,7 +1,7 @@
 import { MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
 import { defineComponentModule } from '@distrojs/react';
 import { useDi } from '@distrojs/react/di';
-import { useLocalStorageKey } from '@distrojs/react/hooks';
+import { useIsPreviewMode, useLocalStorageKey } from '@distrojs/react/hooks';
 import { useServerAction } from '@distrojs/react/server-action';
 import './palette.css';
 import { useEffect, useRef, useState } from 'react';
@@ -27,169 +27,220 @@ const COLLAPSED_KEY = 'distrojs-editor:palette-collapsed';
  */
 const PREVIEW_DELAY_MS = 200;
 
-export default defineComponentModule({
-  Component: () => {
-    const catalog = useServerAction({ token: listComponentsToken, input: {} });
-    const holder = useDi(MODULES_HOLDER_TOKEN);
-    const { session, state } = useEditingSession();
-    const collapsed = useLocalStorageKey<string[]>(COLLAPSED_KEY, []);
-    const [preview, setPreview] = useState<IPreviewTarget | null>(null);
-    const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+/**
+ * The SPECIMEN palette (what the bubble shows): mock distributions, every branch open, no
+ * requests, no localStorage — the real panel's look without the workbench's state. Data is
+ * invented on purpose: a live catalog would show whatever app happens to be open, and a
+ * preview should look the same every time.
+ */
+const SPECIMEN_BRANCHES: [string, string[]][] = [
+  ['acme-ui@1.2.0', ['heroBanner', 'productCard', 'reviewStars']],
+  ['acme-shop@2.1.0', ['cartButton', 'checkoutForm']],
+];
 
-    const dropPreview = () => {
-      if (previewTimer.current !== null) clearTimeout(previewTimer.current);
-      previewTimer.current = null;
-      setPreview(null);
-    };
+function PaletteSpecimen() {
+  return (
+    <div className="palette dock-panel-flush">
+      <div className="palette__hint">Press “+” in the preview to choose where a block goes</div>
+      <ul className="palette__tree">
+        {SPECIMEN_BRANCHES.map(([branch, names]) => (
+          <li key={branch}
+              className="palette__branch"
+              data-branch={branch}>
+            <button type="button"
+                    className="palette__branch-title"
+                    aria-expanded={true}>
+              <span className="palette__chevron"
+                    aria-hidden="true">
+                <svg viewBox="0 0 10 10">
+                  <path d="M3 1.5L6.5 5L3 8.5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.6" />
+                </svg>
+              </span>
+              {branch}
+            </button>
+            <ul className="palette__leaves">
+              {names.map((name) => (
+                <li key={name}
+                    className="palette__item">
+                  <span className="palette__name">{name}</span>
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function PaletteLive() {
+  const catalog = useServerAction({ token: listComponentsToken, input: {} });
+  const holder = useDi(MODULES_HOLDER_TOKEN);
+  const { session, state } = useEditingSession();
+  const collapsed = useLocalStorageKey<string[]>(COLLAPSED_KEY, []);
+  const [preview, setPreview] = useState<IPreviewTarget | null>(null);
+  const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const dropPreview = () => {
+    if (previewTimer.current !== null) clearTimeout(previewTimer.current);
+    previewTimer.current = null;
+    setPreview(null);
+  };
     // a preview outlives neither the panel nor a scroll of the list: it is placed once, in window
     // coordinates, and a row that moved under it would leave it pointing at nothing
-    useEffect(() => () => {
-      if (previewTimer.current !== null) clearTimeout(previewTimer.current);
-    }, []);
+  useEffect(() => () => {
+    if (previewTimer.current !== null) clearTimeout(previewTimer.current);
+  }, []);
 
-    if (catalog.isLoading()) return <div className="palette palette__loading">Loading catalog…</div>;
-    if (catalog.isError()) {
-      return <div className="palette palette__error">catalog failed: {catalog.serverError.code}</div>;
-    }
-    if (!catalog.isSuccess()) return null;
+  if (catalog.isLoading()) return <div className="palette palette__loading">Loading catalog…</div>;
+  if (catalog.isError()) {
+    return <div className="palette palette__error">catalog failed: {catalog.serverError.code}</div>;
+  }
+  if (!catalog.isSuccess()) return null;
 
-    const result = catalog.serverData;
-    if (!result.ok) return <div className="palette palette__error">catalog failed: {result.code}</div>;
+  const result = catalog.serverData;
+  if (!result.ok) return <div className="palette palette__error">catalog failed: {result.code}</div>;
 
-    const insert = async (full: string) => {
-      if (!session.snapshot().doc) return;
-      const loaded: { module?: unknown } | undefined = holder.loadModule
-        ? await holder.loadModule(full)
-        : holder.getModule(full);
-      const mod = loaded?.module as IComponentModuleShape | undefined;
-      const settings = mod?.defaultSettings ? mod.defaultSettings() : {};
-      session.insertNode(full, settings);
-    };
+  const insert = async (full: string) => {
+    if (!session.snapshot().doc) return;
+    const loaded: { module?: unknown } | undefined = holder.loadModule
+      ? await holder.loadModule(full)
+      : holder.getModule(full);
+    const mod = loaded?.module as IComponentModuleShape | undefined;
+    const settings = mod?.defaultSettings ? mod.defaultSettings() : {};
+    session.insertNode(full, settings);
+  };
 
-    const isCollapsed = (branch: string) => collapsed.value.includes(branch);
-    const toggleBranch = (branch: string) => {
-      dropPreview();
-      collapsed.setValue(isCollapsed(branch)
-        ? collapsed.value.filter((name) => name !== branch)
-        : [...collapsed.value, branch]);
-    };
+  const isCollapsed = (branch: string) => collapsed.value.includes(branch);
+  const toggleBranch = (branch: string) => {
+    dropPreview();
+    collapsed.setValue(isCollapsed(branch)
+      ? collapsed.value.filter((name) => name !== branch)
+      : [...collapsed.value, branch]);
+  };
 
-    // a block's OWN library may ship a root module (the catalog marks one), and that root is who
-    // knows how to render its blocks — a provider on another binding is hosted through it
-    const libraryRootOf = (component: ICatalogEntry) => result.components.find((entry) => entry.isRoot
+  // a block's OWN library may ship a root module (the catalog marks one), and that root is who
+  // knows how to render its blocks — a provider on another binding is hosted through it
+  const libraryRootOf = (component: ICatalogEntry) => result.components.find((entry) => entry.isRoot
       && entry.reference.namespace === component.reference.namespace
       && entry.reference.version === component.reference.version)?.id;
 
-    const armPreview = (component: ICatalogEntry, row: HTMLElement) => {
-      if (previewTimer.current !== null) clearTimeout(previewTimer.current);
-      // a preview is DECLARED on the editor facet; without one there is nothing to load and
-      // nothing to show, so the pointer costs nothing here
-      if (!component.hasEditor) return;
-      const { top, left, right } = row.getBoundingClientRect();
-      previewTimer.current = setTimeout(
-        () => setPreview({
-          reference: component.id,
-          hasEditor: component.hasEditor,
-          libraryRoot: libraryRootOf(component),
-          anchor: { top, left, right },
-        }),
-        PREVIEW_DELAY_MS,
-      );
-    };
-
-    // The place picked in the preview ("+" on a slot) is what an insert needs: without one there is
-    // nowhere to put a block, so the rows offer nothing but themselves. Picking is the preview's
-    // job, which keeps a single insertion path instead of two competing ones.
-    const point = state.insertionPoint;
-    // one branch per provider namespace at a version — the shape a page author thinks in
-    const groups = new Map<string, ICatalogEntry[]>();
-    for (const component of result.components) {
-      // a page ROOT is not a block: it is what a page names as its own root, it takes the tree as
-      // a prop and can never be someone's child. The build marks it; the palette skips it.
-      if (component.isRoot) continue;
-      const branch = `${component.reference.namespace}@${component.reference.version}`;
-      groups.set(branch, [...(groups.get(branch) ?? []), component]);
-    }
-
-    // Always the same strip, whatever it says — a hint that appears and disappears would shift the
-    // whole list under the pointer. The panel's own tab already says "Palette", so no title here.
-    const hint = !state.doc
-      ? 'Open a page draft to insert blocks'
-      : point
-        ? `Pick a block to insert into ${point.parentId}`
-        : 'Press “+” in the preview to choose where a block goes';
-
-    return (
-      // dock-panel-flush: the panel's own padding goes away, so the waiting frame can run along
-      // its inner edge instead of floating inside a gutter
-      <div className={`palette dock-panel-flush${point ? ' palette--waiting' : ''}`}
-           data-palette-waiting={point ? `${point.parentId}:${point.slot}` : undefined}
-           onScroll={dropPreview}>
-        {!state.inspecting && (
-          <div className="palette__warning"
-               data-palette-warning>
-            <span aria-hidden="true">⚠</span>
-            <span>The inspector is off — turn it back on in the preview to add anything</span>
-          </div>
-        )}
-        <div className="palette__hint"
-             data-palette-hint={state.doc ? (point ? 'pick-component' : 'pick-place') : 'no-draft'}>{hint}</div>
-        <ul className="palette__tree">
-          {[...groups].map(([branch, components]) => (
-            <li key={branch}
-                className="palette__branch"
-                data-branch={branch}
-                data-collapsed={isCollapsed(branch) || undefined}>
-              <button type="button"
-                      className="palette__branch-title"
-                      data-action="toggle-branch"
-                      aria-expanded={!isCollapsed(branch)}
-                      onClick={() => toggleBranch(branch)}>
-                <span className="palette__chevron"
-                      aria-hidden="true">
-                  <svg viewBox="0 0 10 10">
-                    <path d="M3 1.5L6.5 5L3 8.5"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.6" />
-                  </svg>
-                </span>
-                {branch}
-              </button>
-              {!isCollapsed(branch) && (
-                <ul className="palette__leaves">
-                  {components.map((c) => (
-                    <li key={c.id}
-                        className="palette__item"
-                        data-component={c.id}
-                        data-has-editor={c.hasEditor}
-                        onMouseEnter={(e) => armPreview(c, e.currentTarget)}
-                        onMouseLeave={dropPreview}>
-                      <span className="palette__name">{c.reference.name}</span>
-                      {point && (
-                        <button type="button"
-                                className="palette__insert"
-                                data-action="insert"
-                                onClick={() => {
-                                  dropPreview();
-                                  void insert(c.id);
-                                }}>
-                          insert into {point.parentId}
-                        </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </li>
-          ))}
-        </ul>
-        {/* always rendered: the preview application lives as long as the panel, and a new row
-            only hands it a new tree (ADR-0034) */}
-        <ComponentPreview target={preview} />
-      </div>
+  const armPreview = (component: ICatalogEntry, row: HTMLElement) => {
+    if (previewTimer.current !== null) clearTimeout(previewTimer.current);
+    // a preview is DECLARED on the editor facet; without one there is nothing to load and
+    // nothing to show, so the pointer costs nothing here
+    if (!component.hasEditor) return;
+    const { top, left, right } = row.getBoundingClientRect();
+    previewTimer.current = setTimeout(
+      () => setPreview({
+        reference: component.id,
+        hasEditor: component.hasEditor,
+        libraryRoot: libraryRootOf(component),
+        anchor: { top, left, right },
+      }),
+      PREVIEW_DELAY_MS,
     );
-  },
+  };
+
+  // The place picked in the preview ("+" on a slot) is what an insert needs: without one there is
+  // nowhere to put a block, so the rows offer nothing but themselves. Picking is the preview's
+  // job, which keeps a single insertion path instead of two competing ones.
+  const point = state.insertionPoint;
+  // one branch per provider namespace at a version — the shape a page author thinks in
+  const groups = new Map<string, ICatalogEntry[]>();
+  for (const component of result.components) {
+    // a page ROOT is not a block: it is what a page names as its own root, it takes the tree as
+    // a prop and can never be someone's child. The build marks it; the palette skips it.
+    if (component.isRoot) continue;
+    const branch = `${component.reference.namespace}@${component.reference.version}`;
+    groups.set(branch, [...(groups.get(branch) ?? []), component]);
+  }
+
+  // Always the same strip, whatever it says — a hint that appears and disappears would shift the
+  // whole list under the pointer. The panel's own tab already says "Palette", so no title here.
+  const hint = !state.doc
+    ? 'Open a page draft to insert blocks'
+    : point
+      ? `Pick a block to insert into ${point.parentId}`
+      : 'Press “+” in the preview to choose where a block goes';
+
+  return (
+  // dock-panel-flush: the panel's own padding goes away, so the waiting frame can run along
+  // its inner edge instead of floating inside a gutter
+    <div className={`palette dock-panel-flush${point ? ' palette--waiting' : ''}`}
+         data-palette-waiting={point ? `${point.parentId}:${point.slot}` : undefined}
+         onScroll={dropPreview}>
+      {!state.inspecting && (
+        <div className="palette__warning"
+             data-palette-warning>
+          <span aria-hidden="true">⚠</span>
+          <span>The inspector is off — turn it back on in the preview to add anything</span>
+        </div>
+      )}
+      <div className="palette__hint"
+           data-palette-hint={state.doc ? (point ? 'pick-component' : 'pick-place') : 'no-draft'}>{hint}</div>
+      <ul className="palette__tree">
+        {[...groups].map(([branch, components]) => (
+          <li key={branch}
+              className="palette__branch"
+              data-branch={branch}
+              data-collapsed={isCollapsed(branch) || undefined}>
+            <button type="button"
+                    className="palette__branch-title"
+                    data-action="toggle-branch"
+                    aria-expanded={!isCollapsed(branch)}
+                    onClick={() => toggleBranch(branch)}>
+              <span className="palette__chevron"
+                    aria-hidden="true">
+                <svg viewBox="0 0 10 10">
+                  <path d="M3 1.5L6.5 5L3 8.5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.6" />
+                </svg>
+              </span>
+              {branch}
+            </button>
+            {!isCollapsed(branch) && (
+              <ul className="palette__leaves">
+                {components.map((c) => (
+                  <li key={c.id}
+                      className="palette__item"
+                      data-component={c.id}
+                      data-has-editor={c.hasEditor}
+                      onMouseEnter={(e) => armPreview(c, e.currentTarget)}
+                      onMouseLeave={dropPreview}>
+                    <span className="palette__name">{c.reference.name}</span>
+                    {point && (
+                      <button type="button"
+                              className="palette__insert"
+                              data-action="insert"
+                              onClick={() => {
+                                dropPreview();
+                                void insert(c.id);
+                              }}>
+                        insert into {point.parentId}
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
+      {/* always rendered: the preview application lives as long as the panel, and a new row
+            only hands it a new tree (ADR-0034) */}
+      <ComponentPreview target={preview} />
+    </div>
+  );
+}
+
+export default defineComponentModule({
+  Component: () => (useIsPreviewMode() ? <PaletteSpecimen /> : <PaletteLive />),
   defaultSettings() {
     return {};
   },

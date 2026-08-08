@@ -335,9 +335,10 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('and it goes with the pointer', () => bubble() === null);
 
     // a preview is DECLARED: a module whose editor facet names none — or that has no editor facet
-    // at all — shows nothing, rather than a guess at how it looks alone
-    const plainRow = q('[data-component="_ns_online-store_t_component_n_fallback_v_0_0_1"]');
-    expect(plainRow.getAttribute('data-has-editor'), 'the app\'s fallback ships no editor facet').toBe('false');
+    // at all — shows nothing, rather than a guess at how it looks alone. The canvas is the ONE
+    // deliberate facet-less module (the preview-recursion breaker), so it carries this case.
+    const plainRow = q('[data-component="_ns_distrojs-editor_t_component_n_canvas_v_0_0_1"]');
+    expect(plainRow.getAttribute('data-has-editor'), 'the canvas ships no editor facet').toBe('false');
     plainRow.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 400)); // twice the hold, and then some
     expect(bubble(), 'nothing declared, nothing shown').toBeNull();

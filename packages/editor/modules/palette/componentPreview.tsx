@@ -19,7 +19,7 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useState } from 'react';
 import { MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
-import { useComponent } from '@distrojs/react/hooks';
+import { PREVIEW_CONTRACT, useComponent } from '@distrojs/react/hooks';
 import { useDi } from '@distrojs/react/di';
 import { moduleScopeClass } from '@distrojs/react/tree';
 import type { IPreviewTree, TPreviewSpec } from '@distrojs/react';
@@ -51,6 +51,9 @@ export interface IPreviewTarget {
 }
 
 const editorReferenceOf = (reference: string) => reference.replace('_t_component_', '_t_editor_');
+
+/** the host's word to every specimen: "you are a preview" — modules branch on useIsPreviewMode */
+const PREVIEW_HOST = { [PREVIEW_CONTRACT]: true } as const;
 
 /** the editor's own root — every root can host, so this is simply ours (ADR-0034 §5) */
 const previewRootOf = ({ namespace, version }: { namespace: string; version: string }) => `_ns_${namespace}_t_component_n_page_v_${version}`;
@@ -111,7 +114,10 @@ function usePreviewPlan(target: IPreviewTarget | null, self: { namespace: string
         // whose root: the one the declaration names, the block's own library, or ours
         const rootReference = declared.reference ?? target.libraryRoot ?? previewRootOf(self);
         if (alive) {
-          setPlan({ status: 'ready', spec: { rootReference, tree: hostedPage(rootReference, declared.children) } });
+          setPlan({
+            status: 'ready',
+            spec: { rootReference, tree: hostedPage(rootReference, declared.children), host: PREVIEW_HOST },
+          });
         }
       } catch {
         if (alive) setPlan({ status: 'failed' });

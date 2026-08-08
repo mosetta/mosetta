@@ -1,7 +1,7 @@
 import { IProvidedChild, ProvideChildren } from '@distrojs/react/context';
 import { ProvideComponent } from '@distrojs/react/context';
 import { ProvideSettings } from '@distrojs/react/context';
-import { ProvidePreview } from '@distrojs/react/context';
+import { PREVIEW_CONTRACT, ProvidePreview } from '@distrojs/react/context';
 import { inheritedServerRenderContext, ServerRenderScope, useServerRenderGate } from '@distrojs/react/context';
 import { IComponentModule } from '../definers';
 import { ComponentErrorHandler } from './ComponentErrorHandler';
@@ -10,7 +10,9 @@ import { IModuleReference, IWithModuleTreeNode } from '@distrojs/core';
 import { useModule } from '../hooks/useModule';
 import { IWithDi } from '@distrojs/di';
 import { ProvideClient } from '@distrojs/react/context';
-import { ProvideDi } from '@distrojs/react/di';
+import { ProvideDi, useDi } from '@distrojs/react/di';
+import { HOST_CONTRACTS_TOKEN } from '@distrojs/runtime/client';
+import type { ReactNode } from 'react';
 
 enum EModuleNameTokens {
   NAMESPACE = '_ns_',
@@ -149,15 +151,26 @@ export const ModuleTreeNodeRenderer = memo(function ModuleTreeNodeRenderer({ mod
   </inheritedServerRenderContext.Provider>;
 });
 
+// The flag's SECOND door — per application, not per window: a host that mounted this tree as a
+// specimen (the palette's bubble) says so through its contracts, and the same ProvidePreview
+// turns on for this one application while the rest of the document stays live.
+function HostPreviewGate({ children }: { children: ReactNode }) {
+  const contracts = useDi(HOST_CONTRACTS_TOKEN);
+  if (contracts?.[PREVIEW_CONTRACT] !== true) return <>{children}</>;
+  return <ProvidePreview>{children}</ProvidePreview>;
+}
+
 // memoized for the same reason as the node renderer: the root maps the page's children on every
 // live update, and a branch whose node did not change must not be walked again
 export const ModuleTreeRoot = memo(function ModuleTreeRoot({ di, moduleTreeNode }: IWithDi & IWithModuleTreeNode) {
   const tree = (
     <ProvideClient>
       <ProvideDi di={di}>
-        <ServerRenderScope>
-          <ModuleTreeNodeRenderer moduleTreeNode={moduleTreeNode} />
-        </ServerRenderScope>
+        <HostPreviewGate>
+          <ServerRenderScope>
+            <ModuleTreeNodeRenderer moduleTreeNode={moduleTreeNode} />
+          </ServerRenderScope>
+        </HostPreviewGate>
       </ProvideDi>
     </ProvideClient>
   );
