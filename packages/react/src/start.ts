@@ -31,7 +31,7 @@ export function reactRoot(Component: FC<IRootComponentProps>): IRootComponentMod
   return {
     Component,
     mount(element: HTMLElement, options: IMountOptions): IMountHandle {
-      const app = (tree: IModuleTreeNode) => createElement(Component, { moduleTreeNode: tree, host: options.host, preview: options.preview });
+      const app = (tree: IModuleTreeNode) => createElement(Component, { moduleTreeNode: tree, parentDi: options.parentDi, preview: options.preview });
       const root = hydrateRoot(element, app(options.tree));
       return {
         // the new tree travels as a prop; the root passes it to its page manager, which is what

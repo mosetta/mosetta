@@ -14,7 +14,7 @@ export {
   useSettingsDraft,
   FULL_APP_PREVIEW,
   PALETTE_PREVIEW,
-  SETTINGS_DRAFT_CONTRACT,
+  SETTINGS_DRAFT_TOKEN,
 } from '@distrojs/react/context';
 export type { ISettingsDraft, ISettingsDraftContract, IProvidedChild, IChildrenSlot, IMountPreview, TPreviewType } from '@distrojs/react/context';
 export { useModule } from './useModule';

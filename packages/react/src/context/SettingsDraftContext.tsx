@@ -1,17 +1,18 @@
 import { useCallback, useSyncExternalStore } from 'react';
+import { SingleDiToken } from '@distrojs/di';
+import { PARENT_DI_TOKEN } from '@distrojs/runtime/client';
 import { useDi } from '@distrojs/react/di';
-import { HOST_CONTRACTS_TOKEN } from '@distrojs/runtime/client';
 
 // The `.editor.tsx` facet contract: the HOST owns the draft of the edited node's settings, the
 // facet form reads it and mutates through `update(patch)` (shallow merge). Save and validation
 // stay host-side — a facet never talks to the content API itself.
 //
-// The draft crosses the boundary as DATA, under a string name in the host's contracts
-// (IMountOptions.host → HOST_CONTRACTS_TOKEN), because a host and the facet it hosts need not be
-// written in the same framework. It used to be a react context, which quietly made every settings
-// form react-only — the form was rendered BY the editor's own react, and nothing else could be.
-// What follows is this binding's reader over that data; another binding writes its own.
-export const SETTINGS_DRAFT_CONTRACT = 'settingsDraft';
+// The draft crosses the mount boundary through the PARENT container (IMountOptions.parentDi →
+// PARENT_DI_TOKEN): the workbench registers the store under this token in ITS OWN container, and
+// the form reads it through the door. Tokens are string-keyed, so a form built against another
+// copy of the packages — or another binding entirely — resolves the same name. What follows is
+// this binding's reader; another binding writes its own.
+export const SETTINGS_DRAFT_TOKEN = new SingleDiToken<ISettingsDraftContract>('SETTINGS_DRAFT_TOKEN');
 
 /** the draft as the HOST provides it: a store, in the shape everything else in this codebase uses */
 export interface ISettingsDraftContract<TSettings = Record<string, unknown>> {
@@ -27,10 +28,12 @@ export interface ISettingsDraft<TSettings = Record<string, unknown>> {
 }
 
 export function useSettingsDraft<TSettings>(): ISettingsDraft<TSettings> {
-  const contracts = useDi(HOST_CONTRACTS_TOKEN);
-  const contract = contracts?.[SETTINGS_DRAFT_CONTRACT] as ISettingsDraftContract<TSettings> | undefined;
+  const parent = useDi(PARENT_DI_TOKEN);
+  const contract = parent?.hasByToken(SETTINGS_DRAFT_TOKEN)
+    ? (parent.getByToken(SETTINGS_DRAFT_TOKEN) as ISettingsDraftContract<TSettings>)
+    : undefined;
   if (!contract) {
-    throw new Error(`useSettingsDraft: the host provided no "${SETTINGS_DRAFT_CONTRACT}" (an editor facet is mounted BY a host, which hands it the draft)`);
+    throw new Error('useSettingsDraft: no parent application provides a settings draft (an editor facet is mounted BY a workbench, which registers the draft in its own container)');
   }
   const snapshot = useCallback(() => contract.snapshot(), [contract]);
   const draft = useSyncExternalStore(contract.subscribe, snapshot, snapshot);

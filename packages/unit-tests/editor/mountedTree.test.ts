@@ -10,7 +10,7 @@ import type { IModulesHolder, IMountPreview } from '../../runtime/src/client/tok
 import type { IModuleTreeNode } from '../../core/src/core';
 
 interface IMountLog {
-  mounts: { element: HTMLElement; tree: IModuleTreeNode; host?: Record<string, unknown> }[];
+  mounts: { element: HTMLElement; tree: IModuleTreeNode; parentDi?: unknown }[];
   renders: IModuleTreeNode[];
   unmounts: number;
 }
@@ -20,7 +20,7 @@ function fakeRoot(): { module: unknown; log: IMountLog } {
   const log: IMountLog = { mounts: [], renders: [], unmounts: 0 };
   const module = {
     Component: () => null,
-    mount: (element: HTMLElement, options: { tree: IModuleTreeNode; host?: Record<string, unknown> }) => {
+    mount: (element: HTMLElement, options: { tree: IModuleTreeNode; parentDi?: unknown }) => {
       log.mounts.push({ element, ...options });
       return {
         render: (tree: IModuleTreeNode) => log.renders.push(tree),
@@ -57,35 +57,23 @@ function fakeHolder(modules: Record<string, unknown>): IModulesHolder & { asked:
 
 const element = () => ({}) as HTMLElement;
 const tree = (id: string): IModuleTreeNode => ({ id, reference: 'root', children: [] });
-const spec = (rootReference: string, id: string, host?: Record<string, unknown>): IMountSpec => ({ rootReference, tree: tree(id), ...(host ? { host } : {}) });
+const spec = (rootReference: string, id: string): IMountSpec => ({ rootReference, tree: tree(id) });
 
 describe('MountedTree', () => {
-  it('mounts once, and a next spec with the same root is a render, not a second application', async () => {
+  it('mounts once with the host container aboard, and a next spec with the same root is a render', async () => {
     const { module, log } = fakeRoot();
-    const mounted = new MountedTree(fakeHolder({ root: module, [HOST_FALLBACK]: {} }));
+    const parent = {} as ConstructorParameters<typeof MountedTree>[1];
+    const mounted = new MountedTree(fakeHolder({ root: module, [HOST_FALLBACK]: {} }), parent);
     const el = element();
-    const contracts = { settingsDraft: {} };
 
-    expect(await mounted.show(spec('root', 'first', contracts), () => el)).toBe(true);
+    expect(await mounted.show(spec('root', 'first'), () => el)).toBe(true);
     expect(log.mounts).toHaveLength(1);
     expect(log.mounts[0].element).toBe(el);
-    expect(log.mounts[0].host).toBe(contracts);
+    expect(log.mounts[0].parentDi, 'the Unity door: every mounted application gets its host container').toBe(parent);
 
-    expect(await mounted.show(spec('root', 'second', contracts), () => el)).toBe(true);
+    expect(await mounted.show(spec('root', 'second'), () => el)).toBe(true);
     expect(log.mounts, 'no second application').toHaveLength(1);
     expect(log.renders.map((t) => t.id)).toEqual(['second']);
-  });
-
-  it('different host contracts start a new application — contracts are read once, at mount', async () => {
-    const { module, log } = fakeRoot();
-    const mounted = new MountedTree(fakeHolder({ root: module, [HOST_FALLBACK]: {} }));
-    const el = element();
-    await mounted.show(spec('root', 'first', { settingsDraft: {} }), () => el);
-    const swapped = { settingsDraft: {} };
-    await mounted.show(spec('root', 'second', swapped), () => el);
-    expect(log.unmounts).toBe(1);
-    expect(log.mounts).toHaveLength(2);
-    expect(log.mounts[1].host).toBe(swapped);
   });
 
   it('a different preview declaration starts a new application — services register at container birth', async () => {

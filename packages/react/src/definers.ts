@@ -1,6 +1,6 @@
 import type { IModuleTreeNode } from '@distrojs/core';
 import type { IMountPreview, ISsrRenderChannel } from '@distrojs/runtime/client';
-import type { Constructable } from '@distrojs/di';
+import type { Constructable, DiContainer } from '@distrojs/di';
 import type { FC } from 'react';
 
 export interface IWithComponent<T = {}> {
@@ -49,8 +49,8 @@ export interface IFallbackModule<TSettings> extends IComponentModule<TSettings> 
 // and a cached server isolate gets a fresh container per request for free.
 export interface IRootComponentProps {
   moduleTreeNode: IModuleTreeNode;
-  /** what the host handed over (see IMountOptions.host); absent for a page's own boot */
-  readonly host?: Record<string, unknown>;
+  /** the mounting application's container (see IMountOptions.parentDi); absent for a page's own boot */
+  readonly parentDi?: DiContainer;
   /** the host's word that this application is a specimen (see IMountOptions.preview) */
   readonly preview?: IMountPreview;
   // stamped by the ssr module during a server render, absent in the browser;
@@ -63,16 +63,17 @@ export interface IMountOptions {
   /** an ordinary page document: the root's chrome plus its children */
   readonly tree: IModuleTreeNode;
   /**
-   * Contracts the HOST provides to what it mounts, as data under string names — never tokens
-   * (an object of one package) and never a react context (visible only to the same react). The
-   * binding puts them where its own modules can read them. Addressed to the hosted MODULES —
-   * container configuration does not belong here (see `preview`).
+   * The mounting application's own container — the Unity-editor door (PARENT_DI_TOKEN in the
+   * mounted app). A mount is same-realm by construction (it takes a live element) and tokens
+   * are string-keyed, so the door survives foreign package copies and foreign bindings; what a
+   * host means to EXPOSE it registers under a named token in this container (the settings
+   * draft), and everything else is the parent environment, deliberately open at editor time.
    */
-  readonly host?: Record<string, unknown>;
+  readonly parentDi?: DiContainer;
   /**
-   * The host's word that this application is a SPECIMEN — addressed to the CONTAINER, not to
-   * the modules (the type feeds PREVIEW_TYPE_TOKEN; the services are DI classes arranging the
-   * specimen's environment), which is why it is a typed option and not a host contract.
+   * The host's word that this application is a SPECIMEN — addressed to the mounted CONTAINER
+   * (the type feeds PREVIEW_TYPE_TOKEN; the services are DI classes arranging the specimen's
+   * environment).
    */
   readonly preview?: IMountPreview;
 }

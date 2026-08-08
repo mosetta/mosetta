@@ -6,7 +6,7 @@
 // every application container carries — so construction is the container's job. (EditingAutosave
 // next door is built by hand for a reason this service does not have: it needs the caller's module
 // reference and a manual server-data handle, which a container cannot know by itself.)
-import { DiContainer, DiInject, DiService, SingleDiToken } from '@distrojs/di';
+import { DI_CONTAINER_TOKEN, DiContainer, DiInject, DiService, SingleDiToken } from '@distrojs/di';
 import { MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
 import { MountedTree } from './mountedTree';
 
@@ -16,10 +16,13 @@ export const TREE_MOUNTER_TOKEN = new SingleDiToken<TreeMounter>('TREE_MOUNTER_T
 export class TreeMounter {
   constructor(
     @DiInject(MODULES_HOLDER_TOKEN) private readonly holder: typeof MODULES_HOLDER_TOKEN.tokenType,
+    // the mounter's own container IS the host application's — every mounted application gets it
+    // as its parent (IMountOptions.parentDi, the Unity door)
+    @DiInject(DI_CONTAINER_TOKEN) private readonly di: DiContainer,
   ) {}
 
   create(): MountedTree {
-    return new MountedTree(this.holder);
+    return new MountedTree(this.holder, this.di);
   }
 }
 

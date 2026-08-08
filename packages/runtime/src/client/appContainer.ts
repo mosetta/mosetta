@@ -3,10 +3,10 @@ import type { IModuleTreeNode, IPage } from '@distrojs/core';
 import { DefaultPageManager, PAGE_MANAGER_TOKEN } from './pageManager';
 import {
   FULL_APP_PREVIEW,
-  HOST_CONTRACTS_TOKEN,
   IModulesHolder,
   IMountPreview,
   MODULES_HOLDER_TOKEN,
+  PARENT_DI_TOKEN,
   PREVIEW_TYPE_TOKEN,
   SSR_RENDER_CHANNEL_TOKEN,
 } from './tokens';
@@ -30,8 +30,8 @@ function extractClientModulesHolder(name: string): IModulesHolder {
 
 export interface ICreateAppContainerOptions {
   moduleTreeNode: IModuleTreeNode;
-  /** what the host that mounted this tree provides to it (IMountOptions.host) */
-  host?: Readonly<Record<string, unknown>>;
+  /** the container of the application that MOUNTED this one (IMountOptions.parentDi) */
+  parentDi?: DiContainer;
   /** the host's word that this application is a specimen (IMountOptions.preview) */
   preview?: IMountPreview;
   // present ONLY during a server render — the ssr module threads its per-request head channel
@@ -51,7 +51,7 @@ export interface ICreateAppContainerOptions {
 // isolate. App-specific services (e.g. registerServerActionClient) are added by the app right
 // after this call, in the same initializer. MUST stay pure: React StrictMode double-invokes
 // useState initializers in dev.
-export function createAppContainer({ moduleTreeNode, ssrChannel, headWriter, host, preview }: ICreateAppContainerOptions): DiContainer {
+export function createAppContainer({ moduleTreeNode, ssrChannel, headWriter, parentDi, preview }: ICreateAppContainerOptions): DiContainer {
   const di = new DiContainer();
   di.registerValueOfToken(MODULES_HOLDER_TOKEN, extractClientModulesHolder(MODULES_HOLDER_GLOBAL));
   // page manager → usePage()/the fallback path (ComponentErrorHandler reads page.fallback)
@@ -61,8 +61,8 @@ export function createAppContainer({ moduleTreeNode, ssrChannel, headWriter, hos
   di.registerValueOfToken(HEAD_WRITER_TOKEN, headWriter ?? ssrChannel ?? new DomHeadWriter());
   // the channel as plain DATA — lazily-wired slices read it to pick their env
   di.registerValueOfToken(SSR_RENDER_CHANNEL_TOKEN, ssrChannel ?? null);
-  // the host's contracts, likewise as data (empty for a page's own boot)
-  di.registerValueOfToken(HOST_CONTRACTS_TOKEN, host ?? {});
+  // the parent application's container, whole (the Unity-editor door; null for a page's own boot)
+  di.registerValueOfToken(PARENT_DI_TOKEN, parentDi ?? null);
   // previewness is a container fact (PREVIEW_TYPE_TOKEN): the mount option wins — it speaks
   // about THIS mounted specimen — the realm mark covers a whole preview iframe, the rest is live
   const realmPreview = typeof window !== 'undefined'

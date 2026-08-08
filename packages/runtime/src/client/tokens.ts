@@ -1,5 +1,5 @@
 import { SingleDiToken } from '@distrojs/di';
-import type { Constructable } from '@distrojs/di';
+import type { Constructable, DiContainer } from '@distrojs/di';
 import { IModule } from './module';
 import type { ISsrRenderChannel } from './headWriter';
 
@@ -14,13 +14,15 @@ export interface IModulesHolder {
 export const MODULES_HOLDER_TOKEN = new SingleDiToken<IModulesHolder>('MODULES_HOLDER_TOKEN');
 
 /**
- * What the HOST that mounted this application handed over, under string names (IMountOptions.host).
- * Data and callbacks — never tokens (an object of one package) and never a framework's context
- * (visible only to what renders in the same one): a host and what it hosts may be written in
- * different bindings. Empty for a page's own boot; the editor's inspector puts a settings draft
- * here, and the binding's own hook is a thin reader over it.
+ * The HOST application's own container, when this application was MOUNTED by one
+ * (IMountOptions.parentDi); null for a page's own boot. The Unity-editor door: a mount is
+ * same-realm by construction (it takes a live DOM element), tokens are STRING-keyed with
+ * duck-typed guards (a foreign copy of the di package reads a foreign container fine), and
+ * in-realm "isolation" was only ever a convention — the enforced boundary is the realm (the
+ * canvas iframe). So editor-time code gets the parent environment whole, and what a host means
+ * to EXPOSE it registers in its own container under a named token (the settings draft).
  */
-export const HOST_CONTRACTS_TOKEN = new SingleDiToken<Readonly<Record<string, unknown>>>('HOST_CONTRACTS_TOKEN');
+export const PARENT_DI_TOKEN = new SingleDiToken<DiContainer | null>('PARENT_DI_TOKEN');
 
 // The per-request ssr render channel AS DATA: createAppContainer always registers it
 // (null in the browser) so lazily-wired slices (useServerAction) can flip their server wiring
