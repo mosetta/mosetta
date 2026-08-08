@@ -7,7 +7,7 @@
 // application a new tree (IMountHandle.render), and only a different ROOT — a provider on another
 // binding — or a different element is worth building a new application for.
 import { Errors } from '@distrojs/core';
-import type { IModulesHolder } from '@distrojs/runtime/client';
+import type { IModulesHolder, IMountPreview } from '@distrojs/runtime/client';
 import type { IMountHandle, IRootComponentModule } from '@distrojs/react';
 import type { IModuleTreeNode } from '@distrojs/core';
 
@@ -23,6 +23,8 @@ export interface IMountSpec {
    * store the host keeps for the panel's lifetime, not a value that arrives with each tree.
    */
   readonly host?: Readonly<Record<string, unknown>>;
+  /** the specimen declaration for the mounted application's container (IMountOptions.preview) */
+  readonly preview?: IMountPreview;
 }
 
 /** the synthetic page a host mounts: its root, its fallback, and the subject inside */
@@ -46,7 +48,13 @@ export async function loadModule(holder: IModulesHolder, reference: string) {
  * modules arrive; the mount goes into whatever the provider answers then.
  */
 export class MountedTree {
-  private app: { root: string; element: HTMLElement; host?: IMountSpec['host']; handle: IMountHandle } | null = null;
+  private app: {
+    root: string;
+    element: HTMLElement;
+    host?: IMountSpec['host'];
+    preview?: IMountPreview;
+    handle: IMountHandle;
+  } | null = null;
 
   /** every show takes a turn; a show that lost its turn mounts nothing */
   private turn = 0;
@@ -64,12 +72,14 @@ export class MountedTree {
     if (!current) return false;
     // An element the panel replaced looks exactly like a form that renders nothing: the old
     // application keeps writing into a node no longer in the document. A different ROOT — a
-    // provider on another binding — is a second reason to start over, and different HOST
-    // CONTRACTS are the third: contracts are read ONCE, at mount, so new ones (a specimen whose
-    // facet arranges its own environment) can only take effect in a new application. Hosts keep
-    // the contract object's identity stable for as long as they mean the same contracts.
+    // provider on another binding — is a second reason to start over; different HOST CONTRACTS
+    // and a different PREVIEW declaration are the others: both are consumed ONCE, at mount (the
+    // contracts read, the services registered into the newborn container), so new ones can only
+    // take effect in a new application. Hosts keep both objects' identity stable for as long as
+    // they mean the same thing.
     if (this.app
-      && (this.app.root !== spec.rootReference || this.app.element !== current || this.app.host !== spec.host)) {
+      && (this.app.root !== spec.rootReference || this.app.element !== current
+        || this.app.host !== spec.host || this.app.preview !== spec.preview)) {
       this.app.handle.unmount();
       this.app = null;
     }
@@ -100,7 +110,8 @@ export class MountedTree {
       root: spec.rootReference,
       element: fresh,
       host: spec.host,
-      handle: module.mount(fresh, { tree: spec.tree, host: spec.host }),
+      preview: spec.preview,
+      handle: module.mount(fresh, { tree: spec.tree, host: spec.host, preview: spec.preview }),
     };
     return true;
   }

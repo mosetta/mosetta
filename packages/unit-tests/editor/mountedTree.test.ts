@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { HOST_FALLBACK, MountedTree } from '../../editor/modules/content/mountedTree';
 import type { IMountSpec } from '../../editor/modules/content/mountedTree';
-import type { IModulesHolder } from '../../runtime/src/client/tokens';
+import type { IModulesHolder, IMountPreview } from '../../runtime/src/client/tokens';
 import type { IModuleTreeNode } from '../../core/src/core';
 
 interface IMountLog {
@@ -81,11 +81,25 @@ describe('MountedTree', () => {
     const mounted = new MountedTree(fakeHolder({ root: module, [HOST_FALLBACK]: {} }));
     const el = element();
     await mounted.show(spec('root', 'first', { settingsDraft: {} }), () => el);
-    const arranged = { preview: { type: 'palette' } };
-    await mounted.show(spec('root', 'second', arranged), () => el);
+    const swapped = { settingsDraft: {} };
+    await mounted.show(spec('root', 'second', swapped), () => el);
     expect(log.unmounts).toBe(1);
     expect(log.mounts).toHaveLength(2);
-    expect(log.mounts[1].host).toBe(arranged);
+    expect(log.mounts[1].host).toBe(swapped);
+  });
+
+  it('a different preview declaration starts a new application — services register at container birth', async () => {
+    const { module, log } = fakeRoot();
+    const mounted = new MountedTree(fakeHolder({ root: module, [HOST_FALLBACK]: {} }));
+    const el = element();
+    const plain: IMountPreview = { type: 'palette' };
+    await mounted.show({ ...spec('root', 'first'), preview: plain }, () => el);
+    await mounted.show({ ...spec('root', 'second'), preview: plain }, () => el);
+    expect(log.mounts, 'the same declaration keeps the application').toHaveLength(1);
+    const arranged: IMountPreview = { type: 'palette', services: [class Arranged {}] };
+    await mounted.show({ ...spec('root', 'third'), preview: arranged }, () => el);
+    expect(log.unmounts).toBe(1);
+    expect(log.mounts).toHaveLength(2);
   });
 
   it('preloads the fallback alongside the root — the renderer reads it without loading', async () => {

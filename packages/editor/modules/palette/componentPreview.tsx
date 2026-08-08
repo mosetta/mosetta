@@ -19,7 +19,8 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useState } from 'react';
 import { MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
-import { PALETTE_PREVIEW, PREVIEW_CONTRACT, useComponent } from '@distrojs/react/hooks';
+import type { IMountPreview } from '@distrojs/runtime/client';
+import { PALETTE_PREVIEW, useComponent } from '@distrojs/react/hooks';
 import { useDi } from '@distrojs/react/di';
 import { moduleScopeClass } from '@distrojs/react/tree';
 import type { IEditorModule, IPreviewTree, TPreviewSpec } from '@distrojs/react';
@@ -52,24 +53,24 @@ export interface IPreviewTarget {
 
 const editorReferenceOf = (reference: string) => reference.replace('_t_component_', '_t_editor_');
 
-/** the host's word to every specimen: "you are a palette preview" (PREVIEW_TYPE_TOKEN) */
-const PREVIEW_HOST: Readonly<Record<string, unknown>> = { [PREVIEW_CONTRACT]: { type: PALETTE_PREVIEW } };
+/** the mount option every specimen gets: "you are a palette preview" (IMountOptions.preview) */
+const PALETTE_MOUNT: IMountPreview = { type: PALETTE_PREVIEW };
 
 /**
- * ONE host object per facet: host identity is what keeps the specimen application alive across
- * rows (MountedTree remounts on new contracts) — facets with the same (empty) environment share
- * one application, a facet with services of its own gets an application arranged for it.
+ * ONE declaration object per facet: its identity is what keeps the specimen application alive
+ * across rows (MountedTree remounts when the declaration changes) — facets with the same (empty)
+ * environment share one application, a facet with services of its own gets one arranged for it.
  */
-const hostByFacet = new WeakMap<object, Readonly<Record<string, unknown>>>();
+const previewByFacet = new WeakMap<object, IMountPreview>();
 
-function previewHostFor(facet: object | undefined, services: IEditorModule['previewServices']): Readonly<Record<string, unknown>> {
-  if (!facet || !services?.length) return PREVIEW_HOST;
-  let host = hostByFacet.get(facet);
-  if (!host) {
-    host = { [PREVIEW_CONTRACT]: { type: PALETTE_PREVIEW, services } };
-    hostByFacet.set(facet, host);
+function previewMountFor(facet: object | undefined, services: IEditorModule['previewServices']): IMountPreview {
+  if (!facet || !services?.length) return PALETTE_MOUNT;
+  let declared = previewByFacet.get(facet);
+  if (!declared) {
+    declared = { type: PALETTE_PREVIEW, services };
+    previewByFacet.set(facet, declared);
   }
-  return host;
+  return declared;
 }
 
 /** the editor's own root — every root can host, so this is simply ours (ADR-0034 §5) */
@@ -138,7 +139,7 @@ function usePreviewPlan(target: IPreviewTarget | null, self: { namespace: string
             spec: {
               rootReference,
               tree: hostedPage(rootReference, declared.children),
-              host: previewHostFor(facet, facet?.previewServices),
+              preview: previewMountFor(facet, facet?.previewServices),
             },
           });
         }

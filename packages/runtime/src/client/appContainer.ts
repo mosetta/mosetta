@@ -5,9 +5,8 @@ import {
   FULL_APP_PREVIEW,
   HOST_CONTRACTS_TOKEN,
   IModulesHolder,
-  IPreviewHostContract,
+  IMountPreview,
   MODULES_HOLDER_TOKEN,
-  PREVIEW_CONTRACT,
   PREVIEW_TYPE_TOKEN,
   SSR_RENDER_CHANNEL_TOKEN,
 } from './tokens';
@@ -33,6 +32,8 @@ export interface ICreateAppContainerOptions {
   moduleTreeNode: IModuleTreeNode;
   /** what the host that mounted this tree provides to it (IMountOptions.host) */
   host?: Readonly<Record<string, unknown>>;
+  /** the host's word that this application is a specimen (IMountOptions.preview) */
+  preview?: IMountPreview;
   // present ONLY during a server render — the ssr module threads its per-request head channel
   // through the Component prop; pass the WHOLE props object so it rides along
   ssrChannel?: ISsrRenderChannel;
@@ -50,7 +51,7 @@ export interface ICreateAppContainerOptions {
 // isolate. App-specific services (e.g. registerServerActionClient) are added by the app right
 // after this call, in the same initializer. MUST stay pure: React StrictMode double-invokes
 // useState initializers in dev.
-export function createAppContainer({ moduleTreeNode, ssrChannel, headWriter, host }: ICreateAppContainerOptions): DiContainer {
+export function createAppContainer({ moduleTreeNode, ssrChannel, headWriter, host, preview }: ICreateAppContainerOptions): DiContainer {
   const di = new DiContainer();
   di.registerValueOfToken(MODULES_HOLDER_TOKEN, extractClientModulesHolder(MODULES_HOLDER_GLOBAL));
   // page manager → usePage()/the fallback path (ComponentErrorHandler reads page.fallback)
@@ -62,9 +63,8 @@ export function createAppContainer({ moduleTreeNode, ssrChannel, headWriter, hos
   di.registerValueOfToken(SSR_RENDER_CHANNEL_TOKEN, ssrChannel ?? null);
   // the host's contracts, likewise as data (empty for a page's own boot)
   di.registerValueOfToken(HOST_CONTRACTS_TOKEN, host ?? {});
-  // previewness is a container fact (PREVIEW_TYPE_TOKEN): the host's word wins — it speaks about
-  // THIS mounted specimen — the realm mark covers a whole preview iframe, everything else is live
-  const preview = host?.[PREVIEW_CONTRACT] as IPreviewHostContract | undefined;
+  // previewness is a container fact (PREVIEW_TYPE_TOKEN): the mount option wins — it speaks
+  // about THIS mounted specimen — the realm mark covers a whole preview iframe, the rest is live
   const realmPreview = typeof window !== 'undefined'
     && (window as { __distrojsPreview?: boolean }).__distrojsPreview === true;
   di.registerValueOfToken(PREVIEW_TYPE_TOKEN, preview?.type ?? (realmPreview ? FULL_APP_PREVIEW : null));

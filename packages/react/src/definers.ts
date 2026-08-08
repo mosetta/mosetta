@@ -1,5 +1,5 @@
 import type { IModuleTreeNode } from '@distrojs/core';
-import type { ISsrRenderChannel } from '@distrojs/runtime/client';
+import type { IMountPreview, ISsrRenderChannel } from '@distrojs/runtime/client';
 import type { Constructable } from '@distrojs/di';
 import type { FC } from 'react';
 
@@ -51,6 +51,8 @@ export interface IRootComponentProps {
   moduleTreeNode: IModuleTreeNode;
   /** what the host handed over (see IMountOptions.host); absent for a page's own boot */
   readonly host?: Record<string, unknown>;
+  /** the host's word that this application is a specimen (see IMountOptions.preview) */
+  readonly preview?: IMountPreview;
   // stamped by the ssr module during a server render, absent in the browser;
   // the root passes the WHOLE props object into createAppContainer so the channel rides along
   readonly ssrChannel?: ISsrRenderChannel;
@@ -63,9 +65,16 @@ export interface IMountOptions {
   /**
    * Contracts the HOST provides to what it mounts, as data under string names — never tokens
    * (an object of one package) and never a react context (visible only to the same react). The
-   * binding puts them where its own modules can read them.
+   * binding puts them where its own modules can read them. Addressed to the hosted MODULES —
+   * container configuration does not belong here (see `preview`).
    */
   readonly host?: Record<string, unknown>;
+  /**
+   * The host's word that this application is a SPECIMEN — addressed to the CONTAINER, not to
+   * the modules (the type feeds PREVIEW_TYPE_TOKEN; the services are DI classes arranging the
+   * specimen's environment), which is why it is a typed option and not a host contract.
+   */
+  readonly preview?: IMountPreview;
 }
 
 export interface IMountHandle {

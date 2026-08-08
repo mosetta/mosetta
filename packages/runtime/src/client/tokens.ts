@@ -27,9 +27,6 @@ export const HOST_CONTRACTS_TOKEN = new SingleDiToken<Readonly<Record<string, un
 // without the ROOT knowing about any optional feature. Zero feature code lives behind this token.
 export const SSR_RENDER_CHANNEL_TOKEN = new SingleDiToken<ISsrRenderChannel | null>('SSR_RENDER_CHANNEL_TOKEN');
 
-/** the host-contract name under which a host declares "you are a preview" (IMountOptions.host) */
-export const PREVIEW_CONTRACT = 'preview';
-
 /** a whole preview realm — the canvas iframe, marked by its shell before bootstrap */
 export const FULL_APP_PREVIEW = 'fullApp';
 
@@ -38,8 +35,14 @@ export const PALETTE_PREVIEW = 'palette';
 
 export type TPreviewType = typeof FULL_APP_PREVIEW | typeof PALETTE_PREVIEW;
 
-/** what a host puts under PREVIEW_CONTRACT */
-export interface IPreviewHostContract {
+/**
+ * A host's word that the application it mounts is a SPECIMEN — a typed MOUNT OPTION
+ * (IMountOptions.preview), deliberately NOT a host contract: `host` is the bridge for data
+ * addressed to the hosted MODULES (read via HOST_CONTRACTS_TOKEN), while this is addressed to
+ * the CONTAINER — the type feeds PREVIEW_TYPE_TOKEN, and the services are DI classes no module
+ * may ever read as data.
+ */
+export interface IMountPreview {
   readonly type: TPreviewType;
   /**
    * DI services that make the specimen's environment REAL ENOUGH for the live component to
@@ -52,7 +55,7 @@ export interface IPreviewHostContract {
 
 /**
  * Previewness as a CONTAINER fact, not a flag smuggled through markup: createAppContainer
- * computes it once per application — the host's contract wins (it speaks about this one mounted
+ * computes it once per application — the mount option wins (it speaks about this one mounted
  * specimen), the realm mark `__distrojsPreview` covers the whole preview iframe, and everything
  * else is an ordinary live application (null).
  */
