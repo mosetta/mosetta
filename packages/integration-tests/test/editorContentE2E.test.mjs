@@ -134,14 +134,16 @@ describe('editor content API e2e (real workerd)', () => {
     // shed it — the published revision is immutable and seeds every future draft
     const draft = await ok('createPageDraft', { name: 'landing' });
     const entry = { action: { type: 'settings', nodeId: 'c1' }, before: { ...page, pattern: '/landing-v2' } };
-    const edited = { ...page, pattern: '/landing-v2', history: [entry] };
+    const undone = { action: { type: 'ssr', nodeId: 'c1' }, after: { ...page, pattern: '/landing-v2' } };
+    const edited = { ...page, pattern: '/landing-v2', history: [entry], redo: [undone] };
     await ok('savePageDraft', { name: 'landing', rev: draft.rev, page: edited });
-    expect(readDisk('pages', 'landing', 'versions', `${draft.rev}.json`).history,
-      'the saved draft carries its history — zod did not strip it').toEqual([entry]);
+    const saved = readDisk('pages', 'landing', 'versions', `${draft.rev}.json`);
+    expect(saved.history, 'the saved draft carries its history — zod did not strip it').toEqual([entry]);
+    expect(saved.redo, 'and its redo list — the undone future is on disk too').toEqual([undone]);
 
     expect((await ok('publishPage', { name: 'landing', rev: draft.rev })).live).toBe(draft.rev);
     const published = readDisk('pages', 'landing', 'versions', `${draft.rev}.json`);
-    expect('history' in published, 'the published revision is clean').toBe(false);
+    expect('history' in published || 'redo' in published, 'the published revision is clean').toBe(false);
     expect(published.pattern, 'and is otherwise the page that was saved').toBe('/landing-v2');
   });
 

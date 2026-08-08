@@ -48,10 +48,12 @@ export function createContentSchemas(z: typeof Z) {
     reference: canonicalReference.optional(),
   });
 
-  // history is DECLARED here for the same reason ssr is: zod strips unknown keys, and every save
-  // would silently lose it otherwise. A snapshot is a page WITHOUT history — entries never nest.
+  // history and redo are DECLARED here for the same reason ssr is: zod strips unknown keys, and
+  // every save would silently lose them otherwise. A snapshot is a page WITHOUT either stack —
+  // entries never nest.
   const pageDoc = pageBody.extend({
     history: z.array(z.object({ action: pageAction, before: pageBody })).max(PAGE_HISTORY_LIMIT).optional(),
+    redo: z.array(z.object({ action: pageAction, after: pageBody })).max(PAGE_HISTORY_LIMIT).optional(),
   });
 
   const prefabDoc = z.object({

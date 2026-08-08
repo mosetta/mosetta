@@ -182,3 +182,85 @@ describe('EditingSession: the draft carries its own history', () => {
     expect(session.snapshot().doc!.history).toBeUndefined();
   });
 });
+
+describe('EditingSession: undo/redo move steps between the stacks', () => {
+  // undo and redo RECORD nothing: they shuffle entries between history and the redo list — both
+  // inside the document, so both directions survive a reload together
+  const open = () => {
+    const session = new EditingSession();
+    session.openPage('home', 2, page([node('card')]));
+    return session;
+  };
+
+  it('undo restores the before-snapshot and parks the step on the redo list', () => {
+    const session = open();
+    session.updateNodeSettings('card', { title: 'typed' });
+    const edited = session.snapshot().doc!;
+    session.undo();
+
+    const doc = session.snapshot().doc!;
+    expect(doc.children[0].settings, 'the edit is gone from the tree').toBeUndefined();
+    expect(doc.history, 'the step left the history').toBeUndefined();
+    expect(doc.redo).toHaveLength(1);
+    expect(doc.redo![0].action).toEqual({ type: 'settings', nodeId: 'card' });
+    expect(doc.redo![0].after.children, 'the redo entry holds the page as it was AFTER the edit')
+      .toEqual(edited.children);
+    expect(session.snapshot().dirty, 'an undo is a change like any other — the autosave follows').toBe(true);
+  });
+
+  it('redo is the mirror: the step returns to the history, the page steps forward', () => {
+    const session = open();
+    session.updateNodeSettings('card', { title: 'typed' });
+    const edited = session.snapshot().doc!;
+    session.undo();
+    session.redo();
+
+    const doc = session.snapshot().doc!;
+    expect(doc.children).toEqual(edited.children);
+    expect(doc.history).toHaveLength(1);
+    expect(doc.redo, 'the redo list is spent').toBeUndefined();
+  });
+
+  it('a fresh edit is the fork: the undone future becomes unreachable', () => {
+    const session = open();
+    session.updateNodeSettings('card', { title: 'first' });
+    session.undo();
+    session.updateNodeSettings('card', { title: 'another way' });
+    expect(session.snapshot().doc!.redo, 'the redo list is cleared by the new edit').toBeUndefined();
+  });
+
+  it('undoing an insert takes the selection with it — back to the root, not to a ghost', () => {
+    const session = open();
+    session.selectNode('card');
+    session.insertNode('_ns_shop_t_component_n_text_v_0_0_1', {});
+    expect(session.snapshot().selectedNodeId, 'the insert selected the new node').not.toBe('home');
+    session.undo();
+    expect(session.snapshot().selectedNodeId, 'its node is gone — the root takes the selection').toBe('home');
+  });
+
+  it('with nothing to undo or redo, both are no-ops', () => {
+    const session = open();
+    const doc = session.snapshot().doc!;
+    session.undo();
+    session.redo();
+    expect(session.snapshot().doc, 'the document did not even change identity').toBe(doc);
+  });
+
+  it('a full round trip returns the very page: N edits, N undos, N redos', () => {
+    const session = open();
+    session.selectNode('card');
+    session.insertNode('_ns_shop_t_component_n_text_v_0_0_1', { text: 'hi' });
+    session.updateNodeSettings('card', { title: 'typed' });
+    session.setNodeSsr('card', false);
+    const edited = session.snapshot().doc!;
+
+    session.undo();
+    session.undo();
+    session.undo();
+    expect(session.snapshot().doc!.children, 'all the way back to the opened page').toEqual([node('card')]);
+    session.redo();
+    session.redo();
+    session.redo();
+    expect(session.snapshot().doc).toEqual(edited);
+  });
+});

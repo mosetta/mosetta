@@ -5,7 +5,13 @@
 // draft being edited, and WRITING that draft out belongs to a service alongside it (the editor's
 // EditingAutosave) — not to this class, and not to whichever panel happens to be open.
 import { DiContainer, SingleDiToken } from '@distrojs/di';
-import { DEFAULT_SLOT, IModuleTreeNodeDoc, IPageAction, IPageDoc, PAGE_HISTORY_LIMIT } from './model';
+import {
+  DEFAULT_SLOT,
+  IModuleTreeNodeDoc,
+  IPageAction,
+  IPageDoc,
+  PAGE_HISTORY_LIMIT,
+} from './model';
 
 /**
  * Where the next block goes, as picked in the preview: a place inside a parent's slot, at a
@@ -128,12 +134,14 @@ export function removeNodeFromDoc(doc: IPageDoc, id: string): IPageDoc {
 /**
  * Record a mutation in the draft itself: `next` gets a history entry holding the action and the
  * page as it was before, capped at PAGE_HISTORY_LIMIT (the oldest step falls off). The snapshot
- * goes in with its own history stripped — entries never nest.
+ * goes in with both stacks stripped — entries never nest. A fresh edit is the fork where the
+ * undone future becomes unreachable, so the redo list is cleared.
  */
 export function recordAction(prev: IPageDoc, action: IPageAction, next: IPageDoc): IPageDoc {
-  const { history: _prior, ...before } = prev;
+  const { history: _prior, redo: _undone, ...before } = prev;
   const history = [...(prev.history ?? []), { action, before }].slice(-PAGE_HISTORY_LIMIT);
-  return { ...next, history };
+  const { redo: _stale, ...cleanNext } = next;
+  return { ...cleanNext, history };
 }
 
 /** next `node-<n>` id not colliding with ANY existing id in the doc */
@@ -248,6 +256,55 @@ export class EditingSession {
       selectedNodeId: selectedNodeId === id ? doc.id : selectedNodeId,
       // the picked place lived inside what just left
       insertionPoint: insertionPoint && findNodeDoc(next, insertionPoint.parentId) ? insertionPoint : null,
+    });
+  }
+
+  /**
+   * Step back: the top history entry leaves the stack, its snapshot becomes the page, and the
+   * step waits on the redo list — inside the document, like the history itself, so both
+   * directions survive a reload together. No entry is ever RECORDED by this: undo and redo move
+   * steps between the stacks, only real edits (mutate) create them.
+   */
+  undo(): void {
+    const { doc } = this.state;
+    if (!doc?.history?.length) return;
+    const entry = doc.history[doc.history.length - 1];
+    const { history: _h, redo: _r, ...after } = doc;
+    const remaining = doc.history.slice(0, -1);
+    this.restore({
+      ...entry.before,
+      ...(remaining.length ? { history: remaining } : {}),
+      redo: [...(doc.redo ?? []), { action: entry.action, after }].slice(-PAGE_HISTORY_LIMIT),
+    });
+  }
+
+  /** step forward again: the mirror of undo — the top redo entry goes back onto the history */
+  redo(): void {
+    const { doc } = this.state;
+    if (!doc?.redo?.length) return;
+    const entry = doc.redo[doc.redo.length - 1];
+    const { history: _h, redo: _r, ...before } = doc;
+    const remaining = doc.redo.slice(0, -1);
+    this.restore({
+      ...entry.after,
+      history: [...(doc.history ?? []), { action: entry.action, before }].slice(-PAGE_HISTORY_LIMIT),
+      ...(remaining.length ? { redo: remaining } : {}),
+    });
+  }
+
+  /**
+   * Swap the document wholesale and keep the pointers honest: a selection whose node is gone
+   * falls back to the root, a picked place dies with its parent. Dirty like any edit — the
+   * autosave writes the restored page out by the same rule.
+   */
+  private restore(next: IPageDoc): void {
+    const { selectedNodeId, insertionPoint } = this.state;
+    this.set({
+      ...this.state,
+      doc: next,
+      selectedNodeId: selectedNodeId && findNodeDoc(next, selectedNodeId) ? selectedNodeId : next.id,
+      insertionPoint: insertionPoint && findNodeDoc(next, insertionPoint.parentId) ? insertionPoint : null,
+      dirty: true,
     });
   }
 

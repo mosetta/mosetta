@@ -592,6 +592,25 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('unchecking removes the field', () => savedNode() && !('ssr' in savedNode()));
   });
 
+  it('Ctrl+Z steps the draft back, Ctrl+Shift+Z forward — and a form field keeps its own keys', async () => {
+    // the last recorded step is the ssr UNCHECK (the test above) — its undo brings ssr:false back.
+    // First, the same chord born inside a form input must do NOTHING: fields own their native
+    // undo, so a leak here would show up as a SECOND step back (unchecked checkbox below).
+    const chord = (init) => new dom.window.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, ...init });
+    q('[data-inspector-form="node-1"] input[data-field="text"]').dispatchEvent(chord());
+
+    dom.window.document.body.dispatchEvent(chord());
+    await until('exactly one step back: the ssr opt-out returned', () => q('[data-inspector-ssr="node-1"]').checked);
+    // both directions live in the DOCUMENT: after the lull the draft on disk holds the redo list
+    await until('and the undone step is parked on disk', () =>
+      Array.isArray(JSON.parse(fs.readFileSync(draftFile, 'utf8')).redo));
+
+    dom.window.document.body.dispatchEvent(chord({ shiftKey: true }));
+    await until('redo takes it forward again', () => !q('[data-inspector-ssr="node-1"]').checked);
+    await until('and the disk is back to the clean field', () =>
+      savedNode() && !('ssr' in savedNode()) && !('redo' in JSON.parse(fs.readFileSync(draftFile, 'utf8'))));
+  });
+
   it('previewToken: draft served as an isolated real-page shell on its real path', async () => {
     // previewToken on the page's REAL path serves the draft shell (full new plumbing:
     // runner → router isolate → verdict → ssr isolate)

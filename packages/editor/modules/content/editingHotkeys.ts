@@ -1,0 +1,39 @@
+// Ctrl+Z / Ctrl+Shift+Z (and their Cmd twins) for the editing session — a service of the
+// workbench, brought into being the way the session and the autosave are: by whichever widget
+// touches the session first, owned by none of them (a closed panel takes nothing with it).
+//
+// Armed ONLY in the real workbench (PREVIEW_TYPE null): a palette specimen runs its own session
+// in the same window, and a listener per specimen would undo in every demo at once.
+import { DiContainer, SingleDiToken } from '@distrojs/di';
+import { EditingSession } from '@distrojs/content';
+import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
+
+export class EditingHotkeys {
+  constructor(private readonly session: EditingSession) {
+    window.addEventListener('keydown', this.onKeyDown);
+  }
+
+  /**
+   * A field an input owns keeps its own native undo: keystrokes born inside form controls or
+   * anything contenteditable never reach the session. Duck-typed on purpose — `instanceof
+   * HTMLElement` names one realm's class, and an element from another realm is no instance of it.
+   */
+  private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z') return;
+    const target = event.target as { tagName?: unknown; isContentEditable?: unknown } | null;
+    if (target?.isContentEditable === true) return;
+    if (typeof target?.tagName === 'string' && /^(input|textarea|select)$/i.test(target.tagName)) return;
+    event.preventDefault();
+    if (event.shiftKey) this.session.redo();
+    else this.session.undo();
+  };
+}
+
+export const EDITING_HOTKEYS_TOKEN = new SingleDiToken<EditingHotkeys>('EDITING_HOTKEYS_TOKEN');
+
+export function ensureEditingHotkeys(di: DiContainer, session: EditingSession): void {
+  if (typeof window === 'undefined') return; // ssr render has no keys to listen for
+  if (di.hasByToken(EDITING_HOTKEYS_TOKEN)) return;
+  if (di.hasByToken(PREVIEW_TYPE_TOKEN) && di.getByToken(PREVIEW_TYPE_TOKEN) !== null) return;
+  di.registerValueOfToken(EDITING_HOTKEYS_TOKEN, new EditingHotkeys(session));
+}

@@ -45,11 +45,20 @@ export interface IPageAction {
   readonly reference?: string;
 }
 
+/** a page snapshot as stored inside history/redo entries: both stacks stripped — entries never
+ * nest, or the JSON would grow without bound */
+export type TPageSnapshot = Omit<IPageDoc, 'history' | 'redo'>;
+
 /** one step of a draft's history: the action, and the page as it was BEFORE it */
 export interface IPageHistoryEntry {
   readonly action: IPageAction;
-  /** its own history stripped — entries never nest, or the JSON would grow without bound */
-  readonly before: Omit<IPageDoc, 'history'>;
+  readonly before: TPageSnapshot;
+}
+
+/** an undone step waiting on the redo list: the action, and the page as it was AFTER it */
+export interface IPageRedoEntry {
+  readonly action: IPageAction;
+  readonly after: TPageSnapshot;
 }
 
 /** how many steps a draft remembers; the oldest falls off, keeping the JSON bounded */
@@ -61,8 +70,11 @@ export interface IPageDoc extends IModuleTreeNodeDoc {
   readonly pattern: string;
   readonly fallback?: string;
   readonly devOnly?: boolean;
-  /** the draft's working memory (undo/redo); publish strips it — a published page carries none */
+  /** the draft's working memory (undo); publish strips it — a published page carries none */
   readonly history?: readonly IPageHistoryEntry[];
+  /** steps undone and waiting to be redone; in the document like history is — it would be
+   * surprising for one direction to survive a reload and the other not. A fresh edit clears it */
+  readonly redo?: readonly IPageRedoEntry[];
 }
 
 // A prefab revision document. `type` lives in the meta, not here.
