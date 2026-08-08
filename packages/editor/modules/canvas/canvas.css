@@ -103,10 +103,11 @@
   white-space: nowrap;
 }
 
-/* both of these sit AT a right edge — a tooltip growing rightwards from there would leave the
+/* all of these sit AT a right edge — a tooltip growing rightwards from there would leave the
    surface, which clips it */
 .canvas-view__close:hover::after,
-.canvas-view__tag-action:hover::after {
+.canvas-view__tag-action:hover::after,
+.canvas-view__action--history:hover::after {
   right: 0;
   left: auto;
 }
