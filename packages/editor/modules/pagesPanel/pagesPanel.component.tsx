@@ -121,31 +121,34 @@ function PageRow({ entity, canvasSlot }: { entity: IContentEntity; canvasSlot: s
   );
 }
 
+// a function DECLARATION, not an arrow in the module literal: the component carries its own name
+function PagesPanel() {
+  const pages = useServerAction({ token: listPagesToken, input: {} });
+  const { canvasSlot = DEFAULT_CANVAS_SLOT } = useSettings<IPagesPanelSettings>();
+
+  if (pages.isLoading()) return <div className="pages-panel pages-panel__loading">Loading pages…</div>;
+  if (pages.isError()) {
+    return <div className="pages-panel pages-panel__error">pages failed: {pages.serverError.code}</div>;
+  }
+  if (!pages.isSuccess()) return null;
+
+  const result = pages.serverData;
+  if (!result.ok) return <div className="pages-panel pages-panel__error">pages failed: {result.code}</div>;
+
+  return (
+    <div className="pages-panel">
+      <div className="pages-panel__title">Pages</div>
+      <ul className="pages-panel__list">
+        {result.pages.map((entity) => <PageRow key={entity.name}
+                                               entity={entity}
+                                               canvasSlot={canvasSlot} />)}
+      </ul>
+    </div>
+  );
+}
+
 export default defineComponentModule<IPagesPanelSettings>({
-  Component: () => {
-    const pages = useServerAction({ token: listPagesToken, input: {} });
-    const { canvasSlot = DEFAULT_CANVAS_SLOT } = useSettings<IPagesPanelSettings>();
-
-    if (pages.isLoading()) return <div className="pages-panel pages-panel__loading">Loading pages…</div>;
-    if (pages.isError()) {
-      return <div className="pages-panel pages-panel__error">pages failed: {pages.serverError.code}</div>;
-    }
-    if (!pages.isSuccess()) return null;
-
-    const result = pages.serverData;
-    if (!result.ok) return <div className="pages-panel pages-panel__error">pages failed: {result.code}</div>;
-
-    return (
-      <div className="pages-panel">
-        <div className="pages-panel__title">Pages</div>
-        <ul className="pages-panel__list">
-          {result.pages.map((entity) => <PageRow key={entity.name}
-                                                 entity={entity}
-                                                 canvasSlot={canvasSlot} />)}
-        </ul>
-      </div>
-    );
-  },
+  Component: PagesPanel,
   defaultSettings() {
     return { canvasSlot: DEFAULT_CANVAS_SLOT };
   },

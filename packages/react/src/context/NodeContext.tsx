@@ -13,7 +13,7 @@ import { ReactNode, useMemo, useSyncExternalStore } from 'react';
 import type { IModuleReference, IModuleTreeNode } from '@distrojs/core';
 import { DI_CONTAINER_TOKEN, DiContainer } from '@distrojs/di';
 import { useDi } from '@distrojs/react/di';
-import { providedContext } from './providedContext';
+import { ProvidedContext } from './providedContext';
 import { parseReference } from './moduleReference';
 import { previewSlots, slotKey, SlotMarker } from './previewSlots';
 
@@ -84,7 +84,7 @@ export function nodeStatesOf(di: DiContainer): Map<string, INodeState> {
   return states;
 }
 
-const NodeContext = providedContext<INodePointer>('node');
+const NodeContext = new ProvidedContext<INodePointer>('node');
 
 export const ProvideNode = NodeContext.Provide;
 

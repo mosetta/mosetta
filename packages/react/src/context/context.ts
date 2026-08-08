@@ -3,7 +3,7 @@
 // link ONE context artifact (a relatively-bundled copy would split provider/consumer pairs
 // across artifacts). Module code imports /hooks and /tree, not this entry.
 //
-// The binding keeps exactly TWO contexts, both born from providedContext: the DI container
+// The binding keeps exactly TWO contexts, both born from ProvidedContext: the DI container
 // (react/di) and the node pointer (NodeContext). Everything else is a derivation over that pair
 // or an external store — never a third createContext.
 export * from './providedContext';

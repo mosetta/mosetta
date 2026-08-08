@@ -518,70 +518,70 @@ function ActionBar({ inspecting, onRestart, onFullscreen, onInspecting }: {
   );
 }
 
-export default defineComponentModule<ICanvasSettings>({
-  Component: () => {
-    const { session, state } = useEditingSession();
-    const { paletteSlot = DEFAULT_PALETTE_SLOT } = useSettings<ICanvasSettings>();
-    const preview = useIsPreviewMode();
-    // a restart throws the frame away and builds a new one: the surest way to a preview that
-    // remembers nothing of what was clicked in it
-    const [restarts, setRestarts] = useState(0);
-    // …and a rebuild does the same for the one reason the editor cannot talk its way out of: a
-    // block whose module the running realm never loaded (see the effects below)
-    const [rebuilds, setRebuilds] = useState(0);
-    const [fullscreen, setFullscreen] = useState(false);
-    // the place under the pointer, so its container (or the band at a block's edge) can light up
-    // before it is picked — hovering a "+" should answer "where" before the click, not after
-    const [hoveredAdd, setHoveredAdd] = useState<IAddPoint | null>(null);
-    // a pick already IS the selection — revealing it would yank the page under the pointer
-    const pickedRef = useRef<string | null>(null);
-    const onPick = useCallback((nodeId: string | null) => {
-      const doc = session.snapshot().doc;
-      if (!doc) return;
-      // a place is waiting for a block: whatever was clicked, the click means "never mind"
-      if (session.snapshot().insertionPoint) {
-        session.setInsertionPoint(null);
-        return;
-      }
-      // a click that landed on no block at all means "never mind" — the page background is how one
-      // steps back out of a selection
-      if (!nodeId) {
-        pickedRef.current = null;
-        session.selectNode(null);
-        return;
-      }
-      // ids the draft no longer knows (an edit landed after the frame rendered) are dropped
-      if (!findNodeDoc(doc, nodeId)) return;
-      pickedRef.current = nodeId;
-      session.selectNode(nodeId);
-    }, [session]);
+// a function DECLARATION, not an arrow in the module literal: the component carries its own name
+function Canvas() {
+  const { session, state } = useEditingSession();
+  const { paletteSlot = DEFAULT_PALETTE_SLOT } = useSettings<ICanvasSettings>();
+  const preview = useIsPreviewMode();
+  // a restart throws the frame away and builds a new one: the surest way to a preview that
+  // remembers nothing of what was clicked in it
+  const [restarts, setRestarts] = useState(0);
+  // …and a rebuild does the same for the one reason the editor cannot talk its way out of: a
+  // block whose module the running realm never loaded (see the effects below)
+  const [rebuilds, setRebuilds] = useState(0);
+  const [fullscreen, setFullscreen] = useState(false);
+  // the place under the pointer, so its container (or the band at a block's edge) can light up
+  // before it is picked — hovering a "+" should answer "where" before the click, not after
+  const [hoveredAdd, setHoveredAdd] = useState<IAddPoint | null>(null);
+  // a pick already IS the selection — revealing it would yank the page under the pointer
+  const pickedRef = useRef<string | null>(null);
+  const onPick = useCallback((nodeId: string | null) => {
+    const doc = session.snapshot().doc;
+    if (!doc) return;
+    // a place is waiting for a block: whatever was clicked, the click means "never mind"
+    if (session.snapshot().insertionPoint) {
+      session.setInsertionPoint(null);
+      return;
+    }
+    // a click that landed on no block at all means "never mind" — the page background is how one
+    // steps back out of a selection
+    if (!nodeId) {
+      pickedRef.current = null;
+      session.selectNode(null);
+      return;
+    }
+    // ids the draft no longer knows (an edit landed after the frame rendered) are dropped
+    if (!findNodeDoc(doc, nodeId)) return;
+    pickedRef.current = nodeId;
+    session.selectNode(nodeId);
+  }, [session]);
 
-    const pattern = (state.doc as { pattern?: string } | null)?.pattern ?? '/';
-    // previewToken: the token carries the revision identity; the PATH stays the page's real
-    // pattern so modules inside the preview see an honest location. editorBridge NAMES the agent
-    // to attach — derived from this module's own reference, so the preview gets the agent of THIS
-    // editor build. The URL shared with observers is the same address without that parameter.
-    const bridgeId = previewBridgeIdOf(useComponent().reference);
-    const src = `${pattern}?previewToken=${state.pageName}.${state.rev}&editorBridge=${bridgeId}`;
-    const frameKey = `${src}#${rebuilds}#${restarts}`;
-    const { boxes, slots, viewport, hoveredId, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick);
+  const pattern = (state.doc as { pattern?: string } | null)?.pattern ?? '/';
+  // previewToken: the token carries the revision identity; the PATH stays the page's real
+  // pattern so modules inside the preview see an honest location. editorBridge NAMES the agent
+  // to attach — derived from this module's own reference, so the preview gets the agent of THIS
+  // editor build. The URL shared with observers is the same address without that parameter.
+  const bridgeId = previewBridgeIdOf(useComponent().reference);
+  const src = `${pattern}?previewToken=${state.pageName}.${state.rev}&editorBridge=${bridgeId}`;
+  const frameKey = `${src}#${rebuilds}#${restarts}`;
+  const { boxes, slots, viewport, hoveredId, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick);
 
-    // What the LIVE realm can render: the modules it loaded when it booted. Kept as it was at boot
-    // and not widened afterwards — a live update never adds a module, and a block whose type was
-    // taken off the page leaves its module loaded, so putting one back is still free.
-    const bootedRefs = useRef<Set<string>>(new Set());
-    useEffect(() => {
-      bootedRefs.current = new Set(referencesOf(session.snapshot().doc));
-    }, [frameKey, session]);
+  // What the LIVE realm can render: the modules it loaded when it booted. Kept as it was at boot
+  // and not widened afterwards — a live update never adds a module, and a block whose type was
+  // taken off the page leaves its module loaded, so putting one back is still free.
+  const bootedRefs = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    bootedRefs.current = new Set(referencesOf(session.snapshot().doc));
+  }, [frameKey, session]);
 
-    // the set as an id, so the two effects below depend on WHAT it is rather than on the array's
-    // identity. Whether it FITS the realm is asked inside them, never during a render: the answer
-    // changes in an effect (a rebuild), and a render that read it would read it stale.
-    const docRefs = useMemo(() => referencesOf(state.doc), [state.doc]);
-    const refsKey = docRefs.join('|');
-    const fitsRealm = (): boolean => docRefs.every((reference) => bootedRefs.current.has(reference));
+  // the set as an id, so the two effects below depend on WHAT it is rather than on the array's
+  // identity. Whether it FITS the realm is asked inside them, never during a render: the answer
+  // changes in an effect (a rebuild), and a render that read it would read it stale.
+  const docRefs = useMemo(() => referencesOf(state.doc), [state.doc]);
+  const refsKey = docRefs.join('|');
+  const fitsRealm = (): boolean => docRefs.every((reference) => bootedRefs.current.has(reference));
 
-    /**
+  /**
      * LIVE COMPOSITION: the tree the editor holds goes straight into the preview's page manager and
      * the application re-renders around it. No reload, so nothing the realm built up is thrown
      * away — and no window in which the overlay draws geometry of a tree that has already changed.
@@ -590,22 +590,22 @@ export default defineComponentModule<ICanvasSettings>({
      * so its queries fetch from the client. That is a Loading flash where a reload would have shown
      * the server's answer immediately — and the price of never reloading at all.
      */
-    useEffect(() => {
-      if (!connected || !state.doc || !fitsRealm()) return;
-      command({ t: 'page', page: state.doc });
-    }, [connected, state.doc, refsKey, command]);
+  useEffect(() => {
+    if (!connected || !state.doc || !fitsRealm()) return;
+    command({ t: 'page', page: state.doc });
+  }, [connected, state.doc, refsKey, command]);
 
-    /**
+  /**
      * …and the one case that cannot be pushed: a block of a type this realm never loaded. The frame
      * is rebuilt for it — but only once the draft on disk carries the block, because the shell that
      * answers `?previewToken` renders the SAVED revision. Until then the preview is one block behind
      * and says nothing about it, which is the same second the autosave takes anyway.
      */
-    useEffect(() => {
-      if (state.doc && !state.dirty && !fitsRealm()) setRebuilds((count) => count + 1);
-    }, [refsKey, state.dirty]);
+  useEffect(() => {
+    if (state.doc && !state.dirty && !fitsRealm()) setRebuilds((count) => count + 1);
+  }, [refsKey, state.dirty]);
 
-    /**
+  /**
      * Whether the preview is being INSPECTED right now — the toggle, and full screen.
      *
      * Full screen is the page and nothing else: it exists to be used, not composed. So the overlay
@@ -613,49 +613,49 @@ export default defineComponentModule<ICanvasSettings>({
      * frame that covers the screen while links still refuse to open would be the worst of both.
      * The toggle's own state is untouched; leaving full screen puts the editor back as it was.
      */
-    const inspecting = state.inspecting && !fullscreen;
-    useEffect(() => {
-      if (connected) command({ t: 'armed', armed: inspecting });
-    }, [connected, inspecting, command]);
+  const inspecting = state.inspecting && !fullscreen;
+  useEffect(() => {
+    if (connected) command({ t: 'armed', armed: inspecting });
+  }, [connected, inspecting, command]);
 
-    const selectedId = state.selectedNodeId;
-    useEffect(() => {
-      if (!connected || !selectedId) return;
-      if (pickedRef.current === selectedId) return; // selected from inside — already in view
-      command({ t: 'reveal', nodeId: selectedId });
-    }, [connected, selectedId, command]);
+  const selectedId = state.selectedNodeId;
+  useEffect(() => {
+    if (!connected || !selectedId) return;
+    if (pickedRef.current === selectedId) return; // selected from inside — already in view
+    command({ t: 'reveal', nodeId: selectedId });
+  }, [connected, selectedId, command]);
 
-    const byId = useMemo(() => new Map(boxes.map((box) => [box.id, box])), [boxes]);
-    const selectedBox = selectedId ? byId.get(selectedId) : undefined;
-    const hoveredBox = hoveredId && hoveredId !== selectedId ? byId.get(hoveredId) : undefined;
-    const point = state.insertionPoint;
-    // A picked place takes its control off the screen, and an unpicked one puts it back — neither
-    // sends the pointer anywhere, so a hover from before would survive both and keep drawing a
-    // frame nobody is pointing at. It looked exactly like a place that would not let go.
-    useEffect(() => setHoveredAdd(null), [point]);
-    const isChosen = (at: IInsertionPoint) => point?.parentId === at.parentId && point.slot === at.slot && point.index === at.index;
-    // pressing "+" only NAMES the place; the palette puts a block there. Pressing the chosen one
-    // again takes the choice back.
-    const pickPlace = (at: IInsertionPoint) => {
-      const chosen = isChosen(at);
-      session.setInsertionPoint(chosen ? null : at);
-      // …and the palette is where the block comes from, so it had better be on screen. The dock
-      // is a generic block: it is asked by a window event, and knows nothing of the editor.
-      if (!chosen) windowEvents.emit(DOCK_FOCUS_EVENT, { slot: paletteSlot });
-    };
+  const byId = useMemo(() => new Map(boxes.map((box) => [box.id, box])), [boxes]);
+  const selectedBox = selectedId ? byId.get(selectedId) : undefined;
+  const hoveredBox = hoveredId && hoveredId !== selectedId ? byId.get(hoveredId) : undefined;
+  const point = state.insertionPoint;
+  // A picked place takes its control off the screen, and an unpicked one puts it back — neither
+  // sends the pointer anywhere, so a hover from before would survive both and keep drawing a
+  // frame nobody is pointing at. It looked exactly like a place that would not let go.
+  useEffect(() => setHoveredAdd(null), [point]);
+  const isChosen = (at: IInsertionPoint) => point?.parentId === at.parentId && point.slot === at.slot && point.index === at.index;
+  // pressing "+" only NAMES the place; the palette puts a block there. Pressing the chosen one
+  // again takes the choice back.
+  const pickPlace = (at: IInsertionPoint) => {
+    const chosen = isChosen(at);
+    session.setInsertionPoint(chosen ? null : at);
+    // …and the palette is where the block comes from, so it had better be on screen. The dock
+    // is a generic block: it is asked by a window event, and knows nothing of the editor.
+    if (!chosen) windowEvents.emit(DOCK_FOCUS_EVENT, { slot: paletteSlot });
+  };
     // what a place takes on screen: its container, or the band it drew for itself
-    const rectOf = (add: IAddPoint): IRect | null => {
-      if (add.target.of === 'band') {
-        const { x, y, width, height } = add.target;
-        return { x, y, width, height };
-      }
-      const slot = slots.find((s) => s.ownerId === add.at.parentId && s.slot === add.at.slot);
-      return slot ? drawableArea(slot) : null;
-    };
-    const nameOf = (nodeId: string) => {
-      const box = byId.get(nodeId);
-      return box ? shortName(box.reference) : nodeId;
-    };
+  const rectOf = (add: IAddPoint): IRect | null => {
+    if (add.target.of === 'band') {
+      const { x, y, width, height } = add.target;
+      return { x, y, width, height };
+    }
+    const slot = slots.find((s) => s.ownerId === add.at.parentId && s.slot === add.at.slot);
+    return slot ? drawableArea(slot) : null;
+  };
+  const nameOf = (nodeId: string) => {
+    const box = byId.get(nodeId);
+    return box ? shortName(box.reference) : nodeId;
+  };
     /**
      * Where a block may go RIGHT NOW. Offers follow the selection instead of covering the page:
      *
@@ -669,240 +669,243 @@ export default defineComponentModule<ICanvasSettings>({
      * itself, not through `useChildren`, so no marker is ever planted for it and its geometry comes
      * from the children's own boxes.
      */
-    const addOffers = useMemo((): IAddOffer[] => {
-      const doc = state.doc;
-      if (!doc) return [];
-      const offers: IAddOffer[] = [];
-      const pointAt = (
-        parentId: string,
-        slotName: string,
-        index: number,
-        title: string,
-        target: TAddTarget = { of: 'container' },
-      ): IAddPoint => ({ key: `${parentId}:${slotName}:${index}`, title, at: { parentId, slot: slotName, index }, target });
+  const addOffers = useMemo((): IAddOffer[] => {
+    const doc = state.doc;
+    if (!doc) return [];
+    const offers: IAddOffer[] = [];
+    const pointAt = (
+      parentId: string,
+      slotName: string,
+      index: number,
+      title: string,
+      target: TAddTarget = { of: 'container' },
+    ): IAddPoint => ({ key: `${parentId}:${slotName}:${index}`, title, at: { parentId, slot: slotName, index }, target });
       // A place next to a block, when there is no container to light up — the page root is not a
       // rendered slot — stands at that block's edge, as thick as a label. It spans the PAGE, not
       // the block it stands next to: the row belongs to the page, and a band as wide as the narrow
       // button that happens to be first said the new block would land in that button's column.
       // Above the FIRST block there may be no room left: a band drawn off the top of the page takes
       // its own label with it, out of the frame and under the action bar. It stays inside instead.
-      const band = (box: INodeBox, y: number): TAddTarget => ({
-        of: 'band',
-        x: viewport ? 0 : box.x,
-        y,
-        width: viewport ? viewport.width : box.width,
-        height: ADD_BAND_HEIGHT,
+    const band = (box: INodeBox, y: number): TAddTarget => ({
+      of: 'band',
+      x: viewport ? 0 : box.x,
+      y,
+      width: viewport ? viewport.width : box.width,
+      height: ADD_BAND_HEIGHT,
+    });
+    const bandBefore = (box: INodeBox): TAddTarget => band(box, Math.max(0, box.y - ADD_BAND_HEIGHT));
+    const bandAfter = (box: INodeBox): TAddTarget => band(box, box.y + box.height);
+    const roomIn = (parentId: string, slotName: string) => {
+      const declared = slots.find((s) => s.ownerId === parentId && s.slot === slotName);
+      return !declared || hasRoom(declared); // the root's slot is never declared — assume room
+    };
+
+    if (!selectedId || selectedId === doc.id) {
+      const children = doc.children ?? [];
+      const drawn = children.map((child) => byId.get(child.id)).filter((box) => box !== undefined);
+      if (!drawn.length) {
+        // nothing on the page yet: a single offer, parked at the top-left of the preview
+        const first = pointAt(doc.id, DEFAULT_SLOT, 0, 'add the first block');
+        return [{ key: 'page', x: ADD_BUTTON_SIZE + 8, y: 8, points: [first] }];
+      }
+      const first = drawn[0];
+      const last = drawn[drawn.length - 1];
+      // These two places belong to the PAGE, not to the blocks they happen to sit next to, so
+      // they hang off the page's own right side — where every other control lives. Hung off the
+      // first block's edge instead, they land wherever that block happens to end: a narrow one
+      // at the top of the page puts the control in the far corner, with its label unfolding off
+      // the screen. The block's edge is the fallback for a preview that has not reported a
+      // viewport yet.
+      const pageRight = viewport?.width ?? Math.max(first.x + first.width, last.x + last.width);
+      // the page's own ends are far apart on screen, so they stay two separate controls
+      offers.push({
+        key: 'page:start',
+        x: pageRight,
+        y: first.y,
+        points: [pointAt(doc.id, DEFAULT_SLOT, 0, `add above ${nameOf(children[0].id)}`, bandBefore(first))],
       });
-      const bandBefore = (box: INodeBox): TAddTarget => band(box, Math.max(0, box.y - ADD_BAND_HEIGHT));
-      const bandAfter = (box: INodeBox): TAddTarget => band(box, box.y + box.height);
-      const roomIn = (parentId: string, slotName: string) => {
-        const declared = slots.find((s) => s.ownerId === parentId && s.slot === slotName);
-        return !declared || hasRoom(declared); // the root's slot is never declared — assume room
-      };
-
-      if (!selectedId || selectedId === doc.id) {
-        const children = doc.children ?? [];
-        const drawn = children.map((child) => byId.get(child.id)).filter((box) => box !== undefined);
-        if (!drawn.length) {
-          // nothing on the page yet: a single offer, parked at the top-left of the preview
-          const first = pointAt(doc.id, DEFAULT_SLOT, 0, 'add the first block');
-          return [{ key: 'page', x: ADD_BUTTON_SIZE + 8, y: 8, points: [first] }];
-        }
-        const first = drawn[0];
-        const last = drawn[drawn.length - 1];
-        // These two places belong to the PAGE, not to the blocks they happen to sit next to, so
-        // they hang off the page's own right side — where every other control lives. Hung off the
-        // first block's edge instead, they land wherever that block happens to end: a narrow one
-        // at the top of the page puts the control in the far corner, with its label unfolding off
-        // the screen. The block's edge is the fallback for a preview that has not reported a
-        // viewport yet.
-        const pageRight = viewport?.width ?? Math.max(first.x + first.width, last.x + last.width);
-        // the page's own ends are far apart on screen, so they stay two separate controls
-        offers.push({
-          key: 'page:start',
-          x: pageRight,
-          y: first.y,
-          points: [pointAt(doc.id, DEFAULT_SLOT, 0, `add above ${nameOf(children[0].id)}`, bandBefore(first))],
-        });
-        offers.push({
-          key: 'page:end',
-          x: pageRight,
-          y: last.y + last.height,
-          points: [pointAt(
-            doc.id,
-            DEFAULT_SLOT,
-            children.length,
-            `add below ${nameOf(children[children.length - 1].id)}`,
-            bandAfter(last),
-          )],
-        });
-        return offers;
-      }
-
-      // inside the selected block: one control per slot, on the top-right corner of its container.
-      // A slot that already holds children and takes more offers BOTH ends — the two are different
-      // places, and reaching the start otherwise means selecting the first child first.
-      for (const slot of slots.filter((s) => s.ownerId === selectedId && hasRoom(s))) {
-        const anchor = drawableArea(slot) ?? { x: slot.x, y: slot.y, width: 0 };
-        const inside = slotLabel(nameOf(slot.ownerId), slot.slot); // the same name the frame wears
-        const ends = slot.filled > 0
-          ? [
-            pointAt(slot.ownerId, slot.slot, 0, `add to start of ${inside}`),
-            pointAt(slot.ownerId, slot.slot, slot.filled, `add to end of ${inside}`),
-          ]
-          : [pointAt(slot.ownerId, slot.slot, 0, `add into ${inside}`)];
-        offers.push({ key: `slot:${slot.ownerId}:${slot.slot}`, x: anchor.x + anchor.width, y: anchor.y, points: ends });
-      }
-
-      // …and next to it: the parent's slot, at the selected block's own position and just after it
-      const parent = parentOfNode(doc, selectedId);
-      const box = byId.get(selectedId);
-      if (parent && box) {
-        const slotName = findNodeDoc(doc, selectedId)?.slot ?? DEFAULT_SLOT;
-        const siblings = (parent.children ?? []).filter((child) => (child.slot ?? DEFAULT_SLOT) === slotName);
-        const index = siblings.findIndex((child) => child.id === selectedId);
-        if (index >= 0 && roomIn(parent.id, slotName)) {
-          // BOTH neighbours from one control, the way a filled slot offers both of its ends: which
-          // side of the block a place is on is what the words say, and words do not need the
-          // layout guessed at.
-          // A slot of a real block lights the CONTAINER the child will land in — the honest
-          // answer. Only the page root, which is no container at all, falls back to a band.
-          const intoPage = parent.id === doc.id;
-          const name = nameOf(selectedId);
-          // A short block cannot carry a control over its own content — half of it would be
-          // covered, and the corner is crowded already. It goes under the block instead, keeping
-          // the same right edge, so nothing about it moves except which side of the line it is on.
-          const roomInside = box.height >= ADD_INSIDE_MIN_HEIGHT;
-          offers.push({
-            key: `beside:${selectedId}`,
-            x: box.x + box.width,
-            y: roomInside ? box.y : box.y + box.height,
-            points: [
-              pointAt(parent.id, slotName, index, `add before ${name}`,
-                intoPage ? bandBefore(box) : { of: 'container' }),
-              pointAt(parent.id, slotName, index + 1, `add after ${name}`,
-                intoPage ? bandAfter(box) : { of: 'container' }),
-            ],
-          });
-        }
-      }
+      offers.push({
+        key: 'page:end',
+        x: pageRight,
+        y: last.y + last.height,
+        points: [pointAt(
+          doc.id,
+          DEFAULT_SLOT,
+          children.length,
+          `add below ${nameOf(children[children.length - 1].id)}`,
+          bandAfter(last),
+        )],
+      });
       return offers;
-    }, [state.doc, selectedId, slots, byId, viewport]);
-
-    // the picked place is found among the same offers, so what it lights up is what the "+" that
-    // was pressed promised — the two can never describe different places
-    const points = addOffers.flatMap((offer) => offer.points);
-    const pickedAdd = point ? points.find((add) => isChosen(add.at)) : undefined;
-    // a hover only counts while its control is still on screen: pressing a "+" takes the control
-    // away without a pointer-leave, and a hover left behind would freeze a frame on the overlay
-    const hovered = hoveredAdd && points.some((add) => add.key === hoveredAdd.key) ? hoveredAdd : null;
-    const marked = pickedAdd ?? (point ? null : hovered);
-
-    // every place the SELECTED block offers, filled ones included: "what can go inside this block"
-    // is the question a selection asks, and a slot with children is still a place
-    const restingSlots = marked ? [] : slots
-      .filter((slot) => slot.ownerId === selectedId)
-      .map((slot) => ({ slot, area: drawableArea(slot) }))
-      .filter((entry): entry is { slot: ISlotBox; area: NonNullable<ISlotBox['area']> } => entry.area !== null);
-
-    // inside a preview realm the canvas must NOT spawn another preview (iframe-in-iframe forever
-    // when the workbench page previews itself)
-    if (preview) {
-      return <div className="canvas-view canvas-view__empty"
-                  data-canvas-preview-stub>A preview inside a preview does not expand</div>;
-    }
-    if (!state.doc) {
-      return <div className="canvas-view canvas-view__empty"
-                  data-canvas-empty>The preview of the opened page will appear here</div>;
     }
 
-    return (
-      // dock-panel-flush: opt-in to the dock's full-bleed panel contract (no padding around the iframe)
-      <div className={`canvas-view dock-panel-flush${fullscreen ? ' canvas-view--fullscreen' : ''}`}
-           data-canvas={state.pageName ?? undefined}
-           data-fullscreen={fullscreen || undefined}>
-        {/* the BUTTON shows the toggle's own state, not the full-screen override — leaving full
+    // inside the selected block: one control per slot, on the top-right corner of its container.
+    // A slot that already holds children and takes more offers BOTH ends — the two are different
+    // places, and reaching the start otherwise means selecting the first child first.
+    for (const slot of slots.filter((s) => s.ownerId === selectedId && hasRoom(s))) {
+      const anchor = drawableArea(slot) ?? { x: slot.x, y: slot.y, width: 0 };
+      const inside = slotLabel(nameOf(slot.ownerId), slot.slot); // the same name the frame wears
+      const ends = slot.filled > 0
+        ? [
+          pointAt(slot.ownerId, slot.slot, 0, `add to start of ${inside}`),
+          pointAt(slot.ownerId, slot.slot, slot.filled, `add to end of ${inside}`),
+        ]
+        : [pointAt(slot.ownerId, slot.slot, 0, `add into ${inside}`)];
+      offers.push({ key: `slot:${slot.ownerId}:${slot.slot}`, x: anchor.x + anchor.width, y: anchor.y, points: ends });
+    }
+
+    // …and next to it: the parent's slot, at the selected block's own position and just after it
+    const parent = parentOfNode(doc, selectedId);
+    const box = byId.get(selectedId);
+    if (parent && box) {
+      const slotName = findNodeDoc(doc, selectedId)?.slot ?? DEFAULT_SLOT;
+      const siblings = (parent.children ?? []).filter((child) => (child.slot ?? DEFAULT_SLOT) === slotName);
+      const index = siblings.findIndex((child) => child.id === selectedId);
+      if (index >= 0 && roomIn(parent.id, slotName)) {
+        // BOTH neighbours from one control, the way a filled slot offers both of its ends: which
+        // side of the block a place is on is what the words say, and words do not need the
+        // layout guessed at.
+        // A slot of a real block lights the CONTAINER the child will land in — the honest
+        // answer. Only the page root, which is no container at all, falls back to a band.
+        const intoPage = parent.id === doc.id;
+        const name = nameOf(selectedId);
+        // A short block cannot carry a control over its own content — half of it would be
+        // covered, and the corner is crowded already. It goes under the block instead, keeping
+        // the same right edge, so nothing about it moves except which side of the line it is on.
+        const roomInside = box.height >= ADD_INSIDE_MIN_HEIGHT;
+        offers.push({
+          key: `beside:${selectedId}`,
+          x: box.x + box.width,
+          y: roomInside ? box.y : box.y + box.height,
+          points: [
+            pointAt(parent.id, slotName, index, `add before ${name}`,
+              intoPage ? bandBefore(box) : { of: 'container' }),
+            pointAt(parent.id, slotName, index + 1, `add after ${name}`,
+              intoPage ? bandAfter(box) : { of: 'container' }),
+          ],
+        });
+      }
+    }
+    return offers;
+  }, [state.doc, selectedId, slots, byId, viewport]);
+
+  // the picked place is found among the same offers, so what it lights up is what the "+" that
+  // was pressed promised — the two can never describe different places
+  const points = addOffers.flatMap((offer) => offer.points);
+  const pickedAdd = point ? points.find((add) => isChosen(add.at)) : undefined;
+  // a hover only counts while its control is still on screen: pressing a "+" takes the control
+  // away without a pointer-leave, and a hover left behind would freeze a frame on the overlay
+  const hovered = hoveredAdd && points.some((add) => add.key === hoveredAdd.key) ? hoveredAdd : null;
+  const marked = pickedAdd ?? (point ? null : hovered);
+
+  // every place the SELECTED block offers, filled ones included: "what can go inside this block"
+  // is the question a selection asks, and a slot with children is still a place
+  const restingSlots = marked ? [] : slots
+    .filter((slot) => slot.ownerId === selectedId)
+    .map((slot) => ({ slot, area: drawableArea(slot) }))
+    .filter((entry): entry is { slot: ISlotBox; area: NonNullable<ISlotBox['area']> } => entry.area !== null);
+
+  // inside a preview realm the canvas must NOT spawn another preview (iframe-in-iframe forever
+  // when the workbench page previews itself)
+  if (preview) {
+    return <div className="canvas-view canvas-view__empty"
+                data-canvas-preview-stub>A preview inside a preview does not expand</div>;
+  }
+  if (!state.doc) {
+    return <div className="canvas-view canvas-view__empty"
+                data-canvas-empty>The preview of the opened page will appear here</div>;
+  }
+
+  return (
+  // dock-panel-flush: opt-in to the dock's full-bleed panel contract (no padding around the iframe)
+    <div className={`canvas-view dock-panel-flush${fullscreen ? ' canvas-view--fullscreen' : ''}`}
+         data-canvas={state.pageName ?? undefined}
+         data-fullscreen={fullscreen || undefined}>
+      {/* the BUTTON shows the toggle's own state, not the full-screen override — leaving full
             screen puts the editor back exactly as it was found */}
-        <ActionBar inspecting={state.inspecting}
-                   onRestart={() => setRestarts((count) => count + 1)}
-                   onFullscreen={() => setFullscreen(true)}
-                   onInspecting={(on) => session.setInspecting(on)} />
-        <div className="canvas-view__stage"
-             ref={stageRef}>
-          {fullscreen ? (
-            <button type="button"
-                    className="canvas-view__close"
-                    data-action="exit-fullscreen"
-                    data-title="Leave full screen"
-                    aria-label="Leave full screen"
-                    onClick={() => setFullscreen(false)}>
-              <svg viewBox="0 0 16 16"
-                   aria-hidden="true">
-                <path d="M4.5 4.5l7 7M11.5 4.5l-7 7"
-                      stroke="currentColor"
-                      strokeWidth="1.8" />
-              </svg>
-            </button>
-          ) : null}
-          <iframe key={frameKey}
-                  ref={frameRef}
-                  className="canvas-view__frame"
-                  title={`preview: ${state.pageName} r${state.rev}`}
-                  data-preview-src={src}
-                  /* which build of the frame this is: bumped only when the preview cannot be
+      <ActionBar inspecting={state.inspecting}
+                 onRestart={() => setRestarts((count) => count + 1)}
+                 onFullscreen={() => setFullscreen(true)}
+                 onInspecting={(on) => session.setInspecting(on)} />
+      <div className="canvas-view__stage"
+           ref={stageRef}>
+        {fullscreen ? (
+          <button type="button"
+                  className="canvas-view__close"
+                  data-action="exit-fullscreen"
+                  data-title="Leave full screen"
+                  aria-label="Leave full screen"
+                  onClick={() => setFullscreen(false)}>
+            <svg viewBox="0 0 16 16"
+                 aria-hidden="true">
+              <path d="M4.5 4.5l7 7M11.5 4.5l-7 7"
+                    stroke="currentColor"
+                    strokeWidth="1.8" />
+            </svg>
+          </button>
+        ) : null}
+        <iframe key={frameKey}
+                ref={frameRef}
+                className="canvas-view__frame"
+                title={`preview: ${state.pageName} r${state.rev}`}
+                data-preview-src={src}
+                /* which build of the frame this is: bumped only when the preview cannot be
                      updated in place, so a save that changes nothing structural leaves it alone */
-                  data-frame-build={rebuilds}
-                  src={src} />
-          <div className="canvas-view__overlay"
-               data-overlay-connected={connected || undefined}
-               data-overlay-boxes={boxes.length}
-               data-overlay-slots={slots.length}>
-            <div className="canvas-view__layer"
-                 ref={overlayRef}>
-              {/* inspector off: the page is the visitor's for a moment, and nothing is drawn on it */}
-              {inspecting && marked ? (
-                /* picked: everything else steps back, so the one green frame on screen is the
+                data-frame-build={rebuilds}
+                src={src} />
+        <div className="canvas-view__overlay"
+             data-overlay-connected={connected || undefined}
+             data-overlay-boxes={boxes.length}
+             data-overlay-slots={slots.length}>
+          <div className="canvas-view__layer"
+               ref={overlayRef}>
+            {/* inspector off: the page is the visitor's for a moment, and nothing is drawn on it */}
+            {inspecting && marked ? (
+            /* picked: everything else steps back, so the one green frame on screen is the
                    answer to "where will it land" — and the palette wears the same frame.
                    Hovered: the same frame, shown before the click rather than after it. */
-                <TargetFrame rect={rectOf(marked)}
-                             area={`${marked.at.parentId}:${marked.at.slot}`}
-                             label={slotLabel(nameOf(marked.at.parentId), marked.at.slot)} />
-              ) : null}
-              {inspecting && !point ? (
-                <>
-                  {restingSlots.map(({ slot, area }) => (
-                    <SlotArea key={`area:${slot.ownerId}:${slot.slot}`}
-                              slot={slot}
-                              area={area} />
-                  ))}
-                  {hoveredBox ? <Outline box={hoveredBox}
-                                         kind="hover" /> : null}
-                  {selectedBox ? (
-                    <Outline box={selectedBox}
-                             kind="selected"
-                             size
-                             label={selectedBox.height >= ADD_INSIDE_MIN_HEIGHT
-                               ? shortName(selectedBox.reference)
-                               : undefined}
-                             onRemove={selectedBox.id === state.doc.id
-                               ? undefined // the root IS the page — there is no page without it
-                               : () => session.removeNode(selectedBox.id)} />
-                  ) : null}
-                  {addOffers.map((offer) => (
-                    <InsertionOffer key={offer.key}
-                                    offer={offer}
-                                    chosen={isChosen}
-                                    onPick={pickPlace}
-                                    onHover={setHoveredAdd} />
-                  ))}
-                </>
-              ) : null}
-            </div>
+              <TargetFrame rect={rectOf(marked)}
+                           area={`${marked.at.parentId}:${marked.at.slot}`}
+                           label={slotLabel(nameOf(marked.at.parentId), marked.at.slot)} />
+            ) : null}
+            {inspecting && !point ? (
+              <>
+                {restingSlots.map(({ slot, area }) => (
+                  <SlotArea key={`area:${slot.ownerId}:${slot.slot}`}
+                            slot={slot}
+                            area={area} />
+                ))}
+                {hoveredBox ? <Outline box={hoveredBox}
+                                       kind="hover" /> : null}
+                {selectedBox ? (
+                  <Outline box={selectedBox}
+                           kind="selected"
+                           size
+                           label={selectedBox.height >= ADD_INSIDE_MIN_HEIGHT
+                             ? shortName(selectedBox.reference)
+                             : undefined}
+                           onRemove={selectedBox.id === state.doc.id
+                             ? undefined // the root IS the page — there is no page without it
+                             : () => session.removeNode(selectedBox.id)} />
+                ) : null}
+                {addOffers.map((offer) => (
+                  <InsertionOffer key={offer.key}
+                                  offer={offer}
+                                  chosen={isChosen}
+                                  onPick={pickPlace}
+                                  onHover={setHoveredAdd} />
+                ))}
+              </>
+            ) : null}
           </div>
         </div>
       </div>
-    );
-  },
+    </div>
+  );
+}
+
+export default defineComponentModule<ICanvasSettings>({
+  Component: Canvas,
   defaultSettings() {
     return { paletteSlot: DEFAULT_PALETTE_SLOT };
   },

@@ -53,7 +53,7 @@ function BridgeComponent() {
 }
 
 export default defineComponentModule({
-  Component: () => <BridgeComponent />,
+  Component: BridgeComponent,
   defaultSettings() {
     return {};
   },
