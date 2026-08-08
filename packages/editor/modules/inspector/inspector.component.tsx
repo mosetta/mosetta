@@ -11,7 +11,7 @@
 // The store is created ONCE and reads the session when asked, so selecting another node hands the
 // same application a new tree instead of building another one.
 import { defineComponentModule } from '@distrojs/react';
-import { useComponent, useIsPreviewMode, SETTINGS_DRAFT_CONTRACT } from '@distrojs/react/hooks';
+import { useComponent, SETTINGS_DRAFT_CONTRACT } from '@distrojs/react/hooks';
 import { useServerAction } from '@distrojs/react/server-action';
 import './inspector.css';
 import { useMemo, useState } from 'react';
@@ -27,27 +27,10 @@ const NO_SETTINGS: Record<string, unknown> = {};
 const namespaceOf = (reference: string) => /^_ns_(.+?)_t_/.exec(reference)?.[1] ?? '';
 const versionOf = (reference: string) => /_v_(.+)$/.exec(reference)?.[1] ?? '';
 
-/**
- * The SPECIMEN inspector (what the bubble shows): the shape it takes with a node selected — the
- * node's id, the ssr toggle, the no-form hint — instead of the live panel's empty state. Static
- * and inert: nothing here reads a session or reaches a catalog.
- */
-function InspectorSpecimen() {
-  return (
-    <div className="inspector">
-      <div className="inspector__target">node-7</div>
-      <label className="inspector__ssr">
-        <input type="checkbox"
-               readOnly
-               checked={false} />
-        Disable server rendering for this branch
-      </label>
-      <div className="inspector__hint">The module has no settings form</div>
-    </div>
-  );
-}
-
-function InspectorLive() {
+// ONE component, live in the bubble too: the specimen renders against a real session that the
+// editor facet's previewServices seed — with the canvas node selected, so this panel shows its
+// real selected-node shape (id, ssr toggle, no-form hint) without knowing it is being looked at.
+function Inspector() {
   const { session, state } = useEditingSession();
   const self = useComponent().reference;
   // shares the palette's cache entry (same token+input) — no extra request
@@ -85,6 +68,9 @@ function InspectorLive() {
     return library ?? `_ns_${self.namespace}_t_component_n_page_v_${self.version}`;
   }, [components, node?.reference, self.namespace, self.version]);
 
+  // ONE host object for the panel's lifetime: host identity is what MountedTree keeps an
+  // application by — a fresh wrapper per selected node would remount the form on every click
+  const host = useMemo(() => ({ [SETTINGS_DRAFT_CONTRACT]: draftStore }), [draftStore]);
   const spec = useMemo(() => (hosted && node && rootReference
     ? {
       rootReference,
@@ -93,9 +79,9 @@ function InspectorLive() {
         reference: node.reference.replace('_t_component_', '_t_editor_'),
         children: [],
       }]),
-      host: { [SETTINGS_DRAFT_CONTRACT]: draftStore },
+      host,
     }
-    : null), [hosted, node?.id, node?.reference, rootReference, draftStore]);
+    : null), [hosted, node?.id, node?.reference, rootReference, host]);
   const { ref, failed } = useMountedTree(spec);
 
   if (!state.doc || !node) {
@@ -155,7 +141,7 @@ function InspectorLive() {
 }
 
 export default defineComponentModule({
-  Component: () => (useIsPreviewMode() ? <InspectorSpecimen /> : <InspectorLive />),
+  Component: Inspector,
   defaultSettings() {
     return {};
   },

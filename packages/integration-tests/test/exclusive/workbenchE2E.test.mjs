@@ -221,6 +221,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     const asked = [];
     const onFocus = (event) => asked.push(event.detail.slot);
     dom.window.addEventListener('distrojs-ui:dock-focus', onFocus);
+    // the rev-2 row arrives with the pages panel's refetch — under full-suite load it can lag
+    // behind the session that the previous test already observed
+    await until('the rev-2 row is listed', () => q('[data-page="sandbox"] [data-rev="2"] [data-action="edit"]') !== null);
     click(q('[data-page="sandbox"] [data-rev="2"] [data-action="edit"]'));
     await until('the canvas panel was asked for', () => asked.includes('canvas'));
     dom.window.removeEventListener('distrojs-ui:dock-focus', onFocus);

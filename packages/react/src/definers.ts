@@ -1,5 +1,6 @@
 import type { IModuleTreeNode } from '@distrojs/core';
 import type { ISsrRenderChannel } from '@distrojs/runtime/client';
+import type { Constructable } from '@distrojs/di';
 import type { FC } from 'react';
 
 export interface IWithComponent<T = {}> {
@@ -31,6 +32,13 @@ export interface IPreviewTree {
 
 export interface IEditorModule extends IWithComponent {
   readonly preview?: TPreviewSpec;
+  /**
+   * DI services that arrange the SPECIMEN's environment so the LIVE component can render — a
+   * seeded editing session, a canned data source. Registered into the preview application's
+   * container before anything renders. A preview is the real component in an arranged world:
+   * these mock its surroundings, never its markup.
+   */
+  readonly previewServices?: readonly Constructable[];
 }
 
 export interface IFallbackModule<TSettings> extends IComponentModule<TSettings> {

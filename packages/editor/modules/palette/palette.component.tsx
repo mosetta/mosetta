@@ -28,55 +28,24 @@ const COLLAPSED_KEY = 'distrojs-editor:palette-collapsed';
 const PREVIEW_DELAY_MS = 200;
 
 /**
- * The SPECIMEN palette (what the bubble shows): mock distributions, every branch open, no
- * requests, no localStorage — the real panel's look without the workbench's state. Data is
- * invented on purpose: a live catalog would show whatever app happens to be open, and a
- * preview should look the same every time.
+ * The SPECIMEN catalog — a substitution of DATA, from necessity (code-conventions §7a): the
+ * catalog is a backend request, and a preview must look the same every time regardless of which
+ * app happens to be open. Everything else — markup, grouping, hover, collapse — is the live
+ * component below, which never forks.
  */
-const SPECIMEN_BRANCHES: [string, string[]][] = [
-  ['acme-ui@1.2.0', ['heroBanner', 'productCard', 'reviewStars']],
-  ['acme-shop@2.1.0', ['cartButton', 'checkoutForm']],
+const specimenEntry = (namespace: string, version: string, name: string): ICatalogEntry => ({
+  id: `_ns_${namespace}_t_component_n_${name}_v_${version.replaceAll('.', '_')}`,
+  reference: { namespace, name, version, type: 'component' },
+  hasEditor: false,
+});
+
+const SPECIMEN_COMPONENTS: readonly ICatalogEntry[] = [
+  ...['heroBanner', 'productCard', 'reviewStars'].map((name) => specimenEntry('acme-ui', '1.2.0', name)),
+  ...['cartButton', 'checkoutForm'].map((name) => specimenEntry('acme-shop', '2.1.0', name)),
 ];
 
-function PaletteSpecimen() {
-  return (
-    <div className="palette dock-panel-flush">
-      <div className="palette__hint">Press “+” in the preview to choose where a block goes</div>
-      <ul className="palette__tree">
-        {SPECIMEN_BRANCHES.map(([branch, names]) => (
-          <li key={branch}
-              className="palette__branch"
-              data-branch={branch}>
-            <button type="button"
-                    className="palette__branch-title"
-                    aria-expanded={true}>
-              <span className="palette__chevron"
-                    aria-hidden="true">
-                <svg viewBox="0 0 10 10">
-                  <path d="M3 1.5L6.5 5L3 8.5"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.6" />
-                </svg>
-              </span>
-              {branch}
-            </button>
-            <ul className="palette__leaves">
-              {names.map((name) => (
-                <li key={name}
-                    className="palette__item">
-                  <span className="palette__name">{name}</span>
-                </li>
-              ))}
-            </ul>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function PaletteLive() {
+function Palette() {
+  const previewMode = useIsPreviewMode();
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
   const holder = useDi(MODULES_HOLDER_TOKEN);
   const { session, state } = useEditingSession();
@@ -95,14 +64,20 @@ function PaletteLive() {
     if (previewTimer.current !== null) clearTimeout(previewTimer.current);
   }, []);
 
-  if (catalog.isLoading()) return <div className="palette palette__loading">Loading catalog…</div>;
-  if (catalog.isError()) {
-    return <div className="palette palette__error">catalog failed: {catalog.serverError.code}</div>;
+  if (!previewMode) {
+    if (catalog.isLoading()) return <div className="palette palette__loading">Loading catalog…</div>;
+    if (catalog.isError()) {
+      return <div className="palette palette__error">catalog failed: {catalog.serverError.code}</div>;
+    }
+    if (!catalog.isSuccess()) return null;
+    if (!catalog.serverData.ok) {
+      return <div className="palette palette__error">catalog failed: {catalog.serverData.code}</div>;
+    }
   }
-  if (!catalog.isSuccess()) return null;
 
-  const result = catalog.serverData;
-  if (!result.ok) return <div className="palette palette__error">catalog failed: {result.code}</div>;
+  const components: readonly ICatalogEntry[] = previewMode
+    ? SPECIMEN_COMPONENTS
+    : (catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.components : []);
 
   const insert = async (full: string) => {
     if (!session.snapshot().doc) return;
@@ -114,9 +89,12 @@ function PaletteLive() {
     session.insertNode(full, settings);
   };
 
-  const isCollapsed = (branch: string) => collapsed.value.includes(branch);
+  // a specimen shows every branch open and remembers nothing: the collapse state is the REAL
+  // workbench's arrangement, and a preview must neither read nor write it
+  const isCollapsed = (branch: string) => !previewMode && collapsed.value.includes(branch);
   const toggleBranch = (branch: string) => {
     dropPreview();
+    if (previewMode) return;
     collapsed.setValue(isCollapsed(branch)
       ? collapsed.value.filter((name) => name !== branch)
       : [...collapsed.value, branch]);
@@ -124,7 +102,7 @@ function PaletteLive() {
 
   // a block's OWN library may ship a root module (the catalog marks one), and that root is who
   // knows how to render its blocks — a provider on another binding is hosted through it
-  const libraryRootOf = (component: ICatalogEntry) => result.components.find((entry) => entry.isRoot
+  const libraryRootOf = (component: ICatalogEntry) => components.find((entry) => entry.isRoot
       && entry.reference.namespace === component.reference.namespace
       && entry.reference.version === component.reference.version)?.id;
 
@@ -151,7 +129,7 @@ function PaletteLive() {
   const point = state.insertionPoint;
   // one branch per provider namespace at a version — the shape a page author thinks in
   const groups = new Map<string, ICatalogEntry[]>();
-  for (const component of result.components) {
+  for (const component of components) {
     // a page ROOT is not a block: it is what a page names as its own root, it takes the tree as
     // a prop and can never be someone's child. The build marks it; the palette skips it.
     if (component.isRoot) continue;
@@ -240,7 +218,7 @@ function PaletteLive() {
 }
 
 export default defineComponentModule({
-  Component: () => (useIsPreviewMode() ? <PaletteSpecimen /> : <PaletteLive />),
+  Component: Palette,
   defaultSettings() {
     return {};
   },

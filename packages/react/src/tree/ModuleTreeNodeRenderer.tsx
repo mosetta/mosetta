@@ -1,7 +1,6 @@
 import { IProvidedChild, ProvideChildren } from '@distrojs/react/context';
 import { ProvideComponent } from '@distrojs/react/context';
 import { ProvideSettings } from '@distrojs/react/context';
-import { PREVIEW_CONTRACT, ProvidePreview } from '@distrojs/react/context';
 import { inheritedServerRenderContext, ServerRenderScope, useServerRenderGate } from '@distrojs/react/context';
 import { IComponentModule } from '../definers';
 import { ComponentErrorHandler } from './ComponentErrorHandler';
@@ -10,9 +9,7 @@ import { IModuleReference, IWithModuleTreeNode } from '@distrojs/core';
 import { useModule } from '../hooks/useModule';
 import { IWithDi } from '@distrojs/di';
 import { ProvideClient } from '@distrojs/react/context';
-import { ProvideDi, useDi } from '@distrojs/react/di';
-import { HOST_CONTRACTS_TOKEN } from '@distrojs/runtime/client';
-import type { ReactNode } from 'react';
+import { ProvideDi } from '@distrojs/react/di';
 
 enum EModuleNameTokens {
   NAMESPACE = '_ns_',
@@ -151,32 +148,18 @@ export const ModuleTreeNodeRenderer = memo(function ModuleTreeNodeRenderer({ mod
   </inheritedServerRenderContext.Provider>;
 });
 
-// The flag's SECOND door — per application, not per window: a host that mounted this tree as a
-// specimen (the palette's bubble) says so through its contracts, and the same ProvidePreview
-// turns on for this one application while the rest of the document stays live.
-function HostPreviewGate({ children }: { children: ReactNode }) {
-  const contracts = useDi(HOST_CONTRACTS_TOKEN);
-  if (contracts?.[PREVIEW_CONTRACT] !== true) return <>{children}</>;
-  return <ProvidePreview>{children}</ProvidePreview>;
-}
-
 // memoized for the same reason as the node renderer: the root maps the page's children on every
-// live update, and a branch whose node did not change must not be walked again
+// live update, and a branch whose node did not change must not be walked again.
+// No preview plumbing here: previewness is a CONTAINER fact (PREVIEW_TYPE_TOKEN, computed in
+// createAppContainer from the host's contract or the realm mark) — modules read it from DI.
 export const ModuleTreeRoot = memo(function ModuleTreeRoot({ di, moduleTreeNode }: IWithDi & IWithModuleTreeNode) {
-  const tree = (
+  return (
     <ProvideClient>
       <ProvideDi di={di}>
-        <HostPreviewGate>
-          <ServerRenderScope>
-            <ModuleTreeNodeRenderer moduleTreeNode={moduleTreeNode} />
-          </ServerRenderScope>
-        </HostPreviewGate>
+        <ServerRenderScope>
+          <ModuleTreeNodeRenderer moduleTreeNode={moduleTreeNode} />
+        </ServerRenderScope>
       </ProvideDi>
     </ProvideClient>
   );
-  // preview realm: the preview shell sets the flag before bootstrap — the WHOLE tree
-  // of the canvas iframe runs with useIsPreviewMode()===true
-  const preview = typeof window !== 'undefined'
-    && (window as { __distrojsPreview?: boolean }).__distrojsPreview === true;
-  return preview ? <ProvidePreview>{tree}</ProvidePreview> : tree;
 });

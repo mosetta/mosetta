@@ -1,4 +1,5 @@
 import { SingleDiToken } from '@distrojs/di';
+import type { Constructable } from '@distrojs/di';
 import { IModule } from './module';
 import type { ISsrRenderChannel } from './headWriter';
 
@@ -25,3 +26,34 @@ export const HOST_CONTRACTS_TOKEN = new SingleDiToken<Readonly<Record<string, un
 // (null in the browser) so lazily-wired slices (useServerAction) can flip their server wiring
 // without the ROOT knowing about any optional feature. Zero feature code lives behind this token.
 export const SSR_RENDER_CHANNEL_TOKEN = new SingleDiToken<ISsrRenderChannel | null>('SSR_RENDER_CHANNEL_TOKEN');
+
+/** the host-contract name under which a host declares "you are a preview" (IMountOptions.host) */
+export const PREVIEW_CONTRACT = 'preview';
+
+/** a whole preview realm — the canvas iframe, marked by its shell before bootstrap */
+export const FULL_APP_PREVIEW = 'fullApp';
+
+/** one mounted specimen — the palette's bubble (and the future storybook) */
+export const PALETTE_PREVIEW = 'palette';
+
+export type TPreviewType = typeof FULL_APP_PREVIEW | typeof PALETTE_PREVIEW;
+
+/** what a host puts under PREVIEW_CONTRACT */
+export interface IPreviewHostContract {
+  readonly type: TPreviewType;
+  /**
+   * DI services that make the specimen's environment REAL ENOUGH for the live component to
+   * render (a seeded editing session, a canned data source) — registered into the specimen's
+   * container before anything renders. The preview stays the real component; these arrange its
+   * world, never its markup.
+   */
+  readonly services?: readonly Constructable[];
+}
+
+/**
+ * Previewness as a CONTAINER fact, not a flag smuggled through markup: createAppContainer
+ * computes it once per application — the host's contract wins (it speaks about this one mounted
+ * specimen), the realm mark `__distrojsPreview` covers the whole preview iframe, and everything
+ * else is an ordinary live application (null).
+ */
+export const PREVIEW_TYPE_TOKEN = new SingleDiToken<TPreviewType | null>('PREVIEW_TYPE_TOKEN');

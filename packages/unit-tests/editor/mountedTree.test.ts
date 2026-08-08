@@ -71,9 +71,21 @@ describe('MountedTree', () => {
     expect(log.mounts[0].element).toBe(el);
     expect(log.mounts[0].host).toBe(contracts);
 
-    expect(await mounted.show(spec('root', 'second'), () => el)).toBe(true);
+    expect(await mounted.show(spec('root', 'second', contracts), () => el)).toBe(true);
     expect(log.mounts, 'no second application').toHaveLength(1);
     expect(log.renders.map((t) => t.id)).toEqual(['second']);
+  });
+
+  it('different host contracts start a new application — contracts are read once, at mount', async () => {
+    const { module, log } = fakeRoot();
+    const mounted = new MountedTree(fakeHolder({ root: module, [HOST_FALLBACK]: {} }));
+    const el = element();
+    await mounted.show(spec('root', 'first', { settingsDraft: {} }), () => el);
+    const arranged = { preview: { type: 'palette' } };
+    await mounted.show(spec('root', 'second', arranged), () => el);
+    expect(log.unmounts).toBe(1);
+    expect(log.mounts).toHaveLength(2);
+    expect(log.mounts[1].host).toBe(arranged);
   });
 
   it('preloads the fallback alongside the root — the renderer reads it without loading', async () => {

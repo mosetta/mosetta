@@ -11,7 +11,6 @@ export {
   ProvideClient,
   ProvideComponent,
   ProvideError,
-  ProvidePreview,
   ProvideSettings,
   ServerRenderScope,
 } from '@distrojs/react/context';

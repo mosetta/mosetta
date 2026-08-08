@@ -9,12 +9,15 @@ export {
   useIsFirstRender,
   useIsPreviewMode,
   usePage,
+  usePreviewType,
   useSettings,
   useSettingsDraft,
+  FULL_APP_PREVIEW,
+  PALETTE_PREVIEW,
   PREVIEW_CONTRACT,
   SETTINGS_DRAFT_CONTRACT,
 } from '@distrojs/react/context';
-export type { ISettingsDraft, ISettingsDraftContract, IProvidedChild, IChildrenSlot } from '@distrojs/react/context';
+export type { ISettingsDraft, ISettingsDraftContract, IProvidedChild, IChildrenSlot, IPreviewHostContract, TPreviewType } from '@distrojs/react/context';
 export { useModule } from './useModule';
 export { useAddToHead } from './useAddToHead';
 export { useLocalStorageKey } from './useLocalStorageKey';

@@ -7,53 +7,16 @@
 import { defineComponentModule } from '@distrojs/react';
 import './treeView.css';
 import { Fragment } from 'react';
-import { DEFAULT_SLOT, useIsPreviewMode } from '@distrojs/react/hooks';
+import { DEFAULT_SLOT } from '@distrojs/react/hooks';
 import { IModuleTreeNodeDoc } from '@distrojs/content';
 import { useEditingSession } from '../content/useEditingSession';
 
 const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
 
-/** one static row of the SPECIMEN outline, in the live outline's own classes */
-function SpecimenRow({ label, depth, selected }: { label: string; depth: number; selected?: boolean }) {
-  return (
-    <div className={`tree-view__node${selected ? ' tree-view__node--selected' : ''}`}
-         style={{ paddingLeft: `${8 + depth * 14}px` }}>
-      <span className="tree-view__label">{label}</span>
-    </div>
-  );
-}
-
-/**
- * The SPECIMEN outline (what the bubble shows): a small invented page — root, a branch, a named
- * slot, a selection — instead of the live panel's empty state, which says nothing about what
- * this panel is for.
- */
-function TreeViewSpecimen() {
-  return (
-    <div className="tree-view">
-      <div className="tree-view__header">
-        <span>home · r4</span>
-      </div>
-      <SpecimenRow label="home (root)"
-                   depth={0} />
-      <SpecimenRow label="stack"
-                   depth={1} />
-      <SpecimenRow label="heading"
-                   depth={2} />
-      <SpecimenRow label="text"
-                   depth={2}
-                   selected />
-      <SpecimenRow label="card"
-                   depth={1} />
-      <div className="tree-view__slot"
-           style={{ paddingLeft: `${8 + 2 * 14}px` }}>#footer</div>
-      <SpecimenRow label="button"
-                   depth={3} />
-    </div>
-  );
-}
-
-function TreeViewLive() {
+// ONE component, live in the bubble too: the specimen renders against a real session that the
+// editor facet's previewServices seed with a small page (previewEnvironment.ts) — the panel
+// itself never knows it is being looked at.
+function TreeView() {
   const { session, state } = useEditingSession();
 
   if (!state.doc) {
@@ -139,7 +102,7 @@ function TreeViewLive() {
 }
 
 export default defineComponentModule({
-  Component: () => (useIsPreviewMode() ? <TreeViewSpecimen /> : <TreeViewLive />),
+  Component: TreeView,
   defaultSettings() {
     return {};
   },

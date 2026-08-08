@@ -6,9 +6,9 @@
 // A component facet, not a page-level script, on purpose: the agent then arrives, loads and dies
 // through the very protocol it serves — one code path for every module of a page.
 import { defineComponentModule } from '@distrojs/react';
-import { useComponent, PREVIEW_CONTRACT } from '@distrojs/react/hooks';
+import { useComponent, usePreviewType, PALETTE_PREVIEW } from '@distrojs/react/hooks';
 import { useDi } from '@distrojs/react/di';
-import { HOST_CONTRACTS_TOKEN, PAGE_MANAGER_TOKEN } from '@distrojs/runtime/client';
+import { PAGE_MANAGER_TOKEN } from '@distrojs/runtime/client';
 import { useEffect } from 'react';
 import { PreviewAgent, withAgentNode } from './previewAgent';
 import { previewBridgeIdOf } from './previewBridgeCommon';
@@ -45,12 +45,11 @@ function BridgeLive() {
   return null;
 }
 
-// NOT useIsPreviewMode: the canvas REALM is where this module works — the realm flag turning it
-// into a description card would kill the very agent the preview runs on. Only a HOST's word
-// ("you are a specimen", the bubble's contract) means there is no realm to serve.
+// By the preview's TYPE, never the flag: a FULL-APP preview (the canvas realm) is exactly where
+// this module WORKS — branching on useIsPreviewMode() would turn the agent into a description
+// card at its own workplace. Only a palette specimen means there is no realm to serve.
 function BridgeComponent() {
-  const contracts = useDi(HOST_CONTRACTS_TOKEN);
-  return contracts?.[PREVIEW_CONTRACT] === true ? <BridgeAbout /> : <BridgeLive />;
+  return usePreviewType() === PALETTE_PREVIEW ? <BridgeAbout /> : <BridgeLive />;
 }
 
 export default defineComponentModule({

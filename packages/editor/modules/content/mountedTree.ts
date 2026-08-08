@@ -46,7 +46,7 @@ export async function loadModule(holder: IModulesHolder, reference: string) {
  * modules arrive; the mount goes into whatever the provider answers then.
  */
 export class MountedTree {
-  private app: { root: string; element: HTMLElement; handle: IMountHandle } | null = null;
+  private app: { root: string; element: HTMLElement; host?: IMountSpec['host']; handle: IMountHandle } | null = null;
 
   /** every show takes a turn; a show that lost its turn mounts nothing */
   private turn = 0;
@@ -64,8 +64,12 @@ export class MountedTree {
     if (!current) return false;
     // An element the panel replaced looks exactly like a form that renders nothing: the old
     // application keeps writing into a node no longer in the document. A different ROOT — a
-    // provider on another binding — is the other reason to start over.
-    if (this.app && (this.app.root !== spec.rootReference || this.app.element !== current)) {
+    // provider on another binding — is a second reason to start over, and different HOST
+    // CONTRACTS are the third: contracts are read ONCE, at mount, so new ones (a specimen whose
+    // facet arranges its own environment) can only take effect in a new application. Hosts keep
+    // the contract object's identity stable for as long as they mean the same contracts.
+    if (this.app
+      && (this.app.root !== spec.rootReference || this.app.element !== current || this.app.host !== spec.host)) {
       this.app.handle.unmount();
       this.app = null;
     }
@@ -95,6 +99,7 @@ export class MountedTree {
     this.app = {
       root: spec.rootReference,
       element: fresh,
+      host: spec.host,
       handle: module.mount(fresh, { tree: spec.tree, host: spec.host }),
     };
     return true;

@@ -1,7 +1,16 @@
 import { DiContainer } from '@distrojs/di';
 import type { IModuleTreeNode, IPage } from '@distrojs/core';
 import { DefaultPageManager, PAGE_MANAGER_TOKEN } from './pageManager';
-import { HOST_CONTRACTS_TOKEN, IModulesHolder, MODULES_HOLDER_TOKEN, SSR_RENDER_CHANNEL_TOKEN } from './tokens';
+import {
+  FULL_APP_PREVIEW,
+  HOST_CONTRACTS_TOKEN,
+  IModulesHolder,
+  IPreviewHostContract,
+  MODULES_HOLDER_TOKEN,
+  PREVIEW_CONTRACT,
+  PREVIEW_TYPE_TOKEN,
+  SSR_RENDER_CHANNEL_TOKEN,
+} from './tokens';
 import { DomHeadWriter, HEAD_WRITER_TOKEN, IHeadWriter, ISsrRenderChannel } from './headWriter';
 
 // The WELL-KNOWN global the modules holder lives under. The browser bootstrap
@@ -53,5 +62,13 @@ export function createAppContainer({ moduleTreeNode, ssrChannel, headWriter, hos
   di.registerValueOfToken(SSR_RENDER_CHANNEL_TOKEN, ssrChannel ?? null);
   // the host's contracts, likewise as data (empty for a page's own boot)
   di.registerValueOfToken(HOST_CONTRACTS_TOKEN, host ?? {});
+  // previewness is a container fact (PREVIEW_TYPE_TOKEN): the host's word wins — it speaks about
+  // THIS mounted specimen — the realm mark covers a whole preview iframe, everything else is live
+  const preview = host?.[PREVIEW_CONTRACT] as IPreviewHostContract | undefined;
+  const realmPreview = typeof window !== 'undefined'
+    && (window as { __distrojsPreview?: boolean }).__distrojsPreview === true;
+  di.registerValueOfToken(PREVIEW_TYPE_TOKEN, preview?.type ?? (realmPreview ? FULL_APP_PREVIEW : null));
+  // the facet-declared environment of a specimen: services that arrange the component's world
+  if (preview?.services?.length) di.registerServices(...preview.services);
   return di;
 }

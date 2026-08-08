@@ -1,9 +1,11 @@
 import { defineEditorModule } from '@distrojs/react';
+import { PreviewEditingSession } from '../content/previewEnvironment';
 
 export default defineEditorModule({
-  // the panel itself is the preview: standalone — with no page open — it renders its empty
-  // state, which is exactly what a hovering user needs to recognize it
+  // the REAL panel is the preview: its environment is arranged — a session seeded with a small
+  // page to outline — and the component itself never knows it is being looked at
   preview: 'self',
+  previewServices: [PreviewEditingSession],
   Component() {
     return <div data-no-settings>This panel has no settings.</div>;
   },
