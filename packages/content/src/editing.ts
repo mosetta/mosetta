@@ -35,10 +35,12 @@ export interface IEditingState {
   readonly doc: IPageDoc | null;
   readonly selectedNodeId: string | null;
   /**
-   * Roots of the branches picked with Ctrl (multi-selection, the substrate of copy/paste): a
-   * branch is selected WHOLE — the root stands for itself and everything under it. Kept minimal:
-   * adding a root swallows any previously picked descendants. Non-empty means the yellow mode,
-   * which excludes the ordinary selection and the insertion point — and they exclude it back.
+   * The nodes picked with Ctrl (multi-selection, the substrate of copy/paste) — a FLAT set of
+   * ids: pickedness belongs to each element, not to its place in the hierarchy. A Ctrl-click
+   * puts an element in (or takes it out) TOGETHER with its subtree, and touches nothing else —
+   * so a parent stays picked when one of its children is excluded, and a copy of "the card
+   * without this text" is expressible. Non-empty means the yellow mode, which excludes the
+   * ordinary selection and the insertion point — and they exclude it back.
    */
   readonly multiSelectedIds: readonly string[];
   /** picked in the preview; absent → an insert lands at the end of the selected node */
@@ -76,22 +78,9 @@ export function findNodeDoc(root: IModuleTreeNodeDoc, id: string): IModuleTreeNo
   return null;
 }
 
-/** whether `id` is inside the multi-selection: itself a picked root, or living under one */
-export function isMultiSelected(doc: IModuleTreeNodeDoc, roots: readonly string[], id: string): boolean {
-  return roots.some((root) => {
-    const branch = findNodeDoc(doc, root);
-    return branch !== null && findNodeDoc(branch, id) !== null;
-  });
-}
-
-/**
- * The roots that cover everything under `root` EXCEPT the subtree at `id`: the branch splits into
- * the sibling branches along the path down to it. Selection is branch-granular — a node minus one
- * child is not representable — so the nodes on the path itself (root included) fall out with it.
- */
-function carveSubtree(root: IModuleTreeNodeDoc, id: string): string[] {
-  if (root.id === id) return [];
-  return (root.children ?? []).flatMap((child) => (findNodeDoc(child, id) ? carveSubtree(child, id) : [child.id]));
+/** every id in the branch under `node`, the node itself included */
+function subtreeIds(node: IModuleTreeNodeDoc): string[] {
+  return [node.id, ...(node.children ?? []).flatMap(subtreeIds)];
 }
 
 /** replace/remove (fn → null) the node with `id`; untouched subtrees keep identity */
@@ -229,10 +218,9 @@ export class EditingSession {
   }
 
   /**
-   * A Ctrl-click: an UNSELECTED node joins with its whole branch; a SELECTED one — picked root or
-   * covered descendant alike — loses the selection with its children. A covered descendant is not
-   * a second root: adding one made the canvas draw a nested frame the tree could not show, and
-   * releasing the outer branch then left the inner pick behind — the two views fell out of step.
+   * A Ctrl-click: an UNPICKED element joins the set with its whole subtree; a PICKED one leaves
+   * with its subtree — and NOTHING ELSE moves. Deselecting a child does not touch its parent:
+   * pickedness is per element, and the hole left behind is exactly what a copy wants to express.
    * The three modes are exclusive BY THE SESSION, not by the widgets: the yellow pick clears the
    * blue selection and the pending insertion point, whoever sent it.
    */
@@ -241,16 +229,11 @@ export class EditingSession {
     if (!doc) return;
     const branch = findNodeDoc(doc, id);
     if (!branch) return;
-    const roots = isMultiSelected(doc, multiSelectedIds, id)
-      // deselect the element and its children: whichever root covers it splits into what remains
-      ? multiSelectedIds.flatMap((root) => {
-        const covering = findNodeDoc(doc, root);
-        if (!covering || findNodeDoc(covering, id) === null) return [root];
-        return carveSubtree(covering, id);
-      })
-      // a root the new branch covers is not a second selection — the set stays minimal roots
-      : [...multiSelectedIds.filter((root) => findNodeDoc(branch, root) === null), id];
-    this.set({ ...this.state, multiSelectedIds: roots, selectedNodeId: null, insertionPoint: null });
+    const family = subtreeIds(branch);
+    const picked = multiSelectedIds.includes(id)
+      ? multiSelectedIds.filter((node) => !family.includes(node))
+      : [...multiSelectedIds, ...family.filter((node) => !multiSelectedIds.includes(node))];
+    this.set({ ...this.state, multiSelectedIds: picked, selectedNodeId: null, insertionPoint: null });
   }
 
   /** the preview is handed back to the visitor, or taken back for editing */
@@ -278,8 +261,8 @@ export class EditingSession {
       ...this.state,
       ...rest,
       doc: recorded,
-      // a branch the edit removed cannot stay picked
-      multiSelectedIds: this.state.multiSelectedIds.filter((root) => findNodeDoc(recorded, root) !== null),
+      // a node the edit removed cannot stay picked
+      multiSelectedIds: this.state.multiSelectedIds.filter((node) => findNodeDoc(recorded, node) !== null),
       dirty: true,
     });
   }
@@ -369,7 +352,7 @@ export class EditingSession {
       // a selection whose node is gone falls back to the root; NO selection stays none — grabbing
       // the root here would drag the blue mode over an active yellow one
       selectedNodeId: selectedNodeId ? (findNodeDoc(next, selectedNodeId) ? selectedNodeId : next.id) : null,
-      multiSelectedIds: multiSelectedIds.filter((root) => findNodeDoc(next, root) !== null),
+      multiSelectedIds: multiSelectedIds.filter((node) => findNodeDoc(next, node) !== null),
       insertionPoint: insertionPoint && findNodeDoc(next, insertionPoint.parentId) ? insertionPoint : null,
       dirty: true,
     });

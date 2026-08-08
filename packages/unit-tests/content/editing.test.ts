@@ -2,7 +2,7 @@
 // interesting part — children of one slot are scattered through a single array, so "third in
 // #footer" is not "third child".
 import { describe, expect, it } from 'vitest';
-import { EditingSession, insertChildInDoc, isMultiSelected } from '../../content/src/editing';
+import { EditingSession, insertChildInDoc } from '../../content/src/editing';
 import { PAGE_HISTORY_LIMIT } from '../../content/src/model';
 import type { IModuleTreeNodeDoc, IPageDoc } from '../../content/src/model';
 
@@ -183,10 +183,11 @@ describe('EditingSession: the draft carries its own history', () => {
   });
 });
 
-describe('EditingSession: the Ctrl mode picks branches whole, and the modes exclude each other', () => {
-  // multi-selection (the substrate of copy/paste): Ctrl-clicks accumulate branch ROOTS; a root
-  // stands for its whole subtree. Blue selection / yellow mode / insertion point are exclusive
-  // BY THE SESSION — a widget cannot put the state into two modes at once.
+describe('EditingSession: the Ctrl mode picks per element, and the modes exclude each other', () => {
+  // multi-selection (the substrate of copy/paste): a FLAT set of picked node ids. A Ctrl-click
+  // moves an element in or out TOGETHER with its subtree and touches nothing else — a parent
+  // stays picked when a child is excluded ("the card without this text" is expressible). Blue
+  // selection / yellow mode / insertion point are exclusive BY THE SESSION.
   const open = () => {
     const session = new EditingSession();
     session.openPage('home', 2, page([
@@ -195,6 +196,7 @@ describe('EditingSession: the Ctrl mode picks branches whole, and the modes excl
     ]));
     return session;
   };
+  const picked = (session: EditingSession) => [...session.snapshot().multiSelectedIds].sort();
 
   it('the owner\'s example: a blue selection turns yellow under Ctrl', () => {
     const session = open();
@@ -202,56 +204,40 @@ describe('EditingSession: the Ctrl mode picks branches whole, and the modes excl
     expect(session.snapshot().selectedNodeId, 'blue frame first').toBe('card');
     session.toggleMultiSelect('card');
     expect(session.snapshot().selectedNodeId, 'the blue mode dissolved').toBeNull();
-    expect(session.snapshot().multiSelectedIds).toEqual(['card']);
+    expect(picked(session), 'the element AND its subtree are picked').toEqual(['card', 'inner', 'second']);
   });
 
-  it('a picked root covers its children; a second Ctrl-click releases the branch whole', () => {
-    const session = open();
-    session.toggleMultiSelect('card');
-    const doc = session.snapshot().doc!;
-    expect(isMultiSelected(doc, session.snapshot().multiSelectedIds, 'inner'),
-      'the child is selected through its root').toBe(true);
-    expect(isMultiSelected(doc, session.snapshot().multiSelectedIds, 'other')).toBe(false);
-    session.toggleMultiSelect('card');
-    expect(session.snapshot().multiSelectedIds, 'released with its children').toEqual([]);
-  });
-
-  it('a root that covers earlier picks swallows them — the set stays minimal', () => {
-    const session = open();
-    session.toggleMultiSelect('inner');
-    session.toggleMultiSelect('card');
-    expect(session.snapshot().multiSelectedIds, 'inner is inside card now').toEqual(['card']);
-  });
-
-  it('a Ctrl-click on a COVERED child carves it out — the branch splits, no nested root appears', () => {
-    // the desync this pins: a covered descendant added as a second root gave the canvas a nested
-    // frame the tree could not show, and releasing the outer branch left the inner pick behind
+  it('unpicking a CHILD leaves the parent picked — the hole is the point', () => {
+    // the bug this pins: excluding a text from a picked card used to take the card with it
     const session = open();
     session.toggleMultiSelect('card');
     session.toggleMultiSelect('inner');
-    const { doc, multiSelectedIds } = session.snapshot();
-    expect(multiSelectedIds, 'the sibling branch is what remains').toEqual(['second']);
-    expect(isMultiSelected(doc!, multiSelectedIds, 'inner'), 'the clicked subtree is out').toBe(false);
-    expect(isMultiSelected(doc!, multiSelectedIds, 'card'),
-      'the parent is no longer covered whole — a node minus one child is not representable').toBe(false);
+    expect(picked(session), 'only the clicked subtree left').toEqual(['card', 'second']);
   });
 
-  it('carving the only child empties the branch entirely', () => {
+  it('a second Ctrl-click on the same element releases it with its subtree', () => {
     const session = open();
-    session.toggleMultiSelect('other');
-    session.toggleMultiSelect('other');
-    expect(session.snapshot().multiSelectedIds).toEqual([]);
+    session.toggleMultiSelect('card');
+    session.toggleMultiSelect('card');
+    expect(picked(session)).toEqual([]);
+  });
+
+  it('picking a parent over an already-picked child holds each element once', () => {
+    const session = open();
+    session.toggleMultiSelect('inner');
+    session.toggleMultiSelect('card');
+    expect(picked(session), 'a flat set — no doubles').toEqual(['card', 'inner', 'second']);
   });
 
   it('the ordinary selection and the insertion point each dissolve the yellow mode', () => {
     const session = open();
     session.toggleMultiSelect('card');
     session.selectNode('other');
-    expect(session.snapshot().multiSelectedIds, 'a plain click is the blue mode').toEqual([]);
+    expect(picked(session), 'a plain click is the blue mode').toEqual([]);
 
     session.toggleMultiSelect('card');
     session.setInsertionPoint({ parentId: 'other', slot: 'default', index: 0 });
-    expect(session.snapshot().multiSelectedIds, 'naming a place is the third mode').toEqual([]);
+    expect(picked(session), 'naming a place is the third mode').toEqual([]);
     expect(session.snapshot().insertionPoint?.parentId).toBe('other');
   });
 
@@ -263,11 +249,11 @@ describe('EditingSession: the Ctrl mode picks branches whole, and the modes excl
     expect(session.snapshot().selectedNodeId).toBeNull();
   });
 
-  it('an edit that removes a picked branch takes it out of the selection', () => {
+  it('an edit that removes picked nodes takes them out of the selection', () => {
     const session = open();
     session.toggleMultiSelect('card');
     session.removeNode('card');
-    expect(session.snapshot().multiSelectedIds).toEqual([]);
+    expect(picked(session)).toEqual([]);
   });
 });
 

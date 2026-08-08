@@ -8,7 +8,7 @@ import { defineComponentModule } from '@distrojs/react';
 import './treeView.css';
 import { Fragment } from 'react';
 import { DEFAULT_SLOT } from '@distrojs/react';
-import { IModuleTreeNodeDoc, isMultiSelected } from '@distrojs/content';
+import { IModuleTreeNodeDoc } from '@distrojs/content';
 import { useEditingSession } from '../content/useEditingSession';
 import { useCtrlHeld } from '../content/useCtrlHeld';
 
@@ -37,9 +37,9 @@ function TreeView() {
       if (inDefaultSlot(child)) continue;
       named.set(child.slot!, [...(named.get(child.slot!) ?? []), child]);
     }
-    // the SAME language as the canvas: blue = the ordinary selection, yellow = the Ctrl mode —
-    // and in yellow the row lights up for the whole branch, children included
-    const inMulti = isMultiSelected(doc, state.multiSelectedIds, node.id);
+    // the SAME language as the canvas: blue = the ordinary selection, yellow = the Ctrl mode.
+    // Pickedness is per element (a flat set): a row is lit iff ITS node is picked
+    const inMulti = state.multiSelectedIds.includes(node.id);
     return (
       <>
         <div className={`tree-view__node${state.selectedNodeId === node.id ? ' tree-view__node--selected' : ''}${inMulti ? ' tree-view__node--multi' : ''}`}

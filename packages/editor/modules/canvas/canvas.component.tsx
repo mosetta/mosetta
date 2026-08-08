@@ -18,7 +18,7 @@ import { defineComponentModule } from '@distrojs/react';
 import { windowEvents } from '@distrojs/runtime/dom';
 import { useComponent, useIsPreviewMode, useSettings } from '@distrojs/react';
 import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc, isMultiSelected } from '@distrojs/content';
+import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@distrojs/content';
 import './canvas.css';
 import { useEditingSession } from '../content/useEditingSession';
 import { useCtrlHeld } from '../content/useCtrlHeld';
@@ -715,15 +715,14 @@ function Canvas() {
   const byId = useMemo(() => new Map(boxes.map((box) => [box.id, box])), [boxes]);
   const selectedBox = selectedId ? byId.get(selectedId) : undefined;
   const hoveredBox = hoveredId && hoveredId !== selectedId ? byId.get(hoveredId) : undefined;
-  // the yellow mode: the picked branch roots, and whether the CURRENT hover should wear yellow —
-  // from either side's account of the modifier
-  const multiBoxes = state.multiSelectedIds.map((id) => byId.get(id)).filter((box) => box !== undefined);
-  // …and every COVERED descendant, each with its own thin frame: the tree lights the whole branch
-  // row by row, and an overlay that framed only the root looked like a different selection
-  const coveredBoxes = state.doc !== null && state.multiSelectedIds.length
-    ? boxes.filter((box) => !state.multiSelectedIds.includes(box.id)
-        && isMultiSelected(state.doc!, state.multiSelectedIds, box.id))
-    : [];
+  // The yellow mode: every picked element wears a pick box — pickedness is per element (a flat
+  // set in the session). The frame is THICK where a picked region BEGINS (the element's parent
+  // is not picked) and thin inside it, so what was actually clicked still reads at a glance.
+  const pickedBoxes = state.multiSelectedIds.map((id) => byId.get(id)).filter((box) => box !== undefined);
+  const startsRegion = (id: string): boolean => {
+    const parent = state.doc ? parentOfNode(state.doc, id) : null;
+    return !parent || !state.multiSelectedIds.includes(parent.id);
+  };
   const hoverCtrl = hoveredCtrl || ctrlHeld;
   const point = state.insertionPoint;
   // A picked place takes its control off the screen, and an unpicked one puts it back — neither
@@ -990,17 +989,11 @@ function Canvas() {
                 ))}
                 {hoveredBox ? <Outline box={hoveredBox}
                                        kind={hoverCtrl ? 'hover-pick' : 'hover'} /> : null}
-                {/* the whole branch is picked, so the whole branch is shown: covered descendants
-                      first (thin frames), the roots' strong frames over them */}
-                {coveredBoxes.map((box) => (
-                  <Outline key={`pick-covered:${box.id}`}
-                           box={box}
-                           kind="pick-covered" />
-                ))}
-                {multiBoxes.map((box) => (
+                {/* every picked element is shown; the region's first element wears the thick frame */}
+                {pickedBoxes.map((box) => (
                   <Outline key={`pick:${box.id}`}
                            box={box}
-                           kind="pick" />
+                           kind={startsRegion(box.id) ? 'pick' : 'pick-covered'} />
                 ))}
                 {selectedBox ? (
                   <Outline box={selectedBox}
@@ -1014,7 +1007,7 @@ function Canvas() {
                              : () => session.removeNode(selectedBox.id)} />
                 ) : null}
                 {/* the "+" controls belong to the insert flow — the yellow mode holds the floor */}
-                {multiBoxes.length === 0 && addOffers.map((offer) => (
+                {pickedBoxes.length === 0 && addOffers.map((offer) => (
                   <InsertionOffer key={offer.key}
                                   offer={offer}
                                   chosen={isChosen}
