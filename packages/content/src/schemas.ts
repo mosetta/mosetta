@@ -43,7 +43,7 @@ export function createContentSchemas(z: typeof Z) {
   });
 
   const pageAction = z.object({
-    type: z.enum(['insert', 'remove', 'settings', 'ssr']),
+    type: z.enum(['insert', 'remove', 'settings', 'ssr', 'paste']),
     nodeId: z.string().min(1),
     reference: canonicalReference.optional(),
   });

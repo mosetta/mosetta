@@ -8,21 +8,26 @@ import { DiContainer, SingleDiToken } from '@distrojs/di';
 import { EditingSession } from '@distrojs/content';
 import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
 
+/**
+ * Whether the event was born inside a form control or anything contenteditable — such a field
+ * keeps its own native undo/copy/paste, and the session never hears about it. Duck-typed on
+ * purpose: `instanceof HTMLElement` names one realm's class, and an element from another realm
+ * is no instance of it.
+ */
+export function fieldOwnsEvent(target: unknown): boolean {
+  const element = target as { tagName?: unknown; isContentEditable?: unknown } | null;
+  if (element?.isContentEditable === true) return true;
+  return typeof element?.tagName === 'string' && /^(input|textarea|select)$/i.test(element.tagName);
+}
+
 export class EditingHotkeys {
   constructor(private readonly session: EditingSession) {
     window.addEventListener('keydown', this.onKeyDown);
   }
 
-  /**
-   * A field an input owns keeps its own native undo: keystrokes born inside form controls or
-   * anything contenteditable never reach the session. Duck-typed on purpose — `instanceof
-   * HTMLElement` names one realm's class, and an element from another realm is no instance of it.
-   */
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z') return;
-    const target = event.target as { tagName?: unknown; isContentEditable?: unknown } | null;
-    if (target?.isContentEditable === true) return;
-    if (typeof target?.tagName === 'string' && /^(input|textarea|select)$/i.test(target.tagName)) return;
+    if (fieldOwnsEvent(event.target)) return;
     event.preventDefault();
     if (event.shiftKey) this.session.redo();
     else this.session.undo();

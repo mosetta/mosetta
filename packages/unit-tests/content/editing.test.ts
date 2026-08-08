@@ -257,6 +257,114 @@ describe('EditingSession: the Ctrl mode picks per element, and the modes exclude
   });
 });
 
+describe('EditingSession: copy takes the picked forest, paste is one step', () => {
+  // copy/paste over the flat selection: a picked node keeps only its picked children (holes stay
+  // holes), a picked node under an unpicked parent starts its own top-level block. Paste arrives
+  // renumbered, lands like an insert, and is ONE action — one Ctrl+Z takes all of it back.
+  const deepPage = () => page([
+    {
+      ...node('card'),
+      children: [{ ...node('mid'), children: [node('leaf')] }, node('second', 'footer')],
+    },
+    node('other'),
+  ]);
+  const open = () => {
+    const session = new EditingSession();
+    session.openPage('home', 2, deepPage());
+    return session;
+  };
+
+  function findIn(session: EditingSession, id: string): IModuleTreeNodeDoc {
+    const walk = (n: IModuleTreeNodeDoc): IModuleTreeNodeDoc | null => (n.id === id
+      ? n
+      : (n.children ?? []).reduce<IModuleTreeNodeDoc | null>((hit, c) => hit ?? walk(c), null));
+    return walk(session.snapshot().doc!)!;
+  }
+
+  it('a blue selection copies the branch whole; the page root copies nothing', () => {
+    const session = open();
+    session.selectNode('card');
+    const blocks = session.copySelection();
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].children.map((c) => c.id), 'children came along').toEqual(['mid', 'second']);
+    session.selectNode('home');
+    expect(session.copySelection(), 'the root is a page, not a block').toEqual([]);
+  });
+
+  it('holes stay holes: an unpicked child is absent from the copied block', () => {
+    const session = open();
+    session.toggleMultiSelect('card');
+    session.toggleMultiSelect('mid');
+    const blocks = session.copySelection();
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].id).toBe('card');
+    expect(blocks[0].children.map((c) => c.id), 'the card came without mid').toEqual(['second']);
+  });
+
+  it('a picked node under an unpicked parent becomes its own top-level block', () => {
+    const session = open();
+    session.toggleMultiSelect('card');
+    session.toggleMultiSelect('mid');
+    session.toggleMultiSelect('leaf');
+    const blocks = session.copySelection();
+    expect(blocks.map((b) => b.id), 'two regions, document order').toEqual(['card', 'leaf']);
+    expect(blocks[0].children.map((c) => c.id)).toEqual(['second']);
+  });
+
+  it('paste renumbers every arriving node and keeps the structure', () => {
+    const session = open();
+    session.selectNode('card');
+    const blocks = session.copySelection();
+    session.selectNode('other');
+    session.pasteNodes(blocks);
+
+    const other = findIn(session, 'other');
+    expect(other.children).toHaveLength(1);
+    const copy = other.children[0];
+    expect(copy.id, 'fresh node-N identity').toMatch(/^node-\d+$/);
+    expect(copy.reference, 'same module').toBe(blocks[0].reference);
+    expect(copy.children.map((c) => c.reference), 'the levels survived')
+      .toEqual(blocks[0].children.map((c) => c.reference));
+    expect(copy.children[1].slot, 'a nested child keeps its slot — its parent came along').toBe('footer');
+    expect(session.snapshot().selectedNodeId, 'the first pasted block is selected').toBe(copy.id);
+  });
+
+  it('a top-level block sheds the slot it was copied out of', () => {
+    const session = open();
+    session.toggleMultiSelect('second'); // sits in card#footer
+    const blocks = session.copySelection();
+    session.selectNode('other');
+    session.pasteNodes(blocks);
+    const pasted = findIn(session, 'other').children[0];
+    expect('slot' in pasted, 'the old parent\'s slot means nothing here').toBe(false);
+  });
+
+  it('a paste into a picked place lands there, and the place is consumed', () => {
+    const session = open();
+    session.selectNode('leaf');
+    const blocks = session.copySelection();
+    session.setInsertionPoint({ parentId: 'other', slot: 'aside', index: 0 });
+    session.pasteNodes(blocks);
+    const pasted = findIn(session, 'other').children[0];
+    expect(pasted.slot, 'stamped with the picked slot').toBe('aside');
+    expect(session.snapshot().insertionPoint).toBeNull();
+  });
+
+  it('the whole paste is ONE step: a single undo takes every pasted block back', () => {
+    const session = open();
+    session.toggleMultiSelect('card');
+    session.toggleMultiSelect('mid');
+    session.toggleMultiSelect('leaf');
+    const blocks = session.copySelection(); // two top-level blocks
+    session.selectNode('other');
+    session.pasteNodes(blocks);
+    expect(findIn(session, 'other').children, 'both blocks landed').toHaveLength(2);
+    expect(session.snapshot().doc!.history!.at(-1)!.action.type).toBe('paste');
+    session.undo();
+    expect(findIn(session, 'other').children, 'and both left together').toHaveLength(0);
+  });
+});
+
 describe('EditingSession: undo/redo move steps between the stacks', () => {
   // undo and redo RECORD nothing: they shuffle entries between history and the redo list — both
   // inside the document, so both directions survive a reload together

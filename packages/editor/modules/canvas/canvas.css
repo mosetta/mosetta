@@ -65,9 +65,9 @@
   color: #dc2626;
 }
 
-/* undo/redo at the right edge: blue while there is a step to take, gray while there is not —
-   the colour IS the whole status UI, no counter needed */
-.canvas-view__action--undo {
+/* the draft group (copy/paste/undo/redo) keeps to the right edge: blue while the action has
+   something to act on, gray while it has not — the colour IS the whole status UI */
+.canvas-view__action--right {
   margin-left: auto;
 }
 

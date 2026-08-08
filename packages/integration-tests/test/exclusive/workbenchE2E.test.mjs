@@ -540,6 +540,52 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-multi-selected]'), 'and the yellow mode dissolved back').toBeNull();
   });
 
+  it('copy puts a JSON envelope on the clipboard, paste brings the structure back as one step', async () => {
+    // the toolbar goes through navigator.clipboard (stubbed — jsdom has none); the keyboard goes
+    // through the NATIVE paste event. What travels is text/plain JSON with a marker — which is
+    // exactly why this works between tabs: the OS clipboard is the transport.
+    let clipText = '';
+    const clipboardStub = {
+      writeText: (text) => { clipText = text; return Promise.resolve(); },
+      readText: () => Promise.resolve(clipText),
+    };
+    // BOTH navigators: module code resolves the bare global (node's own navigator in this
+    // harness), while anything window-scoped sees jsdom's
+    for (const nav of [dom.window.navigator, globalThis.navigator]) {
+      Object.defineProperty(nav, 'clipboard', { configurable: true, value: clipboardStub });
+    }
+
+    // nothing copyable with the page root selected → the copy button is gray
+    click(q('[data-node-id="sandbox"]'));
+    await until('the copy button is gray on the root', () => q('[data-test-id="canvas-copy-button"]').disabled === true);
+
+    // pick the card whole (yellow) → copy lights up; the click captures the envelope
+    agentPort.postMessage({ t: 'pick', nodeId: 'card', ctrl: true });
+    await until('the copy button lights up with the pick', () => q('[data-test-id="canvas-copy-button"]').disabled === false);
+    expect(q('[data-test-id="canvas-paste-button"]').disabled, 'paste is offered — a draft is open').toBe(false);
+    click(q('[data-test-id="canvas-copy-button"]'));
+    await until('the clipboard holds the envelope', () => clipText.includes('distrojs:blocks'));
+    const envelope = JSON.parse(clipText);
+    expect(envelope.blocks, 'one top-level block').toHaveLength(1);
+    expect(envelope.blocks[0].children.map((c) => c.id).sort(), 'the structure came along').toEqual(['badge', 'node-1']);
+
+    // paste at the root through the KEYBOARD door: the native event carries the text itself
+    click(q('[data-node-id="sandbox"]'));
+    const pasteEvent = new dom.window.Event('paste', { bubbles: true });
+    pasteEvent.clipboardData = { getData: () => clipText };
+    dom.window.document.body.dispatchEvent(pasteEvent);
+    await until('a copy of the card landed, renumbered', () => q('[data-node-id="node-2"]') !== null);
+    expect(q('[data-node-id="node-3"]'), 'its children arrived with it').toBeTruthy();
+    expect(q('[data-node-id="node-4"]')).toBeTruthy();
+    await until('the paste selected its first block', () => q('[data-node-id="node-2"][data-selected]') !== null);
+
+    // the WHOLE paste is one step: a single Ctrl+Z sweeps it
+    dom.window.document.body.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    await until('one undo takes the whole paste back', () => q('[data-node-id="node-2"]') === null);
+    click(q('[data-node-id="node-1"]')); // the state the tests after this one expect
+    await until('back to the ordinary selection', () => q('[data-node-id="node-1"][data-selected]') !== null);
+  });
+
   it('the selection carries its own delete — the root does not', async () => {
     const box = (id) => ({ id, reference: '_ns_distrojs-ui_t_component_n_text_v_0_0_1', depth: 1, x: 20, y: 40, width: 200, height: 120 });
     // the geometry of both, so either can be the selected one without another conversation (a save

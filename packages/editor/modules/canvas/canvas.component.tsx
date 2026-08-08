@@ -22,6 +22,7 @@ import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDo
 import './canvas.css';
 import { useEditingSession } from '../content/useEditingSession';
 import { useCtrlHeld } from '../content/useCtrlHeld';
+import { parseBlocks, serializeBlocks } from '../content/editingClipboard';
 import {
   INodeBox,
   isPreviewHello,
@@ -480,13 +481,17 @@ function InsertionOffer({ offer, chosen, onPick, onHover }: {
  * height is the room the topmost outline's label needs — hanging off the very top of the frame,
  * that label used to be cut off by the panel's edge.
  */
-function ActionBar({ inspecting, canUndo, canRedo, onRestart, onFullscreen, onInspecting, onUndo, onRedo }: {
+function ActionBar({ inspecting, canCopy, canPaste, canUndo, canRedo, onRestart, onFullscreen, onInspecting, onCopy, onPaste, onUndo, onRedo }: {
   inspecting: boolean;
+  canCopy: boolean;
+  canPaste: boolean;
   canUndo: boolean;
   canRedo: boolean;
   onRestart: () => void;
   onFullscreen: () => void;
   onInspecting: (on: boolean) => void;
+  onCopy: () => void;
+  onPaste: () => void;
   onUndo: () => void;
   onRedo: () => void;
 }) {
@@ -549,10 +554,59 @@ function ActionBar({ inspecting, canUndo, canRedo, onRestart, onFullscreen, onIn
                 fill="currentColor" />
         </svg>
       </button>
-      {/* undo/redo keep to the right edge — history is about the draft, not about the frame the
-            left-side actions drive. Disabled IS the empty stack: the colour is the whole status UI */}
+      {/* the right group is about the DRAFT, not about the frame the left-side actions drive:
+            copy/paste of the selection, then undo/redo. Disabled IS the empty state: the colour
+            (blue can, gray cannot) is the whole status UI */}
       <button type="button"
-              className="canvas-view__action canvas-view__action--history canvas-view__action--undo"
+              className="canvas-view__action canvas-view__action--history canvas-view__action--right"
+              data-test-id="canvas-copy-button"
+              data-action="copy"
+              data-title="Copy the selection (Ctrl+C)"
+              aria-label="Copy the selection"
+              disabled={!canCopy}
+              onClick={onCopy}>
+        <svg viewBox="0 0 16 16"
+             aria-hidden="true">
+          <rect x="5.6"
+                y="5.6"
+                width="7.6"
+                height="7.6"
+                rx="1.4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6" />
+          <path d="M3 10.4V4.4A1.6 1.6 0 0 1 4.6 2.8h6"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6" />
+        </svg>
+      </button>
+      <button type="button"
+              className="canvas-view__action canvas-view__action--history"
+              data-test-id="canvas-paste-button"
+              data-action="paste"
+              data-title="Paste blocks (Ctrl+V)"
+              aria-label="Paste blocks"
+              disabled={!canPaste}
+              onClick={onPaste}>
+        <svg viewBox="0 0 16 16"
+             aria-hidden="true">
+          <path d="M10.4 2.9h1.2A1.4 1.4 0 0 1 13 4.3v9A1.4 1.4 0 0 1 11.6 14.7H4.4A1.4 1.4 0 0 1 3 13.3v-9A1.4 1.4 0 0 1 4.4 2.9h1.2"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6" />
+          <rect x="5.5"
+                y="1.4"
+                width="5"
+                height="2.9"
+                rx="0.7"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6" />
+        </svg>
+      </button>
+      <button type="button"
+              className="canvas-view__action canvas-view__action--history"
               data-test-id="canvas-undo-button"
               data-action="undo"
               data-title="Undo (Ctrl+Z)"
@@ -930,11 +984,23 @@ function Canvas() {
       {/* the BUTTON shows the toggle's own state, not the full-screen override — leaving full
             screen puts the editor back exactly as it was found */}
       <ActionBar inspecting={state.inspecting}
+                 canCopy={session.copySelection().length > 0}
+                 canPaste={state.doc !== null && typeof navigator !== 'undefined' && Boolean(navigator.clipboard?.readText)}
                  canUndo={(state.doc?.history?.length ?? 0) > 0}
                  canRedo={(state.doc?.redo?.length ?? 0) > 0}
                  onRestart={() => setRestarts((count) => count + 1)}
                  onFullscreen={() => setFullscreen(true)}
                  onInspecting={(on) => session.setInspecting(on)}
+                 onCopy={() => {
+                   const blocks = session.copySelection();
+                   if (blocks.length) void navigator.clipboard?.writeText(serializeBlocks(blocks));
+                 }}
+                 onPaste={() => {
+                   void navigator.clipboard?.readText().then((text) => {
+                     const blocks = parseBlocks(text);
+                     if (blocks) session.pasteNodes(blocks);
+                   }).catch(() => undefined); // permission refused → nothing to paste
+                 }}
                  onUndo={() => session.undo()}
                  onRedo={() => session.redo()} />
       <div className="canvas-view__stage"

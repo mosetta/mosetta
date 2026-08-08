@@ -83,6 +83,54 @@ function subtreeIds(node: IModuleTreeNodeDoc): string[] {
   return [node.id, ...(node.children ?? []).flatMap(subtreeIds)];
 }
 
+/**
+ * What a copy takes from a flat multi-selection: the PICKED FOREST. A picked node keeps only its
+ * picked children (the holes stay holes — "the card without this text"), and a picked node whose
+ * parent is NOT picked starts a top-level block of its own, however deep it sits. The document
+ * root is a page, not a block — it never enters a copy; picking it copies its picked children.
+ */
+export function pickedForest(doc: IModuleTreeNodeDoc, picked: readonly string[]): IModuleTreeNodeDoc[] {
+  const prune = (node: IModuleTreeNodeDoc): IModuleTreeNodeDoc => ({
+    ...node,
+    children: (node.children ?? []).filter((child) => picked.includes(child.id)).map(prune),
+  });
+  const roots: IModuleTreeNodeDoc[] = [];
+  const walk = (node: IModuleTreeNodeDoc, parentPicked: boolean): void => {
+    const isPicked = picked.includes(node.id);
+    if (isPicked && !parentPicked) roots.push(prune(node));
+    for (const child of node.children ?? []) walk(child, isPicked);
+  };
+  for (const child of doc.children ?? []) walk(child, false);
+  return roots;
+}
+
+/**
+ * Fresh identities for arriving blocks: every node gets the next `node-<n>` the document does not
+ * hold — a copy may come from this very page (ids would collide) or from another one (ids mean
+ * nothing here). Top-level blocks also shed their `slot`: the slot they were copied out of belongs
+ * to the OLD parent, and the insert stamps the new one's. Children keep theirs — their parents
+ * came along.
+ */
+export function renumberBlocks(doc: IModuleTreeNodeDoc, blocks: readonly IModuleTreeNodeDoc[]): IModuleTreeNodeDoc[] {
+  let max = 0;
+  (function scan(node: IModuleTreeNodeDoc) {
+    const match = /^node-(\d+)$/.exec(node.id);
+    if (match) max = Math.max(max, Number(match[1]));
+    for (const child of node.children ?? []) scan(child);
+  })(doc);
+  const fresh = (node: IModuleTreeNodeDoc, topLevel: boolean): IModuleTreeNodeDoc => {
+    max += 1;
+    const { slot, ...rest } = node;
+    return {
+      ...rest,
+      id: `node-${max}`,
+      ...(topLevel || slot === undefined ? {} : { slot }),
+      children: (node.children ?? []).map((child) => fresh(child, false)),
+    };
+  };
+  return blocks.map((block) => fresh(block, true));
+}
+
 /** replace/remove (fn → null) the node with `id`; untouched subtrees keep identity */
 function transformNode(
   node: IModuleTreeNodeDoc,
@@ -291,6 +339,47 @@ export class EditingSession {
     const at = insertionPoint ? { slot: insertionPoint.slot, index: insertionPoint.index } : undefined;
     this.mutate({ type: 'insert', nodeId: node.id, reference }, insertChildInDoc(doc, parentId, node, at), {
       selectedNodeId: node.id,
+      insertionPoint: null,
+    });
+  }
+
+  /**
+   * The blocks a copy takes, in document order: the picked forest (the yellow mode), or the blue
+   * branch whole. The page root is not a block — a blue selection on it copies nothing (picking
+   * it YELLOW copies its picked children, see pickedForest).
+   */
+  copySelection(): IModuleTreeNodeDoc[] {
+    const { doc, multiSelectedIds, selectedNodeId } = this.state;
+    if (!doc) return [];
+    if (multiSelectedIds.length) return pickedForest(doc, multiSelectedIds);
+    if (selectedNodeId && selectedNodeId !== doc.id) {
+      const branch = findNodeDoc(doc, selectedNodeId);
+      return branch ? [branch] : [];
+    }
+    return [];
+  }
+
+  /**
+   * Insert arriving blocks — freshly renumbered — into the place picked in the preview, or at the
+   * end of the selected node (the root when nothing is selected): the same aim as insertNode. The
+   * WHOLE paste is one action through the one channel, so one Ctrl+Z takes all of it back. The
+   * first pasted block gets selected, the picked place is consumed.
+   */
+  pasteNodes(blocks: readonly IModuleTreeNodeDoc[]): void {
+    const { doc, selectedNodeId, insertionPoint } = this.state;
+    if (!doc || !blocks.length) return;
+    const arriving = renumberBlocks(doc, blocks);
+    const parentId = insertionPoint?.parentId ?? selectedNodeId ?? doc.id;
+    if (!findNodeDoc(doc, parentId)) return;
+    let next: IPageDoc = doc;
+    arriving.forEach((block, index) => {
+      const at = insertionPoint
+        ? { slot: insertionPoint.slot, index: insertionPoint.index + index }
+        : undefined;
+      next = insertChildInDoc(next, parentId, block, at);
+    });
+    this.mutate({ type: 'paste', nodeId: arriving[0].id }, next, {
+      selectedNodeId: arriving[0].id,
       insertionPoint: null,
     });
   }
