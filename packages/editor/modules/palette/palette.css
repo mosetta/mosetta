@@ -96,23 +96,25 @@
   color: #18181b;
 }
 
-/* the action only exists once the preview named a place, and only surfaces on the row under the
-   pointer — a palette full of buttons reads as a wall */
+/* with a place waiting, the whole ROW is the trigger — the pointer says so */
+.palette--waiting .palette__item {
+  cursor: pointer;
+}
+
+/* not a button anymore — the WORDS of the pending insert (the "+"'s own relative language),
+   only on the row under the pointer: a palette full of badges reads as a wall */
 .palette__insert {
   margin-left: auto;
-  border: 0;
   border-radius: 4px;
   padding: 2px 8px;
   background: #2563eb;
   color: #ffffff;
-  font: inherit;
   font-size: 12px;
-  cursor: pointer;
+  white-space: nowrap;
   visibility: hidden;
 }
 
-.palette__item:hover .palette__insert,
-.palette__insert:focus-visible {
+.palette__item:hover .palette__insert {
   visibility: visible;
 }
 

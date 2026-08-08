@@ -137,12 +137,16 @@ function Palette() {
     groups.set(branch, [...(groups.get(branch) ?? []), component]);
   }
 
+  // the place speaks the preview's own relative words ("add before heading") — a raw node id
+  // answers a question nobody asked; the fallback covers points picked without a label
+  const placeWords = point ? (point.label ?? `insert into ${point.parentId}`) : '';
+
   // Always the same strip, whatever it says — a hint that appears and disappears would shift the
   // whole list under the pointer. The panel's own tab already says "Palette", so no title here.
   const hint = !state.doc
     ? 'Open a page draft to insert blocks'
     : point
-      ? `Pick a block to insert into ${point.parentId}`
+      ? `Pick a block to ${placeWords}`
       : 'Press “+” in the preview to choose where a block goes';
 
   return (
@@ -185,23 +189,27 @@ function Palette() {
             {!isCollapsed(branch) && (
               <ul className="palette__leaves">
                 {components.map((c) => (
+                  // with a place waiting, the ROW is the trigger — reaching for the badge on its
+                  // far side is pointing twice at the same choice. The badge stays as the words
+                  // only: it repeats where the block will go, in the "+"'s own relative language.
                   <li key={c.id}
                       className="palette__item"
                       data-component={c.id}
                       data-has-editor={c.hasEditor}
                       onMouseEnter={(e) => armPreview(c, e.currentTarget)}
-                      onMouseLeave={dropPreview}>
+                      onMouseLeave={dropPreview}
+                      onClick={point
+                        ? () => {
+                          dropPreview();
+                          void insert(c.id);
+                        }
+                        : undefined}>
                     <span className="palette__name">{c.reference.name}</span>
                     {point && (
-                      <button type="button"
-                              className="palette__insert"
-                              data-action="insert"
-                              onClick={() => {
-                                dropPreview();
-                                void insert(c.id);
-                              }}>
-                        insert into {point.parentId}
-                      </button>
+                      <span className="palette__insert"
+                            data-action="insert">
+                        {placeWords}
+                      </span>
                     )}
                   </li>
                 ))}

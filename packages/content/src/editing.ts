@@ -23,6 +23,9 @@ export interface IInsertionPoint {
   readonly slot: string;
   /** position among the children of THIS slot (children of other slots are not counted) */
   readonly index: number;
+  /** what the place calls itself, in the preview's own relative words ("add before heading") —
+   * whoever shows the pending insert repeats these words instead of naming raw node ids */
+  readonly label?: string;
 }
 
 export interface IEditingState {

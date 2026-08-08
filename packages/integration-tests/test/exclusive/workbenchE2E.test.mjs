@@ -268,20 +268,22 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the card\'s place is offered', () => q('[data-add-point="card:default:0"]') !== null);
 
     click(q('[data-add-point="card:default:0"]'));
-    await until('the palette offers to insert into the picked node', () => {
-      const button = q(`[data-component="${HEADING}"] [data-action="insert"]`);
-      return button && button.textContent.includes('insert into card');
+    // the badge and the hint repeat the "+"'s own relative words — never a raw node id
+    await until('the palette shows where the block will go, in the preview\'s words', () => {
+      const badge = q(`[data-component="${HEADING}"] [data-action="insert"]`);
+      return badge && badge.textContent.includes('add into card#default');
     });
     expect(q('[data-palette-hint="pick-component"]').textContent,
-      'and now asks for a block, naming the place').toContain('card');
+      'and now asks for a block, naming the place the same way').toContain('add into card#default');
     // one signal in two places: the picked container in the preview and the palette holding the
     // answer wear the same marching frame, and nothing else is left drawn on the overlay
     expect(q('[data-slot-target]'), 'the picked container is marked in the preview').toBeTruthy();
     expect(q('[data-palette-waiting="card:default"]'), 'and the palette is marked to match').toBeTruthy();
     expect(q('[data-outline="selected"]'), 'the rest of the overlay steps back').toBeNull();
 
-    // palette insert → module loaded through the holder, settings SEEDED from defaultSettings()
-    click(q(`[data-component="${HEADING}"] [data-action="insert"]`));
+    // palette insert → module loaded through the holder, settings SEEDED from defaultSettings().
+    // The ROW is the trigger (the badge is words, not a second target) — click the row itself
+    click(q(`[data-component="${HEADING}"]`));
     await until('node inserted + selected', () => q('[data-node-id="node-1"][data-selected]') !== null);
     await until('and it landed INSIDE the card, not at the root', () =>
       savedNode() !== undefined && JSON.parse(fs.readFileSync(draftFile, 'utf8'))

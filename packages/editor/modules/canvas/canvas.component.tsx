@@ -723,7 +723,14 @@ function Canvas() {
       index: number,
       title: string,
       target: TAddTarget = { of: 'container' },
-    ): IAddPoint => ({ key: `${parentId}:${slotName}:${index}`, title, at: { parentId, slot: slotName, index }, target });
+    ): IAddPoint => ({
+      key: `${parentId}:${slotName}:${index}`,
+      title,
+      // the title travels WITH the pick: whoever answers it (the palette) repeats the same
+      // relative words the "+" spoke, instead of translating the place back into node ids
+      at: { parentId, slot: slotName, index, label: title },
+      target,
+    });
       // A place next to a block, when there is no container to light up — the page root is not a
       // rendered slot — stands at that block's edge, as thick as a label. It spans the PAGE, not
       // the block it stands next to: the row belongs to the page, and a band as wide as the narrow
