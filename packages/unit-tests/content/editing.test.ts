@@ -255,6 +255,21 @@ describe('EditingSession: the Ctrl mode picks per element, and the modes exclude
     session.removeNode('card');
     expect(picked(session)).toEqual([]);
   });
+
+  it('a slot is a door: its toggle picks ALL its children, and releases them all', () => {
+    const session = open();
+    session.toggleMultiSelectSlot('card', 'default');
+    expect(picked(session), 'both default children joined, subtrees included').toEqual(['inner', 'second']);
+    session.toggleMultiSelectSlot('card', 'default');
+    expect(picked(session), 'all in → all out').toEqual([]);
+  });
+
+  it('a slot toggle with a partial pick completes it instead of releasing', () => {
+    const session = open();
+    session.toggleMultiSelect('inner');
+    session.toggleMultiSelectSlot('card', 'default');
+    expect(picked(session), 'any child missing → the rest join').toEqual(['inner', 'second']);
+  });
 });
 
 describe('EditingSession: copy takes the picked forest, paste is one step', () => {
@@ -352,6 +367,21 @@ describe('EditingSession: copy takes the picked forest, paste is one step', () =
     session.pasteNodes(blocks);
     const pasted = session.snapshot().doc!.children[2]; // other's sibling at the root
     expect('slot' in pasted, 'the old parent\'s slot means nothing here').toBe(false);
+  });
+
+  it('a paste in the yellow mode follows the LAST picked region — into its slot, after it', () => {
+    // picking a slot's children (the slot row is a door) and pasting therefore lands INTO that
+    // very slot, right after them — and the paste dissolves the yellow mode into blue
+    const session = open();
+    session.selectNode('leaf');
+    const blocks = session.copySelection();
+    session.toggleMultiSelectSlot('card', 'footer'); // picks second (card#footer)
+    session.pasteNodes(blocks);
+    const card = findIn(session, 'card');
+    expect(card.children.map((c) => c.slot ?? 'default'), 'the copy joined the footer after second')
+      .toEqual(['default', 'footer', 'footer']);
+    expect(session.snapshot().multiSelectedIds, 'the yellow mode dissolved into the pasted blue').toEqual([]);
+    expect(session.snapshot().selectedNodeId).toBe(card.children[2].id);
   });
 
   it('a paste into a picked place lands there, and the place is consumed', () => {

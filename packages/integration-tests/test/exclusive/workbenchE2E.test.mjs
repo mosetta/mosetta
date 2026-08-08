@@ -230,10 +230,12 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-edited-page="sandbox"]'), 'and the open draft stays open').toBeTruthy();
   });
 
-  it('tree: a named slot gets its own titled section, deeper than the default-slot children', () => {
+  it('tree: every slot gets its own titled section — the default one included', () => {
     const section = q('[data-slot="footer"]');
-    expect(section, 'the outline titles the slot itself').toBeTruthy();
+    expect(section, 'the outline titles the named slot').toBeTruthy();
     expect(section.textContent).toBe('#footer');
+    expect(q('[data-test-id="tree-slot-row"][data-slot="default"][data-slot-of="sandbox"]'),
+      'and the default slot is titled the same way').toBeTruthy();
     const pad = (sel) => Number(/(\d+)px/.exec(q(sel).getAttribute('style'))?.[1] ?? 0);
     expect(pad('[data-node-id="badge"]'), 'the slot child sits under its section, not next to the card')
       .toBeGreaterThan(pad('[data-node-id="card"]'));
@@ -528,6 +530,17 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // a second ctrl-click releases the branch whole
     agentPort.postMessage({ t: 'pick', nodeId: 'card', ctrl: true });
     await until('released with its children', () => q('[data-multi-selected]') === null);
+
+    // a SLOT ROW is a door to its children: ctrl+click on the card's #default picks node-1 (its
+    // only default child) — the parent itself is untouched, and the row lights when all are in
+    const slotRow = () => q('[data-test-id="tree-slot-row"][data-slot="default"][data-slot-of="card"]');
+    expect(slotRow(), 'the default slot is titled like any named one').toBeTruthy();
+    slotRow().dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    await until('the slot\'s children are picked through the door', () => q('[data-node-id="node-1"][data-multi-selected]') !== null);
+    expect(slotRow().getAttribute('data-multi-selected'), 'the slot row lights — all its children are in').toBe('true');
+    expect(q('[data-node-id="card"][data-multi-selected]'), 'the parent itself is untouched').toBeNull();
+    slotRow().dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    await until('and the same door releases them', () => q('[data-node-id="node-1"][data-multi-selected]') === null);
 
     // the tree speaks through the same door: ctrl-click a row, the canvas mirrors it
     q('[data-node-id="node-1"]').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, ctrlKey: true }));

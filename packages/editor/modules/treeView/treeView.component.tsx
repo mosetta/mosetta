@@ -27,19 +27,37 @@ function TreeView() {
   }
 
   const doc = state.doc;
-  // children of the default slot hang directly under their parent; every NAMED slot gets its own
-  // titled section, so the outline shows WHERE a node sits, not just that it has a name
+  // EVERY slot with children gets its own titled section — the default one included: the outline
+  // shows WHERE a node sits, always. A slot row is not a node; it is a DOOR to its children —
+  // a Ctrl-click on it picks (or releases) all of them, the row lights when every one is in.
   const NodeRow = ({ node, depth }: { node: IModuleTreeNodeDoc; depth: number }) => {
     const children = node.children ?? [];
     const inDefaultSlot = (child: IModuleTreeNodeDoc) => !child.slot || child.slot === DEFAULT_SLOT;
-    const named = new Map<string, IModuleTreeNodeDoc[]>();
+    const sections = new Map<string, IModuleTreeNodeDoc[]>();
     for (const child of children) {
-      if (inDefaultSlot(child)) continue;
-      named.set(child.slot!, [...(named.get(child.slot!) ?? []), child]);
+      const slotName = inDefaultSlot(child) ? DEFAULT_SLOT : child.slot!;
+      sections.set(slotName, [...(sections.get(slotName) ?? []), child]);
     }
     // the SAME language as the canvas: blue = the ordinary selection, yellow = the Ctrl mode.
     // Pickedness is per element (a flat set): a row is lit iff ITS node is picked
     const inMulti = state.multiSelectedIds.includes(node.id);
+    const slotRow = (slotName: string, kids: IModuleTreeNodeDoc[]) => {
+      const allPicked = kids.every((kid) => state.multiSelectedIds.includes(kid.id));
+      return (
+        <div className={`tree-view__slot${allPicked ? ' tree-view__slot--multi' : ''}`}
+             data-test-id="tree-slot-row"
+             data-slot={slotName}
+             data-slot-of={node.id}
+             data-multi-selected={allPicked || undefined}
+             style={{ paddingLeft: `${8 + (depth + 1) * 14}px` }}
+             onClick={(e) => {
+               e.stopPropagation();
+               if (e.ctrlKey || e.metaKey) session.toggleMultiSelectSlot(node.id, slotName);
+             }}>
+          #{slotName}
+        </div>
+      );
+    };
     return (
       <>
         <div className={`tree-view__node${state.selectedNodeId === node.id ? ' tree-view__node--selected' : ''}${inMulti ? ' tree-view__node--multi' : ''}`}
@@ -69,16 +87,9 @@ function TreeView() {
             </button>
           )}
         </div>
-        {children.filter(inDefaultSlot).map((c) => (
-          <NodeRow key={c.id}
-                   node={c}
-                   depth={depth + 1} />
-        ))}
-        {[...named].map(([slot, slotChildren]) => (
+        {[...sections].map(([slot, slotChildren]) => (
           <Fragment key={slot}>
-            <div className="tree-view__slot"
-                 data-slot={slot}
-                 style={{ paddingLeft: `${8 + (depth + 1) * 14}px` }}>#{slot}</div>
+            {slotRow(slot, slotChildren)}
             {slotChildren.map((c) => (
               <NodeRow key={c.id}
                        node={c}

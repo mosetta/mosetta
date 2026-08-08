@@ -52,12 +52,27 @@
   background: #fde047;
 }
 
-/* a named slot's section title — the children under it live in that slot, not in the default one */
+/* a slot's section title (the default one included) — the children under it live in that slot.
+   Not a node, but a DOOR: a Ctrl-click passes to its children, so it takes the mode's colours */
 .tree-view__slot {
   color: #71717a;
   font-size: 11px;
   padding: 2px 8px;
   letter-spacing: 0.02em;
+  border-radius: 4px;
+}
+
+.tree-view__slot--multi {
+  background: #fef08a;
+}
+
+.tree-view--ctrl .tree-view__slot:hover {
+  background: #fef9c3;
+  cursor: pointer;
+}
+
+.tree-view--ctrl .tree-view__slot--multi:hover {
+  background: #fde047;
 }
 
 /* destructive action, so it stays out of sight until the row is under the pointer (or the button

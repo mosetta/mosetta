@@ -83,6 +83,18 @@ function subtreeIds(node: IModuleTreeNodeDoc): string[] {
   return [node.id, ...(node.children ?? []).flatMap(subtreeIds)];
 }
 
+/** the picked nodes that START a region (their parent is not picked), in document order */
+function pickedRegionStarts(doc: IModuleTreeNodeDoc, picked: readonly string[]): string[] {
+  const starts: string[] = [];
+  const walk = (node: IModuleTreeNodeDoc, parentPicked: boolean): void => {
+    const isPicked = picked.includes(node.id);
+    if (isPicked && !parentPicked) starts.push(node.id);
+    for (const child of node.children ?? []) walk(child, isPicked);
+  };
+  for (const child of doc.children ?? []) walk(child, false);
+  return starts;
+}
+
 /** the node holding `id` among its children — null for the root itself and for unknown ids */
 function findParentNode(root: IModuleTreeNodeDoc, id: string): IModuleTreeNodeDoc | null {
   for (const child of root.children ?? []) {
@@ -294,6 +306,25 @@ export class EditingSession {
     this.set({ ...this.state, multiSelectedIds: picked, selectedNodeId: null, insertionPoint: null });
   }
 
+  /**
+   * A Ctrl-click on a SLOT ROW: the slot is not a node, it is a DOOR to its children — the
+   * gesture passes through. Any child missing → all of them join (subtrees included); all of
+   * them already in → all of them leave.
+   */
+  toggleMultiSelectSlot(parentId: string, slot: string): void {
+    const { doc, multiSelectedIds } = this.state;
+    if (!doc) return;
+    const parent = findNodeDoc(doc, parentId);
+    if (!parent) return;
+    const kids = (parent.children ?? []).filter((child) => (child.slot ?? DEFAULT_SLOT) === slot);
+    if (!kids.length) return;
+    const families = kids.flatMap(subtreeIds);
+    const picked = kids.every((kid) => multiSelectedIds.includes(kid.id))
+      ? multiSelectedIds.filter((id) => !families.includes(id))
+      : [...multiSelectedIds, ...families.filter((id) => !multiSelectedIds.includes(id))];
+    this.set({ ...this.state, multiSelectedIds: picked, selectedNodeId: null, insertionPoint: null });
+  }
+
   /** the preview is handed back to the visitor, or taken back for editing */
   setInspecting(inspecting: boolean): void {
     this.set({ ...this.state, inspecting, ...(inspecting ? {} : { insertionPoint: null }) });
@@ -319,8 +350,9 @@ export class EditingSession {
       ...this.state,
       ...rest,
       doc: recorded,
-      // a node the edit removed cannot stay picked
-      multiSelectedIds: this.state.multiSelectedIds.filter((node) => findNodeDoc(recorded, node) !== null),
+      // a node the edit removed cannot stay picked; rest may hand the set over (a paste clears it)
+      multiSelectedIds: (rest.multiSelectedIds ?? this.state.multiSelectedIds)
+        .filter((node) => findNodeDoc(recorded, node) !== null),
       dirty: true,
     });
   }
@@ -379,33 +411,47 @@ export class EditingSession {
    * The first pasted block gets selected, the picked place is consumed.
    */
   pasteNodes(blocks: readonly IModuleTreeNodeDoc[]): void {
-    const { doc, selectedNodeId, insertionPoint } = this.state;
+    const { doc, selectedNodeId, multiSelectedIds, insertionPoint } = this.state;
     if (!doc || !blocks.length) return;
     const arriving = renumberBlocks(doc, blocks);
-    let next: IPageDoc = doc;
-    if (insertionPoint && findNodeDoc(doc, insertionPoint.parentId)) {
+    // right AFTER the anchor node, in its own slot — the one spot the document vouches for
+    const allAfter = (anchorId: string): IPageDoc | null => {
+      const anchor = findNodeDoc(doc, anchorId);
+      const parent = anchor ? findParentNode(doc, anchorId) : null;
+      if (!anchor || !parent) return null;
+      const slotName = anchor.slot ?? DEFAULT_SLOT;
+      const siblings = (parent.children ?? []).filter((child) => (child.slot ?? DEFAULT_SLOT) === slotName);
+      const position = siblings.findIndex((child) => child.id === anchorId) + 1;
+      let acc: IPageDoc = doc;
       arriving.forEach((block, index) => {
-        next = insertChildInDoc(next, insertionPoint.parentId, block, {
+        acc = insertChildInDoc(acc, parent.id, block, { slot: slotName, index: position + index });
+      });
+      return acc;
+    };
+    let next: IPageDoc | null = null;
+    if (insertionPoint && findNodeDoc(doc, insertionPoint.parentId)) {
+      next = doc;
+      arriving.forEach((block, index) => {
+        next = insertChildInDoc(next!, insertionPoint.parentId, block, {
           slot: insertionPoint.slot,
           index: insertionPoint.index + index,
         });
       });
-    } else {
-      const selected = selectedNodeId && selectedNodeId !== doc.id ? findNodeDoc(doc, selectedNodeId) : null;
-      const parent = selected ? findParentNode(doc, selected.id) : null;
-      if (selected && parent) {
-        const slotName = selected.slot ?? DEFAULT_SLOT;
-        const siblings = (parent.children ?? []).filter((child) => (child.slot ?? DEFAULT_SLOT) === slotName);
-        const position = siblings.findIndex((child) => child.id === selected.id) + 1;
-        arriving.forEach((block, index) => {
-          next = insertChildInDoc(next, parent.id, block, { slot: slotName, index: position + index });
-        });
-      } else {
-        for (const block of arriving) next = insertChildInDoc(next, doc.id, block);
-      }
+    } else if (multiSelectedIds.length) {
+      // the yellow mode has no blue anchor: the paste follows the LAST picked region — so
+      // picking a slot's children and pasting lands into that very slot, after them
+      const starts = pickedRegionStarts(doc, multiSelectedIds);
+      next = starts.length ? allAfter(starts[starts.length - 1]) : null;
+    } else if (selectedNodeId && selectedNodeId !== doc.id) {
+      next = allAfter(selectedNodeId);
+    }
+    if (next === null) {
+      next = doc;
+      for (const block of arriving) next = insertChildInDoc(next, doc.id, block);
     }
     this.mutate({ type: 'paste', nodeId: arriving[0].id }, next, {
       selectedNodeId: arriving[0].id,
+      multiSelectedIds: [],
       insertionPoint: null,
     });
   }
@@ -420,17 +466,9 @@ export class EditingSession {
   removeSelection(): void {
     const { doc, multiSelectedIds, selectedNodeId, insertionPoint } = this.state;
     if (!doc) return;
-    const starts: string[] = [];
-    if (multiSelectedIds.length) {
-      const walk = (node: IModuleTreeNodeDoc, parentPicked: boolean): void => {
-        const isPicked = multiSelectedIds.includes(node.id);
-        if (isPicked && !parentPicked) starts.push(node.id);
-        for (const child of node.children ?? []) walk(child, isPicked);
-      };
-      for (const child of doc.children ?? []) walk(child, false);
-    } else if (selectedNodeId && selectedNodeId !== doc.id && findNodeDoc(doc, selectedNodeId)) {
-      starts.push(selectedNodeId);
-    }
+    const starts: string[] = multiSelectedIds.length
+      ? pickedRegionStarts(doc, multiSelectedIds)
+      : (selectedNodeId && selectedNodeId !== doc.id && findNodeDoc(doc, selectedNodeId) ? [selectedNodeId] : []);
     if (!starts.length) return;
     let next: IPageDoc = doc;
     for (const id of starts) next = removeNodeFromDoc(next, id);
