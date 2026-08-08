@@ -13,9 +13,9 @@ import { ReactNode, useMemo, useSyncExternalStore } from 'react';
 import type { IModuleReference, IModuleTreeNode } from '@distrojs/core';
 import { DI_CONTAINER_TOKEN, DiContainer } from '@distrojs/di';
 import { useDi } from './di';
-import { ProvidedContext } from './ProvidedContext';
-import { parseReference } from './moduleReference';
-import { previewSlots, slotKey, SlotMarker } from './previewSlots';
+import { ProvidedContext } from '../utils/ProvidedContext';
+import { parseReference } from '../utils/moduleReference';
+import { previewSlots, slotKey, SlotMarker } from '../utils/previewSlots';
 
 export interface IProvidedChild {
   readonly slot: string;

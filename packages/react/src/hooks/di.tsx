@@ -2,7 +2,7 @@
 // contexts (ProvidedContext), living in the root entry with everything that depends on it.
 import { DiContainer, IWithDi, MultiDiToken, SingleDiToken } from '@distrojs/di';
 import { ReactNode } from 'react';
-import { ProvidedContext } from './ProvidedContext';
+import { ProvidedContext } from '../utils/ProvidedContext';
 
 const DiContext = new ProvidedContext<DiContainer>('di');
 

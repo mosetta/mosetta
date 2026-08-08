@@ -12,7 +12,7 @@
 // itself: the preview bridge WORKS inside a full-app preview and is only a description card in
 // a palette specimen.
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
-import { useDi } from '../di';
+import { useDi } from './di';
 import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
 import type { TPreviewType } from '@distrojs/runtime/client';
 

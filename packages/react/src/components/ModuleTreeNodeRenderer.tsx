@@ -1,13 +1,13 @@
-import { INodePointer, IProvidedChild, nodeStatesOf, ProvideNode } from '../NodeContext';
+import { INodePointer, IProvidedChild, nodeStatesOf, ProvideNode } from '../hooks/NodeContext';
 import { useHydrated } from '../hooks/clientState';
 import { usePageOf } from '../hooks/usePage';
-import { IComponentModule } from '../definers';
+import { IComponentModule } from '../utils/definers';
 import { ComponentErrorHandler } from './ComponentErrorHandler';
 import { memo, Suspense, useEffect, useMemo } from 'react';
 import { IWithModuleTreeNode } from '@distrojs/core';
 import { useModule } from '../hooks/useModule';
 import { DI_CONTAINER_TOKEN, IWithDi } from '@distrojs/di';
-import { ProvideDi, useDi } from '../di';
+import { ProvideDi, useDi } from '../hooks/di';
 import { isNodeServerRendered, PAGE_MANAGER_TOKEN } from '@distrojs/runtime/client';
 import type { ISsrFlags } from '@distrojs/runtime/client';
 

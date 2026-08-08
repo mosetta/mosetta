@@ -5,12 +5,12 @@
 // construction. The subpaths that remain (`/start`, `/ssr`, `/server-action`) stay out for
 // closure reasons — react-dom and the action client must not ride into every block — and they
 // link THIS artifact externally.
-export * from './definers';
-export * from './di';
-export * from './ProvidedContext';
-export * from './NodeContext';
-export * from './moduleReference';
-export * from './previewSlots';
+export * from './utils/definers';
+export * from './hooks/di';
+export * from './utils/ProvidedContext';
+export * from './hooks/NodeContext';
+export * from './utils/moduleReference';
+export * from './utils/previewSlots';
 export * from './hooks/clientState';
 export * from './hooks/usePage';
 export * from './hooks/usePreviewType';
@@ -18,6 +18,6 @@ export * from './hooks/useSettingsDraft';
 export * from './hooks/useModule';
 export * from './hooks/useAddToHead';
 export * from './hooks/useLocalStorageKey';
-export { ModuleTreeRoot, ModuleTreeNodeRenderer, NODE_ID_ATTRIBUTE } from './tree/ModuleTreeNodeRenderer';
-export { DefaultRootComponent } from './tree/DefaultRootComponent';
-export { ComponentErrorHandler } from './tree/ComponentErrorHandler';
+export { ModuleTreeRoot, ModuleTreeNodeRenderer, NODE_ID_ATTRIBUTE } from './components/ModuleTreeNodeRenderer';
+export { DefaultRootComponent } from './components/DefaultRootComponent';
+export { ComponentErrorHandler } from './components/ComponentErrorHandler';

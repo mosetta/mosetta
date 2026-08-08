@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react';
-import { useDi } from '../di';
+import { useDi } from './di';
 import { PAGE_MANAGER_TOKEN, PageManager } from '@distrojs/runtime/client';
 import type { IPage } from '@distrojs/core';
 

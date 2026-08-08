@@ -122,4 +122,3 @@ export function defineFallbackModule<TSettings>(module: IFallbackModule<TSetting
   return module;
 }
 
-export type { IWithChildren } from './commonModels';

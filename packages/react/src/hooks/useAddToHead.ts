@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useDi } from '../di';
+import { useDi } from './di';
 import { HEAD_WRITER_TOKEN, IHeadWriter, RESERVED_HEAD_KEYS } from '@distrojs/runtime/client';
 
 // Modules write head tags DURING RENDER — on the server the tag must land in the per-request

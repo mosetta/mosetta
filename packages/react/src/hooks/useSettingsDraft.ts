@@ -1,7 +1,7 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import { SingleDiToken } from '@distrojs/di';
 import { PARENT_DI_TOKEN } from '@distrojs/runtime/client';
-import { useDi } from '../di';
+import { useDi } from './di';
 
 // The `.editor.tsx` facet contract: the HOST owns the draft of the edited node's settings, the
 // facet form reads it and mutates through `update(patch)` (shallow merge). Save and validation

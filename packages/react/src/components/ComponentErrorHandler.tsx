@@ -1,14 +1,14 @@
-import { Component, ErrorInfo, useMemo } from 'react';
-import { IWithChildren } from '../commonModels';
-import { INodePointer, IWithError, nodeStatesOf, ProvideNode } from '../NodeContext';
+import { Component, ErrorInfo, PropsWithChildren, useMemo } from 'react';
+
+import { INodePointer, IWithError, nodeStatesOf, ProvideNode } from '../hooks/NodeContext';
 import { usePage } from '../hooks/usePage';
-import { IFallbackModule } from '../definers';
-import { useDi } from '../di';
+import { IFallbackModule } from '../utils/definers';
+import { useDi } from '../hooks/di';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import { MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
 import type { IWithModuleTreeNode } from '@distrojs/core';
 
-type TBoundaryProps = IWithChildren & IWithModuleTreeNode & { ssrRendered: boolean };
+type TBoundaryProps = PropsWithChildren & IWithModuleTreeNode & { ssrRendered: boolean };
 
 function FallbackRenderer({ error, moduleTreeNode, ssrRendered }: IWithError & Omit<TBoundaryProps, 'children'>) {
   const page = usePage();
