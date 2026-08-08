@@ -5,7 +5,7 @@
 // draft being edited, and WRITING that draft out belongs to a service alongside it (the editor's
 // EditingAutosave) — not to this class, and not to whichever panel happens to be open.
 import { DiContainer, SingleDiToken } from '@distrojs/di';
-import { DEFAULT_SLOT, IModuleTreeNodeDoc, IPageDoc } from './model';
+import { DEFAULT_SLOT, IModuleTreeNodeDoc, IPageAction, IPageDoc, PAGE_HISTORY_LIMIT } from './model';
 
 /**
  * Where the next block goes, as picked in the preview: a place inside a parent's slot, at a
@@ -125,6 +125,17 @@ export function removeNodeFromDoc(doc: IPageDoc, id: string): IPageDoc {
   return transformNode(doc, id, () => null) as IPageDoc;
 }
 
+/**
+ * Record a mutation in the draft itself: `next` gets a history entry holding the action and the
+ * page as it was before, capped at PAGE_HISTORY_LIMIT (the oldest step falls off). The snapshot
+ * goes in with its own history stripped — entries never nest.
+ */
+export function recordAction(prev: IPageDoc, action: IPageAction, next: IPageDoc): IPageDoc {
+  const { history: _prior, ...before } = prev;
+  const history = [...(prev.history ?? []), { action, before }].slice(-PAGE_HISTORY_LIMIT);
+  return { ...next, history };
+}
+
 /** next `node-<n>` id not colliding with ANY existing id in the doc */
 export function nextNodeId(doc: IModuleTreeNodeDoc): string {
   let max = 0;
@@ -190,15 +201,26 @@ export class EditingSession {
     this.set({ ...this.state, insertionPoint: point });
   }
 
+  /**
+   * THE mutation channel: every change to the page tree passes through here, and here alone the
+   * draft learns its history — the action plus the page as it was before (recordAction). One
+   * doorway is what lets copy/paste and undo/redo manipulate edits instead of growing their own.
+   */
+  private mutate(action: IPageAction, next: IPageDoc, rest: Partial<IEditingState> = {}): void {
+    const { doc } = this.state;
+    if (!doc) return;
+    this.set({ ...this.state, ...rest, doc: recordAction(doc, action, next), dirty: true });
+  }
+
   updateNodeSettings(id: string, patch: Record<string, unknown>): void {
     if (!this.state.doc) return;
-    this.set({ ...this.state, doc: updateNodeSettingsInDoc(this.state.doc, id, patch), dirty: true });
+    this.mutate({ type: 'settings', nodeId: id }, updateNodeSettingsInDoc(this.state.doc, id, patch));
   }
 
   /** toggle the node-level ssr flag (root: enable page SSR; deeper: opt the branch out) */
   setNodeSsr(id: string, ssr: boolean | undefined): void {
     if (!this.state.doc) return;
-    this.set({ ...this.state, doc: setNodeSsrInDoc(this.state.doc, id, ssr), dirty: true });
+    this.mutate({ type: 'ssr', nodeId: id }, setNodeSsrInDoc(this.state.doc, id, ssr));
   }
 
   /**
@@ -212,27 +234,20 @@ export class EditingSession {
     const node: IModuleTreeNodeDoc = { id: nextNodeId(doc), reference, settings, children: [] };
     const parentId = insertionPoint?.parentId ?? selectedNodeId ?? doc.id;
     const at = insertionPoint ? { slot: insertionPoint.slot, index: insertionPoint.index } : undefined;
-    this.set({
-      ...this.state,
-      doc: insertChildInDoc(doc, parentId, node, at),
+    this.mutate({ type: 'insert', nodeId: node.id, reference }, insertChildInDoc(doc, parentId, node, at), {
       selectedNodeId: node.id,
       insertionPoint: null,
-      dirty: true,
     });
   }
 
   removeNode(id: string): void {
     const { doc, selectedNodeId, insertionPoint } = this.state;
     if (!doc || doc.id === id) return;
-    this.set({
-      ...this.state,
-      doc: removeNodeFromDoc(doc, id),
+    const next = removeNodeFromDoc(doc, id);
+    this.mutate({ type: 'remove', nodeId: id }, next, {
       selectedNodeId: selectedNodeId === id ? doc.id : selectedNodeId,
       // the picked place lived inside what just left
-      insertionPoint: insertionPoint && findNodeDoc(removeNodeFromDoc(doc, id), insertionPoint.parentId)
-        ? insertionPoint
-        : null,
-      dirty: true,
+      insertionPoint: insertionPoint && findNodeDoc(next, insertionPoint.parentId) ? insertionPoint : null,
     });
   }
 

@@ -6,6 +6,7 @@ import {
   CANONICAL_REFERENCE_RE,
   ENTITY_NAME_RE,
   IModuleTreeNodeDoc,
+  PAGE_HISTORY_LIMIT,
 } from './model';
 
 export function createContentSchemas(z: typeof Z) {
@@ -30,7 +31,7 @@ export function createContentSchemas(z: typeof Z) {
     ssr: z.boolean().optional(),
   }));
 
-  const pageDoc = z.object({
+  const pageBody = z.object({
     id: z.string().min(1),
     reference: canonicalReference,
     pattern: z.string().regex(/^\//, 'route pattern must start with /'),
@@ -39,6 +40,18 @@ export function createContentSchemas(z: typeof Z) {
     settings: settings.optional(),
     children: z.array(treeNode),
     ssr: z.boolean().optional(),
+  });
+
+  const pageAction = z.object({
+    type: z.enum(['insert', 'remove', 'settings', 'ssr']),
+    nodeId: z.string().min(1),
+    reference: canonicalReference.optional(),
+  });
+
+  // history is DECLARED here for the same reason ssr is: zod strips unknown keys, and every save
+  // would silently lose it otherwise. A snapshot is a page WITHOUT history — entries never nest.
+  const pageDoc = pageBody.extend({
+    history: z.array(z.object({ action: pageAction, before: pageBody })).max(PAGE_HISTORY_LIMIT).optional(),
   });
 
   const prefabDoc = z.object({

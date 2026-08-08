@@ -3,6 +3,7 @@
 // #footer" is not "third child".
 import { describe, expect, it } from 'vitest';
 import { EditingSession, insertChildInDoc } from '../../content/src/editing';
+import { PAGE_HISTORY_LIMIT } from '../../content/src/model';
 import type { IModuleTreeNodeDoc, IPageDoc } from '../../content/src/model';
 
 const node = (id: string, slot?: string): IModuleTreeNodeDoc => ({ id, reference: `_ns_shop_t_component_n_${id}_v_0_0_1`, children: [], ...(slot ? { slot } : {}) });
@@ -117,5 +118,67 @@ describe('EditingSession: the place picked in the preview', () => {
     session.setInsertionPoint({ parentId: 'card', slot: 'footer', index: 0 });
     session.removeNode('other');
     expect(session.snapshot().insertionPoint?.parentId).toBe('card');
+  });
+});
+
+describe('EditingSession: the draft carries its own history', () => {
+  // every tree mutation goes through ONE channel, and that channel records what was done plus the
+  // page as it was before — the substrate copy/paste and undo/redo will manipulate (EDITOR-UNDO-1)
+  const open = () => {
+    const session = new EditingSession();
+    session.openPage('home', 2, page([node('card')]));
+    return session;
+  };
+
+  it('a mutation appends {action, before}: what was done, to the tree that no longer is', () => {
+    const session = open();
+    const before = session.snapshot().doc!;
+    session.updateNodeSettings('card', { title: 'hi' });
+
+    const history = session.snapshot().doc!.history!;
+    expect(history).toHaveLength(1);
+    expect(history[0].action).toEqual({ type: 'settings', nodeId: 'card' });
+    expect(history[0].before.children, 'the snapshot is the page as it stood').toEqual(before.children);
+  });
+
+  it('every mutator speaks through the channel — each kind leaves its own record', () => {
+    const session = open();
+    session.selectNode('card');
+    session.insertNode('_ns_shop_t_component_n_text_v_0_0_1', {});
+    const inserted = session.snapshot().selectedNodeId!;
+    session.setNodeSsr('card', false);
+    session.removeNode(inserted);
+
+    expect(session.snapshot().doc!.history!.map((h) => h.action.type)).toEqual(['insert', 'ssr', 'remove']);
+    expect(session.snapshot().doc!.history![0].action.reference, 'an insert names what went in')
+      .toBe('_ns_shop_t_component_n_text_v_0_0_1');
+  });
+
+  it('snapshots never nest: a recorded page carries no history of its own', () => {
+    const session = open();
+    session.updateNodeSettings('card', { a: 1 });
+    session.updateNodeSettings('card', { b: 2 });
+    const history = session.snapshot().doc!.history!;
+    expect(history).toHaveLength(2);
+    expect('history' in history[1].before, 'or the JSON would grow without bound').toBe(false);
+  });
+
+  it(`the buffer holds ${PAGE_HISTORY_LIMIT} steps — the oldest falls off`, () => {
+    const session = open();
+    for (let i = 0; i < PAGE_HISTORY_LIMIT + 5; i += 1) session.updateNodeSettings('card', { step: i });
+    const history = session.snapshot().doc!.history!;
+    expect(history).toHaveLength(PAGE_HISTORY_LIMIT);
+    expect(history[history.length - 1].before.children[0].settings, 'the newest step is the last edit before this one')
+      .toEqual({ step: PAGE_HISTORY_LIMIT + 3 });
+    expect(history[0].before.children[0].settings, 'five steps have fallen off the front')
+      .toEqual({ step: 4 });
+  });
+
+  it('selection and inspection are not edits — nothing is recorded', () => {
+    const session = open();
+    session.selectNode('card');
+    session.setInspecting(false);
+    session.setInsertionPoint(null);
+    expect(session.snapshot().doc!.history).toBeUndefined();
   });
 });

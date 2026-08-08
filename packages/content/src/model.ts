@@ -36,12 +36,33 @@ export interface IModuleTreeNodeDoc {
   readonly ssr?: boolean;
 }
 
+// What was done to a page tree — the unit the draft's history is made of. One entry per mutation,
+// structured so a history UI can list it and an undo can act on it without parsing prose.
+export interface IPageAction {
+  readonly type: 'insert' | 'remove' | 'settings' | 'ssr';
+  readonly nodeId: string;
+  /** insert only: the module that went in */
+  readonly reference?: string;
+}
+
+/** one step of a draft's history: the action, and the page as it was BEFORE it */
+export interface IPageHistoryEntry {
+  readonly action: IPageAction;
+  /** its own history stripped — entries never nest, or the JSON would grow without bound */
+  readonly before: Omit<IPageDoc, 'history'>;
+}
+
+/** how many steps a draft remembers; the oldest falls off, keeping the JSON bounded */
+export const PAGE_HISTORY_LIMIT = 20;
+
 // A page revision document — the exact flat shape the render path consumes (public/pages/<name>.json).
 export interface IPageDoc extends IModuleTreeNodeDoc {
   /** route pattern; versioned WITH the doc so publishing changes the route atomically */
   readonly pattern: string;
   readonly fallback?: string;
   readonly devOnly?: boolean;
+  /** the draft's working memory (undo/redo); publish strips it — a published page carries none */
+  readonly history?: readonly IPageHistoryEntry[];
 }
 
 // A prefab revision document. `type` lives in the meta, not here.

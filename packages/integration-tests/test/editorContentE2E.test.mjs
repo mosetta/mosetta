@@ -128,6 +128,23 @@ describe('editor content API e2e (real workerd)', () => {
     expect((await ok('loadPage', { name: 'landing', rev: 1 })).page.doc.pattern, 'history readable').toBe('/landing');
   });
 
+  it('a draft keeps its history through save; publish strips it from the revision', async () => {
+    // history is the draft's working memory (EDITOR-UNDO-1): the schema must DECLARE it (zod strips
+    // unknown keys — an undeclared field would silently vanish on every save), and publish must
+    // shed it — the published revision is immutable and seeds every future draft
+    const draft = await ok('createPageDraft', { name: 'landing' });
+    const entry = { action: { type: 'settings', nodeId: 'c1' }, before: { ...page, pattern: '/landing-v2' } };
+    const edited = { ...page, pattern: '/landing-v2', history: [entry] };
+    await ok('savePageDraft', { name: 'landing', rev: draft.rev, page: edited });
+    expect(readDisk('pages', 'landing', 'versions', `${draft.rev}.json`).history,
+      'the saved draft carries its history — zod did not strip it').toEqual([entry]);
+
+    expect((await ok('publishPage', { name: 'landing', rev: draft.rev })).live).toBe(draft.rev);
+    const published = readDisk('pages', 'landing', 'versions', `${draft.rev}.json`);
+    expect('history' in published, 'the published revision is clean').toBe(false);
+    expect(published.pattern, 'and is otherwise the page that was saved').toBe('/landing-v2');
+  });
+
   it('rejects a live route-pattern conflict on publish', async () => {
     // pattern uniqueness among OTHER live pages is a strict publish rule
     await ok('createPage', { name: 'clone', page: { ...page, id: 'clone', pattern: '/landing-v2' } });

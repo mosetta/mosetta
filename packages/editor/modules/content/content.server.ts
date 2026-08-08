@@ -258,7 +258,10 @@ class PublishPageAction extends ContentAction<{ name: string; rev: number }, { l
   // been hand-edited on disk), every reference must exist in the catalog, and the route pattern must
   // be unique among the OTHER live pages.
   protected async run({ name, rev }: { name: string; rev: number }) {
-    const { doc } = await this.content.load<IPageDoc>('pages', name, rev);
+    const { doc: stored } = await this.content.load<IPageDoc>('pages', name, rev);
+    // the draft's history is working memory, not content: what goes live (and gets validated)
+    // is the page without it — a published revision starts every future draft clean
+    const { history, ...doc } = stored;
     const issues: string[] = [];
 
     const shape = this.schemas.pageDoc.safeParse(doc);
@@ -276,6 +279,8 @@ class PublishPageAction extends ContentAction<{ name: string; rev: number }, { l
     }
 
     if (issues.length) throw new PublishValidationError(issues);
+    // strip while the revision is still a draft — one write later and it is immutable
+    if (history) await this.content.saveDraft('pages', name, rev, doc);
     await this.content.publish('pages', name, rev);
     return { live: rev };
   }

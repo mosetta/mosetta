@@ -492,8 +492,12 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     click(q('[data-outline-corner="badge"] [data-action="remove-node"]'));
     await until('the block left the draft', () => q('[data-node-id="badge"]') === null);
-    await until('and the removal reached disk on the next lull', () =>
-      !JSON.stringify(JSON.parse(fs.readFileSync(draftFile, 'utf8'))).includes('"badge"'));
+    // only the TREE must have let the block go — the draft's history legitimately remembers it
+    // (the removal itself is recorded with a before-snapshot that still holds "badge")
+    await until('and the removal reached disk on the next lull', () => {
+      const { history: _history, ...tree } = JSON.parse(fs.readFileSync(draftFile, 'utf8'));
+      return !JSON.stringify(tree).includes('"badge"');
+    });
     click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 
