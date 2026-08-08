@@ -84,6 +84,16 @@ export function isMultiSelected(doc: IModuleTreeNodeDoc, roots: readonly string[
   });
 }
 
+/**
+ * The roots that cover everything under `root` EXCEPT the subtree at `id`: the branch splits into
+ * the sibling branches along the path down to it. Selection is branch-granular — a node minus one
+ * child is not representable — so the nodes on the path itself (root included) fall out with it.
+ */
+function carveSubtree(root: IModuleTreeNodeDoc, id: string): string[] {
+  if (root.id === id) return [];
+  return (root.children ?? []).flatMap((child) => (findNodeDoc(child, id) ? carveSubtree(child, id) : [child.id]));
+}
+
 /** replace/remove (fn → null) the node with `id`; untouched subtrees keep identity */
 function transformNode(
   node: IModuleTreeNodeDoc,
@@ -219,17 +229,25 @@ export class EditingSession {
   }
 
   /**
-   * A Ctrl-click: the branch under `id` joins the multi-selection whole, or leaves it whole if it
-   * was the picked root. The three modes are exclusive BY THE SESSION, not by the widgets: the
-   * yellow pick clears the blue selection and the pending insertion point, whoever sent it.
+   * A Ctrl-click: an UNSELECTED node joins with its whole branch; a SELECTED one — picked root or
+   * covered descendant alike — loses the selection with its children. A covered descendant is not
+   * a second root: adding one made the canvas draw a nested frame the tree could not show, and
+   * releasing the outer branch then left the inner pick behind — the two views fell out of step.
+   * The three modes are exclusive BY THE SESSION, not by the widgets: the yellow pick clears the
+   * blue selection and the pending insertion point, whoever sent it.
    */
   toggleMultiSelect(id: string): void {
     const { doc, multiSelectedIds } = this.state;
     if (!doc) return;
     const branch = findNodeDoc(doc, id);
     if (!branch) return;
-    const roots = multiSelectedIds.includes(id)
-      ? multiSelectedIds.filter((root) => root !== id)
+    const roots = isMultiSelected(doc, multiSelectedIds, id)
+      // deselect the element and its children: whichever root covers it splits into what remains
+      ? multiSelectedIds.flatMap((root) => {
+        const covering = findNodeDoc(doc, root);
+        if (!covering || findNodeDoc(covering, id) === null) return [root];
+        return carveSubtree(covering, id);
+      })
       // a root the new branch covers is not a second selection — the set stays minimal roots
       : [...multiSelectedIds.filter((root) => findNodeDoc(branch, root) === null), id];
     this.set({ ...this.state, multiSelectedIds: roots, selectedNodeId: null, insertionPoint: null });

@@ -190,7 +190,7 @@ describe('EditingSession: the Ctrl mode picks branches whole, and the modes excl
   const open = () => {
     const session = new EditingSession();
     session.openPage('home', 2, page([
-      { ...node('card'), children: [node('inner')] },
+      { ...node('card'), children: [node('inner'), node('second')] },
       node('other'),
     ]));
     return session;
@@ -221,6 +221,26 @@ describe('EditingSession: the Ctrl mode picks branches whole, and the modes excl
     session.toggleMultiSelect('inner');
     session.toggleMultiSelect('card');
     expect(session.snapshot().multiSelectedIds, 'inner is inside card now').toEqual(['card']);
+  });
+
+  it('a Ctrl-click on a COVERED child carves it out — the branch splits, no nested root appears', () => {
+    // the desync this pins: a covered descendant added as a second root gave the canvas a nested
+    // frame the tree could not show, and releasing the outer branch left the inner pick behind
+    const session = open();
+    session.toggleMultiSelect('card');
+    session.toggleMultiSelect('inner');
+    const { doc, multiSelectedIds } = session.snapshot();
+    expect(multiSelectedIds, 'the sibling branch is what remains').toEqual(['second']);
+    expect(isMultiSelected(doc!, multiSelectedIds, 'inner'), 'the clicked subtree is out').toBe(false);
+    expect(isMultiSelected(doc!, multiSelectedIds, 'card'),
+      'the parent is no longer covered whole — a node minus one child is not representable').toBe(false);
+  });
+
+  it('carving the only child empties the branch entirely', () => {
+    const session = open();
+    session.toggleMultiSelect('other');
+    session.toggleMultiSelect('other');
+    expect(session.snapshot().multiSelectedIds).toEqual([]);
   });
 
   it('the ordinary selection and the insertion point each dissolve the yellow mode', () => {

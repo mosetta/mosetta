@@ -507,6 +507,18 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     dom.window.dispatchEvent(new dom.window.KeyboardEvent('keyup', { key: 'Control', ctrlKey: false }));
     await until('and lets it go with the key', () => !q('[data-tree]').className.includes('tree-view--ctrl'));
 
+    // a ctrl-click on a COVERED child carves it out — no nested root, so the canvas and the tree
+    // keep telling the same story (the desync this test pins)
+    agentPort.postMessage({ t: 'pick', nodeId: 'node-1', ctrl: true });
+    await until('the clicked subtree left the selection', () => q('[data-node-id="node-1"][data-multi-selected]') === null);
+    expect(q('[data-node-id="badge"][data-multi-selected]'), 'its sibling branch is what remains').toBeTruthy();
+    expect(q('[data-node-id="card"][data-multi-selected]'), 'the parent is no longer covered whole').toBeNull();
+    expect(q('[data-outline="multi"][data-outline-node="card"]'), 'and the canvas frame went with it').toBeNull();
+
+    // pick the whole branch back for the release step
+    agentPort.postMessage({ t: 'pick', nodeId: 'card', ctrl: true });
+    await until('the whole branch again', () => q('[data-node-id="card"][data-multi-selected]') !== null);
+
     // a second ctrl-click releases the branch whole
     agentPort.postMessage({ t: 'pick', nodeId: 'card', ctrl: true });
     await until('released with its children', () => q('[data-multi-selected]') === null);
