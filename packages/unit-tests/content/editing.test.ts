@@ -311,22 +311,37 @@ describe('EditingSession: copy takes the picked forest, paste is one step', () =
     expect(blocks[0].children.map((c) => c.id)).toEqual(['second']);
   });
 
-  it('paste renumbers every arriving node and keeps the structure', () => {
+  it('paste lands NEXT TO the selection and keeps the structure, renumbered', () => {
+    // whether a block can host children only the PREVIEW knows — so with a plain selection the
+    // paste never goes inside it, it goes right after it, in its own slot (the owner's bug:
+    // a Text pasted onto a selected Image became the image's child)
     const session = open();
     session.selectNode('card');
     const blocks = session.copySelection();
     session.selectNode('other');
     session.pasteNodes(blocks);
 
-    const other = findIn(session, 'other');
-    expect(other.children).toHaveLength(1);
-    const copy = other.children[0];
-    expect(copy.id, 'fresh node-N identity').toMatch(/^node-\d+$/);
+    const root = session.snapshot().doc!;
+    expect(root.children.map((c) => c.id.replace(/^node-\d+$/, 'fresh')),
+      'the copy is OTHER\'s sibling, right after it — not its child').toEqual(['card', 'other', 'fresh']);
+    const copy = root.children[2];
+    expect(findIn(session, 'other').children, 'the selected leaf stayed a leaf').toHaveLength(0);
     expect(copy.reference, 'same module').toBe(blocks[0].reference);
     expect(copy.children.map((c) => c.reference), 'the levels survived')
       .toEqual(blocks[0].children.map((c) => c.reference));
     expect(copy.children[1].slot, 'a nested child keeps its slot — its parent came along').toBe('footer');
     expect(session.snapshot().selectedNodeId, 'the first pasted block is selected').toBe(copy.id);
+  });
+
+  it('pasting next to a slotted selection joins its slot', () => {
+    const session = open();
+    session.selectNode('leaf');
+    const blocks = session.copySelection();
+    session.selectNode('second'); // sits in card#footer
+    session.pasteNodes(blocks);
+    const card = findIn(session, 'card');
+    expect(card.children.map((c) => c.slot ?? 'default'), 'the copy joined the footer, after second')
+      .toEqual(['default', 'footer', 'footer']);
   });
 
   it('a top-level block sheds the slot it was copied out of', () => {
@@ -335,7 +350,7 @@ describe('EditingSession: copy takes the picked forest, paste is one step', () =
     const blocks = session.copySelection();
     session.selectNode('other');
     session.pasteNodes(blocks);
-    const pasted = findIn(session, 'other').children[0];
+    const pasted = session.snapshot().doc!.children[2]; // other's sibling at the root
     expect('slot' in pasted, 'the old parent\'s slot means nothing here').toBe(false);
   });
 
@@ -358,10 +373,10 @@ describe('EditingSession: copy takes the picked forest, paste is one step', () =
     const blocks = session.copySelection(); // two top-level blocks
     session.selectNode('other');
     session.pasteNodes(blocks);
-    expect(findIn(session, 'other').children, 'both blocks landed').toHaveLength(2);
+    expect(session.snapshot().doc!.children, 'both blocks landed after other').toHaveLength(4);
     expect(session.snapshot().doc!.history!.at(-1)!.action.type).toBe('paste');
     session.undo();
-    expect(findIn(session, 'other').children, 'and both left together').toHaveLength(0);
+    expect(session.snapshot().doc!.children, 'and both left together').toHaveLength(2);
   });
 });
 
