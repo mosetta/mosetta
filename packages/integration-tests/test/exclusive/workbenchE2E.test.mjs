@@ -252,9 +252,10 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   });
 
   it('insert: a place picked in the preview, then the palette puts a block there', async () => {
+    const tip = () => dom.window.document.querySelector('[data-insert-tip]');
     // no place picked yet → the palette offers no action at all: picking is the preview's job
-    expect(q(`[data-component="${HEADING}"] [data-action="insert"]`),
-      'nothing to insert into until the preview says where').toBeNull();
+    q(`[data-component="${HEADING}"]`).dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
+    expect(tip(), 'nothing to insert into until the preview says where').toBeNull();
     expect(q('[data-palette-hint="pick-place"]'), 'and the palette says so').toBeTruthy();
 
     // the agent reports one rendered slot — the card's default one, empty
@@ -268,11 +269,15 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the card\'s place is offered', () => q('[data-add-point="card:default:0"]') !== null);
 
     click(q('[data-add-point="card:default:0"]'));
-    // the badge and the hint repeat the "+"'s own relative words — never a raw node id
-    await until('the palette shows where the block will go, in the preview\'s words', () => {
-      const badge = q(`[data-component="${HEADING}"] [data-action="insert"]`);
-      return badge && badge.textContent.includes('add into card#default');
-    });
+    // the tooltip and the hint repeat the "+"'s own relative words — never a raw node id
+    q(`[data-component="${HEADING}"]`).dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
+    await until('hovering a row hangs the place\'s words off it, in the preview\'s language', () =>
+      tip() !== null && tip().textContent.includes('add into card#default'));
+    // …from a portal on the document body: inside the row, the dock frame clips the tooltip at
+    // the panel's right edge (and the module-scope host is what its css is written against)
+    expect(tip().closest('.dv-shell'), 'the tooltip left the dock entirely').toBeNull();
+    expect(tip().closest('._ns_distrojs-editor_t_component_n_palette_v_0_0_1'),
+      'the portal carries the module scope its css is written against').toBeTruthy();
     expect(q('[data-palette-hint="pick-component"]').textContent,
       'and now asks for a block, naming the place the same way').toContain('add into card#default');
     // one signal in two places: the picked container in the preview and the palette holding the
@@ -282,14 +287,13 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-outline="selected"]'), 'the rest of the overlay steps back').toBeNull();
 
     // palette insert → module loaded through the holder, settings SEEDED from defaultSettings().
-    // The ROW is the trigger (the badge is words, not a second target) — click the row itself
+    // The ROW is the trigger (the tooltip is words, not a second target) — click the row itself
     click(q(`[data-component="${HEADING}"]`));
     await until('node inserted + selected', () => q('[data-node-id="node-1"][data-selected]') !== null);
     await until('and it landed INSIDE the card, not at the root', () =>
       savedNode() !== undefined && JSON.parse(fs.readFileSync(draftFile, 'utf8'))
         .children.find((n) => n.id === 'card')?.children.some((c) => c.id === 'node-1'));
-    expect(q(`[data-component="${HEADING}"] [data-action="insert"]`),
-      'the picked place is spent — the palette goes quiet again').toBeNull();
+    expect(tip(), 'the picked place is spent — the palette goes quiet again').toBeNull();
     // a block of a kind this realm never loaded cannot be re-rendered into the running preview:
     // that one case rebuilds the frame — and only once the draft on disk carries the block, since
     // the shell behind ?previewToken renders the SAVED revision

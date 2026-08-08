@@ -1,10 +1,11 @@
 import { MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
-import { defineComponentModule } from '@distrojs/react';
+import { defineComponentModule, moduleScopeClass, useComponent } from '@distrojs/react';
 import { useDi } from '@distrojs/react';
 import { useIsPreviewMode, useLocalStorageKey } from '@distrojs/react';
 import { useServerAction } from '@distrojs/react/server-action';
 import './palette.css';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ICatalogEntry } from '@distrojs/content';
 import { listComponentsToken } from '../content/contentCommon';
 import { useEditingSession } from '../content/useEditingSession';
@@ -46,17 +47,21 @@ const SPECIMEN_COMPONENTS: readonly ICatalogEntry[] = [
 
 function Palette() {
   const previewMode = useIsPreviewMode();
+  const self = useComponent().reference;
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
   const holder = useDi(MODULES_HOLDER_TOKEN);
   const { session, state } = useEditingSession();
   const collapsed = useLocalStorageKey<string[]>(COLLAPSED_KEY, []);
   const [preview, setPreview] = useState<IPreviewTarget | null>(null);
+  // the bottom-right corner of the hovered row — where the pending-insert tooltip hangs
+  const [hintAt, setHintAt] = useState<{ right: number; bottom: number } | null>(null);
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const dropPreview = () => {
     if (previewTimer.current !== null) clearTimeout(previewTimer.current);
     previewTimer.current = null;
     setPreview(null);
+    setHintAt(null);
   };
     // a preview outlives neither the panel nor a scroll of the list: it is placed once, in window
     // coordinates, and a row that moved under it would leave it pointing at nothing
@@ -189,14 +194,17 @@ function Palette() {
             {!isCollapsed(branch) && (
               <ul className="palette__leaves">
                 {components.map((c) => (
-                  // with a place waiting, the ROW is the trigger — reaching for the badge on its
-                  // far side is pointing twice at the same choice. The badge stays as the words
-                  // only: it repeats where the block will go, in the "+"'s own relative language.
+                  // with a place waiting, the ROW is the trigger — the words of the pending
+                  // insert follow the pointer as a tooltip instead of taking room in the row
                   <li key={c.id}
                       className="palette__item"
                       data-component={c.id}
                       data-has-editor={c.hasEditor}
-                      onMouseEnter={(e) => armPreview(c, e.currentTarget)}
+                      onMouseEnter={(e) => {
+                        const { right, bottom } = e.currentTarget.getBoundingClientRect();
+                        setHintAt({ right, bottom });
+                        armPreview(c, e.currentTarget);
+                      }}
                       onMouseLeave={dropPreview}
                       onClick={point
                         ? () => {
@@ -205,12 +213,6 @@ function Palette() {
                         }
                         : undefined}>
                     <span className="palette__name">{c.reference.name}</span>
-                    {point && (
-                      <span className="palette__insert"
-                            data-action="insert">
-                        {placeWords}
-                      </span>
-                    )}
                   </li>
                 ))}
               </ul>
@@ -221,6 +223,20 @@ function Palette() {
       {/* always rendered: the preview application lives as long as the panel, and a new row
             only hands it a new tree (ADR-0034) */}
       <ComponentPreview target={preview} />
+      {/* The pending insert's words, hung off the hovered row. In a PORTAL on the document body,
+            like the preview bubble: inside the row the dock frame clips them at the panel's edge.
+            The scope host carries the module class the css is built against (componentPreview). */}
+      {point && hintAt && createPortal(
+        <div className={moduleScopeClass(self)}
+             style={{ display: 'contents' }}>
+          <div className="palette__insert-tip"
+               data-insert-tip
+               style={{ top: `${hintAt.bottom}px`, left: `${hintAt.right}px` }}>
+            {placeWords}
+          </div>
+        </div>,
+        document.body,
+      )}
     </div>
   );
 }
