@@ -11,8 +11,8 @@ export default defineFallbackModule({
         <div>
           fallback for {namespace}/{name}/{version}
         </div>
-        <div>error {error.message}</div>
-        <pre>{error.stack}</pre>
+        <div>error {error?.message ?? '—'}</div>
+        <pre>{error?.stack ?? ''}</pre>
       </div>
     );
   },

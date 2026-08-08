@@ -1,7 +1,8 @@
 // Server-environment scenario: with EXECUTION_ENV_TOKEN = 'server' the hook must render
 // synchronous per-hook stubs (query → loading, manual → idle) and NEVER touch the transport. Rendered
 // to a string by the runtime-specific renderer the test injects (react-dom/server / preact-render-to-string).
-import { ProvideComponent } from '@distrojs/react/tree';
+import { moduleScopeClass, nodeStatesOf, ProvideNode } from '@distrojs/react/tree';
+import type { INodePointer } from '@distrojs/react/tree';
 import { ProvideDi } from '@distrojs/react/di';
 import { useServerAction } from '@distrojs/react/server-action';
 import { DiContainer } from '@distrojs/di';
@@ -50,11 +51,18 @@ export function buildServerScenario(): { element: ReactElement; transportCalls: 
   di.registerValueOfToken(SSR_ACTION_RECORDER_TOKEN, null);
   void di.getByToken(SERVER_DATA_MANAGER);
 
+  const reference = { namespace: 'ed', name: 'ui', version: '0.0.1', type: 'component' };
+  const NODE: INodePointer = { id: 'test-node' };
+  nodeStatesOf(di).set('test-node', {
+    node: { id: 'test-node', reference: moduleScopeClass(reference), children: [] },
+    ssrRendered: false,
+    children: [],
+  });
   const element = (
     <ProvideDi di={di}>
-      <ProvideComponent reference={{ namespace: 'ed', name: 'ui', version: '0.0.1', type: 'component' }}>
+      <ProvideNode value={NODE}>
         <Probe />
-      </ProvideComponent>
+      </ProvideNode>
     </ProvideDi>
   );
   return { element, transportCalls: () => calls };

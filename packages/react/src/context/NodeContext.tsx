@@ -1,0 +1,144 @@
+// THE node pointer — the second of the two contexts (with DI) that everything module-facing
+// derives from. One provider per rendered node instead of a layer cake of six — and the pointer
+// carries ONLY what never changes for a living node: its id (plus, under a fallback, the error).
+//
+// The node's DATA does not ride the context, and the reason is react's own mechanics: context
+// propagation does not stop at a nested provider of the same context, so a pointer that carried
+// the node document would re-render EVERY descendant module whenever an ancestor's document
+// changed — an edited node's untouched sibling included, which is exactly what the renderer's
+// memo economy exists to prevent. Per-node data lives in a DI-keyed store (nodeStatesOf) that
+// the renderer writes as it walks: a component re-reads it exactly when the renderer re-rendered
+// it — the memo path IS the subscription. The context never propagates at all.
+import { ReactNode, useMemo, useSyncExternalStore } from 'react';
+import type { IModuleReference, IModuleTreeNode } from '@distrojs/core';
+import { DI_CONTAINER_TOKEN, DiContainer } from '@distrojs/di';
+import { useDi } from '@distrojs/react/di';
+import { providedContext } from './providedContext';
+import { parseReference } from './moduleReference';
+import { previewSlots, slotKey, SlotMarker } from './previewSlots';
+
+export interface IProvidedChild {
+  readonly slot: string;
+  readonly child: ReactNode;
+}
+
+export const DEFAULT_SLOT = 'default';
+
+export interface IWithError {
+  readonly error: Error;
+}
+
+/**
+ * A place for children, as the module DECLARES it.
+ *
+ * Slots are not declared anywhere else on purpose: a slot exists exactly when the module renders
+ * it, and not a moment earlier — that is what lets the editor offer an insertion point only where
+ * one truly is. Capacity, though, the editor cannot observe: whether a place takes one child or
+ * any number is knowledge only the module's author has. Hence the argument is REQUIRED.
+ */
+export interface IChildrenSlot {
+  /** slot name; omitted → the default slot */
+  readonly slot?: string;
+  /**
+   * How many children this place accepts — a number, or 'many' when unbounded. The editor offers
+   * an insertion point while there is room. Spelled 'many' rather than Infinity because the value
+   * travels to the editor as JSON, where Infinity does not survive.
+   */
+  readonly max: number | 'many';
+  /** how many the module needs to look right; below it publishing warns. Default 0. */
+  readonly min?: number;
+  /**
+   * How tall the editor's insertion marker should be here, in pixels. A hint, not a rule: it only
+   * affects what the EDITOR sees (markers exist under preview alone), and it is worth setting when
+   * the default block of a few pixels looks wrong in this particular place.
+   */
+  readonly markerHeight?: number;
+}
+
+export interface INodePointer {
+  readonly id: string;
+  /** present only under a fallback: what this node's own render died of */
+  readonly error?: Error;
+}
+
+/** what the renderer knows about a node while it is on screen */
+export interface INodeState {
+  readonly node: IModuleTreeNode;
+  /** effective server-renderedness of this branch (SSR epic stage 4) */
+  readonly ssrRendered: boolean;
+  /** what the renderer rendered for this node's slots */
+  readonly children: readonly IProvidedChild[];
+}
+
+// Keyed BY THE CONTAINER — one store per application, found without registering anything during
+// render (a lazy WeakMap get is idempotent; a DI registration is not). The container is the
+// application's identity everywhere else too.
+const nodeStates = new WeakMap<DiContainer, Map<string, INodeState>>();
+
+export function nodeStatesOf(di: DiContainer): Map<string, INodeState> {
+  let states = nodeStates.get(di);
+  if (!states) {
+    states = new Map();
+    nodeStates.set(di, states);
+  }
+  return states;
+}
+
+const NodeContext = providedContext<INodePointer>('node');
+
+export const ProvideNode = NodeContext.Provide;
+
+export const useNode = NodeContext.use;
+
+function useNodeState(): INodeState {
+  const { id } = useNode();
+  const di = useDi(DI_CONTAINER_TOKEN);
+  const state = nodeStatesOf(di).get(id);
+  if (!state) throw new Error(`node "${id}" has a pointer but no state — was it rendered outside the tree renderer?`);
+  return state;
+}
+
+export function useComponent(): { reference: IModuleReference } {
+  const reference = useNodeState().node.reference;
+  return useMemo(() => ({ reference: parseReference(reference) }), [reference]);
+}
+
+// Node settings. NO merging with defaults here:
+// defaultSettings() is an EDITOR-side seed copied into node.settings at insertion; what the tree
+// carries is complete by contract. Absent settings (a node never touched by the editor) read as {}.
+export function useSettings<TSettings>(): TSettings {
+  return (useNodeState().node.settings ?? {}) as TSettings;
+}
+
+/** the error a fallback renders for; undefined everywhere outside a fallback */
+export function useError(): Error | undefined {
+  return useNode().error;
+}
+
+/**
+ * The children placed into this slot. Whatever the document holds is rendered as is: `max` and
+ * `min` are a declaration for the editor, never a filter — content is never silently dropped
+ * because the code changed its mind about capacity.
+ *
+ * Under an armed preview the returned list ends with an invisible MARKER, which is how the editor
+ * learns that this slot is being rendered at all (previewSlots). Everywhere else the list holds
+ * the children and nothing more.
+ */
+export function useChildren(place: IChildrenSlot): ReactNode[] {
+  const slot = place.slot ?? DEFAULT_SLOT;
+  const { id } = useNode();
+  const provided = useNodeState().children;
+  const armed = useSyncExternalStore(previewSlots.subscribeArmed, previewSlots.isArmed, previewSlots.neverArmed);
+  const children = provided.filter((c) => c.slot === slot).map((c) => c.child);
+  if (!armed) return children;
+  return [
+    ...children,
+    <SlotMarker key={`__slot__${slotKey(id, slot)}`}
+                ownerId={id}
+                slot={slot}
+                max={place.max}
+                min={place.min ?? 0}
+                filled={children.length}
+                height={place.markerHeight} />,
+  ];
+}

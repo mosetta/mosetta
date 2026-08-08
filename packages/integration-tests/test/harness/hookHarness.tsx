@@ -2,7 +2,8 @@
 // react (hookClient.mjs), once with react aliased to preact/compat (hookPreact.mjs) — the dual-runtime
 // contract is not a claim, it's a matrix. Runs inside jsdom; a FAKE executor (DI-substituted) gives the
 // test full control over response timing.
-import { ProvideComponent } from '@distrojs/react/tree';
+import { moduleScopeClass, nodeStatesOf, ProvideNode } from '@distrojs/react/tree';
+import type { INodePointer } from '@distrojs/react/tree';
 import { ProvideDi } from '@distrojs/react/di';
 import { useServerAction } from '@distrojs/react/server-action';
 import { Suspense, type ReactNode } from 'react';
@@ -124,6 +125,14 @@ function Bump() {
 
 // ---- helpers ----
 const REFERENCE = { namespace: 'ed', name: 'ui', version: '0.0.1', type: 'component' };
+// the node POINTER the hooks under test derive from (NodeContext) — id only; the node's DATA
+// goes into the DI-keyed store, exactly as the renderer would put it (primeNode below)
+const NODE: INodePointer = { id: 'test-node' };
+const primeNode = (di: Parameters<typeof nodeStatesOf>[0]) => nodeStatesOf(di).set('test-node', {
+  node: { id: 'test-node', reference: moduleScopeClass(REFERENCE), children: [] },
+  ssrRendered: false,
+  children: [],
+});
 
 function check(cond: unknown, msg: string): void {
   if (!cond) throw new Error(`FAIL: ${msg}`);
@@ -144,6 +153,7 @@ export async function run(log: (line: string) => void): Promise<void> {
   di.registerValueOfToken(SERVER_ACTION_EXECUTOR_TOKEN, fake);
   di.registerValueOfToken(EXECUTION_ENV_TOKEN, 'browser');
   di.registerValueOfToken(SSR_ACTION_RECORDER_TOKEN, null); // browser: no ssr recorder
+  primeNode(di);
   const manager = di.getByToken(SERVER_DATA_MANAGER) as ServerDataManager;
 
   // white-box peek at entry subscriptions: uSES subscribes in an EFFECT, and preact flushes effects
@@ -162,7 +172,7 @@ export async function run(log: (line: string) => void): Promise<void> {
   const root = createRoot(host);
   root.render(
     <ProvideDi di={di}>
-      <ProvideComponent reference={REFERENCE}>
+      <ProvideNode value={NODE}>
         <Echo q="x"
               id="a" />
         <Echo q="x"
@@ -179,7 +189,7 @@ export async function run(log: (line: string) => void): Promise<void> {
                 suspense />
         </Suspense>
         <Bump />
-      </ProvideComponent>
+      </ProvideNode>
     </ProvideDi>,
   );
 
@@ -231,12 +241,12 @@ export async function run(log: (line: string) => void): Promise<void> {
   // 6) cache hit across mounts: a NEW component on an existing key renders without a new request
   const treeWith = (extra: ReactNode) => (
     <ProvideDi di={di}>
-      <ProvideComponent reference={REFERENCE}>
+      <ProvideNode value={NODE}>
         <Echo q="x"
               id="late" />
         <Bump />
         {extra}
-      </ProvideComponent>
+      </ProvideNode>
     </ProvideDi>
   );
   const callsBefore = fake.calls.length;

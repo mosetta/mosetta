@@ -1,39 +1,15 @@
-import { IProvidedChild, ProvideChildren } from '@distrojs/react/context';
-import { ProvideComponent } from '@distrojs/react/context';
-import { ProvideSettings } from '@distrojs/react/context';
-import { inheritedServerRenderContext, ServerRenderScope, useServerRenderGate } from '@distrojs/react/context';
+import { INodePointer, IProvidedChild, nodeStatesOf, ProvideNode, useHydrated, usePageOf } from '@distrojs/react/context';
 import { IComponentModule } from '../definers';
 import { ComponentErrorHandler } from './ComponentErrorHandler';
-import { memo, Suspense, useMemo } from 'react';
-import { IModuleReference, IWithModuleTreeNode } from '@distrojs/core';
+import { memo, Suspense, useEffect, useMemo } from 'react';
+import { IWithModuleTreeNode } from '@distrojs/core';
 import { useModule } from '../hooks/useModule';
-import { IWithDi } from '@distrojs/di';
-import { ProvideClient } from '@distrojs/react/context';
-import { ProvideDi } from '@distrojs/react/di';
+import { DI_CONTAINER_TOKEN, IWithDi } from '@distrojs/di';
+import { ProvideDi, useDi } from '@distrojs/react/di';
+import { isNodeServerRendered, PAGE_MANAGER_TOKEN } from '@distrojs/runtime/client';
+import type { ISsrFlags } from '@distrojs/runtime/client';
 
-enum EModuleNameTokens {
-  NAMESPACE = '_ns_',
-  MODULE_TYPE = '_t_',
-  MODULE_NAME = '_n_',
-  MODULE_VERSION = '_v_',
-}
-
-enum EModuleNameRegexTokens {
-  MODULE_NAME = 'moduleName',
-  MODULE_TYPE = 'moduleType',
-  MODULE_VERSION = 'version',
-  MODULE_NAMESPACE = 'moduleNamespace',
-}
-
-const MODULE_NAME_REGEX = new RegExp([
-  '^',
-  `${EModuleNameTokens.NAMESPACE}(?<${EModuleNameRegexTokens.MODULE_NAMESPACE}>.+)`,
-  `${EModuleNameTokens.MODULE_TYPE}(?<${EModuleNameRegexTokens.MODULE_TYPE}>.+)`,
-  `${EModuleNameTokens.MODULE_NAME}(?<${EModuleNameRegexTokens.MODULE_NAME}>.+)`,
-  `${EModuleNameTokens.MODULE_VERSION}(?<${EModuleNameRegexTokens.MODULE_VERSION}>.+)`,
-  '$',
-].join(''));
-
+export { moduleScopeClass } from '@distrojs/react/context';
 
 /**
  * The tree node's identity in the DOM, carried by the scope host of every rendered node.
@@ -49,42 +25,10 @@ const MODULE_NAME_REGEX = new RegExp([
  */
 export const NODE_ID_ATTRIBUTE = 'data-distro-node';
 
-/**
- * The class a module's own css is scoped by — the one the scope host below carries.
- *
- * Needed by any module that renders part of itself OUTSIDE its own subtree: a portal (an overlay,
- * a popover, anything that must escape a scrolling panel) lands somewhere else in the document,
- * where `.<reference> .thing` no longer matches and the markup arrives with no styles at all.
- * Wrap what the portal renders in an element carrying this, and the module's css applies again.
- */
-export function moduleScopeClass({ namespace, name, type, version }: IModuleReference): string {
-  return [
-    EModuleNameTokens.NAMESPACE, namespace,
-    EModuleNameTokens.MODULE_TYPE, type,
-    EModuleNameTokens.MODULE_NAME, name,
-    EModuleNameTokens.MODULE_VERSION, version,
-  ].join('');
-}
-
-function parseReference(reference: string): IModuleReference {
-  const tokens = MODULE_NAME_REGEX.exec(reference)?.groups;
-
-  if (!tokens) {
-    throw new Error(`Invalid module reference: ${reference}`);
-  }
-
-  return {
-    namespace: tokens[EModuleNameRegexTokens.MODULE_NAMESPACE],
-    name: tokens[EModuleNameRegexTokens.MODULE_NAME],
-    version: tokens[EModuleNameRegexTokens.MODULE_VERSION],
-    type: tokens[EModuleNameRegexTokens.MODULE_TYPE],
-  };
-}
-
 // Inner body: resolving the module (useModule) and rendering it both happen HERE, INSIDE the error
 // boundary — so a failed module load (useModule throws its IModule.error) is isolated to this subtree
 // exactly like a render-time error, and falls back instead of crashing the app.
-function ModuleTreeNodeBody({ moduleTreeNode }: IWithModuleTreeNode) {
+function ModuleTreeNodeBody({ moduleTreeNode, ssrRendered }: IWithModuleTreeNode & { ssrRendered: boolean }) {
   const module = useModule<IComponentModule<unknown>>(moduleTreeNode.reference);
   const Component = module.Component;
 
@@ -92,27 +36,43 @@ function ModuleTreeNodeBody({ moduleTreeNode }: IWithModuleTreeNode) {
     Component.displayName = moduleTreeNode.reference;
   }
 
+  // the branch's server-renderedness travels to children AS A PROP, not through the pointer: a
+  // boolean prop stays identical across edits, so an untouched sibling's memo holds — reading it
+  // from the PARENT's pointer would re-render every child whenever the parent's data changed
   const children = useMemo(() => (moduleTreeNode.children ?? []).map<IProvidedChild>(childComponent => {
     return {
       // eslint-disable-next-line no-use-before-define -- recursive tree renderer
       child: <ModuleTreeNodeRenderer key={childComponent.id}
-                                     moduleTreeNode={childComponent}/>,
+                                     moduleTreeNode={childComponent}
+                                     inheritedSsr={ssrRendered}/>,
       slot: childComponent.slot ?? 'default',
     };
-  }), [moduleTreeNode]);
+  }), [moduleTreeNode, ssrRendered]);
+
+  // The node's DATA goes into the DI-keyed store, written as the renderer walks: children read
+  // it during THEIR render, which react guarantees comes after this one. The write is idempotent
+  // per pass, so StrictMode's double render and a discarded concurrent pass leave nothing torn.
+  // The POINTER carries only the id — identity-stable, so the context never propagates and an
+  // untouched sibling's memo bailout survives an ancestor's edit (react does not stop context
+  // propagation at a nested provider — a data-carrying pointer would re-render every descendant).
+  const di = useDi(DI_CONTAINER_TOKEN);
+  nodeStatesOf(di).set(moduleTreeNode.id, { node: moduleTreeNode, ssrRendered, children });
+  // a node that left the tree takes its state along (the id may return later — with fresh state)
+  useEffect(() => () => {
+    nodeStatesOf(di).delete(moduleTreeNode.id);
+  }, [di, moduleTreeNode.id]);
+
+  const pointer = useMemo<INodePointer>(() => ({ id: moduleTreeNode.id }), [moduleTreeNode.id]);
 
   return (
-    <ProvideChildren ownerId={moduleTreeNode.id}
-                     providedChildren={children}>
-      <ProvideSettings settings={moduleTreeNode.settings}>
-        {/* layout-neutral scope host: module CSS is prefixed with `.<reference>` */}
-        <div className={moduleTreeNode.reference}
-             {...{ [NODE_ID_ATTRIBUTE]: moduleTreeNode.id }}
-             style={{ display: 'contents' }}>
-          <Component />
-        </div>
-      </ProvideSettings>
-    </ProvideChildren>
+    <ProvideNode value={pointer}>
+      {/* layout-neutral scope host: module CSS is prefixed with `.<reference>` */}
+      <div className={moduleTreeNode.reference}
+           {...{ [NODE_ID_ATTRIBUTE]: moduleTreeNode.id }}
+           style={{ display: 'contents' }}>
+        <Component />
+      </div>
+    </ProvideNode>
   );
 }
 
@@ -124,42 +84,47 @@ function ModuleTreeNodeBody({ moduleTreeNode }: IWithModuleTreeNode) {
  * walk the page: siblings of the edited node, and every top-level branch, would render again for
  * a keystroke that has nothing to do with them.
  *
- * Contexts are unaffected — memo never blocks a context update from reaching its consumers.
+ * The two things that must pierce the memo do: the node pointer is a context (an update reaches
+ * consumers through skipped parents), and the hydration gate is a per-renderer store subscription
+ * (react re-checks it after hydration on every subscriber, memo or not).
  */
-export const ModuleTreeNodeRenderer = memo(function ModuleTreeNodeRenderer({ moduleTreeNode }: IWithModuleTreeNode) {
+export const ModuleTreeNodeRenderer = memo(function ModuleTreeNodeRenderer({ moduleTreeNode, inheritedSsr }: IWithModuleTreeNode & { inheritedSsr: boolean }) {
   // effective-ssr gate (SSR epic stage 4): during the hydration MIRROR PASS a node the server
   // did not render is a HOLE (null) — the first client render reproduces the server's HTML, so
   // hydrateRoot is safe unconditionally; after mount holes fill in. The same gate prunes the
-  // SERVER render to exactly the verdict's closure. Checked BEFORE useModule — a hole's module
-  // is not even in the server holder.
-  const { hole, rendered } = useServerRenderGate(moduleTreeNode as { ssr?: unknown });
-  if (hole) return null;
-  // reference is known from the tree node (no module load needed), so ProvideComponent + the boundary
-  // + Suspense are in place BEFORE we resolve the module. Error boundary OUTSIDE Suspense: a load/render
-  // *error* → fallback; a not-yet-loaded module *suspends* (useModule throws the load promise) → Suspense.
-  return <inheritedServerRenderContext.Provider value={rendered}>
-    <ProvideComponent reference={parseReference(moduleTreeNode.reference)}>
-      <ComponentErrorHandler>
-        <Suspense fallback={<></>}>
-          <ModuleTreeNodeBody moduleTreeNode={moduleTreeNode} />
-        </Suspense>
-      </ComponentErrorHandler>
-    </ProvideComponent>
-  </inheritedServerRenderContext.Provider>;
+  // SERVER render to exactly the verdict's closure (useHydrated is never true there — effects
+  // don't run). Branch state arrives as a prop (see the children construction in the body);
+  // checked BEFORE useModule — a hole's module is not even in the server holder.
+  const hydrated = useHydrated();
+  const rendered = isNodeServerRendered(moduleTreeNode as ISsrFlags, inheritedSsr);
+  if (!rendered && !hydrated) return null;
+  // the boundary + Suspense are in place BEFORE the module resolves. Error boundary OUTSIDE
+  // Suspense: a load/render *error* → fallback; a not-yet-loaded module *suspends* (useModule
+  // throws the load promise) → Suspense.
+  return (
+    <ComponentErrorHandler moduleTreeNode={moduleTreeNode}
+                           ssrRendered={rendered}>
+      <Suspense fallback={<></>}>
+        <ModuleTreeNodeBody moduleTreeNode={moduleTreeNode}
+                            ssrRendered={rendered} />
+      </Suspense>
+    </ComponentErrorHandler>
+  );
 });
 
 // memoized for the same reason as the node renderer: the root maps the page's children on every
 // live update, and a branch whose node did not change must not be walked again.
-// No preview plumbing here: previewness is a CONTAINER fact (PREVIEW_TYPE_TOKEN, computed in
-// createAppContainer from the host's contract or the realm mark) — modules read it from DI.
 export const ModuleTreeRoot = memo(function ModuleTreeRoot({ di, moduleTreeNode }: IWithDi & IWithModuleTreeNode) {
+  // What the first renderer inherits: the envelope's ssrRendered STAMP (NOT the raw ssr flag: a
+  // preview or a degraded page carries ssr:true but arrives with an empty #root). Subscribed to
+  // the live page, handed down as a boolean prop — the renderer's memo compares it for free.
+  const manager = useMemo(() => di.getByToken(PAGE_MANAGER_TOKEN), [di]);
+  const page = usePageOf(manager);
+  const inheritedSsr = (page as { ssrRendered?: unknown } | null)?.ssrRendered === true;
   return (
-    <ProvideClient>
-      <ProvideDi di={di}>
-        <ServerRenderScope>
-          <ModuleTreeNodeRenderer moduleTreeNode={moduleTreeNode} />
-        </ServerRenderScope>
-      </ProvideDi>
-    </ProvideClient>
+    <ProvideDi di={di}>
+      <ModuleTreeNodeRenderer moduleTreeNode={moduleTreeNode}
+                              inheritedSsr={inheritedSsr} />
+    </ProvideDi>
   );
 });
