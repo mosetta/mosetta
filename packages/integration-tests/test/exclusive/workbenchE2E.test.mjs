@@ -582,6 +582,26 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // the WHOLE paste is one step: a single Ctrl+Z sweeps it
     dom.window.document.body.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
     await until('one undo takes the whole paste back', () => q('[data-node-id="node-2"]') === null);
+
+    // CUT: the copy carries the hole, the PAGE loses the region whole — the unpicked child
+    // has nowhere to stay and goes with its parent
+    agentPort.postMessage({ t: 'pick', nodeId: 'card', ctrl: true });
+    await until('picked again for the cut', () => q('[data-node-id="card"][data-multi-selected]') !== null);
+    expect(q('[data-test-id="canvas-cut-button"]').disabled, 'the cut button lights with the pick').toBe(false);
+    agentPort.postMessage({ t: 'pick', nodeId: 'node-1', ctrl: true }); // the hole
+    await until('the hole is in place before the scissors close', () => q('[data-node-id="node-1"][data-multi-selected]') === null);
+    let cutText = '';
+    const cutEvent = new dom.window.Event('cut', { bubbles: true });
+    cutEvent.clipboardData = { setData: (_type, value) => { cutText = value; }, getData: () => '' };
+    dom.window.document.body.dispatchEvent(cutEvent);
+    await until('the card left the page whole', () => q('[data-node-id="card"]') === null);
+    expect(q('[data-node-id="node-1"]'), 'the unpicked child had nowhere to stay').toBeNull();
+    expect(JSON.parse(cutText).blocks[0].children.map((c) => c.id),
+      'while the clipboard copy carries only what was picked').toEqual(['badge']);
+
+    // …and one undo brings the whole cut back
+    dom.window.document.body.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    await until('one undo restores the page', () => q('[data-node-id="node-1"]') !== null);
     click(q('[data-node-id="node-1"]')); // the state the tests after this one expect
     await until('back to the ordinary selection', () => q('[data-node-id="node-1"][data-selected]') !== null);
   });

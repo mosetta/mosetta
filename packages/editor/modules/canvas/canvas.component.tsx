@@ -481,7 +481,7 @@ function InsertionOffer({ offer, chosen, onPick, onHover }: {
  * height is the room the topmost outline's label needs — hanging off the very top of the frame,
  * that label used to be cut off by the panel's edge.
  */
-function ActionBar({ inspecting, canCopy, canPaste, canUndo, canRedo, onRestart, onFullscreen, onInspecting, onCopy, onPaste, onUndo, onRedo }: {
+function ActionBar({ inspecting, canCopy, canPaste, canUndo, canRedo, onRestart, onFullscreen, onInspecting, onCut, onCopy, onPaste, onUndo, onRedo }: {
   inspecting: boolean;
   canCopy: boolean;
   canPaste: boolean;
@@ -490,6 +490,7 @@ function ActionBar({ inspecting, canCopy, canPaste, canUndo, canRedo, onRestart,
   onRestart: () => void;
   onFullscreen: () => void;
   onInspecting: (on: boolean) => void;
+  onCut: () => void;
   onCopy: () => void;
   onPaste: () => void;
   onUndo: () => void;
@@ -555,10 +556,38 @@ function ActionBar({ inspecting, canCopy, canPaste, canUndo, canRedo, onRestart,
         </svg>
       </button>
       {/* the right group is about the DRAFT, not about the frame the left-side actions drive:
-            copy/paste of the selection, then undo/redo. Disabled IS the empty state: the colour
-            (blue can, gray cannot) is the whole status UI */}
+            cut/copy/paste of the selection, then undo/redo. Disabled IS the empty state: the
+            colour (blue can, gray cannot) is the whole status UI */}
       <button type="button"
               className="canvas-view__action canvas-view__action--history canvas-view__action--right"
+              data-test-id="canvas-cut-button"
+              data-action="cut"
+              data-title="Cut the selection (Ctrl+X)"
+              aria-label="Cut the selection"
+              disabled={!canCopy}
+              onClick={onCut}>
+        <svg viewBox="0 0 16 16"
+             aria-hidden="true">
+          <circle cx="4"
+                  cy="4.2"
+                  r="2"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.4" />
+          <circle cx="4"
+                  cy="11.8"
+                  r="2"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.4" />
+          <path d="M13.4 2.6L5.6 10.7M5.6 5.3l3.2 3.3M9.9 9.6l3.5 3.8"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4" />
+        </svg>
+      </button>
+      <button type="button"
+              className="canvas-view__action canvas-view__action--history"
               data-test-id="canvas-copy-button"
               data-action="copy"
               data-title="Copy the selection (Ctrl+C)"
@@ -991,6 +1020,12 @@ function Canvas() {
                  onRestart={() => setRestarts((count) => count + 1)}
                  onFullscreen={() => setFullscreen(true)}
                  onInspecting={(on) => session.setInspecting(on)}
+                 onCut={() => {
+                   const blocks = session.copySelection();
+                   if (!blocks.length) return;
+                   void navigator.clipboard?.writeText(serializeBlocks(blocks));
+                   session.removeSelection();
+                 }}
                  onCopy={() => {
                    const blocks = session.copySelection();
                    if (blocks.length) void navigator.clipboard?.writeText(serializeBlocks(blocks));

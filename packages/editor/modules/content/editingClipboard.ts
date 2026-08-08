@@ -43,6 +43,7 @@ export function parseBlocks(text: string): IModuleTreeNodeDoc[] | null {
 export class EditingClipboard {
   constructor(private readonly session: EditingSession) {
     window.addEventListener('copy', this.onCopy);
+    window.addEventListener('cut', this.onCut);
     window.addEventListener('paste', this.onPaste);
   }
 
@@ -53,6 +54,16 @@ export class EditingClipboard {
     if (!blocks.length || !event.clipboardData) return;
     event.preventDefault();
     event.clipboardData.setData('text/plain', serializeBlocks(blocks));
+  };
+
+  /** a cut is the same envelope — written FIRST, then the picked regions leave the page whole */
+  private readonly onCut = (event: ClipboardEvent): void => {
+    if (fieldOwnsEvent(event.target)) return;
+    const blocks = this.session.copySelection();
+    if (!blocks.length || !event.clipboardData) return;
+    event.preventDefault();
+    event.clipboardData.setData('text/plain', serializeBlocks(blocks));
+    this.session.removeSelection();
   };
 
   /** anything that is not our envelope is not ours to handle */

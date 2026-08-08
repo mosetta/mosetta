@@ -410,6 +410,36 @@ export class EditingSession {
     });
   }
 
+  /**
+   * The removing half of a CUT (the copy is copySelection — the two are one gesture, split so
+   * the clipboard can be written before the tree changes). What leaves the page are the picked
+   * REGION STARTS whole: an unpicked child of a picked parent has nowhere to stay and goes with
+   * it — deliberately, while the clipboard copy still carries only what was picked. One action,
+   * one undo. The blue selection cuts its branch; the root cannot be cut.
+   */
+  removeSelection(): void {
+    const { doc, multiSelectedIds, selectedNodeId, insertionPoint } = this.state;
+    if (!doc) return;
+    const starts: string[] = [];
+    if (multiSelectedIds.length) {
+      const walk = (node: IModuleTreeNodeDoc, parentPicked: boolean): void => {
+        const isPicked = multiSelectedIds.includes(node.id);
+        if (isPicked && !parentPicked) starts.push(node.id);
+        for (const child of node.children ?? []) walk(child, isPicked);
+      };
+      for (const child of doc.children ?? []) walk(child, false);
+    } else if (selectedNodeId && selectedNodeId !== doc.id && findNodeDoc(doc, selectedNodeId)) {
+      starts.push(selectedNodeId);
+    }
+    if (!starts.length) return;
+    let next: IPageDoc = doc;
+    for (const id of starts) next = removeNodeFromDoc(next, id);
+    this.mutate({ type: 'cut', nodeId: starts[0] }, next, {
+      selectedNodeId: selectedNodeId && !findNodeDoc(next, selectedNodeId) ? doc.id : selectedNodeId,
+      insertionPoint: insertionPoint && findNodeDoc(next, insertionPoint.parentId) ? insertionPoint : null,
+    });
+  }
+
   removeNode(id: string): void {
     const { doc, selectedNodeId, insertionPoint } = this.state;
     if (!doc || doc.id === id) return;

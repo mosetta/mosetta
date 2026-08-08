@@ -365,6 +365,39 @@ describe('EditingSession: copy takes the picked forest, paste is one step', () =
     expect(session.snapshot().insertionPoint).toBeNull();
   });
 
+  it('a cut removes the picked region WHOLE — an unpicked child has nowhere to stay', () => {
+    // the clipboard copy still carries only what was picked (the hole stays a hole); the PAGE
+    // loses the region entire: cutting a parent without one child cannot leave that child hanging
+    const session = open();
+    session.toggleMultiSelect('card');
+    session.toggleMultiSelect('mid'); // the hole: mid (and leaf under it) unpicked
+    const blocks = session.copySelection();
+    expect(blocks[0].children.map((c) => c.id), 'the copy has the hole').toEqual(['second']);
+
+    session.removeSelection();
+    const root = session.snapshot().doc!;
+    expect(root.children.map((c) => c.id), 'the card left whole, mid and leaf with it').toEqual(['other']);
+    expect(root.history!.at(-1)!.action.type).toBe('cut');
+    session.undo();
+    expect(session.snapshot().doc!.children.map((c) => c.id), 'one undo brings it all back')
+      .toEqual(['card', 'other']);
+  });
+
+  it('a blue cut removes the branch and hands the selection to the root', () => {
+    const session = open();
+    session.selectNode('second');
+    session.removeSelection();
+    expect(findIn(session, 'card').children.map((c) => c.id)).toEqual(['mid']);
+    expect(session.snapshot().selectedNodeId, 'the cut node cannot stay selected').toBe('home');
+  });
+
+  it('the root cannot be cut', () => {
+    const session = open();
+    session.selectNode('home');
+    session.removeSelection();
+    expect(session.snapshot().doc!.children, 'nothing happened').toHaveLength(2);
+  });
+
   it('the whole paste is ONE step: a single undo takes every pasted block back', () => {
     const session = open();
     session.toggleMultiSelect('card');

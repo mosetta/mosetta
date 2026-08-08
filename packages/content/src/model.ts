@@ -39,7 +39,7 @@ export interface IModuleTreeNodeDoc {
 // What was done to a page tree — the unit the draft's history is made of. One entry per mutation,
 // structured so a history UI can list it and an undo can act on it without parsing prose.
 export interface IPageAction {
-  readonly type: 'insert' | 'remove' | 'settings' | 'ssr' | 'paste';
+  readonly type: 'insert' | 'remove' | 'settings' | 'ssr' | 'paste' | 'cut';
   /** for a paste — the first arriving block's fresh id; the whole paste is ONE step */
   readonly nodeId: string;
   /** insert only: the module that went in */
