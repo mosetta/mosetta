@@ -222,6 +222,19 @@
   outline-offset: -2px;
 }
 
+/* The Ctrl (multi) mode wears YELLOW — the semantic colour of picking parts of the tree for
+   copy/paste. Same shapes as the blue pair: the mode changes the colour, never the language. */
+.canvas-view__outline--hover-multi {
+  outline: 1px dashed #facc15;
+  outline-offset: -1px;
+  background: rgb(250 204 21 / 8%);
+}
+
+.canvas-view__outline--multi {
+  outline: 2px solid #eab308;
+  outline-offset: -2px;
+}
+
 /* the insertion points: islands of interactivity in a layer that otherwise lets everything through */
 /* The control sits INSIDE the top-right corner of what it inserts into, touching both edges: its
    top corners stay square so it meets the frame's border and its label instead of crossing them.

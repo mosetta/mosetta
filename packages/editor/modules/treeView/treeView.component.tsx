@@ -8,8 +8,9 @@ import { defineComponentModule } from '@distrojs/react';
 import './treeView.css';
 import { Fragment } from 'react';
 import { DEFAULT_SLOT } from '@distrojs/react';
-import { IModuleTreeNodeDoc } from '@distrojs/content';
+import { IModuleTreeNodeDoc, isMultiSelected } from '@distrojs/content';
 import { useEditingSession } from '../content/useEditingSession';
+import { useCtrlHeld } from '../content/useCtrlHeld';
 
 const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
 
@@ -18,6 +19,7 @@ const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? r
 // itself never knows it is being looked at.
 function TreeView() {
   const { session, state } = useEditingSession();
+  const ctrlHeld = useCtrlHeld();
 
   if (!state.doc) {
     return <div className="tree-view tree-view__empty"
@@ -35,14 +37,20 @@ function TreeView() {
       if (inDefaultSlot(child)) continue;
       named.set(child.slot!, [...(named.get(child.slot!) ?? []), child]);
     }
+    // the SAME language as the canvas: blue = the ordinary selection, yellow = the Ctrl mode —
+    // and in yellow the row lights up for the whole branch, children included
+    const inMulti = isMultiSelected(doc, state.multiSelectedIds, node.id);
     return (
       <>
-        <div className={`tree-view__node${state.selectedNodeId === node.id ? ' tree-view__node--selected' : ''}`}
+        <div className={`tree-view__node${state.selectedNodeId === node.id ? ' tree-view__node--selected' : ''}${inMulti ? ' tree-view__node--multi' : ''}`}
              data-node-id={node.id}
              data-selected={state.selectedNodeId === node.id || undefined}
+             data-multi-selected={inMulti || undefined}
              style={{ paddingLeft: `${8 + depth * 14}px` }}
              onClick={(e) => {
-               e.stopPropagation(); session.selectNode(node.id);
+               e.stopPropagation();
+               if (e.ctrlKey || e.metaKey) session.toggleMultiSelect(node.id);
+               else session.selectNode(node.id);
              }}>
           <span className="tree-view__label">
             {node.id === doc.id ? `${doc.id} (root)` : shortName(node.reference)}
@@ -81,7 +89,9 @@ function TreeView() {
   };
 
   return (
-    <div className="tree-view"
+    // the container knows the modifier so a plain :hover can wear the mode's colour — with Ctrl
+    // down, pointing at a row promises the yellow pick, exactly like hovering in the canvas
+    <div className={`tree-view${ctrlHeld ? ' tree-view--ctrl' : ''}`}
          data-tree>
       {/* no save button: the draft saves itself after a lull, and a button that is disabled
             whenever there is nothing to save only ever says what the dot already says */}

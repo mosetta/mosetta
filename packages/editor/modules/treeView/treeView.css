@@ -38,6 +38,20 @@
   background: #e4e4e7;
 }
 
+/* the Ctrl (multi) mode wears YELLOW, here as in the canvas — the whole picked branch lights up */
+.tree-view__node--multi {
+  background: #fef08a;
+}
+
+/* Ctrl held: pointing at a row promises the yellow pick, the way ctrl-hover does in the canvas */
+.tree-view--ctrl .tree-view__node:hover {
+  background: #fef9c3;
+}
+
+.tree-view--ctrl .tree-view__node--multi:hover {
+  background: #fde047;
+}
+
 /* a named slot's section title — the children under it live in that slot, not in the default one */
 .tree-view__slot {
   color: #71717a;

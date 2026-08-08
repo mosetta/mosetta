@@ -478,6 +478,50 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 
+  it('Ctrl turns the pick yellow: branches select whole, and the modes exclude each other', async () => {
+    // multi-selection (the substrate of copy/paste): same hover, same click, same tree — in
+    // yellow. The modes are exclusive in the SESSION, so canvas and tree agree by construction.
+    await connectFakePreview([], [
+      { id: 'card', reference: '_ns_distrojs-ui_t_component_n_card_v_0_0_1', depth: 0, x: 10, y: 10, width: 300, height: 200 },
+      { id: 'node-1', reference: '_ns_distrojs-ui_t_component_n_heading_v_0_0_1', depth: 1, x: 20, y: 40, width: 100, height: 40 },
+    ]);
+    // the owner's example starts from an ordinary blue selection…
+    agentPort.postMessage({ t: 'pick', nodeId: 'card' });
+    await until('the ordinary selection is blue', () => q('[data-outline="selected"][data-outline-node="card"]') !== null);
+
+    // …a ctrl-hover is the usual hover in the mode's colour…
+    agentPort.postMessage({ t: 'hover', nodeId: 'node-1', ctrl: true });
+    await until('a ctrl-hover wears yellow', () => q('[data-outline="hover-multi"]') !== null);
+
+    // …and a ctrl-click dissolves the blue mode and picks the branch WHOLE
+    agentPort.postMessage({ t: 'pick', nodeId: 'card', ctrl: true });
+    await until('the branch wears the yellow frame', () => q('[data-outline="multi"][data-outline-node="card"]') !== null);
+    expect(q('[data-outline="selected"]'), 'the blue mode dissolved').toBeNull();
+    expect(q('[data-node-id="card"][data-multi-selected]'), 'the tree row lights up to match').toBeTruthy();
+    expect(q('[data-node-id="node-1"][data-multi-selected]'), 'children light up through their root').toBeTruthy();
+    expect(q('[data-node-id="badge"][data-multi-selected]')).toBeTruthy();
+
+    // the editor realm's own key state colours the tree's hover — the container wears the mode
+    dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Control', ctrlKey: true }));
+    await until('the tree knows the modifier is down', () => q('[data-tree]').className.includes('tree-view--ctrl'));
+    dom.window.dispatchEvent(new dom.window.KeyboardEvent('keyup', { key: 'Control', ctrlKey: false }));
+    await until('and lets it go with the key', () => !q('[data-tree]').className.includes('tree-view--ctrl'));
+
+    // a second ctrl-click releases the branch whole
+    agentPort.postMessage({ t: 'pick', nodeId: 'card', ctrl: true });
+    await until('released with its children', () => q('[data-multi-selected]') === null);
+
+    // the tree speaks through the same door: ctrl-click a row, the canvas mirrors it
+    q('[data-node-id="node-1"]').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    await until('a tree ctrl-click picks the branch', () => q('[data-node-id="node-1"][data-multi-selected]') !== null);
+    await until('and the canvas wears the same yellow', () => q('[data-outline="multi"][data-outline-node="node-1"]') !== null);
+
+    // back to the ordinary world for the tests after this one
+    click(q('[data-node-id="node-1"]'));
+    await until('a plain click restores the blue mode', () => q('[data-node-id="node-1"][data-selected]') !== null);
+    expect(q('[data-multi-selected]'), 'and the yellow mode dissolved back').toBeNull();
+  });
+
   it('the selection carries its own delete — the root does not', async () => {
     const box = (id) => ({ id, reference: '_ns_distrojs-ui_t_component_n_text_v_0_0_1', depth: 1, x: 20, y: 40, width: 200, height: 120 });
     // the geometry of both, so either can be the selected one without another conversation (a save

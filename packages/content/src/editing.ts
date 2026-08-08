@@ -34,6 +34,13 @@ export interface IEditingState {
   readonly rev: number | null;
   readonly doc: IPageDoc | null;
   readonly selectedNodeId: string | null;
+  /**
+   * Roots of the branches picked with Ctrl (multi-selection, the substrate of copy/paste): a
+   * branch is selected WHOLE — the root stands for itself and everything under it. Kept minimal:
+   * adding a root swallows any previously picked descendants. Non-empty means the yellow mode,
+   * which excludes the ordinary selection and the insertion point — and they exclude it back.
+   */
+  readonly multiSelectedIds: readonly string[];
   /** picked in the preview; absent → an insert lands at the end of the selected node */
   readonly insertionPoint: IInsertionPoint | null;
   /**
@@ -54,7 +61,7 @@ export interface IEditingState {
 }
 
 const IDLE: IEditingState = {
-  pageName: null, rev: null, doc: null, selectedNodeId: null, insertionPoint: null,
+  pageName: null, rev: null, doc: null, selectedNodeId: null, multiSelectedIds: [], insertionPoint: null,
   inspecting: true, dirty: false, saveFailure: null, savedCount: 0,
 };
 
@@ -67,6 +74,14 @@ export function findNodeDoc(root: IModuleTreeNodeDoc, id: string): IModuleTreeNo
     if (hit) return hit;
   }
   return null;
+}
+
+/** whether `id` is inside the multi-selection: itself a picked root, or living under one */
+export function isMultiSelected(doc: IModuleTreeNodeDoc, roots: readonly string[], id: string): boolean {
+  return roots.some((root) => {
+    const branch = findNodeDoc(doc, root);
+    return branch !== null && findNodeDoc(branch, id) !== null;
+  });
 }
 
 /** replace/remove (fn → null) the node with `id`; untouched subtrees keep identity */
@@ -185,6 +200,7 @@ export class EditingSession {
       rev,
       doc,
       selectedNodeId: doc.id,
+      multiSelectedIds: [],
       insertionPoint: null,
       dirty: false,
       saveFailure: null,
@@ -196,9 +212,27 @@ export class EditingSession {
     this.set(IDLE);
   }
 
+  /** the ORDINARY selection — one blue node; taking it dissolves the yellow mode (exclusive) */
   selectNode(id: string | null): void {
     if (!this.state.doc) return;
-    this.set({ ...this.state, selectedNodeId: id });
+    this.set({ ...this.state, selectedNodeId: id, multiSelectedIds: [] });
+  }
+
+  /**
+   * A Ctrl-click: the branch under `id` joins the multi-selection whole, or leaves it whole if it
+   * was the picked root. The three modes are exclusive BY THE SESSION, not by the widgets: the
+   * yellow pick clears the blue selection and the pending insertion point, whoever sent it.
+   */
+  toggleMultiSelect(id: string): void {
+    const { doc, multiSelectedIds } = this.state;
+    if (!doc) return;
+    const branch = findNodeDoc(doc, id);
+    if (!branch) return;
+    const roots = multiSelectedIds.includes(id)
+      ? multiSelectedIds.filter((root) => root !== id)
+      // a root the new branch covers is not a second selection — the set stays minimal roots
+      : [...multiSelectedIds.filter((root) => findNodeDoc(branch, root) === null), id];
+    this.set({ ...this.state, multiSelectedIds: roots, selectedNodeId: null, insertionPoint: null });
   }
 
   /** the preview is handed back to the visitor, or taken back for editing */
@@ -209,7 +243,8 @@ export class EditingSession {
   /** a "+" in the preview was pressed (or dismissed) — the next insert targets exactly this place */
   setInsertionPoint(point: IInsertionPoint | null): void {
     if (!this.state.doc) return;
-    this.set({ ...this.state, insertionPoint: point });
+    // naming a place is the third mode — it dissolves the yellow one (dismissing names nothing)
+    this.set({ ...this.state, insertionPoint: point, ...(point ? { multiSelectedIds: [] } : {}) });
   }
 
   /**
@@ -220,7 +255,15 @@ export class EditingSession {
   private mutate(action: IPageAction, next: IPageDoc, rest: Partial<IEditingState> = {}): void {
     const { doc } = this.state;
     if (!doc) return;
-    this.set({ ...this.state, ...rest, doc: recordAction(doc, action, next), dirty: true });
+    const recorded = recordAction(doc, action, next);
+    this.set({
+      ...this.state,
+      ...rest,
+      doc: recorded,
+      // a branch the edit removed cannot stay picked
+      multiSelectedIds: this.state.multiSelectedIds.filter((root) => findNodeDoc(recorded, root) !== null),
+      dirty: true,
+    });
   }
 
   updateNodeSettings(id: string, patch: Record<string, unknown>): void {
@@ -301,11 +344,14 @@ export class EditingSession {
    * autosave writes the restored page out by the same rule.
    */
   private restore(next: IPageDoc): void {
-    const { selectedNodeId, insertionPoint } = this.state;
+    const { selectedNodeId, multiSelectedIds, insertionPoint } = this.state;
     this.set({
       ...this.state,
       doc: next,
-      selectedNodeId: selectedNodeId && findNodeDoc(next, selectedNodeId) ? selectedNodeId : next.id,
+      // a selection whose node is gone falls back to the root; NO selection stays none — grabbing
+      // the root here would drag the blue mode over an active yellow one
+      selectedNodeId: selectedNodeId ? (findNodeDoc(next, selectedNodeId) ? selectedNodeId : next.id) : null,
+      multiSelectedIds: multiSelectedIds.filter((root) => findNodeDoc(next, root) !== null),
       insertionPoint: insertionPoint && findNodeDoc(next, insertionPoint.parentId) ? insertionPoint : null,
       dirty: true,
     });

@@ -21,6 +21,7 @@ import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState 
 import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@distrojs/content';
 import './canvas.css';
 import { useEditingSession } from '../content/useEditingSession';
+import { useCtrlHeld } from '../content/useCtrlHeld';
 import {
   INodeBox,
   isPreviewHello,
@@ -80,6 +81,8 @@ interface IPreviewLink {
   /** the previewed page's own viewport — what "the right side of the page" means */
   readonly viewport: { readonly width: number; readonly height: number } | null;
   readonly hoveredId: string | null;
+  /** the Ctrl/Cmd state the hover was REPORTED with — the preview realm's side of the modifier */
+  readonly hoveredCtrl: boolean;
   readonly connected: boolean;
   readonly command: (command: TPreviewCommand) => void;
   /** the frame itself — its size changes are the editor's own business, see useRemeasureOnResize */
@@ -137,11 +140,11 @@ const hasRoom = (slot: ISlotBox): boolean => slot.max === 'many' || slot.filled 
  * of a fresh MessageChannel, and keeps the geometry it reports. Re-runs whenever the iframe is
  * replaced (a new src/key means a new realm and a new agent).
  */
-function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => void): IPreviewLink {
+function usePreviewLink(frameKey: string, onPick: (nodeId: string | null, ctrl: boolean) => void): IPreviewLink {
   const [boxes, setBoxes] = useState<readonly INodeBox[]>([]);
   const [slots, setSlots] = useState<readonly ISlotBox[]>([]);
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<{ id: string | null; ctrl: boolean }>({ id: null, ctrl: false });
   const [connected, setConnected] = useState(false);
   const portRef = useRef<MessagePort | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -157,7 +160,7 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
     setBoxes([]);
     setSlots([]);
     setViewport(null);
-    setHoveredId(null);
+    setHovered({ id: null, ctrl: false });
     setConnected(false);
 
     let slid = { x: 0, y: 0 };
@@ -208,8 +211,8 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
         setSlots(event.slots);
         setViewport(event.viewport);
       } else if (event.t === 'scroll') slide(event.x, event.y);
-      else if (event.t === 'hover') setHoveredId(event.nodeId);
-      else pickRef.current(event.nodeId);
+      else if (event.t === 'hover') setHovered({ id: event.nodeId, ctrl: event.ctrl ?? false });
+      else pickRef.current(event.nodeId, event.ctrl ?? false);
     };
     const onGreeting = (event: MessageEvent): void => {
       if (!isPreviewHello(event.data) || !event.source) return;
@@ -244,12 +247,24 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null) => voi
 
   const command = useCallback((message: TPreviewCommand) => portRef.current?.postMessage(message), []);
   useRemeasureOnResize(stageRef, connected, command);
-  return { boxes, slots, viewport, hoveredId, connected, command, stageRef, overlayRef, frameRef };
+  return {
+    boxes,
+    slots,
+    viewport,
+    hoveredId: hovered.id,
+    hoveredCtrl: hovered.ctrl,
+    connected,
+    command,
+    stageRef,
+    overlayRef,
+    frameRef,
+  };
 }
 
 function Outline({ box, kind, label, size, onRemove }: {
   box: INodeBox;
-  kind: 'hover' | 'selected';
+  /** the two blue kinds are the ordinary mode; the two yellow ones are the Ctrl (multi) mode */
+  kind: 'hover' | 'selected' | 'hover-multi' | 'multi';
   /** the block's name — dropped on a block too short to carry it without covering itself */
   label?: string;
   size?: boolean;
@@ -579,12 +594,18 @@ function Canvas() {
   const [hoveredAdd, setHoveredAdd] = useState<IAddPoint | null>(null);
   // a pick already IS the selection — revealing it would yank the page under the pointer
   const pickedRef = useRef<string | null>(null);
-  const onPick = useCallback((nodeId: string | null) => {
+  const onPick = useCallback((nodeId: string | null, ctrl: boolean) => {
     const doc = session.snapshot().doc;
     if (!doc) return;
     // a place is waiting for a block: whatever was clicked, the click means "never mind"
     if (session.snapshot().insertionPoint) {
       session.setInsertionPoint(null);
+      return;
+    }
+    if (ctrl) {
+      // the Ctrl mode: a click toggles the branch whole. On no block it toggles nothing — a
+      // stray Ctrl-click must not throw away an accumulated selection
+      if (nodeId && findNodeDoc(doc, nodeId)) session.toggleMultiSelect(nodeId);
       return;
     }
     // a click that landed on no block at all means "never mind" — the page background is how one
@@ -608,7 +629,11 @@ function Canvas() {
   const bridgeId = previewBridgeIdOf(useComponent().reference);
   const src = `${pattern}?previewToken=${state.pageName}.${state.rev}&editorBridge=${bridgeId}`;
   const frameKey = `${src}#${rebuilds}#${restarts}`;
-  const { boxes, slots, viewport, hoveredId, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick);
+  const { boxes, slots, viewport, hoveredId, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick);
+  // the modifier is watched on BOTH sides of the boundary: the preview realm stamps it on its
+  // events, and these listeners catch a press that never generates one (keyboard focus stays on
+  // the editor side — the agent suppresses the mousedowns that would move it)
+  const ctrlHeld = useCtrlHeld();
 
   // What the LIVE realm can render: the modules it loaded when it booted. Kept as it was at boot
   // and not widened afterwards — a live update never adds a module, and a block whose type was
@@ -672,6 +697,10 @@ function Canvas() {
   const byId = useMemo(() => new Map(boxes.map((box) => [box.id, box])), [boxes]);
   const selectedBox = selectedId ? byId.get(selectedId) : undefined;
   const hoveredBox = hoveredId && hoveredId !== selectedId ? byId.get(hoveredId) : undefined;
+  // the yellow mode: the picked branch roots (children sit inside their boxes), and whether the
+  // CURRENT hover should wear yellow — from either side's account of the modifier
+  const multiBoxes = state.multiSelectedIds.map((id) => byId.get(id)).filter((box) => box !== undefined);
+  const hoverCtrl = hoveredCtrl || ctrlHeld;
   const point = state.insertionPoint;
   // A picked place takes its control off the screen, and an unpicked one puts it back — neither
   // sends the pointer anywhere, so a hover from before would survive both and keep drawing a
@@ -931,7 +960,13 @@ function Canvas() {
                             area={area} />
                 ))}
                 {hoveredBox ? <Outline box={hoveredBox}
-                                       kind="hover" /> : null}
+                                       kind={hoverCtrl ? 'hover-multi' : 'hover'} /> : null}
+                {/* every picked branch root wears the yellow frame; its children live inside it */}
+                {multiBoxes.map((box) => (
+                  <Outline key={`multi:${box.id}`}
+                           box={box}
+                           kind="multi" />
+                ))}
                 {selectedBox ? (
                   <Outline box={selectedBox}
                            kind="selected"
@@ -943,7 +978,8 @@ function Canvas() {
                              ? undefined // the root IS the page — there is no page without it
                              : () => session.removeNode(selectedBox.id)} />
                 ) : null}
-                {addOffers.map((offer) => (
+                {/* the "+" controls belong to the insert flow — the yellow mode holds the floor */}
+                {multiBoxes.length === 0 && addOffers.map((offer) => (
                   <InsertionOffer key={offer.key}
                                   offer={offer}
                                   chosen={isChosen}

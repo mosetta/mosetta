@@ -105,8 +105,10 @@ export type TPreviewEvent
   // difference. Re-measuring every block on every scroll event is what put the outlines a
   // visible step behind the page.
   | { readonly t: 'scroll'; readonly x: number; readonly y: number }
-  | { readonly t: 'hover'; readonly nodeId: string | null }
-  | { readonly t: 'pick'; readonly nodeId: string | null };
+  // ctrl carries Ctrl-or-Cmd from the source event: keyboard focus may live in EITHER realm, so
+  // the editor cannot read the modifier itself for events born inside the preview
+  | { readonly t: 'hover'; readonly nodeId: string | null; readonly ctrl?: boolean }
+  | { readonly t: 'pick'; readonly nodeId: string | null; readonly ctrl?: boolean };
 
 /** editor → agent */
 export type TPreviewCommand

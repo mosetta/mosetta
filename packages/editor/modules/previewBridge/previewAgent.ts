@@ -103,6 +103,8 @@ export class PreviewAgent {
 
   private hovered: string | null = null;
 
+  private hoveredCtrl = false;
+
   private readonly range = document.createRange();
 
   private resizeObserver: ResizeObserver | null = null;
@@ -228,20 +230,30 @@ export class PreviewAgent {
     if (!this.armed) return;
     event.preventDefault();
     event.stopPropagation();
-    if (event.type === 'click') this.send({ t: 'pick', nodeId: nodeIdOf(event.target) });
+    if (event.type === 'click') {
+      const { ctrlKey, metaKey } = event as MouseEvent;
+      this.send({ t: 'pick', nodeId: nodeIdOf(event.target), ctrl: ctrlKey || metaKey });
+    }
   };
 
   private readonly onPointerMove = (event: Event): void => {
     if (!this.armed) return;
     const nodeId = nodeIdOf(event.target);
-    if (nodeId === this.hovered) return;
+    const { ctrlKey, metaKey } = event as PointerEvent;
+    const ctrl = ctrlKey || metaKey;
+    // the modifier changing is worth a report too — the first move after Ctrl goes down re-sends
+    // the same node with the new colouring (a STATIONARY press is the editor realm's to notice:
+    // its key listeners cover that, since suppressed mousedowns keep focus on the editor side)
+    if (nodeId === this.hovered && ctrl === this.hoveredCtrl) return;
     this.hovered = nodeId;
-    this.send({ t: 'hover', nodeId });
+    this.hoveredCtrl = ctrl;
+    this.send({ t: 'hover', nodeId, ctrl });
   };
 
   private readonly onPointerLeave = (): void => {
     if (this.hovered === null) return;
     this.hovered = null;
+    this.hoveredCtrl = false;
     this.send({ t: 'hover', nodeId: null });
   };
 
