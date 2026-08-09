@@ -38,6 +38,11 @@ function TreeView() {
       const slotName = inDefaultSlot(child) ? DEFAULT_SLOT : child.slot!;
       sections.set(slotName, [...(sections.get(slotName) ?? []), child]);
     }
+    // EMPTY slots show too: the document only knows slots with children, the running page's
+    // declarations (fed by the canvas) cover the rest
+    for (const declared of state.declaredSlots) {
+      if (declared.parentId === node.id && !sections.has(declared.slot)) sections.set(declared.slot, []);
+    }
     // a SELECTED slot must not vanish with its children (a cut empties it, the paste puts them
     // back INTO it) — an empty section is synthesized for it
     const selSlot = state.selectedSlot;

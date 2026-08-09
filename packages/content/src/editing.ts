@@ -43,6 +43,11 @@ export interface IEditingState {
   /** the blue selection's OTHER shape: a slot instead of a node — exclusive with everything else */
   readonly selectedSlot: ISelectedSlot | null;
   /**
+   * Slots the RUNNING page declares, reported by the preview (the canvas feeds them in): the one
+   * way the tree can show EMPTY slots — the document only knows slots that hold children.
+   */
+  readonly declaredSlots: readonly ISelectedSlot[];
+  /**
    * The nodes picked with Ctrl (multi-selection, the substrate of copy/paste) — a FLAT set of
    * ids: pickedness belongs to each element, not to its place in the hierarchy. A Ctrl-click
    * puts an element in (or takes it out) TOGETHER with its subtree, and touches nothing else —
@@ -71,8 +76,8 @@ export interface IEditingState {
 }
 
 const IDLE: IEditingState = {
-  pageName: null, rev: null, doc: null, selectedNodeId: null, selectedSlot: null, multiSelectedIds: [],
-  insertionPoint: null, inspecting: true, dirty: false, saveFailure: null, savedCount: 0,
+  pageName: null, rev: null, doc: null, selectedNodeId: null, selectedSlot: null, declaredSlots: [],
+  multiSelectedIds: [], insertionPoint: null, inspecting: true, dirty: false, saveFailure: null, savedCount: 0,
 };
 
 // ---- pure immutable tree ops (unit-testable without a session) ----
@@ -278,6 +283,7 @@ export class EditingSession {
       doc,
       selectedNodeId: doc.id,
       selectedSlot: null,
+      declaredSlots: [],
       multiSelectedIds: [],
       insertionPoint: null,
       dirty: false,
@@ -349,6 +355,18 @@ export class EditingSession {
       ? multiSelectedIds.filter((id) => !families.includes(id))
       : [...multiSelectedIds, ...families.filter((id) => !multiSelectedIds.includes(id))];
     this.set({ ...this.state, multiSelectedIds: picked, selectedNodeId: null, selectedSlot: null, insertionPoint: null });
+  }
+
+  /**
+   * The preview reported what slots the running page declares. Geometry arrives on every
+   * measurement, so an unchanged list is dropped here — without waking a single subscriber.
+   */
+  setDeclaredSlots(slots: readonly ISelectedSlot[]): void {
+    const current = this.state.declaredSlots;
+    const same = slots.length === current.length
+      && slots.every((slot, i) => current[i].parentId === slot.parentId && current[i].slot === slot.slot);
+    if (same) return;
+    this.set({ ...this.state, declaredSlots: slots });
   }
 
   /** the preview is handed back to the visitor, or taken back for editing */

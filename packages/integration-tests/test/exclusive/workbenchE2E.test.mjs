@@ -620,6 +620,13 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   });
 
   it('a slot row can BE the selection: copy takes its children, cut empties it, paste refills it', async () => {
+    // an EMPTY declared slot shows too: the preview knows it, the document cannot
+    await connectFakePreview([
+      { ownerId: 'card', slot: 'extra', max: 'many', min: 0, filled: 0, x: 10, y: 10, area: { x: 10, y: 10, width: 100, height: 40 } },
+    ]);
+    await until('the empty declared slot got its row', () =>
+      q('[data-test-id="tree-slot-row"][data-slot="extra"][data-slot-of="card"]') !== null);
+
     const row = () => q('[data-test-id="tree-slot-row"][data-slot="footer"][data-slot-of="card"]');
     click(row());
     await until('the slot row wears the selection', () => row()?.getAttribute('data-selected') === 'true');

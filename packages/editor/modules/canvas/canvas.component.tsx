@@ -795,6 +795,12 @@ function Canvas() {
     command({ t: 'reveal', nodeId: selectedId });
   }, [connected, selectedId, command]);
 
+  // the tree cannot see EMPTY slots in the document — the preview's declarations go through the
+  // session (which drops unchanged lists, so per-measure geometry does not wake subscribers)
+  useEffect(() => {
+    session.setDeclaredSlots(slots.map((slot) => ({ parentId: slot.ownerId, slot: slot.slot })));
+  }, [slots, session]);
+
   const byId = useMemo(() => new Map(boxes.map((box) => [box.id, box])), [boxes]);
   const selectedBox = selectedId ? byId.get(selectedId) : undefined;
   const hoveredBox = hoveredId && hoveredId !== selectedId ? byId.get(hoveredId) : undefined;

@@ -271,6 +271,18 @@ describe('EditingSession: the Ctrl mode picks per element, and the modes exclude
     expect(picked(session), 'any child missing → the rest join').toEqual(['inner', 'second']);
   });
 
+  it('an unchanged declared-slots report wakes nobody — geometry arrives every measurement', () => {
+    const session = open();
+    let wakes = 0;
+    session.subscribe(() => {
+      wakes += 1; 
+    });
+    session.setDeclaredSlots([{ parentId: 'card', slot: 'extra' }]);
+    session.setDeclaredSlots([{ parentId: 'card', slot: 'extra' }]);
+    expect(wakes, 'the second, identical report was dropped').toBe(1);
+    expect(session.snapshot().declaredSlots).toEqual([{ parentId: 'card', slot: 'extra' }]);
+  });
+
   it('a slot can BE the selection — exclusive with every other mode, both ways', () => {
     const session = open();
     session.selectNode('card');
