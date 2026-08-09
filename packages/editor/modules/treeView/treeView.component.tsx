@@ -104,7 +104,7 @@ function TreeView() {
      * between the centres of two rows" is literal. The tip inside shows on zone hover; clicking
      * it commits the move.
      */
-    const moveZone = (slotName: string, index: number, zoneDepth: number) => {
+    const moveZone = (slotName: string, index: number) => {
       if (!movingId || movingFamily.has(node.id)) return null;
       // the two positions around the travelling node itself are the same place it already holds
       const kids = sections.get(slotName) ?? [];
@@ -121,7 +121,6 @@ function TreeView() {
              }}>
           <span className="tree-view__move-tip"
                 data-test-id="tree-move-tip"
-                style={{ marginLeft: `${8 + zoneDepth * 14}px` }}
                 onClick={(e) => {
                   e.stopPropagation();
                   session.commitMove(node.id, slotName, index);
@@ -189,12 +188,12 @@ function TreeView() {
             {slotRow(slot, slotChildren)}
             {slotChildren.map((c, index) => (
               <Fragment key={c.id}>
-                {moveZone(slot, index, depth + 2)}
+                {moveZone(slot, index)}
                 <NodeRow node={c}
                          depth={depth + 2} />
               </Fragment>
             ))}
-            {moveZone(slot, slotChildren.length, depth + 2)}
+            {moveZone(slot, slotChildren.length)}
           </Fragment>
         ))}
       </>

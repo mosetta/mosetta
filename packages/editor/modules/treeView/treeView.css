@@ -188,6 +188,8 @@
 .tree-view__move-tip {
   position: relative;
   display: none;
+  margin-left: auto;
+  margin-right: 12px;
   padding: 1px 6px;
   border-radius: 3px;
   background: #8b5cf6;
