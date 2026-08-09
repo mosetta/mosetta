@@ -270,6 +270,19 @@ describe('EditingSession: the Ctrl mode picks per element, and the modes exclude
     session.toggleMultiSelectSlot('card', 'default');
     expect(picked(session), 'any child missing → the rest join').toEqual(['inner', 'second']);
   });
+
+  it('a slot can BE the selection — exclusive with every other mode, both ways', () => {
+    const session = open();
+    session.selectNode('card');
+    session.selectSlot('card', 'default');
+    expect(session.snapshot().selectedSlot).toEqual({ parentId: 'card', slot: 'default' });
+    expect(session.snapshot().selectedNodeId, 'the node selection dissolved').toBeNull();
+    session.selectNode('other');
+    expect(session.snapshot().selectedSlot, 'and the slot dissolves back').toBeNull();
+    session.selectSlot('card', 'default');
+    session.toggleMultiSelect('other');
+    expect(session.snapshot().selectedSlot, 'the yellow mode dissolves it too').toBeNull();
+  });
 });
 
 describe('EditingSession: copy takes the picked forest, paste is one step', () => {
@@ -367,6 +380,26 @@ describe('EditingSession: copy takes the picked forest, paste is one step', () =
     session.pasteNodes(blocks);
     const pasted = session.snapshot().doc!.children[2]; // other's sibling at the root
     expect('slot' in pasted, 'the old parent\'s slot means nothing here').toBe(false);
+  });
+
+  it('a selected slot: copy takes its children, cut empties it but keeps it selected, paste lands inside', () => {
+    // the slot row is selectable exactly so this loop works: select #footer → cut → paste back
+    const session = open();
+    session.selectSlot('card', 'footer');
+    const blocks = session.copySelection();
+    expect(blocks.map((b) => b.id), 'the copy is the slot\'s children').toEqual(['second']);
+
+    session.removeSelection();
+    expect(findIn(session, 'card').children.map((c) => c.id), 'the slot emptied, the node stayed').toEqual(['mid']);
+    expect(session.snapshot().selectedSlot, 'the slot survives its own cut — the paste needs it')
+      .toEqual({ parentId: 'card', slot: 'footer' });
+
+    session.pasteNodes(blocks);
+    const card = findIn(session, 'card');
+    expect(card.children.map((c) => c.slot ?? 'default'), 'the paste landed INSIDE the slot')
+      .toEqual(['default', 'footer']);
+    expect(session.snapshot().selectedSlot, 'and dissolved into the pasted blue').toBeNull();
+    expect(session.snapshot().selectedNodeId).toBe(card.children[1].id);
   });
 
   it('a paste in the yellow mode follows the LAST picked region — into its slot, after it', () => {

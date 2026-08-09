@@ -28,12 +28,20 @@ export interface IInsertionPoint {
   readonly label?: string;
 }
 
+/** a SLOT as the selection: not a node — copy/cut act on its children, a paste lands inside it */
+export interface ISelectedSlot {
+  readonly parentId: string;
+  readonly slot: string;
+}
+
 export interface IEditingState {
   readonly pageName: string | null;
   /** the DRAFT revision being edited (saves target it) */
   readonly rev: number | null;
   readonly doc: IPageDoc | null;
   readonly selectedNodeId: string | null;
+  /** the blue selection's OTHER shape: a slot instead of a node — exclusive with everything else */
+  readonly selectedSlot: ISelectedSlot | null;
   /**
    * The nodes picked with Ctrl (multi-selection, the substrate of copy/paste) — a FLAT set of
    * ids: pickedness belongs to each element, not to its place in the hierarchy. A Ctrl-click
@@ -63,8 +71,8 @@ export interface IEditingState {
 }
 
 const IDLE: IEditingState = {
-  pageName: null, rev: null, doc: null, selectedNodeId: null, multiSelectedIds: [], insertionPoint: null,
-  inspecting: true, dirty: false, saveFailure: null, savedCount: 0,
+  pageName: null, rev: null, doc: null, selectedNodeId: null, selectedSlot: null, multiSelectedIds: [],
+  insertionPoint: null, inspecting: true, dirty: false, saveFailure: null, savedCount: 0,
 };
 
 // ---- pure immutable tree ops (unit-testable without a session) ----
@@ -269,6 +277,7 @@ export class EditingSession {
       rev,
       doc,
       selectedNodeId: doc.id,
+      selectedSlot: null,
       multiSelectedIds: [],
       insertionPoint: null,
       dirty: false,
@@ -281,10 +290,27 @@ export class EditingSession {
     this.set(IDLE);
   }
 
-  /** the ORDINARY selection — one blue node; taking it dissolves the yellow mode (exclusive) */
+  /** the ORDINARY selection — one blue node; taking it dissolves every other mode (exclusive) */
   selectNode(id: string | null): void {
     if (!this.state.doc) return;
-    this.set({ ...this.state, selectedNodeId: id, multiSelectedIds: [] });
+    this.set({ ...this.state, selectedNodeId: id, selectedSlot: null, multiSelectedIds: [] });
+  }
+
+  /**
+   * The blue selection's OTHER shape: a SLOT. Not a node — what it means is its children: a copy
+   * takes them, a cut removes them (the slot itself is structure and stays), a paste lands INSIDE
+   * it, at the end. Exclusive with every other mode, like any selection.
+   */
+  selectSlot(parentId: string, slot: string): void {
+    const { doc } = this.state;
+    if (!doc || !findNodeDoc(doc, parentId)) return;
+    this.set({
+      ...this.state,
+      selectedSlot: { parentId, slot },
+      selectedNodeId: null,
+      multiSelectedIds: [],
+      insertionPoint: null,
+    });
   }
 
   /**
@@ -303,7 +329,7 @@ export class EditingSession {
     const picked = multiSelectedIds.includes(id)
       ? multiSelectedIds.filter((node) => !family.includes(node))
       : [...multiSelectedIds, ...family.filter((node) => !multiSelectedIds.includes(node))];
-    this.set({ ...this.state, multiSelectedIds: picked, selectedNodeId: null, insertionPoint: null });
+    this.set({ ...this.state, multiSelectedIds: picked, selectedNodeId: null, selectedSlot: null, insertionPoint: null });
   }
 
   /**
@@ -322,7 +348,7 @@ export class EditingSession {
     const picked = kids.every((kid) => multiSelectedIds.includes(kid.id))
       ? multiSelectedIds.filter((id) => !families.includes(id))
       : [...multiSelectedIds, ...families.filter((id) => !multiSelectedIds.includes(id))];
-    this.set({ ...this.state, multiSelectedIds: picked, selectedNodeId: null, insertionPoint: null });
+    this.set({ ...this.state, multiSelectedIds: picked, selectedNodeId: null, selectedSlot: null, insertionPoint: null });
   }
 
   /** the preview is handed back to the visitor, or taken back for editing */
@@ -333,8 +359,8 @@ export class EditingSession {
   /** a "+" in the preview was pressed (or dismissed) — the next insert targets exactly this place */
   setInsertionPoint(point: IInsertionPoint | null): void {
     if (!this.state.doc) return;
-    // naming a place is the third mode — it dissolves the yellow one (dismissing names nothing)
-    this.set({ ...this.state, insertionPoint: point, ...(point ? { multiSelectedIds: [] } : {}) });
+    // naming a place is another mode — it dissolves the others (dismissing names nothing)
+    this.set({ ...this.state, insertionPoint: point, ...(point ? { multiSelectedIds: [], selectedSlot: null } : {}) });
   }
 
   /**
@@ -353,6 +379,10 @@ export class EditingSession {
       // a node the edit removed cannot stay picked; rest may hand the set over (a paste clears it)
       multiSelectedIds: (rest.multiSelectedIds ?? this.state.multiSelectedIds)
         .filter((node) => findNodeDoc(recorded, node) !== null),
+      selectedSlot: (() => {
+        const kept = rest.selectedSlot !== undefined ? rest.selectedSlot : this.state.selectedSlot;
+        return kept && findNodeDoc(recorded, kept.parentId) ? kept : null;
+      })(),
       dirty: true,
     });
   }
@@ -391,8 +421,13 @@ export class EditingSession {
    * it YELLOW copies its picked children, see pickedForest).
    */
   copySelection(): IModuleTreeNodeDoc[] {
-    const { doc, multiSelectedIds, selectedNodeId } = this.state;
+    const { doc, multiSelectedIds, selectedNodeId, selectedSlot } = this.state;
     if (!doc) return [];
+    if (selectedSlot) {
+      // a selected slot MEANS its children: each one a top-level block, subtrees whole
+      const parent = findNodeDoc(doc, selectedSlot.parentId);
+      return (parent?.children ?? []).filter((child) => (child.slot ?? DEFAULT_SLOT) === selectedSlot.slot);
+    }
     if (multiSelectedIds.length) return pickedForest(doc, multiSelectedIds);
     if (selectedNodeId && selectedNodeId !== doc.id) {
       const branch = findNodeDoc(doc, selectedNodeId);
@@ -428,8 +463,20 @@ export class EditingSession {
       });
       return acc;
     };
+    const { selectedSlot } = this.state;
     let next: IPageDoc | null = null;
-    if (insertionPoint && findNodeDoc(doc, insertionPoint.parentId)) {
+    if (selectedSlot && findNodeDoc(doc, selectedSlot.parentId)) {
+      // INTO the selected slot, at the end of its children
+      const host = findNodeDoc(doc, selectedSlot.parentId)!;
+      const already = (host.children ?? []).filter((child) => (child.slot ?? DEFAULT_SLOT) === selectedSlot.slot).length;
+      next = doc;
+      arriving.forEach((block, index) => {
+        next = insertChildInDoc(next!, selectedSlot.parentId, block, {
+          slot: selectedSlot.slot,
+          index: already + index,
+        });
+      });
+    } else if (insertionPoint && findNodeDoc(doc, insertionPoint.parentId)) {
       next = doc;
       arriving.forEach((block, index) => {
         next = insertChildInDoc(next!, insertionPoint.parentId, block, {
@@ -451,6 +498,7 @@ export class EditingSession {
     }
     this.mutate({ type: 'paste', nodeId: arriving[0].id }, next, {
       selectedNodeId: arriving[0].id,
+      selectedSlot: null,
       multiSelectedIds: [],
       insertionPoint: null,
     });
@@ -466,9 +514,16 @@ export class EditingSession {
   removeSelection(): void {
     const { doc, multiSelectedIds, selectedNodeId, insertionPoint } = this.state;
     if (!doc) return;
-    const starts: string[] = multiSelectedIds.length
-      ? pickedRegionStarts(doc, multiSelectedIds)
-      : (selectedNodeId && selectedNodeId !== doc.id && findNodeDoc(doc, selectedNodeId) ? [selectedNodeId] : []);
+    const { selectedSlot } = this.state;
+    // a selected slot cuts its CHILDREN; the slot is structure, it stays selected for the paste back
+    const slotParent = selectedSlot ? findNodeDoc(doc, selectedSlot.parentId) : null;
+    const starts: string[] = selectedSlot
+      ? (slotParent?.children ?? [])
+        .filter((child) => (child.slot ?? DEFAULT_SLOT) === selectedSlot.slot)
+        .map((child) => child.id)
+      : multiSelectedIds.length
+        ? pickedRegionStarts(doc, multiSelectedIds)
+        : (selectedNodeId && selectedNodeId !== doc.id && findNodeDoc(doc, selectedNodeId) ? [selectedNodeId] : []);
     if (!starts.length) return;
     let next: IPageDoc = doc;
     for (const id of starts) next = removeNodeFromDoc(next, id);
@@ -536,6 +591,9 @@ export class EditingSession {
       // the root here would drag the blue mode over an active yellow one
       selectedNodeId: selectedNodeId ? (findNodeDoc(next, selectedNodeId) ? selectedNodeId : next.id) : null,
       multiSelectedIds: multiSelectedIds.filter((node) => findNodeDoc(next, node) !== null),
+      selectedSlot: this.state.selectedSlot && findNodeDoc(next, this.state.selectedSlot.parentId)
+        ? this.state.selectedSlot
+        : null,
       insertionPoint: insertionPoint && findNodeDoc(next, insertionPoint.parentId) ? insertionPoint : null,
       dirty: true,
     });

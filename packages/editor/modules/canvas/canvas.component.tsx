@@ -1088,6 +1088,18 @@ function Canvas() {
                             slot={slot}
                             area={area} />
                 ))}
+                {/* the slot AS the selection (picked in the tree): its container wears the green
+                      child box — the same frame an insert lights, because that is what it means */}
+                {(() => {
+                  const sel = state.selectedSlot;
+                  const declared = sel
+                    ? slots.find((s) => s.ownerId === sel.parentId && s.slot === sel.slot)
+                    : undefined;
+                  if (!sel || !declared) return null;
+                  return <TargetFrame rect={drawableArea(declared)}
+                                      area={`${sel.parentId}:${sel.slot}`}
+                                      label={slotLabel(nameOf(sel.parentId), sel.slot)} />;
+                })()}
                 {hoveredBox ? <Outline box={hoveredBox}
                                        kind={hoverCtrl ? 'hover-pick' : 'hover'} /> : null}
                 {/* every picked element is shown; the region's first element wears the thick frame */}

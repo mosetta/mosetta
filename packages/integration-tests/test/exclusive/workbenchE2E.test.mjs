@@ -619,6 +619,45 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('back to the ordinary selection', () => q('[data-node-id="node-1"][data-selected]') !== null);
   });
 
+  it('a slot row can BE the selection: copy takes its children, cut empties it, paste refills it', async () => {
+    const row = () => q('[data-test-id="tree-slot-row"][data-slot="footer"][data-slot-of="card"]');
+    click(row());
+    await until('the slot row wears the selection', () => row()?.getAttribute('data-selected') === 'true');
+    expect(q('[data-node-id][data-selected]'), 'no node is blue — the slot is').toBeNull();
+
+    // copy: the envelope is the slot's children
+    let text = '';
+    const copyEvent = new dom.window.Event('copy', { bubbles: true });
+    copyEvent.clipboardData = { setData: (_type, value) => { text = value; } };
+    dom.window.document.body.dispatchEvent(copyEvent);
+    await until('the envelope holds the slot\'s child', () => text.includes('"badge"'));
+
+    // cut: the slot empties but STAYS selected — its row survives for the paste back
+    const cutEvent = new dom.window.Event('cut', { bubbles: true });
+    cutEvent.clipboardData = { setData: () => undefined };
+    dom.window.document.body.dispatchEvent(cutEvent);
+    await until('the slot emptied', () => q('[data-node-id="badge"]') === null);
+    expect(row(), 'the selected slot row survives its own cut').toBeTruthy();
+    expect(row().getAttribute('data-selected')).toBe('true');
+
+    // paste: back INSIDE the very slot, renumbered
+    const pasteEvent = new dom.window.Event('paste', { bubbles: true });
+    pasteEvent.clipboardData = { getData: () => text };
+    dom.window.document.body.dispatchEvent(pasteEvent);
+    await until('the copy landed back inside the slot', () => q('[data-node-id="node-2"]') !== null);
+
+    // two undos put the fixture ids back for the tests after this one
+    const chord = () => dom.window.document.body.dispatchEvent(
+      new dom.window.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }),
+    );
+    chord();
+    await until('the paste is undone', () => q('[data-node-id="node-2"]') === null);
+    chord();
+    await until('and the cut is undone — badge is back', () => q('[data-node-id="badge"]') !== null);
+    click(q('[data-node-id="node-1"]'));
+    await until('blue back where the next tests expect it', () => q('[data-node-id="node-1"][data-selected]') !== null);
+  });
+
   it('the selection carries its own delete — the root does not', async () => {
     const box = (id) => ({ id, reference: '_ns_distrojs-ui_t_component_n_text_v_0_0_1', depth: 1, x: 20, y: 40, width: 200, height: 120 });
     // the geometry of both, so either can be the selected one without another conversation (a save

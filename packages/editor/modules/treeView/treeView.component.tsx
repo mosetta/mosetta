@@ -38,21 +38,32 @@ function TreeView() {
       const slotName = inDefaultSlot(child) ? DEFAULT_SLOT : child.slot!;
       sections.set(slotName, [...(sections.get(slotName) ?? []), child]);
     }
+    // a SELECTED slot must not vanish with its children (a cut empties it, the paste puts them
+    // back INTO it) — an empty section is synthesized for it
+    const selSlot = state.selectedSlot;
+    if (selSlot && selSlot.parentId === node.id && !sections.has(selSlot.slot)) {
+      sections.set(selSlot.slot, []);
+    }
     // the SAME language as the canvas: blue = the ordinary selection, yellow = the Ctrl mode.
     // Pickedness is per element (a flat set): a row is lit iff ITS node is picked
     const inMulti = state.multiSelectedIds.includes(node.id);
     const slotRow = (slotName: string, kids: IModuleTreeNodeDoc[]) => {
-      const allPicked = kids.every((kid) => state.multiSelectedIds.includes(kid.id));
+      const allPicked = kids.length > 0 && kids.every((kid) => state.multiSelectedIds.includes(kid.id));
+      const isSelected = selSlot?.parentId === node.id && selSlot.slot === slotName;
       return (
-        <div className={`tree-view__slot${allPicked ? ' tree-view__slot--multi' : ''}`}
+        <div className={`tree-view__slot${allPicked ? ' tree-view__slot--multi' : ''}${isSelected ? ' tree-view__slot--selected' : ''}`}
              data-test-id="tree-slot-row"
              data-slot={slotName}
              data-slot-of={node.id}
+             data-selected={isSelected || undefined}
              data-multi-selected={allPicked || undefined}
              style={{ paddingLeft: `${8 + (depth + 1) * 14}px` }}
              onClick={(e) => {
                e.stopPropagation();
+               // the slot is a DOOR: Ctrl passes the pick to its children; a plain click makes
+               // the slot itself the (blue) selection — copy/cut its children, paste inside
                if (e.ctrlKey || e.metaKey) session.toggleMultiSelectSlot(node.id, slotName);
+               else session.selectSlot(node.id, slotName);
              }}>
           #{slotName}
         </div>
