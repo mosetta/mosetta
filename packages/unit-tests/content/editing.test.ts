@@ -569,3 +569,218 @@ describe('EditingSession: undo/redo move steps between the stacks', () => {
     expect(session.snapshot().doc).toEqual(edited);
   });
 });
+
+describe('EditingSession: stability sweep — the edges the widgets can reach', () => {
+  // everything here lives in the DI-shared session, zero react — which is exactly why every edge
+  // is cheap to pin: no browser, no preview, just the state machine
+  const deepPage = () => page([
+    {
+      ...node('card'),
+      children: [{ ...node('mid'), children: [node('leaf')] }, node('second', 'footer')],
+    },
+    node('other'),
+  ]);
+  const open = () => {
+    const session = new EditingSession();
+    session.openPage('home', 2, deepPage());
+    return session;
+  };
+
+  function findIn(session: EditingSession, id: string): IModuleTreeNodeDoc {
+    const walk = (n: IModuleTreeNodeDoc): IModuleTreeNodeDoc | null => (n.id === id
+      ? n
+      : (n.children ?? []).reduce<IModuleTreeNodeDoc | null>((hit, c) => hit ?? walk(c), null));
+    return walk(session.snapshot().doc!)!;
+  }
+
+  it('gestures on ids the document does not know are no-ops', () => {
+    const session = open();
+    const before = session.snapshot();
+    session.toggleMultiSelect('ghost');
+    session.selectSlot('ghost', 'default');
+    session.toggleMultiSelectSlot('ghost', 'default');
+    session.toggleMultiSelectSlot('card', 'ghost-slot');
+    expect(session.snapshot(), 'state identity untouched — nobody was woken').toBe(before);
+  });
+
+  it('every gesture is a no-op without an open document', () => {
+    const session = new EditingSession();
+    session.toggleMultiSelect('card');
+    session.selectSlot('card', 'default');
+    session.pasteNodes([node('x')]);
+    session.removeSelection();
+    session.undo();
+    session.redo();
+    expect(session.snapshot().doc).toBeNull();
+    expect(session.snapshot().dirty).toBe(false);
+  });
+
+  it('a yellow-picked ROOT copies its children and a cut empties the page — the root survives', () => {
+    const session = open();
+    session.toggleMultiSelect('home');
+    expect(session.copySelection().map((b) => b.id), 'the root is a page, its children are the blocks')
+      .toEqual(['card', 'other']);
+    session.removeSelection();
+    expect(session.snapshot().doc!.id, 'the page itself cannot leave').toBe('home');
+    expect(session.snapshot().doc!.children).toHaveLength(0);
+    session.undo();
+    expect(session.snapshot().doc!.children.map((c) => c.id), 'one undo repopulates the page')
+      .toEqual(['card', 'other']);
+  });
+
+  it('copying an EMPTY selected slot yields nothing, and cutting it records nothing', () => {
+    const session = open();
+    session.selectSlot('other', 'aside'); // 'other' has no children at all
+    expect(session.copySelection()).toEqual([]);
+    session.removeSelection();
+    expect(session.snapshot().doc!.history, 'no phantom cut step in the history').toBeUndefined();
+  });
+
+  it('pasting nothing changes nothing', () => {
+    const session = open();
+    const doc = session.snapshot().doc!;
+    session.pasteNodes([]);
+    expect(session.snapshot().doc).toBe(doc);
+  });
+
+  it('two pastes of the same blocks never collide: every arrival is renumbered against the grown page', () => {
+    const session = open();
+    session.selectNode('leaf');
+    const blocks = session.copySelection();
+    session.selectNode('other');
+    session.pasteNodes(blocks);
+    session.pasteNodes(blocks);
+    const ids: string[] = [];
+    (function walk(n: IModuleTreeNodeDoc) {
+      ids.push(n.id);
+      for (const c of n.children ?? []) walk(c);
+    })(session.snapshot().doc!);
+    expect(new Set(ids).size, 'every id in the page is unique').toBe(ids.length);
+  });
+
+  it('a multi-block paste keeps the order of the copied regions', () => {
+    const session = open();
+    session.toggleMultiSelect('mid');
+    session.toggleMultiSelect('second');
+    const blocks = session.copySelection();
+    expect(blocks.map((b) => b.reference)).toEqual([
+      '_ns_shop_t_component_n_mid_v_0_0_1',
+      '_ns_shop_t_component_n_second_v_0_0_1',
+    ]);
+    session.selectNode('other');
+    session.pasteNodes(blocks);
+    const root = session.snapshot().doc!;
+    expect(root.children.slice(2).map((c) => c.reference), 'landed in the same order').toEqual([
+      '_ns_shop_t_component_n_mid_v_0_0_1',
+      '_ns_shop_t_component_n_second_v_0_0_1',
+    ]);
+  });
+
+  it('a stale insertion point (its parent hand-removed from the doc) falls back instead of vanishing the paste', () => {
+    const session = open();
+    session.selectNode('leaf');
+    const blocks = session.copySelection();
+    session.setInsertionPoint({ parentId: 'mid', slot: 'default', index: 0 });
+    // the doc moves on underneath: mid leaves through the ordinary remove
+    session.removeNode('mid');
+    expect(session.snapshot().insertionPoint, 'the point died with its parent').toBeNull();
+    session.selectNode('other');
+    session.pasteNodes(blocks);
+    expect(session.snapshot().doc!.children, 'the paste landed by the selection instead').toHaveLength(3);
+  });
+
+  it('a cut of two DISCONNECTED regions is still one step', () => {
+    const session = open();
+    session.toggleMultiSelect('leaf');
+    session.toggleMultiSelect('second');
+    session.removeSelection();
+    expect(findIn(session, 'mid').children, 'both regions left').toHaveLength(0);
+    expect(findIn(session, 'card').children.map((c) => c.id)).toEqual(['mid']);
+    session.undo();
+    expect(findIn(session, 'mid').children.map((c) => c.id), 'one undo brings both back').toEqual(['leaf']);
+    expect(findIn(session, 'card').children.map((c) => c.id)).toEqual(['mid', 'second']);
+  });
+
+  it('any fresh edit clears the redo list — a paste included', () => {
+    const session = open();
+    session.selectNode('leaf');
+    const blocks = session.copySelection();
+    session.updateNodeSettings('other', { a: 1 });
+    session.undo();
+    expect(session.snapshot().doc!.redo, 'a step waits on the redo list').toHaveLength(1);
+    session.selectNode('other');
+    session.pasteNodes(blocks);
+    expect(session.snapshot().doc!.redo, 'the paste is the fork — the undone future is gone').toBeUndefined();
+  });
+
+  it('undo stops at the buffer floor: steps beyond the cap are gone for good', () => {
+    const session = open();
+    for (let i = 0; i < PAGE_HISTORY_LIMIT + 3; i += 1) session.updateNodeSettings('other', { step: i });
+    for (let i = 0; i < PAGE_HISTORY_LIMIT; i += 1) session.undo();
+    const floor = session.snapshot().doc!;
+    session.undo();
+    expect(session.snapshot().doc, 'the extra undo is a no-op, not a corruption').toBe(floor);
+    expect(findIn(session, 'other').settings, 'the floor is the oldest REMEMBERED page, not the original')
+      .toEqual({ step: 2 });
+  });
+
+  it('a mixed cut/paste/undo/redo round trip returns the very page, byte for byte', () => {
+    const session = open();
+    session.selectNode('mid');
+    const blocks = session.copySelection();
+    session.selectNode('other');
+    session.pasteNodes(blocks);
+    session.toggleMultiSelect('second');
+    session.removeSelection();
+    const edited = session.snapshot().doc!;
+    session.undo();
+    session.undo();
+    session.redo();
+    session.redo();
+    expect(session.snapshot().doc, 'the redone page IS the edited page').toEqual(edited);
+    session.undo();
+    session.undo();
+    expect(session.snapshot().doc!.children, 'and the full way back is the opened page')
+      .toEqual(deepPage().children);
+  });
+
+  it('an unrelated edit leaves the selected slot alone; removing its parent takes it', () => {
+    const session = open();
+    session.selectSlot('mid', 'default');
+    session.updateNodeSettings('other', { a: 1 });
+    expect(session.snapshot().selectedSlot, 'editing elsewhere does not steal the slot')
+      .toEqual({ parentId: 'mid', slot: 'default' });
+    session.removeNode('mid');
+    expect(session.snapshot().selectedSlot, 'a slot cannot outlive its parent').toBeNull();
+  });
+
+  it('a document opened WITH its stacks is undoable at once — both live in the draft', () => {
+    const first = new EditingSession();
+    first.openPage('home', 2, deepPage());
+    first.updateNodeSettings('other', { a: 1 });
+    first.undo();
+    const persisted = first.snapshot().doc!;
+
+    const second = new EditingSession();
+    second.openPage('home', 2, persisted);
+    second.redo();
+    expect((second.snapshot().doc!.children[1].settings), 'a redo from disk replays the step').toEqual({ a: 1 });
+    second.undo();
+    second.undo();
+    expect(second.snapshot().doc!.children[1].settings, 'and undo keeps walking the persisted history')
+      .toBeUndefined();
+  });
+
+  it('openPage resets every mode — selection, slot, picks, point, declared slots', () => {
+    const session = open();
+    session.toggleMultiSelect('card');
+    session.setDeclaredSlots([{ parentId: 'card', slot: 'extra' }]);
+    session.openPage('home', 3, deepPage());
+    const state = session.snapshot();
+    expect(state.selectedNodeId, 'the fresh page starts at its root').toBe('home');
+    expect(state.multiSelectedIds).toEqual([]);
+    expect(state.selectedSlot).toBeNull();
+    expect(state.insertionPoint).toBeNull();
+    expect(state.declaredSlots, 'a new page\'s preview re-reports its own slots').toEqual([]);
+  });
+});
