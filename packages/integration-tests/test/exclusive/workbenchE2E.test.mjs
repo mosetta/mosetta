@@ -578,6 +578,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-test-id="canvas-paste-button"]').disabled, 'paste is offered — a draft is open').toBe(false);
     click(q('[data-test-id="canvas-copy-button"]'));
     await until('the clipboard holds the envelope', () => clipText.includes('distrojs:blocks'));
+    const notice = (kind) => dom.window.document.querySelector(`[data-test-id="notice"][data-notice-kind="${kind}"]`);
+    expect(notice('copy')?.textContent, 'the copy got its receipt in the corner').toContain('Copied 1 block');
     const envelope = JSON.parse(clipText);
     expect(envelope.blocks, 'one top-level block').toHaveLength(1);
     expect(envelope.blocks[0].children.map((c) => c.id).sort(), 'the structure came along').toEqual(['badge', 'node-1']);
@@ -591,10 +593,12 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-node-id="node-3"]'), 'its children arrived with it').toBeTruthy();
     expect(q('[data-node-id="node-4"]')).toBeTruthy();
     await until('the paste selected its first block', () => q('[data-node-id="node-2"][data-selected]') !== null);
+    expect(notice('paste')?.textContent, 'and so did the paste').toContain('Pasted 1 block');
 
     // the WHOLE paste is one step: a single Ctrl+Z sweeps it
     dom.window.document.body.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
     await until('one undo takes the whole paste back', () => q('[data-node-id="node-2"]') === null);
+    expect(notice('undo'), 'an effective undo announces itself').toBeTruthy();
 
     // CUT: the copy carries the hole, the PAGE loses the region whole — the unpicked child
     // has nowhere to stay and goes with its parent
@@ -608,6 +612,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     cutEvent.clipboardData = { setData: (_type, value) => { cutText = value; }, getData: () => '' };
     dom.window.document.body.dispatchEvent(cutEvent);
     await until('the card left the page whole', () => q('[data-node-id="card"]') === null);
+    expect(notice('cut')?.textContent, 'the scissors got their receipt').toContain('Cut 1 block');
     expect(q('[data-node-id="node-1"]'), 'the unpicked child had nowhere to stay').toBeNull();
     expect(JSON.parse(cutText).blocks[0].children.map((c) => c.id),
       'while the clipboard copy carries only what was picked').toEqual(['badge']);

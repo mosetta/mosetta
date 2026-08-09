@@ -23,6 +23,9 @@ import './canvas.css';
 import { useEditingSession } from '../content/useEditingSession';
 import { useCtrlHeld } from '../content/useCtrlHeld';
 import { parseBlocks, serializeBlocks } from '../content/editingClipboard';
+import { blocksLabel, noticesOf } from '../content/editingNotices';
+import { useDi } from '@distrojs/react';
+import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import {
   INodeBox,
   isPreviewHello,
@@ -681,6 +684,7 @@ function ActionBar({ inspecting, canCopy, canPaste, canUndo, canRedo, onRestart,
 // a function DECLARATION, not an arrow in the module literal: the component carries its own name
 function Canvas() {
   const { session, state } = useEditingSession();
+  const notices = noticesOf(useDi(DI_CONTAINER_TOKEN));
   const { paletteSlot = DEFAULT_PALETTE_SLOT } = useSettings<ICanvasSettings>();
   const preview = useIsPreviewMode();
   // a restart throws the frame away and builds a new one: the surest way to a preview that
@@ -1031,19 +1035,30 @@ function Canvas() {
                    if (!blocks.length) return;
                    void navigator.clipboard?.writeText(serializeBlocks(blocks));
                    session.removeSelection();
+                   notices?.show('cut', blocksLabel('Cut', blocks.length));
                  }}
                  onCopy={() => {
                    const blocks = session.copySelection();
-                   if (blocks.length) void navigator.clipboard?.writeText(serializeBlocks(blocks));
+                   if (!blocks.length) return;
+                   void navigator.clipboard?.writeText(serializeBlocks(blocks));
+                   notices?.show('copy', blocksLabel('Copied', blocks.length));
                  }}
                  onPaste={() => {
                    void navigator.clipboard?.readText().then((text) => {
                      const blocks = parseBlocks(text);
-                     if (blocks) session.pasteNodes(blocks);
+                     if (!blocks) return;
+                     session.pasteNodes(blocks);
+                     notices?.show('paste', blocksLabel('Pasted', blocks.length));
                    }).catch(() => undefined); // permission refused → nothing to paste
                  }}
-                 onUndo={() => session.undo()}
-                 onRedo={() => session.redo()} />
+                 onUndo={() => {
+                   session.undo(); // the button is disabled on an empty stack — the step happened
+                   notices?.show('undo', 'Undone');
+                 }}
+                 onRedo={() => {
+                   session.redo();
+                   notices?.show('redo', 'Redone');
+                 }} />
       <div className="canvas-view__stage"
            ref={stageRef}>
         {fullscreen ? (

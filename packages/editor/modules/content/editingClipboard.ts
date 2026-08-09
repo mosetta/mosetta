@@ -13,6 +13,7 @@ import { DiContainer, SingleDiToken } from '@distrojs/di';
 import { CANONICAL_REFERENCE_RE, EditingSession, IModuleTreeNodeDoc } from '@distrojs/content';
 import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
 import { fieldOwnsEvent } from './editingHotkeys';
+import { blocksLabel, EditingNotices, noticesOf } from './editingNotices';
 
 const CLIPBOARD_MARK = 'distrojs:blocks';
 
@@ -95,7 +96,10 @@ export function parseBlocks(text: string): IModuleTreeNodeDoc[] | null {
 }
 
 export class EditingClipboard {
-  constructor(private readonly session: EditingSession) {
+  constructor(
+    private readonly session: EditingSession,
+    private readonly notices: EditingNotices | null,
+  ) {
     window.addEventListener('copy', this.onCopy);
     window.addEventListener('cut', this.onCut);
     window.addEventListener('paste', this.onPaste);
@@ -108,6 +112,7 @@ export class EditingClipboard {
     if (!blocks.length || !event.clipboardData) return;
     event.preventDefault();
     event.clipboardData.setData('text/plain', serializeBlocks(blocks));
+    this.notices?.show('copy', blocksLabel('Copied', blocks.length));
   };
 
   /** a cut is the same envelope — written FIRST, then the picked regions leave the page whole */
@@ -118,6 +123,7 @@ export class EditingClipboard {
     event.preventDefault();
     event.clipboardData.setData('text/plain', serializeBlocks(blocks));
     this.session.removeSelection();
+    this.notices?.show('cut', blocksLabel('Cut', blocks.length));
   };
 
   /** anything that is not our envelope is not ours to handle */
@@ -128,6 +134,7 @@ export class EditingClipboard {
     if (!blocks) return;
     event.preventDefault();
     this.session.pasteNodes(blocks);
+    this.notices?.show('paste', blocksLabel('Pasted', blocks.length));
   };
 }
 
@@ -137,5 +144,5 @@ export function ensureEditingClipboard(di: DiContainer, session: EditingSession)
   if (typeof window === 'undefined') return; // ssr render has no clipboard to listen for
   if (di.hasByToken(EDITING_CLIPBOARD_TOKEN)) return;
   if (di.hasByToken(PREVIEW_TYPE_TOKEN) && di.getByToken(PREVIEW_TYPE_TOKEN) !== null) return;
-  di.registerValueOfToken(EDITING_CLIPBOARD_TOKEN, new EditingClipboard(session));
+  di.registerValueOfToken(EDITING_CLIPBOARD_TOKEN, new EditingClipboard(session, noticesOf(di)));
 }

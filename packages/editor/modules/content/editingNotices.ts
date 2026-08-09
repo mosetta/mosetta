@@ -1,0 +1,94 @@
+// Transient NOTICES in the top-right corner — icon plus a line of text — for the gestures whose
+// outcome is otherwise invisible at the pointer: copy/cut/paste and undo/redo. A service of the
+// workbench like the autosave and the hotkeys, and deliberately PLAIN DOM: no panel may own the
+// layer (panels close), and a service that draws its own fixed container on the body needs no
+// react host and no module-scoped css — one injected style tag, prefixed class names.
+import { DiContainer, SingleDiToken } from '@distrojs/di';
+import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
+
+export type TNoticeKind = 'copy' | 'cut' | 'paste' | 'undo' | 'redo';
+
+/** how long a notice stands before it fades */
+const NOTICE_MS = 2400;
+
+const STROKE = 'fill="none" stroke="currentColor" stroke-width="1.6"';
+
+// the same glyphs the canvas bar wears — one visual language for the action and its receipt
+const ICONS: Record<TNoticeKind, string> = {
+  copy: `<svg viewBox="0 0 16 16"><rect x="5.6" y="5.6" width="7.6" height="7.6" rx="1.4" ${STROKE}/>`
+    + `<path d="M3 10.4V4.4A1.6 1.6 0 0 1 4.6 2.8h6" ${STROKE}/></svg>`,
+  cut: `<svg viewBox="0 0 16 16"><circle cx="4" cy="4.2" r="2" ${STROKE}/><circle cx="4" cy="11.8" r="2" ${STROKE}/>`
+    + `<path d="M13.4 2.6L5.6 10.7M5.6 5.3l3.2 3.3M9.9 9.6l3.5 3.8" ${STROKE}/></svg>`,
+  paste: '<svg viewBox="0 0 16 16"><path d="M10.4 2.9h1.2A1.4 1.4 0 0 1 13 4.3v9A1.4 1.4 0 0 1 11.6 14.7H4.4'
+    + `A1.4 1.4 0 0 1 3 13.3v-9A1.4 1.4 0 0 1 4.4 2.9h1.2" ${STROKE}/>`
+    + `<rect x="5.5" y="1.4" width="5" height="2.9" rx="0.7" ${STROKE}/></svg>`,
+  undo: `<svg viewBox="0 0 16 16"><path d="M2 4.7v4h4" ${STROKE}/><path d="M14 11.3a6 6 0 0 0-10-4.4L2 8.7" ${STROKE}/></svg>`,
+  redo: `<svg viewBox="0 0 16 16"><path d="M14 4.7v4h-4" ${STROKE}/><path d="M2 11.3a6 6 0 0 1 10-4.4L14 8.7" ${STROKE}/></svg>`,
+};
+
+const STYLE = `
+.distrojs-notices { position: fixed; top: 12px; right: 12px; z-index: 2147483100; display: flex;
+  flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
+.distrojs-notice { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 6px;
+  background: #27272a; color: #ffffff; font: 13px/18px ui-sans-serif, system-ui, sans-serif;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 15%); opacity: 0; transform: translateY(-6px);
+  transition: opacity 0.2s ease, transform 0.2s ease; }
+.distrojs-notice--shown { opacity: 1; transform: translateY(0); }
+.distrojs-notice__icon { display: flex; }
+.distrojs-notice__icon svg { width: 14px; height: 14px; display: block; }
+`;
+
+/** "Copied 2 blocks" and its kin — the counts every clipboard notice speaks in */
+export function blocksLabel(verb: string, count: number): string {
+  return `${verb} ${count} block${count === 1 ? '' : 's'}`;
+}
+
+export class EditingNotices {
+  private container: HTMLElement | null = null;
+
+  show(kind: TNoticeKind, text: string): void {
+    const toast = document.createElement('div');
+    toast.className = 'distrojs-notice';
+    toast.setAttribute('data-test-id', 'notice');
+    toast.setAttribute('data-notice-kind', kind);
+    const icon = document.createElement('span');
+    icon.className = 'distrojs-notice__icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.innerHTML = ICONS[kind];
+    const label = document.createElement('span');
+    label.textContent = text;
+    toast.append(icon, label);
+    this.host().appendChild(toast);
+    // the shown class lands a frame later, so the slide-in transition has a state to start from
+    requestAnimationFrame(() => toast.classList.add('distrojs-notice--shown'));
+    setTimeout(() => {
+      toast.classList.remove('distrojs-notice--shown');
+      setTimeout(() => toast.remove(), 300);
+    }, NOTICE_MS);
+  }
+
+  private host(): HTMLElement {
+    if (this.container?.isConnected) return this.container;
+    const style = document.createElement('style');
+    style.textContent = STYLE;
+    document.head.appendChild(style);
+    this.container = document.createElement('div');
+    this.container.className = 'distrojs-notices';
+    this.container.setAttribute('data-test-id', 'notices');
+    document.body.appendChild(this.container);
+    return this.container;
+  }
+}
+
+export const EDITING_NOTICES_TOKEN = new SingleDiToken<EditingNotices>('EDITING_NOTICES_TOKEN');
+
+/**
+ * The workbench's notices, or null where they must stay silent: server renders, and preview
+ * containers — a palette specimen performing its demo gestures must not toast over the editor.
+ */
+export function noticesOf(di: DiContainer): EditingNotices | null {
+  if (typeof window === 'undefined') return null;
+  if (di.hasByToken(PREVIEW_TYPE_TOKEN) && di.getByToken(PREVIEW_TYPE_TOKEN) !== null) return null;
+  if (!di.hasByToken(EDITING_NOTICES_TOKEN)) di.registerValueOfToken(EDITING_NOTICES_TOKEN, new EditingNotices());
+  return di.getByToken(EDITING_NOTICES_TOKEN);
+}

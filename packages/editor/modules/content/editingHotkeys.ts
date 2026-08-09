@@ -7,6 +7,7 @@
 import { DiContainer, SingleDiToken } from '@distrojs/di';
 import { EditingSession } from '@distrojs/content';
 import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
+import { EditingNotices, noticesOf } from './editingNotices';
 
 /**
  * Whether the event was born inside a form control or anything contenteditable — such a field
@@ -21,7 +22,10 @@ export function fieldOwnsEvent(target: unknown): boolean {
 }
 
 export class EditingHotkeys {
-  constructor(private readonly session: EditingSession) {
+  constructor(
+    private readonly session: EditingSession,
+    private readonly notices: EditingNotices | null,
+  ) {
     window.addEventListener('keydown', this.onKeyDown);
   }
 
@@ -29,8 +33,13 @@ export class EditingHotkeys {
     if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z') return;
     if (fieldOwnsEvent(event.target)) return;
     event.preventDefault();
+    // a notice only for a step that HAPPENED — an empty stack stays silent
+    const before = this.session.snapshot().doc;
     if (event.shiftKey) this.session.redo();
     else this.session.undo();
+    if (this.session.snapshot().doc === before) return;
+    if (event.shiftKey) this.notices?.show('redo', 'Redone');
+    else this.notices?.show('undo', 'Undone');
   };
 }
 
@@ -40,5 +49,5 @@ export function ensureEditingHotkeys(di: DiContainer, session: EditingSession): 
   if (typeof window === 'undefined') return; // ssr render has no keys to listen for
   if (di.hasByToken(EDITING_HOTKEYS_TOKEN)) return;
   if (di.hasByToken(PREVIEW_TYPE_TOKEN) && di.getByToken(PREVIEW_TYPE_TOKEN) !== null) return;
-  di.registerValueOfToken(EDITING_HOTKEYS_TOKEN, new EditingHotkeys(session));
+  di.registerValueOfToken(EDITING_HOTKEYS_TOKEN, new EditingHotkeys(session, noticesOf(di)));
 }
