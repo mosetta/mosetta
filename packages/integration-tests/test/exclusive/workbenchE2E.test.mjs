@@ -670,6 +670,42 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('blue back where the next tests expect it', () => q('[data-node-id="node-1"][data-selected]') !== null);
   });
 
+  it('the move mode: the row\'s move button arms it, a purple tip in a gap lands it', async () => {
+    // the mode is its own — isolated from every selection; rows stop being targets, the GAPS
+    // between them take over, and clicking the tip commits one 'move' step
+    click(q('[data-node-id="badge"] [data-test-id="tree-move-button"]'));
+    await until('the tree entered the move mode', () => q('[data-tree][data-tree-moving="badge"]') !== null);
+    expect(q('[data-node-id="badge"][data-moving]'), 'the traveller wears the mode\'s colour').toBeTruthy();
+    expect(q('[data-node-id][data-selected]'), 'no selection survives the mode — isolation').toBeNull();
+    // the two positions around the traveller itself offer nothing (they are the same place)
+    expect(q('[data-test-id="tree-move-zone"][data-move-parent="card"][data-move-slot="footer"]'),
+      'no zone in the slot where only the traveller lives').toBeNull();
+
+    // the gap AFTER node-1 in the card's default slot: click its purple tip
+    const zone = q('[data-test-id="tree-move-zone"][data-move-parent="card"][data-move-slot="default"][data-move-index="1"]');
+    expect(zone, 'a legal landing place offers its gap').toBeTruthy();
+    click(zone.querySelector('[data-test-id="tree-move-tip"]'));
+    await until('the move landed and the mode ended', () => q('[data-tree][data-tree-moving]') === null);
+    expect(q('[data-test-id="tree-slot-row"][data-slot="footer"][data-slot-of="card"]'),
+      'the footer emptied and its row went with it').toBeNull();
+    await until('the traveller came out selected', () => q('[data-node-id="badge"][data-selected]') !== null);
+    expect(dom.window.document.querySelector('[data-test-id="notice"][data-notice-kind="move"]'),
+      'the journey got its receipt').toBeTruthy();
+
+    // Escape leaves the mode without moving anything
+    click(q('[data-node-id="node-1"] [data-test-id="tree-move-button"]'));
+    await until('armed again', () => q('[data-tree][data-tree-moving="node-1"]') !== null);
+    dom.window.document.body.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until('Escape is the way out', () => q('[data-tree][data-tree-moving]') === null);
+
+    // one undo takes the journey back, and the fixture is whole for the tests after this one
+    dom.window.document.body.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    await until('one undo brings badge home to the footer', () =>
+      q('[data-test-id="tree-slot-row"][data-slot="footer"][data-slot-of="card"]') !== null);
+    click(q('[data-node-id="node-1"]'));
+    await until('blue back where the next tests expect it', () => q('[data-node-id="node-1"][data-selected]') !== null);
+  });
+
   it('the selection carries its own delete — the root does not', async () => {
     const box = (id) => ({ id, reference: '_ns_distrojs-ui_t_component_n_text_v_0_0_1', depth: 1, x: 20, y: 40, width: 200, height: 120 });
     // the geometry of both, so either can be the selected one without another conversation (a save

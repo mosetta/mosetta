@@ -30,8 +30,14 @@ export class EditingHotkeys {
   }
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
-    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z') return;
     if (fieldOwnsEvent(event.target)) return;
+    // Escape leaves the move mode — the one mode with nothing else to leave it by keyboard
+    if (event.key === 'Escape' && this.session.snapshot().movingNodeId !== null) {
+      event.preventDefault();
+      this.session.cancelMove();
+      return;
+    }
+    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z') return;
     event.preventDefault();
     // a notice only for a step that HAPPENED — an empty stack stays silent
     const before = this.session.snapshot().doc;

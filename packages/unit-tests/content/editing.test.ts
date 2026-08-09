@@ -784,3 +784,97 @@ describe('EditingSession: stability sweep — the edges the widgets can reach', 
     expect(state.declaredSlots, 'a new page\'s preview re-reports its own slots').toEqual([]);
   });
 });
+
+describe('EditingSession: the move mode — one node travels, everything else steps aside', () => {
+  // its own EXCLUSIVE mode (isolation keeps modes from breeding emergent bugs): entering it
+  // dissolves every selection and vice versa; the commit is one 'move' step through the channel
+  const deepPage = () => page([
+    {
+      ...node('card'),
+      children: [{ ...node('mid'), children: [node('leaf')] }, node('second', 'footer')],
+    },
+    node('other'),
+  ]);
+  const open = () => {
+    const session = new EditingSession();
+    session.openPage('home', 2, deepPage());
+    return session;
+  };
+
+  it('entering the mode dissolves the selections, and any selection dissolves the mode', () => {
+    const session = open();
+    session.toggleMultiSelect('other');
+    session.startMove('card');
+    expect(session.snapshot().movingNodeId).toBe('card');
+    expect(session.snapshot().multiSelectedIds).toEqual([]);
+    expect(session.snapshot().selectedNodeId).toBeNull();
+    session.selectNode('other');
+    expect(session.snapshot().movingNodeId, 'a plain selection leaves no mode behind').toBeNull();
+  });
+
+  it('the root does not move', () => {
+    const session = open();
+    session.startMove('home');
+    expect(session.snapshot().movingNodeId).toBeNull();
+  });
+
+  it('moving DOWN within a slot survives the index shift', () => {
+    // "after other" is index 2 of a document that still holds card at index 0 — the anchor
+    // conversion is what keeps the landing honest once card is out
+    const session = open();
+    session.startMove('card');
+    session.commitMove('home', 'default', 2);
+    expect(session.snapshot().doc!.children.map((c) => c.id)).toEqual(['other', 'card']);
+    expect(session.snapshot().movingNodeId, 'the mode ends with the landing').toBeNull();
+    expect(session.snapshot().selectedNodeId, 'the traveller comes out selected').toBe('card');
+    expect(session.snapshot().doc!.history!.at(-1)!.action).toEqual({ type: 'move', nodeId: 'card' });
+  });
+
+  it('moving into another parent adopts the target slot; children come along untouched', () => {
+    const session = open();
+    session.startMove('other');
+    session.commitMove('card', 'footer', 0);
+    const card = session.snapshot().doc!.children[0];
+    expect(card.children.filter((c) => c.slot === 'footer').map((c) => c.id)).toEqual(['other', 'second']);
+    session.undo();
+    session.startMove('second'); // sits in card#footer
+    session.commitMove('home', 'default', 2);
+    const moved = session.snapshot().doc!.children[2];
+    expect(moved.id).toBe('second');
+    expect('slot' in moved, 'the footer stamp stayed with the old parent').toBe(false);
+  });
+
+  it('a cycle is refused whole: no edit, no history, the mode just ends', () => {
+    const session = open();
+    const doc = session.snapshot().doc!;
+    session.startMove('card');
+    session.commitMove('mid', 'default', 0); // mid lives inside card
+    expect(session.snapshot().doc, 'the document did not even change identity').toBe(doc);
+    expect(session.snapshot().movingNodeId).toBeNull();
+  });
+
+  it('the same place is a no-op, not a phantom step', () => {
+    const session = open();
+    session.startMove('card');
+    session.commitMove('home', 'default', 0); // right before itself
+    expect(session.snapshot().doc!.history, 'nothing to undo').toBeUndefined();
+    expect(session.snapshot().movingNodeId).toBeNull();
+  });
+
+  it('one undo takes the whole journey back', () => {
+    const session = open();
+    session.startMove('leaf');
+    session.commitMove('home', 'default', 2);
+    expect(session.snapshot().doc!.children.map((c) => c.id)).toEqual(['card', 'other', 'leaf']);
+    session.undo();
+    const mid = session.snapshot().doc!.children[0].children[0];
+    expect(mid.children.map((c) => c.id), 'leaf is home again').toEqual(['leaf']);
+  });
+
+  it('an edit that removes the traveller ends the mode', () => {
+    const session = open();
+    session.startMove('leaf');
+    session.removeNode('mid');
+    expect(session.snapshot().movingNodeId).toBeNull();
+  });
+});

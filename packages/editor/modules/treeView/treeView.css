@@ -100,26 +100,95 @@
 }
 
 
-/* destructive action, so it stays out of sight until the row is under the pointer (or the button
-   itself is keyboard-focused — hover must not be the only way to reach it) */
-.tree-view__remove {
+/* row actions (move + remove) stay out of sight until the row is under the pointer (or a button
+   is keyboard-focused — hover must not be the only way to reach them) */
+.tree-view__row-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   margin-left: auto;
-  border: 0;
-  background: none;
-  cursor: pointer;
-  color: #a1a1aa;
   opacity: 0;
   pointer-events: none;
 }
 
-.tree-view__node:hover .tree-view__remove,
-.tree-view__remove:focus-visible {
+.tree-view__node:hover .tree-view__row-actions,
+.tree-view__row-actions:focus-within {
   opacity: 1;
   pointer-events: auto;
 }
 
+.tree-view__move,
+.tree-view__remove {
+  display: flex;
+  align-items: center;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  color: #a1a1aa;
+  padding: 1px;
+}
+
+.tree-view__move svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* purple is the MOVE colour, everywhere the mode shows */
+.tree-view__move:hover {
+  color: #8b5cf6;
+}
+
 .tree-view__remove:hover {
   color: #dc2626;
+}
+
+/* The MOVE mode: rows stop being targets — the GAPS between them take over. A zone is flat in
+   the flow but its hit area reaches halfway into both neighbouring rows (padding + negative
+   margins), so "hovering between the centres of two rows" is literal. */
+.tree-view--move .tree-view__node,
+.tree-view--move .tree-view__slot {
+  cursor: default;
+}
+
+.tree-view--move .tree-view__node:hover,
+.tree-view--move .tree-view__slot:hover {
+  background: none;
+}
+
+/* the travelling branch wears the mode's colour */
+.tree-view__node--moving,
+.tree-view--move .tree-view__node--moving:hover {
+  background: #ede9fe;
+}
+
+.tree-view__move-zone {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  height: 0;
+  padding: 11px 0;
+  margin: -11px 0;
+}
+
+.tree-view__move-tip {
+  display: none;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #8b5cf6;
+  color: #ffffff;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.tree-view__move-zone:hover .tree-view__move-tip {
+  display: inline-block;
+}
+
+/* …and the tip itself answers the pointer: a shade deeper right before the click */
+.tree-view__move-tip:hover {
+  background: #7c3aed;
 }
 
 .tree-view__error {

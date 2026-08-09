@@ -6,7 +6,7 @@
 import { DiContainer, SingleDiToken } from '@distrojs/di';
 import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
 
-export type TNoticeKind = 'copy' | 'cut' | 'paste' | 'undo' | 'redo';
+export type TNoticeKind = 'copy' | 'cut' | 'paste' | 'undo' | 'redo' | 'move';
 
 /** how long a notice stands before it fades */
 const NOTICE_MS = 2400;
@@ -24,6 +24,8 @@ const ICONS: Record<TNoticeKind, string> = {
     + `<rect x="5.5" y="1.4" width="5" height="2.9" rx="0.7" ${STROKE}/></svg>`,
   undo: `<svg viewBox="0 0 16 16"><path d="M2 4.7v4h4" ${STROKE}/><path d="M14 11.3a6 6 0 0 0-10-4.4L2 8.7" ${STROKE}/></svg>`,
   redo: `<svg viewBox="0 0 16 16"><path d="M14 4.7v4h-4" ${STROKE}/><path d="M2 11.3a6 6 0 0 1 10-4.4L14 8.7" ${STROKE}/></svg>`,
+  move: `<svg viewBox="0 0 16 16"><path d="M8 2.5v11M2.5 8h11" ${STROKE}/>`
+    + `<path d="M6 4.5L8 2.5l2 2M6 11.5L8 13.5l2-2M4.5 6L2.5 8l2 2M11.5 6L13.5 8l-2 2" ${STROKE}/></svg>`,
 };
 
 const STYLE = `

@@ -48,6 +48,12 @@ export interface IEditingState {
    */
   readonly declaredSlots: readonly ISelectedSlot[];
   /**
+   * The node being MOVED (the tree's move mode) — its own exclusive mode, isolated from the rest
+   * by construction: entering it dissolves every selection, and any selection dissolves it. The
+   * isolation is the point — mixed modes breed emergent bugs.
+   */
+  readonly movingNodeId: string | null;
+  /**
    * The nodes picked with Ctrl (multi-selection, the substrate of copy/paste) — a FLAT set of
    * ids: pickedness belongs to each element, not to its place in the hierarchy. A Ctrl-click
    * puts an element in (or takes it out) TOGETHER with its subtree, and touches nothing else —
@@ -77,7 +83,8 @@ export interface IEditingState {
 
 const IDLE: IEditingState = {
   pageName: null, rev: null, doc: null, selectedNodeId: null, selectedSlot: null, declaredSlots: [],
-  multiSelectedIds: [], insertionPoint: null, inspecting: true, dirty: false, saveFailure: null, savedCount: 0,
+  multiSelectedIds: [], insertionPoint: null, movingNodeId: null, inspecting: true, dirty: false,
+  saveFailure: null, savedCount: 0,
 };
 
 // ---- pure immutable tree ops (unit-testable without a session) ----
@@ -232,6 +239,37 @@ export function removeNodeFromDoc(doc: IPageDoc, id: string): IPageDoc {
 }
 
 /**
+ * Move a node (with its whole subtree) to `index` in `parentId`'s `slot`, or refuse with null.
+ * Two traps live here. The INDEX SHIFT: the index describes the document with the moving node
+ * still in it, so it is converted to an ANCHOR (the child currently at that position) before the
+ * removal, and the anchor is re-found afterwards. The CYCLE: a target inside the moving branch
+ * disappears together with it — the parent lookup after removal is the guard, for free.
+ */
+export function moveNodeInDoc(
+  doc: IPageDoc,
+  id: string,
+  parentId: string,
+  slot: string,
+  index: number,
+): IPageDoc | null {
+  if (id === doc.id) return null; // the root is the page — it does not move
+  const moving = findNodeDoc(doc, id);
+  const parentBefore = findNodeDoc(doc, parentId);
+  if (!moving || !parentBefore) return null;
+  const anchor = (parentBefore.children ?? []).filter((child) => (child.slot ?? DEFAULT_SLOT) === slot)[index] ?? null;
+  if (anchor?.id === id) return null; // right before itself — the same place
+  const without = removeNodeFromDoc(doc, id);
+  const parentAfter = findNodeDoc(without, parentId);
+  if (!parentAfter) return null; // the target lived inside the moving branch — a cycle
+  const siblings = (parentAfter.children ?? []).filter((child) => (child.slot ?? DEFAULT_SLOT) === slot);
+  const at = anchor ? siblings.findIndex((child) => child.id === anchor.id) : siblings.length;
+  // the moving node adopts the TARGET's slot; its children keep theirs — they came along
+  const { slot: _old, ...bare } = moving;
+  return insertChildInDoc(without, parentId, bare, { slot, index: at === -1 ? siblings.length : at });
+}
+
+
+/**
  * Record a mutation in the draft itself: `next` gets a history entry holding the action and the
  * page as it was before, capped at PAGE_HISTORY_LIMIT (the oldest step falls off). The snapshot
  * goes in with both stacks stripped — entries never nest. A fresh edit is the fork where the
@@ -286,6 +324,7 @@ export class EditingSession {
       declaredSlots: [],
       multiSelectedIds: [],
       insertionPoint: null,
+      movingNodeId: null,
       dirty: false,
       saveFailure: null,
       savedCount: 0,
@@ -299,7 +338,7 @@ export class EditingSession {
   /** the ORDINARY selection — one blue node; taking it dissolves every other mode (exclusive) */
   selectNode(id: string | null): void {
     if (!this.state.doc) return;
-    this.set({ ...this.state, selectedNodeId: id, selectedSlot: null, multiSelectedIds: [] });
+    this.set({ ...this.state, selectedNodeId: id, selectedSlot: null, multiSelectedIds: [], movingNodeId: null });
   }
 
   /**
@@ -316,6 +355,7 @@ export class EditingSession {
       selectedNodeId: null,
       multiSelectedIds: [],
       insertionPoint: null,
+      movingNodeId: null,
     });
   }
 
@@ -335,7 +375,7 @@ export class EditingSession {
     const picked = multiSelectedIds.includes(id)
       ? multiSelectedIds.filter((node) => !family.includes(node))
       : [...multiSelectedIds, ...family.filter((node) => !multiSelectedIds.includes(node))];
-    this.set({ ...this.state, multiSelectedIds: picked, selectedNodeId: null, selectedSlot: null, insertionPoint: null });
+    this.set({ ...this.state, multiSelectedIds: picked, selectedNodeId: null, selectedSlot: null, insertionPoint: null, movingNodeId: null });
   }
 
   /**
@@ -354,7 +394,7 @@ export class EditingSession {
     const picked = kids.every((kid) => multiSelectedIds.includes(kid.id))
       ? multiSelectedIds.filter((id) => !families.includes(id))
       : [...multiSelectedIds, ...families.filter((id) => !multiSelectedIds.includes(id))];
-    this.set({ ...this.state, multiSelectedIds: picked, selectedNodeId: null, selectedSlot: null, insertionPoint: null });
+    this.set({ ...this.state, multiSelectedIds: picked, selectedNodeId: null, selectedSlot: null, insertionPoint: null, movingNodeId: null });
   }
 
   /**
@@ -369,6 +409,48 @@ export class EditingSession {
     this.set({ ...this.state, declaredSlots: slots });
   }
 
+  /**
+   * Enter the MOVE mode for one node (the tree's per-row button): its own exclusive mode —
+   * the isolation from every selection is deliberate, mixed modes breed emergent bugs. The
+   * root does not move; picking a place is commitMove, leaving is cancelMove (or Escape).
+   */
+  startMove(id: string): void {
+    const { doc } = this.state;
+    if (!doc || id === doc.id || !findNodeDoc(doc, id)) return;
+    this.set({
+      ...this.state,
+      movingNodeId: id,
+      selectedNodeId: null,
+      selectedSlot: null,
+      multiSelectedIds: [],
+      insertionPoint: null,
+    });
+  }
+
+  cancelMove(): void {
+    if (this.state.movingNodeId === null) return;
+    this.set({ ...this.state, movingNodeId: null });
+  }
+
+  /**
+   * The purple tip was clicked: the moving node lands at `index` of `parentId`'s `slot` — one
+   * action through the one channel. A refused move (a cycle, the same place) just leaves the
+   * mode; the moved node comes out blue-selected.
+   */
+  commitMove(parentId: string, slot: string, index: number): void {
+    const { doc, movingNodeId } = this.state;
+    if (!doc || !movingNodeId) return;
+    const next = moveNodeInDoc(doc, movingNodeId, parentId, slot, index);
+    if (!next) {
+      this.set({ ...this.state, movingNodeId: null });
+      return;
+    }
+    this.mutate({ type: 'move', nodeId: movingNodeId }, next, {
+      movingNodeId: null,
+      selectedNodeId: movingNodeId,
+    });
+  }
+
   /** the preview is handed back to the visitor, or taken back for editing */
   setInspecting(inspecting: boolean): void {
     this.set({ ...this.state, inspecting, ...(inspecting ? {} : { insertionPoint: null }) });
@@ -378,7 +460,11 @@ export class EditingSession {
   setInsertionPoint(point: IInsertionPoint | null): void {
     if (!this.state.doc) return;
     // naming a place is another mode — it dissolves the others (dismissing names nothing)
-    this.set({ ...this.state, insertionPoint: point, ...(point ? { multiSelectedIds: [], selectedSlot: null } : {}) });
+    this.set({
+      ...this.state,
+      insertionPoint: point,
+      ...(point ? { multiSelectedIds: [], selectedSlot: null, movingNodeId: null } : {}),
+    });
   }
 
   /**
@@ -400,6 +486,10 @@ export class EditingSession {
       selectedSlot: (() => {
         const kept = rest.selectedSlot !== undefined ? rest.selectedSlot : this.state.selectedSlot;
         return kept && findNodeDoc(recorded, kept.parentId) ? kept : null;
+      })(),
+      movingNodeId: (() => {
+        const kept = rest.movingNodeId !== undefined ? rest.movingNodeId : this.state.movingNodeId;
+        return kept && findNodeDoc(recorded, kept) ? kept : null;
       })(),
       dirty: true,
     });
@@ -611,6 +701,9 @@ export class EditingSession {
       multiSelectedIds: multiSelectedIds.filter((node) => findNodeDoc(next, node) !== null),
       selectedSlot: this.state.selectedSlot && findNodeDoc(next, this.state.selectedSlot.parentId)
         ? this.state.selectedSlot
+        : null,
+      movingNodeId: this.state.movingNodeId && findNodeDoc(next, this.state.movingNodeId)
+        ? this.state.movingNodeId
         : null,
       insertionPoint: insertionPoint && findNodeDoc(next, insertionPoint.parentId) ? insertionPoint : null,
       dirty: true,
