@@ -10,31 +10,85 @@
 // A service of the workbench, brought into being the way the session, the autosave and the
 // hotkeys are — and armed only in the real workbench (a palette specimen shares the window).
 import { DiContainer, SingleDiToken } from '@distrojs/di';
-import { EditingSession, IModuleTreeNodeDoc } from '@distrojs/content';
+import { CANONICAL_REFERENCE_RE, EditingSession, IModuleTreeNodeDoc } from '@distrojs/content';
 import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
 import { fieldOwnsEvent } from './editingHotkeys';
 
 const CLIPBOARD_MARK = 'distrojs:blocks';
 
+/** guards against depth bombs — ours AND every recursive walk downstream of a paste */
+const MAX_BLOCK_DEPTH = 64;
+
+/** …and against sheer size: nobody pastes two thousand blocks on purpose */
+const MAX_BLOCK_NODES = 2000;
+
+/** settings keys that would land as magic properties in naive consumers — never let them in */
+const POISON_KEYS = ['__proto__', 'constructor', 'prototype'];
+
 export function serializeBlocks(blocks: readonly IModuleTreeNodeDoc[]): string {
   return JSON.stringify({ distrojs: CLIPBOARD_MARK, version: 1, blocks });
 }
 
-/** minimal shape guard — the deep validation stays where it always was, on the draft's save */
-function looksLikeNode(node: unknown): node is IModuleTreeNodeDoc {
-  const shape = node as { id?: unknown; reference?: unknown; children?: unknown } | null;
-  return typeof shape?.id === 'string'
-    && typeof shape.reference === 'string'
-    && Array.isArray(shape.children)
-    && shape.children.every(looksLikeNode);
+/**
+ * Rebuild one arriving node from its KNOWN fields alone, or refuse it. The clipboard is a TRUST
+ * BOUNDARY — any program can write it, and the marker only says "shaped like ours", not "sane".
+ * The invariant this enforces: whatever a paste admits must also pass the server's zod on the
+ * next autosave — a paste that bricks the saving of the draft is worse than no paste at all.
+ * So: canonical reference, typed fields, junk keys dropped, depth and node budgets enforced.
+ */
+function sanitizeNode(node: unknown, depth: number, budget: { left: number }): IModuleTreeNodeDoc | null {
+  if (depth > MAX_BLOCK_DEPTH || budget.left <= 0) return null;
+  budget.left -= 1;
+  if (typeof node !== 'object' || node === null || Array.isArray(node)) return null;
+  const shape = node as {
+    id?: unknown; reference?: unknown; children?: unknown;
+    slot?: unknown; settings?: unknown; ssr?: unknown;
+  };
+  if (typeof shape.id !== 'string' || !shape.id) return null;
+  if (typeof shape.reference !== 'string' || !CANONICAL_REFERENCE_RE.test(shape.reference)) return null;
+  if (!Array.isArray(shape.children)) return null;
+  if (shape.slot !== undefined && (typeof shape.slot !== 'string' || !shape.slot)) return null;
+  if (shape.settings !== undefined
+    && (typeof shape.settings !== 'object' || shape.settings === null || Array.isArray(shape.settings))) return null;
+  if (shape.ssr !== undefined && typeof shape.ssr !== 'boolean') return null;
+  const children: IModuleTreeNodeDoc[] = [];
+  for (const child of shape.children) {
+    const clean = sanitizeNode(child, depth + 1, budget);
+    if (!clean) return null;
+    children.push(clean);
+  }
+  const settings = shape.settings === undefined
+    ? undefined
+    : Object.fromEntries(Object.entries(shape.settings).filter(([key]) => !POISON_KEYS.includes(key)));
+  return {
+    id: shape.id,
+    reference: shape.reference,
+    children,
+    ...(shape.slot !== undefined ? { slot: shape.slot } : {}),
+    ...(settings !== undefined ? { settings } : {}),
+    ...(shape.ssr !== undefined ? { ssr: shape.ssr } : {}),
+  };
 }
 
-/** the blocks inside a clipboard text, or null for anything that is not our envelope */
+/**
+ * The blocks inside a clipboard text, or null for anything that is not our envelope — or IS our
+ * envelope with anything rotten inside: one bad node refuses the whole paste (all or nothing;
+ * half a structure appearing on the page would be the confusing outcome).
+ */
 export function parseBlocks(text: string): IModuleTreeNodeDoc[] | null {
   try {
     const envelope = JSON.parse(text) as { distrojs?: unknown; blocks?: unknown };
-    if (envelope?.distrojs !== CLIPBOARD_MARK || !Array.isArray(envelope.blocks)) return null;
-    return envelope.blocks.length && envelope.blocks.every(looksLikeNode) ? envelope.blocks : null;
+    if (envelope?.distrojs !== CLIPBOARD_MARK || !Array.isArray(envelope.blocks) || !envelope.blocks.length) {
+      return null;
+    }
+    const budget = { left: MAX_BLOCK_NODES };
+    const blocks: IModuleTreeNodeDoc[] = [];
+    for (const raw of envelope.blocks) {
+      const clean = sanitizeNode(raw, 1, budget);
+      if (!clean) return null;
+      blocks.push(clean);
+    }
+    return blocks;
   } catch {
     return null;
   }
