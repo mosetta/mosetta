@@ -34,13 +34,24 @@
   border-radius: 4px;
 }
 
-.tree-view__node--selected {
+/* hover on every row — a shade lighter than the selection, so pointing never reads as picking.
+   Guarded on the stateful rows: :hover outweighs a single state class by specificity, and a
+   selected/picked row must not flicker lighter under the pointer */
+.tree-view__node:hover {
+  background: #f4f4f5;
+}
+
+.tree-view__node--selected,
+.tree-view__node--selected:hover {
   background: #e4e4e7;
 }
 
-/* the Ctrl (multi) mode wears YELLOW, here as in the canvas — the whole picked branch lights up */
-.tree-view__node--multi {
+/* The Ctrl (multi) mode wears YELLOW, here as in the canvas — the whole picked branch lights up.
+   No radius: adjacent picked rows must read as ONE band, not an accordion of pills */
+.tree-view__node--multi,
+.tree-view__node--multi:hover {
   background: #fef08a;
+  border-radius: 0;
 }
 
 /* Ctrl held: pointing at a row promises the yellow pick, the way ctrl-hover does in the canvas */
@@ -52,34 +63,42 @@
   background: #fde047;
 }
 
+.tree-view--ctrl .tree-view__slot:hover {
+  background: #fef9c3;
+}
+
+.tree-view--ctrl .tree-view__slot--multi:hover {
+  background: #fde047;
+}
+
 /* a slot's section title (the default one included) — the children under it live in that slot.
-   Not a node, but a DOOR: a Ctrl-click passes to its children, so it takes the mode's colours */
+   Not a node, but a DOOR and a selectable one: plain click selects it, Ctrl passes to children */
 .tree-view__slot {
   color: #71717a;
   font-size: 11px;
   padding: 2px 8px;
   letter-spacing: 0.02em;
   border-radius: 4px;
+  cursor: pointer;
 }
 
-.tree-view__slot--multi {
+.tree-view__slot:hover {
+  background: #f4f4f5;
+}
+
+.tree-view__slot--multi,
+.tree-view__slot--multi:hover {
   background: #fef08a;
+  border-radius: 0;
 }
 
 /* the slot IS the selection — same gray the selected node row wears */
-.tree-view__slot--selected {
+.tree-view__slot--selected,
+.tree-view__slot--selected:hover {
   background: #e4e4e7;
   color: #3f3f46;
 }
 
-.tree-view--ctrl .tree-view__slot:hover {
-  background: #fef9c3;
-  cursor: pointer;
-}
-
-.tree-view--ctrl .tree-view__slot--multi:hover {
-  background: #fde047;
-}
 
 /* destructive action, so it stays out of sight until the row is under the pointer (or the button
    itself is keyboard-focused — hover must not be the only way to reach it) */
