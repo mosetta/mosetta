@@ -1,4 +1,11 @@
+/* A FLEX column on purpose: flex items never collapse margins. The move zones are zero-net
+   (22px padding against -22px margins), but wherever two zones end up adjacent — a nested
+   section's end meeting the parent's next gap — collapsed block margins gave -11 instead of
+   -22, and the tree grew 11px per boundary the moment the mode rendered them. */
 .tree-view {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   font: 13px/1.5 ui-sans-serif, system-ui, sans-serif;
 }
 
