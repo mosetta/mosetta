@@ -171,14 +171,29 @@
   margin: -11px 0;
 }
 
+/* the SKEWER: a hairline runs the whole gap — exactly between the two rows — and the tip sits
+   ON it (the line is behind, the tip's own background keeps its letters clean) */
+.tree-view__move-zone:hover::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  left: 4px;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 1px;
+  background: #8b5cf6;
+}
+
 .tree-view__move-tip {
+  position: relative;
   display: none;
-  padding: 2px 8px;
-  border-radius: 4px;
+  padding: 1px 6px;
+  border-radius: 3px;
   background: #8b5cf6;
   color: #ffffff;
-  font-size: 11px;
-  line-height: 16px;
+  font-size: 9px;
+  line-height: 12px;
   cursor: pointer;
 }
 
