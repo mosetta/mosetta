@@ -6,7 +6,7 @@
 // which meant closing this tab silently stopped saving the page.
 import { defineComponentModule } from '@distrojs/react';
 import './treeView.css';
-import { Fragment } from 'react';
+import { CSSProperties, Fragment } from 'react';
 import { DEFAULT_SLOT } from '@distrojs/react';
 import { findNodeDoc, IModuleTreeNodeDoc } from '@distrojs/content';
 import { useEditingSession } from '../content/useEditingSession';
@@ -104,18 +104,21 @@ function TreeView() {
      * between the centres of two rows" is literal. The tip inside shows on zone hover; clicking
      * it commits the move.
      */
-    const moveZone = (slotName: string, index: number) => {
+    const moveZone = (slotName: string, index: number, zoneDepth: number) => {
       if (!movingId || movingFamily.has(node.id)) return null;
       // the two positions around the travelling node itself are the same place it already holds
       const kids = sections.get(slotName) ?? [];
       const pos = kids.findIndex((kid) => kid.id === movingId);
       if (pos !== -1 && (index === pos || index === pos + 1)) return null;
       return (
+        // the skewer's LEFT end starts at the landing depth: the line itself says how deep
+        // the traveller will sit
         <div className="tree-view__move-zone"
              data-test-id="tree-move-zone"
              data-move-parent={node.id}
              data-move-slot={slotName}
              data-move-index={index}
+             style={{ '--skewer-left': `${8 + zoneDepth * 14}px` } as CSSProperties}
              onClick={(e) => {
                e.stopPropagation(); session.cancelMove(); // beside the tip means "never mind"
              }}>
@@ -188,12 +191,12 @@ function TreeView() {
             {slotRow(slot, slotChildren)}
             {slotChildren.map((c, index) => (
               <Fragment key={c.id}>
-                {moveZone(slot, index)}
+                {moveZone(slot, index, depth + 2)}
                 <NodeRow node={c}
                          depth={depth + 2} />
               </Fragment>
             ))}
-            {moveZone(slot, slotChildren.length)}
+            {moveZone(slot, slotChildren.length, depth + 2)}
           </Fragment>
         ))}
       </>

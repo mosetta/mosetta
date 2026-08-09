@@ -178,7 +178,7 @@
   position: absolute;
   top: 50%;
   right: 4px;
-  left: 4px;
+  left: var(--skewer-left, 8px);
   height: 2px;
   margin-top: -1px;
   border-radius: 1px;
