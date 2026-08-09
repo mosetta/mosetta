@@ -673,8 +673,12 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   it('the move mode: the row\'s move button arms it, a purple tip in a gap lands it', async () => {
     // the mode is its own — isolated from every selection; rows stop being targets, the GAPS
     // between them take over, and clicking the tip commits one 'move' step
+    const stableRow = q('[data-node-id="sandbox"]');
     click(q('[data-node-id="badge"] [data-test-id="tree-move-button"]'));
     await until('the tree entered the move mode', () => q('[data-tree][data-tree-moving="badge"]') !== null);
+    // rows must update IN PLACE: a remounted row forest collapses the panel's content for a
+    // moment and the browser clamps its scroll to the top (the bug this pins)
+    expect(q('[data-node-id="sandbox"]'), 'the row is the same DOM node across the mode switch').toBe(stableRow);
     expect(q('[data-node-id="badge"][data-moving]'), 'the traveller wears the mode\'s colour').toBeTruthy();
     expect(q('[data-node-id][data-selected]'), 'no selection survives the mode — isolation').toBeNull();
     // the two positions around the traveller itself offer nothing (they are the same place)

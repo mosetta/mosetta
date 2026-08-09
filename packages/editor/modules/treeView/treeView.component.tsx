@@ -8,14 +8,191 @@ import { defineComponentModule } from '@distrojs/react';
 import './treeView.css';
 import { CSSProperties, Fragment } from 'react';
 import { DEFAULT_SLOT } from '@distrojs/react';
-import { findNodeDoc, IModuleTreeNodeDoc } from '@distrojs/content';
+import { EditingSession, findNodeDoc, IEditingState, IModuleTreeNodeDoc } from '@distrojs/content';
 import { useEditingSession } from '../content/useEditingSession';
 import { useCtrlHeld } from '../content/useCtrlHeld';
-import { blocksLabel, noticesOf } from '../content/editingNotices';
+import { blocksLabel, EditingNotices, noticesOf } from '../content/editingNotices';
 import { useDi } from '@distrojs/react';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 
 const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
+
+// A TOP-LEVEL component on purpose: defined inside TreeView it would be a NEW element type on
+// every render, and react would unmount and remount every row — the panel's scroll clamps to the
+// top the moment the old rows leave. Stable identity → rows update in place, scroll survives.
+interface INodeRowProps {
+  readonly node: IModuleTreeNodeDoc;
+  readonly depth: number;
+  readonly doc: IModuleTreeNodeDoc;
+  readonly state: IEditingState;
+  readonly session: EditingSession;
+  readonly notices: EditingNotices | null;
+  /** the travelling node with its whole subtree — rows tinted, gaps inside offered to nobody */
+  readonly movingFamily: ReadonlySet<string>;
+}
+
+// EVERY slot with children gets its own titled section — the default one included: the outline
+// shows WHERE a node sits, always. A slot row is not a node; it is a DOOR to its children —
+// a Ctrl-click on it picks (or releases) all of them, the row lights when every one is in.
+function NodeRow({ node, depth, doc, state, session, notices, movingFamily }: INodeRowProps) {
+  const movingId = state.movingNodeId;
+  const children = node.children ?? [];
+  const inDefaultSlot = (child: IModuleTreeNodeDoc) => !child.slot || child.slot === DEFAULT_SLOT;
+  const sections = new Map<string, IModuleTreeNodeDoc[]>();
+  for (const child of children) {
+    const slotName = inDefaultSlot(child) ? DEFAULT_SLOT : child.slot!;
+    sections.set(slotName, [...(sections.get(slotName) ?? []), child]);
+  }
+  // EMPTY slots show too: the document only knows slots with children, the running page's
+  // declarations (fed by the canvas) cover the rest
+  for (const declared of state.declaredSlots) {
+    if (declared.parentId === node.id && !sections.has(declared.slot)) sections.set(declared.slot, []);
+  }
+  // a SELECTED slot must not vanish with its children (a cut empties it, the paste puts them
+  // back INTO it) — an empty section is synthesized for it
+  const selSlot = state.selectedSlot;
+  if (selSlot && selSlot.parentId === node.id && !sections.has(selSlot.slot)) {
+    sections.set(selSlot.slot, []);
+  }
+  // the SAME language as the canvas: blue = the ordinary selection, yellow = the Ctrl mode.
+  // Pickedness is per element (a flat set): a row is lit iff ITS node is picked
+  const inMulti = state.multiSelectedIds.includes(node.id);
+  const slotRow = (slotName: string, kids: IModuleTreeNodeDoc[]) => {
+    const allPicked = kids.length > 0 && kids.every((kid) => state.multiSelectedIds.includes(kid.id));
+    const isSelected = selSlot?.parentId === node.id && selSlot.slot === slotName;
+    return (
+      <div className={`tree-view__slot${allPicked ? ' tree-view__slot--multi' : ''}${isSelected ? ' tree-view__slot--selected' : ''}`}
+           data-test-id="tree-slot-row"
+           data-slot={slotName}
+           data-slot-of={node.id}
+           data-selected={isSelected || undefined}
+           data-multi-selected={allPicked || undefined}
+           style={{ paddingLeft: `${8 + (depth + 1) * 14}px` }}
+           onClick={(e) => {
+             e.stopPropagation();
+             // in the move mode a click anywhere but a tip means "never mind"
+             if (movingId) {
+               session.cancelMove();
+               return;
+             }
+             // the slot is a DOOR: Ctrl passes the pick to its children; a plain click makes
+             // the slot itself the (blue) selection — copy/cut its children, paste inside
+             if (e.ctrlKey || e.metaKey) session.toggleMultiSelectSlot(node.id, slotName);
+             else session.selectSlot(node.id, slotName);
+           }}>
+        #{slotName}
+      </div>
+    );
+  };
+  /**
+   * One legal landing place, standing IN the gap between rows: the zone is slim in the flow but
+   * its hit area reaches halfway into both neighbouring rows (negative margins), so "hovering
+   * between the centres of two rows" is literal. The tip inside shows on zone hover; clicking
+   * it commits the move.
+   */
+  const moveZone = (slotName: string, index: number, zoneDepth: number) => {
+    if (!movingId || movingFamily.has(node.id)) return null;
+    // the two positions around the travelling node itself are the same place it already holds
+    const kids = sections.get(slotName) ?? [];
+    const pos = kids.findIndex((kid) => kid.id === movingId);
+    if (pos !== -1 && (index === pos || index === pos + 1)) return null;
+    return (
+      // the skewer's LEFT end starts at the landing depth: the line itself says how deep
+      // the traveller will sit
+      <div className="tree-view__move-zone"
+           data-test-id="tree-move-zone"
+           data-move-parent={node.id}
+           data-move-slot={slotName}
+           data-move-index={index}
+           style={{ '--skewer-left': `${8 + zoneDepth * 14}px` } as CSSProperties}
+           onClick={(e) => {
+             e.stopPropagation(); session.cancelMove(); // beside the tip means "never mind"
+           }}>
+        <span className="tree-view__move-tip"
+              data-test-id="tree-move-tip"
+              onClick={(e) => {
+                e.stopPropagation();
+                session.commitMove(node.id, slotName, index);
+                notices?.show('move', blocksLabel('Moved', 1));
+              }}>
+          move here
+        </span>
+      </div>
+    );
+  };
+  return (
+    <>
+      <div className={`tree-view__node${state.selectedNodeId === node.id ? ' tree-view__node--selected' : ''}${inMulti ? ' tree-view__node--multi' : ''}${movingFamily.has(node.id) ? ' tree-view__node--moving' : ''}`}
+           data-test-id="tree-node-row"
+           data-node-id={node.id}
+           data-selected={state.selectedNodeId === node.id || undefined}
+           data-multi-selected={inMulti || undefined}
+           data-moving={movingFamily.has(node.id) || undefined}
+           style={{ paddingLeft: `${8 + depth * 14}px` }}
+           onClick={(e) => {
+             e.stopPropagation();
+             if (movingId) {
+               session.cancelMove();
+               return;
+             }
+             if (e.ctrlKey || e.metaKey) session.toggleMultiSelect(node.id);
+             else session.selectNode(node.id);
+           }}>
+        <span className="tree-view__label">
+          {node.id === doc.id ? `${doc.id} (root)` : shortName(node.reference)}
+        </span>
+        {node.id !== doc.id && !movingId && (
+          <span className="tree-view__row-actions">
+            <button type="button"
+                    className="tree-view__move"
+                    data-test-id="tree-move-button"
+                    data-action="move"
+                    title="move node"
+                    onClick={(e) => {
+                      e.stopPropagation(); session.startMove(node.id);
+                    }}>
+              <svg viewBox="0 0 16 16"
+                   aria-hidden="true">
+                <path d="M8 2.5v11M2.5 8h11M6 4.5L8 2.5l2 2M6 11.5L8 13.5l2-2M4.5 6L2.5 8l2 2M11.5 6L13.5 8l-2 2"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.4" />
+              </svg>
+            </button>
+            <button type="button"
+                    className="tree-view__remove"
+                    data-test-id="tree-remove-button"
+                    data-action="remove"
+                    title="remove node"
+                    onClick={(e) => {
+                      e.stopPropagation(); session.removeNode(node.id);
+                    }}>
+              ✕
+            </button>
+          </span>
+        )}
+      </div>
+      {[...sections].map(([slot, slotChildren]) => (
+        <Fragment key={slot}>
+          {slotRow(slot, slotChildren)}
+          {slotChildren.map((c, index) => (
+            <Fragment key={c.id}>
+              {moveZone(slot, index, depth + 2)}
+              <NodeRow node={c}
+                       depth={depth + 2}
+                       doc={doc}
+                       state={state}
+                       session={session}
+                       notices={notices}
+                       movingFamily={movingFamily} />
+            </Fragment>
+          ))}
+          {moveZone(slot, slotChildren.length, depth + 2)}
+        </Fragment>
+      ))}
+    </>
+  );
+}
 
 // ONE component, live in the bubble too: the specimen renders against a real session that the
 // editor facet's previewServices seed with a small page (previewEnvironment.ts) — the panel
@@ -46,163 +223,6 @@ function TreeView() {
     })(branch);
   }
 
-  // EVERY slot with children gets its own titled section — the default one included: the outline
-  // shows WHERE a node sits, always. A slot row is not a node; it is a DOOR to its children —
-  // a Ctrl-click on it picks (or releases) all of them, the row lights when every one is in.
-  const NodeRow = ({ node, depth }: { node: IModuleTreeNodeDoc; depth: number }) => {
-    const children = node.children ?? [];
-    const inDefaultSlot = (child: IModuleTreeNodeDoc) => !child.slot || child.slot === DEFAULT_SLOT;
-    const sections = new Map<string, IModuleTreeNodeDoc[]>();
-    for (const child of children) {
-      const slotName = inDefaultSlot(child) ? DEFAULT_SLOT : child.slot!;
-      sections.set(slotName, [...(sections.get(slotName) ?? []), child]);
-    }
-    // EMPTY slots show too: the document only knows slots with children, the running page's
-    // declarations (fed by the canvas) cover the rest
-    for (const declared of state.declaredSlots) {
-      if (declared.parentId === node.id && !sections.has(declared.slot)) sections.set(declared.slot, []);
-    }
-    // a SELECTED slot must not vanish with its children (a cut empties it, the paste puts them
-    // back INTO it) — an empty section is synthesized for it
-    const selSlot = state.selectedSlot;
-    if (selSlot && selSlot.parentId === node.id && !sections.has(selSlot.slot)) {
-      sections.set(selSlot.slot, []);
-    }
-    // the SAME language as the canvas: blue = the ordinary selection, yellow = the Ctrl mode.
-    // Pickedness is per element (a flat set): a row is lit iff ITS node is picked
-    const inMulti = state.multiSelectedIds.includes(node.id);
-    const slotRow = (slotName: string, kids: IModuleTreeNodeDoc[]) => {
-      const allPicked = kids.length > 0 && kids.every((kid) => state.multiSelectedIds.includes(kid.id));
-      const isSelected = selSlot?.parentId === node.id && selSlot.slot === slotName;
-      return (
-        <div className={`tree-view__slot${allPicked ? ' tree-view__slot--multi' : ''}${isSelected ? ' tree-view__slot--selected' : ''}`}
-             data-test-id="tree-slot-row"
-             data-slot={slotName}
-             data-slot-of={node.id}
-             data-selected={isSelected || undefined}
-             data-multi-selected={allPicked || undefined}
-             style={{ paddingLeft: `${8 + (depth + 1) * 14}px` }}
-             onClick={(e) => {
-               e.stopPropagation();
-               // in the move mode a click anywhere but a tip means "never mind"
-               if (movingId) {
-                 session.cancelMove();
-                 return;
-               }
-               // the slot is a DOOR: Ctrl passes the pick to its children; a plain click makes
-               // the slot itself the (blue) selection — copy/cut its children, paste inside
-               if (e.ctrlKey || e.metaKey) session.toggleMultiSelectSlot(node.id, slotName);
-               else session.selectSlot(node.id, slotName);
-             }}>
-          #{slotName}
-        </div>
-      );
-    };
-    /**
-     * One legal landing place, standing IN the gap between rows: the zone is slim in the flow but
-     * its hit area reaches halfway into both neighbouring rows (negative margins), so "hovering
-     * between the centres of two rows" is literal. The tip inside shows on zone hover; clicking
-     * it commits the move.
-     */
-    const moveZone = (slotName: string, index: number, zoneDepth: number) => {
-      if (!movingId || movingFamily.has(node.id)) return null;
-      // the two positions around the travelling node itself are the same place it already holds
-      const kids = sections.get(slotName) ?? [];
-      const pos = kids.findIndex((kid) => kid.id === movingId);
-      if (pos !== -1 && (index === pos || index === pos + 1)) return null;
-      return (
-        // the skewer's LEFT end starts at the landing depth: the line itself says how deep
-        // the traveller will sit
-        <div className="tree-view__move-zone"
-             data-test-id="tree-move-zone"
-             data-move-parent={node.id}
-             data-move-slot={slotName}
-             data-move-index={index}
-             style={{ '--skewer-left': `${8 + zoneDepth * 14}px` } as CSSProperties}
-             onClick={(e) => {
-               e.stopPropagation(); session.cancelMove(); // beside the tip means "never mind"
-             }}>
-          <span className="tree-view__move-tip"
-                data-test-id="tree-move-tip"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  session.commitMove(node.id, slotName, index);
-                  notices?.show('move', blocksLabel('Moved', 1));
-                }}>
-            move here
-          </span>
-        </div>
-      );
-    };
-    return (
-      <>
-        <div className={`tree-view__node${state.selectedNodeId === node.id ? ' tree-view__node--selected' : ''}${inMulti ? ' tree-view__node--multi' : ''}${movingFamily.has(node.id) ? ' tree-view__node--moving' : ''}`}
-             data-test-id="tree-node-row"
-             data-node-id={node.id}
-             data-selected={state.selectedNodeId === node.id || undefined}
-             data-multi-selected={inMulti || undefined}
-             data-moving={movingFamily.has(node.id) || undefined}
-             style={{ paddingLeft: `${8 + depth * 14}px` }}
-             onClick={(e) => {
-               e.stopPropagation();
-               if (movingId) {
-                 session.cancelMove();
-                 return;
-               }
-               if (e.ctrlKey || e.metaKey) session.toggleMultiSelect(node.id);
-               else session.selectNode(node.id);
-             }}>
-          <span className="tree-view__label">
-            {node.id === doc.id ? `${doc.id} (root)` : shortName(node.reference)}
-          </span>
-          {node.id !== doc.id && !movingId && (
-            <span className="tree-view__row-actions">
-              <button type="button"
-                      className="tree-view__move"
-                      data-test-id="tree-move-button"
-                      data-action="move"
-                      title="move node"
-                      onClick={(e) => {
-                        e.stopPropagation(); session.startMove(node.id);
-                      }}>
-                <svg viewBox="0 0 16 16"
-                     aria-hidden="true">
-                  <path d="M8 2.5v11M2.5 8h11M6 4.5L8 2.5l2 2M6 11.5L8 13.5l2-2M4.5 6L2.5 8l2 2M11.5 6L13.5 8l-2 2"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.4" />
-                </svg>
-              </button>
-              <button type="button"
-                      className="tree-view__remove"
-                      data-test-id="tree-remove-button"
-                      data-action="remove"
-                      title="remove node"
-                      onClick={(e) => {
-                        e.stopPropagation(); session.removeNode(node.id);
-                      }}>
-                ✕
-              </button>
-            </span>
-          )}
-        </div>
-        {[...sections].map(([slot, slotChildren]) => (
-          <Fragment key={slot}>
-            {slotRow(slot, slotChildren)}
-            {slotChildren.map((c, index) => (
-              <Fragment key={c.id}>
-                {moveZone(slot, index, depth + 2)}
-                <NodeRow node={c}
-                         depth={depth + 2} />
-              </Fragment>
-            ))}
-            {moveZone(slot, slotChildren.length, depth + 2)}
-          </Fragment>
-        ))}
-      </>
-    );
-  };
-
   return (
     // the container knows the modifier so a plain :hover can wear the mode's colour — with Ctrl
     // down, pointing at a row promises the yellow pick, exactly like hovering in the canvas
@@ -223,7 +243,12 @@ function TreeView() {
              data-save-error={state.saveFailure}>{state.saveFailure}</div>
       )}
       <NodeRow node={doc}
-               depth={0} />
+               depth={0}
+               doc={doc}
+               state={state}
+               session={session}
+               notices={notices}
+               movingFamily={movingFamily} />
     </div>
   );
 }
