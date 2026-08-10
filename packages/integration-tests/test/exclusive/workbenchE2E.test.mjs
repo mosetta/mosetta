@@ -984,29 +984,28 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(dom.window.localStorage.getItem('distrojs-ui:workbench'), 'workbench arrangement in localStorage').toBeTruthy();
   });
 
-  it('every tab row carries the editor\'s "+" — a menu of openable panels that opens HERE', async () => {
-    // the button is editor content in the dock's tabActions slot; the menu lists the DECLARED
-    // set (DockLayout.openable через optional DI) and opens the pick as a tab of ITS OWN row
+  it('every tab row carries the editor\'s "+" — a fresh BLANK tab in that row', async () => {
+    // the button is editor content in the dock's tabActions slot; a click opens a new tab in ITS
+    // OWN row, rendering the same `empty` slot the emptied-out dock shows — message + Pages
     const plus = q('[data-test-id="new-tab-button"]');
     expect(plus, 'the + rides the tabActions slot into the tab row').toBeTruthy();
     const plusGroup = plus.closest('.dv-groupview');
 
-    // close the palette entirely, then bring it back from THIS row's menu
-    const paletteTab = [...rootEl.querySelectorAll('.dv-tab')].find((t) => t.textContent === 'Palette');
-    paletteTab.querySelector('.dv-default-tab-action').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
-    await until('palette closed', () =>
-      [...rootEl.querySelectorAll('.dv-tab')].every((t) => t.textContent !== 'Palette'));
-
     click(plus);
-    await until('the menu is up', () => dom.window.document.querySelector('[data-test-id="new-tab-menu"]') !== null);
-    const options = [...dom.window.document.querySelectorAll('[data-test-id="new-tab-option"]')]
-      .map((o) => o.getAttribute('data-slot'));
-    expect(options, 'the whole declared set is on offer').toEqual(['canvas', 'tree', 'palette', 'settings', 'pages']);
+    await until('a fresh blank tab appeared in the clicked row', () =>
+      [...plusGroup.querySelectorAll('.dv-tab')].some((t) => t.textContent === 'New tab'));
+    await until('and it renders the empty-slot content', () =>
+      plusGroup.querySelector('[data-test-id="workbench-empty"]') !== null);
 
-    click(dom.window.document.querySelector('[data-test-id="new-tab-option"][data-slot="palette"]'));
-    await until('the menu folded', () => dom.window.document.querySelector('[data-test-id="new-tab-menu"]') === null);
-    await until('palette came back INTO the clicked row', () =>
-      [...plusGroup.querySelectorAll('.dv-tab')].some((t) => t.textContent === 'Palette'));
+    // the blank tab's Pages button is the same door the empty overlay offers
+    click(plusGroup.querySelector('[data-test-id="workbench-empty-pages-button"]'));
+    await until('pages came forward', () => q('[data-page="sandbox"]') !== null);
+
+    // tidy up: the blank tab leaves the story the way a user would take it out
+    const blank = [...rootEl.querySelectorAll('.dv-tab')].find((t) => t.textContent === 'New tab');
+    blank.querySelector('.dv-default-tab-action').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    await until('the blank tab closed', () =>
+      [...rootEl.querySelectorAll('.dv-tab')].every((t) => t.textContent !== 'New tab'));
   });
 
   it('closing every tab is not a soft lock: the empty slot offers the way back', async () => {

@@ -73,6 +73,9 @@ export const DOCK_TAB_TOKEN = new SingleDiToken<DockTab>('DOCK_TAB_TOKEN');
  */
 export abstract class DockTabRow {
   abstract openHere(slot: string): void;
+
+  /** a FRESH tab in this row, rendering the dock's `empty` slot — a blank page to start from */
+  abstract openEmpty(): void;
 }
 
 export const DOCK_TAB_ROW_TOKEN = new SingleDiToken<DockTabRow>('DOCK_TAB_ROW_TOKEN');

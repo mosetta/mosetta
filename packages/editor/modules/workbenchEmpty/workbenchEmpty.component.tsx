@@ -1,7 +1,7 @@
-// What the workbench shows when the LAST dock tab is closed — the dock renders its `empty` slot
-// in place of the dead grid, and this block is that slot's content: a word of explanation and the
-// one door back (Pages). Without it, closing everything would be a soft lock with no visible way
-// to wind the editor back up.
+// The `empty` slot's content, worn in TWO situations: over the dead grid when the last dock tab
+// closes, and inside every fresh blank tab the "+" button opens. The message stays neutral to
+// both — a word of explanation and the one door onward (Pages). Without it, closing everything
+// would be a soft lock with no visible way to wind the editor back up.
 import { defineComponentModule } from '@distrojs/react';
 import { useDiOptional, useSettings } from '@distrojs/react';
 import { windowEvents } from '@distrojs/runtime/dom';
@@ -28,7 +28,7 @@ function WorkbenchEmpty() {
   return (
     <div className="workbench-empty"
          data-test-id="workbench-empty">
-      <p className="workbench-empty__message">Every panel is closed. Open the pages to start again.</p>
+      <p className="workbench-empty__message">Nothing is open here. Start from the pages.</p>
       <button type="button"
               className="workbench-empty__pages"
               data-test-id="workbench-empty-pages-button"

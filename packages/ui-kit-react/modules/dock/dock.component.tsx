@@ -51,8 +51,12 @@ const SIDE_SIZE: Partial<Record<keyof typeof DIRECTION, { initialWidth?: number;
 /** children with this slot render in every tab row's right corner (e.g. a "new tab" button) */
 const TAB_ACTIONS_SLOT = 'tabActions';
 
-/** children with this slot render when the LAST panel closes — the way back, never a dead end */
+/** children with this slot render when the LAST panel closes — the way back, never a dead end —
+ * AND inside every fresh tab the "+" button opens (one content for both blanknesses) */
 const EMPTY_SLOT = 'empty';
+
+/** dynamic blank tabs live outside the declared panel set under this id prefix */
+const EMPTY_TAB_PREFIX = 'empty:';
 
 // the manager of the dock a given view api belongs to — how the panel/header components (rendered
 // by dockview, not by us) find their way back without prop-drilling through a foreign renderer
@@ -236,8 +240,10 @@ function storedArrangement(key: string, panels: IDockPanel[]): object | null {
     const declared = new Set(panels.map((p) => p.slot));
     // the panel SET is authored in the editor; an arrangement mentioning a panel outside it is
     // stale. A SUBSET is legitimate: closed and never-yet-opened (onDemand) panels are simply
-    // absent — discarding for that would resurrect every close on reload
-    if (storedIds.length === 0 || storedIds.some((id) => !declared.has(id))) return null;
+    // absent — discarding for that would resurrect every close on reload. Blank tabs (the "+"
+    // button's `empty:` ids) are dynamic by nature and legitimate at any time.
+    if (storedIds.length === 0) return null;
+    if (storedIds.some((id) => !declared.has(id) && !id.startsWith(EMPTY_TAB_PREFIX))) return null;
     return json;
   } catch {
     return null;
@@ -307,6 +313,24 @@ class DefaultDockLayout extends DockLayout {
     });
   }
 
+  /**
+   * A FRESH BLANK tab in a specific group: renders the dock's `empty` slot — the very content
+   * the emptied-out dock shows — under a dynamic id (a restored arrangement may already hold
+   * some, so the id walks past every taken one).
+   */
+  openEmptyInGroup(groupId: string): void {
+    if (!this.api) return;
+    let ordinal = 1;
+    while (this.api.getPanel(`${EMPTY_TAB_PREFIX}${ordinal}`)) ordinal += 1;
+    this.api.addPanel({
+      id: `${EMPTY_TAB_PREFIX}${ordinal}`,
+      component: 'content',
+      title: 'New tab',
+      params: { slot: EMPTY_SLOT },
+      position: { referenceGroup: groupId, direction: 'within' },
+    });
+  }
+
   mergeMeta(tabId: string, patch: Record<string, unknown>): void {
     this.tabMeta.set(tabId, { ...(this.tabMeta.get(tabId) ?? {}), ...patch });
   }
@@ -352,6 +376,10 @@ class TabRowHandle extends DockTabRow {
 
   openHere(slot: string): void {
     this.manager.openInGroup(this.groupId, slot);
+  }
+
+  openEmpty(): void {
+    this.manager.openEmptyInGroup(this.groupId);
   }
 }
 

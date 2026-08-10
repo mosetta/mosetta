@@ -1,7 +1,11 @@
+/* centered in BOTH homes: the dock's empty overlay (flex-centered already) and a blank tab's
+   panel body (plain block — hence own height + centering) */
 .workbench-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
+  height: 100%;
   gap: 12px;
   color: #52525b;
   font: 13px/1.5 ui-sans-serif, system-ui, sans-serif;
