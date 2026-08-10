@@ -362,6 +362,7 @@ class DefaultDockLayout extends DockLayout {
   private arrangePanels(primaryWant: IDockWant, companions: readonly IDockWant[]): void {
     const api = this.api!;
     let primaryTab = this.openTabOf(primaryWant);
+    const buildingFresh = primaryTab === null;
     if (!primaryTab) {
       const boxes = leafBoxesOf(api);
       const widest = boxes.reduce<ILeafBox | null>((best, b) => (b.width > (best?.width ?? -1) ? b : best), null);
@@ -414,6 +415,29 @@ class DefaultDockLayout extends DockLayout {
     }
     // the primary ends ACTIVE: companions activated their own groups along the way
     primary.api.setActive();
+    // a FRESH build normalizes the widths: splits are 50/50 by dockview's nature, so without
+    // this the remnant column (pages) keeps half the screen and the primary is left with what
+    // the right strip did not take — the exact opposite of a workspace. A re-arrange over an
+    // existing primary touches nothing: those widths are the user's.
+    if (buildingFresh) this.normalizeSideWidths(primary.id);
+  }
+
+  /** side strips get their modest defaults, the primary keeps the remainder */
+  private normalizeSideWidths(primaryId: string): void {
+    const api = this.api!;
+    const boxes = leafBoxesOf(api);
+    const primaryBox = boxes.find((b) => b.leaf.data.views.includes(primaryId));
+    if (!primaryBox) return;
+    for (const side of ['left', 'right'] as const) {
+      const width = SIDE_SIZE[side]?.initialWidth;
+      if (!width) continue;
+      const edge = side === 'left' ? primaryBox.x : primaryBox.x + primaryBox.width;
+      const neighbours = boxes.filter((b) => b.leaf !== primaryBox.leaf
+        && Math.abs((side === 'left' ? b.x + b.width : b.x) - edge) < EDGE_EPSILON);
+      for (const neighbour of neighbours) {
+        api.getPanel(refViewOf(neighbour.leaf))?.group.api.setSize({ width });
+      }
+    }
   }
 }
 
