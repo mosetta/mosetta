@@ -35,18 +35,14 @@
 }
 
 
-/* the dock-host is a stacking context so the empty state can COVER the (empty) grid: dockview
-   leaves its shell in place with zero groups, and the way back must render over it */
-.dock-host {
-  position: relative;
-}
-
+/* the empty content renders INSIDE dockview's watermark (its default is a click-eating clear
+   div) — the watermark host gives it the void's full box, this centers the words in it */
 .dock-empty {
-  position: absolute;
-  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
+  height: 100%;
+  width: 100%;
 }
 
 /* the tab-row corner slot: hosts foreign controls (e.g. a "new tab" button) at tab height */

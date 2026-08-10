@@ -31,11 +31,12 @@ import {
   DockviewReact,
   IDockviewHeaderActionsProps,
   IDockviewPanelProps,
+  IWatermarkPanelProps,
   themeLight,
 } from 'dockview-react';
 import 'dockview-react/dist/styles/dockview.css';
 import './dock.styles.css';
-import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, useEffect, useMemo, useRef } from 'react';
 import {
   DOCK_ARRANGE_EVENT,
   DOCK_FOCUS_EVENT,
@@ -500,6 +501,21 @@ function PanelContent({ params, api, containerApi }: IDockviewPanelProps<IPanelP
   );
 }
 
+// the WATERMARK is what dockview itself lays over the void when the last panel closes — rendering
+// the empty child THERE (instead of a sibling overlay) means nothing transparent ever sits between
+// the user and the way back: dockview's default watermark is a click-eating clear div
+function EmptyWatermark(_props: IWatermarkPanelProps) {
+  const entries = useChildEntries();
+  const { emptyChild } = useSettings<IDockSettings>();
+  const content = entries.find((entry) => entry.node.id === emptyChild)?.child ?? null;
+  return (
+    <div className="dock-empty"
+         data-test-id="dock-empty">
+      {content}
+    </div>
+  );
+}
+
 // every tab row's right corner hosts the tabActions child (e.g. an editor's "new tab" button);
 // the row hands it its own DockTabRow so "open here" means THIS row
 function TabRowActions({ containerApi, group }: IDockviewHeaderActionsProps) {
@@ -526,10 +542,6 @@ export default defineComponentModule<IDockSettings>({
     const apiRef = useRef<DockviewApi | null>(null);
     const di = useDi(DI_CONTAINER_TOKEN);
     const entries = useChildEntries();
-    // when the LAST tab closes the grid is a dead void — the empty child takes its place
-    // (a message and a way back), so closing everything is never a soft lock
-    const [empty, setEmpty] = useState(false);
-    const emptyContent = entries.find((entry) => entry.node.id === settings.emptyChild)?.child ?? null;
 
     // the authored panels' ROOT REFERENCES — the manager's find-by-reference index (children may
     // arrive/change with live edits, so this follows the entries)
@@ -579,6 +591,7 @@ export default defineComponentModule<IDockSettings>({
         <DockviewReact theme={themeLight}
                        components={{ content: PanelContent }}
                        rightHeaderActionsComponent={TabRowActions}
+                       watermarkComponent={EmptyWatermark}
                        onReady={({ api }) => {
                          apiRef.current = api;
                          // ONE manager per realm, re-attached on every mount: whoever resolved it
@@ -592,7 +605,6 @@ export default defineComponentModule<IDockSettings>({
                          // a burst of layout-change events — subscribing after would persist nothing until the
                          // first user drag
                          api.onDidLayoutChange(() => {
-                           setEmpty(api.panels.length === 0);
                            try {
                              window.localStorage.setItem(key, JSON.stringify(api.toJSON()));
                            } catch { /* storage may be unavailable (private mode) — layout just won't persist */ }
@@ -607,14 +619,7 @@ export default defineComponentModule<IDockSettings>({
                          } else {
                            buildDefaultLayout(api, panels);
                          }
-                         setEmpty(api.panels.length === 0);
                        }}/>
-        {empty && (
-          <div className="dock-empty"
-               data-test-id="dock-empty">
-            {emptyContent}
-          </div>
-        )}
       </div>
     );
   },
