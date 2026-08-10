@@ -6,7 +6,7 @@
 import { DiContainer, SingleDiToken } from '@distrojs/di';
 import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
 
-export type TNoticeKind = 'copy' | 'cut' | 'paste' | 'undo' | 'redo' | 'move';
+export type TNoticeKind = 'copy' | 'cut' | 'paste' | 'undo' | 'redo' | 'move' | 'fork';
 
 /** how long a notice stands before it fades */
 const NOTICE_MS = 2400;
@@ -26,6 +26,8 @@ const ICONS: Record<TNoticeKind, string> = {
   redo: `<svg viewBox="0 0 16 16"><path d="M14 4.7v4h-4" ${STROKE}/><path d="M2 11.3a6 6 0 0 1 10-4.4L14 8.7" ${STROKE}/></svg>`,
   move: `<svg viewBox="0 0 16 16"><path d="M8 2.5v11M2.5 8h11" ${STROKE}/>`
     + `<path d="M6 4.5L8 2.5l2 2M6 11.5L8 13.5l2-2M4.5 6L2.5 8l2 2M11.5 6L13.5 8l-2 2" ${STROKE}/></svg>`,
+  fork: `<svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" ${STROKE}/><circle cx="12" cy="3.5" r="1.8" ${STROKE}/>`
+    + `<circle cx="8" cy="12.5" r="1.8" ${STROKE}/><path d="M4 5.3v1.2a3 3 0 0 0 3 3h2a3 3 0 0 0 3-3V5.3M8 9.5v1.2" ${STROKE}/></svg>`,
 };
 
 const STYLE = `
@@ -61,8 +63,10 @@ export class EditingNotices {
     label.textContent = text;
     toast.append(icon, label);
     this.host().appendChild(toast);
-    // the shown class lands a frame later, so the slide-in transition has a state to start from
-    requestAnimationFrame(() => toast.classList.add('distrojs-notice--shown'));
+    // the shown class lands a frame later, so the slide-in transition has a state to start from.
+    // The WINDOW's rAF, not the bare global: this service runs wherever the workbench realm is
+    // mounted, and a bare name resolves against the module's own realm (node in the jsdom e2e)
+    window.requestAnimationFrame(() => toast.classList.add('distrojs-notice--shown'));
     setTimeout(() => {
       toast.classList.remove('distrojs-notice--shown');
       setTimeout(() => toast.remove(), 300);

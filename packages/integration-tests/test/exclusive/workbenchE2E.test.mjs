@@ -879,8 +879,82 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect((await fetch('/sandbox?previewToken=sandbox.draft-nosuch')).status, 'unknown draft → 404').toBe(404);
   });
 
+  it('conflict: a foreign save breaks the chain — fork carries my copy into a fresh draft', async () => {
+    // ANOTHER WRITER: bump the stored chain directly on disk — exactly the state a successful
+    // save from a second tab leaves behind
+    const foreign = JSON.parse(fs.readFileSync(draftFile, 'utf8'));
+    foreign.seq = (foreign.seq ?? 1) + 1;
+    fs.writeFileSync(draftFile, JSON.stringify(foreign));
+
+    // a local edit → the autosave walks into the 412 → CONFLICT parks the saving, the modal rises
+    const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+    const type = (text) => {
+      const input = q('[data-settings-form="node-1"] input[data-field="text"]');
+      setValue.call(input, text);
+      input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    };
+    type('Mine after the clash');
+    const modal = () => dom.window.document.querySelector('[data-test-id="conflict-modal"]');
+    await until('the conflict modal is up', () => modal() !== null);
+    expect(q('[data-dirty]'), 'the local work is still unsaved — and says so').toBeTruthy();
+
+    // FORK: the LOCAL copy (edit included) survives under a fresh identity, the session moves on
+    const draftsDir = path.dirname(draftFile);
+    const before = new Set(fs.readdirSync(draftsDir));
+    click(dom.window.document.querySelector('[data-test-id="conflict-fork-button"]'));
+    await until('a new draft file appeared', () => fs.readdirSync(draftsDir).some((f) => !before.has(f)));
+    const fresh = fs.readdirSync(draftsDir).find((f) => !before.has(f));
+    draftId = fresh.slice(0, -'.json'.length);
+    draftFile = path.join(draftsDir, fresh);
+    await until('the modal is gone', () => modal() === null);
+    await until('the tree header follows the new identity', () => rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
+    const forked = JSON.parse(fs.readFileSync(draftFile, 'utf8'));
+    expect(forked.seq, 'the fork restarts the write chain').toBe(1);
+    expect(savedNode()?.settings?.text, 'my edit rode along into the forked draft').toBe('Mine after the clash');
+
+    // …and the saving is un-parked: the next edit reaches the NEW draft over the new chain
+    click(q('[data-node-id="node-1"]'));
+    await until('the settings form follows the selection', () => q('[data-settings-form="node-1"] input[data-field="text"]') !== null);
+    type('Hello Distro');
+    await until('the follow-up edit lands in the fork', () => savedNode()?.settings?.text === 'Hello Distro');
+    expect(JSON.parse(fs.readFileSync(draftFile, 'utf8')).seq, 'the chain continues from the fork').toBe(2);
+  });
+
+  it('conflict: roll back surrenders the local edit and adopts the stored draft', async () => {
+    // the other writer strikes again — this time their content matters: rollback must ADOPT it
+    const foreign = JSON.parse(fs.readFileSync(draftFile, 'utf8'));
+    foreign.seq += 1;
+    const foreignNode = (function find(node) {
+      return node.id === 'node-1' ? node : (node.children ?? []).reduce((hit, child) => hit ?? find(child), undefined);
+    })(foreign);
+    foreignNode.settings.text = 'Theirs, saved elsewhere';
+    fs.writeFileSync(draftFile, JSON.stringify(foreign));
+
+    const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+    const input = q('[data-settings-form="node-1"] input[data-field="text"]');
+    setValue.call(input, 'Mine, to be surrendered');
+    input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    const modal = () => dom.window.document.querySelector('[data-test-id="conflict-modal"]');
+    await until('the conflict modal is up again', () => modal() !== null);
+
+    click(dom.window.document.querySelector('[data-test-id="conflict-rollback-button"]'));
+    await until('the modal is gone', () => modal() === null);
+    expect(q('[data-dirty]'), 'nothing left unsaved — the local edit was surrendered').toBeNull();
+    expect(rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`), 'same draft identity').toBe(true);
+    // the adopted doc IS the stored one, chain position included: the next edit continues it
+    click(q('[data-node-id="node-1"]'));
+    await until('the settings form shows the adopted content', () =>
+      q('[data-settings-form="node-1"] input[data-field="text"]')?.value === 'Theirs, saved elsewhere');
+    setValue.call(q('[data-settings-form="node-1"] input[data-field="text"]'), 'Hello Distro');
+    q('[data-settings-form="node-1"] input[data-field="text"]').dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    await until('the next save continues the adopted chain', () =>
+      savedNode()?.settings?.text === 'Hello Distro' && JSON.parse(fs.readFileSync(draftFile, 'utf8')).seq === foreign.seq + 1);
+  });
+
   it('publish: edited page went live', async () => {
     // publish the draft → it becomes version 2, live flips on disk, the list refetches itself
+    await until('the (forked) draft chip is listed', () =>
+      q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="publish"]`) !== null);
     click(q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="publish"]`));
     await until('version 2 published in the UI', () =>
       q('[data-page="sandbox"] [data-rev="2"]')?.getAttribute('data-status') === 'published');
