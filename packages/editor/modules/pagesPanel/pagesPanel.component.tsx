@@ -61,9 +61,11 @@ interface IPageRowProps {
 
 /**
  * WHERE a draft that is not open anywhere should live — the browser-tab logic:
- * a VACANT canvas (no draft in its meta) is occupied; every canvas busy → a FRESH canvas tab
- * beside them; no canvas at all → the authored arrangement (the mounting canvas adopts the
- * default session). The target SESSION is keyed by the tab id BEFORE the canvas mounts, so the
+ * a VACANT canvas is occupied; every canvas busy → a FRESH canvas tab beside them; no canvas at
+ * all → the authored arrangement (the mounting canvas adopts the default session). What a canvas
+ * holds is read from the HUB (the session keyed by its tab id), never from tab metas: dockview
+ * unmounts inactive tabs, and an unmounted canvas reports no meta while its session knows its
+ * draft regardless. The target SESSION is keyed by the tab id BEFORE the canvas mounts, so the
  * opened document cannot race the mount into the wrong canvas.
  */
 function placeForDraft(
@@ -77,7 +79,7 @@ function placeForDraft(
   const canvases = layout.tabs().filter((tab) => tab.id === canvasSlot
     || (canvasWant.reference !== undefined && tab.reference === canvasWant.reference));
   if (canvases.length === 0) return { target: null, primary: canvasWant };
-  const vacant = canvases.find((tab) => !tab.meta.editingDraftId);
+  const vacant = canvases.find((tab) => !hub.peek(tab.id)?.snapshot().draftId);
   if (vacant) {
     hub.activate(vacant.id);
     return { target: hub.sessionFor(vacant.id), primary: { id: vacant.id } };
@@ -114,10 +116,12 @@ function PageRow({ entity, canvasSlot, editingSlots, layout, own }: IPageRowProp
    * (useDiOptional): outside a contract-aware dock the window event still asks for the layout.
    */
   const openForEdit = (draftId: string): void => {
-    const openTab = layout?.tabs().find((tab) => tab.meta.editingDraftId === draftId);
+    // "already open" is a HUB question (the session keyed by the tab id) — tab metas vanish
+    // with dockview's unmounting of inactive tabs
+    const openTab = hub ? layout?.tabs().find((tab) => hub.peek(tab.id)?.snapshot().draftId === draftId) : undefined;
     if (openTab) {
       layout!.activate(openTab.id);
-      hub?.activate(openTab.id);
+      hub!.activate(openTab.id);
       arrangeAround({ id: openTab.id });
       return;
     }

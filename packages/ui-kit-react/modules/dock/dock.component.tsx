@@ -12,7 +12,7 @@
 // that does not is hosted exactly as before.
 import { defineComponentModule } from '@distrojs/react';
 import { ModuleTreeNodeRenderer, ProvideDi, useChildEntries, useDi, useSettings } from '@distrojs/react';
-import { DI_CONTAINER_TOKEN } from '@distrojs/di';
+import { DI_CONTAINER_TOKEN, DiContainer } from '@distrojs/di';
 import {
   DockLayout,
   DockTab,
@@ -37,7 +37,7 @@ import {
 } from 'dockview-react';
 import 'dockview-react/dist/styles/dockview.css';
 import './dock.styles.css';
-import { ReactNode, useEffect, useMemo, useRef } from 'react';
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DOCK_ARRANGE_EVENT,
   DOCK_FOCUS_EVENT,
@@ -72,9 +72,6 @@ interface IPanelParams {
   readonly slot?: string;
 }
 
-// the manager of the dock a given view api belongs to — how the panel/header components (rendered
-// by dockview, not by us) find their way back without prop-drilling through a foreign renderer
-const MANAGERS = new WeakMap<DockviewApi, DefaultDockLayout>();
 
 function buildDefaultLayout(api: DockviewApi, panels: IDockPanel[]): void {
   // onDemand panels are NOT part of the first visit — they arrive when asked for (focus/arrange)
@@ -507,6 +504,14 @@ class TabRowHandle extends DockTabRow {
   }
 }
 
+// the panel/header components (rendered by dockview, not by us) find their manager through the
+// DI token — the dock REGISTERS it during its own render, which always precedes any panel render,
+// so there is no registration race for a panel's first render to lose
+function managerOf(di: DiContainer): DefaultDockLayout | null {
+  const registered = di.hasByToken(DOCK_LAYOUT_TOKEN) ? di.getByToken(DOCK_LAYOUT_TOKEN) : null;
+  return registered instanceof DefaultDockLayout ? registered : null;
+}
+
 // ---- the pieces dockview renders (content + tab-row corner) ------------------------------------
 
 /** what fills a panel: an authored child's subtree, or a component synthesized from a reference */
@@ -531,13 +536,11 @@ function usePanelContent(panelId: string, params: IPanelParams): ReactNode {
   return entries.find((entry) => entry.node.id === childId)?.child ?? null;
 }
 
-function PanelContent({ params, api, containerApi }: IDockviewPanelProps<IPanelParams>) {
+function PanelContent({ params, api }: IDockviewPanelProps<IPanelParams>) {
   const content = usePanelContent(api.id, params);
   const di = useDi(DI_CONTAINER_TOKEN);
-  const scoped = useMemo(() => {
-    const manager = MANAGERS.get(containerApi);
-    return manager ? withDockTab(di, new PanelTabHandle(api, manager)) : di;
-  }, [di, containerApi, api]);
+  const manager = managerOf(di);
+  const scoped = useMemo(() => (manager ? withDockTab(di, new PanelTabHandle(api, manager)) : di), [di, api, manager]);
   return (
     <ProvideDi di={scoped}>
       <div className="dock-panel-body">{content}</div>
@@ -562,14 +565,12 @@ function EmptyWatermark(_props: IWatermarkPanelProps) {
 
 // every tab row's right corner hosts the tabActions child (e.g. an editor's "new tab" button);
 // the row hands it its own DockTabRow so "open here" means THIS row
-function TabRowActions({ containerApi, group }: IDockviewHeaderActionsProps) {
+function TabRowActions({ group }: IDockviewHeaderActionsProps) {
   const entries = useChildEntries();
   const { tabActionsChild } = useSettings<IDockSettings>();
   const di = useDi(DI_CONTAINER_TOKEN);
-  const scoped = useMemo(() => {
-    const manager = MANAGERS.get(containerApi);
-    return manager ? withDockTabRow(di, new TabRowHandle(manager, group.id)) : di;
-  }, [di, containerApi, group.id]);
+  const manager = managerOf(di);
+  const scoped = useMemo(() => (manager ? withDockTabRow(di, new TabRowHandle(manager, group.id)) : di), [di, manager, group.id]);
   const content = entries.find((entry) => entry.node.id === tabActionsChild)?.child ?? null;
   return (
     <ProvideDi di={scoped}>
@@ -585,20 +586,23 @@ export default defineComponentModule<IDockSettings>({
     const key = `distrojs-ui:${storageKey}`;
     const apiRef = useRef<DockviewApi | null>(null);
     const di = useDi(DI_CONTAINER_TOKEN);
+    // the manager exists (and sits in the DI) from the dock's FIRST render — before dockview
+    // renders a single panel — so every panel's first render already finds its DockTab; the
+    // view api arrives later, in onReady (attach)
+    const [manager] = useState(() => new DefaultDockLayout());
+    if (!di.hasByToken(DOCK_LAYOUT_TOKEN)) di.registerValueOfToken(DOCK_LAYOUT_TOKEN, manager);
     const entries = useChildEntries();
 
     // the authored panels' ROOT REFERENCES — the manager's find-by-reference index (children may
     // arrive/change with live edits, so this follows the entries)
     useEffect(() => {
-      const manager = apiRef.current ? MANAGERS.get(apiRef.current) : null;
-      if (!manager) return;
       const refs = new Map<string, string>();
       for (const p of panels) {
         const entry = entries.find((e) => e.node.id === p.child);
         if (entry) refs.set(p.id, entry.node.reference);
       }
       manager.declareRefs(refs);
-    }, [entries, panels]);
+    }, [entries, panels, manager]);
 
     // anyone may ask for a panel by id (DOCK_FOCUS_EVENT) or for a working set of authored
     // panels (DOCK_ARRANGE_EVENT) — the dock stays ignorant of who and why; richer asks
@@ -606,13 +610,11 @@ export default defineComponentModule<IDockSettings>({
     useEffect(() => {
       const onFocus = (event: Event): void => {
         const id = (event as CustomEvent<IDockFocusDetail>).detail?.slot;
-        const manager = apiRef.current ? MANAGERS.get(apiRef.current) : null;
-        if (manager && id) manager.open(id);
+        if (id) manager.open(id);
       };
       const onArrange = (event: Event): void => {
         const detail = (event as CustomEvent<IDockArrangeDetail>).detail;
-        const manager = apiRef.current ? MANAGERS.get(apiRef.current) : null;
-        if (manager && detail?.primary) {
+        if (detail?.primary) {
           manager.arrange({ id: detail.primary }, (detail.companions ?? []).map((id) => ({ id })));
         }
       };
@@ -622,7 +624,7 @@ export default defineComponentModule<IDockSettings>({
         window.removeEventListener(DOCK_FOCUS_EVENT, onFocus);
         window.removeEventListener(DOCK_ARRANGE_EVENT, onArrange);
       };
-    }, []);
+    }, [manager]);
 
     // The dock renders LIVE in a preview realm too: the iframe isolation makes
     // self-instantiation safe — the recursion breaker is the CANVAS (no preview-in-preview).
@@ -638,13 +640,7 @@ export default defineComponentModule<IDockSettings>({
                        watermarkComponent={EmptyWatermark}
                        onReady={({ api }) => {
                          apiRef.current = api;
-                         // ONE manager per realm, re-attached on every mount: whoever resolved it
-                         // earlier keeps a live reference (the contract side of @distrojs/ui)
-                         const registered = di.hasByToken(DOCK_LAYOUT_TOKEN) ? di.getByToken(DOCK_LAYOUT_TOKEN) : null;
-                         const manager = registered instanceof DefaultDockLayout ? registered : new DefaultDockLayout();
-                         if (!registered) di.registerValueOfToken(DOCK_LAYOUT_TOKEN, manager);
                          manager.attach(api, settings);
-                         MANAGERS.set(api, manager);
                          // subscribe BEFORE building: the initial arrangement (default or restored) is itself
                          // a burst of layout-change events — subscribing after would persist nothing until the
                          // first user drag
@@ -659,6 +655,9 @@ export default defineComponentModule<IDockSettings>({
                            try {
                              api.fromJSON(stored as Parameters<DockviewApi['fromJSON']>[0]);
                            } catch {
+                             // a HALF-restored grid keeps the panels it got to — rebuilding over
+                             // them collides on ids, so the fallback starts from a clean grid
+                             api.clear();
                              buildDefaultLayout(api, panels);
                            }
                          } else {

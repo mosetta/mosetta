@@ -51,6 +51,9 @@ export class EditingLocation {
   /** one address write per burst: session and layout signals fire before canvas metas settle */
   private pending: ReturnType<typeof setTimeout> | null = null;
 
+  /** restore loads still in the air — recording now would erase the very entries being restored */
+  private restoring = 0;
+
   constructor(
     private readonly di: DiContainer,
     private readonly hub: EditingSessionHub,
@@ -76,12 +79,17 @@ export class EditingLocation {
 
   private readonly record = (): void => {
     this.pending = null;
+    if (this.restoring > 0) return;
     const layout = this.layout();
     if (!layout) return;
+    // truth comes from the HUB, not from tab metas: dockview unmounts inactive tabs, and an
+    // unmounted canvas reports nothing — while its session (keyed by the tab id) knows its draft
+    // whether the canvas is on screen or not
     const entries = layout.tabs().flatMap<IOpenCanvas>((tab) => {
-      const page = tab.meta.editingPage;
-      const draftId = tab.meta.editingDraftId;
-      return typeof page === 'string' && typeof draftId === 'string' ? [{ tabId: tab.id, page, draftId }] : [];
+      const state = this.hub.peek(tab.id)?.snapshot();
+      return state?.pageName != null && state.draftId != null
+        ? [{ tabId: tab.id, page: state.pageName, draftId: state.draftId }]
+        : [];
     });
     this.query.set(CANVAS_QUERY_PARAM, serializeOpenCanvases(entries));
   };
@@ -118,13 +126,17 @@ export class EditingLocation {
         actionName: loadPageDraftToken.actionName,
         invalidates: loadPageDraftToken.invalidates ?? [],
       });
+      this.restoring += 1;
+      let settled = false;
       handle.subscribe(() => {
         const data = handle.snapshot();
-        if (data.isLoading()) return;
+        if (data.isLoading() || settled) return;
+        settled = true;
         if (data.isSuccess() && data.serverData.ok) {
           const { draft } = data.serverData;
           session.openPage(draft.name, draft.id, draft.doc);
         }
+        this.restoring -= 1;
         this.recordSoon();
       });
       handle.snapshot().start!({ name: entry.page, draftId: entry.draftId });

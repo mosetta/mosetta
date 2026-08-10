@@ -18,5 +18,6 @@ export async function mountRoot({ System = globalThis.System, loader, distro, ro
   const reactDomClient = await depNs(/_n_react-dom_client_v_/);
   const Root = loader.get(page.reference).module.Component;
   if (typeof Root !== 'function') throw new Error(`root module ${page.reference} has no Component export`);
-  reactDomClient.hydrateRoot(rootEl, react.createElement(Root, { moduleTreeNode: page }));
+  // the root handle goes back so a test can UNMOUNT — simulating a reload (remount = fresh DI)
+  return reactDomClient.hydrateRoot(rootEl, react.createElement(Root, { moduleTreeNode: page }));
 }

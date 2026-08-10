@@ -796,6 +796,11 @@ export class EditingSessionHub {
     });
   }
 
+  /** the session bound to `key`, if one exists — a LOOK, never a creation (nor an adoption) */
+  peek(key: string): EditingSession | null {
+    return this.sessions.get(key) ?? null;
+  }
+
   /** the session bound to `key` — created on first ask, or ADOPTED from the default pool */
   sessionFor(key: string): EditingSession {
     const existing = this.sessions.get(key);
