@@ -68,7 +68,7 @@ describe('distrojs-ui dock e2e', () => {
       'the host states the kit\'s font for everything the widget draws').toBe(true);
   });
 
-  it('renders /bench headless: 3 panels from settings, tree children routed into panels by slot', async () => {
+  it('renders /bench headless: 3 panels from settings, authored children routed into their panels', async () => {
     const pages = JSON.parse(fs.readFileSync(path.join(distro, 'pages.json'), 'utf8'));
     const page = pages.find((p) => p.pattern === '/bench');
     expect(page, '/bench page shipped').toBeTruthy();

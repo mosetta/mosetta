@@ -39,18 +39,20 @@ describe('dock arrange (the offered left/center/right arrangement)', () => {
       reference: DOCK_REF,
       settings: {
         storageKey: 'arrange-e2e',
+        // panels point at AUTHORED children by id; a missing child renders an empty panel —
+        // the arrangement mechanics under test do not care what the tabs hold
         panels: [
-          { slot: 'canvas', title: 'Canvas', dock: 'center', onDemand: true },
-          { slot: 'tree', title: 'Tree', dock: 'left', onDemand: true },
-          { slot: 'palette', title: 'Palette', dock: 'left', onDemand: true },
-          { slot: 'settings', title: 'Settings', dock: 'right', onDemand: true },
-          { slot: 'pages', title: 'Pages', dock: 'bottom' },
+          { id: 'canvas', child: 'c-canvas', title: 'Canvas', dock: 'center', onDemand: true },
+          { id: 'tree', child: 'c-tree', title: 'Tree', dock: 'left', onDemand: true },
+          { id: 'palette', child: 'c-palette', title: 'Palette', dock: 'left', onDemand: true },
+          { id: 'settings', child: 'c-settings', title: 'Settings', dock: 'right', onDemand: true },
+          { id: 'pages', child: 'c-pages', title: 'Pages', dock: 'bottom' },
         ],
+        emptyChild: 'void-note',
       },
       children: [{
         id: 'void-note',
         reference: TEXT_REF,
-        slot: 'empty',
         settings: { text: 'nothing open here' },
         children: [],
       }],

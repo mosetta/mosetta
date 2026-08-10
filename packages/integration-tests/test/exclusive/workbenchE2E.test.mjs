@@ -146,7 +146,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       children: [{
         id: 'meta-dock',
         reference: '_ns_distrojs-ui_t_component_n_dock_v_0_0_1',
-        settings: { storageKey: 'meta', panels: [{ slot: 'a', title: 'A', dock: 'center' }] },
+        settings: { storageKey: 'meta', panels: [{ id: 'a', child: 'meta-a', title: 'A', dock: 'center' }] },
         children: [],
       }],
     }));
@@ -1043,12 +1043,12 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
           settings: {
             storageKey: 'meta',
             panels: [
-              { slot: 'a', title: 'A', dock: 'center' },
-              { slot: 'b', title: 'B', dock: 'left' },
+              { id: 'a', child: 'meta-canvas', title: 'A', dock: 'center' },
+              { id: 'b', child: 'meta-none', title: 'B', dock: 'left' },
             ],
           },
           children: [
-            { id: 'meta-canvas', slot: 'a', reference: '_ns_distrojs-editor_t_component_n_canvas_v_0_0_1', children: [] },
+            { id: 'meta-canvas', reference: '_ns_distrojs-editor_t_component_n_canvas_v_0_0_1', children: [] },
           ],
         },
       ],

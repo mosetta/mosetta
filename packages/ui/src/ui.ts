@@ -21,6 +21,9 @@ export {
   DOCK_TAB_ROW_TOKEN,
   withDockTab,
   withDockTabRow,
+  type IDockComponent,
   type IDockOpenable,
   type IDockTabInfo,
+  type IDockWant,
+  type TDockSide,
 } from './dockLayout';

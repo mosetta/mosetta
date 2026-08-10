@@ -5,35 +5,66 @@
 // predates the contract). The contract lives HERE — in the shared base library — because DI
 // tokens match by INSTANCE: both the dock and its guests must import the very same dependency
 // artifact, and @distrojs/ui is the one library both already build against.
+//
+// A tab's CONTENT is a component reference, not a slot: the authored children of the dock are
+// only the offered first-visit layout, and any module may ask the dock to open any component —
+// which is how a page holding nothing but a dock and a blank-tab block winds itself up into a
+// full workbench, click by click, the layout (references included) persisting as a preference.
 import { DiContainer, SingleDiToken } from '@distrojs/di';
+
+export type TDockSide = 'left' | 'right' | 'bottom' | 'center';
 
 /** an open tab as the layout manager reports it */
 export interface IDockTabInfo {
   readonly id: string;
-  readonly slot: string;
   readonly title: string;
+  /** the root reference of what the tab shows (an authored child's root, or the opened component) */
+  readonly reference?: string;
   /** whatever the tab's content whispered about itself (setMeta) — e.g. the open draft id */
   readonly meta: Readonly<Record<string, unknown>>;
 }
 
-/** a panel that may be opened (the dock's declared set) — what a "new tab" menu lists */
+/** a panel of the AUTHORED first-visit set — what `open(id)` and the arrangement resolve first */
 export interface IDockOpenable {
-  readonly slot: string;
+  readonly id: string;
   readonly title: string;
+}
+
+/** a component to open as a tab — the reference IS the tab's identity for find-or-open */
+export interface IDockComponent {
+  readonly reference: string;
+  readonly title: string;
+  readonly settings?: Record<string, unknown>;
+}
+
+/**
+ * One wish of an arrangement: resolved in order — an OPEN tab by `id`, an open tab by
+ * `reference`, the authored set by `id`, and finally `reference` opens the component fresh at
+ * the wished side. A wish may carry only an `id` (authored sets), only a `reference`
+ * (bootstrap from nothing), or both.
+ */
+export interface IDockWant {
+  readonly id?: string;
+  readonly reference?: string;
+  readonly title?: string;
+  readonly dock?: TDockSide;
+  readonly settings?: Record<string, unknown>;
 }
 
 /**
  * The dock's layout manager: a DI service proxying the dock's own view api. The dock component
  * registers one instance per realm and re-attaches it on every re-mount; whoever needs to drive
- * the layout (open a panel, arrange the working set, activate a tab found by meta) resolves it
- * optionally and stays functional without it.
+ * the layout resolves it optionally and stays functional without it.
  */
 export abstract class DockLayout {
-  /** bring a panel forward; a closed one is re-created at its declared side */
-  abstract open(slot: string): void;
+  /** bring an AUTHORED panel forward by its id; a closed one is re-created at its declared side */
+  abstract open(id: string): void;
 
-  /** the offered arrangement: primary found-or-created beside the widest column, companions laid out */
-  abstract arrange(primary: string, companions?: readonly string[]): void;
+  /** find a tab showing this component (activate), or open it as a fresh tab */
+  abstract openComponent(component: IDockComponent): void;
+
+  /** the offered arrangement: the primary beside the widest group, companions in their columns */
+  abstract arrange(primary: IDockWant, companions?: readonly IDockWant[]): void;
 
   /** activate an OPEN tab by its id (see tabs()) */
   abstract activate(tabId: string): void;
@@ -41,7 +72,7 @@ export abstract class DockLayout {
   /** every open tab with its content-reported meta */
   abstract tabs(): IDockTabInfo[];
 
-  /** the declared panel set — everything a "new tab" menu may offer */
+  /** the AUTHORED panel set — what `open(id)` can resolve without a reference */
   abstract openable(): IDockOpenable[];
 }
 
@@ -53,8 +84,6 @@ export const DOCK_LAYOUT_TOKEN = new SingleDiToken<DockLayout>('DOCK_LAYOUT_TOKE
  */
 export abstract class DockTab {
   abstract readonly id: string;
-
-  abstract readonly slot: string;
 
   abstract rename(title: string): void;
 
@@ -69,12 +98,12 @@ export const DOCK_TAB_TOKEN = new SingleDiToken<DockTab>('DOCK_TAB_TOKEN');
 
 /**
  * The TAB ROW a header-slotted control renders in (one instance per group): lets a "new tab"
- * button open a panel as a tab of ITS OWN row rather than at the panel's declared side.
+ * button open things as tabs of ITS OWN row rather than at a declared side.
  */
 export abstract class DockTabRow {
-  abstract openHere(slot: string): void;
+  abstract openHere(id: string): void;
 
-  /** a FRESH tab in this row, rendering the dock's `empty` slot — a blank page to start from */
+  /** a FRESH tab in this row, rendering the dock's empty content — a blank page to start from */
   abstract openEmpty(): void;
 }
 

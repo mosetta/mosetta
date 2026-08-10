@@ -6,11 +6,21 @@
   "settings": {
     "versions": {
       "shared": {
-        "react": { "singleton": true },
-        "react-dom": { "singleton": true },
-        "scheduler": { "singleton": true },
-        "@distrojs/di": { "singleton": true },
-        "@distrojs/runtime": { "singleton": true }
+        "react": {
+          "singleton": true
+        },
+        "react-dom": {
+          "singleton": true
+        },
+        "scheduler": {
+          "singleton": true
+        },
+        "@distrojs/di": {
+          "singleton": true
+        },
+        "@distrojs/runtime": {
+          "singleton": true
+        }
       }
     }
   },
@@ -21,31 +31,53 @@
       "settings": {
         "storageKey": "bench",
         "panels": [
-          { "slot": "explorer", "title": "Explorer", "dock": "left" },
-          { "slot": "canvas", "title": "Canvas", "dock": "center" },
-          { "slot": "inspector", "title": "Inspector", "dock": "right" }
+          {
+            "id": "explorer",
+            "child": "explorer-title",
+            "title": "Explorer",
+            "dock": "left"
+          },
+          {
+            "id": "canvas",
+            "child": "canvas-text",
+            "title": "Canvas",
+            "dock": "center"
+          },
+          {
+            "id": "inspector",
+            "child": "inspector-card",
+            "title": "Inspector",
+            "dock": "right"
+          }
         ]
       },
       "children": [
         {
           "id": "explorer-title",
           "reference": "_ns_distrojs-ui_t_component_n_heading_v_0_0_1",
-          "slot": "explorer",
-          "settings": { "text": "Page tree", "level": 4 },
+          "settings": {
+            "text": "Page tree",
+            "level": 4
+          },
           "children": []
         },
         {
           "id": "canvas-text",
           "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
-          "slot": "canvas",
-          "settings": { "text": "live-preview will appear here", "tone": "muted", "size": "default" },
+          "settings": {
+            "text": "live-preview will appear here",
+            "tone": "muted",
+            "size": "default"
+          },
           "children": []
         },
         {
           "id": "inspector-card",
           "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
-          "slot": "inspector",
-          "settings": { "title": "Node settings", "description": "forms will arrive later" },
+          "settings": {
+            "title": "Node settings",
+            "description": "forms will arrive later"
+          },
           "children": []
         }
       ]

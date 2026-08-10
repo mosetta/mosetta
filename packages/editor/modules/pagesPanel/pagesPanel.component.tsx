@@ -1,20 +1,39 @@
 import { defineComponentModule } from '@distrojs/react';
 import { windowEvents } from '@distrojs/runtime/dom';
 import { useServerAction } from '@distrojs/react/server-action';
-import { useDiOptional, useSettings } from '@distrojs/react';
-import { DockLayout, DOCK_LAYOUT_TOKEN } from '@distrojs/ui';
+import { useComponent, useDiOptional, useSettings } from '@distrojs/react';
+import { DockLayout, IDockWant, DOCK_LAYOUT_TOKEN } from '@distrojs/ui';
+import { siblingReference } from '../content/moduleSiblings';
 import './pagesPanel.css';
 import { useEffect } from 'react';
 import { EServerActionStart } from '@distrojs/server-action/client';
 import { IContentEntity } from '@distrojs/content';
+import type { IModuleReference } from '@distrojs/core';
 import { createPageDraftToken, listPagesToken, loadPageDraftToken, publishPageToken } from '../content/contentCommon';
 import { useEditingSession } from '../content/useEditingSession';
 
-// The dock's "arrange this working set" event — spelled out rather than imported: the dock is a
-// block of another system (@distrojs/ui-kit-react) and the editor does not depend on it.
+// The dock's "arrange this working set" event — the fallback when the DI contract is absent:
+// the dock is a block of another system (@distrojs/ui-kit-react).
 const DOCK_ARRANGE_EVENT = 'distrojs-ui:dock-arrange';
 const DEFAULT_CANVAS_SLOT = 'canvas';
 const DEFAULT_EDITING_SLOTS = ['tree', 'palette', 'settings'];
+
+// what each editing panel IS when the workbench has to be wound up from nothing: the sibling
+// module to open by reference, its tab title and its side of the canvas. An authored panel with
+// the same id always wins the resolution — this is the bootstrap, not the override.
+const EDITING_ROLES: Record<string, { module: string; title: string; dock: 'left' | 'right' | 'center' }> = {
+  canvas: { module: 'canvas', title: 'Canvas', dock: 'center' },
+  tree: { module: 'treeView', title: 'Tree', dock: 'left' },
+  palette: { module: 'palette', title: 'Palette', dock: 'left' },
+  settings: { module: 'settings', title: 'Settings', dock: 'right' },
+};
+
+function wantOf(own: IModuleReference, id: string): IDockWant {
+  const role = EDITING_ROLES[id];
+  return role
+    ? { id, reference: siblingReference(own, role.module), title: role.title, dock: role.dock }
+    : { id };
+}
 
 interface IPagesPanelSettings {
   /**
@@ -35,9 +54,11 @@ interface IPageRowProps {
   readonly canvasSlot: string;
   readonly editingSlots: string[];
   readonly layout: DockLayout | null;
+  /** this panel's own canonical reference — sibling references for the bootstrap derive from it */
+  readonly own: IModuleReference;
 }
 
-function PageRow({ entity, canvasSlot, editingSlots, layout }: IPageRowProps) {
+function PageRow({ entity, canvasSlot, editingSlots, layout, own }: IPageRowProps) {
   const createDraft = useServerAction({ token: createPageDraftToken, start: EServerActionStart.START_MANUAL });
   const publish = useServerAction({ token: publishPageToken, start: EServerActionStart.START_MANUAL });
   const load = useServerAction({ token: loadPageDraftToken, start: EServerActionStart.START_MANUAL });
@@ -55,7 +76,7 @@ function PageRow({ entity, canvasSlot, editingSlots, layout }: IPageRowProps) {
   const requestEditingLayout = (draftId: string): void => {
     const openTab = layout?.tabs().find((tab) => tab.meta.editingDraftId === draftId);
     if (openTab) layout!.activate(openTab.id);
-    if (layout) layout.arrange(canvasSlot, editingSlots);
+    if (layout) layout.arrange(wantOf(own, canvasSlot), editingSlots.map((id) => wantOf(own, id)));
     else windowEvents.emit(DOCK_ARRANGE_EVENT, { primary: canvasSlot, companions: editingSlots });
   };
   const openForEdit = (draftId: string): void => {
@@ -84,10 +105,10 @@ function PageRow({ entity, canvasSlot, editingSlots, layout }: IPageRowProps) {
   useEffect(() => {
     if (createDraft.isSuccess() && createDraft.serverData.ok) {
       session.openPage(entity.name, createDraft.serverData.draftId, createDraft.serverData.page);
-      if (layout) layout.arrange(canvasSlot, editingSlots);
+      if (layout) layout.arrange(wantOf(own, canvasSlot), editingSlots.map((id) => wantOf(own, id)));
       else windowEvents.emit(DOCK_ARRANGE_EVENT, { primary: canvasSlot, companions: editingSlots });
     }
-  }, [createDraft, session, entity.name, canvasSlot, editingSlots, layout]);
+  }, [createDraft, session, entity.name, canvasSlot, editingSlots, layout, own]);
 
   // TWO axes: the publish history (immutable versions, newest live) and the flat draft list
   const revisions = Object.entries(entity.meta.versions)
@@ -160,6 +181,7 @@ function PagesPanel() {
   const pages = useServerAction({ token: listPagesToken, input: {} });
   const { canvasSlot = DEFAULT_CANVAS_SLOT, editingSlots = DEFAULT_EDITING_SLOTS } = useSettings<IPagesPanelSettings>();
   const layout = useDiOptional(DOCK_LAYOUT_TOKEN);
+  const own = useComponent().reference;
 
   if (pages.isLoading()) return <div className="pages-panel pages-panel__loading">Loading pages…</div>;
   if (pages.isError()) {
@@ -178,7 +200,8 @@ function PagesPanel() {
                                                entity={entity}
                                                canvasSlot={canvasSlot}
                                                editingSlots={editingSlots}
-                                               layout={layout} />)}
+                                               layout={layout}
+                                               own={own} />)}
       </ul>
     </div>
   );

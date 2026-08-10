@@ -124,6 +124,23 @@ export function useError(): Error | undefined {
  * learns that this slot is being rendered at all (previewSlots). Everywhere else the list holds
  * the children and nothing more.
  */
+/** a child as a HOST sees it: the node document beside the element the renderer made of it */
+export interface IChildEntry {
+  readonly node: IModuleTreeNode;
+  readonly child: ReactNode;
+}
+
+/**
+ * EVERY child with its document — for hosts that manage content rather than lay it out (a dock
+ * arranging tabs needs each child's identity and root reference, not a slot's worth of elements).
+ * The arrays pair 1:1 by construction: the renderer builds the elements by mapping the docs.
+ */
+export function useChildEntries(): IChildEntry[] {
+  const state = useNodeState();
+  const docs = state.node.children ?? [];
+  return state.children.map((provided, index) => ({ node: docs[index], child: provided.child }));
+}
+
 export function useChildren(place: IChildrenSlot): ReactNode[] {
   const slot = place.slot ?? DEFAULT_SLOT;
   const { id } = useNode();

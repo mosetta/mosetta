@@ -1,22 +1,27 @@
-// The unity-like docking node: tree children fill panels by SLOT, the panel set +
-// default placement come from node.settings, the user's arrangement (drag/resize/close) persists in
-// localStorage — a preference, never content. dockview's css ships scoped like any module css
-// (its one global `body{}` rule dies under the scope prefix — by design).
+// The unity-like docking node. A tab's CONTENT is a component: the dock's authored CHILDREN are
+// only the offered first-visit layout (no slots — a child list plus a panels config pairing
+// children with tabs), and at runtime ANY component may be opened by reference through the DI
+// contract — which is how a page holding nothing but a dock and a blank-tab block winds itself
+// up into a full workbench, click by click. The user's arrangement (drag/resize/close, dynamic
+// tabs with their references) persists in localStorage — a preference, never content. dockview's
+// css ships scoped like any module css.
 //
 // COOPERATION is optional on both sides (@distrojs/ui dock contract): the dock registers a
 // DockLayout manager in the page's DI and hands every panel a scoped DockTab (and every tab row a
 // DockTabRow) — content that knows the contract may drive the layout or name its own tab; content
 // that does not is hosted exactly as before.
 import { defineComponentModule } from '@distrojs/react';
-import { ProvideDi, useChildren, useDi, useSettings } from '@distrojs/react';
+import { ModuleTreeNodeRenderer, ProvideDi, useChildEntries, useDi, useSettings } from '@distrojs/react';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import {
   DockLayout,
   DockTab,
   DockTabRow,
   DOCK_LAYOUT_TOKEN,
+  IDockComponent,
   IDockOpenable,
   IDockTabInfo,
+  IDockWant,
   withDockTab,
   withDockTabRow,
 } from '@distrojs/ui';
@@ -30,7 +35,7 @@ import {
 } from 'dockview-react';
 import 'dockview-react/dist/styles/dockview.css';
 import './dock.styles.css';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DOCK_ARRANGE_EVENT,
   DOCK_FOCUS_EVENT,
@@ -48,15 +53,22 @@ const SIDE_SIZE: Partial<Record<keyof typeof DIRECTION, { initialWidth?: number;
   bottom: { initialHeight: 200 },
 };
 
-/** children with this slot render in every tab row's right corner (e.g. a "new tab" button) */
-const TAB_ACTIONS_SLOT = 'tabActions';
-
-/** children with this slot render when the LAST panel closes — the way back, never a dead end —
- * AND inside every fresh tab the "+" button opens (one content for both blanknesses) */
-const EMPTY_SLOT = 'empty';
-
-/** dynamic blank tabs live outside the declared panel set under this id prefix */
+/** dynamic blank tabs live under this id prefix, outside the authored panel set */
 const EMPTY_TAB_PREFIX = 'empty:';
+
+/** dynamic component tabs (opened by reference) live under this one */
+const COMPONENT_TAB_PREFIX = 'component:';
+
+/** what a dockview panel's params say about its content */
+interface IPanelParams {
+  /** the id of the dock CHILD whose subtree fills the panel (authored panels, blank tabs) */
+  readonly child?: string;
+  /** a component opened by REFERENCE — rendered as a synthesized node, settings included */
+  readonly reference?: string;
+  readonly settings?: Record<string, unknown>;
+  /** pre-slot-era arrangements carried the panel id here — resolved against the authored set */
+  readonly slot?: string;
+}
 
 // the manager of the dock a given view api belongs to — how the panel/header components (rendered
 // by dockview, not by us) find their way back without prop-drilling through a foreign renderer
@@ -72,22 +84,22 @@ function buildDefaultLayout(api: DockviewApi, panels: IDockPanel[]): void {
   // tree) must be usable simultaneously.
   const anchor = visible.find((p) => p.dock === 'center') ?? visible[0];
   if (!anchor) return;
-  api.addPanel({ id: anchor.slot, component: 'content', title: anchor.title, params: { slot: anchor.slot } });
+  api.addPanel({ id: anchor.id, component: 'content', title: anchor.title, params: { child: anchor.child } });
   const sideAnchor: Partial<Record<IDockPanel['dock'], string>> = {};
   for (const p of visible) {
     if (p === anchor) continue;
-    const existing = p.dock === 'center' ? anchor.slot : sideAnchor[p.dock];
+    const existing = p.dock === 'center' ? anchor.id : sideAnchor[p.dock];
     api.addPanel({
-      id: p.slot,
+      id: p.id,
       component: 'content',
       title: p.title,
-      params: { slot: p.slot },
+      params: { child: p.child },
       ...(existing ? {} : SIDE_SIZE[p.dock]),
       position: existing
         ? { referencePanel: existing, direction: p.dock === 'bottom' ? 'right' : 'below' }
-        : { referencePanel: anchor.slot, direction: DIRECTION[p.dock] },
+        : { referencePanel: anchor.id, direction: DIRECTION[p.dock] },
     });
-    if (!existing) sideAnchor[p.dock] = p.slot;
+    if (!existing) sideAnchor[p.dock] = p.id;
   }
 }
 
@@ -128,122 +140,22 @@ const refViewOf = (leaf: ISerializedLeaf) => leaf.data.activeView ?? leaf.data.v
 /** edges within half a unit are the same edge — serialized sizes are floats */
 const EDGE_EPSILON = 0.5;
 
-/**
- * Bring a panel forward. A panel the user has closed is gone from the layout, so it is re-created
- * next to whatever is on screen — better a panel back in an unexpected corner than a command that
- * silently does nothing.
- */
-function focusPanel(api: DockviewApi, panels: IDockPanel[], slot: string): void {
-  const open = api.getPanel(slot);
-  if (open) {
-    open.api.setActive();
-    return;
-  }
-  const wanted = panels.find((p) => p.slot === slot);
-  if (!wanted) return;
-  const reference = api.panels[0]?.id;
-  api.addPanel({
-    id: wanted.slot,
-    component: 'content',
-    title: wanted.title,
-    params: { slot: wanted.slot },
-    ...SIDE_SIZE[wanted.dock],
-    ...(reference ? { position: { referencePanel: reference, direction: DIRECTION[wanted.dock] } } : {}),
-  });
-}
-
-type TAddPosition = { referencePanel: string; direction: 'left' | 'right' | 'above' | 'below' | 'within' };
-
-/**
- * The OFFERED arrangement (left / center / right columns). The primary panel is found — or
- * created as a NEIGHBOUR of the widest group (a new group beside it, not a tab over it) — and
- * ends up active. Each companion is found and activated, unless that would cover the primary
- * (same group); a missing one is created on its declared side of the primary: among the groups
- * TOUCHING the primary's edge on that side, the first panel of a side takes the TOPMOST, every
- * later one takes the BOTTOMMOST (creating the bottom row when the strip has only one). Only an
- * offer — the user's own arrangement (drag/resize/close) persists over it.
- */
-function arrangePanels(api: DockviewApi, panels: IDockPanel[], detail: IDockArrangeDetail): void {
-  const add = (p: IDockPanel, position?: TAddPosition, size?: { initialWidth?: number; initialHeight?: number }): void => {
-    api.addPanel({
-      id: p.slot,
-      component: 'content',
-      title: p.title,
-      params: { slot: p.slot },
-      ...(size ?? {}),
-      ...(position ? { position } : {}),
-    });
-  };
-  const primaryDef = panels.find((p) => p.slot === detail.primary);
-  if (!primaryDef) return;
-  if (!api.getPanel(detail.primary)) {
-    const boxes = leafBoxesOf(api);
-    const widest = boxes.reduce<ILeafBox | null>((best, b) => (b.width > (best?.width ?? -1) ? b : best), null);
-    const reference = widest ? refViewOf(widest.leaf) : undefined;
-    add(primaryDef, reference ? { referencePanel: reference, direction: 'right' } : undefined);
-  }
-  const primary = api.getPanel(detail.primary);
-  if (!primary) return;
-
-  // among the panels of one side, authoring order ranks them: the first seeks the TOP of the
-  // side's strip, every later one seeks the BOTTOM (the default layout stacks them the same)
-  const sideRank = new Map<string, number>();
-  for (const side of ['left', 'right', 'bottom'] as const) {
-    panels.filter((p) => p.dock === side).forEach((p, index) => sideRank.set(p.slot, index));
-  }
-
-  for (const slot of detail.companions ?? []) {
-    const def = panels.find((p) => p.slot === slot);
-    if (!def || slot === detail.primary) continue;
-    const open = api.getPanel(slot);
-    if (open) {
-      // activating a tab that shares the primary's group would cover the primary — leave it be
-      if (open.group.id !== primary.group.id) open.api.setActive();
-      continue;
-    }
-    if (def.dock === 'center' || def.dock === 'bottom') {
-      focusPanel(api, panels, slot); // no column story for these — the plain focus placement
-      continue;
-    }
-    // geometry is re-read per companion: every addPanel reshapes the grid
-    const boxes = leafBoxesOf(api);
-    const primaryBox = boxes.find((b) => b.leaf.data.views.includes(detail.primary));
-    // the groups TOUCHING the primary's side edge — the "column" beside it, whatever the nesting
-    const edge = def.dock === 'left' ? primaryBox?.x : (primaryBox ? primaryBox.x + primaryBox.width : undefined);
-    const neighbours = primaryBox && edge !== undefined
-      ? boxes.filter((b) => b.leaf !== primaryBox.leaf
-        && Math.abs((def.dock === 'left' ? b.x + b.width : b.x) - edge) < EDGE_EPSILON)
-      : [];
-    if (neighbours.length === 0) {
-      // nothing on that side of the primary yet — the panel starts the column
-      add(def, { referencePanel: detail.primary, direction: DIRECTION[def.dock] }, SIDE_SIZE[def.dock]);
-      continue;
-    }
-    const topmost = neighbours.reduce((best, b) => (b.y < best.y ? b : best));
-    const bottommost = neighbours.reduce((best, b) => (b.y + b.height > best.y + best.height ? b : best));
-    const topSeeker = (sideRank.get(slot) ?? 0) === 0;
-    if (topSeeker) add(def, { referencePanel: refViewOf(topmost.leaf), direction: 'within' });
-    // a single-row strip has no bottom row yet — the bottom-seeker creates it
-    else if (neighbours.length === 1) add(def, { referencePanel: refViewOf(bottommost.leaf), direction: 'below' });
-    else add(def, { referencePanel: refViewOf(bottommost.leaf), direction: 'within' });
-  }
-  // the primary ends ACTIVE: companions activated their own groups along the way
-  primary.api.setActive();
-}
-
 function storedArrangement(key: string, panels: IDockPanel[]): object | null {
   try {
     const raw = window.localStorage.getItem(key);
     if (!raw) return null;
-    const json = JSON.parse(raw) as { panels?: Record<string, unknown> } | null;
-    const storedIds = Object.keys(json?.panels ?? {});
-    const declared = new Set(panels.map((p) => p.slot));
-    // the panel SET is authored in the editor; an arrangement mentioning a panel outside it is
-    // stale. A SUBSET is legitimate: closed and never-yet-opened (onDemand) panels are simply
-    // absent — discarding for that would resurrect every close on reload. Blank tabs (the "+"
-    // button's `empty:` ids) are dynamic by nature and legitimate at any time.
-    if (storedIds.length === 0) return null;
-    if (storedIds.some((id) => !declared.has(id) && !id.startsWith(EMPTY_TAB_PREFIX))) return null;
+    const json = JSON.parse(raw) as { panels?: Record<string, { params?: IPanelParams }> } | null;
+    const stored = Object.entries(json?.panels ?? {});
+    const declared = new Set(panels.map((p) => p.id));
+    // the AUTHORED panel set comes from the editor; an arrangement naming an unknown authored
+    // panel is stale. A SUBSET is legitimate (closed and never-yet-opened panels are absent —
+    // discarding for that would resurrect every close), and DYNAMIC tabs — blank ones and
+    // components opened by reference — are legitimate at any time: that is the point of them.
+    if (stored.length === 0) return null;
+    const known = ([id, panel]: [string, { params?: IPanelParams }]): boolean => declared.has(id)
+      || id.startsWith(EMPTY_TAB_PREFIX)
+      || typeof panel.params?.reference === 'string';
+    if (stored.some((entry) => !known(entry))) return null;
     return json;
   } catch {
     return null;
@@ -262,19 +174,48 @@ class DefaultDockLayout extends DockLayout {
 
   private panelSet: IDockPanel[] = [];
 
+  private emptyChild: string | undefined;
+
+  /** authored panels' root references (read off the child docs) — the find-by-reference index */
+  private declaredRefs = new Map<string, string>();
+
   private readonly tabMeta = new Map<string, Record<string, unknown>>();
 
-  attach(api: DockviewApi, panels: IDockPanel[]): void {
+  attach(api: DockviewApi, settings: IDockSettings): void {
     this.api = api;
-    this.panelSet = panels;
+    this.panelSet = settings.panels;
+    this.emptyChild = settings.emptyChild;
   }
 
-  open(slot: string): void {
-    if (this.api) focusPanel(this.api, this.panelSet, slot);
+  declareRefs(refs: Map<string, string>): void {
+    this.declaredRefs = refs;
   }
 
-  arrange(primary: string, companions?: readonly string[]): void {
-    if (this.api) arrangePanels(this.api, this.panelSet, { primary, companions });
+  open(id: string): void {
+    if (this.api) this.focusAuthored(id);
+  }
+
+  openComponent(component: IDockComponent): void {
+    if (!this.api) return;
+    const open = this.tabs().find((tab) => tab.reference === component.reference);
+    if (open) {
+      this.activate(open.id);
+      return;
+    }
+    // a fresh tab lands in the ACTIVE group — where the asking click happened, or wherever the
+    // user last was; an empty dock simply gets its first group
+    const active = this.api.activeGroup?.id;
+    this.api.addPanel({
+      id: this.freeId(COMPONENT_TAB_PREFIX),
+      component: 'content',
+      title: component.title,
+      params: { reference: component.reference, ...(component.settings ? { settings: component.settings } : {}) },
+      ...(active ? { position: { referenceGroup: active, direction: 'within' } } : {}),
+    });
+  }
+
+  arrange(primary: IDockWant, companions: readonly IDockWant[] = []): void {
+    if (this.api) this.arrangePanels(primary, companions);
   }
 
   activate(tabId: string): void {
@@ -282,51 +223,53 @@ class DefaultDockLayout extends DockLayout {
   }
 
   tabs(): IDockTabInfo[] {
-    return (this.api?.panels ?? []).map((p) => ({
-      id: p.id,
-      slot: (p.params as { slot?: string } | undefined)?.slot ?? p.id,
-      title: p.title ?? '',
-      meta: this.tabMeta.get(p.id) ?? {},
-    }));
+    return (this.api?.panels ?? []).map((p) => {
+      const params = (p.params ?? {}) as IPanelParams;
+      const reference = params.reference ?? this.declaredRefs.get(params.child ?? params.slot ?? p.id);
+      return {
+        id: p.id,
+        title: p.title ?? '',
+        ...(reference ? { reference } : {}),
+        meta: this.tabMeta.get(p.id) ?? {},
+      };
+    });
   }
 
   openable(): IDockOpenable[] {
-    return this.panelSet.map(({ slot, title }) => ({ slot, title }));
+    return this.panelSet.map(({ id, title }) => ({ id, title }));
   }
 
-  /** open a panel as a tab of a SPECIFIC group — the "new tab" button of that row */
-  openInGroup(groupId: string, slot: string): void {
+  /** open an authored panel as a tab of a SPECIFIC group — a tab row asked for it by id */
+  openInGroup(groupId: string, id: string): void {
     if (!this.api) return;
-    const open = this.api.getPanel(slot);
+    const open = this.api.getPanel(id);
     if (open) {
       open.api.setActive();
       return;
     }
-    const wanted = this.panelSet.find((p) => p.slot === slot);
+    const wanted = this.panelSet.find((p) => p.id === id);
     if (!wanted) return;
     this.api.addPanel({
-      id: wanted.slot,
+      id: wanted.id,
       component: 'content',
       title: wanted.title,
-      params: { slot: wanted.slot },
+      params: { child: wanted.child },
       position: { referenceGroup: groupId, direction: 'within' },
     });
   }
 
   /**
-   * A FRESH BLANK tab in a specific group: renders the dock's `empty` slot — the very content
-   * the emptied-out dock shows — under a dynamic id (a restored arrangement may already hold
-   * some, so the id walks past every taken one).
+   * A FRESH BLANK tab in a specific group: renders the dock's empty content — the very thing the
+   * emptied-out dock shows — under a dynamic id (a restored arrangement may already hold some,
+   * so the id walks past every taken one).
    */
   openEmptyInGroup(groupId: string): void {
-    if (!this.api) return;
-    let ordinal = 1;
-    while (this.api.getPanel(`${EMPTY_TAB_PREFIX}${ordinal}`)) ordinal += 1;
+    if (!this.api || !this.emptyChild) return;
     this.api.addPanel({
-      id: `${EMPTY_TAB_PREFIX}${ordinal}`,
+      id: this.freeId(EMPTY_TAB_PREFIX),
       component: 'content',
       title: 'New tab',
-      params: { slot: EMPTY_SLOT },
+      params: { child: this.emptyChild },
       position: { referenceGroup: groupId, direction: 'within' },
     });
   }
@@ -334,13 +277,149 @@ class DefaultDockLayout extends DockLayout {
   mergeMeta(tabId: string, patch: Record<string, unknown>): void {
     this.tabMeta.set(tabId, { ...(this.tabMeta.get(tabId) ?? {}), ...patch });
   }
+
+  private freeId(prefix: string): string {
+    let ordinal = 1;
+    while (this.api!.getPanel(`${prefix}${ordinal}`)) ordinal += 1;
+    return `${prefix}${ordinal}`;
+  }
+
+  /**
+   * Bring an authored panel forward. A panel the user has closed is gone from the layout, so it
+   * is re-created next to whatever is on screen — better a panel back in an unexpected corner
+   * than a command that silently does nothing.
+   */
+  private focusAuthored(id: string): void {
+    const api = this.api!;
+    const open = api.getPanel(id);
+    if (open) {
+      open.api.setActive();
+      return;
+    }
+    const wanted = this.panelSet.find((p) => p.id === id);
+    if (!wanted) return;
+    const reference = api.panels[0]?.id;
+    api.addPanel({
+      id: wanted.id,
+      component: 'content',
+      title: wanted.title,
+      params: { child: wanted.child },
+      ...SIDE_SIZE[wanted.dock],
+      ...(reference ? { position: { referencePanel: reference, direction: DIRECTION[wanted.dock] } } : {}),
+    });
+  }
+
+  /** what a WANT resolves to among OPEN tabs, if anything */
+  private openTabOf(want: IDockWant): IDockTabInfo | null {
+    const all = this.tabs();
+    if (want.id) {
+      const byId = all.find((tab) => tab.id === want.id);
+      if (byId) return byId;
+    }
+    if (want.reference) {
+      const byRef = all.find((tab) => tab.reference === want.reference);
+      if (byRef) return byRef;
+    }
+    return null;
+  }
+
+  /** how a WANT is created when no open tab matches: the authored panel, or the component */
+  private addWanted(want: IDockWant, position?: { referencePanel?: string; referenceGroup?: string; direction: 'left' | 'right' | 'above' | 'below' | 'within' }, size?: { initialWidth?: number; initialHeight?: number }): void {
+    const api = this.api!;
+    const authored = want.id ? this.panelSet.find((p) => p.id === want.id) : undefined;
+    if (authored) {
+      api.addPanel({
+        id: authored.id,
+        component: 'content',
+        title: authored.title,
+        params: { child: authored.child },
+        ...(size ?? {}),
+        ...(position ? { position } : {}),
+      });
+      return;
+    }
+    if (!want.reference) return;
+    api.addPanel({
+      id: this.freeId(COMPONENT_TAB_PREFIX),
+      component: 'content',
+      title: want.title ?? want.reference,
+      params: { reference: want.reference, ...(want.settings ? { settings: want.settings } : {}) },
+      ...(size ?? {}),
+      ...(position ? { position } : {}),
+    });
+  }
+
+  /**
+   * The OFFERED arrangement (left / center / right columns). The primary is found — or created
+   * as a NEIGHBOUR of the widest group (a new group beside it, not a tab over it) — and ends up
+   * active. Each companion is found and activated, unless that would cover the primary (same
+   * group); a missing one is created on its wished side of the primary: among the groups
+   * TOUCHING the primary's edge on that side, the first want of a side takes the TOPMOST, every
+   * later one takes the BOTTOMMOST (creating the bottom row when the strip has only one). Only
+   * an offer — the user's own arrangement (drag/resize/close) persists over it.
+   */
+  private arrangePanels(primaryWant: IDockWant, companions: readonly IDockWant[]): void {
+    const api = this.api!;
+    let primaryTab = this.openTabOf(primaryWant);
+    if (!primaryTab) {
+      const boxes = leafBoxesOf(api);
+      const widest = boxes.reduce<ILeafBox | null>((best, b) => (b.width > (best?.width ?? -1) ? b : best), null);
+      const reference = widest ? refViewOf(widest.leaf) : undefined;
+      this.addWanted(primaryWant, reference ? { referencePanel: reference, direction: 'right' } : undefined);
+      primaryTab = this.openTabOf(primaryWant);
+    }
+    const primary = primaryTab ? api.getPanel(primaryTab.id) : null;
+    if (!primary) return;
+
+    // among the wants of one side, order ranks them: the first seeks the TOP of the side's
+    // strip, every later one seeks the BOTTOM (the default layout stacks them the same)
+    const sideSeen = new Map<string, number>();
+
+    for (const want of companions) {
+      const openTab = this.openTabOf(want);
+      if (openTab) {
+        const open = api.getPanel(openTab.id);
+        // activating a tab that shares the primary's group would cover the primary — leave it be
+        if (open && open.group.id !== primary.group.id) open.api.setActive();
+        continue;
+      }
+      const side = want.dock ?? this.panelSet.find((p) => p.id === want.id)?.dock ?? 'left';
+      if (side === 'center' || side === 'bottom') {
+        if (want.id) this.focusAuthored(want.id);
+        else this.addWanted(want, { referenceGroup: primary.group.id, direction: 'within' });
+        continue;
+      }
+      // geometry is re-read per companion: every addPanel reshapes the grid
+      const boxes = leafBoxesOf(api);
+      const primaryBox = boxes.find((b) => b.leaf.data.views.includes(primary.id));
+      const edge = side === 'left' ? primaryBox?.x : (primaryBox ? primaryBox.x + primaryBox.width : undefined);
+      const neighbours = primaryBox && edge !== undefined
+        ? boxes.filter((b) => b.leaf !== primaryBox.leaf
+          && Math.abs((side === 'left' ? b.x + b.width : b.x) - edge) < EDGE_EPSILON)
+        : [];
+      const rank = sideSeen.get(side) ?? 0;
+      sideSeen.set(side, rank + 1);
+      if (neighbours.length === 0) {
+        // nothing on that side of the primary yet — the want starts the column
+        this.addWanted(want, { referencePanel: primary.id, direction: DIRECTION[side] }, SIDE_SIZE[side]);
+        continue;
+      }
+      const topmost = neighbours.reduce((best, b) => (b.y < best.y ? b : best));
+      const bottommost = neighbours.reduce((best, b) => (b.y + b.height > best.y + best.height ? b : best));
+      if (rank === 0) this.addWanted(want, { referencePanel: refViewOf(topmost.leaf), direction: 'within' });
+      // a single-row strip has no bottom row yet — the bottom-seeker creates it
+      else if (neighbours.length === 1) this.addWanted(want, { referencePanel: refViewOf(bottommost.leaf), direction: 'below' });
+      else this.addWanted(want, { referencePanel: refViewOf(bottommost.leaf), direction: 'within' });
+    }
+    // the primary ends ACTIVE: companions activated their own groups along the way
+    primary.api.setActive();
+  }
 }
 
 /** the per-panel handle content may (or may not) pick up to name its own tab */
 class PanelTabHandle extends DockTab {
   constructor(
     private readonly panelApi: DockviewPanelApi,
-    readonly slot: string,
     private readonly manager: DefaultDockLayout,
   ) {
     super();
@@ -374,8 +453,8 @@ class TabRowHandle extends DockTabRow {
     super();
   }
 
-  openHere(slot: string): void {
-    this.manager.openInGroup(this.groupId, slot);
+  openHere(id: string): void {
+    this.manager.openInGroup(this.groupId, id);
   }
 
   openEmpty(): void {
@@ -385,57 +464,101 @@ class TabRowHandle extends DockTabRow {
 
 // ---- the pieces dockview renders (content + tab-row corner) ------------------------------------
 
-function PanelContent({ params, api, containerApi }: IDockviewPanelProps<{ slot: string }>) {
-  const children = useChildren({ slot: params.slot, max: 'many' });
+/** what fills a panel: an authored child's subtree, or a component synthesized from a reference */
+function usePanelContent(panelId: string, params: IPanelParams): ReactNode {
+  const entries = useChildEntries();
+  const { panels, emptyChild } = useSettings<IDockSettings>();
+  if (params.reference) {
+    return (
+      <ModuleTreeNodeRenderer moduleTreeNode={{
+        id: `dock-${panelId}`,
+        reference: params.reference,
+        children: [],
+        ...(params.settings ? { settings: params.settings } : {}),
+      }}
+                              inheritedSsr={false} />
+    );
+  }
+  // pre-slot-era arrangements: `slot` carried the authored panel id, blank tabs said 'empty'
+  const childId = params.child
+    ?? (params.slot === 'empty' ? emptyChild : panels.find((p) => p.id === params.slot)?.child)
+    ?? panels.find((p) => p.id === panelId)?.child;
+  return entries.find((entry) => entry.node.id === childId)?.child ?? null;
+}
+
+function PanelContent({ params, api, containerApi }: IDockviewPanelProps<IPanelParams>) {
+  const content = usePanelContent(api.id, params);
   const di = useDi(DI_CONTAINER_TOKEN);
   const scoped = useMemo(() => {
     const manager = MANAGERS.get(containerApi);
-    return manager ? withDockTab(di, new PanelTabHandle(api, params.slot, manager)) : di;
-  }, [di, containerApi, api, params.slot]);
+    return manager ? withDockTab(di, new PanelTabHandle(api, manager)) : di;
+  }, [di, containerApi, api]);
   return (
     <ProvideDi di={scoped}>
-      <div className="dock-panel-body">{children}</div>
+      <div className="dock-panel-body">{content}</div>
     </ProvideDi>
   );
 }
 
-// every tab row's right corner hosts the `tabActions` children (e.g. an editor's "new tab"
-// button); the row hands them its own DockTabRow so "open here" means THIS row
+// every tab row's right corner hosts the tabActions child (e.g. an editor's "new tab" button);
+// the row hands it its own DockTabRow so "open here" means THIS row
 function TabRowActions({ containerApi, group }: IDockviewHeaderActionsProps) {
-  const children = useChildren({ slot: TAB_ACTIONS_SLOT, max: 'many' });
+  const entries = useChildEntries();
+  const { tabActionsChild } = useSettings<IDockSettings>();
   const di = useDi(DI_CONTAINER_TOKEN);
   const scoped = useMemo(() => {
     const manager = MANAGERS.get(containerApi);
     return manager ? withDockTabRow(di, new TabRowHandle(manager, group.id)) : di;
   }, [di, containerApi, group.id]);
+  const content = entries.find((entry) => entry.node.id === tabActionsChild)?.child ?? null;
   return (
     <ProvideDi di={scoped}>
-      <div className="dock-tab-actions">{children}</div>
+      <div className="dock-tab-actions">{content}</div>
     </ProvideDi>
   );
 }
 
 export default defineComponentModule<IDockSettings>({
   Component() {
-    const { storageKey, panels } = useSettings<IDockSettings>();
+    const settings = useSettings<IDockSettings>();
+    const { storageKey, panels } = settings;
     const key = `distrojs-ui:${storageKey}`;
     const apiRef = useRef<DockviewApi | null>(null);
     const di = useDi(DI_CONTAINER_TOKEN);
-    // when the LAST tab closes the grid is a dead void — the `empty` children take its place
+    const entries = useChildEntries();
+    // when the LAST tab closes the grid is a dead void — the empty child takes its place
     // (a message and a way back), so closing everything is never a soft lock
     const [empty, setEmpty] = useState(false);
-    const emptyChildren = useChildren({ slot: EMPTY_SLOT, max: 'many' });
+    const emptyContent = entries.find((entry) => entry.node.id === settings.emptyChild)?.child ?? null;
 
-    // anyone may ask for a panel by slot (DOCK_FOCUS_EVENT) or for a whole working set
-    // (DOCK_ARRANGE_EVENT) — the dock stays ignorant of who and why
+    // the authored panels' ROOT REFERENCES — the manager's find-by-reference index (children may
+    // arrive/change with live edits, so this follows the entries)
+    useEffect(() => {
+      const manager = apiRef.current ? MANAGERS.get(apiRef.current) : null;
+      if (!manager) return;
+      const refs = new Map<string, string>();
+      for (const p of panels) {
+        const entry = entries.find((e) => e.node.id === p.child);
+        if (entry) refs.set(p.id, entry.node.reference);
+      }
+      manager.declareRefs(refs);
+    }, [entries, panels]);
+
+    // anyone may ask for a panel by id (DOCK_FOCUS_EVENT) or for a working set of authored
+    // panels (DOCK_ARRANGE_EVENT) — the dock stays ignorant of who and why; richer asks
+    // (references, settings) go through the DI contract
     useEffect(() => {
       const onFocus = (event: Event): void => {
-        const slot = (event as CustomEvent<IDockFocusDetail>).detail?.slot;
-        if (apiRef.current && slot) focusPanel(apiRef.current, panels, slot);
+        const id = (event as CustomEvent<IDockFocusDetail>).detail?.slot;
+        const manager = apiRef.current ? MANAGERS.get(apiRef.current) : null;
+        if (manager && id) manager.open(id);
       };
       const onArrange = (event: Event): void => {
         const detail = (event as CustomEvent<IDockArrangeDetail>).detail;
-        if (apiRef.current && detail?.primary) arrangePanels(apiRef.current, panels, detail);
+        const manager = apiRef.current ? MANAGERS.get(apiRef.current) : null;
+        if (manager && detail?.primary) {
+          manager.arrange({ id: detail.primary }, (detail.companions ?? []).map((id) => ({ id })));
+        }
       };
       window.addEventListener(DOCK_FOCUS_EVENT, onFocus);
       window.addEventListener(DOCK_ARRANGE_EVENT, onArrange);
@@ -443,7 +566,7 @@ export default defineComponentModule<IDockSettings>({
         window.removeEventListener(DOCK_FOCUS_EVENT, onFocus);
         window.removeEventListener(DOCK_ARRANGE_EVENT, onArrange);
       };
-    }, [panels]);
+    }, []);
 
     // The dock renders LIVE in a preview realm too: the iframe isolation makes
     // self-instantiation safe — the recursion breaker is the CANVAS (no preview-in-preview).
@@ -463,7 +586,7 @@ export default defineComponentModule<IDockSettings>({
                          const registered = di.hasByToken(DOCK_LAYOUT_TOKEN) ? di.getByToken(DOCK_LAYOUT_TOKEN) : null;
                          const manager = registered instanceof DefaultDockLayout ? registered : new DefaultDockLayout();
                          if (!registered) di.registerValueOfToken(DOCK_LAYOUT_TOKEN, manager);
-                         manager.attach(api, panels);
+                         manager.attach(api, settings);
                          MANAGERS.set(api, manager);
                          // subscribe BEFORE building: the initial arrangement (default or restored) is itself
                          // a burst of layout-change events — subscribing after would persist nothing until the
@@ -489,7 +612,7 @@ export default defineComponentModule<IDockSettings>({
         {empty && (
           <div className="dock-empty"
                data-test-id="dock-empty">
-            {emptyChildren}
+            {emptyContent}
           </div>
         )}
       </div>
