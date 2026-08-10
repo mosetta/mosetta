@@ -81,6 +81,9 @@ export abstract class DockLayout {
 
   /** the AUTHORED panel set — what `open(id)` can resolve without a reference */
   abstract openable(): IDockOpenable[];
+
+  /** fires on every layout change (tabs opened/closed/moved); returns the unsubscribe */
+  abstract onDidChange(listener: () => void): () => void;
 }
 
 export const DOCK_LAYOUT_TOKEN = new SingleDiToken<DockLayout>('DOCK_LAYOUT_TOKEN');

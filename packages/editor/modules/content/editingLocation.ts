@@ -1,0 +1,150 @@
+// The OPEN CANVASES in the address bar: `?canvas=<tabId>__<page>__<draftId>~…` — so a reload
+// brings the same drafts back into the same canvas tabs. The dock's own layout preference (LS)
+// restores the TABS; this restores their CONTENT: each entry's session is keyed by the tab id
+// before any canvas mounts, the draft is loaded into it, and the mounting canvas simply picks
+// its session up. A workbench service like the autosave: armed by whoever touches the session
+// first, owned by no panel, real workbench only.
+import { DiContainer, SingleDiToken } from '@distrojs/di';
+import { EditingSessionHub, editingSessionHubOf, ILoadedDraft, IPageDoc } from '@distrojs/content';
+import { DockLayout, DOCK_LAYOUT_TOKEN } from '@distrojs/ui';
+import { ensureQueryParams, QueryParams } from '@distrojs/runtime/dom';
+import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
+import { fullServerModuleId } from '@distrojs/server-action/core';
+import {
+  ensureServerActionClient,
+  IServerDataHandle,
+  SERVER_DATA_MANAGER,
+} from '@distrojs/server-action/client';
+import type { IModuleReference } from '@distrojs/core';
+import { ContentActionResult, loadPageDraftToken } from './contentCommon';
+import { siblingReference } from './moduleSiblings';
+
+export const CANVAS_QUERY_PARAM = 'canvas';
+const ENTRY_SEPARATOR = '~';
+const FIELD_SEPARATOR = '__';
+
+export interface IOpenCanvas {
+  readonly tabId: string;
+  readonly page: string;
+  readonly draftId: string;
+}
+
+/** `tab__page__draft~…`, or null when nothing is open (the parameter leaves the address) */
+export function serializeOpenCanvases(entries: readonly IOpenCanvas[]): string | null {
+  if (entries.length === 0) return null;
+  return entries.map((entry) => [entry.tabId, entry.page, entry.draftId].join(FIELD_SEPARATOR)).join(ENTRY_SEPARATOR);
+}
+
+/** tolerant of hand-mangled addresses: a malformed entry is dropped, the rest survive */
+export function parseOpenCanvases(value: string | null): IOpenCanvas[] {
+  if (!value) return [];
+  return value.split(ENTRY_SEPARATOR).flatMap((entry) => {
+    const [tabId, page, draftId, ...rest] = entry.split(FIELD_SEPARATOR);
+    return tabId && page && draftId && rest.length === 0 ? [{ tabId, page, draftId }] : [];
+  });
+}
+
+type TLoadInput = { name: string; draftId: string };
+type TLoadOutput = ContentActionResult<{ draft: ILoadedDraft<IPageDoc> }>;
+
+export class EditingLocation {
+  /** one address write per burst: session and layout signals fire before canvas metas settle */
+  private pending: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(
+    private readonly di: DiContainer,
+    private readonly hub: EditingSessionHub,
+    private readonly query: QueryParams,
+    private readonly reference: IModuleReference,
+  ) {
+    this.hub.active.subscribe(this.recordSoon);
+    this.layout()?.onDidChange(this.recordSoon);
+    this.restore();
+  }
+
+  private layout(): DockLayout | null {
+    return this.di.hasByToken(DOCK_LAYOUT_TOKEN) ? this.di.getByToken(DOCK_LAYOUT_TOKEN) : null;
+  }
+
+  private readonly recordSoon = (): void => {
+    if (this.pending !== null) clearTimeout(this.pending);
+    // a macrotask later: the canvas reports its draft into the tab meta in an EFFECT, which runs
+    // after the very render this notification announced — recording immediately would read the
+    // world one step behind
+    this.pending = setTimeout(this.record, 0);
+  };
+
+  private readonly record = (): void => {
+    this.pending = null;
+    const layout = this.layout();
+    if (!layout) return;
+    const entries = layout.tabs().flatMap<IOpenCanvas>((tab) => {
+      const page = tab.meta.editingPage;
+      const draftId = tab.meta.editingDraftId;
+      return typeof page === 'string' && typeof draftId === 'string' ? [{ tabId: tab.id, page, draftId }] : [];
+    });
+    this.query.set(CANVAS_QUERY_PARAM, serializeOpenCanvases(entries));
+  };
+
+  /**
+   * The address speaks first: every entry gets its tab (the LS-restored one when it survived,
+   * a fresh canvas tab otherwise), its session keyed BEFORE any canvas mounts, and its draft
+   * loaded into that session. A draft that is gone from the store simply stays closed — the
+   * next record() rewrites the address to the truth.
+   */
+  private restore(): void {
+    const layout = this.layout();
+    if (!layout) return;
+    const entries = parseOpenCanvases(this.query.get(CANVAS_QUERY_PARAM));
+    if (entries.length === 0) return;
+    ensureServerActionClient(this.di);
+    const manager = this.di.getByToken(SERVER_DATA_MANAGER);
+    const canvasReference = siblingReference(this.reference, 'canvas');
+    let firstTab: string | null = null;
+    for (const entry of entries) {
+      const tabId: string | null = layout.tabs().some((tab) => tab.id === entry.tabId)
+        ? entry.tabId
+        : layout.openComponent({ reference: canvasReference, title: 'Canvas' }, { fresh: true, beside: firstTab ?? undefined });
+      if (!tabId) continue;
+      firstTab ??= tabId;
+      const session = this.hub.sessionFor(tabId);
+      if (session.snapshot().draftId === entry.draftId) continue;
+      const handle: IServerDataHandle<TLoadOutput, TLoadInput> = manager.createManual<TLoadInput, TLoadOutput>({
+        fullId: fullServerModuleId({
+          namespace: this.reference.namespace,
+          version: this.reference.version,
+          name: loadPageDraftToken.serverModuleName ?? this.reference.name,
+        }),
+        actionName: loadPageDraftToken.actionName,
+        invalidates: loadPageDraftToken.invalidates ?? [],
+      });
+      handle.subscribe(() => {
+        const data = handle.snapshot();
+        if (data.isLoading()) return;
+        if (data.isSuccess() && data.serverData.ok) {
+          const { draft } = data.serverData;
+          session.openPage(draft.name, draft.id, draft.doc);
+        }
+        this.recordSoon();
+      });
+      handle.snapshot().start!({ name: entry.page, draftId: entry.draftId });
+    }
+    if (firstTab) {
+      layout.activate(firstTab);
+      this.hub.activate(firstTab);
+    }
+  }
+}
+
+export const EDITING_LOCATION_TOKEN = new SingleDiToken<EditingLocation>('EDITING_LOCATION_TOKEN');
+
+/** armed like the autosave: by whoever touches the session first, in the real workbench only */
+export function ensureEditingLocation(di: DiContainer, reference: IModuleReference): void {
+  if (typeof window === 'undefined') return;
+  if (di.hasByToken(EDITING_LOCATION_TOKEN)) return;
+  if (di.hasByToken(PREVIEW_TYPE_TOKEN) && di.getByToken(PREVIEW_TYPE_TOKEN) !== null) return;
+  const hub = editingSessionHubOf(di);
+  const query = ensureQueryParams(di);
+  if (!hub || !query) return;
+  di.registerValueOfToken(EDITING_LOCATION_TOKEN, new EditingLocation(di, hub, query, reference));
+}

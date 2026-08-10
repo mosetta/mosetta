@@ -1,3 +1,5 @@
+import { DiContainer, SingleDiToken } from '@distrojs/di';
+
 /**
  * Window-level custom events, built in the realm they are dispatched to.
  *
@@ -37,3 +39,54 @@ export class DomEventBus {
 
 /** the ambient window's bus — for modules that have no reason to own one */
 export const windowEvents = new DomEventBus();
+
+// ---- the URL QUERY as a DI-resolvable tool ----------------------------------------------------
+
+/**
+ * READ AND WRITE the page URL's query parameters — the address-bar face of workbench state that
+ * should survive a reload (e.g. which drafts are open in which canvas tabs). Writing goes through
+ * history.replaceState: the address changes, nothing navigates, nothing lands in history.
+ */
+export abstract class QueryParams {
+  abstract get(name: string): string | null;
+
+  /** set (or, with null, remove) one parameter — the rest of the URL stays as it was */
+  abstract set(name: string, value: string | null): void;
+}
+
+class LocationQueryParams extends QueryParams {
+  constructor(private readonly host: Window & typeof globalThis) {
+    super();
+  }
+
+  get(name: string): string | null {
+    return new this.host.URLSearchParams(this.host.location.search).get(name);
+  }
+
+  set(name: string, value: string | null): void {
+    const url = new this.host.URL(this.host.location.href);
+    if (value === null) url.searchParams.delete(name);
+    else url.searchParams.set(name, value);
+    if (url.href !== this.host.location.href) this.host.history.replaceState(this.host.history.state, '', url.href);
+  }
+}
+
+/** the ambient window's query, or null where there is no address bar (server renders) */
+export function queryParamsOf(host?: Window & typeof globalThis): QueryParams | null {
+  const target = host ?? (typeof window === 'undefined' ? null : window);
+  return target ? new LocationQueryParams(target) : null;
+}
+
+export const QUERY_PARAMS_TOKEN = new SingleDiToken<QueryParams>('QUERY_PARAMS_TOKEN');
+
+/**
+ * The DI face: registered lazily by whoever asks first (the same pattern as the editing session),
+ * resolvable by everyone after — and overridable by a test or an environment that registers its
+ * own QueryParams before anyone ensures the ambient one. Null where there is no window.
+ */
+export function ensureQueryParams(di: DiContainer): QueryParams | null {
+  if (di.hasByToken(QUERY_PARAMS_TOKEN)) return di.getByToken(QUERY_PARAMS_TOKEN);
+  const params = queryParamsOf();
+  if (params) di.registerValueOfToken(QUERY_PARAMS_TOKEN, params);
+  return params;
+}

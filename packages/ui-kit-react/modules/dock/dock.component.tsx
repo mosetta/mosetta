@@ -183,6 +183,8 @@ class DefaultDockLayout extends DockLayout {
 
   private readonly tabMeta = new Map<string, Record<string, unknown>>();
 
+  private readonly changeListeners = new Set<() => void>();
+
   attach(api: DockviewApi, settings: IDockSettings): void {
     this.api = api;
     this.panelSet = settings.panels;
@@ -232,7 +234,9 @@ class DefaultDockLayout extends DockLayout {
   tabs(): IDockTabInfo[] {
     return (this.api?.panels ?? []).map((p) => {
       const params = (p.params ?? {}) as IPanelParams;
-      const reference = params.reference ?? this.declaredRefs.get(params.child ?? params.slot ?? p.id);
+      // declaredRefs is keyed by the PANEL id — an authored tab's id (legacy slot-era
+      // arrangements carried it in params.slot, current ones ARE the panel id)
+      const reference = params.reference ?? this.declaredRefs.get(params.slot ?? p.id);
       return {
         id: p.id,
         title: p.title ?? '',
@@ -244,6 +248,16 @@ class DefaultDockLayout extends DockLayout {
 
   openable(): IDockOpenable[] {
     return this.panelSet.map(({ id, title }) => ({ id, title }));
+  }
+
+  onDidChange(listener: () => void): () => void {
+    this.changeListeners.add(listener);
+    return () => this.changeListeners.delete(listener);
+  }
+
+  /** the component reports every dockview layout change here (one wire per attach) */
+  notifyChanged(): void {
+    for (const listener of this.changeListeners) listener();
   }
 
   /** open an authored panel as a tab of a SPECIFIC group — a tab row asked for it by id */
@@ -638,6 +652,7 @@ export default defineComponentModule<IDockSettings>({
                            try {
                              window.localStorage.setItem(key, JSON.stringify(api.toJSON()));
                            } catch { /* storage may be unavailable (private mode) — layout just won't persist */ }
+                           manager.notifyChanged();
                          });
                          const stored = storedArrangement(key, panels);
                          if (stored) {

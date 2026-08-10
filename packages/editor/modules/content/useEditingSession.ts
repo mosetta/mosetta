@@ -14,6 +14,7 @@ import { ensureEditingAutosave } from './editingAutosave';
 import { ensureEditingHotkeys } from './editingHotkeys';
 import { ensureEditingClipboard } from './editingClipboard';
 import { ensureEditingConflicts } from './editingConflicts';
+import { ensureEditingLocation } from './editingLocation';
 
 export function useEditingSession(): { session: EditingSession; state: IEditingState } {
   const di = useDi(DI_CONTAINER_TOKEN);
@@ -25,6 +26,7 @@ export function useEditingSession(): { session: EditingSession; state: IEditingS
   ensureEditingConflicts(di, session, reference);
   ensureEditingHotkeys(di, session);
   ensureEditingClipboard(di, session);
+  ensureEditingLocation(di, reference);
   const state = useSyncExternalStore(session.subscribe, session.snapshot, session.snapshot);
   return { session, state };
 }
@@ -47,6 +49,7 @@ export function useCanvasEditingSession(): { session: EditingSession; state: IEd
   ensureEditingConflicts(di, globalSession, reference);
   ensureEditingHotkeys(di, globalSession);
   ensureEditingClipboard(di, globalSession);
+  ensureEditingLocation(di, reference);
   const hub = editingSessionHubOf(di);
   const tab = useDiOptional(DOCK_TAB_TOKEN);
   const session = hub && tab ? hub.sessionFor(tab.id) : globalSession;

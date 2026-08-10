@@ -41,6 +41,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   let loader = null;
   let draftFile = '';
   let draftId = '';
+  let otherId = '';
   const agentCommands = [];
   let agentPort = null;
 
@@ -973,7 +974,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // the fork left the ORIGINAL draft behind on disk; editing it must not evict the forked
     // draft from its canvas — the browser-tab logic gives it a SECOND canvas with its own session
     const draftsDir = path.dirname(draftFile);
-    const otherId = fs.readdirSync(draftsDir)
+    otherId = fs.readdirSync(draftsDir)
       .map((f) => f.slice(0, -'.json'.length))
       .find((id) => id !== draftId);
     expect(otherId, 'the pre-fork draft is still listed on disk').toBeTruthy();
@@ -992,9 +993,41 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'canvas' } }));
     await until('the tree follows back to the first canvas', () => rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
 
-    // tidy: the second canvas leaves the story the way a user would take it out
-    canvasTabs()[1].querySelector('.dv-default-tab-action').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
-    await until('the second canvas closed', () => canvasTabs().length === 1);
+    // …and the address bar knows both open drafts — the reload story starts here
+    await until('the address carries both canvases', () => {
+      const search = dom.window.location.search;
+      return search.includes(`__sandbox__${draftId}`) && search.includes(`__sandbox__${otherId}`);
+    });
+  });
+
+  it('a THIRD draft (another page) gets a third canvas — the occupied ones are not touched', async () => {
+    // the exact shape of the field report: two busy canvases, edit on a draft open nowhere —
+    // it must NOT appear in either existing canvas
+    const canvasTabs = () => [...rootEl.querySelectorAll('.dv-tab')].filter((t) => t.textContent.startsWith('Canvas'));
+    expect(canvasTabs().length, 'two busy canvases to start from').toBe(2);
+
+    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'pages' } }));
+    await until('the meta page row is listed', () => q('[data-page="meta"] [data-action="draft"]') !== null);
+    click(q('[data-page="meta"] [data-action="draft"]'));
+    await until('a THIRD canvas appeared', () => canvasTabs().length === 3);
+    await until('the tree follows the fresh draft of the other page', () => rootEl.innerHTML.includes('meta · '));
+
+    // the first canvas still holds its own sandbox draft — nothing was evicted
+    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'canvas' } }));
+    await until('the first canvas still shows ITS draft', () => rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
+
+    // tidy: the extra canvases leave the story the way a user would take them out
+    while (canvasTabs().length > 1) {
+      canvasTabs()[canvasTabs().length - 1].querySelector('.dv-default-tab-action')
+        .dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    await until('one canvas remains', () => canvasTabs().length === 1);
+    // …and the address follows the closures
+    await until('the address sheds the closed canvases', () => {
+      const search = dom.window.location.search;
+      return search.includes(`__sandbox__${draftId}`) && !search.includes('__meta__') && !search.includes(`__sandbox__${otherId}`);
+    });
   });
 
   it('publish: edited page went live', async () => {
