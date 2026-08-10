@@ -221,6 +221,10 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null, ctrl: 
     };
     const onGreeting = (event: MessageEvent): void => {
       if (!isPreviewHello(event.data) || !event.source) return;
+      // ONLY a greeting from THIS canvas's own frame: hellos arrive on the shared window, and
+      // with several canvases mounted an unguarded handler would close its own channel and adopt
+      // a SIBLING's agent — one dead overlay, one drawing a stranger's geometry
+      if (event.source !== frameRef.current?.contentWindow) return;
       // A greeting always means a FRESH agent, so it always gets a fresh channel. The iframe can
       // reload without its src changing — moving it in the DOM is enough, which is exactly what a
       // dock re-layout does — and holding on to the previous port would leave the editor talking
@@ -234,7 +238,7 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null, ctrl: 
       // is not a usable targetOrigin — those get the wildcard, and the port keeps the
       // conversation private either way
       const targetOrigin = event.origin && event.origin !== 'null' ? event.origin : '*';
-      (event.source as Window).postMessage(
+      (event.source).postMessage(
         { distrojs: PREVIEW_PORT, protocol: PREVIEW_PROTOCOL_VERSION },
         { targetOrigin, transfer: [channel.port2] },
       );

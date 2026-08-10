@@ -81,11 +81,14 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     const greeting = new dom.window.Event('message');
     greeting.data = { distrojs: 'distrojs:preview-hello', protocol: 1 };
     greeting.origin = dom.window.location.origin;
-    greeting.source = {
-      postMessage: (_message, options) => {
-        agentPort = options.transfer[0];
-      },
+    // the greeting must come FROM the canvas's own frame: with several canvases possible, the
+    // editor only listens to its own contentWindow — so the fake presents exactly that, with
+    // postMessage intercepted to catch the answered channel
+    const frameWindow = q('[data-canvas="sandbox"] iframe').contentWindow;
+    frameWindow.postMessage = (_message, options) => {
+      agentPort = options.transfer[0];
     };
+    greeting.source = frameWindow;
     dom.window.dispatchEvent(greeting);
     await until('the canvas handed the agent a channel', () => agentPort !== null);
     // …and took it for its own: the port is handed out during the message handler, the state that
