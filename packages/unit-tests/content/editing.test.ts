@@ -2,7 +2,7 @@
 // interesting part — children of one slot are scattered through a single array, so "third in
 // #footer" is not "third child".
 import { describe, expect, it } from 'vitest';
-import { EditingSession, insertChildInDoc } from '../../content/src/editing';
+import { EditingSession, EditingSessionHub, insertChildInDoc } from '../../content/src/editing';
 import { PAGE_HISTORY_LIMIT } from '../../content/src/model';
 import type { IModuleTreeNodeDoc, IPageDoc } from '../../content/src/model';
 
@@ -877,5 +877,66 @@ describe('EditingSession: the move mode — one node travels, everything else st
     session.startMove('leaf');
     session.removeNode('mid');
     expect(session.snapshot().movingNodeId).toBeNull();
+  });
+});
+
+describe('EditingSessionHub: many sessions, one ACTIVE facade', () => {
+  // the multi-canvas substrate: every canvas owns a session under its tab key, everyone else
+  // holds the hub's `active` facade — a session-shaped Proxy routing to the current session
+
+  it('the facade routes calls to the current session and re-emits its changes', () => {
+    const hub = new EditingSessionHub();
+    let ticks = 0;
+    hub.active.subscribe(() => {
+      ticks += 1;
+    });
+    hub.active.openPage('home', 'draft-abcdef', page([node('card')]));
+    expect(hub.active.snapshot().pageName, 'a call went through the facade into the session').toBe('home');
+    expect(ticks, 'and the change came back out through it').toBeGreaterThan(0);
+  });
+
+  it('the first binder ADOPTS the default session — work begun before any canvas rides along', () => {
+    const hub = new EditingSessionHub();
+    hub.active.openPage('home', 'draft-abcdef', page([node('card')]));
+    const owned = hub.sessionFor('canvas-tab');
+    expect(owned.snapshot().pageName, 'the very session, not a copy').toBe('home');
+    hub.activate('canvas-tab');
+    expect(hub.activeKey()).toBe('canvas-tab');
+    expect(hub.active.snapshot().pageName, 'the facade still shows the adopted work').toBe('home');
+  });
+
+  it('the second binder starts fresh, and a switch moves every facade reader at once', () => {
+    const hub = new EditingSessionHub();
+    hub.sessionFor('one').openPage('home', 'draft-abcdef', page([node('card')]));
+    hub.activate('one');
+    const second = hub.sessionFor('two');
+    expect(second.snapshot().doc, 'no adoption for the second canvas — it starts empty').toBeNull();
+    second.openPage('other', 'draft-other1', page([node('card')]));
+
+    let notified = 0;
+    hub.active.subscribe(() => {
+      notified += 1;
+    });
+    hub.activate('two');
+    expect(notified, 'the switch itself notifies the facade subscribers').toBe(1);
+    expect(hub.active.snapshot().pageName, 'and the facade now reads the other canvas').toBe('other');
+  });
+
+  it('after a switch the OLD session no longer wakes facade subscribers', () => {
+    const hub = new EditingSessionHub();
+    const first = hub.sessionFor('one');
+    first.openPage('home', 'draft-abcdef', page([node('card')]));
+    const second = hub.sessionFor('two');
+    second.openPage('other', 'draft-other1', page([node('card')]));
+    hub.activate('two');
+
+    let notified = 0;
+    hub.active.subscribe(() => {
+      notified += 1;
+    });
+    first.selectNode(null);
+    expect(notified, 'the inactive session is somebody else\'s story').toBe(0);
+    second.selectNode(null);
+    expect(notified, 'the active one speaks through the facade').toBe(1);
   });
 });

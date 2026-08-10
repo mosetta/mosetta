@@ -35,6 +35,14 @@ export class EditingAutosave {
   /** the seq the in-flight write was stamped with — what the session's chain advances to */
   private sentSeq = 0;
 
+  /**
+   * The SESSION the in-flight write belongs to, captured as its bound settle pair. The service
+   * holds the hub's ACTIVE facade, which routes at property-access time — so a canvas switch
+   * while the request is in the air must not land the answer (and the seq advance) in the other
+   * canvas's session.
+   */
+  private sentSettle: { markSaved: EditingSession['markSaved']; markSaveFailed: EditingSession['markSaveFailed'] } | null = null;
+
   constructor(
     private readonly session: EditingSession,
     private readonly handle: IServerDataHandle<TSaveOutput, TSaveInput>,
@@ -66,19 +74,26 @@ export class EditingAutosave {
     // the wire copy carries the NEXT link of the draft's write chain; the working doc itself is
     // untouched (its identity is how markSaved knows what landed). A refused chain = CONFLICT.
     this.sentSeq = seq + 1;
+    // capturing the bound pair NOW pins the answer to the session that sent the request
+    this.sentSettle = {
+      markSaved: this.session.markSaved.bind(this.session),
+      markSaveFailed: this.session.markSaveFailed.bind(this.session),
+    };
     this.handle.snapshot().start!({ name: pageName, draftId, page: { ...doc, seq: this.sentSeq } });
   };
 
   private readonly onSaveSettled = (): void => {
     const data = this.handle.snapshot();
-    if (data.isLoading() || !this.sent) return;
+    if (data.isLoading() || !this.sent || !this.sentSettle) return;
     const sent = this.sent;
+    const settle = this.sentSettle;
     this.sent = null;
-    if (data.isError()) this.session.markSaveFailed(data.serverError.code);
-    else if (data.isSuccess() && !data.serverData.ok) this.session.markSaveFailed(data.serverData.code);
+    this.sentSettle = null;
+    if (data.isError()) settle.markSaveFailed(data.serverError.code);
+    else if (data.isSuccess() && !data.serverData.ok) settle.markSaveFailed(data.serverData.code);
     // …and only the document that was actually written counts as saved: the session may well have
     // moved on while the request was in the air
-    else if (data.isSuccess()) this.session.markSaved(sent, this.sentSeq);
+    else if (data.isSuccess()) settle.markSaved(sent, this.sentSeq);
     // whatever the session holds now is either newer than what landed or was never written —
     // either way the next write is scheduled by the same rule as any other change
     this.onSessionChanged();

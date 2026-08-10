@@ -47,6 +47,10 @@ export class EditingConflicts {
 
   private reloadInFlight = false;
 
+  /** the SESSION the in-flight resolution belongs to — the facade routes at access time, and a
+   * canvas switch mid-request must not open the result into the other canvas's session */
+  private resolveInto: { openPage: EditingSession['openPage']; pageName: string } | null = null;
+
   constructor(
     private readonly session: EditingSession,
     private readonly fork: IServerDataHandle<TForkOutput, TForkInput>,
@@ -73,6 +77,7 @@ export class EditingConflicts {
     const { pageName, doc } = this.session.snapshot();
     if (pageName === null || !doc) return;
     this.forkInFlight = true;
+    this.resolveInto = { openPage: this.session.openPage.bind(this.session), pageName };
     this.fork.snapshot().start!({ name: pageName, page: doc });
   };
 
@@ -81,6 +86,7 @@ export class EditingConflicts {
     const { pageName, draftId } = this.session.snapshot();
     if (pageName === null || draftId === null) return;
     this.reloadInFlight = true;
+    this.resolveInto = { openPage: this.session.openPage.bind(this.session), pageName };
     this.reload.snapshot().start!({ name: pageName, draftId });
   };
 
@@ -89,15 +95,16 @@ export class EditingConflicts {
     if (data.isLoading() || !this.forkInFlight) return;
     this.forkInFlight = false;
     if (data.isSuccess()) {
-      if (data.serverData.ok) {
-        const { pageName } = this.session.snapshot();
-        const { draftId, page } = data.serverData;
-        // the local copy lives on under its fresh identity; opening it clears the failure → hides
-        this.session.openPage(pageName!, draftId, page);
-        this.notices?.show('fork', 'Forked into your own draft');
+      if (!data.serverData.ok) {
+        this.showError(data.serverData.code);
         return;
       }
-      this.showError(data.serverData.code);
+      if (this.resolveInto) {
+        const { draftId, page } = data.serverData;
+        // the local copy lives on under its fresh identity; opening it clears the failure → hides
+        this.resolveInto.openPage(this.resolveInto.pageName, draftId, page);
+        this.notices?.show('fork', 'Forked into your own draft');
+      }
       return;
     }
     if (data.isError()) this.showError(data.serverError.code);
@@ -108,16 +115,18 @@ export class EditingConflicts {
     if (data.isLoading() || !this.reloadInFlight) return;
     this.reloadInFlight = false;
     if (data.isSuccess()) {
-      if (data.serverData.ok) {
-        const { draft } = data.serverData;
-        this.session.openPage(draft.name, draft.id, draft.doc);
-        this.notices?.show('undo', 'Rolled back to the saved draft');
+      if (!data.serverData.ok) {
+        // the draft may be GONE (someone published or discarded it) — nothing to roll back onto
+        this.showError(data.serverData.code === 'NO_DRAFT'
+          ? 'the draft is gone from the store — fork your copy instead'
+          : data.serverData.code);
         return;
       }
-      // the draft may be GONE (someone published or discarded it) — nothing to roll back onto
-      this.showError(data.serverData.code === 'NO_DRAFT'
-        ? 'the draft is gone from the store — fork your copy instead'
-        : data.serverData.code);
+      if (this.resolveInto) {
+        const { draft } = data.serverData;
+        this.resolveInto.openPage(draft.name, draft.id, draft.doc);
+        this.notices?.show('undo', 'Rolled back to the saved draft');
+      }
       return;
     }
     if (data.isError()) this.showError(data.serverError.code);

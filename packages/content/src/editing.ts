@@ -744,16 +744,118 @@ export class EditingSession {
 
 export const EDITING_SESSION_TOKEN = new SingleDiToken<EditingSession>('EDITING_SESSION_TOKEN');
 
+// ---- many sessions, one ACTIVE: the hub behind a multi-canvas workbench ------------------------
+
+/** the key of the session work starts in before any canvas has bound itself */
+export const DEFAULT_EDITING_SESSION_KEY = 'default';
+
+/**
+ * The HUB of editing sessions: every canvas owns a session under its own key, and the hub's
+ * `active` facade is what the rest of the workbench holds — a session-shaped view that routes
+ * every call to the CURRENT session and re-emits its changes, so the tree, the settings and the
+ * hotkeys follow whichever canvas the user last touched without knowing sessions switched.
+ *
+ * Ownership starts loose: work begun before any canvas exists (a fresh draft opened from the
+ * pages panel) lives in the DEFAULT session, and the first canvas to bind ADOPTS that very
+ * instance — the open draft included — instead of starting empty.
+ */
+export class EditingSessionHub {
+  private readonly sessions = new Map<string, EditingSession>();
+
+  private readonly listeners = new Set<() => void>();
+
+  private currentKey = DEFAULT_EDITING_SESSION_KEY;
+
+  private currentSession: EditingSession;
+
+  private detach: () => void;
+
+  /** the session-shaped view of whichever session is ACTIVE — what EDITING_SESSION_TOKEN holds */
+  readonly active: EditingSession;
+
+  constructor() {
+    this.currentSession = new EditingSession();
+    this.sessions.set(this.currentKey, this.currentSession);
+    this.detach = this.currentSession.subscribe(this.notify);
+    // a Proxy rather than a hand-written delegator: the facade must follow the session's WHOLE
+    // surface forever, and a forgotten method here would be a silent no-op there. `subscribe` is
+    // the one intercepted member — subscribers belong to the facade and survive switches.
+    this.active = new Proxy(this.currentSession, {
+      get: (_target, prop) => {
+        if (prop === 'subscribe') return this.subscribeActive;
+        const value = Reflect.get(this.currentSession, prop, this.currentSession) as unknown;
+        return typeof value === 'function'
+          ? (value as (...args: unknown[]) => unknown).bind(this.currentSession)
+          : value;
+      },
+    });
+  }
+
+  /** the session bound to `key` — created on first ask, or ADOPTED from the default pool */
+  sessionFor(key: string): EditingSession {
+    const existing = this.sessions.get(key);
+    if (existing) return existing;
+    const unowned = this.sessions.get(DEFAULT_EDITING_SESSION_KEY);
+    if (unowned && key !== DEFAULT_EDITING_SESSION_KEY) {
+      this.sessions.delete(DEFAULT_EDITING_SESSION_KEY);
+      this.sessions.set(key, unowned);
+      if (this.currentKey === DEFAULT_EDITING_SESSION_KEY) this.currentKey = key;
+      return unowned;
+    }
+    const fresh = new EditingSession();
+    this.sessions.set(key, fresh);
+    return fresh;
+  }
+
+  /** make `key`'s session the ACTIVE one — the facade switches and tells every subscriber */
+  activate(key: string): void {
+    const target = this.sessionFor(key);
+    if (target === this.currentSession) {
+      this.currentKey = key;
+      return;
+    }
+    this.detach();
+    this.currentKey = key;
+    this.currentSession = target;
+    this.detach = target.subscribe(this.notify);
+    this.notify();
+  }
+
+  activeKey(): string {
+    return this.currentKey;
+  }
+
+  private readonly notify = (): void => {
+    for (const listener of this.listeners) listener();
+  };
+
+  private readonly subscribeActive = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+}
+
+export const EDITING_SESSION_HUB_TOKEN = new SingleDiToken<EditingSessionHub>('EDITING_SESSION_HUB_TOKEN');
+
 /**
  * Lazily register the session on first use: the workbench's ROOT app belongs to the TARGET app
  * (the editor is injected into its devOnly page) and must not know editor services —
- * whichever widget renders first creates the shared instance.
+ * whichever widget renders first creates the shared instance. What the token holds is the HUB's
+ * `active` facade; a container that already resolves the token (a preview environment seeding
+ * its own specimen session) keeps what it has — no hub appears there.
  */
 export function ensureEditingSession(di: DiContainer): EditingSession {
   try {
     return di.getByToken(EDITING_SESSION_TOKEN);
   } catch {
-    di.registerValueOfToken(EDITING_SESSION_TOKEN, new EditingSession());
-    return di.getByToken(EDITING_SESSION_TOKEN);
+    const hub = new EditingSessionHub();
+    di.registerValueOfToken(EDITING_SESSION_HUB_TOKEN, hub);
+    di.registerValueOfToken(EDITING_SESSION_TOKEN, hub.active);
+    return hub.active;
   }
+}
+
+/** the hub, where one exists — null in preview environments and anywhere pre-hub */
+export function editingSessionHubOf(di: DiContainer): EditingSessionHub | null {
+  return di.hasByToken(EDITING_SESSION_HUB_TOKEN) ? di.getByToken(EDITING_SESSION_HUB_TOKEN) : null;
 }

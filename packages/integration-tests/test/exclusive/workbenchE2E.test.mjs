@@ -220,7 +220,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // the tabs know WHAT they show (the dock's scoped DockTab, picked up optionally): the canvas
     // tab wears the page name, the tree says whose outline it mirrors
     const tabTitles = () => [...rootEl.querySelectorAll('.dv-tab')].map((t) => t.textContent);
-    await until('the canvas tab wears the open page name', () => tabTitles().some((t) => t === 'sandbox'));
+    await until('the canvas tab wears the open page name', () => tabTitles().some((t) => t === 'Canvas · sandbox'));
     await until('the tree tab follows the active document', () => tabTitles().some((t) => t === 'Tree · sandbox'));
     // the draft's identity comes from the store: exactly one file under drafts/
     const draftsDir = path.join(contentRoot, 'pages', 'sandbox', 'drafts');
@@ -237,7 +237,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // The request rides the DI layout manager now (no window event to observe) — the observable
     // truth is the EFFECT: the canvas group ends up active again.
     const canvasGroupActive = () => [...rootEl.querySelectorAll('.dv-tab')]
-      .find((t) => t.textContent === 'sandbox')
+      .find((t) => t.textContent === 'Canvas · sandbox')
       ?.closest('.dv-groupview')?.classList.contains('dv-active-group') === true;
     // the arrangement put TREE over the pages tab (top-left row): only the active tab renders,
     // so the pages panel must be brought forward again — the same click a user would make

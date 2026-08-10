@@ -20,7 +20,7 @@ import { useComponent, useIsPreviewMode, useSettings } from '@distrojs/react';
 import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@distrojs/content';
 import './canvas.css';
-import { useEditingSession } from '../content/useEditingSession';
+import { useCanvasEditingSession } from '../content/useEditingSession';
 import { useCtrlHeld } from '../content/useCtrlHeld';
 import { parseBlocks, serializeBlocks } from '../content/editingClipboard';
 import { blocksLabel, noticesOf } from '../content/editingNotices';
@@ -684,7 +684,9 @@ function ActionBar({ inspecting, canCopy, canPaste, canUndo, canRedo, onRestart,
 
 // a function DECLARATION, not an arrow in the module literal: the component carries its own name
 function Canvas() {
-  const { session, state } = useEditingSession();
+  // the canvas's OWN session, scoped to its dock tab — the rest of the workbench follows the
+  // ACTIVE one through the hub's facade
+  const { session, state, markInteractive } = useCanvasEditingSession();
   const notices = noticesOf(useDi(DI_CONTAINER_TOKEN));
   const { paletteSlot = DEFAULT_PALETTE_SLOT } = useSettings<ICanvasSettings>();
   const preview = useIsPreviewMode();
@@ -693,7 +695,7 @@ function Canvas() {
   const dockTab = useDiOptional(DOCK_TAB_TOKEN);
   useEffect(() => {
     if (!dockTab) return;
-    dockTab.rename(state.pageName ?? 'Canvas');
+    dockTab.rename(state.pageName ? `Canvas · ${state.pageName}` : 'Canvas');
     dockTab.setMeta({ editingPage: state.pageName, editingDraftId: state.draftId });
   }, [dockTab, state.pageName, state.draftId]);
   // a restart throws the frame away and builds a new one: the surest way to a preview that
@@ -1028,7 +1030,10 @@ function Canvas() {
   // dock-panel-flush: opt-in to the dock's full-bleed panel contract (no padding around the iframe)
     <div className={`canvas-view dock-panel-flush${fullscreen ? ' canvas-view--fullscreen' : ''}`}
          data-canvas={state.pageName ?? undefined}
-         data-fullscreen={fullscreen || undefined}>
+         data-fullscreen={fullscreen || undefined}
+         /* a pointer inside THIS canvas makes it the last interactive one — the tree, the
+              settings and the hotkeys follow it through the hub's active facade */
+         onPointerDownCapture={markInteractive}>
       {/* the BUTTON shows the toggle's own state, not the full-screen override — leaving full
             screen puts the editor back exactly as it was found */}
       <ActionBar inspecting={state.inspecting}

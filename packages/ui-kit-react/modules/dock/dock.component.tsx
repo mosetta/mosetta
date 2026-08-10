@@ -333,6 +333,13 @@ class PanelTabHandle extends DockTab {
   setMeta(meta: Record<string, unknown>): void {
     this.manager.mergeMeta(this.panelApi.id, meta);
   }
+
+  onDidActivate(listener: () => void): () => void {
+    const disposable = this.panelApi.onDidActiveChange((event) => {
+      if (event.isActive) listener();
+    });
+    return () => disposable.dispose();
+  }
 }
 
 class TabRowHandle extends DockTabRow {

@@ -4,11 +4,12 @@
 // Touching the session also brings its AUTOSAVE, CONFLICT interceptor, HOTKEYS and CLIPBOARD into
 // being. All are properties of the workbench rather than of any panel: whichever widget renders
 // first creates them, the rest just poke at them, and closing a panel takes nothing with it.
-import { useDi } from '@distrojs/react';
-import { useSyncExternalStore } from 'react';
+import { useDi, useDiOptional } from '@distrojs/react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { useComponent } from '@distrojs/react';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
-import { EditingSession, ensureEditingSession, IEditingState } from '@distrojs/content';
+import { DOCK_TAB_TOKEN } from '@distrojs/ui';
+import { EditingSession, editingSessionHubOf, ensureEditingSession, IEditingState } from '@distrojs/content';
 import { ensureEditingAutosave } from './editingAutosave';
 import { ensureEditingHotkeys } from './editingHotkeys';
 import { ensureEditingClipboard } from './editingClipboard';
@@ -26,4 +27,37 @@ export function useEditingSession(): { session: EditingSession; state: IEditingS
   ensureEditingClipboard(di, session);
   const state = useSyncExternalStore(session.subscribe, session.snapshot, session.snapshot);
   return { session, state };
+}
+
+/**
+ * The CANVAS's view of editing: its OWN session, scoped to its dock tab (hub key = tab id) —
+ * every other consumer holds the hub's `active` facade and follows whichever canvas the user
+ * last touched. Binding ADOPTS the default session (work opened before any canvas existed rides
+ * along); mount, tab activation and `markInteractive` (a pointer inside the canvas) make this
+ * canvas the active one. Outside a hub-aware realm (preview environments, no dock) everything
+ * falls back to the plain shared session.
+ */
+export function useCanvasEditingSession(): { session: EditingSession; state: IEditingState; markInteractive: () => void } {
+  const di = useDi(DI_CONTAINER_TOKEN);
+  const reference = useComponent().reference;
+  const globalSession = ensureEditingSession(di);
+  // the services stay bound to the ACTIVE facade: hotkeys and clipboard belong to focus, and the
+  // autosave/conflict pair capture their settle target per request (see editingAutosave)
+  ensureEditingAutosave(di, globalSession, reference);
+  ensureEditingConflicts(di, globalSession, reference);
+  ensureEditingHotkeys(di, globalSession);
+  ensureEditingClipboard(di, globalSession);
+  const hub = editingSessionHubOf(di);
+  const tab = useDiOptional(DOCK_TAB_TOKEN);
+  const session = hub && tab ? hub.sessionFor(tab.id) : globalSession;
+  useEffect(() => {
+    if (!hub || !tab) return;
+    hub.activate(tab.id);
+    return tab.onDidActivate(() => hub.activate(tab.id));
+  }, [hub, tab]);
+  const markInteractive = useCallback(() => {
+    if (hub && tab) hub.activate(tab.id);
+  }, [hub, tab]);
+  const state = useSyncExternalStore(session.subscribe, session.snapshot, session.snapshot);
+  return { session, state, markInteractive };
 }

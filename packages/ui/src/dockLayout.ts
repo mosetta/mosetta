@@ -60,6 +60,9 @@ export abstract class DockTab {
 
   /** merge identity facts about the content (e.g. { editingDraftId }) into the tab's meta */
   abstract setMeta(meta: Record<string, unknown>): void;
+
+  /** fires when THIS tab becomes the active one of its group; returns the unsubscribe */
+  abstract onDidActivate(listener: () => void): () => void;
 }
 
 export const DOCK_TAB_TOKEN = new SingleDiToken<DockTab>('DOCK_TAB_TOKEN');
