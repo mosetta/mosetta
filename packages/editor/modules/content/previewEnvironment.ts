@@ -29,7 +29,7 @@ const DEMO_PAGE: IPageDoc = {
 export class PreviewEditingSession extends EditingSession {
   constructor() {
     super();
-    this.openPage('workbench', 4, DEMO_PAGE);
+    this.openPage('workbench', 'preview-specimen', DEMO_PAGE);
     this.selectNode('canvas-1');
   }
 }

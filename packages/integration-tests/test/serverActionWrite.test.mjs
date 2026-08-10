@@ -53,14 +53,17 @@ describe('server-action write path (stage 3/4)', () => {
       body: JSON.stringify({ name: 'home', page }),
     });
     expect(res.status, 'savePage returns 200').toBe(200);
-    expect(await res.json(), 'action reports the created revision').toEqual({ saved: true, rev: 1 });
+    const body = await res.json();
+    expect(body.saved, 'action reports success').toBe(true);
+    expect(typeof body.draftId, 'creation answers with the first draft id').toBe('string');
 
     const meta = path.join(contentRoot, 'pages', 'home', 'page.json');
-    const written = path.join(contentRoot, 'pages', 'home', 'versions', '1.json');
+    const written = path.join(contentRoot, 'pages', 'home', 'drafts', `${body.draftId}.json`);
     expect(fs.existsSync(meta), 'entity meta written (folder-per-entity layout)').toBe(true);
-    expect(JSON.parse(fs.readFileSync(meta, 'utf8')), 'meta = draft rev 1').toEqual({ live: null, versions: { 1: 'draft' } });
-    expect(fs.existsSync(written), 'revision written to the source folder on disk (via isolate → provider)').toBe(true);
-    expect(JSON.parse(fs.readFileSync(written, 'utf8')), 'written content matches the input page').toEqual(page);
+    expect(JSON.parse(fs.readFileSync(meta, 'utf8')), 'meta = empty publish history, drafts unrecorded').toEqual({ live: null, versions: {} });
+    expect(fs.existsSync(written), 'draft written to the source folder on disk (via isolate → provider)').toBe(true);
+    const stored = JSON.parse(fs.readFileSync(written, 'utf8'));
+    expect(stored, 'written content = the input page + the stamped working fields').toEqual({ ...page, seq: 1, createdAt: stored.createdAt });
   });
 
   // 3) SECURITY: a module that did NOT opt into a transport is DENIED write access — the framework blesses none

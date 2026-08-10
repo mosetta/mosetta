@@ -1,19 +1,20 @@
-// previewToken=<page>.<rev>: entity names are dot-free ([a-z][A-Za-z0-9]*, same as
-// the provider's content routes), the rev is a positive integer. The token identifies the revision
-// on its own — preview is matched independently of the path, which stays the page's real path
-// (a path prefix would distort `location` for modules inside the preview). Signing — platform, later.
-const PREVIEW_TOKEN_RE = /^([a-z][A-Za-z0-9]*)\.([1-9][0-9]*)$/;
+// previewToken=<page>.<draftId>: entity names are dot-free ([a-z][A-Za-z0-9]*, same as
+// the provider's content routes), draft ids are dot-free too (lowercase alphanumeric/hyphen). The
+// token identifies the DRAFT on its own — preview is matched independently of the path, which stays
+// the page's real path (a path prefix would distort `location` for modules inside the preview).
+// Signing — platform, later.
+const PREVIEW_TOKEN_RE = /^([a-z][A-Za-z0-9]*)\.([a-z0-9][a-z0-9-]{5,63})$/;
 
 export interface IPreviewTarget {
   page: string;
-  rev: string;
+  draftId: string;
 }
 
 export function parsePreviewToken(token: string): IPreviewTarget | null {
   const m = PREVIEW_TOKEN_RE.exec(token);
-  return m ? { page: m[1], rev: m[2] } : null;
+  return m ? { page: m[1], draftId: m[2] } : null;
 }
 
-export function buildPreviewToken(page: string, rev: number | string): string {
-  return `${page}.${rev}`;
+export function buildPreviewToken(page: string, draftId: string): string {
+  return `${page}.${draftId}`;
 }

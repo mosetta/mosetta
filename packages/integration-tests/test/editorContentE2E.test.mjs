@@ -89,7 +89,8 @@ describe('editor content API e2e (real workerd)', () => {
   });
 
   it('creates a page, soft-saves with warnings, strictly publishes to disk', async () => {
-    expect((await ok('createPage', { name: 'landing', page })).rev).toBe(1);
+    const created = await ok('createPage', { name: 'landing', page });
+    expect(typeof created.draftId, 'creation answers with the first draft id').toBe('string');
     await domainFail('createPage', { name: 'landing', page }, 'ALREADY_EXISTS');
 
     // input validation is the glue's 400 (zod) — broken reference never reaches the repository
@@ -97,31 +98,38 @@ describe('editor content API e2e (real workerd)', () => {
     expect(bad.status, 'schema-invalid doc → 400 SERVER_ACTION_VALIDATION').toBe(400);
     expect(bad.body.error.code).toBe('SERVER_ACTION_VALIDATION');
 
-    // save is SOFT: unknown reference → saved with warnings
+    // save is SOFT on references: unknown one → saved with warnings (seq continues the chain)
     const withGhost = { ...page, children: [...page.children, { id: 'g', reference: UNKNOWN_REF, children: [] }] };
-    const soft = await ok('savePageDraft', { name: 'landing', rev: 1, page: withGhost });
+    const soft = await ok('savePageDraft', { name: 'landing', draftId: created.draftId, page: { ...withGhost, seq: 2 } });
     expect(soft.warnings.length, 'unknown reference reported as a warning').toBe(1);
     expect(soft.warnings[0].includes(UNKNOWN_REF)).toBe(true);
 
     // publish is STRICT: the broken reference blocks it
-    const blocked = await domainFail('publishPage', { name: 'landing', rev: 1 }, 'PUBLISH_VALIDATION');
+    const blocked = await domainFail('publishPage', { name: 'landing', draftId: created.draftId }, 'PUBLISH_VALIDATION');
     expect(blocked.issues.some((i) => i.includes(UNKNOWN_REF))).toBe(true);
 
-    // fix the draft → publish goes through → live on disk, in the source folder
-    await ok('savePageDraft', { name: 'landing', rev: 1, page });
-    expect((await ok('publishPage', { name: 'landing', rev: 1 })).live).toBe(1);
+    // fix the draft → publish goes through → live on disk (pure content), the draft became a version
+    await ok('savePageDraft', { name: 'landing', draftId: created.draftId, page: { ...page, seq: 3 } });
+    expect((await ok('publishPage', { name: 'landing', draftId: created.draftId })).live).toBe(1);
     expect(readDisk('pages', 'landing', 'page.json')).toEqual({ live: 1, versions: { 1: 'published' } });
-    expect(readDisk('pages', 'landing', 'versions', '1.json')).toEqual(page);
+    expect(readDisk('pages', 'landing', 'versions', '1.json'), 'working fields stripped').toEqual(page);
+    expect(fs.existsSync(onDisk('pages', 'landing', 'drafts', `${created.draftId}.json`)), 'the published draft is gone').toBe(false);
   });
 
-  it('enforces immutability and archives the old live on re-publish', async () => {
-    // published is immutable; a new draft copies live, edits and re-publishes (live flips, 1 → archived)
-    await domainFail('savePageDraft', { name: 'landing', rev: 1, page }, 'NOT_A_DRAFT');
+  it('guards the write chain and archives the old live on re-publish', async () => {
+    // a save that does not continue the stored chain is a CONFLICT (someone else's draft, or a
+    // draft that no longer exists) — the fork-or-rollback modal's trigger
+    await domainFail('savePageDraft', { name: 'landing', draftId: 'zzzz99-gone', page: { ...page, seq: 5 } }, 'CONFLICT');
     const draft = await ok('createPageDraft', { name: 'landing' });
-    expect(draft.rev).toBe(2);
-    expect(draft.page, 'draft copies live').toEqual(page);
-    await ok('savePageDraft', { name: 'landing', rev: 2, page: { ...page, pattern: '/landing-v2' } });
-    expect((await ok('publishPage', { name: 'landing', rev: 2 })).live).toBe(2);
+    expect(draft.page.baseRev, 'the draft remembers the version it forked').toBe(1);
+    expect(draft.page.seq, 'a fresh draft starts its chain at 1').toBe(1);
+    await domainFail(
+      'savePageDraft',
+      { name: 'landing', draftId: draft.draftId, page: { ...page, pattern: '/landing-v2', seq: 5 } },
+      'CONFLICT',
+    );
+    await ok('savePageDraft', { name: 'landing', draftId: draft.draftId, page: { ...page, pattern: '/landing-v2', seq: 2 } });
+    expect((await ok('publishPage', { name: 'landing', draftId: draft.draftId })).live).toBe(2);
     const meta2 = readDisk('pages', 'landing', 'page.json');
     expect(meta2).toEqual({ live: 2, versions: { 1: 'archived', 2: 'published' } });
     expect((await ok('loadPage', { name: 'landing' })).page.doc.pattern, 'load defaults to live').toBe('/landing-v2');
@@ -135,41 +143,45 @@ describe('editor content API e2e (real workerd)', () => {
     const draft = await ok('createPageDraft', { name: 'landing' });
     const entry = { action: { type: 'settings', nodeId: 'c1' }, before: { ...page, pattern: '/landing-v2' } };
     const undone = { action: { type: 'ssr', nodeId: 'c1' }, after: { ...page, pattern: '/landing-v2' } };
-    const edited = { ...page, pattern: '/landing-v2', history: [entry], redo: [undone] };
-    await ok('savePageDraft', { name: 'landing', rev: draft.rev, page: edited });
-    const saved = readDisk('pages', 'landing', 'versions', `${draft.rev}.json`);
+    const edited = { ...page, pattern: '/landing-v2', history: [entry], redo: [undone], seq: 2 };
+    await ok('savePageDraft', { name: 'landing', draftId: draft.draftId, page: edited });
+    const saved = readDisk('pages', 'landing', 'drafts', `${draft.draftId}.json`);
     expect(saved.history, 'the saved draft carries its history — zod did not strip it').toEqual([entry]);
     expect(saved.redo, 'and its redo list — the undone future is on disk too').toEqual([undone]);
 
-    expect((await ok('publishPage', { name: 'landing', rev: draft.rev })).live).toBe(draft.rev);
-    const published = readDisk('pages', 'landing', 'versions', `${draft.rev}.json`);
+    expect((await ok('publishPage', { name: 'landing', draftId: draft.draftId })).live).toBe(3);
+    const published = readDisk('pages', 'landing', 'versions', '3.json');
     expect('history' in published || 'redo' in published, 'the published revision is clean').toBe(false);
+    expect('seq' in published || 'createdAt' in published || 'baseRev' in published, 'working fields shed too').toBe(false);
     expect(published.pattern, 'and is otherwise the page that was saved').toBe('/landing-v2');
   });
 
+  let cloneDraftId = '';
+
   it('rejects a live route-pattern conflict on publish', async () => {
     // pattern uniqueness among OTHER live pages is a strict publish rule
-    await ok('createPage', { name: 'clone', page: { ...page, id: 'clone', pattern: '/landing-v2' } });
-    const conflict = await domainFail('publishPage', { name: 'clone', rev: 1 }, 'PUBLISH_VALIDATION');
+    cloneDraftId = (await ok('createPage', { name: 'clone', page: { ...page, id: 'clone', pattern: '/landing-v2' } })).draftId;
+    const conflict = await domainFail('publishPage', { name: 'clone', draftId: cloneDraftId }, 'PUBLISH_VALIDATION');
     expect(conflict.issues.some((i) => i.includes('/landing-v2') && i.includes('landing'))).toBe(true);
   });
 
-  it('discards a draft, deletes an entity, lists what remains', async () => {
-    await ok('discardPageDraft', { name: 'clone', rev: 1 });
-    expect(fs.existsSync(onDisk('pages', 'clone', 'versions', '1.json')), 'discarded draft removed from disk').toBe(false);
+  it('discards a draft, deletes an entity, lists what remains with their drafts', async () => {
+    await ok('discardPageDraft', { name: 'clone', draftId: cloneDraftId });
+    expect(fs.existsSync(onDisk('pages', 'clone', 'drafts', `${cloneDraftId}.json`)), 'discarded draft removed from disk').toBe(false);
     await ok('deletePage', { name: 'clone' });
     expect(fs.existsSync(onDisk('pages', 'clone')), 'entity folder removed').toBe(false);
     const pages = await ok('listPages', {});
     expect(pages.pages.map((p) => p.name)).toEqual(['landing']);
+    expect(pages.pages[0].drafts, 'the listing carries the draft summaries (none left here)').toEqual([]);
   });
 
   it('runs the prefab lifecycle with type in the meta', async () => {
     // prefab lifecycle (same machine, type in the meta)
     const prefab = { root: { id: 'p1', reference: CMP_REF, children: [] } };
-    expect((await ok('createPrefab', { name: 'promo', type: 'unit', prefab })).rev).toBe(1);
-    expect((await ok('publishPrefab', { name: 'promo', rev: 1 })).live).toBe(1);
+    const prefabDraftId = (await ok('createPrefab', { name: 'promo', type: 'unit', prefab })).draftId;
+    expect((await ok('publishPrefab', { name: 'promo', draftId: prefabDraftId })).live).toBe(1);
     const loadedPrefab = await ok('loadPrefab', { name: 'promo' });
-    expect(loadedPrefab.prefab.doc).toEqual(prefab);
+    expect(loadedPrefab.prefab.doc, 'published prefab is pure content').toEqual(prefab);
     expect(loadedPrefab.prefab.meta.type).toBe('unit');
     expect(readDisk('prefabs', 'promo', 'prefab.json')).toEqual({ live: 1, versions: { 1: 'published' }, type: 'unit' });
     const prefabs = await ok('listPrefabs', {});

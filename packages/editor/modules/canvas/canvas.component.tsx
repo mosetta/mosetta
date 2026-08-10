@@ -727,12 +727,12 @@ function Canvas() {
   }, [session]);
 
   const pattern = (state.doc as { pattern?: string } | null)?.pattern ?? '/';
-  // previewToken: the token carries the revision identity; the PATH stays the page's real
+  // previewToken: the token carries the draft identity; the PATH stays the page's real
   // pattern so modules inside the preview see an honest location. editorBridge NAMES the agent
   // to attach — derived from this module's own reference, so the preview gets the agent of THIS
   // editor build. The URL shared with observers is the same address without that parameter.
   const bridgeId = previewBridgeIdOf(useComponent().reference);
-  const src = `${pattern}?previewToken=${state.pageName}.${state.rev}&editorBridge=${bridgeId}`;
+  const src = `${pattern}?previewToken=${state.pageName}.${state.draftId}&editorBridge=${bridgeId}`;
   const frameKey = `${src}#${rebuilds}#${restarts}`;
   const { boxes, slots, viewport, hoveredId, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick);
   // the modifier is watched on BOTH sides of the boundary: the preview realm stamps it on its
@@ -1080,7 +1080,7 @@ function Canvas() {
         <iframe key={frameKey}
                 ref={frameRef}
                 className="canvas-view__frame"
-                title={`preview: ${state.pageName} r${state.rev}`}
+                title={`preview: ${state.pageName} draft ${state.draftId}`}
                 data-preview-src={src}
                 /* which build of the frame this is: bumped only when the preview cannot be
                      updated in place, so a save that changes nothing structural leaves it alone */

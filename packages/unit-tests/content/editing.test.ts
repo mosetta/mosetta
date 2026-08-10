@@ -66,7 +66,7 @@ describe('insertChildInDoc', () => {
 describe('EditingSession: the place picked in the preview', () => {
   const open = () => {
     const session = new EditingSession();
-    session.openPage('home', 2, page([{ ...node('card'), children: [] }]));
+    session.openPage('home', 'draft-abcdef', page([{ ...node('card'), children: [] }]));
     return session;
   };
 
@@ -104,17 +104,18 @@ describe('EditingSession: the place picked in the preview', () => {
     const session = open();
     const sent = session.snapshot().doc!;
     session.updateNodeSettings('card', { title: 'typed while saving' });
-    session.markSaved(sent);
+    session.markSaved(sent, 2);
     expect(session.snapshot().dirty, 'the draft moved on — it is still unsaved').toBe(true);
     expect(session.snapshot().savedCount, 'the preview still gets its refresh: disk did change').toBe(1);
+    expect(session.snapshot().seq, 'the write chain advanced to what actually landed').toBe(2);
 
-    session.markSaved(session.snapshot().doc!);
+    session.markSaved(session.snapshot().doc!, 3);
     expect(session.snapshot().dirty, 'and the save that carried the latest doc settles it').toBe(false);
   });
 
   it('removing something else leaves the choice alone', () => {
     const session = new EditingSession();
-    session.openPage('home', 2, page([node('card'), node('other')]));
+    session.openPage('home', 'draft-abcdef', page([node('card'), node('other')]));
     session.setInsertionPoint({ parentId: 'card', slot: 'footer', index: 0 });
     session.removeNode('other');
     expect(session.snapshot().insertionPoint?.parentId).toBe('card');
@@ -126,7 +127,7 @@ describe('EditingSession: the draft carries its own history', () => {
   // page as it was before — the substrate copy/paste and undo/redo will manipulate (EDITOR-UNDO-1)
   const open = () => {
     const session = new EditingSession();
-    session.openPage('home', 2, page([node('card')]));
+    session.openPage('home', 'draft-abcdef', page([node('card')]));
     return session;
   };
 
@@ -190,7 +191,7 @@ describe('EditingSession: the Ctrl mode picks per element, and the modes exclude
   // selection / yellow mode / insertion point are exclusive BY THE SESSION.
   const open = () => {
     const session = new EditingSession();
-    session.openPage('home', 2, page([
+    session.openPage('home', 'draft-abcdef', page([
       { ...node('card'), children: [node('inner'), node('second')] },
       node('other'),
     ]));
@@ -310,7 +311,7 @@ describe('EditingSession: copy takes the picked forest, paste is one step', () =
   ]);
   const open = () => {
     const session = new EditingSession();
-    session.openPage('home', 2, deepPage());
+    session.openPage('home', 'draft-abcdef', deepPage());
     return session;
   };
 
@@ -493,7 +494,7 @@ describe('EditingSession: undo/redo move steps between the stacks', () => {
   // inside the document, so both directions survive a reload together
   const open = () => {
     const session = new EditingSession();
-    session.openPage('home', 2, page([node('card')]));
+    session.openPage('home', 'draft-abcdef', page([node('card')]));
     return session;
   };
 
@@ -582,7 +583,7 @@ describe('EditingSession: stability sweep — the edges the widgets can reach', 
   ]);
   const open = () => {
     const session = new EditingSession();
-    session.openPage('home', 2, deepPage());
+    session.openPage('home', 'draft-abcdef', deepPage());
     return session;
   };
 
@@ -756,13 +757,13 @@ describe('EditingSession: stability sweep — the edges the widgets can reach', 
 
   it('a document opened WITH its stacks is undoable at once — both live in the draft', () => {
     const first = new EditingSession();
-    first.openPage('home', 2, deepPage());
+    first.openPage('home', 'draft-abcdef', deepPage());
     first.updateNodeSettings('other', { a: 1 });
     first.undo();
     const persisted = first.snapshot().doc!;
 
     const second = new EditingSession();
-    second.openPage('home', 2, persisted);
+    second.openPage('home', 'draft-abcdef', persisted);
     second.redo();
     expect((second.snapshot().doc!.children[1].settings), 'a redo from disk replays the step').toEqual({ a: 1 });
     second.undo();
@@ -775,7 +776,7 @@ describe('EditingSession: stability sweep — the edges the widgets can reach', 
     const session = open();
     session.toggleMultiSelect('card');
     session.setDeclaredSlots([{ parentId: 'card', slot: 'extra' }]);
-    session.openPage('home', 3, deepPage());
+    session.openPage('home', 'draft-other1', deepPage());
     const state = session.snapshot();
     expect(state.selectedNodeId, 'the fresh page starts at its root').toBe('home');
     expect(state.multiSelectedIds).toEqual([]);
@@ -797,7 +798,7 @@ describe('EditingSession: the move mode — one node travels, everything else st
   ]);
   const open = () => {
     const session = new EditingSession();
-    session.openPage('home', 2, deepPage());
+    session.openPage('home', 'draft-abcdef', deepPage());
     return session;
   };
 

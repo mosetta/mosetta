@@ -190,7 +190,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
   it('previews via the same ssr flow: server markup + preview mark; edits visible per request', async () => {
     const draft = { ...PAGE, id: 'prev' };
     contentSrv = http.createServer((req, res) => {
-      if (new URL(req.url, 'http://x').pathname === '/content/pages/prev/versions/7.json') {
+      if (new URL(req.url, 'http://x').pathname === '/content/pages/prev/drafts/draft-seven7.json') {
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(draft));
       } else res.writeHead(404).end();
     });
@@ -205,16 +205,16 @@ describe('SSR render stage 3 (real server render into #root)', () => {
       connector: { transport: 's3', endpoint: contentPrivate.replace(/content\/$/, ''), bucket: 'content' },
     };
     const env = { PROVIDERS, CONTENT_PROVIDER, PAGE: { ...PAGE, id: 'prev' }, PREVIEW: true };
-    const first = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.7`), env)).text();
+    const first = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.draft-seven7`), env)).text();
     const firstRoot = first.slice(first.indexOf('<div id="root"'), first.indexOf('<script src=', first.indexOf('<div id="root"')));
     expect(firstRoot.includes('ssr-greetings'), 'preview renders the draft SERVER-SIDE (same ssr flow)').toBeTruthy();
     expect(firstRoot.includes('action-answer=srv-answer'), 'preview executes actions too (WYSIWYG)').toBeTruthy();
     expect(first.includes('window.__distrojsPreview=true'), 'preview mark still present').toBeTruthy();
     expect(first.includes('"ssrRendered":true'), 'envelope: the server rendered the preview').toBeTruthy();
 
-    // the draft mutates under its rev (autosave) — the SAME isolate must show the edit
+    // the draft mutates under its id (autosave) — the SAME isolate must show the edit
     draft.children[0].settings.greeting = 'ssr-edited-greeting';
-    const second = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.7`), env)).text();
+    const second = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.draft-seven7`), env)).text();
     expect(second.includes('ssr-edited-greeting') && !second.slice(second.indexOf('<div id="root"')).includes('"greeting":"ssr-greetings"'),
       'per-request doc: the settings edit is server-rendered by the SAME cached isolate').toBeTruthy();
     contentSrv.close();
@@ -227,7 +227,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     const BRIDGE = '_ns_distrojs-editor_t_component_n_previewBridge_v_0_0_1';
     const draft = { ...PAGE, id: 'prev' };
     contentSrv = http.createServer((req, res) => {
-      if (new URL(req.url, 'http://x').pathname === '/content/pages/prev/versions/8.json') {
+      if (new URL(req.url, 'http://x').pathname === '/content/pages/prev/drafts/draft-eight8.json') {
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(draft));
       } else res.writeHead(404).end();
     });
@@ -243,7 +243,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     // ssr:false node never enters the isolate's link set
     const withAgent = [{ publicBase: origin, modules: [...PROVIDERS[0].modules, { id: BRIDGE, reference: { type: 'component' }, dependencies: [] }] }];
     const env = { PROVIDERS: withAgent, CONTENT_PROVIDER, PAGE: { ...PAGE, id: 'prev' }, PREVIEW: true };
-    const editable = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.8&editorBridge=${BRIDGE}`), env)).text();
+    const editable = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.draft-eight8&editorBridge=${BRIDGE}`), env)).text();
     const envelope = JSON.parse(/<script id="pageContent" type="application\/json">([\s\S]*?)<\/script>/
       .exec(editable)[1].replace(/\\u003c/g, '<'));
     const attached = envelope.children[envelope.children.length - 1];
@@ -257,13 +257,13 @@ describe('SSR render stage 3 (real server render into #root)', () => {
       'and it is preloaded like any other node of the tree').toBeTruthy();
 
     // the plain preview URL — what an observer gets — carries no agent at all
-    const plain = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.8`), env)).text();
+    const plain = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.draft-eight8`), env)).text();
     expect(plain.includes(BRIDGE), 'a shared preview stays exactly what publishing would ship').toBeFalsy();
 
     // an application whose provider ships no editor gets no attachment even when asked: a URL
     // picks an entity out of the catalog, it never introduces one
     const bare = { ...env, PROVIDERS };
-    const noAgent = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.8&editorBridge=${BRIDGE}`), bare)).text();
+    const noAgent = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.draft-eight8&editorBridge=${BRIDGE}`), bare)).text();
     expect(noAgent.includes(BRIDGE), 'not in the catalog → nothing attached, no failure').toBeFalsy();
     contentSrv.close();
   });

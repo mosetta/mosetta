@@ -36,8 +36,15 @@ export interface ISelectedSlot {
 
 export interface IEditingState {
   readonly pageName: string | null;
-  /** the DRAFT revision being edited (saves target it) */
-  readonly rev: number | null;
+  /** the DRAFT being edited (saves target it) */
+  readonly draftId: string | null;
+  /**
+   * The draft's last PERSISTED write sequence — the optimistic-concurrency token. The working doc
+   * is not the authority on it (its own `seq` goes stale the moment editing starts): the autosave
+   * stamps `seq + 1` on what it sends, and only a landed save advances it (markSaved). A save
+   * refused with CONFLICT means someone else advanced the chain — fork or roll back.
+   */
+  readonly seq: number;
   readonly doc: IPageDoc | null;
   readonly selectedNodeId: string | null;
   /** the blue selection's OTHER shape: a slot instead of a node — exclusive with everything else */
@@ -82,7 +89,7 @@ export interface IEditingState {
 }
 
 const IDLE: IEditingState = {
-  pageName: null, rev: null, doc: null, selectedNodeId: null, selectedSlot: null, declaredSlots: [],
+  pageName: null, draftId: null, seq: 1, doc: null, selectedNodeId: null, selectedSlot: null, declaredSlots: [],
   multiSelectedIds: [], insertionPoint: null, movingNodeId: null, inspecting: true, dirty: false,
   saveFailure: null, savedCount: 0,
 };
@@ -312,12 +319,13 @@ export class EditingSession {
     for (const listener of this.listeners) listener();
   }
 
-  /** open a DRAFT revision for editing; the root starts selected (= default insertion target) */
-  openPage(pageName: string, rev: number, doc: IPageDoc): void {
+  /** open a DRAFT for editing; the root starts selected (= default insertion target) */
+  openPage(pageName: string, draftId: string, doc: IPageDoc): void {
     this.set({
       ...this.state,
       pageName,
-      rev,
+      draftId,
+      seq: doc.seq ?? 1,
       doc,
       selectedNodeId: doc.id,
       selectedSlot: null,
@@ -717,11 +725,12 @@ export class EditingSession {
    * saying so — the dot goes out, no further save is scheduled, and the next thing to touch the
    * draft decides whether it survives.
    */
-  markSaved(saved: IPageDoc): void {
+  markSaved(saved: IPageDoc, seq: number): void {
     if (!this.state.doc) return;
     this.set({
       ...this.state,
       dirty: saved !== this.state.doc,
+      seq,
       saveFailure: null,
       savedCount: this.state.savedCount + 1,
     });

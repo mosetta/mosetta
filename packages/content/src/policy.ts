@@ -16,12 +16,15 @@ import { META_FILE, publishedKey } from './paths';
  */
 
 const ENTITY = '[a-z][A-Za-z0-9]*';
+const DRAFT = '[a-z0-9][a-z0-9-]{5,63}'; // mirrors DRAFT_ID_RE (kept inline: composed regexes)
 const LIST_RE = /^(pages|prefabs)\/$/;
 const META_RE = new RegExp(`^(pages|prefabs)/(${ENTITY})/(page|prefab)\\.json$`);
 const VERSION_RE = new RegExp(`^(pages|prefabs)/(${ENTITY})/versions/([1-9][0-9]*)\\.json$`);
+const DRAFT_RE = new RegExp(`^(pages|prefabs)/(${ENTITY})/drafts/(${DRAFT})\\.json$`);
+const DRAFT_LIST_RE = new RegExp(`^(pages|prefabs)/(${ENTITY})/drafts/$`);
 const ENTITY_RE = new RegExp(`^(pages|prefabs)/(${ENTITY})$`);
 
-const REV_STATUSES = new Set<string>(['draft', 'published', 'archived']);
+const REV_STATUSES = new Set<string>(['published', 'archived']);
 
 /** published/archived are immutable — nothing may overwrite or delete them */
 export const IMMUTABLE: ReadonlySet<string> = new Set(['published', 'archived']);
@@ -29,6 +32,8 @@ export const IMMUTABLE: ReadonlySet<string> = new Set(['published', 'archived'])
 export type TContentTarget = { readonly kind: 'list'; readonly collection: ContentKind }
   | { readonly kind: 'meta'; readonly collection: ContentKind; readonly name: string; readonly rel: string }
   | { readonly kind: 'version'; readonly collection: ContentKind; readonly name: string; readonly rev: number; readonly rel: string }
+  | { readonly kind: 'draft'; readonly collection: ContentKind; readonly name: string; readonly draftId: string; readonly rel: string }
+  | { readonly kind: 'draftList'; readonly collection: ContentKind; readonly name: string }
   | { readonly kind: 'entity'; readonly collection: ContentKind; readonly name: string; readonly rel: string };
 
 /** parse a content-channel path; `null` — the path is outside the channel and must not be served */
@@ -47,9 +52,35 @@ export function parseContentPath(rel: string): TContentTarget | null {
   if (version) {
     return { kind: 'version', collection: version[1] as ContentKind, name: version[2], rev: Number(version[3]), rel };
   }
+  const draft = DRAFT_RE.exec(rel);
+  if (draft) {
+    return { kind: 'draft', collection: draft[1] as ContentKind, name: draft[2], draftId: draft[3], rel };
+  }
+  const draftList = DRAFT_LIST_RE.exec(rel);
+  if (draftList) return { kind: 'draftList', collection: draftList[1] as ContentKind, name: draftList[2] };
   const entity = ENTITY_RE.exec(rel);
   if (entity) return { kind: 'entity', collection: entity[1] as ContentKind, name: entity[2], rel };
   return null;
+}
+
+/**
+ * Why the proposed draft write is illegal (or `null` when it is legal) — the OPTIMISTIC
+ * CONCURRENCY gate. Every draft carries an integer `seq`; an accepted write must be the direct
+ * successor of what is stored. A writer that fell behind (someone else saved meanwhile) breaks
+ * the chain and is refused — the store answers 412, the editor answers fork-or-rollback.
+ */
+export function draftRejection(oldDoc: unknown, next: unknown): string | null {
+  if (!next || typeof next !== 'object' || Array.isArray(next)) return 'malformed draft';
+  const seq = (next as { seq?: unknown }).seq;
+  if (!Number.isInteger(seq) || (seq as number) < 1) return 'draft must carry an integer seq >= 1';
+  if (!oldDoc || typeof oldDoc !== 'object') {
+    return seq === 1 ? null : 'first write of a draft must carry seq 1';
+  }
+  const stored = (oldDoc as { seq?: unknown }).seq;
+  if (!Number.isInteger(stored)) return null; // stored draft has no chain (hand-edited) — repairable
+  return seq === (stored as number) + 1
+    ? null
+    : `draft seq ${seq as number} does not follow stored seq ${stored as number} (concurrent edit?)`;
 }
 
 /**
@@ -76,7 +107,6 @@ export function metaRejection(oldMeta: IContentMeta | null, next: unknown): stri
     if (!IMMUTABLE.has(status)) continue;
     const nextStatus = (meta.versions as Record<string, string>)[rev];
     if (!nextStatus) return `immutable revision ${rev} cannot be removed`;
-    if (nextStatus === 'draft') return `immutable revision ${rev} cannot become a draft`;
     if (status === 'archived' && nextStatus !== 'archived') return `archived revision ${rev} cannot be re-published`;
   }
   return null;

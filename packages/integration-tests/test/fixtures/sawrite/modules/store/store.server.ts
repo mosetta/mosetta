@@ -16,7 +16,7 @@ import { savePageToken } from './storeCommon';
 // Writes a page into the source folder — the isolate has no disk, so the content repository delegates
 // to the provider over the injected transport (revisioned layout on the provider side).
 @DiServerAction(savePageToken)
-class SavePageAction extends ServerAction<{ name: string; page?: unknown }, { saved: boolean; rev: number }> {
+class SavePageAction extends ServerAction<{ name: string; page?: unknown }, { saved: boolean; draftId: string }> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN)
     private readonly content: ContentRepository,
@@ -25,8 +25,8 @@ class SavePageAction extends ServerAction<{ name: string; page?: unknown }, { sa
   }
 
   async action({ input }: IServerActionPayload<{ name: string; page?: unknown }>) {
-    const rev = await this.content.create('pages', input.name, input.page);
-    return { saved: true, rev };
+    const draftId = await this.content.create('pages', input.name, input.page);
+    return { saved: true, draftId };
   }
 
   createSchema({ builder }: ICreateSchema) {

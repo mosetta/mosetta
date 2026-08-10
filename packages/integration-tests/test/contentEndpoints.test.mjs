@@ -49,33 +49,43 @@ describe('content endpoints v2 (real dev worker)', () => {
     fs.rmSync(contentRoot, { recursive: true, force: true });
   });
 
+  const DRAFT = 'aaaa11-draft';
+
   it('lists an empty store and 404s a missing meta', async () => {
     expect(await (await sfetch('pages/')).json()).toEqual([]);
     expect((await sfetch('pages/home/page.json')).status).toBe(404);
   });
 
-  it('creates meta + version on the folder-per-entity layout', async () => {
-    expect((await putJson('pages/home/page.json', { live: null, versions: { 1: 'draft' } })).status).toBe(200);
-    expect((await putJson('pages/home/versions/1.json', page)).status).toBe(200);
+  it('creates meta + draft on the two-axis layout', async () => {
+    expect((await putJson('pages/home/page.json', { live: null, versions: {} })).status).toBe(200);
+    expect((await putJson(`pages/home/drafts/${DRAFT}.json`, { ...page, seq: 1 })).status).toBe(200);
     expect(await (await sfetch('pages/')).json()).toEqual(['home']);
-    expect(await (await sfetch('pages/home/versions/1.json')).json()).toEqual(page);
-    expect(fs.existsSync(path.join(contentRoot, 'pages', 'home', 'versions', '1.json')), 'written to source folder').toBe(true);
+    expect(await (await sfetch('pages/home/drafts/')).json(), 'draft ids come from the prefix listing').toEqual([DRAFT]);
+    expect(await (await sfetch(`pages/home/drafts/${DRAFT}.json`)).json()).toEqual({ ...page, seq: 1 });
+    expect(fs.existsSync(path.join(contentRoot, 'pages', 'home', 'drafts', `${DRAFT}.json`)), 'written to source folder').toBe(true);
   });
 
-  it('protects a published revision through version AND meta endpoints', async () => {
-    // publish via meta rewrite (draft→published is a legal transition)
+  it('guards the draft write chain: a save must be the stored seq + 1, else 412', async () => {
+    expect((await putJson(`pages/home/drafts/${DRAFT}.json`, { ...page, seq: 3 })).status, 'chain break').toBe(412);
+    expect((await putJson(`pages/home/drafts/${DRAFT}.json`, { ...page, seq: 2 })).status, 'the successor').toBe(200);
+    expect((await putJson(`pages/home/drafts/${DRAFT}.json`, { ...page })).status, 'no seq at all').toBe(412);
+    expect((await putJson('pages/ghost/drafts/aaaa11-ghost.json', { ...page, seq: 1 })).status, 'draft of a missing entity').toBe(404);
+  });
+
+  it('protects a published version through version AND meta endpoints', async () => {
+    // the publish copy: an unknown rev is writable, the meta write makes it immutable
+    expect((await putJson('pages/home/versions/1.json', page)).status).toBe(200);
     expect((await putJson('pages/home/page.json', { live: 1, versions: { 1: 'published' } })).status).toBe(200);
 
-    // published revision is immutable: no rewrite, no delete
+    // published version is immutable: no rewrite, no delete
     expect((await putJson('pages/home/versions/1.json', page)).status, 'write to published').toBe(409);
     expect((await sfetch('pages/home/versions/1.json', { method: 'DELETE' })).status, 'delete published').toBe(409);
-    // ...and the meta cannot resurrect or drop it
-    expect((await putJson('pages/home/page.json', { live: null, versions: { 1: 'draft' } })).status, 'published → draft').toBe(409);
+    // ...and the meta cannot drop it, or record a draft (drafts do not live in the meta)
     expect((await putJson('pages/home/page.json', { live: null, versions: {} })).status, 'dropping published').toBe(409);
+    expect((await putJson('pages/home/page.json', { live: 1, versions: { 1: 'published', 2: 'draft' } })).status, 'draft in the meta').toBe(409);
   });
 
-  it('allows draft→published→archived and rejects resurrection', async () => {
-    expect((await putJson('pages/home/page.json', { live: 1, versions: { 1: 'published', 2: 'draft' } })).status).toBe(200);
+  it('archives on re-publish and rejects resurrection', async () => {
     expect((await putJson('pages/home/versions/2.json', { ...page, pattern: '/v2' })).status).toBe(200);
     expect((await putJson('pages/home/page.json', { live: 2, versions: { 1: 'archived', 2: 'published' } })).status).toBe(200);
     // archived stays archived
@@ -85,7 +95,7 @@ describe('content endpoints v2 (real dev worker)', () => {
   it('rejects insane metas: two published, dangling live, bad revision key', async () => {
     expect((await putJson('pages/home/page.json', { live: 2, versions: { 1: 'archived', 2: 'published', 3: 'published' } })).status).toBe(409);
     expect((await putJson('pages/home/page.json', { live: 3, versions: { 1: 'archived', 2: 'published' } })).status).toBe(409);
-    expect((await putJson('pages/home/page.json', { live: 2, versions: { 1: 'archived', 2: 'published', x: 'draft' } })).status).toBe(409);
+    expect((await putJson('pages/home/page.json', { live: 2, versions: { 1: 'archived', 2: 'published', x: 'archived' } })).status).toBe(409);
   });
 
   it('enforces path discipline: traversal, naming, kind mismatch, legacy paths, methods', async () => {
@@ -93,14 +103,14 @@ describe('content endpoints v2 (real dev worker)', () => {
     expect((await putJson('pages/Home/page.json', {})).status, 'non-lowerCamel entity').toBe(400);
     expect((await putJson('pages/home/prefab.json', {})).status, 'meta file must match the kind').toBe(400);
     expect((await putJson('pages/home.json', {})).status, 'legacy flat path').toBe(400);
+    expect((await putJson('pages/home/drafts/UPPER.json', {})).status, 'draft ids are lowercase, 6+ chars').toBe(400);
     expect((await sfetch('pages/home/page.json', { method: 'POST', body: '{}' })).status, 'POST').toBe(405);
   });
 
   it('deletes a draft file and then the whole entity', async () => {
-    expect((await putJson('pages/home/page.json', { live: 2, versions: { 1: 'archived', 2: 'published', 3: 'draft' } })).status).toBe(200);
-    expect((await putJson('pages/home/versions/3.json', page)).status).toBe(200);
-    expect((await sfetch('pages/home/versions/3.json', { method: 'DELETE' })).status, 'draft deletable').toBe(200);
-    expect(fs.existsSync(path.join(contentRoot, 'pages', 'home', 'versions', '3.json'))).toBe(false);
+    expect((await sfetch(`pages/home/drafts/${DRAFT}.json`, { method: 'DELETE' })).status, 'draft deletable').toBe(200);
+    expect(fs.existsSync(path.join(contentRoot, 'pages', 'home', 'drafts', `${DRAFT}.json`))).toBe(false);
+    expect(await (await sfetch('pages/home/drafts/')).json(), 'listing follows').toEqual([]);
     expect((await sfetch('pages/home', { method: 'DELETE' })).status, 'entity deletable').toBe(200);
     expect(fs.existsSync(path.join(contentRoot, 'pages', 'home')), 'entity folder removed').toBe(false);
     expect(await (await sfetch('pages/')).json()).toEqual([]);

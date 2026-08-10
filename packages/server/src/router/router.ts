@@ -2,7 +2,7 @@ import { DiRouterStrategy, ISOLATE_ENTRY_MODULE, isolateVerdict, respondVerdict 
 import type { IModuleRef, IRouterRequestContext, IRouterStrategy, TRouterVerdict } from '@distrojs/router';
 import { ProviderManager } from '@distrojs/provider';
 import type { IProvider } from '@distrojs/provider';
-import { versionPath } from '@distrojs/content/paths';
+import { draftPath } from '@distrojs/content/paths';
 import { PublishedPagesRepository } from '../PagesRepository';
 import { PatternRouter } from '../Router';
 import { parsePreviewToken } from '../previewToken';
@@ -91,7 +91,7 @@ export class PageRenderStrategy implements IRouterStrategy {
     // independently of the path (covers drafts of pages that have no live route yet). Preview is
     // the SAME ssr flow as live pages, just with a per-request doc: the strategy reads the draft
     // to learn its root AND its effective-ssr closure; the isolate is keyed by the CLOSURE HASH
-    // (not the rev — a draft mutates under its rev): settings edits reuse the cached isolate,
+    // (not the id — a draft mutates under its id): settings edits reuse the cached isolate,
     // inserting a component recomposes it with the new sibling. The DOC never rides in data —
     // the ssr isolate refetches it per request and renders honestly by the draft's own ssr flags
     // (WYSIWYG: the preview shows exactly what publish would).
@@ -99,13 +99,13 @@ export class PageRenderStrategy implements IRouterStrategy {
     if (token !== null) {
       const target = parsePreviewToken(token);
       if (!target) {
-        return respondVerdict({ status: 400, body: 'previewToken: expected <page>.<rev>' });
+        return respondVerdict({ status: 400, body: 'previewToken: expected <page>.<draftId>' });
       }
       // a draft is a content-store object: read by the PROJECTION's provider at the source key
       const draft = new ProviderManager(context.providers).pick('content', 'get');
-      const res = draft ? await draft.get(versionPath('pages', target.page, Number(target.rev))) : null;
+      const res = draft ? await draft.get(draftPath('pages', target.page, target.draftId)) : null;
       if (!res?.ok) {
-        return respondVerdict({ status: 404, body: `preview: revision ${target.page}/${target.rev} not found` });
+        return respondVerdict({ status: 404, body: `preview: draft ${target.page}/${target.draftId} not found` });
       }
       const doc = (await res.json()) as { reference?: unknown; settings?: { versions?: unknown } };
       const fullId = ssrFullId(doc.reference);

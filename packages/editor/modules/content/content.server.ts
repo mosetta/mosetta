@@ -14,9 +14,11 @@ import {
   IModuleDescriptor,
   IModuleTreeNodeDoc,
   ILoadedContent,
+  ILoadedDraft,
   IPageDoc,
   IPrefabDoc,
   PrefabType,
+  publishedFormOf,
 } from '@distrojs/content';
 import {
   DiInject,
@@ -39,10 +41,14 @@ import {
   deletePrefabToken,
   discardPageDraftToken,
   discardPrefabDraftToken,
+  forkPageDraftToken,
+  forkPrefabDraftToken,
   listComponentsToken,
   listPagesToken,
   listPrefabsToken,
+  loadPageDraftToken,
   loadPageToken,
+  loadPrefabDraftToken,
   loadPrefabToken,
   publishPageToken,
   publishPrefabToken,
@@ -181,8 +187,23 @@ class LoadPageAction extends ContentAction<{ name: string; rev?: number }, { pag
   }
 }
 
+@DiServerAction(loadPageDraftToken)
+class LoadPageDraftAction extends ContentAction<{ name: string; draftId: string }, { draft: ILoadedDraft<IPageDoc> }> {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
+    super();
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
+    return builder.object({ name: s.entityName, draftId: s.draftId });
+  }
+
+  protected async run({ name, draftId }: { name: string; draftId: string }) {
+    return { draft: await this.content.loadDraft<IPageDoc>('pages', name, draftId) };
+  }
+}
+
 @DiServerAction(createPageToken)
-class CreatePageAction extends ContentAction<{ name: string; page: IPageDoc }, { rev: number }> {
+class CreatePageAction extends ContentAction<{ name: string; page: IPageDoc }, { draftId: string }> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
     super();
   }
@@ -192,12 +213,12 @@ class CreatePageAction extends ContentAction<{ name: string; page: IPageDoc }, {
   }
 
   protected async run({ name, page }: { name: string; page: IPageDoc }) {
-    return { rev: await this.content.create('pages', name, page) };
+    return { draftId: await this.content.create('pages', name, page) };
   }
 }
 
 @DiServerAction(savePageDraftToken)
-class SavePageDraftAction extends ContentAction<{ name: string; rev: number; page: IPageDoc }, { warnings: string[] }> {
+class SavePageDraftAction extends ContentAction<{ name: string; draftId: string; page: IPageDoc }, { warnings: string[] }> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
@@ -208,25 +229,26 @@ class SavePageDraftAction extends ContentAction<{ name: string; rev: number; pag
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
     return builder.object({
       name: s.entityName,
-      rev: s.revision,
+      draftId: s.draftId,
       page: s.pageDoc,
-    }) as unknown as ZodType<{ name: string; rev: number; page: IPageDoc }>;
+    }) as unknown as ZodType<{ name: string; draftId: string; page: IPageDoc }>;
   }
 
   // save is SOFT on referential integrity (a draft may be half-done, a module may not be built yet):
-  // unknown references come back as warnings; publish is where they become errors.
-  protected async run({ name, rev, page }: { name: string; rev: number; page: IPageDoc }) {
+  // unknown references come back as warnings; publish is where they become errors. Concurrency is
+  // NOT soft: a page whose seq does not follow the stored draft's comes back as CONFLICT.
+  protected async run({ name, draftId, page }: { name: string; draftId: string; page: IPageDoc }) {
     const known = await this.catalog.knownReferences();
     const warnings = pageReferences(page)
       .filter((r) => !known.has(r))
       .map((r) => `unknown module reference: ${r}`);
-    await this.content.saveDraft('pages', name, rev, page);
+    await this.content.saveDraft('pages', name, draftId, page);
     return { warnings };
   }
 }
 
 @DiServerAction(createPageDraftToken)
-class CreatePageDraftAction extends ContentAction<{ name: string; fromRev?: number }, { rev: number; page: IPageDoc }> {
+class CreatePageDraftAction extends ContentAction<{ name: string; fromRev?: number }, { draftId: string; page: IPageDoc }> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
     super();
   }
@@ -236,13 +258,29 @@ class CreatePageDraftAction extends ContentAction<{ name: string; fromRev?: numb
   }
 
   protected async run({ name, fromRev }: { name: string; fromRev?: number }) {
-    const { rev, doc } = await this.content.createDraft('pages', name, fromRev);
-    return { rev, page: doc as IPageDoc };
+    const { id, doc } = await this.content.createDraft('pages', name, fromRev);
+    return { draftId: id, page: doc as IPageDoc };
+  }
+}
+
+@DiServerAction(forkPageDraftToken)
+class ForkPageDraftAction extends ContentAction<{ name: string; page: IPageDoc }, { draftId: string; page: IPageDoc }> {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
+    super();
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
+    return builder.object({ name: s.entityName, page: s.pageDoc }) as unknown as ZodType<{ name: string; page: IPageDoc }>;
+  }
+
+  protected async run({ name, page }: { name: string; page: IPageDoc }) {
+    const { id, doc } = await this.content.forkDraft('pages', name, page);
+    return { draftId: id, page: doc as IPageDoc };
   }
 }
 
 @DiServerAction(publishPageToken)
-class PublishPageAction extends ContentAction<{ name: string; rev: number }, { live: number }> {
+class PublishPageAction extends ContentAction<{ name: string; draftId: string }, { live: number }> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
@@ -251,17 +289,16 @@ class PublishPageAction extends ContentAction<{ name: string; rev: number }, { l
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
-    return builder.object({ name: s.entityName, rev: s.revision });
+    return builder.object({ name: s.entityName, draftId: s.draftId });
   }
 
-  // publish is STRICT: the stored doc must re-validate against the schema (it may have
+  // publish is STRICT: what would go live must re-validate against the schema (the draft may have
   // been hand-edited on disk), every reference must exist in the catalog, and the route pattern must
-  // be unique among the OTHER live pages.
-  protected async run({ name, rev }: { name: string; rev: number }) {
-    const { doc: stored } = await this.content.load<IPageDoc>('pages', name, rev);
-    // the draft's history and redo list are working memory, not content: what goes live (and gets
-    // validated) is the page without them — a published revision starts every future draft clean
-    const { history, redo, ...doc } = stored;
+  // be unique among the OTHER live pages. Validated in its PUBLISHED form: the working fields
+  // (undo stacks, seq, …) are stripped by the publish itself.
+  protected async run({ name, draftId }: { name: string; draftId: string }) {
+    const { doc: stored } = await this.content.loadDraft<IPageDoc>('pages', name, draftId);
+    const doc = publishedFormOf(stored);
     const issues: string[] = [];
 
     const shape = this.schemas.pageDoc.safeParse(doc);
@@ -279,25 +316,22 @@ class PublishPageAction extends ContentAction<{ name: string; rev: number }, { l
     }
 
     if (issues.length) throw new PublishValidationError(issues);
-    // strip while the revision is still a draft — one write later and it is immutable
-    if (history || redo) await this.content.saveDraft('pages', name, rev, doc);
-    await this.content.publish('pages', name, rev);
-    return { live: rev };
+    return { live: await this.content.publish('pages', name, draftId) };
   }
 }
 
 @DiServerAction(discardPageDraftToken)
-class DiscardPageDraftAction extends ContentAction<{ name: string; rev: number }, {}> {
+class DiscardPageDraftAction extends ContentAction<{ name: string; draftId: string }, {}> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
     super();
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
-    return builder.object({ name: s.entityName, rev: s.revision });
+    return builder.object({ name: s.entityName, draftId: s.draftId });
   }
 
-  protected async run({ name, rev }: { name: string; rev: number }) {
-    await this.content.discardDraft('pages', name, rev);
+  protected async run({ name, draftId }: { name: string; draftId: string }) {
+    await this.content.discardDraft('pages', name, draftId);
     return {};
   }
 }
@@ -350,8 +384,23 @@ class LoadPrefabAction extends ContentAction<{ name: string; rev?: number }, { p
   }
 }
 
+@DiServerAction(loadPrefabDraftToken)
+class LoadPrefabDraftAction extends ContentAction<{ name: string; draftId: string }, { draft: ILoadedDraft<IPrefabDoc> }> {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
+    super();
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
+    return builder.object({ name: s.entityName, draftId: s.draftId });
+  }
+
+  protected async run({ name, draftId }: { name: string; draftId: string }) {
+    return { draft: await this.content.loadDraft<IPrefabDoc>('prefabs', name, draftId) };
+  }
+}
+
 @DiServerAction(createPrefabToken)
-class CreatePrefabAction extends ContentAction<{ name: string; type: PrefabType; prefab: IPrefabDoc }, { rev: number }> {
+class CreatePrefabAction extends ContentAction<{ name: string; type: PrefabType; prefab: IPrefabDoc }, { draftId: string }> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
     super();
   }
@@ -365,12 +414,12 @@ class CreatePrefabAction extends ContentAction<{ name: string; type: PrefabType;
   }
 
   protected async run({ name, type, prefab }: { name: string; type: PrefabType; prefab: IPrefabDoc }) {
-    return { rev: await this.content.create('prefabs', name, prefab, type) };
+    return { draftId: await this.content.create('prefabs', name, prefab, type) };
   }
 }
 
 @DiServerAction(savePrefabDraftToken)
-class SavePrefabDraftAction extends ContentAction<{ name: string; rev: number; prefab: IPrefabDoc }, { warnings: string[] }> {
+class SavePrefabDraftAction extends ContentAction<{ name: string; draftId: string; prefab: IPrefabDoc }, { warnings: string[] }> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
@@ -381,23 +430,23 @@ class SavePrefabDraftAction extends ContentAction<{ name: string; rev: number; p
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
     return builder.object({
       name: s.entityName,
-      rev: s.revision,
+      draftId: s.draftId,
       prefab: s.prefabDoc,
-    }) as unknown as ZodType<{ name: string; rev: number; prefab: IPrefabDoc }>;
+    }) as unknown as ZodType<{ name: string; draftId: string; prefab: IPrefabDoc }>;
   }
 
-  protected async run({ name, rev, prefab }: { name: string; rev: number; prefab: IPrefabDoc }) {
+  protected async run({ name, draftId, prefab }: { name: string; draftId: string; prefab: IPrefabDoc }) {
     const known = await this.catalog.knownReferences();
     const warnings = prefabReferences(prefab)
       .filter((r) => !known.has(r))
       .map((r) => `unknown module reference: ${r}`);
-    await this.content.saveDraft('prefabs', name, rev, prefab);
+    await this.content.saveDraft('prefabs', name, draftId, prefab);
     return { warnings };
   }
 }
 
 @DiServerAction(createPrefabDraftToken)
-class CreatePrefabDraftAction extends ContentAction<{ name: string; fromRev?: number }, { rev: number; prefab: IPrefabDoc }> {
+class CreatePrefabDraftAction extends ContentAction<{ name: string; fromRev?: number }, { draftId: string; prefab: IPrefabDoc }> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
     super();
   }
@@ -407,13 +456,29 @@ class CreatePrefabDraftAction extends ContentAction<{ name: string; fromRev?: nu
   }
 
   protected async run({ name, fromRev }: { name: string; fromRev?: number }) {
-    const { rev, doc } = await this.content.createDraft('prefabs', name, fromRev);
-    return { rev, prefab: doc as IPrefabDoc };
+    const { id, doc } = await this.content.createDraft('prefabs', name, fromRev);
+    return { draftId: id, prefab: doc as IPrefabDoc };
+  }
+}
+
+@DiServerAction(forkPrefabDraftToken)
+class ForkPrefabDraftAction extends ContentAction<{ name: string; prefab: IPrefabDoc }, { draftId: string; prefab: IPrefabDoc }> {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
+    super();
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
+    return builder.object({ name: s.entityName, prefab: s.prefabDoc }) as unknown as ZodType<{ name: string; prefab: IPrefabDoc }>;
+  }
+
+  protected async run({ name, prefab }: { name: string; prefab: IPrefabDoc }) {
+    const { id, doc } = await this.content.forkDraft('prefabs', name, prefab);
+    return { draftId: id, prefab: doc as IPrefabDoc };
   }
 }
 
 @DiServerAction(publishPrefabToken)
-class PublishPrefabAction extends ContentAction<{ name: string; rev: number }, { live: number }> {
+class PublishPrefabAction extends ContentAction<{ name: string; draftId: string }, { live: number }> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
@@ -422,11 +487,12 @@ class PublishPrefabAction extends ContentAction<{ name: string; rev: number }, {
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
-    return builder.object({ name: s.entityName, rev: s.revision });
+    return builder.object({ name: s.entityName, draftId: s.draftId });
   }
 
-  protected async run({ name, rev }: { name: string; rev: number }) {
-    const { doc } = await this.content.load<IPrefabDoc>('prefabs', name, rev);
+  protected async run({ name, draftId }: { name: string; draftId: string }) {
+    const { doc: stored } = await this.content.loadDraft<IPrefabDoc>('prefabs', name, draftId);
+    const doc = publishedFormOf(stored);
     const issues: string[] = [];
 
     const shape = this.schemas.prefabDoc.safeParse(doc);
@@ -436,23 +502,22 @@ class PublishPrefabAction extends ContentAction<{ name: string; rev: number }, {
     issues.push(...prefabReferences(doc).filter((r) => !known.has(r)).map((r) => `unknown module reference: ${r}`));
 
     if (issues.length) throw new PublishValidationError(issues);
-    await this.content.publish('prefabs', name, rev);
-    return { live: rev };
+    return { live: await this.content.publish('prefabs', name, draftId) };
   }
 }
 
 @DiServerAction(discardPrefabDraftToken)
-class DiscardPrefabDraftAction extends ContentAction<{ name: string; rev: number }, {}> {
+class DiscardPrefabDraftAction extends ContentAction<{ name: string; draftId: string }, {}> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
     super();
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
-    return builder.object({ name: s.entityName, rev: s.revision });
+    return builder.object({ name: s.entityName, draftId: s.draftId });
   }
 
-  protected async run({ name, rev }: { name: string; rev: number }) {
-    await this.content.discardDraft('prefabs', name, rev);
+  protected async run({ name, draftId }: { name: string; draftId: string }) {
+    await this.content.discardDraft('prefabs', name, draftId);
     return {};
   }
 }
@@ -499,17 +564,21 @@ export default defineServerActionsModule({
     CatalogService,
     ListPagesAction,
     LoadPageAction,
+    LoadPageDraftAction,
     CreatePageAction,
     SavePageDraftAction,
     CreatePageDraftAction,
+    ForkPageDraftAction,
     PublishPageAction,
     DiscardPageDraftAction,
     DeletePageAction,
     ListPrefabsAction,
     LoadPrefabAction,
+    LoadPrefabDraftAction,
     CreatePrefabAction,
     SavePrefabDraftAction,
     CreatePrefabDraftAction,
+    ForkPrefabDraftAction,
     PublishPrefabAction,
     DiscardPrefabDraftAction,
     DeletePrefabAction,

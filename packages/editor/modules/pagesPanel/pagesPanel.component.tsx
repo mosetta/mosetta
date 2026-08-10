@@ -6,7 +6,7 @@ import './pagesPanel.css';
 import { useEffect } from 'react';
 import { EServerActionStart } from '@distrojs/server-action/client';
 import { IContentEntity } from '@distrojs/content';
-import { createPageDraftToken, listPagesToken, loadPageToken, publishPageToken } from '../content/contentCommon';
+import { createPageDraftToken, listPagesToken, loadPageDraftToken, publishPageToken } from '../content/contentCommon';
 import { useEditingSession } from '../content/useEditingSession';
 
 // The dock's "bring this panel forward" event — spelled out rather than imported: the dock is a
@@ -29,47 +29,49 @@ interface IPagesPanelSettings {
 function PageRow({ entity, canvasSlot }: { entity: IContentEntity; canvasSlot: string }) {
   const createDraft = useServerAction({ token: createPageDraftToken, start: EServerActionStart.START_MANUAL });
   const publish = useServerAction({ token: publishPageToken, start: EServerActionStart.START_MANUAL });
-  const load = useServerAction({ token: loadPageToken, start: EServerActionStart.START_MANUAL });
+  const load = useServerAction({ token: loadPageDraftToken, start: EServerActionStart.START_MANUAL });
   const { session } = useEditingSession();
   const busy = createDraft.isLoading() || publish.isLoading();
 
   /**
    * "edit" has to work every time it is pressed, and pressing it means "show me this draft" — so
-   * the preview panel comes forward too. Without that, editing a revision that is ALREADY open
+   * the preview panel comes forward too. Without that, editing a draft that is ALREADY open
    * with the canvas panel closed looked like a dead button: the load is answered from cache, the
    * session already holds that page, and nothing on screen moved.
    */
-  const openForEdit = (rev: number): void => {
+  const openForEdit = (draftId: string): void => {
     const open = session.snapshot();
-    const loaded = load.isSuccess() && load.serverData.ok ? load.serverData.page : null;
-    if (open.pageName !== entity.name || open.rev !== rev) {
+    const loaded = load.isSuccess() && load.serverData.ok ? load.serverData.draft : null;
+    if (open.pageName !== entity.name || open.draftId !== draftId) {
       // a cached answer will not re-run the effect below — open it here instead of waiting
-      if (loaded && loaded.name === entity.name && loaded.rev === rev) {
-        session.openPage(loaded.name, loaded.rev, loaded.doc);
+      if (loaded && loaded.name === entity.name && loaded.id === draftId) {
+        session.openPage(loaded.name, loaded.id, loaded.doc);
       } else {
-        load.start!({ name: entity.name, rev });
+        load.start!({ name: entity.name, draftId });
       }
     }
     windowEvents.emit(DOCK_FOCUS_EVENT, { slot: canvasSlot });
   };
 
-  // stage 5: editing opens THROUGH the session — an explicit "edit" on a draft rev loads its doc,
-  // and a freshly created draft opens itself (createPageDraft returns { rev, page })
+  // editing opens THROUGH the session — an explicit "edit" on a draft loads its doc,
+  // and a freshly created draft opens itself (createPageDraft returns { draftId, page })
   useEffect(() => {
     if (load.isSuccess() && load.serverData.ok) {
-      const { page } = load.serverData;
-      session.openPage(page.name, page.rev, page.doc);
+      const { draft } = load.serverData;
+      session.openPage(draft.name, draft.id, draft.doc);
     }
   }, [load, session]);
   useEffect(() => {
     if (createDraft.isSuccess() && createDraft.serverData.ok) {
-      session.openPage(entity.name, createDraft.serverData.rev, createDraft.serverData.page);
+      session.openPage(entity.name, createDraft.serverData.draftId, createDraft.serverData.page);
     }
   }, [createDraft, session, entity.name]);
 
+  // TWO axes: the publish history (immutable versions, newest live) and the flat draft list
   const revisions = Object.entries(entity.meta.versions)
     .map(([rev, status]) => ({ rev: Number(rev), status }))
     .sort((a, b) => a.rev - b.rev);
+  const drafts = [...entity.drafts].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
   return (
     <li className="pages-panel__page"
@@ -84,26 +86,31 @@ function PageRow({ entity, canvasSlot }: { entity: IContentEntity; canvasSlot: s
                 data-rev={rev}
                 data-status={status}>
             r{rev}
-            {status === 'draft' && (
-              <>
-                <button type="button"
-                        className="pages-panel__action"
-                        data-test-id="pages-edit-button"
-                        data-action="edit"
-                        disabled={busy}
-                        onClick={() => openForEdit(rev)}>
-                  edit
-                </button>
-                <button type="button"
-                        className="pages-panel__action"
-                        data-test-id="pages-publish-button"
-                        data-action="publish"
-                        disabled={busy}
-                        onClick={() => publish.start!({ name: entity.name, rev })}>
-                  publish
-                </button>
-              </>
-            )}
+          </span>
+        ))}
+        {drafts.map((draft) => (
+          <span key={draft.id}
+                className="pages-panel__rev pages-panel__rev--draft"
+                data-test-id="pages-draft-chip"
+                data-draft-id={draft.id}
+                data-base-rev={draft.baseRev}>
+            {draft.title ?? draft.id.slice(0, 8)}
+            <button type="button"
+                    className="pages-panel__action"
+                    data-test-id="pages-edit-button"
+                    data-action="edit"
+                    disabled={busy}
+                    onClick={() => openForEdit(draft.id)}>
+              edit
+            </button>
+            <button type="button"
+                    className="pages-panel__action"
+                    data-test-id="pages-publish-button"
+                    data-action="publish"
+                    disabled={busy}
+                    onClick={() => publish.start!({ name: entity.name, draftId: draft.id })}>
+              publish
+            </button>
           </span>
         ))}
       </span>

@@ -46,7 +46,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     const PORT = await freePort();
     const WORKER_ORIGIN = `http://127.0.0.1:${PORT}`;
 
-    // seed content: one page entity with a published rev 1 and a draft rev 2 → the UI will publish rev 2
+    // seed content: one page entity with a published version 1 and one DRAFT → the UI will publish the draft
     contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-editor-ui-'));
     const seedDoc = (marker) => ({
       id: 'seed',
@@ -56,12 +56,16 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
       children: [{ id: marker, reference: '_ns_distrojs-editor_t_component_n_palette_v_0_0_1', children: [] }],
     });
     fs.mkdirSync(path.join(contentRoot, 'pages', 'seed', 'versions'), { recursive: true });
+    fs.mkdirSync(path.join(contentRoot, 'pages', 'seed', 'drafts'), { recursive: true });
     fs.writeFileSync(
       path.join(contentRoot, 'pages', 'seed', 'page.json'),
-      JSON.stringify({ live: 1, versions: { 1: 'published', 2: 'draft' } }),
+      JSON.stringify({ live: 1, versions: { 1: 'published' } }),
     );
     fs.writeFileSync(path.join(contentRoot, 'pages', 'seed', 'versions', '1.json'), JSON.stringify(seedDoc('v1')));
-    fs.writeFileSync(path.join(contentRoot, 'pages', 'seed', 'versions', '2.json'), JSON.stringify(seedDoc('v2')));
+    fs.writeFileSync(
+      path.join(contentRoot, 'pages', 'seed', 'drafts', 'seed-work1.json'),
+      JSON.stringify({ ...seedDoc('v2'), seq: 1, createdAt: '2026-08-10T00:00:00.000Z', baseRev: 1 }),
+    );
 
     // ONE port: dev brings up workerd with static, render AND the content channel —
     // the editor needs exactly the channel, so the test drives the real dev, not a harness provider
@@ -123,21 +127,24 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     expect(shown.includes('_ns_online-store_t_component_n_fallback_v_0_0_1'), 'palette lists app components').toBe(true);
   });
 
-  it('pagesPanel: revisioned entity rendered from the provider', async () => {
+  it('pagesPanel: two-axis entity rendered from the provider', async () => {
     await until('pagesPanel shows the seed page', () => rootEl.querySelector('[data-page="seed"]') !== null);
-    expect(status('1'), 'rev 1 shown as published').toBe('published');
-    expect(status('2'), 'rev 2 shown as draft').toBe('draft');
+    expect(status('1'), 'version 1 shown as published').toBe('published');
+    expect(rootEl.querySelector('[data-page="seed"] [data-draft-id="seed-work1"]'), 'the draft chip shows from the listing').toBeTruthy();
   });
 
   it('publish click: isolate mutation → disk flip → self-refetching list (tag invalidation)', async () => {
-    // click publish → mutation through the isolate → provider flips the meta on disk →
-    // 'pages' tag invalidated → the visible list refetches ITSELF (stale-while-refetch)
-    const btn = rootEl.querySelector('[data-page="seed"] [data-action="publish"]');
-    expect(btn, 'publish button present on the draft revision').toBeTruthy();
+    // click publish → mutation through the isolate → provider copies the draft into version 2,
+    // flips the meta on disk → 'pages' tag invalidated → the visible list refetches ITSELF
+    const btn = rootEl.querySelector('[data-page="seed"] [data-draft-id="seed-work1"] [data-action="publish"]');
+    expect(btn, 'publish button present on the draft chip').toBeTruthy();
     btn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
 
-    await until('list refetched with rev 2 live', () => status('2') === 'published' && status('1') === 'archived');
+    await until('list refetched with version 2 live', () => status('2') === 'published' && status('1') === 'archived');
     const metaOnDisk = JSON.parse(fs.readFileSync(path.join(contentRoot, 'pages', 'seed', 'page.json'), 'utf8'));
     expect(metaOnDisk, 'revision flipped on disk').toEqual({ live: 2, versions: { 1: 'archived', 2: 'published' } });
+    const published = JSON.parse(fs.readFileSync(path.join(contentRoot, 'pages', 'seed', 'versions', '2.json'), 'utf8'));
+    expect('seq' in published || 'createdAt' in published, 'the published version is pure content').toBe(false);
+    expect(fs.existsSync(path.join(contentRoot, 'pages', 'seed', 'drafts', 'seed-work1.json')), 'the draft became the version').toBe(false);
   });
 });

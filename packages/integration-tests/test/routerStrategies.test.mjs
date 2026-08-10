@@ -49,9 +49,9 @@ describe('router strategies (domain packages)', () => {
     pattern: '/',
     children: [],
   };
-  const DRAFT4 = { id: 'home', reference: '_ns_app_t_component_n_main_v_0_0_1', pattern: '/', children: [{ id: 'n1', reference: '_ns_x_t_component_n_h_v_1', children: [] }] };
-  // an effective-ssr draft (rev 5): preview rides the SAME ssr flow — closure siblings composed in
-  const DRAFT5 = { id: 'home', reference: '_ns_app_t_component_n_main_v_0_0_1', pattern: '/', ssr: true, children: [{ id: 'n1', reference: '_ns_x_t_component_n_hero_v_1', children: [] }] };
+  const DRAFT_PLAIN = { id: 'home', reference: '_ns_app_t_component_n_main_v_0_0_1', pattern: '/', seq: 1, children: [{ id: 'n1', reference: '_ns_x_t_component_n_h_v_1', children: [] }] };
+  // an effective-ssr draft: preview rides the SAME ssr flow — closure siblings composed in
+  const DRAFT_SSR = { id: 'home', reference: '_ns_app_t_component_n_main_v_0_0_1', pattern: '/', ssr: true, seq: 1, children: [{ id: 'n1', reference: '_ns_x_t_component_n_hero_v_1', children: [] }] };
   const SSR_REF = { store: 'provider-private', path: 'modules/_ns_app_t_ssr_n_main_v_0_0_1/_ns_app_t_ssr_n_main_v_0_0_1.js' };
   // an effective-ssr page (epic stage 2): ssr:true on the root; one branch opted out, one lazy
   const APP = '_ns_app_t_component_n_main_v_0_0_1';
@@ -87,6 +87,7 @@ describe('router strategies (domain packages)', () => {
       // S3 form of the content store: the strategy takes the content provider
       // from the projection — publication markers via listing, documents (and drafts) by source keys
       const version = /^\/__distrojs_s3__\/content\/pages\/([a-z][A-Za-z0-9]*)\/versions\/([1-9][0-9]*)\.json$/.exec(p);
+      const draftKey = /^\/__distrojs_s3__\/content\/pages\/([a-z][A-Za-z0-9]*)\/drafts\/([a-z0-9-]+)\.json$/.exec(p);
       if (p === '/__distrojs_s3__/content/' || (p.startsWith('/__distrojs_s3__/content/') && url.searchParams.has('prefix'))) {
         const prefix = url.searchParams.get('prefix') ?? '';
         const contents = overrides.pages
@@ -96,9 +97,12 @@ describe('router strategies (domain packages)', () => {
         res.writeHead(200, { 'content-type': 'application/json' })
           .end(JSON.stringify({ Name: 'content', Prefix: prefix, IsTruncated: false, Contents: contents }));
       } else if (version) {
-        const drafts = { 'home/4': DRAFT4, 'home/5': DRAFT5 };
-        const hit = overrides.pages.find((x) => x.name === version[1] && String(x.rev) === version[2])?.doc
-          ?? drafts[`${version[1]}/${version[2]}`];
+        const hit = overrides.pages.find((x) => x.name === version[1] && String(x.rev) === version[2])?.doc;
+        if (!hit) return res.writeHead(404).end('NoSuchKey');
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(hit));
+      } else if (draftKey) {
+        const drafts = { 'home/draft-plain1': DRAFT_PLAIN, 'home/draft-server': DRAFT_SSR };
+        const hit = drafts[`${draftKey[1]}/${draftKey[2]}`];
         if (!hit) return res.writeHead(404).end('NoSuchKey');
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(hit));
       } else if (p === '/modules.json') { // unified catalog: the graph rides as descriptor edges
@@ -212,8 +216,8 @@ describe('router strategies (domain packages)', () => {
 
   // previewToken → the SAME ssr flow, isolate keyed by the CLOSURE HASH (not the rev);
   // NO doc in data (drafts mutate under their rev — the isolate refetches per request)
-  it('routes previewToken through the same ssr flow; unknown rev → 404, hostile token → 400', async () => {
-    previewVerdict = parseWireVerdict(await route('/?previewToken=home.4'));
+  it('routes previewToken through the same ssr flow; unknown draft → 404, hostile token → 400', async () => {
+    previewVerdict = parseWireVerdict(await route('/?previewToken=home.draft-plain1'));
     expect(previewVerdict.isolate.cacheId.startsWith('shell:preview:_ns_app_t_ssr_n_main_v_0_0_1:'),
       'preview isolate keyed by ssr-id + closure hash').toBeTruthy();
     expect(previewVerdict.isolate.modules['module.js']).toEqual(SSR_REF);
@@ -226,15 +230,15 @@ describe('router strategies (domain packages)', () => {
       'the ssr isolate gets the projection\'s content PROVIDER (re-reads the draft via a signed handle)').toBe('content');
     expect(previewVerdict.isolate.data.CONTENT_PROVIDER?.connector?.endpoint,
       'the connector points at the source\'s S3 entry').toBe(`${provider.origin}__distrojs_s3__/`);
-    const missing = parseWireVerdict(await route('/?previewToken=home.9'));
-    expect(missing.respond.status, 'unknown revision → 404 respond-verdict').toBe(404);
+    const missing = parseWireVerdict(await route('/?previewToken=home.draft-nosuch'));
+    expect(missing.respond.status, 'unknown draft → 404 respond-verdict').toBe(404);
     const bad = parseWireVerdict(await route('/?previewToken=..%2Fevil'));
     expect(bad.respond.status).toBe(400);
   });
 
   // an EFFECTIVE-SSR draft: the preview verdict carries the closure — WYSIWYG with live
   it('carries closure siblings in the preview verdict for an effective-ssr draft', async () => {
-    const ssrVerdict = parseWireVerdict(await route('/?previewToken=home.5'));
+    const ssrVerdict = parseWireVerdict(await route('/?previewToken=home.draft-server'));
     const mods = ssrVerdict.isolate.modules;
     expect(mods[`${HERO}.js`], 'draft closure sibling composed').toEqual(
       { store: 'provider-public', path: `modules/${HERO}/${HERO}.js` },

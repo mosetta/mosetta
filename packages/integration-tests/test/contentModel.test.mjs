@@ -23,12 +23,27 @@ describe('@distrojs/content model', () => {
     children: [{ id: 'n1', reference: CMP, children: [], slot: 'main', settings: { color: 'red' } }],
   };
 
-  // in-memory transport for the repository phase
+  // in-memory transport for the repository phase; mimics the real store's contract, including
+  // the drafts prefix listing (ids, not file names) and the 412 seq-chain refusal on draft writes
   class MemTransport {
-    constructor() { this.files = new Map(); }
+    constructor(makeConflict) { this.files = new Map(); this.makeConflict = makeConflict; }
     async read(p) { return this.files.has(p) ? JSON.parse(JSON.stringify(this.files.get(p))) : null; }
-    async write(p, json) { this.files.set(p, JSON.parse(JSON.stringify(json))); }
+    async write(p, json) {
+      if (/\/drafts\/[^/]+\.json$/.test(p)) {
+        const stored = this.files.get(p);
+        const expected = Number.isInteger(stored?.seq) ? stored.seq + 1 : 1;
+        if (json?.seq !== expected && stored !== undefined) throw this.makeConflict(`draft seq ${json?.seq} does not follow stored seq ${stored?.seq}`);
+        if (stored === undefined && json?.seq !== 1) throw this.makeConflict('first write of a draft must carry seq 1');
+      }
+      this.files.set(p, JSON.parse(JSON.stringify(json)));
+    }
     async list(prefix) {
+      if (prefix.endsWith('/drafts/')) {
+        return [...this.files.keys()]
+          .filter((k) => k.startsWith(prefix) && k.endsWith('.json'))
+          .map((k) => k.slice(prefix.length, -'.json'.length))
+          .sort();
+      }
       const names = new Set();
       for (const k of this.files.keys()) if (k.startsWith(prefix)) names.add(k.slice(prefix.length).split('/')[0]);
       return [...names].sort();
@@ -43,6 +58,7 @@ describe('@distrojs/content model', () => {
   let createContentSchemas = null;
   let ContentRepository = null;
   let ContentError = null;
+  let ContentTransportError = null;
   let maxRevision = null;
   let z = null;
 
@@ -70,7 +86,7 @@ describe('@distrojs/content model', () => {
     const modFile = path.join(tmp, 'content.mjs');
     fs.writeFileSync(modFile, bundle.outputFiles[0].text);
     const content = await import(pathToFileURL(modFile).href);
-    ({ createContentSchemas, ContentRepository, ContentError, maxRevision } = content);
+    ({ createContentSchemas, ContentRepository, ContentError, ContentTransportError, maxRevision } = content);
 
     // zod comes from the server-action package (the same version the isolate glue injects)
     const req = createRequire(path.resolve(here, '..', '..', 'server-action', 'package.json'));
@@ -91,51 +107,70 @@ describe('@distrojs/content model', () => {
       s.pageDoc.safeParse({ ...page, children: [{ id: 'x', reference: 'broken', children: [] }] }).success,
       'nested node references are validated',
     ).toBe(false);
+    expect(
+      s.pageDoc.safeParse({ ...page, seq: 3, createdAt: '2026-08-10T00:00:00Z', baseRev: 1, title: 'wip' }).success,
+      'a draft page carries its working fields',
+    ).toBe(true);
     expect(s.prefabDoc.safeParse({ root: { id: 'r', reference: CMP, children: [] } }).success, 'valid prefab doc passes').toBe(true);
     expect(s.prefabDoc.safeParse({ attributes: {} }).success, 'prefab requires root').toBe(false);
     expect(s.entityName.safeParse('BadName').success, 'entity names are lowerCamel').toBe(false);
     expect(s.revision.safeParse(0).success, 'revisions are positive ints').toBe(false);
-    expect(s.meta.safeParse({ live: null, versions: { 1: 'draft' } }).success, 'meta schema accepts a draft-only meta').toBe(true);
+    expect(s.draftId.safeParse('4a1b2c3d-0e5f-4a6b-8c7d-9e0f1a2b3c4d').success, 'uuid draft ids pass').toBe(true);
+    expect(s.draftId.safeParse('With.Dots').success, 'draft ids are dot-free lowercase').toBe(false);
+    expect(s.meta.safeParse({ live: 1, versions: { 1: 'published' } }).success, 'meta = publish history').toBe(true);
+    expect(s.meta.safeParse({ live: null, versions: { 1: 'draft' } }).success, 'drafts no longer live in the meta').toBe(false);
   });
 
-  it('runs the repository machine: create/list/load/saveDraft/createDraft/publish/discard/delete + immutability', async () => {
-    const transport = new MemTransport();
+  it('runs the repository machine: create/list/loadDraft/saveDraft/publish/discard/delete on two axes', async () => {
+    const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
     const repo = new ContentRepository(transport);
 
-    // create → rev 1 draft, listed, loadable while nothing is live
-    expect(await repo.create('pages', 'home', page)).toBe(1);
+    // create → an empty publish history + the doc as the FIRST DRAFT (random id, seq 1)
+    const firstId = await repo.create('pages', 'home', page);
+    expect(typeof firstId).toBe('string');
     await rejects(() => repo.create('pages', 'home', page), 'ALREADY_EXISTS');
-    expect((await repo.list('pages')).map((e) => e.name)).toEqual(['home']);
-    expect((await repo.load('pages', 'home')).rev, 'no live yet → newest revision').toBe(1);
+    const listed = await repo.list('pages');
+    expect(listed.map((e) => e.name)).toEqual(['home']);
+    expect(listed[0].meta, 'meta knows no drafts').toEqual({ live: null, versions: {} });
+    expect(listed[0].drafts.map((d) => d.id), 'the draft shows in the prefix listing').toEqual([firstId]);
+    expect(listed[0].drafts[0].seq, 'a fresh draft starts its write chain at 1').toBe(1);
+    await rejects(() => repo.load('pages', 'home'), 'NO_REVISION'); // nothing published yet
 
-    // publish 1 → live; published becomes immutable
-    await repo.publish('pages', 'home', 1);
-    expect((await repo.load('pages', 'home')).meta.live).toBe(1);
-    await rejects(() => repo.saveDraft('pages', 'home', 1, page), 'NOT_A_DRAFT');
-    await rejects(() => repo.discardDraft('pages', 'home', 1), 'NOT_A_DRAFT');
-    await rejects(() => repo.publish('pages', 'home', 1), 'NOT_A_DRAFT');
+    const opened = await repo.loadDraft('pages', 'home', firstId);
+    expect(opened.doc, 'the draft carries the doc + stamped working fields').toEqual({ ...page, seq: 1, createdAt: opened.doc.createdAt });
 
-    // draft from live → editable copy; publish 2 → live flips, 1 archived
-    const draft = await repo.createDraft('pages', 'home');
-    expect(draft.rev).toBe(2);
-    expect(draft.doc, 'draft copies the source revision').toEqual(page);
-    await repo.saveDraft('pages', 'home', 2, { ...page, pattern: '/v2' });
-    await repo.publish('pages', 'home', 2);
+    // the save is a CHAIN: seq must follow what is stored; a stale writer gets CONFLICT
+    await repo.saveDraft('pages', 'home', firstId, { ...page, pattern: '/v2', seq: 2 });
+    await rejects(() => repo.saveDraft('pages', 'home', firstId, { ...page, seq: 2 }), 'CONFLICT');
+
+    // publish → version 1 appears (working fields stripped), live flips, the draft is gone
+    expect(await repo.publish('pages', 'home', firstId)).toBe(1);
     const afterPublish = await repo.load('pages', 'home');
-    expect(afterPublish.meta.live).toBe(2);
-    expect(afterPublish.meta.versions['1']).toBe('archived');
-    expect(afterPublish.doc.pattern, 'default load = live').toBe('/v2');
-    expect((await repo.load('pages', 'home', 1)).doc.pattern, 'archived revision still readable').toBe('/');
+    expect(afterPublish.meta.live).toBe(1);
+    expect(afterPublish.doc, 'published version is pure content').toEqual({ ...page, pattern: '/v2' });
+    expect((await repo.listDrafts('pages', 'home')), 'the published draft became a version').toEqual([]);
+    await rejects(() => repo.loadDraft('pages', 'home', firstId), 'NO_DRAFT');
 
-    // draft from an archived revision; discard removes file + meta entry
-    const fromOld = await repo.createDraft('pages', 'home', 1);
-    expect(fromOld.rev).toBe(3);
-    expect(fromOld.doc.pattern, 'copied from the archived source').toBe('/');
-    await repo.discardDraft('pages', 'home', 3);
-    const afterDiscard = await repo.load('pages', 'home');
-    expect(afterDiscard.meta.versions['3']).toBe(undefined);
-    expect(await transport.read('pages/home/versions/3.json'), 'discarded draft file removed').toBe(null);
-    expect(maxRevision(afterDiscard.meta)).toBe(2);
+    // draft from live → a copy with lineage; second publish archives the first version
+    const fromLive = await repo.createDraft('pages', 'home');
+    expect(fromLive.doc.baseRev, 'the draft remembers which version it forked').toBe(1);
+    expect(fromLive.doc.pattern).toBe('/v2');
+    expect(await repo.publish('pages', 'home', fromLive.id)).toBe(2);
+    const two = await repo.load('pages', 'home');
+    expect(two.meta.versions['1']).toBe('archived');
+    expect((await repo.load('pages', 'home', 1)).doc.pattern, 'archived version still readable').toBe('/v2');
+    await rejects(() => repo.createDraft('pages', 'home', 9), 'NO_REVISION');
+
+    // fork: the GIVEN doc survives under a fresh identity with a restarted chain
+    const forked = await repo.forkDraft('pages', 'home', { ...page, pattern: '/mine', seq: 7, baseRev: 2 });
+    expect(forked.doc.seq, 'a fork restarts the write chain').toBe(1);
+    expect(forked.doc.baseRev, 'lineage rides along').toBe(2);
+    expect(forked.doc.pattern, 'the local working copy is what survives').toBe('/mine');
+
+    // discard removes the draft file; versions are untouched
+    await repo.discardDraft('pages', 'home', forked.id);
+    expect(await repo.listDrafts('pages', 'home')).toEqual([]);
+    expect(maxRevision((await repo.load('pages', 'home')).meta)).toBe(2);
 
     // delete entity → gone entirely
     await repo.delete('pages', 'home');
@@ -145,10 +180,12 @@ describe('@distrojs/content model', () => {
 
     // prefabs: same machine + type in the meta
     const prefab = { root: { id: 'r', reference: CMP, children: [] } };
-    await repo.create('prefabs', 'promo', prefab, 'unit');
-    const loadedPrefab = await repo.load('prefabs', 'promo');
-    expect(loadedPrefab.meta.type).toBe('unit');
-    await repo.publish('prefabs', 'promo', 1);
-    expect((await repo.load('prefabs', 'promo')).meta.live).toBe(1);
+    const prefabDraft = await repo.create('prefabs', 'promo', prefab, 'unit');
+    const loadedPrefab = await repo.loadDraft('prefabs', 'promo', prefabDraft);
+    expect(loadedPrefab.doc.root.id).toBe('r');
+    await repo.publish('prefabs', 'promo', prefabDraft);
+    const livePrefab = await repo.load('prefabs', 'promo');
+    expect(livePrefab.meta.type).toBe('unit');
+    expect(livePrefab.meta.live).toBe(1);
   });
 });

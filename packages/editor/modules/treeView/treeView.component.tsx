@@ -233,7 +233,7 @@ function TreeView() {
       {/* no save button: the draft saves itself after a lull, and a button that is disabled
             whenever there is nothing to save only ever says what the dot already says */}
       <div className="tree-view__header">
-        <span data-edited-page={state.pageName}>{state.pageName} · r{state.rev}</span>
+        <span data-edited-page={state.pageName}>{state.pageName} · {state.draftId?.slice(0, 8)}</span>
         {state.dirty && <span className="tree-view__dirty"
                               data-dirty
                               title="unsaved — the draft persists itself after a pause">●</span>}

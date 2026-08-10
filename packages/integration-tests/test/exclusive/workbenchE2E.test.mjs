@@ -40,6 +40,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   let page = null;
   let loader = null;
   let draftFile = '';
+  let draftId = '';
   const agentCommands = [];
   let agentPort = null;
 
@@ -106,7 +107,6 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     // isolated content: one page 'sandbox' with a single published empty revision — the UI does the rest
     contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-workbench-'));
-    draftFile = path.join(contentRoot, 'pages', 'sandbox', 'versions', '2.json');
     fs.mkdirSync(path.join(contentRoot, 'pages', 'sandbox', 'versions'), { recursive: true });
     fs.writeFileSync(
       path.join(contentRoot, 'pages', 'sandbox', 'page.json'),
@@ -208,11 +208,17 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-canvas-empty]'), 'canvas idle before an edit session').toBeTruthy();
   });
 
-  it('+ draft: mutation → auto-opened editing session (rev 2)', async () => {
-    // "+ draft" → createPageDraft (rev 2) → the session AUTO-OPENS with the returned doc
+  it('+ draft: mutation → auto-opened editing session (fresh draft id)', async () => {
+    // "+ draft" → createPageDraft (fresh random id) → the session AUTO-OPENS with the returned doc
     click(q('[data-page="sandbox"] [data-action="draft"]'));
     await until('session opened on the new draft', () => q('[data-edited-page="sandbox"]') !== null);
-    expect(rootEl.innerHTML.includes('sandbox · r2'), 'treeView header shows page + draft rev').toBe(true);
+    // the draft's identity comes from the store: exactly one file under drafts/
+    const draftsDir = path.join(contentRoot, 'pages', 'sandbox', 'drafts');
+    const files = fs.readdirSync(draftsDir).filter((f) => f.endsWith('.json'));
+    expect(files.length, 'one draft file appeared').toBe(1);
+    draftId = files[0].slice(0, -'.json'.length);
+    draftFile = path.join(draftsDir, files[0]);
+    expect(rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`), 'treeView header shows page + draft id').toBe(true);
   });
 
   it('edit on an already-open draft asks for the preview panel instead of doing nothing', async () => {
@@ -221,10 +227,10 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     const asked = [];
     const onFocus = (event) => asked.push(event.detail.slot);
     dom.window.addEventListener('distrojs-ui:dock-focus', onFocus);
-    // the rev-2 row arrives with the pages panel's refetch — under full-suite load it can lag
+    // the draft chip arrives with the pages panel's refetch — under full-suite load it can lag
     // behind the session that the previous test already observed
-    await until('the rev-2 row is listed', () => q('[data-page="sandbox"] [data-rev="2"] [data-action="edit"]') !== null);
-    click(q('[data-page="sandbox"] [data-rev="2"] [data-action="edit"]'));
+    await until('the draft chip is listed', () => q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="edit"]`) !== null);
+    click(q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="edit"]`));
     await until('the canvas panel was asked for', () => asked.includes('canvas'));
     dom.window.removeEventListener('distrojs-ui:dock-focus', onFocus);
     expect(q('[data-edited-page="sandbox"]'), 'and the open draft stays open').toBeTruthy();
@@ -241,13 +247,13 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       .toBeGreaterThan(pad('[data-node-id="card"]'));
   });
 
-  it('canvas: isolated preview iframe pointed at /sandbox?previewToken=sandbox.2', async () => {
+  it('canvas: isolated preview iframe pointed at /sandbox?previewToken=sandbox.<draftId>', async () => {
     // the canvas is an ISOLATED PREVIEW IFRAME on the page's REAL path + previewToken, naming the
     // agent to attach — derived from the canvas's OWN reference, so the preview gets the agent of
     // this very editor build.
     // matched in parts: jsdom's selector engine does not handle "&" inside an exact attribute match
     await until('canvas shows the preview iframe', () =>
-      q('[data-canvas="sandbox"] iframe[data-preview-src^="/sandbox?previewToken=sandbox.2"]'
+      q(`[data-canvas="sandbox"] iframe[data-preview-src^="/sandbox?previewToken=sandbox.${draftId}"]`
         + '[data-preview-src$="editorBridge=_ns_distrojs-editor_t_component_n_previewBridge_v_0_0_1"]') !== null);
     // and the pointer-transparent overlay it draws selection on, still empty (no agent report yet)
     expect(q('[data-canvas="sandbox"] .canvas-view__overlay'), 'selection overlay layer present').toBeTruthy();
@@ -864,22 +870,23 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   it('previewToken: draft served as an isolated real-page shell on its real path', async () => {
     // previewToken on the page's REAL path serves the draft shell (full new plumbing:
     // runner → router isolate → verdict → ssr isolate)
-    const previewHtml = await (await fetch('/sandbox?previewToken=sandbox.2')).text();
+    const previewHtml = await (await fetch(`/sandbox?previewToken=sandbox.${draftId}`)).text();
     expect(previewHtml.includes('Hello Distro'), 'preview shell embeds the saved draft doc').toBe(true);
     expect(previewHtml.includes('__distrojsPreview'), 'preview shell carries the realm mark').toBe(true);
     expect(previewHtml.includes('/system.js') && previewHtml.includes('systemjs-module'),
       'preview shell boots the real runtime (script-facet loader + entries)').toBe(true);
     expect(previewHtml.includes('EventSource'), 'no livereload inside the preview shell').toBe(false);
-    expect((await fetch('/sandbox?previewToken=sandbox.99')).status, 'unknown revision → 404').toBe(404);
+    expect((await fetch('/sandbox?previewToken=sandbox.draft-nosuch')).status, 'unknown draft → 404').toBe(404);
   });
 
   it('publish: edited page went live', async () => {
-    // publish rev 2 → live flips on disk, list refetches itself
-    click(q('[data-page="sandbox"] [data-rev="2"] [data-action="publish"]'));
-    await until('rev 2 published in the UI', () =>
+    // publish the draft → it becomes version 2, live flips on disk, the list refetches itself
+    click(q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="publish"]`));
+    await until('version 2 published in the UI', () =>
       q('[data-page="sandbox"] [data-rev="2"]')?.getAttribute('data-status') === 'published');
     const meta = JSON.parse(fs.readFileSync(path.join(contentRoot, 'pages', 'sandbox', 'page.json'), 'utf8'));
     expect(meta, 'live flipped on disk').toEqual({ live: 2, versions: { 1: 'archived', 2: 'published' } });
+    expect(fs.existsSync(draftFile), 'the draft became a version — its file is gone').toBe(false);
   });
 
   it('dock arrangement persisted as a user preference', () => {

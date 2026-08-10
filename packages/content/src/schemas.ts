@@ -4,6 +4,7 @@
 import type { z as Z } from 'zod';
 import {
   CANONICAL_REFERENCE_RE,
+  DRAFT_ID_RE,
   ENTITY_NAME_RE,
   IModuleTreeNodeDoc,
   PAGE_HISTORY_LIMIT,
@@ -16,9 +17,19 @@ export function createContentSchemas(z: typeof Z) {
   );
   const entityName = z.string().regex(ENTITY_NAME_RE, 'expected a lowerCamel alphanumeric entity name');
   const revision = z.number().int().positive();
+  const draftId = z.string().regex(DRAFT_ID_RE, 'expected a draft id (lowercase alphanumeric/hyphen)');
   const prefabType = z.enum(['page', 'unit']);
-  const revisionStatus = z.enum(['draft', 'published', 'archived']);
+  const revisionStatus = z.enum(['published', 'archived']);
   const settings = z.record(z.string(), z.unknown());
+
+  // the working fields a DRAFT carries on top of its content (publish strips them); declared on
+  // the doc schemas for the same reason history is — zod strips unknown keys on save otherwise
+  const draftFields = {
+    seq: z.number().int().positive().optional(),
+    createdAt: z.string().optional(),
+    baseRev: z.number().int().positive().optional(),
+    title: z.string().max(200).optional(),
+  };
 
   const treeNode: Z.ZodType<IModuleTreeNodeDoc> = z.lazy(() => z.object({
     id: z.string().min(1),
@@ -48,18 +59,21 @@ export function createContentSchemas(z: typeof Z) {
     reference: canonicalReference.optional(),
   });
 
-  // history and redo are DECLARED here for the same reason ssr is: zod strips unknown keys, and
-  // every save would silently lose them otherwise. A snapshot is a page WITHOUT either stack —
-  // entries never nest.
-  const pageDoc = pageBody.extend({
-    history: z.array(z.object({ action: pageAction, before: pageBody })).max(PAGE_HISTORY_LIMIT).optional(),
-    redo: z.array(z.object({ action: pageAction, after: pageBody })).max(PAGE_HISTORY_LIMIT).optional(),
+  // history, redo and the draft fields are DECLARED here for the same reason ssr is: zod strips
+  // unknown keys, and every save would silently lose them otherwise. A snapshot is a page WITHOUT
+  // either stack — entries never nest. The page snapshot inside an entry may carry draft fields
+  // (they ride along in the working doc), hence `pageBody.extend(draftFields)` there.
+  const pageSnapshot = pageBody.extend(draftFields);
+  const pageDoc = pageSnapshot.extend({
+    history: z.array(z.object({ action: pageAction, before: pageSnapshot })).max(PAGE_HISTORY_LIMIT).optional(),
+    redo: z.array(z.object({ action: pageAction, after: pageSnapshot })).max(PAGE_HISTORY_LIMIT).optional(),
   });
 
   const prefabDoc = z.object({
     root: treeNode,
     attributes: z.record(z.string(), z.unknown()).optional(),
     devOnly: z.boolean().optional(),
+    ...draftFields,
   });
 
   const meta = z.object({
@@ -68,7 +82,7 @@ export function createContentSchemas(z: typeof Z) {
     type: prefabType.optional(),
   });
 
-  return { canonicalReference, entityName, revision, prefabType, revisionStatus, treeNode, pageDoc, prefabDoc, meta };
+  return { canonicalReference, entityName, revision, draftId, prefabType, revisionStatus, treeNode, pageDoc, prefabDoc, meta };
 }
 
 export type ContentSchemas = ReturnType<typeof createContentSchemas>;

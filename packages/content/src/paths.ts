@@ -2,7 +2,8 @@
 // paths — the node provider mirrors these shapes with plain regexes (it cannot import TS at runtime).
 //
 //   pages/<name>/page.json            prefabs/<name>/prefab.json     ← meta
-//   pages/<name>/versions/<rev>.json  prefabs/<name>/versions/<rev>.json
+//   pages/<name>/versions/<rev>.json  prefabs/<name>/versions/<rev>.json   ← published/archived only
+//   pages/<name>/drafts/<id>.json     prefabs/<name>/drafts/<id>.json      ← working copies
 import { ContentKind, ENTITY_NAME_RE } from './model';
 
 export const META_FILE: Record<ContentKind, string> = { pages: 'page.json', prefabs: 'prefab.json' };
@@ -10,6 +11,11 @@ export const META_FILE: Record<ContentKind, string> = { pages: 'page.json', pref
 export const metaPath = (kind: ContentKind, name: string) => `${kind}/${name}/${META_FILE[kind]}`;
 
 export const versionPath = (kind: ContentKind, name: string, rev: number) => `${kind}/${name}/versions/${rev}.json`;
+
+export const draftPath = (kind: ContentKind, name: string, id: string) => `${kind}/${name}/drafts/${id}.json`;
+
+/** trailing slash = "list draft ids of this entity" for the transport */
+export const draftsPrefix = (kind: ContentKind, name: string) => `${kind}/${name}/drafts/`;
 
 /** the whole entity folder — DELETE target for removing an entity with its full history */
 export const entityPath = (kind: ContentKind, name: string) => `${kind}/${name}`;

@@ -143,7 +143,7 @@ describe('shell as a degenerate ssr module', () => {
   it('renders the preview shell: per-request draft fetch, mark, 404/400 paths', async () => {
     // preview mode: per-request draft fetch from the content-private store
     previewServer = http.createServer((req, res) => {
-      if (new URL(req.url, 'http://x').pathname === '/__distrojs__/content/pages/home/versions/4.json') {
+      if (new URL(req.url, 'http://x').pathname === '/__distrojs__/content/pages/home/drafts/draft-four44.json') {
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(DRAFT));
       } else {
         res.writeHead(404).end();
@@ -159,14 +159,14 @@ describe('shell as a degenerate ssr module', () => {
       CONTENT_PROVIDER: { name: 't', store: 'content', intent: 'read', connector: { transport: 's3', endpoint: `${origin}__distrojs__/`, bucket: 'content' } },
     };
 
-    const ok = await ssr.fetch(new Request('http://render:3000/?previewToken=home.4'), env);
+    const ok = await ssr.fetch(new Request('http://render:3000/?previewToken=home.draft-four44'), env);
     expect(ok.status).toBe(200);
     const html = await ok.text();
     expect(html.includes('window.__distrojsPreview=true'), 'preview mark before bootstrap').toBe(true);
     expect(html.includes('_ns_x_t_component_n_draftonly_v_1'), 'DRAFT doc rendered (fetched per request)').toBe(true);
     expect(html.includes('EventSource'), 'no livereload inside preview').toBe(false);
 
-    expect((await ssr.fetch(new Request('http://render:3000/?previewToken=home.9'), env)).status, 'unknown revision → 404').toBe(404);
+    expect((await ssr.fetch(new Request('http://render:3000/?previewToken=home.draft-nosuch'), env)).status, 'unknown draft → 404').toBe(404);
     expect((await ssr.fetch(new Request('http://render:3000/?previewToken=zzz'), env)).status, 'malformed token → 400').toBe(400);
     previewServer.close();
   });

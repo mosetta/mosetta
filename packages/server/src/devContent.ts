@@ -1,4 +1,4 @@
-import { parseContentPath, metaRejection, statusOf, publishedKeysFrom, IMMUTABLE } from '@distrojs/content/policy';
+import { parseContentPath, metaRejection, draftRejection, statusOf, publishedKeysFrom, IMMUTABLE } from '@distrojs/content/policy';
 import { PUBLISHED_PREFIX } from '@distrojs/content/paths';
 import type { ContentKind, IContentMeta } from '@distrojs/content';
 
@@ -104,13 +104,25 @@ export async function contentObject(request: Request, rel: string, env: IContent
 
   if (request.method === 'GET') {
     if (target.kind === 'list') return json(await entityNames(env, target.collection));
+    if (target.kind === 'draftList') {
+      const res = await binding.fetch(`http://content/${target.name}/drafts/`);
+      if (!res.ok) return json([]); // no drafts folder yet — an empty listing, not an error
+      const entries = (await res.json().catch(() => null)) as { name: string; type: string }[] | null;
+      const ids = (Array.isArray(entries) ? entries : [])
+        .filter((e) => e.type !== 'directory' && e.name.endsWith('.json'))
+        .map((e) => e.name.slice(0, -'.json'.length))
+        .sort();
+      return json(ids);
+    }
     const res = await binding.fetch(objectUrl);
     if (!res.ok) return text(404, 'content: not found');
     return new Response(res.body, { headers: JSON_HEADERS });
   }
 
   if (request.method === 'PUT') {
-    if (target.kind !== 'meta' && target.kind !== 'version') return text(400, 'bad content path');
+    if (target.kind !== 'meta' && target.kind !== 'version' && target.kind !== 'draft') {
+      return text(400, 'bad content path');
+    }
     const body = await request.text();
     let value: unknown;
     try {
@@ -122,8 +134,19 @@ export async function contentObject(request: Request, rel: string, env: IContent
     if (target.kind === 'meta') {
       const rejection = metaRejection(meta, value);
       if (rejection) return text(409, `content: ${rejection}`);
-    } else if (IMMUTABLE.has(statusOf(meta, target.rev) ?? '')) {
-      return text(409, `content: revision ${target.rev} is ${statusOf(meta, target.rev)} (immutable)`);
+    } else if (target.kind === 'version') {
+      // versions the meta knows are published/archived — immutable; unknown revs are the
+      // in-flight publish copy and may be written
+      if (IMMUTABLE.has(statusOf(meta, target.rev) ?? '')) {
+        return text(409, `content: revision ${target.rev} is ${statusOf(meta, target.rev)} (immutable)`);
+      }
+    } else {
+      // drafts belong to an existing entity, and every write must continue the seq chain —
+      // 412 (precondition failed) is the optimistic-concurrency refusal, distinct from 409
+      if (!meta) return text(404, `content: ${target.collection}/${target.name} does not exist`);
+      const stored = await readJson<unknown>(binding, `${target.name}/drafts/${target.draftId}.json`);
+      const rejection = draftRejection(stored, value);
+      if (rejection) return text(412, `content: ${rejection}`);
     }
     const res = await binding.fetch(new Request(objectUrl, { method: 'PUT', body }));
     if (!res.ok) return text(500, `content: write failed (${res.status})`);
@@ -132,12 +155,10 @@ export async function contentObject(request: Request, rel: string, env: IContent
 
   if (request.method === 'DELETE') {
     if (target.kind === 'version') {
-      const meta = await readMeta(env, target.collection, target.name);
-      const status = statusOf(meta, target.rev);
-      if (IMMUTABLE.has(status ?? '')) return text(409, `content: revision ${target.rev} is ${status} (immutable)`);
-    } else if (target.kind !== 'entity') {
-      return text(400, 'bad content path');
+      // versions are immutable publish history — only the whole entity may go
+      return text(409, 'content: versions are immutable');
     }
+    if (target.kind !== 'entity' && target.kind !== 'draft') return text(400, 'bad content path');
     const res = await binding.fetch(new Request(objectUrl, { method: 'DELETE' }));
     if (!res.ok && res.status !== 404) return text(500, `content: delete failed (${res.status})`);
     return json({ deleted: rel });

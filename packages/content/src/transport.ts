@@ -14,9 +14,12 @@ export interface IContentTransport {
   /** read a JSON document; null when it does not exist */
   read(path: string): Promise<unknown>;
   write(path: string, json: unknown): Promise<void>;
-  /** list entity names under a kind prefix (trailing slash, e.g. `pages/`) */
+  /**
+   * list names under a trailing-slash prefix: entity names for a kind prefix (`pages/`),
+   * draft ids for a drafts prefix (`pages/<name>/drafts/`)
+   */
   list(prefix: string): Promise<string[]>;
-  /** delete a revision file or a whole entity folder */
+  /** delete a draft file or a whole entity folder */
   delete(path: string): Promise<void>;
 }
 
@@ -72,11 +75,18 @@ export class DevContentTransport implements IContentTransport {
     await res.arrayBuffer(); // body is unused, but the stream must be closed
   }
 
-  // Entity names from an S3-style KEY listing: an entity is a folder containing the meta file.
-  // The provider enumerates keys (an honest `list`); the domain shape is reconstructed here.
+  // Names from an S3-style KEY listing (an honest `list`); the domain shape is reconstructed
+  // here: an ENTITY is a folder containing the meta file, a DRAFT is a json file under `drafts/`.
   async list(prefix: string): Promise<string[]> {
-    const kind = prefix.replace(/\/$/, '') as ContentKind;
     const objects = await (await this.handle('list')).list(prefix);
+    if (prefix.endsWith('/drafts/')) {
+      return objects
+        .map((o) => o.key.slice(prefix.length))
+        .filter((rest) => /^[^/]+\.json$/.test(rest))
+        .map((rest) => rest.slice(0, -'.json'.length))
+        .sort();
+    }
+    const kind = prefix.replace(/\/$/, '') as ContentKind;
     const keys = new Set(objects.map((o) => o.key));
     const names = new Set<string>();
     for (const o of objects) {

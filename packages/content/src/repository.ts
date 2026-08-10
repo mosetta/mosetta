@@ -1,24 +1,30 @@
-// The revision state machine over a content transport.
-//   draft  ──publish──▶ published (= live, exactly one) ──next publish──▶ archived
-// published/archived are immutable: every mutation here checks the meta first, and the dev provider
-// independently enforces the same transitions on its side of the trust boundary.
+// The content state machine over a content transport, on TWO axes:
+//   drafts/<id>  ──publish──▶ versions/<n> published (= live, exactly one) ──next publish──▶ archived
+// Versions are immutable publish history; drafts are a flat set of working copies under random
+// ids, listed by prefix and NEVER recorded in the meta (a meta entry per draft would make the
+// meta a shared write hotspot between concurrent editors). Every mutation here checks the meta
+// or the stored draft first, and the dev provider independently enforces the same rules on its
+// side of the trust boundary.
 import { DiInject, DiService, SingleDiToken } from '@distrojs/di';
 import {
   ContentKind,
   IContentEntity,
   IContentMeta,
+  IDraftSummary,
   ILoadedContent,
+  ILoadedDraft,
   maxRevision,
   PrefabType,
+  publishedFormOf,
   RevisionStatus,
 } from './model';
-import { entityPath, listPrefix, metaPath, versionPath } from './paths';
-import { CONTENT_TRANSPORT_TOKEN } from './transport';
+import { draftPath, draftsPrefix, entityPath, listPrefix, metaPath, versionPath } from './paths';
+import { CONTENT_TRANSPORT_TOKEN, ContentTransportError } from './transport';
 // import type: the name sits in a DECORATED signature — emitDecoratorMetadata under
 // isolatedModules refuses a value-import there (TS1272); di uses explicit tokens, no metadata
 import type { IContentTransport } from './transport';
 
-export type ContentErrorCode = 'NOT_FOUND' | 'ALREADY_EXISTS' | 'NO_REVISION' | 'NOT_A_DRAFT';
+export type ContentErrorCode = 'NOT_FOUND' | 'ALREADY_EXISTS' | 'NO_REVISION' | 'NO_DRAFT' | 'CONFLICT';
 
 export class ContentError extends Error {
   constructor(
@@ -43,17 +49,35 @@ export class ContentRepository {
     const entities: IContentEntity[] = [];
     for (const name of names) {
       const meta = (await this.transport.read(metaPath(kind, name))) as IContentMeta | null;
-      if (meta) entities.push({ name, meta });
+      if (meta) entities.push({ name, meta, drafts: await this.listDrafts(kind, name) });
     }
     return entities;
   }
 
-  /** rev omitted → live, or the newest revision while nothing is published yet */
+  /** the entity's drafts: id + working fields, content never downloaded past the summary read */
+  async listDrafts(kind: ContentKind, name: string): Promise<IDraftSummary[]> {
+    const ids = await this.transport.list(draftsPrefix(kind, name));
+    const drafts: IDraftSummary[] = [];
+    for (const id of ids) {
+      const doc = (await this.transport.read(draftPath(kind, name, id))) as Partial<IDraftSummary> | null;
+      if (!doc) continue;
+      drafts.push({
+        id,
+        seq: Number.isInteger(doc.seq) ? doc.seq! : 1,
+        createdAt: typeof doc.createdAt === 'string' ? doc.createdAt : '',
+        ...(Number.isInteger(doc.baseRev) ? { baseRev: doc.baseRev } : {}),
+        ...(typeof doc.title === 'string' ? { title: doc.title } : {}),
+      });
+    }
+    return drafts;
+  }
+
+  /** rev omitted → live; only published/archived versions live on this axis */
   async load<TDoc>(kind: ContentKind, name: string, rev?: number): Promise<ILoadedContent<TDoc>> {
     const meta = await this.requireMeta(kind, name);
-    const revToLoad = rev ?? meta.live ?? maxRevision(meta);
+    const revToLoad = rev ?? meta.live;
     if (revToLoad == null || !meta.versions[String(revToLoad)]) {
-      throw new ContentError('NO_REVISION', `${kind}/${name} has no revision ${revToLoad ?? '(none)'}`);
+      throw new ContentError('NO_REVISION', `${kind}/${name} has no published revision ${revToLoad ?? '(none)'}`);
     }
     const doc = await this.transport.read(versionPath(kind, name, revToLoad));
     if (doc == null) {
@@ -62,58 +86,84 @@ export class ContentRepository {
     return { name, meta, rev: revToLoad, doc: doc as TDoc };
   }
 
-  /** creates the entity with revision 1 as a draft */
-  async create(kind: ContentKind, name: string, doc: unknown, type?: PrefabType): Promise<number> {
+  async loadDraft<TDoc>(kind: ContentKind, name: string, id: string): Promise<ILoadedDraft<TDoc>> {
+    await this.requireMeta(kind, name);
+    const doc = await this.transport.read(draftPath(kind, name, id));
+    if (doc == null) throw new ContentError('NO_DRAFT', `${kind}/${name} has no draft ${id}`);
+    return { name, id, doc: doc as TDoc };
+  }
+
+  /** creates the entity: an empty publish history and the given doc as its first draft */
+  async create(kind: ContentKind, name: string, doc: unknown, type?: PrefabType): Promise<string> {
     const existing = await this.transport.read(metaPath(kind, name));
     if (existing) throw new ContentError('ALREADY_EXISTS', `${kind}/${name} already exists`);
-    const meta: IContentMeta = { live: null, versions: { 1: 'draft' }, ...(type ? { type } : {}) };
-    // meta first: the provider's enforcement admits version writes only for revisions it knows as drafts
+    const meta: IContentMeta = { live: null, versions: {}, ...(type ? { type } : {}) };
+    // meta first: the provider's enforcement admits draft writes only for entities it knows
     await this.transport.write(metaPath(kind, name), meta);
-    await this.transport.write(versionPath(kind, name, 1), doc);
-    return 1;
+    return this.putFreshDraft(kind, name, doc as object);
   }
 
-  async saveDraft(kind: ContentKind, name: string, rev: number, doc: unknown): Promise<void> {
-    const meta = await this.requireMeta(kind, name);
-    this.requireDraft(meta, kind, name, rev);
-    await this.transport.write(versionPath(kind, name, rev), doc);
-  }
-
-  /** copies `fromRev` (default: live, else newest) into a fresh draft revision (max+1) */
-  async createDraft(kind: ContentKind, name: string, fromRev?: number): Promise<{ rev: number; doc: unknown }> {
-    const meta = await this.requireMeta(kind, name);
-    const sourceRev = fromRev ?? meta.live ?? maxRevision(meta);
-    if (sourceRev == null || !meta.versions[String(sourceRev)]) {
-      throw new ContentError('NO_REVISION', `${kind}/${name} has no source revision ${sourceRev ?? '(none)'}`);
+  /**
+   * The save is the CONFLICT gate: the doc must carry `seq = stored.seq + 1` — the store refuses
+   * a broken chain with 412, surfaced here as CONFLICT (someone else saved this draft meanwhile).
+   */
+  async saveDraft(kind: ContentKind, name: string, id: string, doc: unknown): Promise<void> {
+    await this.requireMeta(kind, name);
+    try {
+      await this.transport.write(draftPath(kind, name, id), doc);
+    } catch (e) {
+      if (e instanceof ContentTransportError && e.status === 412) {
+        throw new ContentError('CONFLICT', `${kind}/${name} draft ${id}: ${e.message}`);
+      }
+      throw e;
     }
-    const doc = await this.transport.read(versionPath(kind, name, sourceRev));
-    if (doc == null) {
+  }
+
+  /** copies a PUBLISHED version (default: live) into a fresh draft */
+  async createDraft(kind: ContentKind, name: string, fromRev?: number): Promise<{ id: string; doc: unknown }> {
+    const meta = await this.requireMeta(kind, name);
+    const sourceRev = fromRev ?? meta.live;
+    if (sourceRev == null || !meta.versions[String(sourceRev)]) {
+      throw new ContentError('NO_REVISION', `${kind}/${name} has no published revision ${sourceRev ?? '(none)'}`);
+    }
+    const source = await this.transport.read(versionPath(kind, name, sourceRev));
+    if (source == null) {
       throw new ContentError('NO_REVISION', `${kind}/${name} revision ${sourceRev} file is missing`);
     }
-    const rev = (maxRevision(meta) ?? 0) + 1;
-    const versions: Record<string, RevisionStatus> = { ...meta.versions, [String(rev)]: 'draft' };
-    await this.transport.write(metaPath(kind, name), { ...meta, versions });
-    await this.transport.write(versionPath(kind, name, rev), doc);
-    return { rev, doc };
+    return this.putDraft(kind, name, { ...(source), baseRev: sourceRev });
   }
 
-  /** promotes a draft to published (live); the previous live becomes archived */
-  async publish(kind: ContentKind, name: string, rev: number): Promise<void> {
+  /**
+   * Writes the GIVEN doc as a new draft under a fresh identity — the conflict modal's "fork"
+   * button: the local working copy (undo stacks and lineage included) survives under its own id.
+   */
+  async forkDraft(kind: ContentKind, name: string, doc: unknown): Promise<{ id: string; doc: unknown }> {
+    await this.requireMeta(kind, name);
+    return this.putDraft(kind, name, doc as object);
+  }
+
+  /**
+   * Promotes a draft into the NEXT published version; the previous live becomes archived, the
+   * draft is deleted — it has become a version. Working fields (seq, undo stacks, …) are stripped:
+   * a published version is pure content.
+   */
+  async publish(kind: ContentKind, name: string, draftId: string): Promise<number> {
     const meta = await this.requireMeta(kind, name);
-    this.requireDraft(meta, kind, name, rev);
+    const { doc } = await this.loadDraft(kind, name, draftId);
+    const rev = (maxRevision(meta) ?? 0) + 1;
+    // the version file first: the rev is unknown to the meta, so the store admits the write;
+    // the meta write below is what makes it immutable
+    await this.transport.write(versionPath(kind, name, rev), publishedFormOf(doc as object));
     const versions: Record<string, RevisionStatus> = { ...meta.versions, [String(rev)]: 'published' };
     if (meta.live != null && meta.live !== rev) versions[String(meta.live)] = 'archived';
     await this.transport.write(metaPath(kind, name), { ...meta, live: rev, versions });
+    await this.transport.delete(draftPath(kind, name, draftId));
+    return rev;
   }
 
-  async discardDraft(kind: ContentKind, name: string, rev: number): Promise<void> {
-    const meta = await this.requireMeta(kind, name);
-    this.requireDraft(meta, kind, name, rev);
-    const versions: Record<string, RevisionStatus> = { ...meta.versions };
-    delete versions[String(rev)];
-    // meta first: once the revision is unknown, the provider treats the version file as deletable
-    await this.transport.write(metaPath(kind, name), { ...meta, versions });
-    await this.transport.delete(versionPath(kind, name, rev));
+  async discardDraft(kind: ContentKind, name: string, id: string): Promise<void> {
+    await this.requireMeta(kind, name);
+    await this.transport.delete(draftPath(kind, name, id));
   }
 
   /** removes the entity with its whole history (the provider deletes the entity folder) */
@@ -128,11 +178,16 @@ export class ContentRepository {
     return meta;
   }
 
-  private requireDraft(meta: IContentMeta, kind: ContentKind, name: string, rev: number): void {
-    const status = meta.versions[String(rev)];
-    if (!status) throw new ContentError('NO_REVISION', `${kind}/${name} has no revision ${rev}`);
-    if (status !== 'draft') {
-      throw new ContentError('NOT_A_DRAFT', `${kind}/${name} revision ${rev} is ${status} (immutable)`);
-    }
+  /** a fresh draft from a doc that carries no lineage of its own */
+  private putFreshDraft(kind: ContentKind, name: string, doc: object): Promise<string> {
+    return this.putDraft(kind, name, doc).then(({ id }) => id);
+  }
+
+  /** stamps a fresh identity and chain start (random id — creation needs no coordination) */
+  private async putDraft(kind: ContentKind, name: string, doc: object): Promise<{ id: string; doc: unknown }> {
+    const id = crypto.randomUUID();
+    const stamped = { ...doc, seq: 1, createdAt: new Date().toISOString() };
+    await this.transport.write(draftPath(kind, name, id), stamped);
+    return { id, doc: stamped };
   }
 }

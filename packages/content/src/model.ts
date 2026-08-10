@@ -1,21 +1,66 @@
 // Content domain model: pages and prefabs are revisioned entities.
-// A revision is an integer assigned by the server (no semver — content has no API-compat semantics);
-// exactly one revision per entity may be `published` (= live), and published/archived are immutable.
+//
+// TWO separate axes (they used to share one):
+//  - VERSIONS — the publish history: an integer axis assigned at publish time (no semver — content
+//    has no API-compat semantics); exactly one version per entity is `published` (= live), the rest
+//    are `archived`, all of them immutable.
+//  - DRAFTS — a flat, unordered set of working copies, each under its own random id. Drafts are
+//    NOT in the meta: recording them there would make the meta a shared write hotspot between
+//    concurrent editors — the exact race the split exists to remove. They are a prefix LISTING.
 
 export type ContentKind = 'pages' | 'prefabs';
 
-export type RevisionStatus = 'draft' | 'published' | 'archived';
+export type RevisionStatus = 'published' | 'archived';
 
 export type PrefabType = 'page' | 'unit';
 
 // The per-entity meta document (`pages/<name>/page.json` / `prefabs/<name>/prefab.json`).
+// Mutated ONLY at publish — a rare, owner-visible operation; draft churn never touches it.
 export interface IContentMeta {
-  /** the published (live) revision, or null while nothing is published yet */
+  /** the published (live) version, or null while nothing is published yet */
   readonly live: number | null;
-  /** every known revision (stringified int key) → its status; at most one entry is 'published' */
+  /** every published-ever version (stringified int key) → its status; exactly one is 'published' */
   readonly versions: Record<string, RevisionStatus>;
   /** prefabs only: what the prefab is a template of (previously encoded in the file name) */
   readonly type?: PrefabType;
+}
+
+// ---- drafts ----------------------------------------------------------------------------------
+
+/**
+ * The WORKING fields a draft document carries on top of its content. They live inline in the doc
+ * (not in an envelope) so every reader of a draft — preview, ssr, the editor — sees the same shape
+ * a published document has; publish strips them the way it strips history/redo.
+ */
+export interface IDraftFields {
+  /**
+   * The draft's write sequence — the optimistic-concurrency token. Every accepted save must carry
+   * exactly `stored.seq + 1`: a writer that fell behind (someone else saved meanwhile) breaks the
+   * chain and is refused at the trust boundary (412), which the editor answers with fork-or-rollback.
+   */
+  readonly seq: number;
+  /** ISO timestamp of the draft's creation */
+  readonly createdAt: string;
+  /** the published version this draft's lineage started from; absent when none was published */
+  readonly baseRev?: number;
+  /** an optional human label for pickers/tabs */
+  readonly title?: string;
+}
+
+/** what a draft listing returns per draft — the fields, never the content */
+export interface IDraftSummary extends IDraftFields {
+  readonly id: string;
+}
+
+/** draft ids are random (no coordination on create); dot-free so a preview token can carry one */
+export const DRAFT_ID_RE = /^[a-z0-9][a-z0-9-]{5,63}$/;
+
+/** the published form of a draft document: every working field stripped */
+export function publishedFormOf<T extends object>(doc: T): Omit<T, 'history' | 'redo' | keyof IDraftFields> {
+  const {
+    history: _history, redo: _redo, seq: _seq, createdAt: _createdAt, baseRev: _baseRev, title: _title, ...body
+  } = doc as T & Partial<IDraftFields> & { history?: unknown; redo?: unknown };
+  return body;
 }
 
 /** the slot a child belongs to when it names none — spelled out where the tree is manipulated */
@@ -65,8 +110,10 @@ export interface IPageRedoEntry {
 /** how many steps a draft remembers; the oldest falls off, keeping the JSON bounded */
 export const PAGE_HISTORY_LIMIT = 20;
 
-// A page revision document — the exact flat shape the render path consumes (public/pages/<name>.json).
-export interface IPageDoc extends IModuleTreeNodeDoc {
+// A page document — the exact flat shape the render path consumes (public/pages/<name>.json).
+// A DRAFT of it additionally carries the working fields (IDraftFields) and the undo stacks;
+// publish strips them all — a published version is pure content.
+export interface IPageDoc extends IModuleTreeNodeDoc, Partial<IDraftFields> {
   /** route pattern; versioned WITH the doc so publishing changes the route atomically */
   readonly pattern: string;
   readonly fallback?: string;
@@ -78,8 +125,8 @@ export interface IPageDoc extends IModuleTreeNodeDoc {
   readonly redo?: readonly IPageRedoEntry[];
 }
 
-// A prefab revision document. `type` lives in the meta, not here.
-export interface IPrefabDoc {
+// A prefab document. `type` lives in the meta, not here; drafts carry the working fields too.
+export interface IPrefabDoc extends Partial<IDraftFields> {
   readonly root: IModuleTreeNodeDoc;
   readonly attributes?: Record<string, unknown>;
   readonly devOnly?: boolean;
@@ -88,12 +135,22 @@ export interface IPrefabDoc {
 export interface IContentEntity {
   readonly name: string;
   readonly meta: IContentMeta;
+  /** the entity's drafts (listing + working fields) — the meta knows nothing about them */
+  readonly drafts: readonly IDraftSummary[];
 }
 
+/** a loaded PUBLISHED (or archived) version */
 export interface ILoadedContent<TDoc> {
   readonly name: string;
   readonly meta: IContentMeta;
   readonly rev: number;
+  readonly doc: TDoc;
+}
+
+/** a loaded draft — identified by its id, no meta involved */
+export interface ILoadedDraft<TDoc> {
+  readonly name: string;
+  readonly id: string;
   readonly doc: TDoc;
 }
 

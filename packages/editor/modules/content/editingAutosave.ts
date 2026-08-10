@@ -23,7 +23,7 @@ import { ContentActionResult, savePageDraftToken } from './contentCommon';
 /** how long the session has to stay still before the draft is worth writing */
 const LULL_MS = 1000;
 
-type TSaveInput = { name: string; rev: number; page: IPageDoc };
+type TSaveInput = { name: string; draftId: string; page: IPageDoc };
 type TSaveOutput = ContentActionResult<{ warnings: string[] }>;
 
 export class EditingAutosave {
@@ -31,6 +31,9 @@ export class EditingAutosave {
 
   /** the document the request in flight is carrying — only IT can be called saved when it lands */
   private sent: IPageDoc | null = null;
+
+  /** the seq the in-flight write was stamped with — what the session's chain advances to */
+  private sentSeq = 0;
 
   constructor(
     private readonly session: EditingSession,
@@ -48,16 +51,22 @@ export class EditingAutosave {
   private readonly onSessionChanged = (): void => {
     const state = this.session.snapshot();
     if (!state.dirty || !state.doc || this.sent) return;
+    // a broken write chain (someone else saved this draft) cannot be retried into submission —
+    // saving stays parked until the conflict is resolved (fork or rollback re-opens the page)
+    if (state.saveFailure === 'CONFLICT') return;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = setTimeout(this.save, LULL_MS);
   };
 
   private readonly save = (): void => {
     this.timer = null;
-    const { doc, pageName, rev, dirty } = this.session.snapshot();
-    if (!dirty || !doc || pageName === null || rev === null) return;
+    const { doc, pageName, draftId, seq, dirty } = this.session.snapshot();
+    if (!dirty || !doc || pageName === null || draftId === null) return;
     this.sent = doc;
-    this.handle.snapshot().start!({ name: pageName, rev, page: doc });
+    // the wire copy carries the NEXT link of the draft's write chain; the working doc itself is
+    // untouched (its identity is how markSaved knows what landed). A refused chain = CONFLICT.
+    this.sentSeq = seq + 1;
+    this.handle.snapshot().start!({ name: pageName, draftId, page: { ...doc, seq: this.sentSeq } });
   };
 
   private readonly onSaveSettled = (): void => {
@@ -69,7 +78,7 @@ export class EditingAutosave {
     else if (data.isSuccess() && !data.serverData.ok) this.session.markSaveFailed(data.serverData.code);
     // …and only the document that was actually written counts as saved: the session may well have
     // moved on while the request was in the air
-    else if (data.isSuccess()) this.session.markSaved(sent);
+    else if (data.isSuccess()) this.session.markSaved(sent, this.sentSeq);
     // whatever the session holds now is either newer than what landed or was never written —
     // either way the next write is scheduled by the same rule as any other change
     this.onSessionChanged();
