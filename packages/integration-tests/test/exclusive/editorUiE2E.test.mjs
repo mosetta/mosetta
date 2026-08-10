@@ -120,6 +120,9 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
   });
 
   it('palette: real catalog arrives through workerd (query path e2e)', async () => {
+    // the palette is onDemand now — the first visit shows pages alone, the panel comes when asked
+    await until('the dock mounted', () => rootEl.querySelectorAll('.dv-tab').length > 0);
+    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'palette' } }));
     await until('palette shows the catalog', () => rootEl.querySelectorAll('[data-component]').length > 0);
     const shown = [...rootEl.querySelectorAll('[data-component]')].map((el) => el.getAttribute('data-component'));
     expect(shown.includes('_ns_distrojs-editor_t_component_n_palette_v_0_0_1'), 'palette lists itself (real catalog)').toBe(true);

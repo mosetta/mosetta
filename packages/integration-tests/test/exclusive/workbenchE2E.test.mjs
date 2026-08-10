@@ -200,18 +200,22 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     try { fs.rmSync(contentRoot, { recursive: true, force: true }); } catch { /* ignore */ }
   });
 
-  it('workbench mounts: dock tree of ui-nodes + smart widgets, all panels live', async () => {
-    await until('dock panels mounted', () =>
-      ['Canvas', 'Palette', 'Tree', 'Settings', 'Pages'].every((t) => rootEl.innerHTML.includes(t)));
+  it('workbench mounts with the MINIMAL set: pages alone — the working set is onDemand', async () => {
+    await until('the dock mounted its default layout', () => rootEl.querySelectorAll('.dv-tab').length > 0);
     await until('pagesPanel shows sandbox', () => q('[data-page="sandbox"]') !== null);
-    expect(q('[data-tree-empty]'), 'treeView idle before an edit session').toBeTruthy();
-    expect(q('[data-canvas-empty]'), 'canvas idle before an edit session').toBeTruthy();
+    expect([...rootEl.querySelectorAll('.dv-tab')].map((t) => t.textContent),
+      'the first visit offers one tab; the rest arrive with the work').toEqual(['Pages']);
+    expect(q('[data-tree]'), 'no tree panel yet').toBeNull();
+    expect(q('[data-canvas="sandbox"], [data-canvas-empty]'), 'no canvas panel yet').toBeNull();
   });
 
-  it('+ draft: mutation → auto-opened editing session (fresh draft id)', async () => {
-    // "+ draft" → createPageDraft (fresh random id) → the session AUTO-OPENS with the returned doc
+  it('+ draft: mutation → auto-opened editing session + the editing arrangement', async () => {
+    // "+ draft" → createPageDraft (fresh random id) → the session AUTO-OPENS with the returned
+    // doc, and the panel asks the dock to ARRANGE the working set around the canvas
     click(q('[data-page="sandbox"] [data-action="draft"]'));
     await until('session opened on the new draft', () => q('[data-edited-page="sandbox"]') !== null);
+    await until('the editing arrangement arrived', () =>
+      ['Canvas', 'Palette', 'Tree', 'Settings', 'Pages'].every((t) => rootEl.innerHTML.includes(t)));
     // the draft's identity comes from the store: exactly one file under drafts/
     const draftsDir = path.join(contentRoot, 'pages', 'sandbox', 'drafts');
     const files = fs.readdirSync(draftsDir).filter((f) => f.endsWith('.json'));
@@ -221,18 +225,21 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`), 'treeView header shows page + draft id').toBe(true);
   });
 
-  it('edit on an already-open draft asks for the preview panel instead of doing nothing', async () => {
+  it('edit on an already-open draft asks for the editing arrangement instead of doing nothing', async () => {
     // the load is answered from cache and the session already holds this page, so without the
-    // panel request the button would look dead — exactly what happens with the canvas closed
+    // arrangement request the button would look dead — exactly what happens with the canvas closed
     const asked = [];
-    const onFocus = (event) => asked.push(event.detail.slot);
-    dom.window.addEventListener('distrojs-ui:dock-focus', onFocus);
+    const onArrange = (event) => asked.push(event.detail.primary);
+    dom.window.addEventListener('distrojs-ui:dock-arrange', onArrange);
+    // the arrangement put TREE over the pages tab (top-left row): only the active tab renders,
+    // so the pages panel must be brought forward again — the same click a user would make
+    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'pages' } }));
     // the draft chip arrives with the pages panel's refetch — under full-suite load it can lag
     // behind the session that the previous test already observed
     await until('the draft chip is listed', () => q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="edit"]`) !== null);
     click(q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="edit"]`));
-    await until('the canvas panel was asked for', () => asked.includes('canvas'));
-    dom.window.removeEventListener('distrojs-ui:dock-focus', onFocus);
+    await until('the arrangement around the canvas was asked for', () => asked.includes('canvas'));
+    dom.window.removeEventListener('distrojs-ui:dock-arrange', onArrange);
     expect(q('[data-edited-page="sandbox"]'), 'and the open draft stays open').toBeTruthy();
   });
 
@@ -953,6 +960,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
   it('publish: edited page went live', async () => {
     // publish the draft → it becomes version 2, live flips on disk, the list refetches itself
+    // (the pages tab first: it sits behind the tree in the top-left row)
+    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'pages' } }));
     await until('the (forked) draft chip is listed', () =>
       q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="publish"]`) !== null);
     click(q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="publish"]`));
