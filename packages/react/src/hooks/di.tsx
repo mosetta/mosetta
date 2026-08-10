@@ -21,3 +21,14 @@ export function useDi<T>(token: SingleDiToken<T> | MultiDiToken<T>): T | T[] {
 
   return di.getManyByToken(token);
 }
+
+/**
+ * Resolve a token that MAY be absent — the cooperation hook: a module that can use a facility of
+ * its host (a dock's layout manager, a tab handle) pulls it optionally and simply does nothing
+ * when the host provides none. `useDi` throws for a missing token because a required dependency
+ * missing is a composition error; an optional integration is not.
+ */
+export function useDiOptional<T>(token: SingleDiToken<T>): T | null {
+  const di = DiContext.use();
+  return di.hasByToken(token) ? di.getByToken(token) : null;
+}

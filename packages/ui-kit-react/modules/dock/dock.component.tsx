@@ -2,12 +2,35 @@
 // default placement come from node.settings, the user's arrangement (drag/resize/close) persists in
 // localStorage — a preference, never content. dockview's css ships scoped like any module css
 // (its one global `body{}` rule dies under the scope prefix — by design).
+//
+// COOPERATION is optional on both sides (@distrojs/ui dock contract): the dock registers a
+// DockLayout manager in the page's DI and hands every panel a scoped DockTab (and every tab row a
+// DockTabRow) — content that knows the contract may drive the layout or name its own tab; content
+// that does not is hosted exactly as before.
 import { defineComponentModule } from '@distrojs/react';
-import { useChildren, useSettings } from '@distrojs/react';
-import { DockviewApi, DockviewReact, IDockviewPanelProps, themeLight } from 'dockview-react';
+import { ProvideDi, useChildren, useDi, useSettings } from '@distrojs/react';
+import { DI_CONTAINER_TOKEN } from '@distrojs/di';
+import {
+  DockLayout,
+  DockTab,
+  DockTabRow,
+  DOCK_LAYOUT_TOKEN,
+  IDockOpenable,
+  IDockTabInfo,
+  withDockTab,
+  withDockTabRow,
+} from '@distrojs/ui';
+import {
+  DockviewApi,
+  DockviewPanelApi,
+  DockviewReact,
+  IDockviewHeaderActionsProps,
+  IDockviewPanelProps,
+  themeLight,
+} from 'dockview-react';
 import 'dockview-react/dist/styles/dockview.css';
 import './dock.styles.css';
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DOCK_ARRANGE_EVENT,
   DOCK_FOCUS_EVENT,
@@ -25,10 +48,15 @@ const SIDE_SIZE: Partial<Record<keyof typeof DIRECTION, { initialWidth?: number;
   bottom: { initialHeight: 200 },
 };
 
-function PanelContent({ params }: IDockviewPanelProps<{ slot: string }>) {
-  const children = useChildren({ slot: params.slot, max: 'many' });
-  return <div className="dock-panel-body">{children}</div>;
-}
+/** children with this slot render in every tab row's right corner (e.g. a "new tab" button) */
+const TAB_ACTIONS_SLOT = 'tabActions';
+
+/** children with this slot render when the LAST panel closes — the way back, never a dead end */
+const EMPTY_SLOT = 'empty';
+
+// the manager of the dock a given view api belongs to — how the panel/header components (rendered
+// by dockview, not by us) find their way back without prop-drilling through a foreign renderer
+const MANAGERS = new WeakMap<DockviewApi, DefaultDockLayout>();
 
 function buildDefaultLayout(api: DockviewApi, panels: IDockPanel[]): void {
   // onDemand panels are NOT part of the first visit — they arrive when asked for (focus/arrange)
@@ -59,8 +87,9 @@ function buildDefaultLayout(api: DockviewApi, panels: IDockPanel[]): void {
   }
 }
 
-// ---- the grid as COLUMNS: read from the serialized layout, not from DOM pixels (a headless
-// realm measures every element as 0×0, while the serialized sizes stay honest) -------------------
+// ---- the grid as GEOMETRY: every group gets its rectangle from the serialized layout, not from
+// DOM pixels (a headless realm measures every element as 0×0, while the serialized sizes stay
+// honest) — and adjacency is judged by shared edges, which survives arbitrary nesting -----------
 
 interface ISerializedLeaf { readonly type: 'leaf'; readonly data: { views: string[]; activeView?: string; id: string }; readonly size?: number }
 
@@ -68,23 +97,32 @@ interface ISerializedBranch { readonly type: 'branch'; readonly data: TSerialize
 
 type TSerializedNode = ISerializedLeaf | ISerializedBranch;
 
-interface IColumn { readonly size: number; readonly leaves: ISerializedLeaf[] }
+interface ILeafBox { readonly leaf: ISerializedLeaf; readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 
-function leavesOf(node: TSerializedNode): ISerializedLeaf[] {
-  return node.type === 'leaf' ? [node] : node.data.flatMap(leavesOf);
-}
-
-/** top-level vertical stripes of the grid, leaves listed top-to-bottom (reading order) */
-function columnsOf(api: DockviewApi): IColumn[] {
+function leafBoxesOf(api: DockviewApi): ILeafBox[] {
   const { grid } = api.toJSON();
-  const root = grid.root as unknown as TSerializedNode;
-  if (root.type === 'leaf' || String(grid.orientation) !== 'HORIZONTAL') {
-    return [{ size: grid.width, leaves: leavesOf(root) }];
-  }
-  return root.data.map((child) => ({ size: child.size ?? 0, leaves: leavesOf(child) }));
+  const boxes: ILeafBox[] = [];
+  const walk = (node: TSerializedNode, x: number, y: number, width: number, height: number, horizontal: boolean): void => {
+    if (node.type === 'leaf') {
+      boxes.push({ leaf: node, x, y, width, height });
+      return;
+    }
+    let offset = 0;
+    for (const child of node.data) {
+      const size = child.size ?? (horizontal ? width : height) / node.data.length;
+      if (horizontal) walk(child, x + offset, y, size, height, false);
+      else walk(child, x, y + offset, width, size, true);
+      offset += size;
+    }
+  };
+  walk(grid.root as unknown as TSerializedNode, 0, 0, grid.width, grid.height, String(grid.orientation) === 'HORIZONTAL');
+  return boxes;
 }
 
 const refViewOf = (leaf: ISerializedLeaf) => leaf.data.activeView ?? leaf.data.views[0];
+
+/** edges within half a unit are the same edge — serialized sizes are floats */
+const EDGE_EPSILON = 0.5;
 
 /**
  * Bring a panel forward. A panel the user has closed is gone from the layout, so it is re-created
@@ -110,16 +148,17 @@ function focusPanel(api: DockviewApi, panels: IDockPanel[], slot: string): void 
   });
 }
 
-/**
- * The OFFERED arrangement (left / center / right columns). The primary panel is found — or
- * created as a NEIGHBOUR of the widest column (a new group beside it, not a tab over it) — and
- * ends up active. Each companion is found and activated, unless that would cover the primary
- * (same group); a missing one is created on its declared side of the primary's column: the first
- * panel of a side takes the column's TOP row, the rest take the BOTTOM. Only an offer — the
- * user's own arrangement (drag/resize/close) persists over it.
- */
 type TAddPosition = { referencePanel: string; direction: 'left' | 'right' | 'above' | 'below' | 'within' };
 
+/**
+ * The OFFERED arrangement (left / center / right columns). The primary panel is found — or
+ * created as a NEIGHBOUR of the widest group (a new group beside it, not a tab over it) — and
+ * ends up active. Each companion is found and activated, unless that would cover the primary
+ * (same group); a missing one is created on its declared side of the primary: among the groups
+ * TOUCHING the primary's edge on that side, the first panel of a side takes the TOPMOST, every
+ * later one takes the BOTTOMMOST (creating the bottom row when the strip has only one). Only an
+ * offer — the user's own arrangement (drag/resize/close) persists over it.
+ */
 function arrangePanels(api: DockviewApi, panels: IDockPanel[], detail: IDockArrangeDetail): void {
   const add = (p: IDockPanel, position?: TAddPosition, size?: { initialWidth?: number; initialHeight?: number }): void => {
     api.addPanel({
@@ -134,16 +173,16 @@ function arrangePanels(api: DockviewApi, panels: IDockPanel[], detail: IDockArra
   const primaryDef = panels.find((p) => p.slot === detail.primary);
   if (!primaryDef) return;
   if (!api.getPanel(detail.primary)) {
-    const columns = columnsOf(api);
-    const widest = columns.reduce<IColumn | null>((best, c) => (c.size > (best?.size ?? -1) ? c : best), null);
-    const reference = widest?.leaves[0] ? refViewOf(widest.leaves[0]) : undefined;
+    const boxes = leafBoxesOf(api);
+    const widest = boxes.reduce<ILeafBox | null>((best, b) => (b.width > (best?.width ?? -1) ? b : best), null);
+    const reference = widest ? refViewOf(widest.leaf) : undefined;
     add(primaryDef, reference ? { referencePanel: reference, direction: 'right' } : undefined);
   }
   const primary = api.getPanel(detail.primary);
   if (!primary) return;
 
-  // among the panels of one side, authoring order ranks them: the first seeks the TOP row of
-  // the side's column, every later one seeks the BOTTOM (the default layout stacks them the same)
+  // among the panels of one side, authoring order ranks them: the first seeks the TOP of the
+  // side's strip, every later one seeks the BOTTOM (the default layout stacks them the same)
   const sideRank = new Map<string, number>();
   for (const side of ['left', 'right', 'bottom'] as const) {
     panels.filter((p) => p.dock === side).forEach((p, index) => sideRank.set(p.slot, index));
@@ -163,23 +202,26 @@ function arrangePanels(api: DockviewApi, panels: IDockPanel[], detail: IDockArra
       continue;
     }
     // geometry is re-read per companion: every addPanel reshapes the grid
-    const columns = columnsOf(api);
-    const primaryIndex = columns.findIndex((c) => c.leaves.some((l) => l.data.views.includes(detail.primary)));
-    const target = def.dock === 'left'
-      ? (primaryIndex > 0 ? columns[primaryIndex - 1] : null)
-      : (primaryIndex >= 0 && primaryIndex < columns.length - 1 ? columns[primaryIndex + 1] : null);
-    if (!target || target.leaves.length === 0) {
-      // no column on that side of the primary yet — the panel starts it
+    const boxes = leafBoxesOf(api);
+    const primaryBox = boxes.find((b) => b.leaf.data.views.includes(detail.primary));
+    // the groups TOUCHING the primary's side edge — the "column" beside it, whatever the nesting
+    const edge = def.dock === 'left' ? primaryBox?.x : (primaryBox ? primaryBox.x + primaryBox.width : undefined);
+    const neighbours = primaryBox && edge !== undefined
+      ? boxes.filter((b) => b.leaf !== primaryBox.leaf
+        && Math.abs((def.dock === 'left' ? b.x + b.width : b.x) - edge) < EDGE_EPSILON)
+      : [];
+    if (neighbours.length === 0) {
+      // nothing on that side of the primary yet — the panel starts the column
       add(def, { referencePanel: detail.primary, direction: DIRECTION[def.dock] }, SIDE_SIZE[def.dock]);
       continue;
     }
+    const topmost = neighbours.reduce((best, b) => (b.y < best.y ? b : best));
+    const bottommost = neighbours.reduce((best, b) => (b.y + b.height > best.y + best.height ? b : best));
     const topSeeker = (sideRank.get(slot) ?? 0) === 0;
-    const topLeaf = target.leaves[0];
-    const bottomLeaf = target.leaves[target.leaves.length - 1];
-    if (topSeeker) add(def, { referencePanel: refViewOf(topLeaf), direction: 'within' });
-    // a single-row column has no bottom row yet — the bottom-seeker creates it
-    else if (target.leaves.length === 1) add(def, { referencePanel: refViewOf(bottomLeaf), direction: 'below' });
-    else add(def, { referencePanel: refViewOf(bottomLeaf), direction: 'within' });
+    if (topSeeker) add(def, { referencePanel: refViewOf(topmost.leaf), direction: 'within' });
+    // a single-row strip has no bottom row yet — the bottom-seeker creates it
+    else if (neighbours.length === 1) add(def, { referencePanel: refViewOf(bottommost.leaf), direction: 'below' });
+    else add(def, { referencePanel: refViewOf(bottommost.leaf), direction: 'within' });
   }
   // the primary ends ACTIVE: companions activated their own groups along the way
   primary.api.setActive();
@@ -202,11 +244,152 @@ function storedArrangement(key: string, panels: IDockPanel[]): object | null {
   }
 }
 
+// ---- the DI face of the dock (@distrojs/ui contract) -------------------------------------------
+
+/**
+ * The dock's layout manager: proxies the view api the component attaches on every mount. One
+ * instance per realm — a re-mounted dock re-attaches rather than re-registering, so everyone's
+ * resolved reference stays live.
+ */
+class DefaultDockLayout extends DockLayout {
+  private api: DockviewApi | null = null;
+
+  private panelSet: IDockPanel[] = [];
+
+  private readonly tabMeta = new Map<string, Record<string, unknown>>();
+
+  attach(api: DockviewApi, panels: IDockPanel[]): void {
+    this.api = api;
+    this.panelSet = panels;
+  }
+
+  open(slot: string): void {
+    if (this.api) focusPanel(this.api, this.panelSet, slot);
+  }
+
+  arrange(primary: string, companions?: readonly string[]): void {
+    if (this.api) arrangePanels(this.api, this.panelSet, { primary, companions });
+  }
+
+  activate(tabId: string): void {
+    this.api?.getPanel(tabId)?.api.setActive();
+  }
+
+  tabs(): IDockTabInfo[] {
+    return (this.api?.panels ?? []).map((p) => ({
+      id: p.id,
+      slot: (p.params as { slot?: string } | undefined)?.slot ?? p.id,
+      title: p.title ?? '',
+      meta: this.tabMeta.get(p.id) ?? {},
+    }));
+  }
+
+  openable(): IDockOpenable[] {
+    return this.panelSet.map(({ slot, title }) => ({ slot, title }));
+  }
+
+  /** open a panel as a tab of a SPECIFIC group — the "new tab" button of that row */
+  openInGroup(groupId: string, slot: string): void {
+    if (!this.api) return;
+    const open = this.api.getPanel(slot);
+    if (open) {
+      open.api.setActive();
+      return;
+    }
+    const wanted = this.panelSet.find((p) => p.slot === slot);
+    if (!wanted) return;
+    this.api.addPanel({
+      id: wanted.slot,
+      component: 'content',
+      title: wanted.title,
+      params: { slot: wanted.slot },
+      position: { referenceGroup: groupId, direction: 'within' },
+    });
+  }
+
+  mergeMeta(tabId: string, patch: Record<string, unknown>): void {
+    this.tabMeta.set(tabId, { ...(this.tabMeta.get(tabId) ?? {}), ...patch });
+  }
+}
+
+/** the per-panel handle content may (or may not) pick up to name its own tab */
+class PanelTabHandle extends DockTab {
+  constructor(
+    private readonly panelApi: DockviewPanelApi,
+    readonly slot: string,
+    private readonly manager: DefaultDockLayout,
+  ) {
+    super();
+  }
+
+  get id(): string {
+    return this.panelApi.id;
+  }
+
+  rename(title: string): void {
+    this.panelApi.setTitle(title);
+  }
+
+  setMeta(meta: Record<string, unknown>): void {
+    this.manager.mergeMeta(this.panelApi.id, meta);
+  }
+}
+
+class TabRowHandle extends DockTabRow {
+  constructor(
+    private readonly manager: DefaultDockLayout,
+    private readonly groupId: string,
+  ) {
+    super();
+  }
+
+  openHere(slot: string): void {
+    this.manager.openInGroup(this.groupId, slot);
+  }
+}
+
+// ---- the pieces dockview renders (content + tab-row corner) ------------------------------------
+
+function PanelContent({ params, api, containerApi }: IDockviewPanelProps<{ slot: string }>) {
+  const children = useChildren({ slot: params.slot, max: 'many' });
+  const di = useDi(DI_CONTAINER_TOKEN);
+  const scoped = useMemo(() => {
+    const manager = MANAGERS.get(containerApi);
+    return manager ? withDockTab(di, new PanelTabHandle(api, params.slot, manager)) : di;
+  }, [di, containerApi, api, params.slot]);
+  return (
+    <ProvideDi di={scoped}>
+      <div className="dock-panel-body">{children}</div>
+    </ProvideDi>
+  );
+}
+
+// every tab row's right corner hosts the `tabActions` children (e.g. an editor's "new tab"
+// button); the row hands them its own DockTabRow so "open here" means THIS row
+function TabRowActions({ containerApi, group }: IDockviewHeaderActionsProps) {
+  const children = useChildren({ slot: TAB_ACTIONS_SLOT, max: 'many' });
+  const di = useDi(DI_CONTAINER_TOKEN);
+  const scoped = useMemo(() => {
+    const manager = MANAGERS.get(containerApi);
+    return manager ? withDockTabRow(di, new TabRowHandle(manager, group.id)) : di;
+  }, [di, containerApi, group.id]);
+  return (
+    <ProvideDi di={scoped}>
+      <div className="dock-tab-actions">{children}</div>
+    </ProvideDi>
+  );
+}
+
 export default defineComponentModule<IDockSettings>({
   Component() {
     const { storageKey, panels } = useSettings<IDockSettings>();
     const key = `distrojs-ui:${storageKey}`;
     const apiRef = useRef<DockviewApi | null>(null);
+    const di = useDi(DI_CONTAINER_TOKEN);
+    // when the LAST tab closes the grid is a dead void — the `empty` children take its place
+    // (a message and a way back), so closing everything is never a soft lock
+    const [empty, setEmpty] = useState(false);
+    const emptyChildren = useChildren({ slot: EMPTY_SLOT, max: 'many' });
 
     // anyone may ask for a panel by slot (DOCK_FOCUS_EVENT) or for a whole working set
     // (DOCK_ARRANGE_EVENT) — the dock stays ignorant of who and why
@@ -237,12 +420,21 @@ export default defineComponentModule<IDockSettings>({
       <div className="dock-host">
         <DockviewReact theme={themeLight}
                        components={{ content: PanelContent }}
+                       rightHeaderActionsComponent={TabRowActions}
                        onReady={({ api }) => {
                          apiRef.current = api;
+                         // ONE manager per realm, re-attached on every mount: whoever resolved it
+                         // earlier keeps a live reference (the contract side of @distrojs/ui)
+                         const registered = di.hasByToken(DOCK_LAYOUT_TOKEN) ? di.getByToken(DOCK_LAYOUT_TOKEN) : null;
+                         const manager = registered instanceof DefaultDockLayout ? registered : new DefaultDockLayout();
+                         if (!registered) di.registerValueOfToken(DOCK_LAYOUT_TOKEN, manager);
+                         manager.attach(api, panels);
+                         MANAGERS.set(api, manager);
                          // subscribe BEFORE building: the initial arrangement (default or restored) is itself
                          // a burst of layout-change events — subscribing after would persist nothing until the
                          // first user drag
                          api.onDidLayoutChange(() => {
+                           setEmpty(api.panels.length === 0);
                            try {
                              window.localStorage.setItem(key, JSON.stringify(api.toJSON()));
                            } catch { /* storage may be unavailable (private mode) — layout just won't persist */ }
@@ -257,7 +449,14 @@ export default defineComponentModule<IDockSettings>({
                          } else {
                            buildDefaultLayout(api, panels);
                          }
+                         setEmpty(api.panels.length === 0);
                        }}/>
+        {empty && (
+          <div className="dock-empty"
+               data-test-id="dock-empty">
+            {emptyChildren}
+          </div>
+        )}
       </div>
     );
   },

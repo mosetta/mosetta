@@ -1,0 +1,26 @@
+.workbench-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: #52525b;
+  font: 13px/1.5 ui-sans-serif, system-ui, sans-serif;
+}
+
+.workbench-empty__message {
+  margin: 0;
+}
+
+.workbench-empty__pages {
+  padding: 6px 16px;
+  border: 1px solid #2563eb;
+  border-radius: 6px;
+  background: #2563eb;
+  color: #ffffff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.workbench-empty__pages:hover {
+  background: #1d4ed8;
+}

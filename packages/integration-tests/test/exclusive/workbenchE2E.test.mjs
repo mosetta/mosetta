@@ -215,7 +215,13 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q('[data-page="sandbox"] [data-action="draft"]'));
     await until('session opened on the new draft', () => q('[data-edited-page="sandbox"]') !== null);
     await until('the editing arrangement arrived', () =>
-      ['Canvas', 'Palette', 'Tree', 'Settings', 'Pages'].every((t) => rootEl.innerHTML.includes(t)));
+      q('[data-tree]') !== null
+      && ['Palette', 'Settings', 'Pages'].every((t) => rootEl.innerHTML.includes(t)));
+    // the tabs know WHAT they show (the dock's scoped DockTab, picked up optionally): the canvas
+    // tab wears the page name, the tree says whose outline it mirrors
+    const tabTitles = () => [...rootEl.querySelectorAll('.dv-tab')].map((t) => t.textContent);
+    await until('the canvas tab wears the open page name', () => tabTitles().some((t) => t === 'sandbox'));
+    await until('the tree tab follows the active document', () => tabTitles().some((t) => t === 'Tree · sandbox'));
     // the draft's identity comes from the store: exactly one file under drafts/
     const draftsDir = path.join(contentRoot, 'pages', 'sandbox', 'drafts');
     const files = fs.readdirSync(draftsDir).filter((f) => f.endsWith('.json'));
@@ -225,21 +231,23 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`), 'treeView header shows page + draft id').toBe(true);
   });
 
-  it('edit on an already-open draft asks for the editing arrangement instead of doing nothing', async () => {
+  it('edit on an already-open draft re-arranges the workbench instead of doing nothing', async () => {
     // the load is answered from cache and the session already holds this page, so without the
-    // arrangement request the button would look dead — exactly what happens with the canvas closed
-    const asked = [];
-    const onArrange = (event) => asked.push(event.detail.primary);
-    dom.window.addEventListener('distrojs-ui:dock-arrange', onArrange);
+    // arrangement request the button would look dead — exactly what happens with the canvas closed.
+    // The request rides the DI layout manager now (no window event to observe) — the observable
+    // truth is the EFFECT: the canvas group ends up active again.
+    const canvasGroupActive = () => [...rootEl.querySelectorAll('.dv-tab')]
+      .find((t) => t.textContent === 'sandbox')
+      ?.closest('.dv-groupview')?.classList.contains('dv-active-group') === true;
     // the arrangement put TREE over the pages tab (top-left row): only the active tab renders,
     // so the pages panel must be brought forward again — the same click a user would make
     dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'pages' } }));
     // the draft chip arrives with the pages panel's refetch — under full-suite load it can lag
     // behind the session that the previous test already observed
     await until('the draft chip is listed', () => q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="edit"]`) !== null);
+    expect(canvasGroupActive(), 'the user wandered off — the canvas group lost focus').toBe(false);
     click(q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="edit"]`));
-    await until('the arrangement around the canvas was asked for', () => asked.includes('canvas'));
-    dom.window.removeEventListener('distrojs-ui:dock-arrange', onArrange);
+    await until('the canvas group is active again', () => canvasGroupActive());
     expect(q('[data-edited-page="sandbox"]'), 'and the open draft stays open').toBeTruthy();
   });
 
@@ -974,6 +982,45 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
   it('dock arrangement persisted as a user preference', () => {
     expect(dom.window.localStorage.getItem('distrojs-ui:workbench'), 'workbench arrangement in localStorage').toBeTruthy();
+  });
+
+  it('every tab row carries the editor\'s "+" — a menu of openable panels that opens HERE', async () => {
+    // the button is editor content in the dock's tabActions slot; the menu lists the DECLARED
+    // set (DockLayout.openable через optional DI) and opens the pick as a tab of ITS OWN row
+    const plus = q('[data-test-id="new-tab-button"]');
+    expect(plus, 'the + rides the tabActions slot into the tab row').toBeTruthy();
+    const plusGroup = plus.closest('.dv-groupview');
+
+    // close the palette entirely, then bring it back from THIS row's menu
+    const paletteTab = [...rootEl.querySelectorAll('.dv-tab')].find((t) => t.textContent === 'Palette');
+    paletteTab.querySelector('.dv-default-tab-action').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    await until('palette closed', () =>
+      [...rootEl.querySelectorAll('.dv-tab')].every((t) => t.textContent !== 'Palette'));
+
+    click(plus);
+    await until('the menu is up', () => dom.window.document.querySelector('[data-test-id="new-tab-menu"]') !== null);
+    const options = [...dom.window.document.querySelectorAll('[data-test-id="new-tab-option"]')]
+      .map((o) => o.getAttribute('data-slot'));
+    expect(options, 'the whole declared set is on offer').toEqual(['canvas', 'tree', 'palette', 'settings', 'pages']);
+
+    click(dom.window.document.querySelector('[data-test-id="new-tab-option"][data-slot="palette"]'));
+    await until('the menu folded', () => dom.window.document.querySelector('[data-test-id="new-tab-menu"]') === null);
+    await until('palette came back INTO the clicked row', () =>
+      [...plusGroup.querySelectorAll('.dv-tab')].some((t) => t.textContent === 'Palette'));
+  });
+
+  it('closing every tab is not a soft lock: the empty slot offers the way back', async () => {
+    // the dock renders its `empty` children over the dead grid; the workbench puts its
+    // explanation + Pages button there (workbenchEmpty module)
+    while (rootEl.querySelector('.dv-tab')) {
+      rootEl.querySelector('.dv-tab .dv-default-tab-action')
+        .dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    await until('the empty module took the grid\'s place', () => q('[data-test-id="workbench-empty"]') !== null);
+    click(q('[data-test-id="workbench-empty-pages-button"]'));
+    await until('pages is back on screen', () => q('[data-page="sandbox"]') !== null);
+    await until('and the empty state is gone', () => q('[data-test-id="workbench-empty"]') === null);
   });
 
   it('preview realm: live dockview inside the preview, only the canvas stub breaks the chain', async () => {

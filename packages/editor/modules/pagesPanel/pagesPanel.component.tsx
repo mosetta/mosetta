@@ -1,7 +1,8 @@
 import { defineComponentModule } from '@distrojs/react';
 import { windowEvents } from '@distrojs/runtime/dom';
 import { useServerAction } from '@distrojs/react/server-action';
-import { useSettings } from '@distrojs/react';
+import { useDiOptional, useSettings } from '@distrojs/react';
+import { DockLayout, DOCK_LAYOUT_TOKEN } from '@distrojs/ui';
 import './pagesPanel.css';
 import { useEffect } from 'react';
 import { EServerActionStart } from '@distrojs/server-action/client';
@@ -29,7 +30,14 @@ interface IPagesPanelSettings {
 // The pages panel: revisioned pages of the connected provider with draft/publish controls —
 // the first genuine consumer of the client slice's MUTATION path: both mutations invalidate
 // the 'pages' tag, so the visible list refetches by itself (stale-while-refetch, no spinner blink).
-function PageRow({ entity, canvasSlot, editingSlots }: { entity: IContentEntity; canvasSlot: string; editingSlots: string[] }) {
+interface IPageRowProps {
+  readonly entity: IContentEntity;
+  readonly canvasSlot: string;
+  readonly editingSlots: string[];
+  readonly layout: DockLayout | null;
+}
+
+function PageRow({ entity, canvasSlot, editingSlots, layout }: IPageRowProps) {
   const createDraft = useServerAction({ token: createPageDraftToken, start: EServerActionStart.START_MANUAL });
   const publish = useServerAction({ token: publishPageToken, start: EServerActionStart.START_MANUAL });
   const load = useServerAction({ token: loadPageDraftToken, start: EServerActionStart.START_MANUAL });
@@ -37,14 +45,18 @@ function PageRow({ entity, canvasSlot, editingSlots }: { entity: IContentEntity;
   const busy = createDraft.isLoading() || publish.isLoading();
 
   /**
-   * Editing means "show me this draft in a workbench shaped for editing": the dock is asked to
-   * ARRANGE the working set — the canvas found (or created beside the widest column) and active,
-   * the companions found or laid out in their columns. Without that, editing a draft that is
-   * ALREADY open with the canvas panel closed looked like a dead button: the load is answered
-   * from cache, the session already holds that page, and nothing on screen moved.
+   * Editing means "show me this draft in a workbench shaped for editing": a tab ALREADY showing
+   * this draft is found first (canvas tabs report their draft in the tab meta) and activated;
+   * then the dock is asked to ARRANGE the working set — the canvas found (or created beside the
+   * widest column) and active, the companions found or laid out in their columns. The layout
+   * manager is optional (useDiOptional): outside a contract-aware dock the window event still
+   * carries the arrangement request.
    */
-  const requestEditingLayout = (): void => {
-    windowEvents.emit(DOCK_ARRANGE_EVENT, { primary: canvasSlot, companions: editingSlots });
+  const requestEditingLayout = (draftId: string): void => {
+    const openTab = layout?.tabs().find((tab) => tab.meta.editingDraftId === draftId);
+    if (openTab) layout!.activate(openTab.id);
+    if (layout) layout.arrange(canvasSlot, editingSlots);
+    else windowEvents.emit(DOCK_ARRANGE_EVENT, { primary: canvasSlot, companions: editingSlots });
   };
   const openForEdit = (draftId: string): void => {
     const open = session.snapshot();
@@ -57,7 +69,7 @@ function PageRow({ entity, canvasSlot, editingSlots }: { entity: IContentEntity;
         load.start!({ name: entity.name, draftId });
       }
     }
-    requestEditingLayout();
+    requestEditingLayout(draftId);
   };
 
   // editing opens THROUGH the session — an explicit "edit" on a draft loads its doc,
@@ -72,9 +84,10 @@ function PageRow({ entity, canvasSlot, editingSlots }: { entity: IContentEntity;
   useEffect(() => {
     if (createDraft.isSuccess() && createDraft.serverData.ok) {
       session.openPage(entity.name, createDraft.serverData.draftId, createDraft.serverData.page);
-      windowEvents.emit(DOCK_ARRANGE_EVENT, { primary: canvasSlot, companions: editingSlots });
+      if (layout) layout.arrange(canvasSlot, editingSlots);
+      else windowEvents.emit(DOCK_ARRANGE_EVENT, { primary: canvasSlot, companions: editingSlots });
     }
-  }, [createDraft, session, entity.name, canvasSlot, editingSlots]);
+  }, [createDraft, session, entity.name, canvasSlot, editingSlots, layout]);
 
   // TWO axes: the publish history (immutable versions, newest live) and the flat draft list
   const revisions = Object.entries(entity.meta.versions)
@@ -146,6 +159,7 @@ function PageRow({ entity, canvasSlot, editingSlots }: { entity: IContentEntity;
 function PagesPanel() {
   const pages = useServerAction({ token: listPagesToken, input: {} });
   const { canvasSlot = DEFAULT_CANVAS_SLOT, editingSlots = DEFAULT_EDITING_SLOTS } = useSettings<IPagesPanelSettings>();
+  const layout = useDiOptional(DOCK_LAYOUT_TOKEN);
 
   if (pages.isLoading()) return <div className="pages-panel pages-panel__loading">Loading pages…</div>;
   if (pages.isError()) {
@@ -163,7 +177,8 @@ function PagesPanel() {
         {result.pages.map((entity) => <PageRow key={entity.name}
                                                entity={entity}
                                                canvasSlot={canvasSlot}
-                                               editingSlots={editingSlots} />)}
+                                               editingSlots={editingSlots}
+                                               layout={layout} />)}
       </ul>
     </div>
   );

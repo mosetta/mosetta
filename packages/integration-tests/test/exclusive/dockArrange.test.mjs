@@ -25,6 +25,7 @@ const HOLDER = '__distrojsModules__';
 
 const ROOT_REF = '_ns_online-store_t_component_n_main_v_0_0_1';
 const DOCK_REF = '_ns_distrojs-ui_t_component_n_dock_v_0_0_1';
+const TEXT_REF = '_ns_distrojs-ui_t_component_n_text_v_0_0_1';
 const STORAGE_KEY = 'distrojs-ui:arrange-e2e';
 
 describe('dock arrange (the offered left/center/right arrangement)', () => {
@@ -46,7 +47,13 @@ describe('dock arrange (the offered left/center/right arrangement)', () => {
           { slot: 'pages', title: 'Pages', dock: 'bottom' },
         ],
       },
-      children: [],
+      children: [{
+        id: 'void-note',
+        reference: TEXT_REF,
+        slot: 'empty',
+        settings: { text: 'nothing open here' },
+        children: [],
+      }],
     }],
   };
 
@@ -98,7 +105,7 @@ describe('dock arrange (the offered left/center/right arrangement)', () => {
     installResolver(System, { base: pathToFileURL(distro).href.replace(/\/?$/, '/') });
 
     const loader = createModuleLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
-    await Promise.all([ROOT_REF, DOCK_REF].map((ref) => loader.load(ref)));
+    await Promise.all([ROOT_REF, DOCK_REF, TEXT_REF].map((ref) => loader.load(ref)));
 
     globalThis[HOLDER] = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
     rootEl = globalThis.document.getElementById('root');
@@ -147,5 +154,54 @@ describe('dock arrange (the offered left/center/right arrangement)', () => {
     arrange({ primary: 'pages', companions: ['tree'] });
     await until('pages ends active', () => isActiveTab('Pages'));
     expect(isActiveTab('Tree'), 'tree was not activated over its own primary').toBe(false);
+  });
+
+  const closeTab = async (title) => {
+    tabOf(title).querySelector('.dv-default-tab-action')
+      .dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    await until(`${title} closed`, () => tabOf(title) === undefined);
+  };
+
+  it('the offer regrows the full layout from a pages-only remnant, nesting and all', async () => {
+    // closing panels leaves a NESTED serialized grid behind — the arrangement must judge
+    // neighbourhood by geometry (shared edges), not by top-level branches: judged by branches,
+    // the canvas lands inside the remnant's column and every companion misplaces after it
+    for (const title of ['Tree', 'Palette', 'Settings', 'Canvas']) await closeTab(title);
+    expect(tabs(), 'only pages is left standing').toEqual(['Pages']);
+
+    arrange({ primary: 'canvas', companions: ['tree', 'palette', 'settings'] });
+    await until('the working set came back', () => ['Canvas', 'Tree', 'Palette', 'Settings'].every((t) => tabs().includes(t)));
+
+    // geometric truth from the persisted grid: rectangles per group, whatever the nesting
+    const boxes = [];
+    const json = JSON.parse(dom.window.localStorage.getItem(STORAGE_KEY));
+    const walk = (node, x, y, width, height, horizontal) => {
+      if (node.type === 'leaf') return boxes.push({ views: node.data.views, x, y, width, height });
+      let offset = 0;
+      for (const child of node.data) {
+        const size = child.size ?? 0;
+        if (horizontal) walk(child, x + offset, y, size, height, false);
+        else walk(child, x, y + offset, width, size, true);
+        offset += size;
+      }
+    };
+    walk(json.grid.root, 0, 0, json.grid.width, json.grid.height, json.grid.orientation === 'HORIZONTAL');
+    const boxOf = (view) => boxes.find((b) => b.views.includes(view));
+    expect(boxOf('tree').views, 'tree tabs the pages group — the top of the left strip').toContain('pages');
+    expect(boxOf('canvas').x, 'the canvas is a neighbour to the RIGHT of pages').toBeGreaterThan(boxOf('pages').x);
+    expect(boxOf('palette').x, 'the palette stays in the left strip').toBe(boxOf('pages').x);
+    expect(boxOf('palette').y, 'below the pages/tree row').toBeGreaterThan(boxOf('pages').y);
+    expect(boxOf('settings').x, 'settings to the right of the canvas').toBeGreaterThan(boxOf('canvas').x);
+  });
+
+  it('closing the LAST tab shows the empty slot — a way back, not a dead end', async () => {
+    for (const title of [...tabs()]) await closeTab(title);
+    await until('the empty state took the grid\'s place', () => rootEl.querySelector('[data-test-id="dock-empty"]') !== null);
+    expect(rootEl.innerHTML.includes('nothing open here'), 'the empty slot children render in it').toBe(true);
+
+    // the way back is the ordinary focus mechanics (the workbench puts a Pages button here)
+    focus('pages');
+    await until('pages came back', () => tabOf('Pages') !== undefined);
+    await until('the empty state left with the void', () => rootEl.querySelector('[data-test-id="dock-empty"]') === null);
   });
 });

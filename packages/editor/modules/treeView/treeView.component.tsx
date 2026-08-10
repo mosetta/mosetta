@@ -6,14 +6,15 @@
 // which meant closing this tab silently stopped saving the page.
 import { defineComponentModule } from '@distrojs/react';
 import './treeView.css';
-import { CSSProperties, Fragment } from 'react';
+import { CSSProperties, Fragment, useEffect } from 'react';
 import { DEFAULT_SLOT } from '@distrojs/react';
 import { EditingSession, findNodeDoc, IEditingState, IModuleTreeNodeDoc } from '@distrojs/content';
 import { useEditingSession } from '../content/useEditingSession';
 import { useCtrlHeld } from '../content/useCtrlHeld';
 import { blocksLabel, EditingNotices, noticesOf } from '../content/editingNotices';
-import { useDi } from '@distrojs/react';
+import { useDi, useDiOptional } from '@distrojs/react';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
+import { DOCK_TAB_TOKEN } from '@distrojs/ui';
 
 const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
 
@@ -201,6 +202,12 @@ function TreeView() {
   const { session, state } = useEditingSession();
   const notices = noticesOf(useDi(DI_CONTAINER_TOKEN));
   const ctrlHeld = useCtrlHeld();
+  // the tree mirrors the ACTIVE canvas's document — its tab says which one (optional: no dock,
+  // no tab to name)
+  const dockTab = useDiOptional(DOCK_TAB_TOKEN);
+  useEffect(() => {
+    dockTab?.rename(state.pageName ? `Tree · ${state.pageName}` : 'Tree');
+  }, [dockTab, state.pageName]);
 
   if (!state.doc) {
     return <div className="tree-view tree-view__empty"

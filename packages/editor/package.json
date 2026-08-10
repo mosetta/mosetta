@@ -13,6 +13,7 @@
     "@distrojs/react": "workspace:*",
     "@distrojs/runtime": "workspace:*",
     "@distrojs/server-action": "workspace:*",
+    "@distrojs/ui": "workspace:*",
     "@types/react": "*",
     "@types/react-dom": "*",
     "react": "*",

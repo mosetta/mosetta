@@ -19,6 +19,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@distrojs/di": "workspace:*",
     "@types/react": "*",
     "react": "*",
     "typescript": "*"

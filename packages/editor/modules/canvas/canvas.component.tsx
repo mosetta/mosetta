@@ -24,8 +24,9 @@ import { useEditingSession } from '../content/useEditingSession';
 import { useCtrlHeld } from '../content/useCtrlHeld';
 import { parseBlocks, serializeBlocks } from '../content/editingClipboard';
 import { blocksLabel, noticesOf } from '../content/editingNotices';
-import { useDi } from '@distrojs/react';
+import { useDi, useDiOptional } from '@distrojs/react';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
+import { DOCK_TAB_TOKEN } from '@distrojs/ui';
 import {
   INodeBox,
   isPreviewHello,
@@ -687,6 +688,14 @@ function Canvas() {
   const notices = noticesOf(useDi(DI_CONTAINER_TOKEN));
   const { paletteSlot = DEFAULT_PALETTE_SLOT } = useSettings<ICanvasSettings>();
   const preview = useIsPreviewMode();
+  // hosted in a dock? name OUR tab after the open document and report the draft's identity, so
+  // "edit this draft" can find an already-open tab. Entirely optional: no dock — nothing to name
+  const dockTab = useDiOptional(DOCK_TAB_TOKEN);
+  useEffect(() => {
+    if (!dockTab) return;
+    dockTab.rename(state.pageName ?? 'Canvas');
+    dockTab.setMeta({ editingPage: state.pageName, editingDraftId: state.draftId });
+  }, [dockTab, state.pageName, state.draftId]);
   // a restart throws the frame away and builds a new one: the surest way to a preview that
   // remembers nothing of what was clicked in it
   const [restarts, setRestarts] = useState(0);

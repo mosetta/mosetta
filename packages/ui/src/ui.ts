@@ -12,3 +12,15 @@ export { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter }
 export { Heading, Text, type IHeadingProps, type ITextProps } from './components/typography';
 export { Stack, stackVariants, type IStackProps } from './components/stack';
 export { editorForm } from './components/form';
+export {
+  DockLayout,
+  DockTab,
+  DockTabRow,
+  DOCK_LAYOUT_TOKEN,
+  DOCK_TAB_TOKEN,
+  DOCK_TAB_ROW_TOKEN,
+  withDockTab,
+  withDockTabRow,
+  type IDockOpenable,
+  type IDockTabInfo,
+} from './dockLayout';
