@@ -19,6 +19,7 @@ import {
   DockTabRow,
   DOCK_LAYOUT_TOKEN,
   IDockComponent,
+  IDockOpenOptions,
   IDockOpenable,
   IDockTabInfo,
   IDockWant,
@@ -196,23 +197,28 @@ class DefaultDockLayout extends DockLayout {
     if (this.api) this.focusAuthored(id);
   }
 
-  openComponent(component: IDockComponent): void {
-    if (!this.api) return;
-    const open = this.tabs().find((tab) => tab.reference === component.reference);
-    if (open) {
-      this.activate(open.id);
-      return;
+  openComponent(component: IDockComponent, options?: IDockOpenOptions): string | null {
+    if (!this.api) return null;
+    if (!options?.fresh) {
+      const open = this.tabs().find((tab) => tab.reference === component.reference);
+      if (open) {
+        this.activate(open.id);
+        return open.id;
+      }
     }
-    // a fresh tab lands in the ACTIVE group — where the asking click happened, or wherever the
-    // user last was; an empty dock simply gets its first group
-    const active = this.api.activeGroup?.id;
+    // beside a NAMED tab (its group), else the ACTIVE group — where the asking click happened,
+    // or wherever the user last was; an empty dock simply gets its first group
+    const besideGroup = options?.beside ? this.api.getPanel(options.beside)?.group.id : undefined;
+    const group = besideGroup ?? this.api.activeGroup?.id;
+    const id = this.freeId(COMPONENT_TAB_PREFIX);
     this.api.addPanel({
-      id: this.freeId(COMPONENT_TAB_PREFIX),
+      id,
       component: 'content',
       title: component.title,
       params: { reference: component.reference, ...(component.settings ? { settings: component.settings } : {}) },
-      ...(active ? { position: { referenceGroup: active, direction: 'within' } } : {}),
+      ...(group ? { position: { referenceGroup: group, direction: 'within' } } : {}),
     });
+    return id;
   }
 
   arrange(primary: IDockWant, companions: readonly IDockWant[] = []): void {

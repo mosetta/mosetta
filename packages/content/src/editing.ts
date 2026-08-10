@@ -777,12 +777,17 @@ export class EditingSessionHub {
     this.currentSession = new EditingSession();
     this.sessions.set(this.currentKey, this.currentSession);
     this.detach = this.currentSession.subscribe(this.notify);
-    // a Proxy rather than a hand-written delegator: the facade must follow the session's WHOLE
-    // surface forever, and a forgotten method here would be a silent no-op there. `subscribe` is
-    // the one intercepted member — subscribers belong to the facade and survive switches.
+    // A Proxy rather than a hand-written delegator: the facade must follow the session's WHOLE
+    // surface forever, and a forgotten method here would be a silent no-op there. TWO members are
+    // intercepted with STABLE, late-binding functions: `subscribe` (subscribers belong to the
+    // facade and survive switches) and `snapshot` — react's useSyncExternalStore CACHES the
+    // getSnapshot it was rendered with, so a snapshot bound at property-ACCESS time would keep
+    // reading the pre-switch session forever, and every post-switch notify would look like
+    // "nothing changed" (a silent bailout instead of following the active canvas).
     this.active = new Proxy(this.currentSession, {
       get: (_target, prop) => {
         if (prop === 'subscribe') return this.subscribeActive;
+        if (prop === 'snapshot') return this.snapshotActive;
         const value = Reflect.get(this.currentSession, prop, this.currentSession) as unknown;
         return typeof value === 'function'
           ? (value as (...args: unknown[]) => unknown).bind(this.currentSession)
@@ -828,6 +833,8 @@ export class EditingSessionHub {
   private readonly notify = (): void => {
     for (const listener of this.listeners) listener();
   };
+
+  private readonly snapshotActive = (): IEditingState => this.currentSession.snapshot();
 
   private readonly subscribeActive = (listener: () => void): (() => void) => {
     this.listeners.add(listener);

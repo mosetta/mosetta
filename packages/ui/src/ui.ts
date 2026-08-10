@@ -22,6 +22,7 @@ export {
   withDockTab,
   withDockTabRow,
   type IDockComponent,
+  type IDockOpenOptions,
   type IDockOpenable,
   type IDockTabInfo,
   type IDockWant,

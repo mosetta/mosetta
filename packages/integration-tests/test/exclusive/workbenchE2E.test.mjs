@@ -966,6 +966,34 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       savedNode()?.settings?.text === 'Hello Distro' && JSON.parse(fs.readFileSync(draftFile, 'utf8')).seq === foreign.seq + 1);
   });
 
+  it('a second draft opens its OWN canvas tab — and the tree follows whichever was touched', async () => {
+    // the fork left the ORIGINAL draft behind on disk; editing it must not evict the forked
+    // draft from its canvas — the browser-tab logic gives it a SECOND canvas with its own session
+    const draftsDir = path.dirname(draftFile);
+    const otherId = fs.readdirSync(draftsDir)
+      .map((f) => f.slice(0, -'.json'.length))
+      .find((id) => id !== draftId);
+    expect(otherId, 'the pre-fork draft is still listed on disk').toBeTruthy();
+
+    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'pages' } }));
+    await until('the other draft chip is listed', () => q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="edit"]`) !== null);
+    click(q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="edit"]`));
+
+    const canvasTabs = () => [...rootEl.querySelectorAll('.dv-tab')].filter((t) => t.textContent.startsWith('Canvas'));
+    await until('a SECOND canvas tab appeared beside the first', () => canvasTabs().length === 2);
+    await until('the tree follows the freshly opened draft', () => rootEl.innerHTML.includes(`sandbox · ${otherId.slice(0, 8)}`));
+
+    // bring the FIRST canvas forward — the tree follows back: a session per canvas, the ACTIVE
+    // one speaks (dock-focus rather than a synthetic tab click: dockview activates tabs on
+    // pointerdown, which jsdom cannot fake faithfully)
+    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'canvas' } }));
+    await until('the tree follows back to the first canvas', () => rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
+
+    // tidy: the second canvas leaves the story the way a user would take it out
+    canvasTabs()[1].querySelector('.dv-default-tab-action').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    await until('the second canvas closed', () => canvasTabs().length === 1);
+  });
+
   it('publish: edited page went live', async () => {
     // publish the draft → it becomes version 2, live flips on disk, the list refetches itself
     // (the pages tab first: it sits behind the tree in the top-left row)

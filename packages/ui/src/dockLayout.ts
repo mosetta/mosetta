@@ -37,6 +37,13 @@ export interface IDockComponent {
   readonly settings?: Record<string, unknown>;
 }
 
+export interface IDockOpenOptions {
+  /** skip the find-by-reference dedupe: another INSTANCE of an already-open component */
+  readonly fresh?: boolean;
+  /** open as a tab of the group holding THIS tab (id), instead of the active group */
+  readonly beside?: string;
+}
+
 /**
  * One wish of an arrangement: resolved in order — an OPEN tab by `id`, an open tab by
  * `reference`, the authored set by `id`, and finally `reference` opens the component fresh at
@@ -60,8 +67,8 @@ export abstract class DockLayout {
   /** bring an AUTHORED panel forward by its id; a closed one is re-created at its declared side */
   abstract open(id: string): void;
 
-  /** find a tab showing this component (activate), or open it as a fresh tab */
-  abstract openComponent(component: IDockComponent): void;
+  /** find a tab showing this component (activate), or open it as a fresh tab; returns the tab id */
+  abstract openComponent(component: IDockComponent, options?: IDockOpenOptions): string | null;
 
   /** the offered arrangement: the primary beside the widest group, companions in their columns */
   abstract arrange(primary: IDockWant, companions?: readonly IDockWant[]): void;

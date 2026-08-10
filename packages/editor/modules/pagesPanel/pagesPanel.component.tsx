@@ -1,13 +1,14 @@
 import { defineComponentModule } from '@distrojs/react';
 import { windowEvents } from '@distrojs/runtime/dom';
 import { useServerAction } from '@distrojs/react/server-action';
-import { useComponent, useDiOptional, useSettings } from '@distrojs/react';
+import { useComponent, useDi, useDiOptional, useSettings } from '@distrojs/react';
+import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import { DockLayout, IDockWant, DOCK_LAYOUT_TOKEN } from '@distrojs/ui';
 import { siblingReference } from '../content/moduleSiblings';
 import './pagesPanel.css';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { EServerActionStart } from '@distrojs/server-action/client';
-import { IContentEntity } from '@distrojs/content';
+import { EditingSession, EditingSessionHub, editingSessionHubOf, IContentEntity } from '@distrojs/content';
 import type { IModuleReference } from '@distrojs/core';
 import { createPageDraftToken, listPagesToken, loadPageDraftToken, publishPageToken } from '../content/contentCommon';
 import { useEditingSession } from '../content/useEditingSession';
@@ -58,57 +59,101 @@ interface IPageRowProps {
   readonly own: IModuleReference;
 }
 
+/**
+ * WHERE a draft that is not open anywhere should live — the browser-tab logic:
+ * a VACANT canvas (no draft in its meta) is occupied; every canvas busy → a FRESH canvas tab
+ * beside them; no canvas at all → the authored arrangement (the mounting canvas adopts the
+ * default session). The target SESSION is keyed by the tab id BEFORE the canvas mounts, so the
+ * opened document cannot race the mount into the wrong canvas.
+ */
+function placeForDraft(
+  layout: DockLayout | null,
+  hub: EditingSessionHub | null,
+  own: IModuleReference,
+  canvasSlot: string,
+): { target: EditingSession | null; primary: IDockWant } {
+  const canvasWant = wantOf(own, canvasSlot);
+  if (!layout || !hub) return { target: null, primary: canvasWant };
+  const canvases = layout.tabs().filter((tab) => tab.id === canvasSlot
+    || (canvasWant.reference !== undefined && tab.reference === canvasWant.reference));
+  if (canvases.length === 0) return { target: null, primary: canvasWant };
+  const vacant = canvases.find((tab) => !tab.meta.editingDraftId);
+  if (vacant) {
+    hub.activate(vacant.id);
+    return { target: hub.sessionFor(vacant.id), primary: { id: vacant.id } };
+  }
+  const freshId = layout.openComponent(
+    { reference: canvasWant.reference!, title: 'Canvas' },
+    { fresh: true, beside: canvases[0].id },
+  );
+  if (!freshId) return { target: null, primary: canvasWant };
+  hub.activate(freshId);
+  return { target: hub.sessionFor(freshId), primary: { id: freshId } };
+}
+
 function PageRow({ entity, canvasSlot, editingSlots, layout, own }: IPageRowProps) {
   const createDraft = useServerAction({ token: createPageDraftToken, start: EServerActionStart.START_MANUAL });
   const publish = useServerAction({ token: publishPageToken, start: EServerActionStart.START_MANUAL });
   const load = useServerAction({ token: loadPageDraftToken, start: EServerActionStart.START_MANUAL });
   const { session } = useEditingSession();
+  const hub = editingSessionHubOf(useDi(DI_CONTAINER_TOKEN));
   const busy = createDraft.isLoading() || publish.isLoading();
+  /** the session an in-flight load should open into — captured when the placement was decided */
+  const openTargetRef = useRef<EditingSession | null>(null);
+
+  const arrangeAround = (primary: IDockWant): void => {
+    if (layout) layout.arrange(primary, editingSlots.map((id) => wantOf(own, id)));
+    else windowEvents.emit(DOCK_ARRANGE_EVENT, { primary: primary.id ?? canvasSlot, companions: editingSlots });
+  };
 
   /**
    * Editing means "show me this draft in a workbench shaped for editing": a tab ALREADY showing
-   * this draft is found first (canvas tabs report their draft in the tab meta) and activated;
-   * then the dock is asked to ARRANGE the working set — the canvas found (or created beside the
-   * widest column) and active, the companions found or laid out in their columns. The layout
-   * manager is optional (useDiOptional): outside a contract-aware dock the window event still
-   * carries the arrangement request.
+   * this draft (canvas tabs report their draft in the tab meta) is simply activated — its own
+   * session holds the document. Otherwise the draft is PLACED (vacant canvas / fresh canvas tab /
+   * authored arrangement) and opened into the placed session. The layout manager is optional
+   * (useDiOptional): outside a contract-aware dock the window event still asks for the layout.
    */
-  const requestEditingLayout = (draftId: string): void => {
-    const openTab = layout?.tabs().find((tab) => tab.meta.editingDraftId === draftId);
-    if (openTab) layout!.activate(openTab.id);
-    if (layout) layout.arrange(wantOf(own, canvasSlot), editingSlots.map((id) => wantOf(own, id)));
-    else windowEvents.emit(DOCK_ARRANGE_EVENT, { primary: canvasSlot, companions: editingSlots });
-  };
   const openForEdit = (draftId: string): void => {
-    const open = session.snapshot();
+    const openTab = layout?.tabs().find((tab) => tab.meta.editingDraftId === draftId);
+    if (openTab) {
+      layout!.activate(openTab.id);
+      hub?.activate(openTab.id);
+      arrangeAround({ id: openTab.id });
+      return;
+    }
+    const placed = placeForDraft(layout, hub, own, canvasSlot);
+    const into = placed.target ?? session;
     const loaded = load.isSuccess() && load.serverData.ok ? load.serverData.draft : null;
-    if (open.pageName !== entity.name || open.draftId !== draftId) {
+    if (into.snapshot().pageName !== entity.name || into.snapshot().draftId !== draftId) {
       // a cached answer will not re-run the effect below — open it here instead of waiting
       if (loaded && loaded.name === entity.name && loaded.id === draftId) {
-        session.openPage(loaded.name, loaded.id, loaded.doc);
+        into.openPage(loaded.name, loaded.id, loaded.doc);
       } else {
+        openTargetRef.current = placed.target;
         load.start!({ name: entity.name, draftId });
       }
     }
-    requestEditingLayout(draftId);
+    arrangeAround(placed.primary);
   };
 
   // editing opens THROUGH the session — an explicit "edit" on a draft loads its doc,
   // and a freshly created draft opens itself (createPageDraft returns { draftId, page });
-  // a fresh draft is the START of editing, so it asks for the editing arrangement too
+  // a fresh draft is the START of editing, so it is placed and arranged the same way
   useEffect(() => {
     if (load.isSuccess() && load.serverData.ok) {
       const { draft } = load.serverData;
-      session.openPage(draft.name, draft.id, draft.doc);
+      const into = openTargetRef.current ?? session;
+      openTargetRef.current = null;
+      into.openPage(draft.name, draft.id, draft.doc);
     }
   }, [load, session]);
   useEffect(() => {
     if (createDraft.isSuccess() && createDraft.serverData.ok) {
-      session.openPage(entity.name, createDraft.serverData.draftId, createDraft.serverData.page);
-      if (layout) layout.arrange(wantOf(own, canvasSlot), editingSlots.map((id) => wantOf(own, id)));
-      else windowEvents.emit(DOCK_ARRANGE_EVENT, { primary: canvasSlot, companions: editingSlots });
+      const placed = placeForDraft(layout, hub, own, canvasSlot);
+      (placed.target ?? session).openPage(entity.name, createDraft.serverData.draftId, createDraft.serverData.page);
+      arrangeAround(placed.primary);
     }
-  }, [createDraft, session, entity.name, canvasSlot, editingSlots, layout, own]);
+  }, [createDraft, session, entity.name, canvasSlot, editingSlots, layout, hub, own]);
 
   // TWO axes: the publish history (immutable versions, newest live) and the flat draft list
   const revisions = Object.entries(entity.meta.versions)

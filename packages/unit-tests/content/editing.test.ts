@@ -940,3 +940,21 @@ describe('EditingSessionHub: many sessions, one ACTIVE facade', () => {
     expect(notified, 'the active one speaks through the facade').toBe(1);
   });
 });
+
+describe('EditingSessionHub: the facade survives render-time capture', () => {
+  it('snapshot is ONE stable function that reads the session active at CALL time', () => {
+    // react's useSyncExternalStore caches the getSnapshot it was rendered with — a snapshot
+    // bound at property-access time would keep reading the pre-switch session forever, and
+    // every post-switch notify would look like "nothing changed" (the silent-bailout bug)
+    const hub = new EditingSessionHub();
+    const capturedBeforeSwitch = hub.active.snapshot;
+    expect(hub.active.snapshot, 'stable identity across accesses').toBe(capturedBeforeSwitch);
+
+    hub.sessionFor('one').openPage('home', 'draft-abcdef', page([node('card')]));
+    hub.activate('one');
+    const second = hub.sessionFor('two');
+    second.openPage('other', 'draft-other1', page([node('card')]));
+    hub.activate('two');
+    expect(capturedBeforeSwitch().pageName, 'the captured function follows the switch').toBe('other');
+  });
+});
