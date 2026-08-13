@@ -387,17 +387,19 @@ export default {
     if (denied) return denied;
 
     if (env.FILES) {
-      // a rebuild is in progress — EVERY request waits for it to finish, not just static ones
-      await waitUnlocked(env);
       // SSE is held by us: the connection is long-lived, the lock does not apply to it
       if (url.pathname === RELOAD_PATH) return sseReload(env);
-      // build status for the error overlay: stored NEXT TO the tree, so it survives a crash
+      // build status for the error overlay ANSWERS DURING A REBUILD TOO — reporting "a build is
+      // in progress / broken" is its whole purpose, and a status request parked on the lock
+      // stacks up with every page's poller until the browser's connection budget runs dry
       if (url.pathname === STATUS_PATH) {
         const res = await diskGet(env, 'dev.json');
         return new Response(res.ok ? res.body : '{"ok":true}', {
           headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' },
         });
       }
+      // a rebuild is in progress — every OTHER request waits for it to finish
+      await waitUnlocked(env);
       // self-description: a provider list derived from the REQUEST origin — works through a
       // tunnel too. Replaced `/__distrojs__/capabilities`: writable is no longer a flag but the
       // content provider's `put` operation.

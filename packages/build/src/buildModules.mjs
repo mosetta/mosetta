@@ -218,11 +218,21 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
       + '      };\n'
       + '    };\n'
       + "    var esc = function (s) { return String(s).replace(/[&<>]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]; }); };\n"
+      // one poll IN FLIGHT at a time, with a hard timeout: a slow dev (mid-rebuild, a wedged
+      // worker) must not accumulate a pending request per second per realm — stacked polls eat
+      // the browser's per-origin connection budget and starve every OTHER tab of the same dev
+      + '    var polling = false;\n'
       + '    var poll = function () {\n'
-      + "      fetch(new URL('__distrojs_dev__/status.json', base).href, { cache: 'no-store' })\n"
+      + '      if (polling) return;\n'
+      + '      polling = true;\n'
+      + "      var ctl = typeof AbortController === 'function' ? new AbortController() : null;\n"
+      + '      var bail = ctl ? setTimeout(function () { ctl.abort(); }, 4000) : null;\n'
+      + '      var done = function () { polling = false; if (bail) clearTimeout(bail); };\n'
+      + "      fetch(new URL('__distrojs_dev__/status.json', base).href, ctl ? { cache: 'no-store', signal: ctl.signal } : { cache: 'no-store' })\n"
       + '        .then(function (r) { return r.json(); })\n'
       + '        .then(show)\n'
-      + '        .catch(function () {});\n'
+      + '        .catch(function () {})\n'
+      + '        .then(done, done);\n'
       + '    };\n'
       + '    poll();\n'
       + '    setInterval(poll, 1000);\n'
@@ -256,6 +266,11 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
     format: 'iife', name: 'distrojsLoaderProlog', plugins: mode === 'production' ? [minifyChunk(engine)] : [],
   });
   const watchFiles = bundle.watchFiles.slice();
+  // the GENERATOR is part of the prolog's graph: the livereload/overlay snippet is authored
+  // right here as a string, invisible to rollup — without this line an edit to it would keep
+  // serving stale cached prologs (in-memory AND on-disk) until the cache is wiped by hand.
+  // Non-file realms (an in-browser build) skip it: a missing path stamps as a constant.
+  if (import.meta.url.startsWith('file:')) watchFiles.push(new URL(import.meta.url).pathname);
   await bundle.close();
   prologCache = {
     mode,

@@ -199,6 +199,10 @@ describe('dev single port', () => {
     // works when the build is broken); check that it is in the artifact and polls the status
     const prolog = await (await get(`/modules/${entities.find((e) => e.reference?.type === 'script').id}/system.js`)).text();
     expect(prolog.includes('__distrojs_dev__/status.json'), 'the dev prolog polls the status (error overlay)').toBe(true);
+    // ONE poll in flight, with a bail-out: stacked pending polls (a slow dev, several tabs)
+    // exhaust the browser's per-origin connection budget and starve every other tab
+    expect(prolog.includes('if (polling) return'), 'the poller keeps a single request in flight').toBe(true);
+    expect(prolog.includes('ctl.abort'), 'and gives up on a poll that hangs').toBe(true);
   });
 
   it('build failure: previous tree intact, lock released, reason in status', async () => {
