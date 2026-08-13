@@ -1111,8 +1111,16 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(fs.existsSync(draftFile), 'the draft became a version — its file is gone').toBe(false);
   });
 
-  it('dock arrangement persisted as a user preference', () => {
-    expect(dom.window.localStorage.getItem('distrojs-ui:workbench'), 'workbench arrangement in localStorage').toBeTruthy();
+  it('dock arrangement rides the address bar as a compact readable parameter', async () => {
+    const paramOf = () => new dom.window.URLSearchParams(dom.window.location.search).get('workbench');
+    await until('the ?workbench= parameter landed (the write is debounced)', () => paramOf() !== null);
+    // the parameter names the whole open editing set (the canvas matches as the authored panel
+    // OR through the reference dictionary — both spell "canvas")
+    await until('and it names the open editing set', () => {
+      const value = paramOf();
+      return value !== null && ['tree', 'palette', 'canvas', 'settings', 'pages'].every((id) => value.includes(id));
+    });
+    expect(dom.window.location.search.includes('%'), 'nothing percent-encodes — the address stays readable').toBe(false);
   });
 
   it('every tab row carries the editor\'s "+" — a fresh BLANK tab in that row', async () => {

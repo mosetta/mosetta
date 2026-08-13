@@ -13,6 +13,17 @@ export { Heading, Text, type IHeadingProps, type ITextProps } from './components
 export { Stack, stackVariants, type IStackProps } from './components/stack';
 export { editorForm } from './components/form';
 export {
+  serializeArrangement,
+  parseArrangement,
+  COMPONENT_TAB_PREFIX,
+  EMPTY_TAB_PREFIX,
+  type IArrangedTab,
+  type IArrangedGroup,
+  type IArrangedBranch,
+  type TArrangedNode,
+  type IArrangement,
+} from './dockArrangement';
+export {
   DockLayout,
   DockTab,
   DockTabRow,

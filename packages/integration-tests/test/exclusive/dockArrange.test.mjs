@@ -15,6 +15,7 @@ import { JSDOM } from 'jsdom';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { installResolver } from '@distrojs/runtime/resolver';
 import { createModuleLoader } from '@distrojs/runtime/module-loader';
+import { parseArrangement } from '@distrojs/ui';
 import { mountRoot } from '../harness/mountRoot.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -26,7 +27,7 @@ const HOLDER = '__distrojsModules__';
 const ROOT_REF = '_ns_online-store_t_component_n_main_v_0_0_1';
 const DOCK_REF = '_ns_distrojs-ui_t_component_n_dock_v_0_0_1';
 const TEXT_REF = '_ns_distrojs-ui_t_component_n_text_v_0_0_1';
-const STORAGE_KEY = 'distrojs-ui:arrange-e2e';
+const PARAM = 'arrange-e2e';
 
 describe('dock arrange (the offered left/center/right arrangement)', () => {
   // the same panel roles the workbench declares — content does not matter, the layout does
@@ -80,13 +81,16 @@ describe('dock arrange (the offered left/center/right arrangement)', () => {
   const arrange = (detail) => dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-arrange', { detail }));
   const focus = (slot) => dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot } }));
 
-  // the persisted layout is the honest structural witness (DOM pixels are all 0×0 in jsdom)
+  // the ADDRESS-recorded layout is the honest structural witness (DOM pixels are all 0×0 in
+  // jsdom, while dockview's serialized sizes — and so the recorded percents — stay honest);
+  // the write is debounced, so callers poll via until() before judging
+  const storedTree = () => parseArrangement(new dom.window.URLSearchParams(dom.window.location.search).get(PARAM));
   const storedColumns = () => {
-    const json = JSON.parse(dom.window.localStorage.getItem(STORAGE_KEY));
-    const leavesOf = (n) => (n.type === 'leaf' ? [n] : n.data.flatMap(leavesOf));
-    const grid = json.grid;
-    if (grid.root.type === 'leaf' || grid.orientation !== 'HORIZONTAL') return [leavesOf(grid.root)];
-    return grid.root.data.map(leavesOf);
+    const tree = storedTree();
+    if (!tree) return [];
+    const leavesOf = (node) => (node.kind === 'group' ? [node.tabs.map((tab) => tab.id)] : node.items.flatMap(leavesOf));
+    if (!tree.horizontal) return [tree.items.flatMap(leavesOf)];
+    return tree.items.map(leavesOf);
   };
 
   beforeAll(async () => {
@@ -128,14 +132,14 @@ describe('dock arrange (the offered left/center/right arrangement)', () => {
     arrange({ primary: 'canvas', companions: ['tree', 'palette', 'settings'] });
     await until('the working set appeared', () => ['Canvas', 'Tree', 'Palette', 'Settings'].every((t) => tabs().includes(t)));
 
+    await until('the address recorded three columns', () => storedColumns().length === 3);
     const columns = storedColumns();
-    expect(columns.length, 'three columns: left (pages+tree/palette), center (canvas), right (settings)').toBe(3);
     const [left, center, right] = columns;
     expect(left.length, 'the left column has two rows').toBe(2);
-    expect(left[0].data.views, 'the TOP row: pages with tree tabbed over it').toEqual(['pages', 'tree']);
-    expect(left[1].data.views, 'the BOTTOM row: the palette alone').toEqual(['palette']);
-    expect(center.flatMap((l) => l.data.views), 'the canvas is a NEIGHBOUR group, not a tab over pages').toEqual(['canvas']);
-    expect(right.flatMap((l) => l.data.views), 'settings started the right column').toEqual(['settings']);
+    expect(left[0], 'the TOP row: pages with tree tabbed over it').toEqual(['pages', 'tree']);
+    expect(left[1], 'the BOTTOM row: the palette alone').toEqual(['palette']);
+    expect(center.flat(), 'the canvas is a NEIGHBOUR group, not a tab over pages').toEqual(['canvas']);
+    expect(right.flat(), 'settings started the right column').toEqual(['settings']);
 
     expect(isActiveTab('Tree'), 'tree is the visible tab of its row').toBe(true);
     expect(isActiveGroup('Canvas'), 'and the canvas ends up the ACTIVE group').toBe(true);
@@ -174,20 +178,28 @@ describe('dock arrange (the offered left/center/right arrangement)', () => {
     arrange({ primary: 'canvas', companions: ['tree', 'palette', 'settings'] });
     await until('the working set came back', () => ['Canvas', 'Tree', 'Palette', 'Settings'].every((t) => tabs().includes(t)));
 
-    // geometric truth from the persisted grid: rectangles per group, whatever the nesting
+    // geometric truth from the ADDRESS-recorded grid: rectangles per group, whatever the
+    // nesting — percents of each branch, items without one splitting the remainder equally
+    await until('the address recorded the regrown set', () =>
+      ['canvas', 'tree', 'palette', 'settings', 'pages'].every((id) => storedColumns().flat(2).includes(id)));
     const boxes = [];
-    const json = JSON.parse(dom.window.localStorage.getItem(STORAGE_KEY));
-    const walk = (node, x, y, width, height, horizontal) => {
-      if (node.type === 'leaf') return boxes.push({ views: node.data.views, x, y, width, height });
+    const walk = (nodes, x, y, width, height, horizontal) => {
+      const declared = nodes.map((n) => n.sizePercent).filter((v) => v !== undefined);
+      const claimed = declared.reduce((sum, v) => sum + v, 0);
+      const loose = nodes.length - declared.length;
+      const fallback = loose > 0 ? Math.max(0, 100 - claimed) / loose : 0;
       let offset = 0;
-      for (const child of node.data) {
-        const size = child.size ?? 0;
-        if (horizontal) walk(child, x + offset, y, size, height, false);
-        else walk(child, x, y + offset, width, size, true);
-        offset += size;
+      for (const node of nodes) {
+        const extent = (horizontal ? width : height) * ((node.sizePercent ?? fallback) / 100);
+        const [nx, ny] = horizontal ? [x + offset, y] : [x, y + offset];
+        const [w, h] = horizontal ? [extent, height] : [width, extent];
+        if (node.kind === 'group') boxes.push({ views: node.tabs.map((tab) => tab.id), x: nx, y: ny, width: w, height: h });
+        else walk(node.items, nx, ny, w, h, !horizontal);
+        offset += extent;
       }
     };
-    walk(json.grid.root, 0, 0, json.grid.width, json.grid.height, json.grid.orientation === 'HORIZONTAL');
+    const tree = storedTree();
+    walk(tree.items, 0, 0, 100, 100, tree.horizontal);
     const boxOf = (view) => boxes.find((b) => b.views.includes(view));
     expect(boxOf('tree').views, 'tree tabs the pages group — the top of the left strip').toContain('pages');
     expect(boxOf('canvas').x, 'the canvas is a neighbour to the RIGHT of pages').toBeGreaterThan(boxOf('pages').x);

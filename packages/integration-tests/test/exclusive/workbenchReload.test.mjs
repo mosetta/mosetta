@@ -1,6 +1,8 @@
 // The RELOAD story: open drafts in two canvases, tear the workbench down and mount it afresh
 // (a new DI world — exactly what F5 gives), and the same drafts come back into the same canvas
-// tabs: the dock's LS preference restores the TABS, the ?canvas= address restores their CONTENT.
+// tabs: the ?workbench= arrangement parameter restores the TABS (ordinals included), the
+// ?canvas= address restores their CONTENT — the WHOLE workbench now lives in the address, so
+// the same URL on another machine is the same workspace.
 // Then the field report's scenario on top of the restored state: editing a THIRD draft must open
 // a THIRD canvas — the restored ones hold their own drafts and are neither vacant nor mirrors.
 import { createRequire } from 'node:module';
@@ -141,6 +143,9 @@ describe('workbench reload (open canvases survive it)', () => {
     await until('second draft got its own canvas', () => canvasTabs().length === 2);
     await until('the address carries both', () =>
       search().includes(`__sandbox__${DRAFTS[0]}`) && search().includes(`__sandbox__${DRAFTS[1]}`));
+    // the arrangement write is debounced behind the layout burst — the reload story needs the
+    // address CONSISTENT before tearing down (a real F5 reads whatever had landed, same deal)
+    await until('and the arrangement parameter caught up', () => search().includes('workbench='));
   });
 
   it('a RELOAD (fresh mount, same window) brings both canvases back with their drafts', async () => {
@@ -148,7 +153,7 @@ describe('workbench reload (open canvases survive it)', () => {
     rootEl.remove();
     await mountWorkbench();
 
-    await until('both canvas tabs restored from the layout preference', () => canvasTabs().length === 2);
+    await until('both canvas tabs restored from the arrangement parameter', () => canvasTabs().length === 2);
     await until('the active canvas got its draft back', () => rootEl.innerHTML.includes(`sandbox · ${DRAFTS[0].slice(0, 8)}`)
       || rootEl.innerHTML.includes(`sandbox · ${DRAFTS[1].slice(0, 8)}`));
     await until('and the address SURVIVED the reload', () =>

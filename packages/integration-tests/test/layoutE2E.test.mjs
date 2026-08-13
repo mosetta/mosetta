@@ -4,8 +4,8 @@
 //   build:  dock module + the dockview-react → dockview → dockview-core dependency chain become
 //           System artifacts; dockview's css ships as a SHARED unscoped entity (body{} neutralized);
 //   render: /bench page → three panels from settings, tree children fill panels BY SLOT, tabs
-//           carry titles, and the user's arrangement persists to localStorage (a preference,
-//           never content).
+//           carry titles, and the user's arrangement rides the address bar as a compact query
+//           parameter (a preference, never content).
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { MessageChannel } from 'node:worker_threads';
@@ -79,7 +79,6 @@ describe('distrojs-ui dock e2e', () => {
     });
     globalThis.window = dom.window;
     globalThis.document = dom.window.document;
-    globalThis.localStorage = dom.window.localStorage;
     if (!globalThis.MessageChannel) globalThis.MessageChannel = MessageChannel;
     // jsdom has no ResizeObserver (dockview watches host resize) — a no-op shim is enough: sizes
     // are 0 in jsdom anyway and dockview tolerates that
@@ -124,11 +123,19 @@ describe('distrojs-ui dock e2e', () => {
     expect(html.includes('Node settings'), 'inspector slot child (card) rendered').toBeTruthy();
   });
 
-  it('persists the arrangement to localStorage (preference, not content)', () => {
-    const stored = dom.window.localStorage.getItem('distrojs-ui:bench');
-    expect(stored, 'layout arrangement written to localStorage').toBeTruthy();
-    const arrangement = JSON.parse(stored);
-    expect(Object.keys(arrangement.panels ?? {}).sort(),
-      'stored arrangement covers exactly the settings panel set').toEqual(['canvas', 'explorer', 'inspector']);
+  it('persists the arrangement to the ADDRESS BAR (preference, not content)', async () => {
+    // the write is debounced behind the layout burst — poll the address until it lands
+    const paramOf = () => new dom.window.URLSearchParams(dom.window.location.search).get('bench');
+    const startedAt = Date.now();
+    while (paramOf() === null) {
+      if (Date.now() - startedAt > 10000) throw new Error(`TIMEOUT: no ?bench= parameter (search: ${dom.window.location.search})`);
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    const value = paramOf();
+    for (const id of ['explorer', 'canvas', 'inspector']) {
+      expect(value.includes(id), `the arrangement names the ${id} panel`).toBe(true);
+    }
+    // the compact grammar is query-legal RAW — a readable address is the point of the format
+    expect(dom.window.location.search.includes('%'), 'nothing percent-encodes').toBe(false);
   });
 });

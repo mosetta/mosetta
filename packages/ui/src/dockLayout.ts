@@ -80,6 +80,12 @@ export abstract class DockLayout {
   /** activate an OPEN tab by its id (see tabs()) */
   abstract activate(tabId: string): void;
 
+  /**
+   * Name an OPEN tab by its id. Content usually names its own tab (DockTab), but an INACTIVE
+   * address-restored tab never mounts its content — whoever restores it says what it holds.
+   */
+  abstract rename(tabId: string, title: string): void;
+
   /** every open tab with its content-reported meta */
   abstract tabs(): IDockTabInfo[];
 

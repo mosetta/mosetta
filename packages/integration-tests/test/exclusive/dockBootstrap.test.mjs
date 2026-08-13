@@ -1,9 +1,9 @@
 // The BOOTSTRAP chain: a page holding nothing but a dock and the blank-tab block winds itself up
 // by clicks — no authored panels at all. The empty content (workbenchEmpty) reads its situation
 // from the DI (overlay vs blank tab), derives the pages panel's reference from its OWN, and asks
-// the dock to open it as a COMPONENT tab; the opened reference persists in localStorage, so a
-// reload brings the same components back. No dev server: the pages panel fails its fetch
-// gracefully — the chain mechanics are what is pinned here.
+// the dock to open it as a COMPONENT tab; the opened reference rides the address bar's compact
+// arrangement parameter, so a reload brings the same components back. No dev server: the pages
+// panel fails its fetch gracefully — the chain mechanics are what is pinned here.
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { MessageChannel } from 'node:worker_threads';
@@ -24,7 +24,7 @@ const ROOT_REF = '_ns_online-store_t_component_n_main_v_0_0_1';
 const DOCK_REF = '_ns_distrojs-ui_t_component_n_dock_v_0_0_1';
 const EMPTY_REF = '_ns_distrojs-editor_t_component_n_workbenchEmpty_v_0_0_1';
 const PAGES_REF = '_ns_distrojs-editor_t_component_n_pagesPanel_v_0_0_1';
-const STORAGE_KEY = 'distrojs-ui:bootstrap-e2e';
+const PARAM = 'bootstrap-e2e';
 
 describe('dock bootstrap (a dock + a blank block wind up the workbench)', () => {
   const page = {
@@ -99,10 +99,11 @@ describe('dock bootstrap (a dock + a blank block wind up the workbench)', () => 
       || rootEl.innerHTML.includes('Loading pages'));
   });
 
-  it('the opened reference persists — a reload would bring the same component back', () => {
-    const stored = JSON.parse(dom.window.localStorage.getItem(STORAGE_KEY));
-    const componentTabs = Object.entries(stored.panels).filter(([id]) => id.startsWith('component:'));
-    expect(componentTabs.length, 'the dynamic tab is in the preference').toBe(1);
-    expect(componentTabs[0][1].params.reference, 'reference and all').toBe(PAGES_REF);
+  it('the opened reference persists in the ADDRESS — a reload would bring the same component back', async () => {
+    const paramOf = () => new dom.window.URLSearchParams(dom.window.location.search).get(PARAM);
+    await until('the address recorded the dynamic tab', () => paramOf() !== null);
+    // the whole story in one readable string: the component tab (ordinal 1, so ?canvas=-style
+    // parameters can keep keying on `component:1`) and the reference dictionary after `;`
+    expect(paramOf(), 'the ordinal and the reference, verbatim').toBe(`1*0;${PAGES_REF}`);
   });
 });

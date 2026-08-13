@@ -35,7 +35,7 @@ export interface IDockArrangeDetail {
  * One panel of the AUTHORED first-visit set: which CHILD subtree fills it (children carry no
  * slots — the dock's children are simply a list of potential tab contents), what the tab is
  * called and where its side is. Everything past the first visit is the user's arrangement and
- * dynamic tabs — both live in localStorage, references included.
+ * dynamic tabs — both ride the address bar's query parameter, references included.
  */
 export interface IDockPanel {
   /** the panel's stable id — what focus/arrange events and the layout preference key on */
@@ -53,10 +53,12 @@ export interface IDockPanel {
 
 export interface IDockSettings {
   /**
-   * The USER's arrangement (drag/resize/close/open-by-reference) persists under this localStorage
-   * key — layout is a preference, NOT content. The AUTHORED panel set comes from settings +
-   * children; an arrangement mentioning an unknown authored panel is discarded as stale, while
-   * dynamic tabs (blank ones and opened components) are legitimate at any time.
+   * The USER's arrangement (drag/resize/close/open-by-reference) rides the address bar as the
+   * QUERY PARAMETER of this name (compact grammar: @distrojs/ui dockArrangement) — layout is a
+   * preference the URL carries, NOT content. The AUTHORED panel set comes from settings +
+   * children; a stale tab naming an unknown authored panel dissolves on restore, while dynamic
+   * tabs (blank ones and opened components) are legitimate at any time. Two docks of one page
+   * must not share a name — they would fight over the parameter.
    */
   readonly storageKey: string;
   readonly panels: IDockPanel[];

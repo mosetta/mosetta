@@ -3,8 +3,10 @@
 // children with tabs), and at runtime ANY component may be opened by reference through the DI
 // contract — which is how a page holding nothing but a dock and a blank-tab block winds itself
 // up into a full workbench, click by click. The user's arrangement (drag/resize/close, dynamic
-// tabs with their references) persists in localStorage — a preference, never content. dockview's
-// css ships scoped like any module css.
+// tabs with their references) lives in the ADDRESS BAR — a compact query parameter named after
+// settings.storageKey (grammar: @distrojs/ui dockArrangement) — so it survives a browser restart,
+// rides a duplicated tab, and travels to another person as a link; localStorage did none of that.
+// dockview's css ships scoped like any module css.
 //
 // COOPERATION is optional on both sides (@distrojs/ui dock contract): the dock registers a
 // DockLayout manager in the page's DI and hands every panel a scoped DockTab (and every tab row a
@@ -14,18 +16,27 @@ import { defineComponentModule } from '@distrojs/react';
 import { ModuleTreeNodeRenderer, ProvideDiScope, useChildEntries, useDi, useDiScope, useSettings } from '@distrojs/react';
 import { BlockScope, DI_CONTAINER_TOKEN, DiContainer } from '@distrojs/di';
 import {
+  COMPONENT_TAB_PREFIX,
   DockLayout,
   DockTab,
   DockTabRow,
   DOCK_LAYOUT_TOKEN,
   DOCK_TAB_ROW_TOKEN,
   DOCK_TAB_TOKEN,
+  EMPTY_TAB_PREFIX,
+  IArrangedGroup,
+  IArrangedTab,
+  IArrangement,
   IDockComponent,
   IDockOpenOptions,
   IDockOpenable,
   IDockTabInfo,
   IDockWant,
+  TArrangedNode,
+  parseArrangement,
+  serializeArrangement,
 } from '@distrojs/ui';
+import { ensureQueryParams } from '@distrojs/runtime/dom';
 import {
   DockviewApi,
   DockviewPanelApi,
@@ -54,12 +65,6 @@ const SIDE_SIZE: Partial<Record<keyof typeof DIRECTION, { initialWidth?: number;
   right: { initialWidth: 320 },
   bottom: { initialHeight: 200 },
 };
-
-/** dynamic blank tabs live under this id prefix, outside the authored panel set */
-const EMPTY_TAB_PREFIX = 'empty:';
-
-/** dynamic component tabs (opened by reference) live under this one */
-const COMPONENT_TAB_PREFIX = 'component:';
 
 /** what a dockview panel's params say about its content */
 interface IPanelParams {
@@ -139,26 +144,129 @@ const refViewOf = (leaf: ISerializedLeaf) => leaf.data.activeView ?? leaf.data.v
 /** edges within half a unit are the same edge — serialized sizes are floats */
 const EDGE_EPSILON = 0.5;
 
-function storedArrangement(key: string, panels: IDockPanel[]): object | null {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return null;
-    const json = JSON.parse(raw) as { panels?: Record<string, { params?: IPanelParams }> } | null;
-    const stored = Object.entries(json?.panels ?? {});
-    const declared = new Set(panels.map((p) => p.id));
-    // the AUTHORED panel set comes from the editor; an arrangement naming an unknown authored
-    // panel is stale. A SUBSET is legitimate (closed and never-yet-opened panels are absent —
-    // discarding for that would resurrect every close), and DYNAMIC tabs — blank ones and
-    // components opened by reference — are legitimate at any time: that is the point of them.
-    if (stored.length === 0) return null;
-    const known = ([id, panel]: [string, { params?: IPanelParams }]): boolean => declared.has(id)
-      || id.startsWith(EMPTY_TAB_PREFIX)
-      || typeof panel.params?.reference === 'string';
-    if (stored.some((entry) => !known(entry))) return null;
-    return json;
-  } catch {
-    return null;
+// ---- the arrangement on the wire: dockview's serialized grid ↔ the neutral compact model
+// (@distrojs/ui dockArrangement) that the query parameter carries --------------------------------
+
+/** what the serialized grid travels beside — enough of dockview's toJSON to read references */
+interface ISerializedDock {
+  readonly grid: { readonly root: TSerializedNode; readonly orientation: unknown };
+  readonly panels?: Record<string, { readonly params?: IPanelParams }>;
+}
+
+/** the CURRENT layout as the neutral model — sizes become integer percents of each branch */
+function arrangementOf(api: DockviewApi): IArrangement {
+  const json = api.toJSON() as unknown as ISerializedDock;
+  const panelsMap = json.panels ?? {};
+
+  function tabOf(id: string, index: number, activeView: string | undefined): IArrangedTab {
+    const reference = panelsMap[id]?.params?.reference;
+    return {
+      id,
+      ...(reference ? { reference } : {}),
+      ...(index > 0 && id === activeView ? { active: true } : {}),
+    };
   }
+
+  function itemsOf(children: TSerializedNode[]): TArrangedNode[] {
+    // percents of the SIBLING total, not of the screen — jsdom realms measure everything as 0,
+    // in which case the sizes simply stay unsaid (equal shares on the way back)
+    const total = children.reduce((sum, child) => sum + (child.size ?? 0), 0);
+    return children.map((child) => {
+      const node: TArrangedNode = child.type === 'leaf'
+        ? { kind: 'group', tabs: child.data.views.map((id, index) => tabOf(id, index, child.data.activeView)) }
+        : { kind: 'branch', items: itemsOf(child.data) };
+      const percent = total > 0 && child.size !== undefined ? Math.round((child.size / total) * 100) : undefined;
+      return percent !== undefined && percent > 0 ? { ...node, sizePercent: percent } : node;
+    });
+  }
+
+  const root = json.grid.root;
+  return {
+    horizontal: String(json.grid.orientation) === 'HORIZONTAL',
+    items: itemsOf(root.type === 'branch' ? root.data : [root]),
+  };
+}
+
+/** sizes are nominal — dockview rescales a restored grid to the real container proportionally */
+const NOMINAL_EXTENT = 1000;
+
+/**
+ * The neutral model back as dockview's serialized grid, resolved against the AUTHORED panel set:
+ * a tab naming an unknown authored panel is stale and dissolves (a subset is legitimate — closed
+ * panels are simply absent), dynamic tabs are legitimate at any time. Null when nothing survives —
+ * the default layout is the answer then. Titles are placeholders here: content that cares names
+ * its own tab through the DockTab contract as soon as it mounts.
+ */
+function dockviewJsonOf(arrangement: IArrangement, panels: IDockPanel[], emptyChild: string | undefined): object | null {
+  const panelsOut: Record<string, { id: string; contentComponent: string; title: string; params: IPanelParams }> = {};
+  let groupSeq = 0;
+
+  function panelOf(tab: IArrangedTab): { id: string; contentComponent: string; title: string; params: IPanelParams } | null {
+    if (tab.id.startsWith(COMPONENT_TAB_PREFIX)) {
+      return tab.reference ? { id: tab.id, contentComponent: 'content', title: 'Tab', params: { reference: tab.reference } } : null;
+    }
+    if (tab.id.startsWith(EMPTY_TAB_PREFIX)) {
+      return emptyChild ? { id: tab.id, contentComponent: 'content', title: 'New tab', params: { child: emptyChild } } : null;
+    }
+    const authored = panels.find((p) => p.id === tab.id);
+    return authored ? { id: authored.id, contentComponent: 'content', title: authored.title, params: { child: authored.child } } : null;
+  }
+
+  function leafOf(group: IArrangedGroup, size: number): TSerializedNode | null {
+    const views: string[] = [];
+    let activeView: string | undefined;
+    for (const tab of group.tabs) {
+      const panel = panelOf(tab);
+      if (!panel) continue;
+      panelsOut[panel.id] = panel;
+      views.push(panel.id);
+      if (tab.active) activeView = panel.id;
+    }
+    if (views.length === 0) return null;
+    groupSeq += 1;
+    return { type: 'leaf', size, data: { views, activeView: activeView ?? views[0], id: String(groupSeq) } };
+  }
+
+  /** declared percents normalized into fractions — a hand-mangled sum still fills the extent */
+  function fractionsOf(items: readonly TArrangedNode[]): number[] {
+    const declared = items.flatMap((item) => (item.sizePercent === undefined ? [] : [item.sizePercent]));
+    const claimed = declared.reduce((sum, value) => sum + value, 0);
+    const loose = items.length - declared.length;
+    const remainder = 100 - claimed;
+    const fallback = loose === 0 ? 0 : (remainder > 0 ? remainder / loose : (declared.length > 0 ? claimed / declared.length : 1));
+    const weights = items.map((item) => item.sizePercent ?? fallback);
+    const total = weights.reduce((sum, value) => sum + value, 0) || 1;
+    return weights.map((weight) => weight / total);
+  }
+
+  function buildItems(items: readonly TArrangedNode[], horizontal: boolean, width: number, height: number): TSerializedNode[] {
+    const extent = horizontal ? width : height;
+    const fractions = fractionsOf(items);
+    const nodes: TSerializedNode[] = [];
+    items.forEach((item, index) => {
+      const size = fractions[index] * extent;
+      if (item.kind === 'group') {
+        const leaf = leafOf(item, size);
+        if (leaf) nodes.push(leaf);
+        return;
+      }
+      const data = buildItems(item.items, !horizontal, horizontal ? size : width, horizontal ? height : size);
+      if (data.length > 0) nodes.push({ type: 'branch', size, data });
+    });
+    return nodes;
+  }
+
+  const data = buildItems(arrangement.items, arrangement.horizontal, NOMINAL_EXTENT, NOMINAL_EXTENT);
+  if (data.length === 0) return null;
+  return {
+    grid: {
+      root: { type: 'branch', data, size: NOMINAL_EXTENT },
+      width: NOMINAL_EXTENT,
+      height: NOMINAL_EXTENT,
+      orientation: arrangement.horizontal ? 'HORIZONTAL' : 'VERTICAL',
+    },
+    panels: panelsOut,
+  };
 }
 
 // ---- the DI face of the dock (@distrojs/ui contract) -------------------------------------------
@@ -226,6 +334,10 @@ class DefaultDockLayout extends DockLayout {
 
   activate(tabId: string): void {
     this.api?.getPanel(tabId)?.api.setActive();
+  }
+
+  rename(tabId: string, title: string): void {
+    this.api?.getPanel(tabId)?.api.setTitle(title);
   }
 
   tabs(): IDockTabInfo[] {
@@ -601,8 +713,24 @@ export default defineComponentModule<IDockSettings>({
   Component() {
     const settings = useSettings<IDockSettings>();
     const { storageKey, panels } = settings;
-    const key = `distrojs-ui:${storageKey}`;
     const apiRef = useRef<DockviewApi | null>(null);
+    // one address write per SETTLED layout: dockview streams change events through a drag-resize,
+    // and browsers throttle replaceState — the trailing debounce writes once the mouse rests.
+    // UNMOUNT is a hard stop: dockview disposes panels one by one, and a write caught mid-burst
+    // would record a half-dismantled chimera over the user's real arrangement. Whichever cleanup
+    // order react picks, one of the two guards kills the write: the flag stops new scheduling
+    // (parent cleaned first), the clearTimeout cancels a scheduled one (child cleaned first).
+    const recordTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const unmounted = useRef(false);
+    useEffect(() => {
+      // the setup RESETS the flag: a dev-mode double-invoked effect (mount → cleanup → mount)
+      // would otherwise leave it stuck and silence every write of the component's whole life
+      unmounted.current = false;
+      return () => {
+        unmounted.current = true;
+        if (recordTimer.current !== null) clearTimeout(recordTimer.current);
+      };
+    }, []);
     const di = useDi(DI_CONTAINER_TOKEN);
     // the manager exists (and sits in the DI) from the dock's FIRST render — before dockview
     // renders a single panel — so every panel's first render already finds its DockTab; the
@@ -646,8 +774,8 @@ export default defineComponentModule<IDockSettings>({
 
     // The dock renders LIVE in a preview realm too: the iframe isolation makes
     // self-instantiation safe — the recursion breaker is the CANVAS (no preview-in-preview).
-    // Caveat: same-origin iframes share localStorage, so previewing the workbench itself
-    // reads/writes the same arrangement key — same workbench, same preference, accepted.
+    // The arrangement parameter lands on the REALM's own address (an iframe writes its own URL),
+    // so a previewed dock can never write over the arrangement of the workbench previewing it.
     return (
       // theme via the v7 PROP — DockviewReact stamps its own theme class on the inner shell,
       // which would override any class we put on this wrapper (the default is abyss/dark)
@@ -659,16 +787,26 @@ export default defineComponentModule<IDockSettings>({
                        onReady={({ api }) => {
                          apiRef.current = api;
                          manager.attach(api, settings);
+                         const query = ensureQueryParams(di);
                          // subscribe BEFORE building: the initial arrangement (default or restored) is itself
                          // a burst of layout-change events — subscribing after would persist nothing until the
                          // first user drag
                          api.onDidLayoutChange(() => {
-                           try {
-                             window.localStorage.setItem(key, JSON.stringify(api.toJSON()));
-                           } catch { /* storage may be unavailable (private mode) — layout just won't persist */ }
+                           if (recordTimer.current !== null) clearTimeout(recordTimer.current);
+                           if (!unmounted.current) {
+                             recordTimer.current = setTimeout(() => {
+                               recordTimer.current = null;
+                               if (unmounted.current) return;
+                               // a closed-out dock serializes to null and the parameter LEAVES
+                               // the address — emptiness is a dead end, not a preference; the
+                               // next visit gets the default layout as the way back
+                               query?.set(storageKey, serializeArrangement(arrangementOf(api)));
+                             }, 400);
+                           }
                            manager.notifyChanged();
                          });
-                         const stored = storedArrangement(key, panels);
+                         const wire = query ? parseArrangement(query.get(storageKey)) : null;
+                         const stored = wire ? dockviewJsonOf(wire, panels, settings.emptyChild) : null;
                          if (stored) {
                            try {
                              api.fromJSON(stored as Parameters<DockviewApi['fromJSON']>[0]);

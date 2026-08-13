@@ -54,6 +54,24 @@ export abstract class QueryParams {
   abstract set(name: string, value: string | null): void;
 }
 
+/**
+ * URLSearchParams SERIALIZES conservatively (form-urlencoding): it percent-encodes every character
+ * outside `A-Za-z0-9*-._`, turning a value like `20:(tree,palette)` into `20%3A%28tree%2C...` in
+ * the address bar — three times the length and none of the readability. RFC 3986 allows far more
+ * in a query RAW, and URLSearchParams DECODES those characters just fine, so writing goes through
+ * this minimal encoder instead: encodeURIComponent, with the query-legal punctuation restored.
+ * `+` stays out of the friendly set on purpose — a raw `+` form-decodes to a space.
+ */
+function queryText(part: string): string {
+  return encodeURIComponent(part)
+    .replace(/%2C/gi, ',')
+    .replace(/%3A/gi, ':')
+    .replace(/%3B/gi, ';')
+    .replace(/%40/gi, '@')
+    .replace(/%2F/gi, '/')
+    .replace(/%7E/gi, '~');
+}
+
 class LocationQueryParams extends QueryParams {
   constructor(private readonly host: Window & typeof globalThis) {
     super();
@@ -65,9 +83,17 @@ class LocationQueryParams extends QueryParams {
 
   set(name: string, value: string | null): void {
     const url = new this.host.URL(this.host.location.href);
-    if (value === null) url.searchParams.delete(name);
-    else url.searchParams.set(name, value);
-    if (url.href !== this.host.location.href) this.host.history.replaceState(this.host.history.state, '', url.href);
+    const params = new this.host.URLSearchParams(url.search);
+    if (value === null) params.delete(name);
+    else params.set(name, value);
+    url.search = [...params].map(([key, item]) => `${queryText(key)}=${queryText(item)}`).join('&');
+    if (url.href === this.host.location.href) return;
+    try {
+      this.host.history.replaceState(this.host.history.state, '', url.href);
+    } catch {
+      // some browsers throttle replaceState (Safari: ~100 per 30s) and THROW past the limit —
+      // the address is a convenience, never correctness, so a dropped write stays dropped
+    }
   }
 }
 

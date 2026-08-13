@@ -3,7 +3,7 @@ import { windowEvents } from '@distrojs/runtime/dom';
 import { useServerAction } from '@distrojs/react/server-action';
 import { useComponent, useDi, useDiOptional, useSettings } from '@distrojs/react';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
-import { DockLayout, IDockWant, DOCK_LAYOUT_TOKEN } from '@distrojs/ui';
+import { DockLayout, IDockWant, DOCK_LAYOUT_TOKEN, DOCK_TAB_TOKEN } from '@distrojs/ui';
 import { siblingReference } from '../content/moduleSiblings';
 import './pagesPanel.css';
 import { useEffect, useRef } from 'react';
@@ -231,6 +231,9 @@ function PagesPanel() {
   const { canvasSlot = DEFAULT_CANVAS_SLOT, editingSlots = DEFAULT_EDITING_SLOTS } = useSettings<IPagesPanelSettings>();
   const layout = useDiOptional(DOCK_LAYOUT_TOKEN);
   const own = useComponent().reference;
+  const tab = useDiOptional(DOCK_TAB_TOKEN);
+  // an address-restored reference-tab carries a placeholder title — content names its own tab
+  useEffect(() => tab?.rename('Pages'), [tab]);
 
   if (pages.isLoading()) return <div className="pages-panel pages-panel__loading">Loading pages…</div>;
   if (pages.isError()) {

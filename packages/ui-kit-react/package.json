@@ -9,6 +9,7 @@
   "dependencies": {
     "@distrojs/di": "workspace:*",
     "@distrojs/react": "workspace:*",
+    "@distrojs/runtime": "workspace:*",
     "@distrojs/ui": "workspace:*",
     "@types/react": "*",
     "dockview-react": "^7.0.2",

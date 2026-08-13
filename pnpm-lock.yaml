@@ -464,6 +464,9 @@ importers:
       '@distrojs/react':
         specifier: workspace:*
         version: link:../react
+      '@distrojs/runtime':
+        specifier: workspace:*
+        version: link:../runtime
       '@distrojs/ui':
         specifier: workspace:*
         version: link:../ui

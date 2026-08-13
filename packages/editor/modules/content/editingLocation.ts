@@ -1,8 +1,8 @@
 // The OPEN CANVASES in the address bar: `?canvas=<tabId>__<page>__<draftId>~…` — so a reload
-// brings the same drafts back into the same canvas tabs. The dock's own layout preference (LS)
-// restores the TABS; this restores their CONTENT: each entry's session is keyed by the tab id
-// before any canvas mounts, the draft is loaded into it, and the mounting canvas simply picks
-// its session up. A workbench service like the autosave: armed by whoever touches the session
+// brings the same drafts back into the same canvas tabs. The dock's own arrangement parameter
+// restores the TABS (ordinals included — the ids here key on them); this restores their CONTENT:
+// each entry's session is keyed by the tab id before any canvas mounts, the draft is loaded into
+// it, and the mounting canvas simply picks its session up. A workbench service like the autosave: armed by whoever touches the session
 // first, owned by no panel, real workbench only.
 import { DiContainer, SingleDiToken } from '@distrojs/di';
 import {
@@ -124,12 +124,21 @@ export class EditingLocation {
     const manager = this.di.getByToken(SERVER_DATA_MANAGER);
     const canvasReference = siblingReference(this.reference, 'canvas');
     let firstTab: string | null = null;
+    // ids this restore has already given out: a fresh canvas takes the lowest free ordinal,
+    // which may be exactly a LATER entry's tab id — without the guard that entry would adopt
+    // the freshly created tab and two drafts would fight over one session
+    const claimed = new Set<string>();
     for (const entry of entries) {
-      const tabId: string | null = layout.tabs().some((tab) => tab.id === entry.tabId)
+      const found = !claimed.has(entry.tabId) && layout.tabs().some((tab) => tab.id === entry.tabId);
+      const tabId: string | null = found
         ? entry.tabId
         : layout.openComponent({ reference: canvasReference, title: 'Canvas' }, { fresh: true, beside: firstTab ?? undefined });
       if (!tabId) continue;
+      claimed.add(tabId);
       firstTab ??= tabId;
+      // an INACTIVE restored tab never mounts its canvas, so nothing would name it — the entry
+      // knows what the tab holds; the mounting canvas refines the title to the same words
+      layout.rename(tabId, `Canvas · ${entry.page}`);
       const session = this.hub.sessionFor(tabId);
       if (session.snapshot().draftId === entry.draftId) continue;
       const handle: IServerDataHandle<TLoadOutput, TLoadInput> = manager.createManual<TLoadInput, TLoadOutput>({
