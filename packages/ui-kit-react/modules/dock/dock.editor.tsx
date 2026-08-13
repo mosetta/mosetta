@@ -25,8 +25,8 @@ export default defineEditorModule({
       id: 'dock',
       reference: '_ns_distrojs-ui_t_component_n_dock_v_0_0_1',
       settings: {
-        // NOT 'workbench': the specimen writes its own preview-realm address, but a distinct
-        // name keeps it honest even if the two ever meet on one URL
+        // NOT 'workbench': a preview realm never persists at all, but a distinct name keeps
+        // the specimen honest even if it ever renders outside one
         storageKey: 'preview',
         panels: [
           { slot: 'main', title: 'Content', dock: 'center' },

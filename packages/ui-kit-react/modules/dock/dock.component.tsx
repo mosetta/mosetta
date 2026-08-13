@@ -37,6 +37,7 @@ import {
   serializeArrangement,
 } from '@distrojs/ui';
 import { ensureQueryParams } from '@distrojs/runtime/dom';
+import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
 import {
   DockviewApi,
   DockviewPanelApi,
@@ -774,8 +775,8 @@ export default defineComponentModule<IDockSettings>({
 
     // The dock renders LIVE in a preview realm too: the iframe isolation makes
     // self-instantiation safe — the recursion breaker is the CANVAS (no preview-in-preview).
-    // The arrangement parameter lands on the REALM's own address (an iframe writes its own URL),
-    // so a previewed dock can never write over the arrangement of the workbench previewing it.
+    // A preview realm does not persist at all (see onReady): its address is a preview URL with
+    // a token, and scribbling a parameter onto it would mutate an address the dock does not own.
     return (
       // theme via the v7 PROP — DockviewReact stamps its own theme class on the inner shell,
       // which would override any class we put on this wrapper (the default is abyss/dark)
@@ -787,7 +788,11 @@ export default defineComponentModule<IDockSettings>({
                        onReady={({ api }) => {
                          apiRef.current = api;
                          manager.attach(api, settings);
-                         const query = ensureQueryParams(di);
+                         // a PREVIEW realm neither restores nor records: its address is a
+                         // preview URL with a token — not the user's workspace address — and
+                         // a previewed dock is an ephemeral specimen, not a preference holder
+                         const preview = di.hasByToken(PREVIEW_TYPE_TOKEN) && di.getByToken(PREVIEW_TYPE_TOKEN) !== null;
+                         const query = preview ? null : ensureQueryParams(di);
                          // subscribe BEFORE building: the initial arrangement (default or restored) is itself
                          // a burst of layout-change events — subscribing after would persist nothing until the
                          // first user drag
