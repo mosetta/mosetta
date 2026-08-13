@@ -1057,6 +1057,64 @@ describe('EditingSessionHub: the SELECTION facade follows the last pick, not the
   });
 });
 
+describe('EditingSessionHub: hover BORROWS the focus, the release returns it to the anchor', () => {
+  // the invariant: at rest (the pointer over no canvas) the tree shows the canvas of the
+  // SELECTED node — a hover shows another canvas only for as long as the pointer stays there
+
+  function hubWithAnchorOnOne() {
+    const hub = new EditingSessionHub();
+    hub.sessionFor('one').openPage('home', 'draft-abcdef', page([node('card')]));
+    hub.sessionFor('two').openPage('other', 'draft-other1', page([node('badge')]));
+    hub.sessionFor('one').selectNode('card'); // the pick anchors one
+    hub.activate('one');
+    return hub;
+  }
+
+  it('borrow switches the active facade; the release lands it on the selection anchor', () => {
+    const hub = hubWithAnchorOnOne();
+    hub.borrow('two');
+    expect(hub.activeKey(), 'the tree follows the hover').toBe('two');
+    expect(hub.active.snapshot().pageName).toBe('other');
+    hub.release('two');
+    expect(hub.activeKey(), 'the leave hands the focus back to the selection').toBe('one');
+    expect(hub.active.snapshot().selectedNodeId).toBe('card');
+  });
+
+  it('a deliberate activation while borrowed cancels the loan — the release keeps it', () => {
+    const hub = hubWithAnchorOnOne();
+    hub.borrow('two');
+    hub.activate('two'); // a pointerdown in the second canvas
+    hub.release('two');
+    expect(hub.activeKey(), 'deliberate focus survives the pointer leaving').toBe('two');
+  });
+
+  it('releasing an unborrowed focus is a no-op', () => {
+    const hub = hubWithAnchorOnOne();
+    hub.activate('two');
+    hub.release('two');
+    expect(hub.activeKey()).toBe('two');
+    hub.release('one');
+    expect(hub.activeKey()).toBe('two');
+  });
+
+  it('a pick INSIDE the borrowed canvas keeps it after the release — the anchor moved there', () => {
+    const hub = hubWithAnchorOnOne();
+    hub.borrow('two');
+    hub.sessionFor('two').selectNode('badge');
+    hub.release('two');
+    expect(hub.activeKey(), 'the loan resolved into ownership').toBe('two');
+  });
+
+  it('crossing canvases out of order: a later borrow is not undone by an earlier release', () => {
+    const hub = hubWithAnchorOnOne();
+    hub.sessionFor('three').openPage('third', 'draft-third1', page([node('card')]));
+    hub.sessionFor('one').selectNode('card'); // anchor back to one after the open
+    hub.borrow('three');
+    hub.release('two'); // a stale leave from a canvas that is not the borrower
+    expect(hub.activeKey(), 'the stale release changed nothing').toBe('three');
+  });
+});
+
 describe('EditingSessionHub: one blue block per workspace (retireSelection is not an act)', () => {
   it('a quiet surrender clears the blue selection and moves NO anchor', () => {
     const hub = new EditingSessionHub();

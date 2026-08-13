@@ -877,12 +877,33 @@ export class EditingSessionHub {
     return fresh;
   }
 
+  /** the key hover-borrowed the focus for; null whenever the activation was deliberate */
+  private borrowedKey: string | null = null;
+
   /** make `key`'s session the ACTIVE one — the facade switches and tells every subscriber */
   activate(key: string): void {
+    this.borrowedKey = null;
     const before = this.currentSession();
     const target = this.sessionFor(key);
     this.currentKey = key;
     if (target !== before) this.notifyActive();
+  }
+
+  /**
+   * Hover BORROWS the focus rather than taking it: the session activates like any other, but
+   * the activation is marked a LOAN — when the pointer leaves the canvas without a deliberate
+   * act having happened (release), the focus goes home to the selection anchor. The invariant
+   * this buys: at rest, the tree shows the canvas of the selected node.
+   */
+  borrow(key: string): void {
+    this.activate(key);
+    this.borrowedKey = key;
+  }
+
+  /** the pointer left `key`'s canvas: a focus still on loan for it returns to the anchor */
+  release(key: string): void {
+    if (this.borrowedKey !== key) return;
+    this.activate(this.selectionKey);
   }
 
   activeKey(): string {
@@ -914,6 +935,7 @@ export class EditingSessionHub {
     this.seenStamps.delete(session);
     this.watchers.get(session)?.();
     this.watchers.delete(session);
+    if (this.borrowedKey === key) this.borrowedKey = null;
     if (this.sessions.size === 0) {
       const fresh = new EditingSession();
       this.sessions.set(DEFAULT_EDITING_SESSION_KEY, fresh);

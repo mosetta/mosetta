@@ -61,7 +61,13 @@ export function useSelectionEditingSession(): { session: EditingSession; state: 
  * canvas the active one. Outside a hub-aware realm (preview environments, no dock) everything
  * falls back to the plain shared session.
  */
-export function useCanvasEditingSession(): { session: EditingSession; state: IEditingState; markInteractive: () => void } {
+export function useCanvasEditingSession(): {
+  session: EditingSession;
+  state: IEditingState;
+  markInteractive: () => void;
+  markHovered: () => void;
+  markLeft: () => void;
+} {
   const di = useDi(DI_CONTAINER_TOKEN);
   const reference = useComponent().reference;
   const globalSession = ensureEditingSession(di);
@@ -95,6 +101,15 @@ export function useCanvasEditingSession(): { session: EditingSession; state: IEd
   const markInteractive = useCallback(() => {
     if (hub && tab) hub.activate(tab.id);
   }, [hub, tab]);
+  // the hover pair: pointing at this canvas BORROWS the focus (tree follows while it lasts),
+  // leaving returns a still-borrowed focus to the selection anchor — at rest the tree shows
+  // the canvas of the selected node, not the last one the pointer happened to cross
+  const markHovered = useCallback(() => {
+    if (hub && tab) hub.borrow(tab.id);
+  }, [hub, tab]);
+  const markLeft = useCallback(() => {
+    if (hub && tab) hub.release(tab.id);
+  }, [hub, tab]);
   const state = useSyncExternalStore(session.subscribe, session.snapshot, session.snapshot);
-  return { session, state, markInteractive };
+  return { session, state, markInteractive, markHovered, markLeft };
 }

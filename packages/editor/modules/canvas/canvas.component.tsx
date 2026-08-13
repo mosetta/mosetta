@@ -698,7 +698,7 @@ function ActionBar({ inspecting, canCopy, canPaste, canUndo, canRedo, onRestart,
 function Canvas() {
   // the canvas's OWN session, scoped to its dock tab — the rest of the workbench follows the
   // ACTIVE one through the hub's facade
-  const { session, state, markInteractive } = useCanvasEditingSession();
+  const { session, state, markInteractive, markHovered, markLeft } = useCanvasEditingSession();
   const notices = noticesOf(useDi(DI_CONTAINER_TOKEN));
   const { paletteSlot = DEFAULT_PALETTE_SLOT } = useSettings<ICanvasSettings>();
   const preview = useIsPreviewMode();
@@ -752,12 +752,13 @@ function Canvas() {
     session.selectNode(nodeId);
   }, [session, markInteractive]);
 
-  // hovering IS focus: pointing into this canvas makes it the active one (the tree follows), and
-  // the hovered node travels into the session so the tree can wear its pale highlight
+  // hovering BORROWS the focus: pointing into this canvas makes it the active one (the tree
+  // follows) for as long as the pointer stays — leaving hands the focus back to the selection
+  // anchor. The hovered node also travels into the session for the tree's pale highlight.
   const onHover = useCallback((nodeId: string | null) => {
-    markInteractive();
+    markHovered();
     session.hoverNode(nodeId);
-  }, [session, markInteractive]);
+  }, [session, markHovered]);
 
   const pattern = (state.doc as { pattern?: string } | null)?.pattern ?? '/';
   // previewToken: the token carries the draft identity; the PATH stays the page's real
@@ -1053,11 +1054,15 @@ function Canvas() {
     <div className={`canvas-view dock-panel-flush${fullscreen ? ' canvas-view--fullscreen' : ''}`}
          data-canvas={state.pageName ?? undefined}
          data-fullscreen={fullscreen || undefined}
-         /* a pointer inside THIS canvas makes it the last interactive one — the tree and the
-              hotkeys follow it through the hub's active facade (the settings follow the last
-              SELECTION instead). Leaving takes the pale tree highlight along. */
+         /* a pointerDOWN inside this canvas is deliberate — the focus stays; a mere hover only
+              BORROWS it (markHovered), and the leave returns a still-borrowed focus to the
+              selection anchor (markLeft), taking the pale tree highlight along */
          onPointerDownCapture={markInteractive}
-         onPointerLeave={() => session.hoverNode(null)}>
+         onPointerEnter={markHovered}
+         onPointerLeave={() => {
+           session.hoverNode(null);
+           markLeft();
+         }}>
       {/* the BUTTON shows the toggle's own state, not the full-screen override — leaving full
             screen puts the editor back exactly as it was found */}
       <ActionBar inspecting={state.inspecting}

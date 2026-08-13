@@ -1043,6 +1043,23 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('its blue selection surrendered to the pick in the second', () => q('[data-node-id][data-selected]') === null);
     expect(q(`[data-settings-form="node-1"][data-settings-draft="${otherId}"]`),
       'and the surrender moved no anchor — the settings kept the real pick').toBeTruthy();
+
+    // FOCUS IS A LOAN: the selection lives in the SECOND canvas, so hovering the first shows
+    // its tree only while the pointer stays — the leave (no pick made here) hands the tree to
+    // the canvas of the selection, even though no pointer has entered it
+    await connectFakePreview([]);
+    agentPort.postMessage({ t: 'hover', nodeId: 'node-1' });
+    // the pale wash is the proof the hover LANDED (postMessage is a macrotask) — only then is
+    // the focus on loan, and only then does the leave have anything to return
+    await until('the hover reached the first canvas — its tree row washed pale', () =>
+      q('[data-node-id="node-1"][data-hovered]') !== null
+      && rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
+    q('[data-canvas="sandbox"]').dispatchEvent(new dom.window.MouseEvent('pointerout', {
+      bubbles: true,
+      relatedTarget: dom.window.document.body,
+    }));
+    await until('at rest the tree lands on the canvas of the SELECTION', () =>
+      rootEl.innerHTML.includes(`sandbox · ${otherId.slice(0, 8)}`));
   });
 
   it('a THIRD draft (another page) gets a third canvas — the occupied ones are not touched', async () => {
