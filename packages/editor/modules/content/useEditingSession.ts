@@ -80,6 +80,18 @@ export function useCanvasEditingSession(): { session: EditingSession; state: IEd
     hub.activate(tab.id);
     return tab.onDidActivate(() => hub.activate(tab.id));
   }, [hub, tab]);
+  // ONE blue block per workspace: this canvas watches the selection anchor, and the moment the
+  // anchor lives elsewhere (a pick happened in another canvas) it SURRENDERS its own blue
+  // selection — quietly (retireSelection carries no act stamp), or the anchor would be stolen
+  // right back by the surrender itself
+  useEffect(() => {
+    if (!hub || !tab) return;
+    const surrender = (): void => {
+      if (hub.anchorKey() !== tab.id) hub.peek(tab.id)?.retireSelection();
+    };
+    surrender();
+    return hub.selection.subscribe(surrender);
+  }, [hub, tab]);
   const markInteractive = useCallback(() => {
     if (hub && tab) hub.activate(tab.id);
   }, [hub, tab]);

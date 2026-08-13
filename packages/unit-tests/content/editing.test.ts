@@ -1057,6 +1057,82 @@ describe('EditingSessionHub: the SELECTION facade follows the last pick, not the
   });
 });
 
+describe('EditingSessionHub: one blue block per workspace (retireSelection is not an act)', () => {
+  it('a quiet surrender clears the blue selection and moves NO anchor', () => {
+    const hub = new EditingSessionHub();
+    const first = hub.sessionFor('one');
+    first.openPage('home', 'draft-abcdef', page([node('card')]));
+    first.selectNode('card');
+    const second = hub.sessionFor('two');
+    second.openPage('other', 'draft-other1', page([node('badge')]));
+    second.selectNode('badge');
+    expect(hub.selection.snapshot().selectedNodeId, 'the pick anchored the second').toBe('badge');
+
+    // the first canvas sees the anchor elsewhere and lets go — the anchor must NOT come back
+    first.retireSelection();
+    expect(first.snapshot().selectedNodeId, 'the blue left the first session').toBeNull();
+    expect(first.snapshot().selectedSlot).toBeNull();
+    expect(hub.selection.snapshot().selectedNodeId, 'the anchor stayed with the real pick').toBe('badge');
+    expect(hub.anchorKey()).toBe('two');
+  });
+});
+
+describe('EditingSessionHub: a closed canvas retires its session', () => {
+  it('retiring the ACTIVE and ANCHORED session falls back to a remaining one with a doc', () => {
+    const hub = new EditingSessionHub();
+    hub.sessionFor('one').openPage('home', 'draft-abcdef', page([node('card')]));
+    const second = hub.sessionFor('two');
+    second.openPage('other', 'draft-other1', page([node('badge')]));
+    hub.activate('two');
+    expect(hub.anchorKey(), 'the open anchored the second').toBe('two');
+
+    let activeTicks = 0;
+    let selectionTicks = 0;
+    hub.active.subscribe(() => {
+      activeTicks += 1;
+    });
+    hub.selection.subscribe(() => {
+      selectionTicks += 1;
+    });
+    hub.retire('two');
+
+    expect(hub.keys()).toEqual(['one']);
+    expect(hub.activeKey(), 'the tree lands on the canvas that is left').toBe('one');
+    expect(hub.active.snapshot().pageName).toBe('home');
+    expect(hub.selection.snapshot().pageName, 'the settings follow the same fallback').toBe('home');
+    expect(activeTicks).toBeGreaterThan(0);
+    expect(selectionTicks).toBeGreaterThan(0);
+    // the retired session is nobody's story now — its late changes wake no facade
+    activeTicks = 0;
+    second.selectNode('badge');
+    expect(activeTicks).toBe(0);
+    expect(hub.anchorKey(), 'nor does a late pick in it move the anchor').toBe('one');
+  });
+
+  it('the LAST session leaving re-seeds an empty default — the placeholders\' state', () => {
+    const hub = new EditingSessionHub();
+    hub.sessionFor('one').openPage('home', 'draft-abcdef', page([node('card')]));
+    hub.activate('one');
+    hub.retire('one');
+    expect(hub.keys()).toEqual(['default']);
+    expect(hub.active.snapshot().doc, 'no doc: the tree shows its placeholder').toBeNull();
+    expect(hub.selection.snapshot().doc, 'and so do the settings').toBeNull();
+  });
+
+  it('retiring a bystander session touches neither facade', () => {
+    const hub = new EditingSessionHub();
+    hub.sessionFor('one').openPage('home', 'draft-abcdef', page([node('card')]));
+    hub.activate('one');
+    const second = hub.sessionFor('two');
+    second.openPage('other', 'draft-other1', page([node('badge')]));
+    hub.sessionFor('one').selectNode('card'); // the anchor comes back to one
+    hub.retire('two');
+    expect(hub.activeKey()).toBe('one');
+    expect(hub.anchorKey()).toBe('one');
+    expect(hub.selection.snapshot().selectedNodeId).toBe('card');
+  });
+});
+
 describe('EditingSessionHub: the facade survives render-time capture', () => {
   it('snapshot is ONE stable function that reads the session active at CALL time', () => {
     // react's useSyncExternalStore caches the getSnapshot it was rendered with — a snapshot

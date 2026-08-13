@@ -1035,6 +1035,14 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     agentPort.postMessage({ t: 'pick', nodeId: 'node-1' });
     await until('the settings re-anchor to the second draft', () =>
       q(`[data-settings-form="node-1"][data-settings-draft="${otherId}"]`) !== null);
+
+    // ONE blue block per workspace: back in the first canvas, it sees the anchor living in the
+    // second and SURRENDERS its own blue selection — quietly, without stealing the anchor back
+    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'canvas' } }));
+    await until('the tree follows the first canvas back', () => rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
+    await until('its blue selection surrendered to the pick in the second', () => q('[data-node-id][data-selected]') === null);
+    expect(q(`[data-settings-form="node-1"][data-settings-draft="${otherId}"]`),
+      'and the surrender moved no anchor — the settings kept the real pick').toBeTruthy();
   });
 
   it('a THIRD draft (another page) gets a third canvas — the occupied ones are not touched', async () => {
@@ -1065,6 +1073,11 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       const search = dom.window.location.search;
       return search.includes(`__sandbox__${draftId}`) && !search.includes('__meta__') && !search.includes(`__sandbox__${otherId}`);
     });
+    // the closed canvases' sessions RETIRE from the hub: the tree lands on the canvas that is
+    // left, and the settings fall back with the anchor — their subject died with its canvas and
+    // no pick has happened since, so they show the placeholder, not a dead canvas's world
+    await until('the tree follows the remaining canvas', () => rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
+    await until('the settings fell back to the placeholder', () => q('[data-settings-empty]') !== null);
   });
 
   it('publish: edited page went live', async () => {

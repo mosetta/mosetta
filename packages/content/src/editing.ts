@@ -382,6 +382,18 @@ export class EditingSession {
   }
 
   /**
+   * The blue selection leaves QUIETLY — no act, no stamp: a canvas surrenders its own selection
+   * when it sees the workspace's selection anchor living elsewhere (ONE blue block per
+   * workspace), and that surrender must never read as a new pick — a stamp bump here would have
+   * the anchor stolen right back by the very canvas that was told to let go.
+   */
+  retireSelection(): void {
+    const { selectedNodeId, selectedSlot } = this.state;
+    if (selectedNodeId === null && selectedSlot === null) return;
+    this.set({ ...this.state, selectedNodeId: null, selectedSlot: null });
+  }
+
+  /**
    * The blue selection's OTHER shape: a SLOT. Not a node — what it means is its children: a copy
    * takes them, a cut removes them (the slot itself is structure and stays), a paste lands INSIDE
    * it, at the end. Exclusive with every other mode, like any selection.
@@ -811,12 +823,11 @@ export class EditingSessionHub {
 
   private readonly selectionListeners = new Set<() => void>();
 
-  /** what each session's selection looked like when last seen — the change detector */
-  private readonly seenSelections = new Map<EditingSession, {
-    node: string | null;
-    slot: ISelectedSlot | null;
-    stamp: number;
-  }>();
+  /** each session's selectionStamp when last seen — the act detector */
+  private readonly seenStamps = new Map<EditingSession, number>();
+
+  /** the permanent per-session subscriptions, so a retired session can be let go of */
+  private readonly watchers = new Map<EditingSession, () => void>();
 
   private currentKey = DEFAULT_EDITING_SESSION_KEY;
 
@@ -878,6 +889,50 @@ export class EditingSessionHub {
     return this.currentKey;
   }
 
+  /** where the selection anchor lives — a canvas checks it to keep ONE blue block per workspace */
+  anchorKey(): string {
+    return this.selectionKey;
+  }
+
+  /** every key a session lives under right now */
+  keys(): string[] {
+    return [...this.sessions.keys()];
+  }
+
+  /**
+   * A canvas tab CLOSED: its session leaves the hub for good. Whoever pointed at it falls back —
+   * the active facade to a remaining session (dockview activates a neighbour tab anyway, and a
+   * neighbouring CANVAS re-activates its own session right after; this fallback covers the
+   * neighbour being no canvas at all), the selection anchor to wherever the active one landed.
+   * The last session leaving re-seeds an empty default — the tree and the settings show their
+   * placeholders instead of a dead canvas's world.
+   */
+  retire(key: string): void {
+    const session = this.sessions.get(key);
+    if (!session) return;
+    this.sessions.delete(key);
+    this.seenStamps.delete(session);
+    this.watchers.get(session)?.();
+    this.watchers.delete(session);
+    if (this.sessions.size === 0) {
+      const fresh = new EditingSession();
+      this.sessions.set(DEFAULT_EDITING_SESSION_KEY, fresh);
+      this.watch(fresh);
+    }
+    if (this.currentKey === key) {
+      // a remaining canvas with an open draft beats an empty one — «the tree switches to the
+      // canvas that is left», and only with nothing left does it show its placeholder
+      const remaining = [...this.sessions.entries()];
+      const withDoc = remaining.find(([, held]) => held.snapshot().doc !== null);
+      this.currentKey = (withDoc ?? remaining[0])[0];
+      this.notifyActive();
+    }
+    if (this.selectionKey === key) {
+      this.selectionKey = this.currentKey;
+      this.notifySelection();
+    }
+  }
+
   private currentSession(): EditingSession {
     return this.sessions.get(this.currentKey)!;
   }
@@ -891,23 +946,17 @@ export class EditingSessionHub {
    * selection change in a canvas that is not active, and what feeds both facades from one wire.
    */
   private watch(session: EditingSession): void {
-    const now = session.snapshot();
-    this.seenSelections.set(session, { node: now.selectedNodeId, slot: now.selectedSlot, stamp: now.selectionStamp });
-    session.subscribe(() => this.onSessionChanged(session));
+    this.seenStamps.set(session, session.snapshot().selectionStamp);
+    this.watchers.set(session, session.subscribe(() => this.onSessionChanged(session)));
   }
 
   private onSessionChanged(session: EditingSession): void {
     const now = session.snapshot();
-    const seen = this.seenSelections.get(session);
-    // an ACT moves the anchor even when it lands on the very same node (the stamp); a diff
-    // without an act (an edit pruned the selection to the root) moves it too — a deliberate
-    // gesture happened in that canvas either way
-    const selectionChanged = !seen
-      || seen.stamp !== now.selectionStamp
-      || seen.node !== now.selectedNodeId
-      || seen.slot?.parentId !== now.selectedSlot?.parentId
-      || seen.slot?.slot !== now.selectedSlot?.slot;
-    this.seenSelections.set(session, { node: now.selectedNodeId, slot: now.selectedSlot, stamp: now.selectionStamp });
+    // ONLY an act moves the anchor (the stamp): a diff without one is somebody's programmatic
+    // housekeeping — a canvas surrendering its blue selection (retireSelection), an edit pruning
+    // a dead id — and mistaking it for a pick would drag the anchor around behind the janitor
+    const selectionChanged = this.seenStamps.get(session) !== now.selectionStamp;
+    this.seenStamps.set(session, now.selectionStamp);
     // the key is looked up at NOTIFY time: an adoption re-keys the session, the instance stays
     const key = this.keyOf(session);
     if (selectionChanged && key !== null && key !== this.selectionKey) {

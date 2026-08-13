@@ -5,7 +5,13 @@
 // its session up. A workbench service like the autosave: armed by whoever touches the session
 // first, owned by no panel, real workbench only.
 import { DiContainer, SingleDiToken } from '@distrojs/di';
-import { EditingSessionHub, editingSessionHubOf, ILoadedDraft, IPageDoc } from '@distrojs/content';
+import {
+  DEFAULT_EDITING_SESSION_KEY,
+  EditingSessionHub,
+  editingSessionHubOf,
+  ILoadedDraft,
+  IPageDoc,
+} from '@distrojs/content';
 import { DockLayout, DOCK_LAYOUT_TOKEN } from '@distrojs/ui';
 import { ensureQueryParams, QueryParams } from '@distrojs/runtime/dom';
 import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
@@ -82,10 +88,19 @@ export class EditingLocation {
     if (this.restoring > 0) return;
     const layout = this.layout();
     if (!layout) return;
+    const tabs = layout.tabs();
+    // a session whose tab is GONE belongs to a closed canvas: it retires from the hub, and the
+    // tree/settings fall back to a remaining canvas (or to their placeholders). This lives here
+    // because layout awareness lives here — the canvas component cannot tell a closed tab from a
+    // merely deactivated one (dockview unmounts both). The default key is no tab and never dies.
+    const open = new Set(tabs.map((tab) => tab.id));
+    for (const key of this.hub.keys()) {
+      if (key !== DEFAULT_EDITING_SESSION_KEY && !open.has(key)) this.hub.retire(key);
+    }
     // truth comes from the HUB, not from tab metas: dockview unmounts inactive tabs, and an
     // unmounted canvas reports nothing — while its session (keyed by the tab id) knows its draft
     // whether the canvas is on screen or not
-    const entries = layout.tabs().flatMap<IOpenCanvas>((tab) => {
+    const entries = tabs.flatMap<IOpenCanvas>((tab) => {
       const state = this.hub.peek(tab.id)?.snapshot();
       return state?.pageName != null && state.draftId != null
         ? [{ tabId: tab.id, page: state.pageName, draftId: state.draftId }]
