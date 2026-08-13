@@ -186,7 +186,7 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
   // livereload is BUILD knowledge: the dev prolog itself listens to the provider's SSE
   // (the dev provider's /__distrojs__/reload endpoint, base — from the envelope), prod is clean
   // by construction; the cross-cutting machinery (verdicts/env/shells) knows nothing about dev
-  // mode. The guard — one connection per page (as many prologs as script facets).
+  // mode. The guard — one subscription per realm (as many prologs as script facets).
   // The page's dev companions: SSE reload and the ERROR OVERLAY. The overlay lives here rather
   // than as a distributive module precisely because it is needed when the build is BROKEN: there
   // are no new artifacts, yet the prolog arrived with the last successful build and keeps
@@ -244,29 +244,21 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
       + '      }\n'
       + '      apply(msg);\n'
       + '    };\n'
-      // one poll IN FLIGHT at a time, with a hard timeout: a slow dev (mid-rebuild, a wedged
-      // worker) must not accumulate a pending request per second — stacked polls eat the
-      // browser's per-origin connection budget and starve every OTHER tab of the same dev
+      // ONE stream, no polling: the build status rides the same SSE (`event: status`, sent on
+      // connect and then on every change), so the browser never spends a second socket — and
+      // never learns about a broken build a whole second late either
       + '    var lead = function () {\n'
       + '      leading = true;\n'
-      + "      new EventSource(new URL('__distrojs__/reload', base).href).onmessage = function (e) {\n"
+      + "      var src = new EventSource(new URL('__distrojs__/reload', base).href);\n"
+      + '      src.onmessage = function (e) {\n'
       + "        if (e.data === 'reload') tell({ reload: true });\n"
       + '      };\n'
-      + '      var polling = false;\n'
-      + '      var poll = function () {\n'
-      + '        if (polling) return;\n'
-      + '        polling = true;\n'
-      + "        var ctl = typeof AbortController === 'function' ? new AbortController() : null;\n"
-      + '        var bail = ctl ? setTimeout(function () { ctl.abort(); }, 4000) : null;\n'
-      + '        var done = function () { polling = false; if (bail) clearTimeout(bail); };\n'
-      + "        fetch(new URL('__distrojs_dev__/status.json', base).href, ctl ? { cache: 'no-store', signal: ctl.signal } : { cache: 'no-store' })\n"
-      + '          .then(function (r) { return r.json(); })\n'
-      + '          .then(function (status) { last = status; tell({ status: status }); })\n'
-      + '          .catch(function () {})\n'
-      + '          .then(done, done);\n'
-      + '      };\n'
-      + '      poll();\n'
-      + '      setInterval(poll, 1000);\n'
+      + "      src.addEventListener('status', function (e) {\n"
+      + '        var status = null;\n'
+      + '        try { status = JSON.parse(e.data); } catch (err) { return; }\n'
+      + '        last = status;\n'
+      + '        tell({ status: status });\n'
+      + '      });\n'
       + '    };\n'
       // the lock is held for the life of the realm and released by the browser when the realm
       // dies, so a closed (or reloaded) leader hands the connection to the next realm by itself.

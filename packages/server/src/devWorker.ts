@@ -302,10 +302,26 @@ async function reloadStamp(env: IDevEnv): Promise<string> {
   return (await res.text()).trim();
 }
 
+/** the status as ONE line: a raw newline would end the SSE frame in the middle of the payload */
+async function statusLine(env: IDevEnv): Promise<string> {
+  const res = await diskGet(env, 'dev.json');
+  if (!res.ok) return '{"ok":true}';
+  try {
+    return JSON.stringify(JSON.parse(await res.text()));
+  } catch {
+    return '{"ok":true}';
+  }
+}
+
 /**
  * SSE reload: the worker holds the connections itself and watches a counter that node bumps ONLY
  * on code edits (content edits are written by the editor — a reload would kill its session).
  * Polls the file, like the lock: no back-channel from node is needed at all.
+ *
+ * The same stream carries the build STATUS (`event: status`) — the page has this connection open
+ * anyway, and the browser has no business polling `status.json` beside it: a poll costs one more
+ * socket out of the origin's handful, and the answer arrives a whole second late. The status goes
+ * out on connect and then only when it changes.
  */
 function sseReload(env: IDevEnv): Response {
   const encoder = new TextEncoder();
@@ -315,17 +331,22 @@ function sseReload(env: IDevEnv): Response {
       controller.enqueue(encoder.encode('retry: 1000\n\n'));
       const pump = async () => {
         let last = await reloadStamp(env);
+        let status = '';
         while (!stopped) {
-          await new Promise((resolve) => setTimeout(resolve, RELOAD_POLL_MS));
+          const nowStatus = await statusLine(env);
           const now = await reloadStamp(env);
-          if (now !== last) {
-            last = now;
+          const frames = (nowStatus === status ? '' : `event: status\ndata: ${nowStatus}\n\n`)
+            + (now === last ? '' : 'data: reload\n\n');
+          status = nowStatus;
+          last = now;
+          if (frames) {
             try {
-              controller.enqueue(encoder.encode('data: reload\n\n'));
+              controller.enqueue(encoder.encode(frames));
             } catch {
               return; // client is gone
             }
           }
+          await new Promise((resolve) => setTimeout(resolve, RELOAD_POLL_MS));
         }
       };
       void pump();

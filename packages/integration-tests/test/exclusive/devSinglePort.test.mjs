@@ -37,6 +37,26 @@ function cssUrlOf(name) {
   return `/modules/${id}/${id}.css`;
 }
 
+/** frames off the dev stream: a chunk boundary is not a frame boundary, so buffer until a blank line */
+function listenDevStream(origin, onFrame) {
+  let buffer = '';
+  return http.get(`${origin}/__distrojs__/reload`, (res) => {
+    res.on('data', (chunk) => {
+      buffer += String(chunk);
+      let cut = buffer.indexOf('\n\n');
+      while (cut !== -1) {
+        onFrame(buffer.slice(0, cut));
+        buffer = buffer.slice(cut + 2);
+        cut = buffer.indexOf('\n\n');
+      }
+    });
+  });
+}
+
+function statusOfFrame(frame) {
+  return frame.startsWith('event: status') ? JSON.parse(frame.slice(frame.indexOf('data: ') + 6)) : null;
+}
+
 async function waitFor(what, cond, timeoutMs = 15000) {
   const startedAt = Date.now();
   while (!(await cond())) {
@@ -198,11 +218,10 @@ describe('dev single port', () => {
     // the error overlay lives in the dev prolog (it ships with the LAST SUCCESSFUL build and thus
     // works when the build is broken); check that it is in the artifact and polls the status
     const prolog = await (await get(`/modules/${entities.find((e) => e.reference?.type === 'script').id}/system.js`)).text();
-    expect(prolog.includes('__distrojs_dev__/status.json'), 'the dev prolog polls the status (error overlay)').toBe(true);
-    // ONE poll in flight, with a bail-out: stacked pending polls (a slow dev, several tabs)
-    // exhaust the browser's per-origin connection budget and starve every other tab
-    expect(prolog.includes('if (polling) return'), 'the poller keeps a single request in flight').toBe(true);
-    expect(prolog.includes('ctl.abort'), 'and gives up on a poll that hangs').toBe(true);
+    // the status rides the reload STREAM — the browser spends no socket and no second of latency
+    // on polling (the endpoint above stays for tools and for this very test)
+    expect(prolog.includes("addEventListener('status'"), 'the dev prolog takes the status off the stream').toBe(true);
+    expect(prolog.includes('status.json'), 'and polls nothing').toBe(false);
     // and ONE talker per origin: the lock elects it, the channel carries the news to the rest
     // (the editor alone is three realms per tab — a subscription each would drain the origin)
     expect(prolog.includes("new BroadcastChannel('distrojs-dev')"), 'the dev news fans out over a channel').toBe(true);
@@ -211,8 +230,17 @@ describe('dev single port', () => {
 
   it('build failure: previous tree intact, lock released, reason in status', async () => {
     const beforeBytes = await (await get(cssUrlOf('hello'))).text();
+    // the page hears about a broken build from the STREAM (the overlay polls nothing) — witness
+    // the pushed frame, not just the endpoint
+    const pushed = [];
+    const stream = listenDevStream(dev.origin, (frame) => {
+      const status = statusOfFrame(frame);
+      if (status) pushed.push(status);
+    });
     fs.writeFileSync(componentFile, 'import { nope } from "./nowhere-at-all";\nexport default nope;\n');
     await waitFor('the build failed and it is visible in status', async () => (await (await get('/__distrojs_dev__/status.json')).json()).ok === false);
+    await waitFor('and the failure was PUSHED down the stream', () => pushed.some((s) => s.ok === false && /nowhere-at-all/.test(s.build ?? '')));
+    stream.destroy();
     const broken = await (await get('/__distrojs_dev__/status.json')).json();
     expect(broken.build, 'status carries the real failure reason').toMatch(/nowhere-at-all/);
     expect(broken.stamp, 'the problem has a fingerprint — the overlay remembers which one was dismissed').toBeTruthy();
@@ -241,9 +269,15 @@ describe('dev single port', () => {
   it('code edit: new generation is served + SSE reload arrives from the worker', async () => {
     // the worker holds SSE reload; the signal is a counter node bumps on CODE edits
     const reloads = [];
-    sse = http.get(`${dev.origin}/__distrojs__/reload`, (res) => {
-      res.on('data', (chunk) => { if (String(chunk).includes('reload')) reloads.push(Date.now()); });
+    const statuses = [];
+    sse = listenDevStream(dev.origin, (frame) => {
+      const status = statusOfFrame(frame);
+      if (status) statuses.push(status);
+      else if (frame === 'data: reload') reloads.push(Date.now());
     });
+    // the stream greets a fresh listener with the current status — that is what replaced polling
+    await waitFor('the status arrives on connect', () => statuses.length > 0);
+    expect(statuses[0].ok, 'the greeting carries the real status').toBe(true);
     await new Promise((r) => setTimeout(r, 300));
     fs.writeFileSync(cssFile, `${cssOriginal}\n.devSinglePort-probe { color: #123456; }\n`);
     const cssUrl = cssUrlOf('hello');
