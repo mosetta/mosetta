@@ -110,7 +110,15 @@ describe('distrojs-ui dock e2e', () => {
     const rootEl = document.getElementById('root');
     rootEl.setAttribute('data-modules-holder', '__distrojsModules__');
     await mountRoot({ loader, distro, rootEl, page });
-    await new Promise((r) => setTimeout(r, 200)); // dock builds its layout post-mount
+    // the dock builds its layout AFTER the mount and fills the panels asynchronously — wait for
+    // the content rather than for the clock: a fixed pause loses the race on a busy machine
+    const startedAt = Date.now();
+    while (!rootEl.innerHTML.includes('Page tree')) {
+      if (Date.now() - startedAt > 10000) {
+        throw new Error(`TIMEOUT: the dock never filled its panels (html: ${rootEl.innerHTML.slice(0, 400)})`);
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
 
     const html = rootEl.innerHTML;
     expect(html.includes('dock-host'), 'dock module mounted').toBeTruthy();

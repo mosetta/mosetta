@@ -191,13 +191,16 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
   // than as a distributive module precisely because it is needed when the build is BROKEN: there
   // are no new artifacts, yet the prolog arrived with the last successful build and keeps
   // working. The status sits next to the artifact tree and survives a build failure.
+  // ONE connection per ORIGIN, not per realm. A browser gives an origin about six sockets and
+  // SHARES them across tabs; an EventSource holds one of them for its whole life. The editor
+  // alone is three realms (the page plus a preview frame per canvas), so two open tabs used to
+  // pin six permanent subscriptions and the origin ran dry — a sibling frame's document could
+  // then never load (a gray canvas, an eternal spinner). So: whoever wins the web lock talks to
+  // the server and fans the news out over a BroadcastChannel; every other realm only listens.
   const livereloadSnippet = mode === 'development'
     ? 'try {\n'
       + '  if (!globalThis.__distrojsReload) {\n'
       + '    globalThis.__distrojsReload = true;\n'
-      + "    new EventSource(new URL('__distrojs__/reload', base).href).onmessage = (e) => {\n"
-      + "      if (e.data === 'reload') location.reload();\n"
-      + '    };\n'
       + '    var show = function (status) {\n'
       + "      var id = 'distrojs-dev-overlay';\n"
       + '      var node = document.getElementById(id);\n'
@@ -218,24 +221,67 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
       + '      };\n'
       + '    };\n'
       + "    var esc = function (s) { return String(s).replace(/[&<>]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]; }); };\n"
-      // one poll IN FLIGHT at a time, with a hard timeout: a slow dev (mid-rebuild, a wedged
-      // worker) must not accumulate a pending request per second per realm — stacked polls eat
-      // the browser's per-origin connection budget and starve every OTHER tab of the same dev
-      + '    var polling = false;\n'
-      + '    var poll = function () {\n'
-      + '      if (polling) return;\n'
-      + '      polling = true;\n'
-      + "      var ctl = typeof AbortController === 'function' ? new AbortController() : null;\n"
-      + '      var bail = ctl ? setTimeout(function () { ctl.abort(); }, 4000) : null;\n'
-      + '      var done = function () { polling = false; if (bail) clearTimeout(bail); };\n'
-      + "      fetch(new URL('__distrojs_dev__/status.json', base).href, ctl ? { cache: 'no-store', signal: ctl.signal } : { cache: 'no-store' })\n"
-      + '        .then(function (r) { return r.json(); })\n'
-      + '        .then(show)\n'
-      + '        .catch(function () {})\n'
-      + '        .then(done, done);\n'
+      // the fan-out: news reaches every realm of the origin over the channel, so only the realm
+      // holding the lock ever opens a socket. A late-arriving realm asks for the last status
+      // instead of fetching it (`ask`), and the leader answers off its own memory
+      + "    var chan = typeof BroadcastChannel === 'function' ? new BroadcastChannel('distrojs-dev') : null;\n"
+      + '    var leading = false;\n'
+      + '    var last = null;\n'
+      + '    var apply = function (msg) {\n'
+      + '      if (msg.reload) { location.reload(); return; }\n'
+      + '      show(msg.status);\n'
       + '    };\n'
-      + '    poll();\n'
-      + '    setInterval(poll, 1000);\n'
+      + '    var tell = function (msg) {\n'
+      + '      if (chan) chan.postMessage({ distrojs: true, reload: msg.reload, status: msg.status });\n'
+      + '      apply(msg);\n'
+      + '    };\n'
+      + '    if (chan) chan.onmessage = function (e) {\n'
+      + '      var msg = e.data;\n'
+      + '      if (!msg || !msg.distrojs) return;\n'
+      + '      if (msg.ask) {\n'
+      + '        if (leading && last) chan.postMessage({ distrojs: true, status: last });\n'
+      + '        return;\n'
+      + '      }\n'
+      + '      apply(msg);\n'
+      + '    };\n'
+      // one poll IN FLIGHT at a time, with a hard timeout: a slow dev (mid-rebuild, a wedged
+      // worker) must not accumulate a pending request per second — stacked polls eat the
+      // browser's per-origin connection budget and starve every OTHER tab of the same dev
+      + '    var lead = function () {\n'
+      + '      leading = true;\n'
+      + "      new EventSource(new URL('__distrojs__/reload', base).href).onmessage = function (e) {\n"
+      + "        if (e.data === 'reload') tell({ reload: true });\n"
+      + '      };\n'
+      + '      var polling = false;\n'
+      + '      var poll = function () {\n'
+      + '        if (polling) return;\n'
+      + '        polling = true;\n'
+      + "        var ctl = typeof AbortController === 'function' ? new AbortController() : null;\n"
+      + '        var bail = ctl ? setTimeout(function () { ctl.abort(); }, 4000) : null;\n'
+      + '        var done = function () { polling = false; if (bail) clearTimeout(bail); };\n'
+      + "        fetch(new URL('__distrojs_dev__/status.json', base).href, ctl ? { cache: 'no-store', signal: ctl.signal } : { cache: 'no-store' })\n"
+      + '          .then(function (r) { return r.json(); })\n'
+      + '          .then(function (status) { last = status; tell({ status: status }); })\n'
+      + '          .catch(function () {})\n'
+      + '          .then(done, done);\n'
+      + '      };\n'
+      + '      poll();\n'
+      + '      setInterval(poll, 1000);\n'
+      + '    };\n'
+      // the lock is held for the life of the realm and released by the browser when the realm
+      // dies, so a closed (or reloaded) leader hands the connection to the next realm by itself.
+      // Without a channel there is nobody to fan out to, and without locks nobody to elect —
+      // then every realm speaks for itself, as it did before
+      + "    var locks = typeof navigator === 'object' && navigator ? navigator.locks : null;\n"
+      + '    if (chan && locks && typeof locks.request === "function") {\n'
+      + "      locks.request('distrojs-dev-channel', function () {\n"
+      + '        lead();\n'
+      + '        return new Promise(function () {});\n'
+      + '      }).catch(function () { if (!leading) lead(); });\n'
+      + '      chan.postMessage({ distrojs: true, ask: true });\n'
+      + '    } else {\n'
+      + '      lead();\n'
+      + '    }\n'
       + '  }\n'
       + '} catch (e) { /* dev-only, optional */ }\n'
     : '';

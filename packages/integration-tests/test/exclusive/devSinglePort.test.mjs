@@ -203,6 +203,10 @@ describe('dev single port', () => {
     // exhaust the browser's per-origin connection budget and starve every other tab
     expect(prolog.includes('if (polling) return'), 'the poller keeps a single request in flight').toBe(true);
     expect(prolog.includes('ctl.abort'), 'and gives up on a poll that hangs').toBe(true);
+    // and ONE talker per origin: the lock elects it, the channel carries the news to the rest
+    // (the editor alone is three realms per tab — a subscription each would drain the origin)
+    expect(prolog.includes("new BroadcastChannel('distrojs-dev')"), 'the dev news fans out over a channel').toBe(true);
+    expect(prolog.includes("locks.request('distrojs-dev-channel'"), 'and a web lock elects the single talker').toBe(true);
   });
 
   it('build failure: previous tree intact, lock released, reason in status', async () => {
