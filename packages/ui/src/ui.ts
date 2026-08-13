@@ -19,8 +19,6 @@ export {
   DOCK_LAYOUT_TOKEN,
   DOCK_TAB_TOKEN,
   DOCK_TAB_ROW_TOKEN,
-  withDockTab,
-  withDockTabRow,
   type IDockComponent,
   type IDockOpenOptions,
   type IDockOpenable,

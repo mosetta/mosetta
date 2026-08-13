@@ -17,6 +17,9 @@ export class ProvidedContext<T> {
   /** the reader; throws a NAMED error when no provider is above */
   readonly use: () => T;
 
+  /** the tolerant reader — null when no provider is above, for contexts with a sane fallback */
+  readonly useOptional: () => T | null;
+
   constructor(name: string) {
     // the BOX keeps `undefined` and `null` legal values — only a missing provider reads as null
     const context = createContext<IBox<T> | null>(null);
@@ -39,7 +42,13 @@ export class ProvidedContext<T> {
       return box.value;
     }
 
+    function useOptional(): T | null {
+      const box = useContext(context);
+      return box === null ? null : box.value;
+    }
+
     this.Provide = Provide;
     this.use = use;
+    this.useOptional = useOptional;
   }
 }

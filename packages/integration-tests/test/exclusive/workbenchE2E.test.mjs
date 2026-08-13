@@ -1000,6 +1000,43 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     });
   });
 
+  it('the settings anchor to the last SELECTION, and a hover only washes the tree', async () => {
+    // Two canvases, two sessions. The ACTIVE facade follows the pointer (a hover activates a
+    // session), so the settings hold the hub's SELECTION facade instead: they keep showing the
+    // element last PICKED — in whichever canvas — until a pick happens elsewhere. The tree keeps
+    // following the active canvas, and additionally echoes the inspector's hover as a pale wash.
+    // Canvas 1 is on screen (the previous test focused it back); pick node-1 in ITS session
+    click(q('[data-node-id="node-1"]'));
+    await until('the settings show the picked node of the FIRST draft', () =>
+      q(`[data-settings-form="node-1"][data-settings-draft="${draftId}"]`) !== null);
+
+    // bring the SECOND canvas forward the user's way — edit on its (already open) draft finds
+    // the tab; the ACTIVE session switches with it, and the tree follows…
+    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'pages' } }));
+    await until('the other draft chip is listed', () => q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="edit"]`) !== null);
+    click(q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="edit"]`));
+    await until('the tree follows the second canvas', () => rootEl.innerHTML.includes(`sandbox · ${otherId.slice(0, 8)}`));
+    // …while the settings do NOT: the anchor stays with the pick made in the first draft
+    expect(q(`[data-settings-form="node-1"][data-settings-draft="${draftId}"]`),
+      'switching canvases is not a selection — the panel keeps its subject').toBeTruthy();
+
+    // the inspector's hover, in the second canvas: the tree wears a pale wash on that row…
+    await connectFakePreview([]);
+    agentPort.postMessage({ t: 'hover', nodeId: 'node-1' });
+    await until('the hovered row is washed pale in the tree', () => q('[data-node-id="node-1"][data-hovered]') !== null);
+    // …and neither the selection nor the settings moved for a pointer passing by
+    expect(q('[data-node-id="node-1"][data-selected]'), 'hover is not a selection in the second draft').toBeNull();
+    expect(q(`[data-settings-form="node-1"][data-settings-draft="${draftId}"]`),
+      'the settings still show the FIRST draft\'s pick').toBeTruthy();
+    agentPort.postMessage({ t: 'hover', nodeId: null });
+    await until('the wash leaves with the pointer', () => q('[data-node-id="node-1"][data-hovered]') === null);
+
+    // a PICK in the second canvas is a selection — the anchor moves, the settings follow
+    agentPort.postMessage({ t: 'pick', nodeId: 'node-1' });
+    await until('the settings re-anchor to the second draft', () =>
+      q(`[data-settings-form="node-1"][data-settings-draft="${otherId}"]`) !== null);
+  });
+
   it('a THIRD draft (another page) gets a third canvas — the occupied ones are not touched', async () => {
     // the exact shape of the field report: two busy canvases, edit on a draft open nowhere —
     // it must NOT appear in either existing canvas

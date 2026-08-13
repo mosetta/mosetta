@@ -117,3 +117,15 @@ export class GlobalScope extends Scope {
     return 'globalScope';
   }
 }
+
+/**
+ * The scope of one rendered BLOCK (a module-tree node, a dock panel): every block owns one,
+ * chained to the parent block's — the INSTANCE parent chain is what scoped registrations resolve
+ * along (a child sees what its ancestors registered, a sibling does not). Extends GlobalScope so
+ * globally-declared class services stay reachable from inside any block.
+ */
+export class BlockScope extends GlobalScope {
+  get scopeName() {
+    return 'blockScope';
+  }
+}

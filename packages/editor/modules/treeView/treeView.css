@@ -48,6 +48,12 @@
   background: #f4f4f5;
 }
 
+/* the inspector's hover, echoed: pointing at a block in ANY canvas washes its row a pale blue —
+   quieter than the selection, gone the moment the pointer moves on */
+.tree-view__node--hovered {
+  background: #eff6ff;
+}
+
 .tree-view__node--selected,
 .tree-view__node--selected:hover {
   background: #e4e4e7;

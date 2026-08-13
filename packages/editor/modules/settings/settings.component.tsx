@@ -18,7 +18,7 @@ import './settings.css';
 import { useMemo } from 'react';
 import { findNodeDoc, ICatalogEntry } from '@distrojs/content';
 import { listComponentsToken } from '../content/contentCommon';
-import { useEditingSession } from '../content/useEditingSession';
+import { useSelectionEditingSession } from '../content/useEditingSession';
 import { ensureSettingsDraft } from '../content/settingsDraft';
 import { hostedPage } from '../content/mountedTree';
 import { useMountedTree } from '../content/useMountedTree';
@@ -30,7 +30,10 @@ const versionOf = (reference: string) => /_v_(.+)$/.exec(reference)?.[1] ?? '';
 // editor facet's previewServices seed — with the canvas node selected, so this panel shows its
 // real selected-node shape (id, ssr toggle, no-form hint) without knowing it is being looked at.
 function Settings() {
-  const { session, state } = useEditingSession();
+  // anchored to the last SELECTION, not to the active canvas: hovering another canvas switches
+  // the active session (focus follows the pointer), and this panel must keep showing the element
+  // the user actually picked until they pick another — in whichever canvas that happens
+  const { session, state } = useSelectionEditingSession();
   const di = useDi(DI_CONTAINER_TOKEN);
   // what the workbench EXPOSES to hosted forms, in its own container — the form's side of the
   // door is useSettingsDraft (PARENT_DI_TOKEN → SETTINGS_DRAFT_TOKEN)
@@ -72,6 +75,8 @@ function Settings() {
                 data-test-id="settings"
                 data-settings-empty>Select a node in the Tree</div>;
   }
+  // which draft the shown selection belongs to — the anchor's identity, visible to tests
+  const anchorDraft = state.draftId ?? undefined;
   // node-level ssr flag (SSR epic stage 4): the ROOT checkbox enables server rendering of the
   // whole page; on any other node the checkbox opts its BRANCH out (ssr:false — cannot be
   // re-enabled deeper, no islands). Unchecked → the field is removed from the doc.
@@ -94,7 +99,8 @@ function Settings() {
     return (
       <div className="settings"
            data-test-id="settings"
-           data-settings-root>
+           data-settings-root
+           data-settings-draft={anchorDraft}>
         {ssrToggle}
         <div className="settings__hint">Root — page settings; no forms for it yet</div>
       </div>
@@ -104,7 +110,8 @@ function Settings() {
   if (!entry.hasEditor) {
     return (
       <div className="settings"
-           data-no-editor={node.reference}>
+           data-no-editor={node.reference}
+           data-settings-draft={anchorDraft}>
         {ssrToggle}
         <div className="settings__hint">The module has no settings form</div>
       </div>
@@ -114,7 +121,8 @@ function Settings() {
   return (
     <div className="settings"
          data-test-id="settings"
-         data-settings-form={node.id}>
+         data-settings-form={node.id}
+         data-settings-draft={anchorDraft}>
       <div className="settings__target">{node.id}</div>
       {ssrToggle}
       {failed && (

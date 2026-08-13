@@ -47,6 +47,20 @@ export interface IEditingState {
   readonly seq: number;
   readonly doc: IPageDoc | null;
   readonly selectedNodeId: string | null;
+  /**
+   * The node under the pointer in THIS session's canvas — ephemeral, never a mode: the tree wears
+   * a pale highlight for it (paler than the selection), and nothing else reacts. Hover is also
+   * what ACTIVATES a session (focus follows the pointer across canvases) — which is exactly why
+   * consumers that care about the last deliberate CHOICE (the settings panel) follow the hub's
+   * `selection` facade instead of the active one.
+   */
+  readonly hoveredNodeId: string | null;
+  /**
+   * Bumped by every deliberate selection ACT (selectNode, selectSlot, openPage) — the hub's
+   * selection anchor follows acts, not diffs: re-picking the very node already selected here
+   * must still pull the anchor back from wherever it wandered, and the ids alone cannot say so.
+   */
+  readonly selectionStamp: number;
   /** the blue selection's OTHER shape: a slot instead of a node — exclusive with everything else */
   readonly selectedSlot: ISelectedSlot | null;
   /**
@@ -89,9 +103,9 @@ export interface IEditingState {
 }
 
 const IDLE: IEditingState = {
-  pageName: null, draftId: null, seq: 1, doc: null, selectedNodeId: null, selectedSlot: null, declaredSlots: [],
-  multiSelectedIds: [], insertionPoint: null, movingNodeId: null, inspecting: true, dirty: false,
-  saveFailure: null, savedCount: 0,
+  pageName: null, draftId: null, seq: 1, doc: null, selectedNodeId: null, hoveredNodeId: null, selectionStamp: 0,
+  selectedSlot: null, declaredSlots: [], multiSelectedIds: [], insertionPoint: null, movingNodeId: null,
+  inspecting: true, dirty: false, saveFailure: null, savedCount: 0,
 };
 
 // ---- pure immutable tree ops (unit-testable without a session) ----
@@ -328,6 +342,8 @@ export class EditingSession {
       seq: doc.seq ?? 1,
       doc,
       selectedNodeId: doc.id,
+      hoveredNodeId: null,
+      selectionStamp: this.state.selectionStamp + 1,
       selectedSlot: null,
       declaredSlots: [],
       multiSelectedIds: [],
@@ -346,7 +362,23 @@ export class EditingSession {
   /** the ORDINARY selection — one blue node; taking it dissolves every other mode (exclusive) */
   selectNode(id: string | null): void {
     if (!this.state.doc) return;
-    this.set({ ...this.state, selectedNodeId: id, selectedSlot: null, multiSelectedIds: [], movingNodeId: null });
+    this.set({
+      ...this.state,
+      selectedNodeId: id,
+      selectedSlot: null,
+      multiSelectedIds: [],
+      movingNodeId: null,
+      selectionStamp: this.state.selectionStamp + 1,
+    });
+  }
+
+  /** the pointer moved over a node (or off every node) — ephemeral, disturbs no mode */
+  hoverNode(id: string | null): void {
+    const { doc, hoveredNodeId } = this.state;
+    // ids the draft no longer knows (an edit landed after the frame rendered) read as "nothing"
+    const next = id && doc && findNodeDoc(doc, id) ? id : null;
+    if (next === hoveredNodeId) return;
+    this.set({ ...this.state, hoveredNodeId: next });
   }
 
   /**
@@ -364,6 +396,7 @@ export class EditingSession {
       multiSelectedIds: [],
       insertionPoint: null,
       movingNodeId: null,
+      selectionStamp: this.state.selectionStamp + 1,
     });
   }
 
@@ -491,6 +524,9 @@ export class EditingSession {
       // a node the edit removed cannot stay picked; rest may hand the set over (a paste clears it)
       multiSelectedIds: (rest.multiSelectedIds ?? this.state.multiSelectedIds)
         .filter((node) => findNodeDoc(recorded, node) !== null),
+      hoveredNodeId: this.state.hoveredNodeId && findNodeDoc(recorded, this.state.hoveredNodeId)
+        ? this.state.hoveredNodeId
+        : null,
       selectedSlot: (() => {
         const kept = rest.selectedSlot !== undefined ? rest.selectedSlot : this.state.selectedSlot;
         return kept && findNodeDoc(recorded, kept.parentId) ? kept : null;
@@ -706,6 +742,9 @@ export class EditingSession {
       // a selection whose node is gone falls back to the root; NO selection stays none — grabbing
       // the root here would drag the blue mode over an active yellow one
       selectedNodeId: selectedNodeId ? (findNodeDoc(next, selectedNodeId) ? selectedNodeId : next.id) : null,
+      hoveredNodeId: this.state.hoveredNodeId && findNodeDoc(next, this.state.hoveredNodeId)
+        ? this.state.hoveredNodeId
+        : null,
       multiSelectedIds: multiSelectedIds.filter((node) => findNodeDoc(next, node) !== null),
       selectedSlot: this.state.selectedSlot && findNodeDoc(next, this.state.selectedSlot.parentId)
         ? this.state.selectedSlot
@@ -752,8 +791,14 @@ export const DEFAULT_EDITING_SESSION_KEY = 'default';
 /**
  * The HUB of editing sessions: every canvas owns a session under its own key, and the hub's
  * `active` facade is what the rest of the workbench holds — a session-shaped view that routes
- * every call to the CURRENT session and re-emits its changes, so the tree, the settings and the
- * hotkeys follow whichever canvas the user last touched without knowing sessions switched.
+ * every call to the CURRENT session and re-emits its changes, so the tree and the hotkeys follow
+ * whichever canvas the user last touched (a hover included) without knowing sessions switched.
+ *
+ * The SECOND facade, `selection`, follows the last deliberate CHOICE instead: it routes to the
+ * session where a selection last CHANGED, whichever canvas is active now. Hover activates
+ * sessions (focus follows the pointer), and a panel that shows "the element you picked" (the
+ * settings) must not lose its subject to a pointer passing over another canvas — it keeps
+ * showing the picked element until a pick happens elsewhere.
  *
  * Ownership starts loose: work begun before any canvas exists (a fresh draft opened from the
  * pages panel) lives in the DEFAULT session, and the first canvas to bind ADOPTS that very
@@ -762,21 +807,31 @@ export const DEFAULT_EDITING_SESSION_KEY = 'default';
 export class EditingSessionHub {
   private readonly sessions = new Map<string, EditingSession>();
 
-  private readonly listeners = new Set<() => void>();
+  private readonly activeListeners = new Set<() => void>();
+
+  private readonly selectionListeners = new Set<() => void>();
+
+  /** what each session's selection looked like when last seen — the change detector */
+  private readonly seenSelections = new Map<EditingSession, {
+    node: string | null;
+    slot: ISelectedSlot | null;
+    stamp: number;
+  }>();
 
   private currentKey = DEFAULT_EDITING_SESSION_KEY;
 
-  private currentSession: EditingSession;
-
-  private detach: () => void;
+  private selectionKey = DEFAULT_EDITING_SESSION_KEY;
 
   /** the session-shaped view of whichever session is ACTIVE — what EDITING_SESSION_TOKEN holds */
   readonly active: EditingSession;
 
+  /** the session-shaped view of wherever the last SELECTION happened — the settings' anchor */
+  readonly selection: EditingSession;
+
   constructor() {
-    this.currentSession = new EditingSession();
-    this.sessions.set(this.currentKey, this.currentSession);
-    this.detach = this.currentSession.subscribe(this.notify);
+    const first = new EditingSession();
+    this.sessions.set(this.currentKey, first);
+    this.watch(first);
     // A Proxy rather than a hand-written delegator: the facade must follow the session's WHOLE
     // surface forever, and a forgotten method here would be a silent no-op there. TWO members are
     // intercepted with STABLE, late-binding functions: `subscribe` (subscribers belong to the
@@ -784,16 +839,8 @@ export class EditingSessionHub {
     // getSnapshot it was rendered with, so a snapshot bound at property-ACCESS time would keep
     // reading the pre-switch session forever, and every post-switch notify would look like
     // "nothing changed" (a silent bailout instead of following the active canvas).
-    this.active = new Proxy(this.currentSession, {
-      get: (_target, prop) => {
-        if (prop === 'subscribe') return this.subscribeActive;
-        if (prop === 'snapshot') return this.snapshotActive;
-        const value = Reflect.get(this.currentSession, prop, this.currentSession) as unknown;
-        return typeof value === 'function'
-          ? (value as (...args: unknown[]) => unknown).bind(this.currentSession)
-          : value;
-      },
-    });
+    this.active = this.facadeOver(() => this.currentSession(), this.subscribeActive, this.snapshotActive);
+    this.selection = this.facadeOver(() => this.selectionSession(), this.subscribeSelection, this.snapshotSelection);
   }
 
   /** the session bound to `key`, if one exists — a LOOK, never a creation (nor an adoption) */
@@ -810,40 +857,113 @@ export class EditingSessionHub {
       this.sessions.delete(DEFAULT_EDITING_SESSION_KEY);
       this.sessions.set(key, unowned);
       if (this.currentKey === DEFAULT_EDITING_SESSION_KEY) this.currentKey = key;
+      if (this.selectionKey === DEFAULT_EDITING_SESSION_KEY) this.selectionKey = key;
       return unowned;
     }
     const fresh = new EditingSession();
     this.sessions.set(key, fresh);
+    this.watch(fresh);
     return fresh;
   }
 
   /** make `key`'s session the ACTIVE one — the facade switches and tells every subscriber */
   activate(key: string): void {
+    const before = this.currentSession();
     const target = this.sessionFor(key);
-    if (target === this.currentSession) {
-      this.currentKey = key;
-      return;
-    }
-    this.detach();
     this.currentKey = key;
-    this.currentSession = target;
-    this.detach = target.subscribe(this.notify);
-    this.notify();
+    if (target !== before) this.notifyActive();
   }
 
   activeKey(): string {
     return this.currentKey;
   }
 
-  private readonly notify = (): void => {
-    for (const listener of this.listeners) listener();
-  };
+  private currentSession(): EditingSession {
+    return this.sessions.get(this.currentKey)!;
+  }
 
-  private readonly snapshotActive = (): IEditingState => this.currentSession.snapshot();
+  private selectionSession(): EditingSession {
+    return this.sessions.get(this.selectionKey) ?? this.currentSession();
+  }
+
+  /**
+   * The hub listens to EVERY session it holds, permanently — that is what lets it see a
+   * selection change in a canvas that is not active, and what feeds both facades from one wire.
+   */
+  private watch(session: EditingSession): void {
+    const now = session.snapshot();
+    this.seenSelections.set(session, { node: now.selectedNodeId, slot: now.selectedSlot, stamp: now.selectionStamp });
+    session.subscribe(() => this.onSessionChanged(session));
+  }
+
+  private onSessionChanged(session: EditingSession): void {
+    const now = session.snapshot();
+    const seen = this.seenSelections.get(session);
+    // an ACT moves the anchor even when it lands on the very same node (the stamp); a diff
+    // without an act (an edit pruned the selection to the root) moves it too — a deliberate
+    // gesture happened in that canvas either way
+    const selectionChanged = !seen
+      || seen.stamp !== now.selectionStamp
+      || seen.node !== now.selectedNodeId
+      || seen.slot?.parentId !== now.selectedSlot?.parentId
+      || seen.slot?.slot !== now.selectedSlot?.slot;
+    this.seenSelections.set(session, { node: now.selectedNodeId, slot: now.selectedSlot, stamp: now.selectionStamp });
+    // the key is looked up at NOTIFY time: an adoption re-keys the session, the instance stays
+    const key = this.keyOf(session);
+    if (selectionChanged && key !== null && key !== this.selectionKey) {
+      this.selectionKey = key;
+      this.notifySelection();
+    } else if (key === this.selectionKey) {
+      this.notifySelection();
+    }
+    if (key === this.currentKey) this.notifyActive();
+  }
+
+  private keyOf(session: EditingSession): string | null {
+    for (const [key, held] of this.sessions) {
+      if (held === session) return key;
+    }
+    return null;
+  }
+
+  private facadeOver(
+    current: () => EditingSession,
+    subscribe: EditingSession['subscribe'],
+    snapshot: EditingSession['snapshot'],
+  ): EditingSession {
+    return new Proxy(current(), {
+      get: (_target, prop) => {
+        if (prop === 'subscribe') return subscribe;
+        if (prop === 'snapshot') return snapshot;
+        const target = current();
+        const value = Reflect.get(target, prop, target) as unknown;
+        return typeof value === 'function'
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
+      },
+    });
+  }
+
+  private notifyActive(): void {
+    for (const listener of this.activeListeners) listener();
+  }
+
+  private notifySelection(): void {
+    for (const listener of this.selectionListeners) listener();
+  }
+
+  private readonly snapshotActive = (): IEditingState => this.currentSession().snapshot();
 
   private readonly subscribeActive = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.activeListeners.add(listener);
+    return () => this.activeListeners.delete(listener);
+  };
+
+  private readonly snapshotSelection = (): IEditingState => this.selectionSession().snapshot();
+
+  private readonly subscribeSelection = (listener: () => void): (() => void) => {
+    this.selectionListeners.add(listener);
+    return () => this.selectionListeners.delete(listener);
   };
 }
 

@@ -11,20 +11,20 @@
 // DockTabRow) — content that knows the contract may drive the layout or name its own tab; content
 // that does not is hosted exactly as before.
 import { defineComponentModule } from '@distrojs/react';
-import { ModuleTreeNodeRenderer, ProvideDi, useChildEntries, useDi, useSettings } from '@distrojs/react';
-import { DI_CONTAINER_TOKEN, DiContainer } from '@distrojs/di';
+import { ModuleTreeNodeRenderer, ProvideDiScope, useChildEntries, useDi, useDiScope, useSettings } from '@distrojs/react';
+import { BlockScope, DI_CONTAINER_TOKEN, DiContainer } from '@distrojs/di';
 import {
   DockLayout,
   DockTab,
   DockTabRow,
   DOCK_LAYOUT_TOKEN,
+  DOCK_TAB_ROW_TOKEN,
+  DOCK_TAB_TOKEN,
   IDockComponent,
   IDockOpenOptions,
   IDockOpenable,
   IDockTabInfo,
   IDockWant,
-  withDockTab,
-  withDockTabRow,
 } from '@distrojs/ui';
 import {
   DockviewApi,
@@ -37,7 +37,7 @@ import {
 } from 'dockview-react';
 import 'dockview-react/dist/styles/dockview.css';
 import './dock.styles.css';
-import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import {
   DOCK_ARRANGE_EVENT,
   DOCK_FOCUS_EVENT,
@@ -540,11 +540,21 @@ function PanelContent({ params, api }: IDockviewPanelProps<IPanelParams>) {
   const content = usePanelContent(api.id, params);
   const di = useDi(DI_CONTAINER_TOKEN);
   const manager = managerOf(di);
-  const scoped = useMemo(() => (manager ? withDockTab(di, new PanelTabHandle(api, manager)) : di), [di, api, manager]);
+  // the panel's OWN scope, with its DockTab registered in it: every block of the panel's subtree
+  // resolves the handle up the scope chain. Born during the render (the subtree resolves in ITS
+  // renders, which come after this one); the registration dies with the scope on unmount.
+  const parentScope = useDiScope();
+  const [scope] = useState(() => {
+    const panelScope = new BlockScope(parentScope);
+    di.registerScope(panelScope);
+    if (manager) di.registerValueOfToken(DOCK_TAB_TOKEN, new PanelTabHandle(api, manager), panelScope);
+    return panelScope;
+  });
+  useEffect(() => () => di.disposeScope(scope), [di, scope]);
   return (
-    <ProvideDi di={scoped}>
+    <ProvideDiScope scope={scope}>
       <div className="dock-panel-body">{content}</div>
-    </ProvideDi>
+    </ProvideDiScope>
   );
 }
 
@@ -570,12 +580,20 @@ function TabRowActions({ group }: IDockviewHeaderActionsProps) {
   const { tabActionsChild } = useSettings<IDockSettings>();
   const di = useDi(DI_CONTAINER_TOKEN);
   const manager = managerOf(di);
-  const scoped = useMemo(() => (manager ? withDockTabRow(di, new TabRowHandle(manager, group.id)) : di), [di, manager, group.id]);
+  // same pattern as PanelContent: the row's scope carries its DockTabRow for the corner's subtree
+  const parentScope = useDiScope();
+  const [scope] = useState(() => {
+    const rowScope = new BlockScope(parentScope);
+    di.registerScope(rowScope);
+    if (manager) di.registerValueOfToken(DOCK_TAB_ROW_TOKEN, new TabRowHandle(manager, group.id), rowScope);
+    return rowScope;
+  });
+  useEffect(() => () => di.disposeScope(scope), [di, scope]);
   const content = entries.find((entry) => entry.node.id === tabActionsChild)?.child ?? null;
   return (
-    <ProvideDi di={scoped}>
+    <ProvideDiScope scope={scope}>
       <div className="dock-tab-actions">{content}</div>
-    </ProvideDi>
+    </ProvideDiScope>
   );
 }
 

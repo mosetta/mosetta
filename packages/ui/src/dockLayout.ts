@@ -10,7 +10,11 @@
 // only the offered first-visit layout, and any module may ask the dock to open any component —
 // which is how a page holding nothing but a dock and a blank-tab block winds itself up into a
 // full workbench, click by click, the layout (references included) persisting as a preference.
-import { DiContainer, SingleDiToken } from '@distrojs/di';
+//
+// The per-panel handles (DockTab, DockTabRow) travel through DI SCOPES: the dock registers each
+// handle in the panel's own scope, and content resolves it up the scope chain (useDiOptional) —
+// no wrapped containers anywhere on the way.
+import { SingleDiToken } from '@distrojs/di';
 
 export type TDockSide = 'left' | 'right' | 'bottom' | 'center';
 
@@ -118,33 +122,3 @@ export abstract class DockTabRow {
 }
 
 export const DOCK_TAB_ROW_TOKEN = new SingleDiToken<DockTabRow>('DOCK_TAB_ROW_TOKEN');
-
-/**
- * A container view with ONE extra token resolvable in it — how the dock scopes a DockTab (or a
- * DockTabRow) to a subtree without a parent-chaining container: every other call falls through
- * to the real container, privates intact (methods stay bound to it).
- */
-function containerWith<T>(di: DiContainer, token: SingleDiToken<T>, value: T): DiContainer {
-  return new Proxy(di, {
-    get(target, prop) {
-      if (prop === 'getByToken') {
-        return (asked: unknown, scope?: unknown) => (token.isMe(asked)
-          ? value
-          : (target.getByToken as (t: unknown, s?: unknown) => unknown)(asked, scope));
-      }
-      if (prop === 'hasByToken') {
-        return (asked: unknown) => token.isMe(asked) || (target.hasByToken as (t: unknown) => boolean)(asked);
-      }
-      const member = Reflect.get(target, prop, target) as unknown;
-      return typeof member === 'function' ? (member as (...args: unknown[]) => unknown).bind(target) : member;
-    },
-  });
-}
-
-export function withDockTab(di: DiContainer, tab: DockTab): DiContainer {
-  return containerWith(di, DOCK_TAB_TOKEN, tab);
-}
-
-export function withDockTabRow(di: DiContainer, row: DockTabRow): DiContainer {
-  return containerWith(di, DOCK_TAB_ROW_TOKEN, row);
-}

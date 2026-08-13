@@ -32,6 +32,28 @@ export function useEditingSession(): { session: EditingSession; state: IEditingS
 }
 
 /**
+ * The view of editing anchored to the last SELECTION rather than to the active canvas: what the
+ * settings panel (and the palette — an insert lands at the picked place) holds. Hover ACTIVATES
+ * sessions, so the active facade changes under a pointer merely passing over another canvas —
+ * this one switches only when a selection actually changes somewhere. Outside a hub-aware realm
+ * it falls back to the plain shared session, like everything else.
+ */
+export function useSelectionEditingSession(): { session: EditingSession; state: IEditingState } {
+  const di = useDi(DI_CONTAINER_TOKEN);
+  const globalSession = ensureEditingSession(di);
+  const reference = useComponent().reference;
+  ensureEditingAutosave(di, globalSession, reference);
+  ensureEditingConflicts(di, globalSession, reference);
+  ensureEditingHotkeys(di, globalSession);
+  ensureEditingClipboard(di, globalSession);
+  ensureEditingLocation(di, reference);
+  const hub = editingSessionHubOf(di);
+  const session = hub ? hub.selection : globalSession;
+  const state = useSyncExternalStore(session.subscribe, session.snapshot, session.snapshot);
+  return { session, state };
+}
+
+/**
  * The CANVAS's view of editing: its OWN session, scoped to its dock tab (hub key = tab id) —
  * every other consumer holds the hub's `active` facade and follows whichever canvas the user
  * last touched. Binding ADOPTS the default session (work opened before any canvas existed rides

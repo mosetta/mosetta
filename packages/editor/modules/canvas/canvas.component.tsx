@@ -145,7 +145,11 @@ const hasRoom = (slot: ISlotBox): boolean => slot.max === 'many' || slot.filled 
  * of a fresh MessageChannel, and keeps the geometry it reports. Re-runs whenever the iframe is
  * replaced (a new src/key means a new realm and a new agent).
  */
-function usePreviewLink(frameKey: string, onPick: (nodeId: string | null, ctrl: boolean) => void): IPreviewLink {
+function usePreviewLink(
+  frameKey: string,
+  onPick: (nodeId: string | null, ctrl: boolean) => void,
+  onHover: (nodeId: string | null) => void,
+): IPreviewLink {
   const [boxes, setBoxes] = useState<readonly INodeBox[]>([]);
   const [slots, setSlots] = useState<readonly ISlotBox[]>([]);
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
@@ -160,6 +164,8 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null, ctrl: 
   // the pick handler changes with the session; the port must not be reopened for that
   const pickRef = useRef(onPick);
   pickRef.current = onPick;
+  const hoverRef = useRef(onHover);
+  hoverRef.current = onHover;
 
   useEffect(() => {
     setBoxes([]);
@@ -216,8 +222,10 @@ function usePreviewLink(frameKey: string, onPick: (nodeId: string | null, ctrl: 
         setSlots(event.slots);
         setViewport(event.viewport);
       } else if (event.t === 'scroll') slide(event.x, event.y);
-      else if (event.t === 'hover') setHovered({ id: event.nodeId, ctrl: event.ctrl ?? false });
-      else pickRef.current(event.nodeId, event.ctrl ?? false);
+      else if (event.t === 'hover') {
+        setHovered({ id: event.nodeId, ctrl: event.ctrl ?? false });
+        hoverRef.current(event.nodeId);
+      } else pickRef.current(event.nodeId, event.ctrl ?? false);
     };
     const onGreeting = (event: MessageEvent): void => {
       if (!isPreviewHello(event.data) || !event.source) return;
@@ -715,6 +723,9 @@ function Canvas() {
   // a pick already IS the selection — revealing it would yank the page under the pointer
   const pickedRef = useRef<string | null>(null);
   const onPick = useCallback((nodeId: string | null, ctrl: boolean) => {
+    // pointer events live INSIDE the iframe and never reach the wrapper's capture handler — the
+    // agent's report is where this canvas learns it was touched, so activation happens here
+    markInteractive();
     const doc = session.snapshot().doc;
     if (!doc) return;
     // a place is waiting for a block: whatever was clicked, the click means "never mind"
@@ -739,7 +750,14 @@ function Canvas() {
     if (!findNodeDoc(doc, nodeId)) return;
     pickedRef.current = nodeId;
     session.selectNode(nodeId);
-  }, [session]);
+  }, [session, markInteractive]);
+
+  // hovering IS focus: pointing into this canvas makes it the active one (the tree follows), and
+  // the hovered node travels into the session so the tree can wear its pale highlight
+  const onHover = useCallback((nodeId: string | null) => {
+    markInteractive();
+    session.hoverNode(nodeId);
+  }, [session, markInteractive]);
 
   const pattern = (state.doc as { pattern?: string } | null)?.pattern ?? '/';
   // previewToken: the token carries the draft identity; the PATH stays the page's real
@@ -749,7 +767,7 @@ function Canvas() {
   const bridgeId = previewBridgeIdOf(useComponent().reference);
   const src = `${pattern}?previewToken=${state.pageName}.${state.draftId}&editorBridge=${bridgeId}`;
   const frameKey = `${src}#${rebuilds}#${restarts}`;
-  const { boxes, slots, viewport, hoveredId, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick);
+  const { boxes, slots, viewport, hoveredId, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick, onHover);
   // the modifier is watched on BOTH sides of the boundary: the preview realm stamps it on its
   // events, and these listeners catch a press that never generates one (keyboard focus stays on
   // the editor side — the agent suppresses the mousedowns that would move it)
@@ -1035,9 +1053,11 @@ function Canvas() {
     <div className={`canvas-view dock-panel-flush${fullscreen ? ' canvas-view--fullscreen' : ''}`}
          data-canvas={state.pageName ?? undefined}
          data-fullscreen={fullscreen || undefined}
-         /* a pointer inside THIS canvas makes it the last interactive one — the tree, the
-              settings and the hotkeys follow it through the hub's active facade */
-         onPointerDownCapture={markInteractive}>
+         /* a pointer inside THIS canvas makes it the last interactive one — the tree and the
+              hotkeys follow it through the hub's active facade (the settings follow the last
+              SELECTION instead). Leaving takes the pale tree highlight along. */
+         onPointerDownCapture={markInteractive}
+         onPointerLeave={() => session.hoverNode(null)}>
       {/* the BUTTON shows the toggle's own state, not the full-screen override — leaving full
             screen puts the editor back exactly as it was found */}
       <ActionBar inspecting={state.inspecting}

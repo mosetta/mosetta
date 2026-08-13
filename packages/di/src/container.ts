@@ -23,6 +23,17 @@ interface IPseudoClassValue {
   readonly __diPseudoClassValue: unknown;
 }
 
+/** a value registration bound to a scope INSTANCE — resolved along the asked scope's parent chain */
+interface IScopedImplementation {
+  readonly scope: Scope;
+  readonly implementation: Constructable;
+}
+
+interface IImplementationListener {
+  readonly scope: Scope;
+  readonly callback: () => void;
+}
+
 export interface IDisposable {
   dispose(): unknown;
 }
@@ -53,6 +64,11 @@ export class DiContainer implements IDisposable {
 
   private readonly multiServiceImplementations = new Map<string, Set<Constructable>>();
 
+  /** tokenName → (scopeId → registration): what a scope INSTANCE holds for its subtree */
+  private readonly scopedImplementations = new Map<string, Map<string, IScopedImplementation>>();
+
+  private readonly implementationListeners = new Map<string, Set<IImplementationListener>>();
+
   private readonly scopes = new Set<string>();
 
   private readonly inProgress = new Set<string>();
@@ -80,6 +96,21 @@ export class DiContainer implements IDisposable {
     for (const instanceId of instanceIds) {
       if (instanceId.includes(scope.scopeId)) {
         this.deleteInstance(instanceId);
+      }
+    }
+
+    // registrations of the scope and its descendants die with it (descendant scope ids embed
+    // every ancestor id — see Scope.generateScopeId), and whoever watched the tokens learns
+    for (const [tokenName, byScope] of [...this.scopedImplementations]) {
+      for (const scopeId of [...byScope.keys()]) {
+        if (scopeId.includes(scope.scopeId)) {
+          byScope.delete(scopeId);
+          this.notifyImplementationChange(tokenName, scopeId);
+        }
+      }
+
+      if (byScope.size === 0) {
+        this.scopedImplementations.delete(tokenName);
       }
     }
   }
@@ -128,8 +159,41 @@ export class DiContainer implements IDisposable {
 
   // registration-presence check WITHOUT instantiation (lazy slice wiring asks
   // "already ensured?" — getByToken would construct services as a side effect)
-  hasByToken<T>(token: SingleDiToken<T>): boolean {
+  hasByToken<T>(token: SingleDiToken<T>, scope: Scope = GlobalScope.singleton()): boolean {
+    const byScope = this.scopedImplementations.get(token.singleTokenName);
+
+    if (byScope?.size) {
+      for (const link of this.chainOf(scope)) {
+        if (byScope.has(link.scopeId)) {
+          return true;
+        }
+      }
+    }
+
     return this.singleServiceImplementations.has(token.singleTokenName);
+  }
+
+  /**
+   * Reactivity: the callback fires whenever a registration that can affect resolving `token`
+   * FROM `scope` appears or disappears — a register on the scope's chain, an unregister, a
+   * scope disposal taking registrations along. No payload: the subscriber re-resolves and
+   * decides what changed. Returns the unsubscribe.
+   */
+  onTokenImplementationChange(token: AnyDiToken, scope: Scope, callback: () => void): () => void {
+    const tokenName = SingleDiToken.isSingleToken(token) ? token.singleTokenName : token.multiTokenName;
+    let listeners = this.implementationListeners.get(tokenName);
+
+    if (!listeners) {
+      listeners = new Set();
+      this.implementationListeners.set(tokenName, listeners);
+    }
+
+    const listener: IImplementationListener = { scope, callback };
+    listeners.add(listener);
+
+    return () => {
+      listeners.delete(listener);
+    };
   }
 
   registerServices(...services: Array<Constructable>) {
@@ -165,27 +229,56 @@ export class DiContainer implements IDisposable {
       if (__singleTokens) {
         for (const singleToken of __singleTokens) {
           this.singleServiceImplementations.delete(singleToken);
+          this.notifyImplementationChange(singleToken, null);
         }
       }
 
       if (__multiTokens) {
         for (const multiTokenName of __multiTokens) {
           this.getImplementationsOfMultiToken(multiTokenName).delete(service);
+          this.notifyImplementationChange(multiTokenName, null);
         }
       }
     }
   }
 
+  /**
+   * A value registration is bound to the scope INSTANCE: it resolves for that scope and its
+   * descendants (the parent chain), and for nobody else — two sibling scopes may each hold their
+   * own value under the same token. The default scope is the global root, which every chain ends
+   * at, so a default registration is visible everywhere — the pre-scoping behaviour.
+   */
   registerValueOfToken<T>(
     diToken: SingleDiToken<T>,
     value: T,
     scope: Scope = GlobalScope.singleton(),
   ): void {
     this.validateScopeRegistered(scope);
-    this.registerSingleTokenImplementation(
-      diToken.singleTokenName,
-      this.createValueImplementation(value, scope, diToken),
-    );
+    const tokenName = diToken.singleTokenName;
+    const legacy = this.singleServiceImplementations.get(tokenName);
+
+    if (legacy) {
+      throw new DiMultipleImplementationOfSingleTokenError(tokenName, legacy.name);
+    }
+
+    let byScope = this.scopedImplementations.get(tokenName);
+
+    if (!byScope) {
+      byScope = new Map();
+      this.scopedImplementations.set(tokenName, byScope);
+    }
+
+    const taken = byScope.get(scope.scopeId);
+
+    if (taken) {
+      throw new DiMultipleImplementationOfSingleTokenError(tokenName, taken.implementation.name);
+    }
+
+    byScope.set(scope.scopeId, {
+      scope,
+      implementation: this.createValueImplementation(value, scope, diToken),
+    });
+    this.notifyImplementationChange(tokenName, scope.scopeId);
   }
 
   registerValueOfMultiToken<T>(
@@ -210,6 +303,8 @@ export class DiContainer implements IDisposable {
     this.serviceInstances.clear();
     this.singleServiceImplementations.clear();
     this.multiServiceImplementations.clear();
+    this.scopedImplementations.clear();
+    this.implementationListeners.clear();
     this.scopes.clear();
     this.inProgress.clear();
   }
@@ -222,6 +317,10 @@ export class DiContainer implements IDisposable {
 
     for (let [tokenName, implementations] of this.multiServiceImplementations.entries()) {
       newContainer.multiServiceImplementations.set(tokenName, this.cloneSet(implementations));
+    }
+
+    for (const [tokenName, byScope] of this.scopedImplementations.entries()) {
+      newContainer.scopedImplementations.set(tokenName, new Map(byScope));
     }
 
     for (const scope of this.scopes) {
@@ -258,7 +357,16 @@ export class DiContainer implements IDisposable {
       throw new DiMultipleImplementationOfSingleTokenError(singleToken, otherImplementation.name);
     }
 
+    const scoped = this.scopedImplementations.get(singleToken);
+
+    if (scoped?.size) {
+      const [first] = scoped.values();
+
+      throw new DiMultipleImplementationOfSingleTokenError(singleToken, first.implementation.name);
+    }
+
     this.singleServiceImplementations.set(singleToken, service);
+    this.notifyImplementationChange(singleToken, null);
   }
 
   private registerMultiTokenImplementation(multiTokenName: string, service: Constructable) {
@@ -269,6 +377,7 @@ export class DiContainer implements IDisposable {
     }
 
     implementations.add(service);
+    this.notifyImplementationChange(multiTokenName, null);
   }
 
   private cloneMap<T>(from: Map<string, T>, to: Map<string, T>) {
@@ -303,13 +412,82 @@ export class DiContainer implements IDisposable {
     token: SingleDiToken<unknown>,
     scope: Scope,
   ): unknown {
+    // scoped registrations first: the nearest link of the chain wins (a child shadows its parent)
+    const byScope = this.scopedImplementations.get(token.singleTokenName);
+
+    if (byScope?.size) {
+      for (const link of this.chainOf(scope)) {
+        const entry = byScope.get(link.scopeId);
+
+        if (entry) {
+          return this.instantiateAt(token.singleTokenName, entry.implementation, link);
+        }
+      }
+
+      if (!this.singleServiceImplementations.has(token.singleTokenName)) {
+        // registered, but on nobody's chain from here — out of scope, not "unknown token"
+        const [first] = byScope.values();
+
+        throw new DiOutOfScopeError(scope, this.getConstructorOf(first.scope));
+      }
+    }
+
     const implementation = this.getImplementationByToken(token.singleTokenName);
 
     if (!implementation) {
       throw new DiTokenNotFoundError(token, scope);
     }
 
-    const id = this.getInstanceId(token.singleTokenName, scope, implementation);
+    // the instance lives at the outermost chain link satisfying the declared scope: a
+    // globally-declared service stays ONE instance no matter which registered scope asks
+    const home = this.homeScopeFor(token, scope, implementation);
+
+    return this.instantiateAt(token.singleTokenName, implementation, home);
+  }
+
+  /** the asked scope, its parents upward, and the implicit global root closing every chain */
+  private *chainOf(scope: Scope): Generator<Scope> {
+    const globalRoot = GlobalScope.singleton();
+    let sawGlobal = false;
+
+    for (let link: Scope | undefined = scope; link; link = link.parentScope) {
+      if (link === globalRoot) {
+        sawGlobal = true;
+      }
+
+      yield link;
+    }
+
+    if (!sawGlobal) {
+      yield globalRoot;
+    }
+  }
+
+  /** the scope level the instance lives at for a class-declared implementation */
+  private homeScopeFor(token: AnyDiToken, scope: Scope, implementation: Constructable): Scope {
+    const RequestedScope = asScopable(implementation).__scope;
+
+    if (!RequestedScope) {
+      throw new DiGetByTokenFatalError(token, scope, implementation);
+    }
+
+    let home: Scope | null = null;
+
+    for (const link of this.chainOf(scope)) {
+      if (link.inScopeOf(RequestedScope)) {
+        home = link;
+      }
+    }
+
+    if (!home) {
+      throw new DiOutOfScopeError(scope, RequestedScope);
+    }
+
+    return home;
+  }
+
+  private instantiateAt(tokenName: string, implementation: Constructable, scope: Scope): unknown {
+    const id = this.getInstanceId(tokenName, scope, implementation);
 
     this.validateCircularDependency({
       scope,
@@ -322,13 +500,30 @@ export class DiContainer implements IDisposable {
       return existingValue;
     }
 
-    this.validateScope(token, scope, implementation);
-
     const instance = this.createInstanceOf(implementation, scope);
 
     this.setInstanceById(id, instance);
 
     return instance;
+  }
+
+  private notifyImplementationChange(tokenName: string, atScopeId: string | null): void {
+    const listeners = this.implementationListeners.get(tokenName);
+
+    if (!listeners) {
+      return;
+    }
+
+    const globalId = GlobalScope.singleton().scopeId;
+
+    for (const { scope, callback } of [...listeners]) {
+      // a change at scope S affects a listener whose chain passes through S — descendant scope
+      // ids embed every ancestor id, so the check is a substring; null marks a scope-independent
+      // (class registry) change, and the global root sits on every chain by construction
+      if (atScopeId === null || atScopeId === globalId || scope.scopeId.includes(atScopeId)) {
+        callback();
+      }
+    }
   }
 
   private validateScope(token: AnyDiToken, scope: Scope, implementation: Constructable) {

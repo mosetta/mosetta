@@ -941,6 +941,122 @@ describe('EditingSessionHub: many sessions, one ACTIVE facade', () => {
   });
 });
 
+describe('EditingSession: hover — ephemeral, never a mode', () => {
+  it('hoverNode marks a known node, drops unknown ids, and disturbs no selection', () => {
+    const session = new EditingSession();
+    session.openPage('home', 'draft-abcdef', page([node('card')]));
+    session.selectNode('card');
+
+    session.hoverNode('card');
+    expect(session.snapshot().hoveredNodeId).toBe('card');
+    expect(session.snapshot().selectedNodeId, 'the selection did not move').toBe('card');
+
+    session.hoverNode('never-existed');
+    expect(session.snapshot().hoveredNodeId, 'an id the draft does not know reads as nothing').toBeNull();
+
+    session.hoverNode('card');
+    session.hoverNode(null);
+    expect(session.snapshot().hoveredNodeId).toBeNull();
+  });
+
+  it('an unchanged hover wakes no subscriber', () => {
+    const session = new EditingSession();
+    session.openPage('home', 'draft-abcdef', page([node('card')]));
+    session.hoverNode('card');
+    let ticks = 0;
+    session.subscribe(() => {
+      ticks += 1;
+    });
+    session.hoverNode('card');
+    expect(ticks, 'same node — no notify').toBe(0);
+  });
+
+  it('an edit that removes the hovered node clears the hover', () => {
+    const session = new EditingSession();
+    session.openPage('home', 'draft-abcdef', page([node('card')]));
+    session.hoverNode('card');
+    session.removeNode('card');
+    expect(session.snapshot().hoveredNodeId).toBeNull();
+  });
+});
+
+describe('EditingSessionHub: the SELECTION facade follows the last pick, not the pointer', () => {
+  // hover ACTIVATES sessions (focus follows the pointer across canvases) — the settings panel
+  // holds this facade instead, and keeps its subject until a selection changes somewhere
+
+  it('activation alone does not move the selection anchor; a select does', () => {
+    const hub = new EditingSessionHub();
+    hub.sessionFor('one').openPage('home', 'draft-abcdef', page([node('card')]));
+    hub.activate('one');
+    hub.sessionFor('one').selectNode('card');
+
+    const second = hub.sessionFor('two');
+    second.openPage('other', 'draft-other1', page([node('badge')]));
+    // the open selected the OTHER page's root — the anchor followed that deliberate act
+    expect(hub.selection.snapshot().pageName).toBe('other');
+
+    hub.sessionFor('one').selectNode('card');
+    hub.sessionFor('one').selectNode(null);
+    hub.sessionFor('one').selectNode('card');
+    expect(hub.selection.snapshot().pageName, 'the pick pulled the anchor back').toBe('home');
+
+    // a hover elsewhere activates — and the anchor stays put
+    hub.activate('two');
+    second.hoverNode('badge');
+    expect(hub.active.snapshot().pageName, 'the active facade follows the pointer').toBe('other');
+    expect(hub.selection.snapshot().pageName, 'the selection facade does not').toBe('home');
+    expect(hub.selection.snapshot().selectedNodeId).toBe('card');
+  });
+
+  it('re-picking the node ALREADY selected there is still an act — the anchor comes back', () => {
+    const hub = new EditingSessionHub();
+    hub.sessionFor('one').openPage('home', 'draft-abcdef', page([node('card')]));
+    hub.sessionFor('one').selectNode('card');
+    const second = hub.sessionFor('two');
+    second.openPage('other', 'draft-other1', page([node('badge')]));
+    expect(hub.selection.snapshot().pageName, 'the open moved the anchor away').toBe('other');
+
+    // session one's selection is 'card' ALREADY — the ids will not differ, the gesture must
+    hub.sessionFor('one').selectNode('card');
+    expect(hub.selection.snapshot().pageName, 'the repeated pick still pulled the anchor').toBe('home');
+  });
+
+  it('a selection change in a NON-active session still moves the anchor and notifies', () => {
+    const hub = new EditingSessionHub();
+    hub.sessionFor('one').openPage('home', 'draft-abcdef', page([node('card')]));
+    const second = hub.sessionFor('two');
+    second.openPage('other', 'draft-other1', page([node('badge')]));
+    hub.activate('one');
+    hub.sessionFor('one').selectNode('card');
+
+    let notified = 0;
+    hub.selection.subscribe(() => {
+      notified += 1;
+    });
+    second.selectNode('badge');
+    expect(notified, 'the anchor listeners heard about it').toBeGreaterThan(0);
+    expect(hub.selection.snapshot().selectedNodeId).toBe('badge');
+    expect(hub.activeKey(), 'while the ACTIVE canvas never changed').toBe('one');
+  });
+
+  it('edits in the anchored session keep flowing to selection subscribers', () => {
+    const hub = new EditingSessionHub();
+    hub.sessionFor('one').openPage('home', 'draft-abcdef', page([node('card')]));
+    hub.sessionFor('one').selectNode('card');
+    let notified = 0;
+    hub.selection.subscribe(() => {
+      notified += 1;
+    });
+    hub.sessionFor('one').updateNodeSettings('card', { title: 'hello' });
+    expect(notified, 'the shown node\'s document changed — the panel must re-read').toBeGreaterThan(0);
+    // …and the facade routes ACTIONS to the anchored session too
+    hub.activate('two');
+    hub.selection.updateNodeSettings('card', { title: 'again' });
+    const doc = hub.sessionFor('one').snapshot().doc!;
+    expect(JSON.stringify(doc), 'the write landed in the anchored session').toContain('again');
+  });
+});
+
 describe('EditingSessionHub: the facade survives render-time capture', () => {
   it('snapshot is ONE stable function that reads the session active at CALL time', () => {
     // react's useSyncExternalStore caches the getSnapshot it was rendered with — a snapshot

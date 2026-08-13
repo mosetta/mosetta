@@ -3,11 +3,11 @@ import { useHydrated } from '../hooks/clientState';
 import { usePageOf } from '../hooks/usePage';
 import { IComponentModule } from '../utils/definers';
 import { ComponentErrorHandler } from './ComponentErrorHandler';
-import { memo, Suspense, useEffect, useMemo } from 'react';
+import { memo, Suspense, useEffect, useMemo, useState } from 'react';
 import { IWithModuleTreeNode } from '@distrojs/core';
 import { useModule } from '../hooks/useModule';
-import { DI_CONTAINER_TOKEN, IWithDi } from '@distrojs/di';
-import { ProvideDi, useDi } from '../hooks/di';
+import { BlockScope, DI_CONTAINER_TOKEN, IWithDi } from '@distrojs/di';
+import { ProvideDi, ProvideDiScope, useDi, useDiScope } from '../hooks/di';
 import { isNodeServerRendered, PAGE_MANAGER_TOKEN } from '@distrojs/runtime/client';
 import type { ISsrFlags } from '@distrojs/runtime/client';
 
@@ -63,16 +63,30 @@ function ModuleTreeNodeBody({ moduleTreeNode, ssrRendered }: IWithModuleTreeNode
     nodeStatesOf(di).delete(moduleTreeNode.id);
   }, [di, moduleTreeNode.id]);
 
+  // every block owns a SCOPE, chained to the parent block's: what an ancestor registers for its
+  // subtree (a dock panel's tab handle) is resolved by walking this chain — no wrapped containers.
+  // Born DURING the render (like the node state above): the children resolve through it in their
+  // own renders, which react guarantees come after this one.
+  const parentScope = useDiScope();
+  const [scope] = useState(() => {
+    const blockScope = new BlockScope(parentScope);
+    di.registerScope(blockScope);
+    return blockScope;
+  });
+  useEffect(() => () => di.disposeScope(scope), [di, scope]);
+
   const pointer = useMemo<INodePointer>(() => ({ id: moduleTreeNode.id }), [moduleTreeNode.id]);
 
   return (
     <ProvideNode value={pointer}>
-      {/* layout-neutral scope host: module CSS is prefixed with `.<reference>` */}
-      <div className={moduleTreeNode.reference}
-           {...{ [NODE_ID_ATTRIBUTE]: moduleTreeNode.id }}
-           style={{ display: 'contents' }}>
-        <Component />
-      </div>
+      <ProvideDiScope scope={scope}>
+        {/* layout-neutral scope host: module CSS is prefixed with `.<reference>` */}
+        <div className={moduleTreeNode.reference}
+             {...{ [NODE_ID_ATTRIBUTE]: moduleTreeNode.id }}
+             style={{ display: 'contents' }}>
+          <Component />
+        </div>
+      </ProvideDiScope>
     </ProvideNode>
   );
 }

@@ -58,6 +58,9 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily }: IN
   // the SAME language as the canvas: blue = the ordinary selection, yellow = the Ctrl mode.
   // Pickedness is per element (a flat set): a row is lit iff ITS node is picked
   const inMulti = state.multiSelectedIds.includes(node.id);
+  // …and the inspector's hover echoes here as a PALE wash — pointing at a block in any canvas
+  // marks its row, quieter than a selection (the selection keeps the louder colour)
+  const isHovered = state.hoveredNodeId === node.id && state.selectedNodeId !== node.id;
   const slotRow = (slotName: string, kids: IModuleTreeNodeDoc[]) => {
     const allPicked = kids.length > 0 && kids.every((kid) => state.multiSelectedIds.includes(kid.id));
     const isSelected = selSlot?.parentId === node.id && selSlot.slot === slotName;
@@ -123,11 +126,12 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily }: IN
   };
   return (
     <>
-      <div className={`tree-view__node${state.selectedNodeId === node.id ? ' tree-view__node--selected' : ''}${inMulti ? ' tree-view__node--multi' : ''}${movingFamily.has(node.id) ? ' tree-view__node--moving' : ''}`}
+      <div className={`tree-view__node${state.selectedNodeId === node.id ? ' tree-view__node--selected' : ''}${inMulti ? ' tree-view__node--multi' : ''}${isHovered ? ' tree-view__node--hovered' : ''}${movingFamily.has(node.id) ? ' tree-view__node--moving' : ''}`}
            data-test-id="tree-node-row"
            data-node-id={node.id}
            data-selected={state.selectedNodeId === node.id || undefined}
            data-multi-selected={inMulti || undefined}
+           data-hovered={isHovered || undefined}
            data-moving={movingFamily.has(node.id) || undefined}
            style={{ paddingLeft: `${8 + depth * 14}px` }}
            onClick={(e) => {

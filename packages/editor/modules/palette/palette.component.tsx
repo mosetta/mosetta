@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ICatalogEntry } from '@distrojs/content';
 import { listComponentsToken } from '../content/contentCommon';
-import { useEditingSession } from '../content/useEditingSession';
+import { useSelectionEditingSession } from '../content/useEditingSession';
 import { ComponentPreview, IPreviewTarget } from './componentPreview';
 
 // The component palette: the REAL provider catalog (public/modules.json via the `content` server
@@ -50,7 +50,10 @@ function Palette() {
   const self = useComponent().reference;
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
   const holder = useDi(MODULES_HOLDER_TOKEN);
-  const { session, state } = useEditingSession();
+  // the palette acts on the picked PLACE (insertion point / selection), and the place lives in
+  // the session where the pick happened — the selection anchor, immune to hover switching the
+  // active canvas while the pointer travels here
+  const { session, state } = useSelectionEditingSession();
   const collapsed = useLocalStorageKey<string[]>(COLLAPSED_KEY, []);
   const [preview, setPreview] = useState<IPreviewTarget | null>(null);
   // the bottom-right corner of the hovered row — where the pending-insert tooltip hangs

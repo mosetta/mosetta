@@ -282,7 +282,7 @@ describe('@distrojs/di', () => {
   });
 
   describe('DiContainer single service resolution', () => {
-    it('caches single service instances per scope', () => {
+    it('a globally-declared service is ONE instance no matter which registered scope asks', () => {
       const container = new DiContainer();
       const TOKEN = new SingleDiToken<{ value: number }>('CACHED_SINGLE_TOKEN');
 
@@ -298,13 +298,44 @@ describe('@distrojs/di', () => {
 
       expect(s1).toBe(s2);
 
+      // the instance lives at the level the implementation DECLARES (global by default) — asking
+      // from a narrower scope walks up to the same home instead of multiplying the singleton
       const customScope = new BaseTestScope();
       container.registerScope(customScope);
 
       const s3 = container.getByToken(TOKEN, customScope);
 
-      expect(s3).toBeInstanceOf(MyService);
-      expect(s3).not.toBe(s1);
+      expect(s3).toBe(s1);
+    });
+
+    it('a scope-declared service homes its instance at the matching chain link', () => {
+      const container = new DiContainer();
+      const TOKEN = new SingleDiToken<{ value: number }>('HOMED_SINGLE_TOKEN');
+
+      @DiService(TOKEN)
+      @DiScope(BaseTestScope)
+      class ScopedService {
+        value = Math.random();
+      }
+
+      container.registerServices(ScopedService);
+
+      const parentScope = new BaseTestScope();
+      const childScope = new ChildTestScope(parentScope);
+      container.registerScope(parentScope);
+      container.registerScope(childScope);
+
+      // the child's chain satisfies BaseTestScope at the PARENT link — one instance for the branch
+      const fromChild = container.getByToken(TOKEN, childScope);
+      const fromParent = container.getByToken(TOKEN, parentScope);
+
+      expect(fromChild).toBe(fromParent);
+
+      // a sibling branch is its own home
+      const otherParent = new BaseTestScope();
+      container.registerScope(otherParent);
+
+      expect(container.getByToken(TOKEN, otherParent)).not.toBe(fromParent);
     });
 
     it('makes single service available in child scope when scoped to parent', () => {
@@ -699,6 +730,137 @@ describe('@distrojs/di', () => {
 
       expect(() => container.registerValueOfMultiToken(MULTI, 1, unregisteredScope),
       ).toThrow(DiScopeNotRegisteredError);
+    });
+  });
+
+  describe('DiContainer scoped value registrations (the instance chain)', () => {
+    it('a child scope resolves what its ancestors registered; a SIBLING does not', () => {
+      const container = new DiContainer();
+      const parentScope = new BaseTestScope();
+      const childScope = new ChildTestScope(parentScope);
+      const siblingScope = new ChildTestScope(new BaseTestScope());
+      container.registerScope(parentScope);
+      container.registerScope(childScope);
+      container.registerScope(siblingScope.parentScope!);
+      container.registerScope(siblingScope);
+
+      const TOKEN = new SingleDiToken<string>('CHAIN_VALUE_TOKEN');
+      container.registerValueOfToken(TOKEN, 'mine', parentScope);
+
+      expect(container.getByToken(TOKEN, childScope)).toBe('mine');
+      expect(container.hasByToken(TOKEN, childScope)).toBe(true);
+      // the sibling's chain never passes the registering scope — same CLASS is not enough
+      expect(container.hasByToken(TOKEN, siblingScope)).toBe(false);
+      expect(() => container.getByToken(TOKEN, siblingScope)).toThrow(DiOutOfScopeError);
+    });
+
+    it('the nearest chain link wins: a child\'s own registration shadows the parent\'s', () => {
+      const container = new DiContainer();
+      const parentScope = new BaseTestScope();
+      const childScope = new ChildTestScope(parentScope);
+      container.registerScope(parentScope);
+      container.registerScope(childScope);
+
+      const TOKEN = new SingleDiToken<string>('SHADOWED_VALUE_TOKEN');
+      container.registerValueOfToken(TOKEN, 'outer', parentScope);
+      container.registerValueOfToken(TOKEN, 'inner', childScope);
+
+      expect(container.getByToken(TOKEN, childScope)).toBe('inner');
+      expect(container.getByToken(TOKEN, parentScope)).toBe('outer');
+    });
+
+    it('a default (global) registration closes every chain — the pre-scoping behaviour', () => {
+      const container = new DiContainer();
+      const orphanScope = new BaseTestScope(); // constructed WITHOUT a parent link
+      container.registerScope(orphanScope);
+
+      const TOKEN = new SingleDiToken<number>('GLOBAL_CHAIN_TOKEN');
+      container.registerValueOfToken(TOKEN, 7);
+
+      expect(container.getByToken(TOKEN, orphanScope)).toBe(7);
+      expect(container.hasByToken(TOKEN, orphanScope)).toBe(true);
+    });
+
+    it('disposeScope takes the scope\'s registrations along', () => {
+      const container = new DiContainer();
+      const scope = new BaseTestScope();
+      container.registerScope(scope);
+
+      const TOKEN = new SingleDiToken<string>('DISPOSED_VALUE_TOKEN');
+      container.registerValueOfToken(TOKEN, 'temporary', scope);
+      expect(container.hasByToken(TOKEN, scope)).toBe(true);
+
+      container.disposeScope(scope);
+
+      expect(container.hasByToken(TOKEN)).toBe(false);
+    });
+  });
+
+  describe('DiContainer reactivity (onTokenImplementationChange)', () => {
+    it('fires on a register along the listener\'s chain, and the unsubscribe stops it', () => {
+      const container = new DiContainer();
+      const parentScope = new BaseTestScope();
+      const childScope = new ChildTestScope(parentScope);
+      container.registerScope(parentScope);
+      container.registerScope(childScope);
+
+      const TOKEN = new SingleDiToken<string>('REACTIVE_TOKEN');
+      let fired = 0;
+      const stop = container.onTokenImplementationChange(TOKEN, childScope, () => {
+        fired += 1;
+      });
+
+      container.registerValueOfToken(TOKEN, 'arrived', parentScope);
+      expect(fired).toBe(1);
+
+      stop();
+      container.disposeScope(parentScope);
+      expect(fired).toBe(1);
+    });
+
+    it('does NOT fire for a registration on a foreign branch', () => {
+      const container = new DiContainer();
+      const listenerScope = new BaseTestScope();
+      const foreignScope = new BaseTestScope();
+      container.registerScope(listenerScope);
+      container.registerScope(foreignScope);
+
+      const TOKEN = new SingleDiToken<string>('FOREIGN_REACTIVE_TOKEN');
+      let fired = 0;
+      container.onTokenImplementationChange(TOKEN, listenerScope, () => {
+        fired += 1;
+      });
+
+      container.registerValueOfToken(TOKEN, 'elsewhere', foreignScope);
+      expect(fired).toBe(0);
+
+      // …while the global root sits on every chain
+      const GLOBAL_TOKEN = new SingleDiToken<string>('GLOBAL_REACTIVE_TOKEN');
+      container.onTokenImplementationChange(GLOBAL_TOKEN, listenerScope, () => {
+        fired += 1;
+      });
+      container.registerValueOfToken(GLOBAL_TOKEN, 'everywhere');
+      expect(fired).toBe(1);
+    });
+
+    it('fires when a scope disposal takes the resolvable registration away', () => {
+      const container = new DiContainer();
+      const parentScope = new BaseTestScope();
+      const childScope = new ChildTestScope(parentScope);
+      container.registerScope(parentScope);
+      container.registerScope(childScope);
+
+      const TOKEN = new SingleDiToken<string>('DISPOSAL_REACTIVE_TOKEN');
+      container.registerValueOfToken(TOKEN, 'here', parentScope);
+
+      let fired = 0;
+      container.onTokenImplementationChange(TOKEN, childScope, () => {
+        fired += 1;
+      });
+
+      container.disposeScope(parentScope);
+      expect(fired).toBe(1);
+      expect(container.hasByToken(TOKEN, childScope)).toBe(false);
     });
   });
 
