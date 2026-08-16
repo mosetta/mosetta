@@ -65,6 +65,19 @@
   color: #dc2626;
 }
 
+/* an inspected published revision: the badge says why nothing on this canvas can be edited */
+.canvas-view__readonly {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border: 1px solid #d4d4d8;
+  border-radius: 9px;
+  font-size: 11px;
+  line-height: 16px;
+  color: #52525b;
+  background: #f4f4f5;
+  white-space: nowrap;
+}
+
 /* the draft group (copy/paste/undo/redo) keeps to the right edge: blue while the action has
    something to act on, gray while it has not — the colour IS the whole status UI */
 .canvas-view__action--right {

@@ -497,8 +497,11 @@ function InsertionOffer({ offer, chosen, onPick, onHover }: {
  * height is the room the topmost outline's label needs — hanging off the very top of the frame,
  * that label used to be cut off by the panel's edge.
  */
-function ActionBar({ inspecting, canCopy, canPaste, canUndo, canRedo, onRestart, onFullscreen, onInspecting, onCut, onCopy, onPaste, onUndo, onRedo }: {
+function ActionBar({ inspecting, readonlyLabel, canCut, canCopy, canPaste, canUndo, canRedo, onRestart, onFullscreen, onInspecting, onCut, onCopy, onPaste, onUndo, onRedo }: {
   inspecting: boolean;
+  /** non-null puts the bar in the read-only mood: the badge says WHY nothing can be edited */
+  readonlyLabel: string | null;
+  canCut: boolean;
   canCopy: boolean;
   canPaste: boolean;
   canUndo: boolean;
@@ -571,6 +574,13 @@ function ActionBar({ inspecting, canCopy, canPaste, canUndo, canRedo, onRestart,
                 fill="currentColor" />
         </svg>
       </button>
+      {readonlyLabel ? (
+        <span className="canvas-view__readonly"
+              data-test-id="canvas-readonly-badge"
+              data-title="A published revision is immutable — duplicate it into a draft to change it">
+          {readonlyLabel}
+        </span>
+      ) : null}
       {/* the right group is about the DRAFT, not about the frame the left-side actions drive:
             cut/copy/paste of the selection, then undo/redo. Disabled IS the empty state: the
             colour (blue can, gray cannot) is the whole status UI */}
@@ -580,7 +590,7 @@ function ActionBar({ inspecting, canCopy, canPaste, canUndo, canRedo, onRestart,
               data-action="cut"
               data-title="Cut the selection (Ctrl+X)"
               aria-label="Cut the selection"
-              disabled={!canCopy}
+              disabled={!canCut}
               onClick={onCut}>
         <svg viewBox="0 0 16 16"
              aria-hidden="true">
@@ -707,9 +717,10 @@ function Canvas() {
   const dockTab = useDiOptional(DOCK_TAB_TOKEN);
   useEffect(() => {
     if (!dockTab) return;
-    dockTab.rename(state.pageName ? `Canvas · ${state.pageName}` : 'Canvas');
-    dockTab.setMeta({ editingPage: state.pageName, editingDraftId: state.draftId });
-  }, [dockTab, state.pageName, state.draftId]);
+    const revSuffix = state.revision != null ? ` · r${state.revision}` : '';
+    dockTab.rename(state.pageName ? `Canvas · ${state.pageName}${revSuffix}` : 'Canvas');
+    dockTab.setMeta({ editingPage: state.pageName, editingDraftId: state.draftId, editingRevision: state.revision });
+  }, [dockTab, state.pageName, state.draftId, state.revision]);
   // a restart throws the frame away and builds a new one: the surest way to a preview that
   // remembers nothing of what was clicked in it
   const [restarts, setRestarts] = useState(0);
@@ -766,7 +777,9 @@ function Canvas() {
   // to attach — derived from this module's own reference, so the preview gets the agent of THIS
   // editor build. The URL shared with observers is the same address without that parameter.
   const bridgeId = previewBridgeIdOf(useComponent().reference);
-  const src = `${pattern}?previewToken=${state.pageName}.${state.draftId}&editorBridge=${bridgeId}`;
+  // a draft token for editing, an `r<rev>` token for the read-only inspection of a published revision
+  const previewToken = state.revision != null ? `${state.pageName}.r${state.revision}` : `${state.pageName}.${state.draftId}`;
+  const src = `${pattern}?previewToken=${previewToken}&editorBridge=${bridgeId}`;
   const frameKey = `${src}#${rebuilds}#${restarts}`;
   const { boxes, slots, viewport, hoveredId, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick, onHover);
   // the modifier is watched on BOTH sides of the boundary: the preview realm stamps it on its
@@ -895,6 +908,7 @@ function Canvas() {
   const addOffers = useMemo((): IAddOffer[] => {
     const doc = state.doc;
     if (!doc) return [];
+    if (state.revision != null) return []; // a revision takes no blocks — no places to offer
     const offers: IAddOffer[] = [];
     const pointAt = (
       parentId: string,
@@ -1066,10 +1080,15 @@ function Canvas() {
       {/* the BUTTON shows the toggle's own state, not the full-screen override — leaving full
             screen puts the editor back exactly as it was found */}
       <ActionBar inspecting={state.inspecting}
+                 readonlyLabel={state.revision != null
+                   ? `published r${state.revision} — read-only`
+                   : null}
+                 canCut={state.revision == null && session.copySelection().length > 0}
                  canCopy={session.copySelection().length > 0}
-                 canPaste={state.doc !== null && typeof navigator !== 'undefined' && Boolean(navigator.clipboard?.readText)}
-                 canUndo={(state.doc?.history?.length ?? 0) > 0}
-                 canRedo={(state.doc?.redo?.length ?? 0) > 0}
+                 canPaste={state.revision == null && state.doc !== null
+                   && typeof navigator !== 'undefined' && Boolean(navigator.clipboard?.readText)}
+                 canUndo={state.revision == null && (state.doc?.history?.length ?? 0) > 0}
+                 canRedo={state.revision == null && (state.doc?.redo?.length ?? 0) > 0}
                  onRestart={() => setRestarts((count) => count + 1)}
                  onFullscreen={() => setFullscreen(true)}
                  onInspecting={(on) => session.setInspecting(on)}
@@ -1123,7 +1142,9 @@ function Canvas() {
         <iframe key={frameKey}
                 ref={frameRef}
                 className="canvas-view__frame"
-                title={`preview: ${state.pageName} draft ${state.draftId}`}
+                title={state.revision != null
+                  ? `preview: ${state.pageName} r${state.revision}`
+                  : `preview: ${state.pageName} draft ${state.draftId}`}
                 data-preview-src={src}
                 /* which build of the frame this is: bumped only when the preview cannot be
                      updated in place, so a save that changes nothing structural leaves it alone */
@@ -1179,8 +1200,8 @@ function Canvas() {
                            label={selectedBox.height >= ADD_INSIDE_MIN_HEIGHT
                              ? shortName(selectedBox.reference)
                              : undefined}
-                           onRemove={selectedBox.id === state.doc.id
-                             ? undefined // the root IS the page — there is no page without it
+                           onRemove={selectedBox.id === state.doc.id || state.revision != null
+                             ? undefined // no page without its root; no removals in a read-only view
                              : () => session.removeNode(selectedBox.id)} />
                 ) : null}
                 {/* the "+" controls belong to the insert flow — the yellow mode holds the floor */}

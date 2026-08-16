@@ -1,55 +1,351 @@
 .pages-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
   font-family: ui-sans-serif, system-ui, sans-serif;
   font-size: 13px;
+}
+
+/* the top bar: the search owns the width, the "+" keeps to the corner */
+.pages-panel__bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 8px;
+  border-bottom: 1px solid #e4e4e7;
+}
+
+.pages-panel__search {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid #d4d4d8;
+  border-radius: 5px;
+  font: inherit;
+  font-size: 12px;
+  color: #27272a;
+  background: #fff;
+  outline: none;
+}
+
+.pages-panel__search:focus {
+  border-color: #2563eb;
+}
+
+.pages-panel__create {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  color: #2563eb;
+  background: none;
+  cursor: pointer;
+}
+
+.pages-panel__create svg {
+  width: 14px;
+  height: 14px;
+}
+
+.pages-panel__create:hover {
+  background: #e4e4e7;
+}
+
+.pages-panel__groups {
+  overflow-y: auto;
+  padding: 4px 0 8px;
+}
+
+/* groups are the visual rhythm: a small gap separates path families (/a…, then /b…) */
+.pages-panel__group {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+}
+
+.pages-panel__group:last-child {
+  margin-bottom: 0;
+}
+
+.pages-panel__route-item {
+  margin: 0;
+}
+
+/* the route row: just the path — the details live behind the click */
+.pages-panel__route {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 10px;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  color: #27272a;
+  background: none;
+  cursor: pointer;
+}
+
+.pages-panel__route:hover {
+  background: #f4f4f5;
+}
+
+.pages-panel__route-item[data-expanded] > .pages-panel__route {
+  background: #eff6ff;
+}
+
+.pages-panel__path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.pages-panel__path mark {
+  padding: 0;
+  border-radius: 2px;
+  color: inherit;
+  background: #fde68a;
+}
+
+.pages-panel__route-meta {
+  display: flex;
+  gap: 5px;
+  flex: none;
+  font-size: 10px;
+  color: #a1a1aa;
+}
+
+.pages-panel__meta-live {
+  color: #16a34a;
+}
+
+/* the created/found route flashes once — the eye lands where the action ended */
+.pages-panel__route-item--flash > .pages-panel__route {
+  animation: pages-panel-flash 1.6s ease-out 1;
+}
+
+@keyframes pages-panel-flash {
+  0% { background: #fde68a; }
+  100% { background: transparent; }
+}
+
+/* the expander: drafts and published versions of one route */
+.pages-panel__expander {
+  padding: 2px 10px 6px 18px;
+}
+
+.pages-panel__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.pages-panel__row-label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pages-panel__rev-chip,
+.pages-panel__draft-chip {
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.pages-panel__rev-chip {
+  background: #d3f2dc;
+}
+
+.pages-panel__publish-row--archived .pages-panel__rev-chip {
+  color: #71717a;
+  background: #ececee;
+}
+
+.pages-panel__draft-chip {
+  background: #fdf3d0;
+}
+
+.pages-panel__row-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: #a1a1aa;
+}
+
+.pages-panel__row-note--moved {
+  color: #b45309;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.pages-panel__row-actions {
+  display: flex;
+  gap: 2px;
+  flex: none;
+}
+
+.pages-panel__icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: #52525b;
+  background: none;
+  cursor: pointer;
+}
+
+.pages-panel__icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.pages-panel__icon:hover {
+  background: #e4e4e7;
+  color: #2563eb;
+}
+
+.pages-panel__icon:disabled {
+  color: #d4d4d8;
+  cursor: default;
+}
+
+/* the armed trash: the second click is the destructive one, so it reads differently */
+.pages-panel__confirm {
+  font-size: 12px;
+  font-weight: 700;
+  color: #dc2626;
+}
+
+.pages-panel__empty {
+  padding: 14px 10px;
+  color: #a1a1aa;
+}
+
+.pages-panel__loading {
   padding: 8px;
 }
 
-.pages-panel__title {
-  font-weight: 600;
-  margin-bottom: 6px;
+.pages-panel__error {
+  padding: 2px 0;
+  color: #b00;
+  font-size: 11px;
 }
 
-.pages-panel__list {
+/* the create modal: a fixed overlay — the panel may be short, the dialog must not be */
+.pages-panel__modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+  background: rgb(24 24 27 / 35%);
+}
+
+.pages-panel__modal {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(440px, calc(100vw - 32px));
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 12px;
+  border-radius: 8px;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 13px;
+  background: #fff;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 25%);
+}
+
+.pages-panel__modal-input {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid #d4d4d8;
+  border-radius: 6px;
+  font: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  outline: none;
+}
+
+.pages-panel__modal-input:focus {
+  border-color: #2563eb;
+}
+
+.pages-panel__modal-hint {
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  color: #1d4ed8;
+  background: #eff6ff;
+  cursor: pointer;
+}
+
+.pages-panel__modal-caption {
+  font-size: 11px;
+  color: #71717a;
+}
+
+.pages-panel__modal-list {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.pages-panel__page {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  padding: 3px 0;
+.pages-panel__modal-item {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  font: inherit;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-align: left;
+  color: #27272a;
+  background: none;
+  cursor: pointer;
 }
 
-.pages-panel__name {
-  font-weight: 500;
+.pages-panel__modal-item mark {
+  padding: 0;
+  color: inherit;
+  background: #fde68a;
 }
 
-.pages-panel__rev {
-  margin-right: 6px;
-  padding: 1px 4px;
-  border-radius: 3px;
-  background: #eee;
+.pages-panel__modal-item:hover {
+  background: #f4f4f5;
 }
 
-.pages-panel__rev--published {
-  background: #d3f2dc;
+.pages-panel__modal-item--root {
+  font-family: inherit;
+  color: #1d4ed8;
 }
 
-.pages-panel__rev--draft {
-  background: #fdf3d0;
-}
-
-.pages-panel__rev--archived {
-  color: #999;
-}
-
-.pages-panel__action {
-  font-size: 11px;
-  margin-left: 4px;
-}
-
-.pages-panel__error {
-  color: #b00;
+.pages-panel__modal-item:disabled {
+  color: #a1a1aa;
+  cursor: default;
 }

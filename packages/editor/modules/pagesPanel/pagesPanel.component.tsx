@@ -1,23 +1,40 @@
 import { defineComponentModule } from '@distrojs/react';
 import { windowEvents } from '@distrojs/runtime/dom';
+import { ensureQueryParams } from '@distrojs/runtime/dom';
 import { useServerAction } from '@distrojs/react/server-action';
 import { useComponent, useDi, useDiOptional, useSettings } from '@distrojs/react';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import { DockLayout, IDockWant, DOCK_LAYOUT_TOKEN, DOCK_TAB_TOKEN } from '@distrojs/ui';
 import { siblingReference } from '../content/moduleSiblings';
 import './pagesPanel.css';
-import { useEffect, useRef } from 'react';
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { EServerActionStart } from '@distrojs/server-action/client';
-import { EditingSession, EditingSessionHub, editingSessionHubOf, IContentEntity } from '@distrojs/content';
+import { EditingSession, EditingSessionHub, editingSessionHubOf, IPageDoc } from '@distrojs/content';
 import type { IModuleReference } from '@distrojs/core';
-import { createPageDraftToken, listPagesToken, loadPageDraftToken, publishPageToken } from '../content/contentCommon';
+import {
+  createPageDraftToken,
+  createPageToken,
+  discardPageDraftToken,
+  forkPageDraftToken,
+  IPageDraftListItem,
+  IPageListEntry,
+  listComponentsToken,
+  listPagesToken,
+  loadPageDraftToken,
+  loadPageToken,
+  publishPageToken,
+} from '../content/contentCommon';
 import { useEditingSession } from '../content/useEditingSession';
+import { groupKeyOf, IPathMatch, nameFromPattern, rankPaths } from './pagesSearch';
 
 // The dock's "arrange this working set" event — the fallback when the DI contract is absent:
 // the dock is a block of another system (@distrojs/ui-kit-react).
 const DOCK_ARRANGE_EVENT = 'distrojs-ui:dock-arrange';
 const DEFAULT_CANVAS_SLOT = 'canvas';
 const DEFAULT_EDITING_SLOTS = ['tree', 'palette', 'settings'];
+
+/** the search term rides the address like the dock arrangement and the open canvases do */
+export const PAGES_SEARCH_PARAM = 'pagesSearch';
 
 // what each editing panel IS when the workbench has to be wound up from nothing: the sibling
 // module to open by reference, its tab title and its side of the canvas. An authored panel with
@@ -47,28 +64,28 @@ interface IPagesPanelSettings {
   readonly editingSlots?: string[];
 }
 
-// The pages panel: revisioned pages of the connected provider with draft/publish controls —
-// the first genuine consumer of the client slice's MUTATION path: both mutations invalidate
-// the 'pages' tag, so the visible list refetches by itself (stale-while-refetch, no spinner blink).
-interface IPageRowProps {
-  readonly entity: IContentEntity;
-  readonly canvasSlot: string;
-  readonly editingSlots: string[];
-  readonly layout: DockLayout | null;
-  /** this panel's own canonical reference — sibling references for the bootstrap derive from it */
-  readonly own: IModuleReference;
+/** a page as the panel presents it: the ROUTE is the identity on screen, the name stays the key */
+interface IRouteVm {
+  readonly entity: IPageListEntry;
+  /** what the row shows: the live route, or the first draft's route while nothing is published */
+  readonly pattern: string;
+}
+
+function routeVmOf(entity: IPageListEntry): IRouteVm {
+  const draftPattern = entity.drafts.find((draft) => draft.pattern !== null)?.pattern ?? null;
+  return { entity, pattern: entity.livePattern ?? draftPattern ?? `/${entity.name}` };
 }
 
 /**
- * WHERE a draft that is not open anywhere should live — the browser-tab logic:
+ * WHERE a document that is not open anywhere should live — the browser-tab logic:
  * a VACANT canvas is occupied; every canvas busy → a FRESH canvas tab beside them; no canvas at
  * all → the authored arrangement (the mounting canvas adopts the default session). What a canvas
  * holds is read from the HUB (the session keyed by its tab id), never from tab metas: dockview
  * unmounts inactive tabs, and an unmounted canvas reports no meta while its session knows its
- * draft regardless. The target SESSION is keyed by the tab id BEFORE the canvas mounts, so the
+ * document regardless. The target SESSION is keyed by the tab id BEFORE the canvas mounts, so the
  * opened document cannot race the mount into the wrong canvas.
  */
-function placeForDraft(
+function placeForDoc(
   layout: DockLayout | null,
   hub: EditingSessionHub | null,
   own: IModuleReference,
@@ -79,7 +96,8 @@ function placeForDraft(
   const canvases = layout.tabs().filter((tab) => tab.id === canvasSlot
     || (canvasWant.reference !== undefined && tab.reference === canvasWant.reference));
   if (canvases.length === 0) return { target: null, primary: canvasWant };
-  const vacant = canvases.find((tab) => !hub.peek(tab.id)?.snapshot().draftId);
+  // vacancy is "holds no document": a read-only revision occupies its canvas like a draft does
+  const vacant = canvases.find((tab) => !hub.peek(tab.id)?.snapshot().doc);
   if (vacant) {
     hub.activate(vacant.id);
     return { target: hub.sessionFor(vacant.id), primary: { id: vacant.id } };
@@ -93,13 +111,23 @@ function placeForDraft(
   return { target: hub.sessionFor(freshId), primary: { id: freshId } };
 }
 
-function PageRow({ entity, canvasSlot, editingSlots, layout, own }: IPageRowProps) {
-  const createDraft = useServerAction({ token: createPageDraftToken, start: EServerActionStart.START_MANUAL });
-  const publish = useServerAction({ token: publishPageToken, start: EServerActionStart.START_MANUAL });
+interface IOpenerConfig {
+  readonly canvasSlot: string;
+  readonly editingSlots: string[];
+  readonly layout: DockLayout | null;
+  readonly own: IModuleReference;
+}
+
+/**
+ * The one way ANY document reaches a canvas from this panel: find the tab already showing it and
+ * activate, or place it (vacant canvas / fresh tab / authored arrangement) and load it into the
+ * placed session. Drafts open for editing; published revisions open read-only (openRevision).
+ */
+function useDocOpener({ canvasSlot, editingSlots, layout, own }: IOpenerConfig) {
   const load = useServerAction({ token: loadPageDraftToken, start: EServerActionStart.START_MANUAL });
+  const loadRev = useServerAction({ token: loadPageToken, start: EServerActionStart.START_MANUAL });
   const { session } = useEditingSession();
   const hub = editingSessionHubOf(useDi(DI_CONTAINER_TOKEN));
-  const busy = createDraft.isLoading() || publish.isLoading();
   /** the session an in-flight load should open into — captured when the placement was decided */
   const openTargetRef = useRef<EditingSession | null>(null);
 
@@ -108,41 +136,60 @@ function PageRow({ entity, canvasSlot, editingSlots, layout, own }: IPageRowProp
     else windowEvents.emit(DOCK_ARRANGE_EVENT, { primary: primary.id ?? canvasSlot, companions: editingSlots });
   };
 
-  /**
-   * Editing means "show me this draft in a workbench shaped for editing": a tab ALREADY showing
-   * this draft (canvas tabs report their draft in the tab meta) is simply activated — its own
-   * session holds the document. Otherwise the draft is PLACED (vacant canvas / fresh canvas tab /
-   * authored arrangement) and opened into the placed session. The layout manager is optional
-   * (useDiOptional): outside a contract-aware dock the window event still asks for the layout.
-   */
-  const openForEdit = (draftId: string): void => {
-    // "already open" is a HUB question (the session keyed by the tab id) — tab metas vanish
-    // with dockview's unmounting of inactive tabs
-    const openTab = hub ? layout?.tabs().find((tab) => hub.peek(tab.id)?.snapshot().draftId === draftId) : undefined;
-    if (openTab) {
-      layout!.activate(openTab.id);
-      hub!.activate(openTab.id);
-      arrangeAround({ id: openTab.id });
-      return;
-    }
-    const placed = placeForDraft(layout, hub, own, canvasSlot);
+  const activateExisting = (matches: (s: ReturnType<EditingSession['snapshot']>) => boolean): boolean => {
+    const openTab = hub ? layout?.tabs().find((tab) => {
+      const state = hub.peek(tab.id)?.snapshot();
+      return state ? matches(state) : false;
+    }) : undefined;
+    if (!openTab) return false;
+    layout!.activate(openTab.id);
+    hub!.activate(openTab.id);
+    arrangeAround({ id: openTab.id });
+    return true;
+  };
+
+  /** a draft with its doc already in hand (a fresh duplicate) — placed and opened synchronously */
+  const openWithDoc = (name: string, draftId: string, doc: IPageDoc): void => {
+    if (activateExisting((s) => s.draftId === draftId)) return;
+    const placed = placeForDoc(layout, hub, own, canvasSlot);
+    (placed.target ?? session).openPage(name, draftId, doc);
+    arrangeAround(placed.primary);
+  };
+
+  const openDraft = (name: string, draftId: string): void => {
+    if (activateExisting((s) => s.draftId === draftId)) return;
+    const placed = placeForDoc(layout, hub, own, canvasSlot);
     const into = placed.target ?? session;
     const loaded = load.isSuccess() && load.serverData.ok ? load.serverData.draft : null;
-    if (into.snapshot().pageName !== entity.name || into.snapshot().draftId !== draftId) {
+    if (into.snapshot().draftId !== draftId) {
       // a cached answer will not re-run the effect below — open it here instead of waiting
-      if (loaded && loaded.name === entity.name && loaded.id === draftId) {
+      if (loaded && loaded.name === name && loaded.id === draftId) {
         into.openPage(loaded.name, loaded.id, loaded.doc);
       } else {
         openTargetRef.current = placed.target;
-        load.start!({ name: entity.name, draftId });
+        load.start!({ name, draftId });
       }
     }
     arrangeAround(placed.primary);
   };
 
-  // editing opens THROUGH the session — an explicit "edit" on a draft loads its doc,
-  // and a freshly created draft opens itself (createPageDraft returns { draftId, page });
-  // a fresh draft is the START of editing, so it is placed and arranged the same way
+  /** a published revision, read-only: same placement, the session opens in the inspect mode */
+  const openRevision = (name: string, rev: number): void => {
+    if (activateExisting((s) => s.pageName === name && s.revision === rev)) return;
+    const placed = placeForDoc(layout, hub, own, canvasSlot);
+    const into = placed.target ?? session;
+    const loaded = loadRev.isSuccess() && loadRev.serverData.ok ? loadRev.serverData.page : null;
+    if (into.snapshot().pageName !== name || into.snapshot().revision !== rev) {
+      if (loaded && loaded.name === name && loaded.rev === rev) {
+        into.openRevision(loaded.name, loaded.rev, loaded.doc);
+      } else {
+        openTargetRef.current = placed.target;
+        loadRev.start!({ name, rev });
+      }
+    }
+    arrangeAround(placed.primary);
+  };
+
   useEffect(() => {
     if (load.isSuccess() && load.serverData.ok) {
       const { draft } = load.serverData;
@@ -152,78 +199,435 @@ function PageRow({ entity, canvasSlot, editingSlots, layout, own }: IPageRowProp
     }
   }, [load, session]);
   useEffect(() => {
-    if (createDraft.isSuccess() && createDraft.serverData.ok) {
-      const placed = placeForDraft(layout, hub, own, canvasSlot);
-      (placed.target ?? session).openPage(entity.name, createDraft.serverData.draftId, createDraft.serverData.page);
-      arrangeAround(placed.primary);
+    if (loadRev.isSuccess() && loadRev.serverData.ok) {
+      const { page } = loadRev.serverData;
+      const into = openTargetRef.current ?? session;
+      openTargetRef.current = null;
+      into.openRevision(page.name, page.rev, page.doc);
     }
-  }, [createDraft, session, entity.name, canvasSlot, editingSlots, layout, hub, own]);
+  }, [loadRev, session]);
 
-  // TWO axes: the publish history (immutable versions, newest live) and the flat draft list
+  return { openDraft, openWithDoc, openRevision };
+}
+
+/** the matched characters lit inside the path — what the search found is what the eye finds */
+function HighlightedPath({ path, match }: { path: string; match: IPathMatch | null }) {
+  if (!match || match.indices.length === 0) return <>{path}</>;
+  const lit = new Set(match.indices);
+  const parts: ReactNode[] = [];
+  let run = '';
+  let runLit = lit.has(0);
+  const flush = (key: number) => {
+    if (!run) return;
+    parts.push(runLit ? <mark key={key}>{run}</mark> : run);
+    run = '';
+  };
+  for (let i = 0; i < path.length; i += 1) {
+    const isLit = lit.has(i);
+    if (isLit !== runLit) {
+      flush(i);
+      runLit = isLit;
+    }
+    run += path[i];
+  }
+  flush(path.length);
+  return <>{parts}</>;
+}
+
+function ActionIcon({ testId, action, title, disabled, onClick, children }: {
+  testId: string;
+  action: string;
+  title: string;
+  disabled?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button type="button"
+            className="pages-panel__icon"
+            data-test-id={testId}
+            data-action={action}
+            data-title={title}
+            aria-label={title}
+            disabled={disabled}
+            onClick={(e) => {
+              e.stopPropagation(); // the row behind the icon expands/collapses — an action is not that
+              onClick();
+            }}>
+      {children}
+    </button>
+  );
+}
+
+const EditIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M3 13l.7-2.8 7.4-7.4a1.3 1.3 0 0 1 1.8 0l.3.3a1.3 1.3 0 0 1 0 1.8L5.8 12.3z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4" />
+  </svg>
+);
+
+const InspectIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M1.8 8s2.3-4.2 6.2-4.2S14.2 8 14.2 8 11.9 12.2 8 12.2 1.8 8 1.8 8z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4" />
+    <circle cx="8"
+            cy="8"
+            r="1.9"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4" />
+  </svg>
+);
+
+const DuplicateIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <rect x="5.6"
+          y="5.6"
+          width="7.6"
+          height="7.6"
+          rx="1.4"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4" />
+    <path d="M3 10.4V4.4A1.6 1.6 0 0 1 4.6 2.8h6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4" />
+  </svg>
+);
+
+const DeleteIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5M6.7 7v3.7M9.3 7v3.7"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3" />
+  </svg>
+);
+
+const PublishIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M8 12.6V4M4.6 7.2L8 3.6l3.4 3.6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5" />
+    <path d="M3 13.6h10"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5" />
+  </svg>
+);
+
+interface IRouteItemProps {
+  readonly route: IRouteVm;
+  readonly match: IPathMatch | null;
+  readonly expanded: boolean;
+  readonly highlighted: boolean;
+  readonly onToggle: () => void;
+  readonly opener: ReturnType<typeof useDocOpener>;
+  readonly registerEl: (name: string, el: HTMLLIElement | null) => void;
+}
+
+function RouteItem({ route, match, expanded, highlighted, onToggle, opener, registerEl }: IRouteItemProps) {
+  const { entity, pattern } = route;
+  const createDraft = useServerAction({ token: createPageDraftToken, start: EServerActionStart.START_MANUAL });
+  const publish = useServerAction({ token: publishPageToken, start: EServerActionStart.START_MANUAL });
+  const discard = useServerAction({ token: discardPageDraftToken, start: EServerActionStart.START_MANUAL });
+  const loadForFork = useServerAction({ token: loadPageDraftToken, start: EServerActionStart.START_MANUAL });
+  const fork = useServerAction({ token: forkPageDraftToken, start: EServerActionStart.START_MANUAL });
+  const busy = createDraft.isLoading() || publish.isLoading() || discard.isLoading() || fork.isLoading();
+  /** delete asks twice: the first click arms THIS draft's trash, the second one fires */
+  const [deleteArmed, setDeleteArmed] = useState<string | null>(null);
+  /** duplicating a draft loads its doc first — this remembers which duplicate is in flight */
+  const forkingRef = useRef<string | null>(null);
+
+  // a fresh draft duplicated from a REVISION is the start of editing — it opens where a draft opens
+  useEffect(() => {
+    if (createDraft.isSuccess() && createDraft.serverData.ok) {
+      const { draftId, page } = createDraft.serverData;
+      opener.openWithDoc(entity.name, draftId, page);
+    }
+  }, [createDraft]);
+  // a duplicate of a DRAFT just appears as a row: the fork lands, the listing refetches itself
+  useEffect(() => {
+    if (loadForFork.isSuccess() && loadForFork.serverData.ok && forkingRef.current !== null) {
+      const { draft } = loadForFork.serverData;
+      if (draft.id === forkingRef.current) {
+        forkingRef.current = null;
+        fork.start!({ name: entity.name, page: draft.doc });
+      }
+    }
+  }, [loadForFork]);
+
   const revisions = Object.entries(entity.meta.versions)
     .map(([rev, status]) => ({ rev: Number(rev), status }))
     .sort((a, b) => a.rev - b.rev);
   const drafts = [...entity.drafts].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
+  const draftLabel = (draft: IPageDraftListItem): string => draft.title ?? draft.id.slice(0, 8);
+
   return (
-    <li className="pages-panel__page"
-        data-test-id="pages-page-row"
-        data-page={entity.name}>
-      <span className="pages-panel__name">{entity.name}</span>
-      <span className="pages-panel__revisions">
-        {revisions.map(({ rev, status }) => (
-          <span key={rev}
-                className={`pages-panel__rev pages-panel__rev--${status}`}
-                data-test-id="pages-rev-chip"
-                data-rev={rev}
-                data-status={status}>
-            r{rev}
-          </span>
-        ))}
-        {drafts.map((draft) => (
-          <span key={draft.id}
-                className="pages-panel__rev pages-panel__rev--draft"
-                data-test-id="pages-draft-chip"
-                data-draft-id={draft.id}
-                data-base-rev={draft.baseRev}>
-            {draft.title ?? draft.id.slice(0, 8)}
-            <button type="button"
-                    className="pages-panel__action"
-                    data-test-id="pages-edit-button"
-                    data-action="edit"
-                    disabled={busy}
-                    onClick={() => openForEdit(draft.id)}>
-              edit
-            </button>
-            <button type="button"
-                    className="pages-panel__action"
-                    data-test-id="pages-publish-button"
-                    data-action="publish"
-                    disabled={busy}
-                    onClick={() => publish.start!({ name: entity.name, draftId: draft.id })}>
-              publish
-            </button>
-          </span>
-        ))}
-      </span>
+    <li className={`pages-panel__route-item${highlighted ? ' pages-panel__route-item--flash' : ''}`}
+        ref={(el) => registerEl(entity.name, el)}
+        data-test-id="pages-route"
+        data-page={entity.name}
+        data-pattern={pattern}
+        data-expanded={expanded || undefined}>
       <button type="button"
-              className="pages-panel__action"
-              data-test-id="pages-draft-button"
-              data-action="draft"
-              disabled={busy}
-              onClick={() => createDraft.start!({ name: entity.name })}>
-        + draft
-      </button>
-      {publish.isError() && <span className="pages-panel__error">{publish.serverError.code}</span>}
-      {publish.isSuccess() && !publish.serverData.ok && (
-        <span className="pages-panel__error"
-              data-publish-error={publish.serverData.code}>
-          {publish.serverData.code}
+              className="pages-panel__route"
+              aria-expanded={expanded}
+              onClick={onToggle}>
+        <span className="pages-panel__path">
+          <HighlightedPath path={pattern}
+                           match={match} />
         </span>
-      )}
+        <span className="pages-panel__route-meta">
+          {entity.meta.live != null ? <span className="pages-panel__meta-live">r{entity.meta.live}</span> : null}
+          {drafts.length > 0 ? <span className="pages-panel__meta-drafts">{drafts.length}</span> : null}
+        </span>
+      </button>
+      {expanded ? (
+        <div className="pages-panel__expander"
+             data-test-id="pages-expander">
+          {revisions.map(({ rev, status }) => (
+            <div key={`r${rev}`}
+                 className={`pages-panel__row pages-panel__publish-row pages-panel__publish-row--${status}`}
+                 data-test-id="pages-publish-row"
+                 data-rev={rev}
+                 data-status={status}>
+              <span className="pages-panel__row-label">
+                <span className="pages-panel__rev-chip">r{rev}</span>
+                <span className="pages-panel__row-note">{status}</span>
+              </span>
+              <span className="pages-panel__row-actions"
+                    data-test-id="pages-row-actions">
+                <ActionIcon testId="pages-row-actions-edit"
+                            action="edit"
+                            title="Open read-only — a published revision cannot be edited"
+                            disabled={busy}
+                            onClick={() => opener.openRevision(entity.name, rev)}>
+                  {InspectIcon}
+                </ActionIcon>
+                <ActionIcon testId="pages-row-actions-duplicate"
+                            action="duplicate"
+                            title="Duplicate into a new draft and open it"
+                            disabled={busy}
+                            onClick={() => createDraft.start!({ name: entity.name, fromRev: rev })}>
+                  {DuplicateIcon}
+                </ActionIcon>
+              </span>
+            </div>
+          ))}
+          {drafts.map((draft) => (
+            <div key={draft.id}
+                 className="pages-panel__row pages-panel__draft-row"
+                 data-test-id="pages-draft-row"
+                 data-draft-id={draft.id}
+                 data-base-rev={draft.baseRev}>
+              <span className="pages-panel__row-label">
+                <span className="pages-panel__draft-chip">{draftLabel(draft)}</span>
+                {draft.baseRev != null ? <span className="pages-panel__row-note">from r{draft.baseRev}</span> : null}
+                {draft.pattern !== null && draft.pattern !== pattern ? (
+                  <span className="pages-panel__row-note pages-panel__row-note--moved"
+                        data-title="This draft moves the page to another route">
+                    → {draft.pattern}
+                  </span>
+                ) : null}
+              </span>
+              <span className="pages-panel__row-actions"
+                    data-test-id="pages-row-actions">
+                <ActionIcon testId="pages-row-actions-edit"
+                            action="edit"
+                            title="Edit this draft"
+                            disabled={busy}
+                            onClick={() => opener.openDraft(entity.name, draft.id)}>
+                  {EditIcon}
+                </ActionIcon>
+                <ActionIcon testId="pages-row-actions-duplicate"
+                            action="duplicate"
+                            title="Duplicate this draft"
+                            disabled={busy}
+                            onClick={() => {
+                              forkingRef.current = draft.id;
+                              loadForFork.start!({ name: entity.name, draftId: draft.id });
+                            }}>
+                  {DuplicateIcon}
+                </ActionIcon>
+                <ActionIcon testId="pages-row-actions-publish"
+                            action="publish"
+                            title="Publish this draft"
+                            disabled={busy}
+                            onClick={() => publish.start!({ name: entity.name, draftId: draft.id })}>
+                  {PublishIcon}
+                </ActionIcon>
+                <ActionIcon testId="pages-row-actions-delete"
+                            action="delete"
+                            title={deleteArmed === draft.id ? 'Click again to discard this draft' : 'Discard this draft'}
+                            disabled={busy}
+                            onClick={() => {
+                              if (deleteArmed === draft.id) {
+                                setDeleteArmed(null);
+                                discard.start!({ name: entity.name, draftId: draft.id });
+                              } else {
+                                setDeleteArmed(draft.id);
+                              }
+                            }}>
+                  {deleteArmed === draft.id
+                    ? <span className="pages-panel__confirm"
+                            aria-hidden="true">?</span>
+                    : DeleteIcon}
+                </ActionIcon>
+              </span>
+            </div>
+          ))}
+          {publish.isError() && <div className="pages-panel__error">{publish.serverError.code}</div>}
+          {publish.isSuccess() && !publish.serverData.ok && (
+            <div className="pages-panel__error"
+                 data-publish-error={publish.serverData.code}>
+              {publish.serverData.code}
+            </div>
+          )}
+        </div>
+      ) : null}
     </li>
   );
 }
+
+// ---- the create modal --------------------------------------------------------------------------
+
+interface ICreateModalProps {
+  readonly routes: readonly IRouteVm[];
+  readonly own: IModuleReference;
+  readonly onClose: () => void;
+  /** the typed path already exists — the panel reveals it */
+  readonly onJump: (name: string) => void;
+  /** a page was created: reveal + open its first draft */
+  readonly onCreated: (name: string, draftId: string) => void;
+}
+
+/** a route pattern the create input accepts: absolute, no spaces (parameters like {id} are fine) */
+const CREATABLE_PATTERN_RE = /^\/\S*$/;
+
+function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalProps) {
+  const [value, setValue] = useState('/');
+  const components = useServerAction({ token: listComponentsToken, input: {} });
+  const create = useServerAction({ token: createPageToken, start: EServerActionStart.START_MANUAL });
+  const inputRef = useRef<HTMLInputElement>(null);
+  const createdRef = useRef<string | null>(null);
+  useEffect(() => inputRef.current?.focus(), []);
+
+  const trimmed = value.trim();
+  const existing = useMemo(() => rankPaths(routes, trimmed, (route) => route.pattern), [routes, trimmed]);
+  const exact = routes.find((route) => route.pattern === trimmed) ?? null;
+  const creatable = !exact && CREATABLE_PATTERN_RE.test(trimmed);
+
+  // ROOT candidates: component modules stamped as page roots by the build; the editor's own
+  // generic page root is always offered last (it is what the settings preview mounts forms with)
+  const roots = useMemo(() => {
+    const listed = components.isSuccess() && components.serverData.ok
+      ? components.serverData.components.filter((c) => c.isRoot).map((c) => ({ id: c.id, label: c.reference.name }))
+      : [];
+    const fallback = { id: `_ns_${own.namespace}_t_component_n_page_v_${own.version}`, label: 'page (editor default)' };
+    return listed.some((root) => root.id === fallback.id) ? listed : [...listed, fallback];
+  }, [components, own.namespace, own.version]);
+
+  useEffect(() => {
+    if (create.isSuccess() && create.serverData.ok && createdRef.current !== null) {
+      const name = createdRef.current;
+      createdRef.current = null;
+      onCreated(name, create.serverData.draftId);
+    }
+  }, [create]);
+
+  const submit = (rootId: string): void => {
+    const taken = new Set(routes.map((route) => route.entity.name));
+    const name = nameFromPattern(trimmed, taken);
+    createdRef.current = name;
+    create.start!({ name, page: { id: name, reference: rootId, pattern: trimmed, children: [] } });
+  };
+
+  return (
+    <div className="pages-panel__modal-overlay"
+         data-test-id="pages-create-modal"
+         onClick={onClose}>
+      <div className="pages-panel__modal"
+           role="dialog"
+           aria-label="Create a page"
+           onClick={(e) => e.stopPropagation()}>
+        <input ref={inputRef}
+               className="pages-panel__modal-input"
+               data-test-id="pages-create-input"
+               type="text"
+               placeholder="/path/of/the/new/page"
+               value={value}
+               spellCheck={false}
+               onChange={(e) => setValue(e.target.value)}
+               onKeyDown={(e) => {
+                 if (e.key === 'Escape') onClose();
+               }} />
+        {exact ? (
+          <button type="button"
+                  className="pages-panel__modal-hint"
+                  data-test-id="pages-create-exists"
+                  onClick={() => onJump(exact.entity.name)}>
+            {exact.pattern} already exists — go to it
+          </button>
+        ) : null}
+        {!exact && existing.length > 0 ? (
+          <ul className="pages-panel__modal-list"
+              data-test-id="pages-create-suggestions">
+            {existing.slice(0, 6).map(({ item, match }) => (
+              <li key={item.entity.name}>
+                <button type="button"
+                        className="pages-panel__modal-item"
+                        data-page={item.entity.name}
+                        onClick={() => onJump(item.entity.name)}>
+                  <HighlightedPath path={item.pattern}
+                                   match={match} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {creatable ? (
+          <div className="pages-panel__modal-roots"
+               data-test-id="pages-create-roots">
+            <div className="pages-panel__modal-caption">create {trimmed} — pick its root component:</div>
+            <ul className="pages-panel__modal-list">
+              {roots.map((root) => (
+                <li key={root.id}>
+                  <button type="button"
+                          className="pages-panel__modal-item pages-panel__modal-item--root"
+                          data-test-id="pages-create-root"
+                          data-root={root.id}
+                          disabled={create.isLoading()}
+                          onClick={() => submit(root.id)}>
+                    {root.label}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {create.isError() && <div className="pages-panel__error">create failed: {create.serverError.code}</div>}
+        {create.isSuccess() && !create.serverData.ok && (
+          <div className="pages-panel__error">create failed: {create.serverData.code}</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---- the panel ---------------------------------------------------------------------------------
 
 // a function DECLARATION, not an arrow in the module literal: the component carries its own name
 function PagesPanel() {
@@ -232,29 +636,131 @@ function PagesPanel() {
   const layout = useDiOptional(DOCK_LAYOUT_TOKEN);
   const own = useComponent().reference;
   const tab = useDiOptional(DOCK_TAB_TOKEN);
+  const di = useDi(DI_CONTAINER_TOKEN);
+  const query = useMemo(() => ensureQueryParams(di), [di]);
   // an address-restored reference-tab carries a placeholder title — content names its own tab
   useEffect(() => tab?.rename('Pages'), [tab]);
+
+  const [term, setTerm] = useState<string>(() => query?.get(PAGES_SEARCH_PARAM) ?? '');
+  useEffect(() => {
+    query?.set(PAGES_SEARCH_PARAM, term.trim() ? term : null);
+  }, [query, term]);
+
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [flash, setFlash] = useState<{ name: string; stamp: number } | null>(null);
+  const [creating, setCreating] = useState(false);
+  const routeEls = useRef(new Map<string, HTMLLIElement>());
+  const registerEl = (name: string, el: HTMLLIElement | null): void => {
+    if (el) routeEls.current.set(name, el);
+    else routeEls.current.delete(name);
+  };
+
+  const opener = useDocOpener({ canvasSlot, editingSlots, layout, own });
+
+  const toggle = (name: string): void => setExpanded((prev) => {
+    const next = new Set(prev);
+    if (next.has(name)) next.delete(name);
+    else next.add(name);
+    return next;
+  });
+
+  /** expand + flash + scroll a route into view — the "go to it" of search and creation */
+  const reveal = (name: string): void => {
+    setTerm('');
+    setExpanded((prev) => new Set(prev).add(name));
+    setFlash({ name, stamp: Date.now() });
+    // after the re-render that unhides the row (the search reset may have been filtering it out)
+    setTimeout(() => routeEls.current.get(name)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 0);
+  };
+
+  const routes = useMemo((): IRouteVm[] => (
+    pages.isSuccess() && pages.serverData.ok ? pages.serverData.pages.map(routeVmOf) : []
+  ), [pages]);
+
+  // ranked (the empty term ranks everything equal → alphabetical), then grouped by the first
+  // path segment; groups keep the rank order of their best entry, so a search re-orders groups too
+  const groups = useMemo(() => {
+    const ranked = rankPaths(routes, term, (route) => route.pattern);
+    const byKey = new Map<string, Array<{ item: IRouteVm; match: IPathMatch }>>();
+    for (const entry of ranked) {
+      const key = groupKeyOf(entry.item.pattern);
+      const bucket = byKey.get(key);
+      if (bucket) bucket.push(entry);
+      else byKey.set(key, [entry]);
+    }
+    return [...byKey.entries()];
+  }, [routes, term]);
 
   if (pages.isLoading()) return <div className="pages-panel pages-panel__loading">Loading pages…</div>;
   if (pages.isError()) {
     return <div className="pages-panel pages-panel__error">pages failed: {pages.serverError.code}</div>;
   }
   if (!pages.isSuccess()) return null;
-
   const result = pages.serverData;
   if (!result.ok) return <div className="pages-panel pages-panel__error">pages failed: {result.code}</div>;
 
   return (
-    <div className="pages-panel">
-      <div className="pages-panel__title">Pages</div>
-      <ul className="pages-panel__list">
-        {result.pages.map((entity) => <PageRow key={entity.name}
-                                               entity={entity}
-                                               canvasSlot={canvasSlot}
-                                               editingSlots={editingSlots}
-                                               layout={layout}
-                                               own={own} />)}
-      </ul>
+    <div className="pages-panel"
+         data-test-id="pages-panel">
+      <div className="pages-panel__bar">
+        <input className="pages-panel__search"
+               data-test-id="pages-search-bar"
+               type="search"
+               placeholder="Search routes — /path, initials (ags), anything"
+               value={term}
+               spellCheck={false}
+               onChange={(e) => setTerm(e.target.value)} />
+        <button type="button"
+                className="pages-panel__create"
+                data-test-id="pages-panel-create"
+                data-title="Create a page"
+                aria-label="Create a page"
+                onClick={() => setCreating(true)}>
+          <svg viewBox="0 0 16 16"
+               aria-hidden="true">
+            <path d="M8 3.2v9.6M3.2 8h9.6"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7" />
+          </svg>
+        </button>
+      </div>
+      {groups.length === 0 ? (
+        <div className="pages-panel__empty">{term.trim() ? 'Nothing matches' : 'No pages yet'}</div>
+      ) : (
+        <div className="pages-panel__groups">
+          {groups.map(([key, entries]) => (
+            <ul key={key}
+                className="pages-panel__group"
+                data-group={key}>
+              {entries.map(({ item, match }) => (
+                <RouteItem key={item.entity.name}
+                           route={item}
+                           match={term.trim() ? match : null}
+                           expanded={expanded.has(item.entity.name)}
+                           highlighted={flash?.name === item.entity.name}
+                           onToggle={() => toggle(item.entity.name)}
+                           opener={opener}
+                           registerEl={registerEl} />
+              ))}
+            </ul>
+          ))}
+        </div>
+      )}
+      {creating ? (
+        <CreateModal routes={routes}
+                     own={own}
+                     onClose={() => setCreating(false)}
+                     onJump={(name) => {
+                       setCreating(false);
+                       reveal(name);
+                     }}
+                     onCreated={(name, draftId) => {
+                       setCreating(false);
+                       reveal(name);
+                       opener.openDraft(name, draftId);
+                     }} />
+      ) : null}
     </div>
   );
 }

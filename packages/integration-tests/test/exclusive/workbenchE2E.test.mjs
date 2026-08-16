@@ -63,6 +63,19 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     return rootEl.querySelector(sel);
   }
 
+  /**
+   * The redesigned pages panel shows ROUTES; drafts and revisions live behind a click on the
+   * route row. The panel remounts every time the dock brings it forward (only the active tab
+   * renders), so the expansion has to be redone whenever a test returns to the panel.
+   */
+  async function expandRoute(name) {
+    await until(`route ${name} is listed`, () => q(`[data-page="${name}"]`) !== null);
+    if (!q(`[data-page="${name}"] [data-test-id="pages-expander"]`)) {
+      click(q(`[data-page="${name}"] button[aria-expanded]`));
+    }
+    await until(`route ${name} expanded`, () => q(`[data-page="${name}"] [data-test-id="pages-expander"]`) !== null);
+  }
+
   function savedNode() {
     const find = (node) => (node.id === 'node-1'
       ? node
@@ -213,10 +226,11 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-canvas="sandbox"], [data-canvas-empty]'), 'no canvas panel yet').toBeNull();
   });
 
-  it('+ draft: mutation → auto-opened editing session + the editing arrangement', async () => {
-    // "+ draft" → createPageDraft (fresh random id) → the session AUTO-OPENS with the returned
-    // doc, and the panel asks the dock to ARRANGE the working set around the canvas
-    click(q('[data-page="sandbox"] [data-action="draft"]'));
+  it('duplicate of the published revision: mutation → auto-opened editing session + the editing arrangement', async () => {
+    // duplicate on the publish row → createPageDraft (fresh random id) → the session AUTO-OPENS
+    // with the returned doc, and the panel asks the dock to ARRANGE the working set around the canvas
+    await expandRoute('sandbox');
+    click(q('[data-page="sandbox"] [data-rev="1"] [data-action="duplicate"]'));
     await until('session opened on the new draft', () => q('[data-edited-page="sandbox"]') !== null);
     await until('the editing arrangement arrived', () =>
       q('[data-tree]') !== null
@@ -246,9 +260,10 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // the arrangement put TREE over the pages tab (top-left row): only the active tab renders,
     // so the pages panel must be brought forward again — the same click a user would make
     dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'pages' } }));
-    // the draft chip arrives with the pages panel's refetch — under full-suite load it can lag
+    // the draft row arrives with the pages panel's refetch — under full-suite load it can lag
     // behind the session that the previous test already observed
-    await until('the draft chip is listed', () => q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="edit"]`) !== null);
+    await expandRoute('sandbox');
+    await until('the draft row is listed', () => q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="edit"]`) !== null);
     expect(canvasGroupActive(), 'the user wandered off — the canvas group lost focus').toBe(false);
     click(q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="edit"]`));
     await until('the canvas group is active again', () => canvasGroupActive());
@@ -980,7 +995,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(otherId, 'the pre-fork draft is still listed on disk').toBeTruthy();
 
     dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'pages' } }));
-    await until('the other draft chip is listed', () => q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="edit"]`) !== null);
+    await expandRoute('sandbox');
+    await until('the other draft row is listed', () => q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="edit"]`) !== null);
     click(q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="edit"]`));
 
     const canvasTabs = () => [...rootEl.querySelectorAll('.dv-tab')].filter((t) => t.textContent.startsWith('Canvas'));
@@ -1013,7 +1029,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // bring the SECOND canvas forward the user's way — edit on its (already open) draft finds
     // the tab; the ACTIVE session switches with it, and the tree follows…
     dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'pages' } }));
-    await until('the other draft chip is listed', () => q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="edit"]`) !== null);
+    await expandRoute('sandbox');
+    await until('the other draft row is listed', () => q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="edit"]`) !== null);
     click(q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="edit"]`));
     await until('the tree follows the second canvas', () => rootEl.innerHTML.includes(`sandbox · ${otherId.slice(0, 8)}`));
     // …while the settings do NOT: the anchor stays with the pick made in the first draft
@@ -1069,8 +1086,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(canvasTabs().length, 'two busy canvases to start from').toBe(2);
 
     dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'pages' } }));
-    await until('the meta page row is listed', () => q('[data-page="meta"] [data-action="draft"]') !== null);
-    click(q('[data-page="meta"] [data-action="draft"]'));
+    await expandRoute('meta');
+    click(q('[data-page="meta"] [data-rev="1"] [data-action="duplicate"]'));
     await until('a THIRD canvas appeared', () => canvasTabs().length === 3);
     await until('the tree follows the fresh draft of the other page', () => rootEl.innerHTML.includes('meta · '));
 
@@ -1101,7 +1118,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // publish the draft → it becomes version 2, live flips on disk, the list refetches itself
     // (the pages tab first: it sits behind the tree in the top-left row)
     dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'pages' } }));
-    await until('the (forked) draft chip is listed', () =>
+    await expandRoute('sandbox');
+    await until('the (forked) draft row is listed', () =>
       q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="publish"]`) !== null);
     click(q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="publish"]`));
     await until('version 2 published in the UI', () =>

@@ -2,10 +2,9 @@ import { DiRouterStrategy, ISOLATE_ENTRY_MODULE, isolateVerdict, respondVerdict 
 import type { IModuleRef, IRouterRequestContext, IRouterStrategy, TRouterVerdict } from '@distrojs/router';
 import { ProviderManager } from '@distrojs/provider';
 import type { IProvider } from '@distrojs/provider';
-import { draftPath } from '@distrojs/content/paths';
 import { PublishedPagesRepository } from '../PagesRepository';
 import { PatternRouter } from '../Router';
-import { parsePreviewToken } from '../previewToken';
+import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
 import { artifactPath, closureHash, collectSsrRefs, isCssEntityId, isRuntimeSubstitutedId, resolveClosure } from './closure';
 import type { TDependencyGraph } from './closure';
 import { catalogOf, graphOf } from '../scriptEntries';
@@ -99,13 +98,14 @@ export class PageRenderStrategy implements IRouterStrategy {
     if (token !== null) {
       const target = parsePreviewToken(token);
       if (!target) {
-        return respondVerdict({ status: 400, body: 'previewToken: expected <page>.<draftId>' });
+        return respondVerdict({ status: 400, body: 'previewToken: expected <page>.<draftId> or <page>.r<rev>' });
       }
-      // a draft is a content-store object: read by the PROJECTION's provider at the source key
+      // the target is a content-store object (a draft, or an immutable published revision for the
+      // editor's read-only inspection): read by the PROJECTION's provider at the source key
       const draft = new ProviderManager(context.providers).pick('content', 'get');
-      const res = draft ? await draft.get(draftPath('pages', target.page, target.draftId)) : null;
+      const res = draft ? await draft.get(previewDocPath(target)) : null;
       if (!res?.ok) {
-        return respondVerdict({ status: 404, body: `preview: draft ${target.page}/${target.draftId} not found` });
+        return respondVerdict({ status: 404, body: `preview: ${previewTargetLabel(target)} not found` });
       }
       const doc = (await res.json()) as { reference?: unknown; settings?: { versions?: unknown } };
       const fullId = ssrFullId(doc.reference);

@@ -43,6 +43,8 @@ import {
   discardPrefabDraftToken,
   forkPageDraftToken,
   forkPrefabDraftToken,
+  IPageDraftListItem,
+  IPageListEntry,
   listComponentsToken,
   listPagesToken,
   listPrefabsToken,
@@ -158,7 +160,7 @@ abstract class ContentAction<TIn extends {}, TOut extends {}> extends ServerActi
 // ---- pages ----
 
 @DiServerAction(listPagesToken)
-class ListPagesAction extends ContentAction<{}, { pages: Awaited<ReturnType<ContentRepository['list']>> }> {
+class ListPagesAction extends ContentAction<{}, { pages: IPageListEntry[] }> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
     super();
   }
@@ -167,8 +169,42 @@ class ListPagesAction extends ContentAction<{}, { pages: Awaited<ReturnType<Cont
     return builder.object({});
   }
 
+  // The listing carries ROUTES: patterns are versioned with the documents, so the live revision
+  // and every draft are opened for theirs. A doc that fails to load degrades to a null pattern —
+  // the panel still lists the entity instead of the whole listing failing.
   protected async run() {
-    return { pages: await this.content.list('pages') };
+    const entities = await this.content.list('pages');
+    const pages: IPageListEntry[] = [];
+    for (const entity of entities) {
+      let livePattern: string | null = null;
+      if (entity.meta.live != null) {
+        livePattern = await this.patternOfRevision(entity.name);
+      }
+      const drafts: IPageDraftListItem[] = [];
+      for (const draft of entity.drafts) {
+        drafts.push({ ...draft, pattern: await this.patternOfDraft(entity.name, draft.id) });
+      }
+      pages.push({ name: entity.name, meta: entity.meta, drafts, livePattern });
+    }
+    return { pages };
+  }
+
+  private async patternOfRevision(name: string): Promise<string | null> {
+    try {
+      const { doc } = await this.content.load<IPageDoc>('pages', name);
+      return typeof doc.pattern === 'string' ? doc.pattern : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async patternOfDraft(name: string, draftId: string): Promise<string | null> {
+    try {
+      const { doc } = await this.content.loadDraft<IPageDoc>('pages', name, draftId);
+      return typeof doc.pattern === 'string' ? doc.pattern : null;
+    } catch {
+      return null;
+    }
   }
 }
 

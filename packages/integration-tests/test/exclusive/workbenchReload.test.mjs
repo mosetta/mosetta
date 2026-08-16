@@ -49,6 +49,14 @@ describe('workbench reload (open canvases survive it)', () => {
 
   const q = (sel) => rootEl.querySelector(sel);
   const click = (el) => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+  // drafts live behind the route row now — expanded again on every remount of the panel
+  async function expandRoute(name) {
+    await until(`route ${name} is listed`, () => q(`[data-page="${name}"]`) !== null);
+    if (!q(`[data-page="${name}"] [data-test-id="pages-expander"]`)) {
+      click(q(`[data-page="${name}"] button[aria-expanded]`));
+    }
+    await until(`route ${name} expanded`, () => q(`[data-page="${name}"] [data-test-id="pages-expander"]`) !== null);
+  }
   const focusPanel = (slot) => dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot } }));
   const canvasTabs = () => [...rootEl.querySelectorAll('.dv-tab')].filter((t) => t.textContent.startsWith('Canvas'));
   const search = () => dom.window.location.search;
@@ -133,11 +141,13 @@ describe('workbench reload (open canvases survive it)', () => {
   });
 
   it('two drafts open into two canvases, and the address knows both', async () => {
+    await expandRoute('sandbox');
     await until('pages panel is up', () => q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[0]}"] [data-action="edit"]`) !== null);
     click(q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[0]}"] [data-action="edit"]`));
     await until('first draft on screen', () => rootEl.innerHTML.includes(`sandbox · ${DRAFTS[0].slice(0, 8)}`));
 
     focusPanel('pages');
+    await expandRoute('sandbox');
     await until('pages back', () => q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[1]}"] [data-action="edit"]`) !== null);
     click(q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[1]}"] [data-action="edit"]`));
     await until('second draft got its own canvas', () => canvasTabs().length === 2);
@@ -162,6 +172,7 @@ describe('workbench reload (open canvases survive it)', () => {
 
   it('the field report, on the restored state: a third draft opens a THIRD canvas', async () => {
     focusPanel('pages');
+    await expandRoute('sandbox');
     await until('pages panel is back', () => q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[2]}"] [data-action="edit"]`) !== null);
     click(q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[2]}"] [data-action="edit"]`));
 

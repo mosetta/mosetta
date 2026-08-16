@@ -36,8 +36,15 @@ export interface ISelectedSlot {
 
 export interface IEditingState {
   readonly pageName: string | null;
-  /** the DRAFT being edited (saves target it) */
+  /** the DRAFT being edited (saves target it); null while a published revision is inspected */
   readonly draftId: string | null;
+  /**
+   * The PUBLISHED (or archived) revision being INSPECTED — read-only by the content model
+   * (versions are immutable). Non-null puts the whole session in the read-only mode: the one
+   * mutation doorway refuses, so nothing dirties, nothing autosaves, and every compose affordance
+   * downstream can simply ask this field. Exclusive with `draftId` by construction.
+   */
+  readonly revision: number | null;
   /**
    * The draft's last PERSISTED write sequence — the optimistic-concurrency token. The working doc
    * is not the authority on it (its own `seq` goes stale the moment editing starts): the autosave
@@ -103,9 +110,9 @@ export interface IEditingState {
 }
 
 const IDLE: IEditingState = {
-  pageName: null, draftId: null, seq: 1, doc: null, selectedNodeId: null, hoveredNodeId: null, selectionStamp: 0,
-  selectedSlot: null, declaredSlots: [], multiSelectedIds: [], insertionPoint: null, movingNodeId: null,
-  inspecting: true, dirty: false, saveFailure: null, savedCount: 0,
+  pageName: null, draftId: null, revision: null, seq: 1, doc: null, selectedNodeId: null, hoveredNodeId: null,
+  selectionStamp: 0, selectedSlot: null, declaredSlots: [], multiSelectedIds: [], insertionPoint: null,
+  movingNodeId: null, inspecting: true, dirty: false, saveFailure: null, savedCount: 0,
 };
 
 // ---- pure immutable tree ops (unit-testable without a session) ----
@@ -339,7 +346,35 @@ export class EditingSession {
       ...this.state,
       pageName,
       draftId,
+      revision: null,
       seq: doc.seq ?? 1,
+      doc,
+      selectedNodeId: doc.id,
+      hoveredNodeId: null,
+      selectionStamp: this.state.selectionStamp + 1,
+      selectedSlot: null,
+      declaredSlots: [],
+      multiSelectedIds: [],
+      insertionPoint: null,
+      movingNodeId: null,
+      dirty: false,
+      saveFailure: null,
+      savedCount: 0,
+    });
+  }
+
+  /**
+   * Open a PUBLISHED (or archived) revision for read-only inspection. Same session, same panels —
+   * selection, hover and the preview all work — but the mutation doorway is shut (`revision`
+   * non-null), so the tree cannot change and nothing ever dirties or autosaves.
+   */
+  openRevision(pageName: string, revision: number, doc: IPageDoc): void {
+    this.set({
+      ...this.state,
+      pageName,
+      draftId: null,
+      revision,
+      seq: 1,
       doc,
       selectedNodeId: doc.id,
       hoveredNodeId: null,
@@ -528,6 +563,7 @@ export class EditingSession {
   private mutate(action: IPageAction, next: IPageDoc, rest: Partial<IEditingState> = {}): void {
     const { doc } = this.state;
     if (!doc) return;
+    if (this.state.revision !== null) return; // an inspected revision is immutable — refuse quietly
     const recorded = recordAction(doc, action, next);
     this.set({
       ...this.state,
@@ -747,6 +783,7 @@ export class EditingSession {
    * autosave writes the restored page out by the same rule.
    */
   private restore(next: IPageDoc): void {
+    if (this.state.revision !== null) return; // undo/redo have nothing to do in a read-only view
     const { selectedNodeId, multiSelectedIds, insertionPoint } = this.state;
     this.set({
       ...this.state,

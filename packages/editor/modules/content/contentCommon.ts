@@ -4,6 +4,8 @@
 import {
   ICatalogEntry,
   IContentEntity,
+  IContentMeta,
+  IDraftSummary,
   ILoadedContent,
   ILoadedDraft,
   IPageDoc,
@@ -19,9 +21,29 @@ export type ContentActionResult<T>
   | { readonly ok: false; readonly code: string; readonly message: string; readonly issues?: string[] };
 
 // ---- pages ----
+
+/** a draft in the pages listing: the summary plus the ROUTE its working copy currently carries
+ * (patterns are versioned with the doc — a draft may be moving the page to another path) */
+export interface IPageDraftListItem extends IDraftSummary {
+  readonly pattern: string | null;
+}
+
+/**
+ * A page as the panel lists it. The entity name stays the storage key; the PATTERNS are read out
+ * of the documents (live revision + each draft) because the meta deliberately knows nothing about
+ * content — the panel presents routes, so the listing carries them.
+ */
+export interface IPageListEntry {
+  readonly name: string;
+  readonly meta: IContentMeta;
+  readonly drafts: readonly IPageDraftListItem[];
+  /** the live revision's route, or null while nothing is published */
+  readonly livePattern: string | null;
+}
+
 export const listPagesToken = new ServerActionToken<
   {},
-  ContentActionResult<{ pages: IContentEntity[] }>
+  ContentActionResult<{ pages: IPageListEntry[] }>
 >({ actionName: 'listPages', serverModuleName: 'content', tags: ['pages'] });
 
 export const loadPageToken = new ServerActionToken<

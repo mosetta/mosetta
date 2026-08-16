@@ -16,7 +16,7 @@
 // No CLIENT_MODULES → the degenerate case: the empty-#root shell (the client renders).
 // Any server-render failure degrades to the shell too — SSR is an optimization, never a 500.
 import { requestedEditorBridge, withEditorBridge } from '../editorBridge';
-import { parsePreviewToken } from '../previewToken';
+import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
 import { collectBrowserBoot, catalogOf, catalogSlice, graphOf } from '../scriptEntries';
 import { collectSsrRefs, resolveClosure, isCssEntityId, isRuntimeSubstitutedId } from '../router/closure';
 import type { TCatalog } from '../scriptEntries';
@@ -325,7 +325,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       const previewUrl = new URL(request.url);
       const target = parsePreviewToken(previewUrl.searchParams.get('previewToken') ?? '');
       if (!target) {
-        return new Response('preview: expected ?previewToken=<page>.<draftId>', { status: 400 });
+        return new Response('preview: expected ?previewToken=<page>.<draftId> or <page>.r<rev>', { status: 400 });
       }
       // the content provider MUST arrive from the composition EXPLICITLY — deriving content
       // addresses from the public base would be a landmine once store connectors are independent
@@ -333,10 +333,9 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       if (!contentProvider) {
         return new Response('preview: CONTENT_PROVIDER is not configured', { status: 500 });
       }
-      const res = await new ProviderHandle(contentProvider)
-        .get(`pages/${target.page}/drafts/${target.draftId}.json`);
+      const res = await new ProviderHandle(contentProvider).get(previewDocPath(target));
       if (!res.ok) {
-        return new Response(`preview: draft ${target.page}/${target.draftId} not found`, { status: 404 });
+        return new Response(`preview: ${previewTargetLabel(target)} not found`, { status: 404 });
       }
       const stored = (await res.json()) as IPage;
       // an EDITABLE preview (the canvas names the agent it wants) carries that agent as an extra

@@ -42,6 +42,17 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     return rootEl.querySelector(`[data-page="seed"] [data-rev="${rev}"]`)?.getAttribute('data-status');
   }
 
+  // routes list collapsed — revisions and drafts render behind a click on the route row
+  async function expandRoute(name) {
+    await until(`route ${name} is listed`, () => rootEl.querySelector(`[data-page="${name}"]`) !== null);
+    if (!rootEl.querySelector(`[data-page="${name}"] [data-test-id="pages-expander"]`)) {
+      rootEl.querySelector(`[data-page="${name}"] button[aria-expanded]`)
+        .dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    }
+    await until(`route ${name} expanded`, () =>
+      rootEl.querySelector(`[data-page="${name}"] [data-test-id="pages-expander"]`) !== null);
+  }
+
   beforeAll(async () => {
     const PORT = await freePort();
     const WORKER_ORIGIN = `http://127.0.0.1:${PORT}`;
@@ -131,16 +142,20 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
   });
 
   it('pagesPanel: two-axis entity rendered from the provider', async () => {
-    await until('pagesPanel shows the seed page', () => rootEl.querySelector('[data-page="seed"]') !== null);
+    await until('pagesPanel shows the seed route', () => rootEl.querySelector('[data-page="seed"]') !== null);
+    expect(rootEl.querySelector('[data-page="seed"]').getAttribute('data-pattern'), 'the row wears the ROUTE, not the key')
+      .toBe('/seed');
+    await expandRoute('seed');
     expect(status('1'), 'version 1 shown as published').toBe('published');
-    expect(rootEl.querySelector('[data-page="seed"] [data-draft-id="seed-work1"]'), 'the draft chip shows from the listing').toBeTruthy();
+    expect(rootEl.querySelector('[data-page="seed"] [data-draft-id="seed-work1"]'), 'the draft row shows from the listing').toBeTruthy();
   });
 
   it('publish click: isolate mutation → disk flip → self-refetching list (tag invalidation)', async () => {
     // click publish → mutation through the isolate → provider copies the draft into version 2,
     // flips the meta on disk → 'pages' tag invalidated → the visible list refetches ITSELF
+    await expandRoute('seed');
     const btn = rootEl.querySelector('[data-page="seed"] [data-draft-id="seed-work1"] [data-action="publish"]');
-    expect(btn, 'publish button present on the draft chip').toBeTruthy();
+    expect(btn, 'publish button present on the draft row').toBeTruthy();
     btn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
 
     await until('list refetched with version 2 live', () => status('2') === 'published' && status('1') === 'archived');
