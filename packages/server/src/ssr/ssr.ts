@@ -17,6 +17,9 @@
 // Any server-render failure degrades to the shell too — SSR is an optimization, never a 500.
 import { requestedEditorBridge, withEditorBridge } from '../editorBridge';
 import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
+import { metaPath, versionPath } from '@distrojs/content/paths';
+import { expandUnits } from '@distrojs/content/units';
+import type { IModuleTreeNodeDoc, IUnitSource } from '@distrojs/content/units';
 import { collectBrowserBoot, catalogOf, catalogSlice, graphOf } from '../scriptEntries';
 import { collectSsrRefs, resolveClosure, isCssEntityId, isRuntimeSubstitutedId } from '../router/closure';
 import type { TCatalog } from '../scriptEntries';
@@ -333,11 +336,23 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       if (!contentProvider) {
         return new Response('preview: CONTENT_PROVIDER is not configured', { status: 500 });
       }
-      const res = await new ProviderHandle(contentProvider).get(previewDocPath(target));
+      const content = new ProviderHandle(contentProvider);
+      const res = await content.get(previewDocPath(target));
       if (!res.ok) {
         return new Response(`preview: ${previewTargetLabel(target)} not found`, { status: 404 });
       }
-      const stored = (await res.json()) as IPage;
+      // the draft embeds layouts LIVE: their published revision is read here, per request, the
+      // same way the route strategy expands a live page (the preview shows what publish would)
+      const liveUnit = async (name: string): Promise<IUnitSource | null> => {
+        const metaRes = await content.get(metaPath('pages', name));
+        if (!metaRes.ok) return null;
+        const meta = (await metaRes.json()) as { live?: unknown };
+        if (typeof meta.live !== 'number') return null;
+        const docRes = await content.get(versionPath('pages', name, meta.live));
+        if (!docRes.ok) return null;
+        return { root: (await docRes.json()) as IModuleTreeNodeDoc, rev: meta.live };
+      };
+      const stored = (await expandUnits((await res.json()) as IModuleTreeNodeDoc, liveUnit)).doc as unknown as IPage;
       // an EDITABLE preview (the canvas names the agent it wants) carries that agent as an extra
       // root child — attached to the render copy only, before boot/slice are computed off the doc,
       // so the agent's artifacts enter the browser closure like any other node's. A plain preview

@@ -4,6 +4,8 @@ import { ProviderManager } from '@distrojs/provider';
 import type { IProvider } from '@distrojs/provider';
 import { PublishedPagesRepository } from '../PagesRepository';
 import { PatternRouter } from '../Router';
+import { expandUnits, unitsCacheSuffix } from '@distrojs/content/units';
+import type { IModuleTreeNodeDoc } from '@distrojs/content/units';
 import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
 import { artifactPath, closureHash, collectSsrRefs, isCssEntityId, isRuntimeSubstitutedId, resolveClosure } from './closure';
 import type { TDependencyGraph } from './closure';
@@ -107,11 +109,15 @@ export class PageRenderStrategy implements IRouterStrategy {
       if (!res?.ok) {
         return respondVerdict({ status: 404, body: `preview: ${previewTargetLabel(target)} not found` });
       }
-      const doc = (await res.json()) as { reference?: unknown; settings?: { versions?: unknown } };
-      const fullId = ssrFullId(doc.reference);
+      const stored = (await res.json()) as { reference?: unknown; settings?: { versions?: unknown } };
+      const fullId = ssrFullId(stored.reference);
       if (!fullId) {
         return respondVerdict({ status: 500, body: 'preview: draft root is not a component module' });
       }
+      // the layouts the draft embeds count for the CLOSURE (their blocks must be linkable); the
+      // ssr isolate expands the per-request doc itself the same way at render time
+      const repo = repoFor(context.providers);
+      const { doc } = await expandUnits(stored as unknown as IModuleTreeNodeDoc, (name) => repo.unit(name));
       const siblings: Record<string, IModuleRef> = {};
       let closure: string[] = [];
       const snap = await catalogFor(publicBase);
@@ -147,10 +153,13 @@ export class PageRenderStrategy implements IRouterStrategy {
     const repo = repoFor(context.providers);
     const route = this.router.resolve(await repo.routes(), url.pathname);
     if (!route) return null;
-    const page = await repo.doc(route.name, route.rev);
-    if (!page) {
+    const stored = await repo.doc(route.name, route.rev);
+    if (!stored) {
       return respondVerdict({ status: 404, body: `page ${route.name}/${route.rev} not found` });
     }
+    // LAYOUTS expand here, before the verdict: the isolate receives a plain tree, the cache key
+    // names every layout revision the render used (publishing the layout re-keys every page)
+    const { doc: page, units } = await expandUnits(stored as unknown as IModuleTreeNodeDoc, (name) => repo.unit(name));
 
     const fullId = ssrFullId(page.reference);
     if (!fullId) {
@@ -166,7 +175,7 @@ export class PageRenderStrategy implements IRouterStrategy {
     // mini-System with the same policy the client uses. Non-ssr pages keep the single-entry map.
     const siblings: Record<string, IModuleRef> = {};
     const snap = await catalogFor(publicBase);
-    const ssrRefs = collectSsrRefs(page as { ssr?: unknown });
+    const ssrRefs = collectSsrRefs(page);
     if (ssrRefs.length) {
       const closure = resolveClosure(ssrRefs, snap.graph)
         .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id));
@@ -175,7 +184,7 @@ export class PageRenderStrategy implements IRouterStrategy {
       }
     }
     return isolateVerdict({
-      cacheId: `shell:${route.name}:${route.rev}`,
+      cacheId: `shell:${route.name}:${route.rev}${unitsCacheSuffix(units)}`,
       modules: { [ISOLATE_ENTRY_MODULE]: ssrRef(fullId), ...siblings },
       // composition inputs instead of derivatives — catalog snapshot + doc; the isolate computes
       // the closure/boot itself with the same pure function (agreement with the map is by

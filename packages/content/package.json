@@ -10,7 +10,8 @@
   "exports": {
     ".": "./src/content.ts",
     "./paths": "./src/paths.ts",
-    "./policy": "./src/policy.ts"
+    "./policy": "./src/policy.ts",
+    "./units": "./src/units.ts"
   },
   "dependencies": {
     "@distrojs/di": "workspace:*",

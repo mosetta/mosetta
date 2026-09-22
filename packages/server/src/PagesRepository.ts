@@ -2,6 +2,7 @@
 // receive the key grammar, not the content model/repository/schemas
 import { PUBLISHED_PREFIX, parsePublishedKey, sortRoutes, versionPath } from '@distrojs/content/paths';
 import type { IPublishedRoute } from '@distrojs/content/paths';
+import type { IModuleTreeNodeDoc } from '@distrojs/content/units';
 import { ProviderManager } from '@distrojs/provider';
 import type { IProvider } from '@distrojs/provider';
 import type { IPage } from './types';
@@ -54,6 +55,18 @@ export class PublishedPagesRepository {
     );
     this.listing = { at: now, routes };
     return routes;
+  }
+
+  /**
+   * A LAYOUT: the live revision of the page `name`, found in the same route table (a layout is
+   * a published page like any other). Unpublished or unknown → null, and the embedding page
+   * renders without its frame.
+   */
+  async unit(name: string): Promise<{ root: IModuleTreeNodeDoc; rev: number } | null> {
+    const route = (await this.routes()).find((r) => r.name === name);
+    if (!route) return null;
+    const doc = await this.doc(name, route.rev);
+    return doc ? { root: doc as unknown as IModuleTreeNodeDoc, rev: route.rev } : null;
   }
 
   /** a published revision's document — immutable, so fetched exactly once */
