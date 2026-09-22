@@ -4,6 +4,7 @@ import type { IContentEnv } from './devContent';
 import type { IRenderEnv } from './types';
 import { parseProviders, providersFromSingleOrigin, verifyRequest } from '@distrojs/provider';
 import type { IProvider } from '@distrojs/provider';
+import { MEDIA_PREFIX } from '@distrojs/content/media';
 
 /**
  * Workerd DEV entry: rendering AND static serving on ONE port.
@@ -87,6 +88,8 @@ interface IDevEnv extends IRenderEnv, IContentEnv {
   readonly FILES?: IFetcher;
   /** explicit provider registry with credentials: runner registry + dev-S3 key table */
   readonly PROVIDERS?: string;
+  /** disk service: uploaded pictures (the dev stand-in for the CDN's media folder), writable */
+  readonly MEDIA?: IFetcher;
 }
 
 // --- closed-by-default dev -----------------------------------------------------------------
@@ -142,7 +145,8 @@ function requiredAccess(request: Request, url: URL): 'read' | 'write' | null {
   const p = url.pathname;
   if (p.startsWith(S3_PREFIX)) {
     const bucket = p.slice(S3_PREFIX.length).split('/')[0];
-    if (bucket !== 'content' && bucket !== 'private-code') return null; // public-code/unknown — nothing to hide there
+    // public-code reads are what a CDN serves — open; a WRITE there (an upload) needs the write key
+    if (bucket !== 'content' && bucket !== 'private-code') return isWriteMethod(request.method) ? 'write' : null;
     return isWriteMethod(request.method) ? 'write' : 'read';
   }
   if (p.startsWith(PRIVATE_PREFIX)) {
@@ -260,6 +264,39 @@ async function listKeys(env: IDevEnv, prefix: string): Promise<{ Key: string; Si
   return out.sort((a, b) => a.Key.localeCompare(b.Key));
 }
 
+const MEDIA_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif' };
+
+/** the public URL form of an upload: /media/<rel> — what an Image block's src points at in dev */
+async function serveMedia(env: IDevEnv, rel: string): Promise<Response | null> {
+  if (!env.MEDIA || rel.includes('..')) return null;
+  const res = await env.MEDIA.fetch(`http://media/${rel}`);
+  if (!res.ok || (res.headers.get('content-type') ?? '').startsWith('application/json')) {
+    await res.arrayBuffer();
+    return null;
+  }
+  const type = MEDIA_TYPES[rel.slice(rel.lastIndexOf('.') + 1).toLowerCase()] ?? 'application/octet-stream';
+  return new Response(res.body, { headers: { ...CORS, 'Content-Type': type, 'Cache-Control': 'public, max-age=31536000, immutable' } });
+}
+
+/** one uploaded picture: PUT stores it, DELETE removes it, GET serves it (the S3 form) */
+async function mediaObject(request: Request, rel: string, env: IDevEnv): Promise<Response> {
+  if (rel.includes('..') || !/^[A-Za-z0-9._/-]+$/.test(rel)) return new Response('bad media key', { status: 400, headers: CORS });
+  const target = `http://media/${rel}`;
+  if (request.method === 'PUT') {
+    const res = await env.MEDIA!.fetch(new Request(target, { method: 'PUT', body: request.body, headers: request.headers }));
+    if (!res.ok) return new Response(`media: put failed (${res.status})`, { status: 500, headers: CORS });
+    await res.arrayBuffer();
+    return new Response(null, { status: 200, headers: CORS });
+  }
+  if (request.method === 'DELETE') {
+    const res = await env.MEDIA!.fetch(new Request(target, { method: 'DELETE' }));
+    await res.arrayBuffer();
+    return new Response(null, { status: res.ok || res.status === 404 ? 204 : 500, headers: CORS });
+  }
+  const hit = await serveMedia(env, rel);
+  return hit ?? new Response('NoSuchKey', { status: 404, headers: CORS });
+}
+
 /**
  * S3-like entry (in prod this is the storage API, not the CDN — hence a separate entry in dev
  * too). A bucket = a store: code buckets read the disk's artifact zones, the `content` bucket is
@@ -287,6 +324,12 @@ async function serveS3(request: Request, url: URL, env: IDevEnv): Promise<Respon
   }
   const zone = CODE_BUCKETS[bucket];
   if (!zone) return new Response('unknown bucket', { status: 404, headers: CORS });
+  // the media folder of the public store is the one WRITABLE corner of the code buckets: the
+  // editor's uploads land here (prod: the CDN bucket), the artifact zones stay read-only
+  if (bucket === 'public-code' && keyPart.startsWith(MEDIA_PREFIX) && !wantList) {
+    if (!env.MEDIA) return new Response('media folder not configured', { status: 501, headers: CORS });
+    return mediaObject(request, keyPart.slice(MEDIA_PREFIX.length), env);
+  }
   if (request.method !== 'GET') return new Response('read-only bucket', { status: 405, headers: CORS });
   if (wantList) {
     const contents = await listKeys(env, `${zone}/${prefix}`);
@@ -433,6 +476,12 @@ export default {
 
     const s3 = await serveS3(request, url, env);
     if (s3) return s3;
+
+    // uploaded pictures: the public URL form of the media folder
+    if (request.method === 'GET' && url.pathname.startsWith(`/${MEDIA_PREFIX}`)) {
+      const media = await serveMedia(env, url.pathname.slice(MEDIA_PREFIX.length + 1));
+      if (media) return media;
+    }
 
     // static in "CDN form": the public zone from the root, private and content zones under their
     // own prefixes (the same URLs the standalone node provider served — nothing below changes)

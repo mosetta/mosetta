@@ -62,6 +62,9 @@ export function devRegistry(origin, keys) {
     { name: 'dev', store: 'content', intent: 'read', connector: { transport: 's3', endpoint, bucket: 'content', credentials: keys.read } },
     { name: 'dev', store: 'content', intent: 'read-write', connector: { transport: 's3', endpoint, bucket: 'content', credentials: keys.write } },
     { name: 'dev', store: 'public-code', intent: 'read', connector: { transport: 'web', url: `${base}/` } },
+    // uploads (media/…) go through the S3 form of the public store with the WRITE key; the web
+    // entry above stays first — reading and the public base keep their plain URLs
+    { name: 'dev', store: 'public-code', intent: 'read-write', connector: { transport: 's3', endpoint, bucket: 'public-code', credentials: keys.write } },
     { name: 'dev', store: 'private-code', intent: 'read', connector: { transport: 'web', url: `${base}/private/` } },
     { name: 'dev', store: 'private-code', intent: 'read', connector: { transport: 's3', endpoint, bucket: 'private-code', credentials: keys.read } },
   ];

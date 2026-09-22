@@ -52,7 +52,8 @@ export async function startDev({
   const staticDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-static-')));
   const store = createStaticDir(staticDir);
   // content bindings point at specific folders — they must exist even if the app has not created them yet
-  for (const dir of ['pages', 'prefabs']) fs.mkdirSync(path.join(contentSource, dir), { recursive: true });
+  // media: pictures uploaded from the workbench — the dev's stand-in for the CDN folder
+  for (const dir of ['pages', 'prefabs', 'media']) fs.mkdirSync(path.join(contentSource, dir), { recursive: true });
 
   const builder = await startDevBuilder({
     root,

@@ -44,6 +44,7 @@ export function writeWorkerdConfig({
       + (appRoot ? `
     (name = "pages", disk = (path = ${JSON.stringify(`${contentRoot ?? appRoot}/pages`)}, writable = true)),
     (name = "prefabs", disk = (path = ${JSON.stringify(`${contentRoot ?? appRoot}/prefabs`)}, writable = true)),
+    (name = "media", disk = (path = ${JSON.stringify(`${contentRoot ?? appRoot}/media`)}, writable = true)),
     (name = "app", disk = (path = ${JSON.stringify(appRoot)}, writable = false)),` : '')
     : '';
   const devBindings = staticDir
@@ -52,6 +53,7 @@ export function writeWorkerdConfig({
       + (appRoot ? `
     (name = "PAGES", service = "pages"),
     (name = "PREFABS", service = "prefabs"),
+    (name = "MEDIA", service = "media"),
     (name = "APP", service = "app"),` : '')
     : '';
 
