@@ -117,6 +117,23 @@ describe('content endpoints v2 (real dev worker)', () => {
     expect(fs.existsSync(path.join(contentRoot, 'pages', 'published')), 'nothing lands on the disk').toBe(false);
   });
 
+  it('uploads a picture into the public store\'s media folder (write key), serves it at /media/…', async () => {
+    const s3 = (rel, init) => signedFetch(`${dev.origin}/__distrojs_s3__/public-code/${rel}`, init, dev.keys.write);
+    const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+    const put = await s3('media/2026/09/x-photo.png', { method: 'PUT', body: png, headers: { 'content-type': 'image/png' } });
+    expect(put.status, 'the media folder is the one writable corner of the public store').toBe(200);
+    expect(fs.existsSync(path.join(contentRoot, 'media', '2026', '09', 'x-photo.png')), 'landed on the disk').toBe(true);
+    const served = await fetch(`${dev.origin}/media/2026/09/x-photo.png`);
+    expect(served.status, 'public URL form').toBe(200);
+    expect(served.headers.get('content-type')).toBe('image/png');
+    expect(Buffer.from(await served.arrayBuffer()).equals(png)).toBe(true);
+    // artifact zones stay read-only, and an UNSIGNED upload is refused (dev is closed)
+    expect((await s3('modules/x.js', { method: 'PUT', body: 'x' })).status).toBe(405);
+    expect((await fetch(`${dev.origin}/__distrojs_s3__/public-code/media/y.png`, { method: 'PUT', body: png })).status).toBe(403);
+    expect((await s3('media/2026/09/x-photo.png', { method: 'DELETE' })).status).toBe(204);
+    expect(fs.existsSync(path.join(contentRoot, 'media', '2026', '09', 'x-photo.png'))).toBe(false);
+  });
+
   it('deletes a draft file and then the whole entity', async () => {
     expect((await sfetch(`pages/home/drafts/${DRAFT}.json`, { method: 'DELETE' })).status, 'draft deletable').toBe(200);
     expect(fs.existsSync(path.join(contentRoot, 'pages', 'home', 'drafts', `${DRAFT}.json`))).toBe(false);

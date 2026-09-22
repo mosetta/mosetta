@@ -26,7 +26,7 @@ export async function signedFetch(url, init = {}, credentials) {
     method: init.method ?? 'GET',
     url,
     credentials,
-    body: typeof init.body === 'string' ? init.body : undefined,
+    body: typeof init.body === 'string' ? init.body : init.body instanceof Uint8Array ? init.body : undefined,
   });
   return fetch(url, { ...init, headers: { ...(init.headers ?? {}), ...headers } });
 }

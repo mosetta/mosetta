@@ -8,4 +8,8 @@ export const editorForm = {
   row: 'dui:flex dui:items-center dui:gap-2',
   /** a text field/select in a settings form */
   field: 'dui:flex dui:h-9 dui:w-full dui:rounded-md dui:border dui:border-input dui:bg-transparent dui:px-3 dui:text-sm',
+  /** a small secondary button in a settings form (upload, pick, …) */
+  button: 'dui:inline-flex dui:h-8 dui:items-center dui:rounded-md dui:border dui:border-input dui:px-3 dui:text-sm dui:hover:bg-accent',
+  /** a control that exists for the script, not the eye (a hidden file input) */
+  hidden: 'dui:hidden',
 } as const;

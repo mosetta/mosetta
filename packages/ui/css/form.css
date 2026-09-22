@@ -11,6 +11,15 @@
 .dui\:flex {
   display: flex;
 }
+.dui\:hidden {
+  display: none;
+}
+.dui\:inline-flex {
+  display: inline-flex;
+}
+.dui\:h-8 {
+  height: calc(var(--dui-spacing) * 8);
+}
 .dui\:h-9 {
   height: calc(var(--dui-spacing) * 9);
 }
@@ -42,6 +51,11 @@
 .dui\:text-sm {
   font-size: var(--dui-text-sm);
   line-height: var(--tw-leading, var(--dui-text-sm--line-height));
+}
+@media (hover: hover) {
+  .dui\:hover\:bg-accent:hover {
+    background-color: var(--dui-accent);
+  }
 }
 @property --tw-border-style {
   syntax: "*";

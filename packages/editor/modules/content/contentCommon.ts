@@ -87,6 +87,12 @@ export const discardPageDraftToken = new ServerActionToken<
   ContentActionResult<{}>
 >({ actionName: 'discardPageDraft', serverModuleName: 'content', invalidates: ['pages'] });
 
+/** a picture from the settings form → the public store's media folder → its URL */
+export const uploadMediaToken = new ServerActionToken<
+  { name: string; type: string; data: string },
+  ContentActionResult<{ url: string; key: string }>
+>({ actionName: 'uploadMedia', serverModuleName: 'content' });
+
 export const deletePageToken = new ServerActionToken<
   { name: string },
   ContentActionResult<{}>

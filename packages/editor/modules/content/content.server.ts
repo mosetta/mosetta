@@ -27,10 +27,14 @@ import {
   ICreateSchema,
   IServerActionPayload,
   PROVIDER_ORIGIN_TOKEN,
+  PROVIDERS_TOKEN,
   ServerAction,
 } from '@distrojs/server-action/server';
 import { DiService, SingleDiToken } from '@distrojs/di';
 import type { ZodType } from 'zod';
+import { ProviderManager, publicBaseOf } from '@distrojs/provider';
+import type { IProvider } from '@distrojs/provider';
+import { decodeBase64, isAllowedMediaType, MAX_MEDIA_BYTES, mediaObjectKey } from '@distrojs/content';
 import {
   ContentActionResult,
   createPageDraftToken,
@@ -38,6 +42,7 @@ import {
   createPrefabDraftToken,
   createPrefabToken,
   deletePageToken,
+  uploadMediaToken,
   deletePrefabToken,
   discardPageDraftToken,
   discardPrefabDraftToken,
@@ -388,6 +393,45 @@ class DeletePageAction extends ContentAction<{ name: string }, {}> {
   }
 }
 
+// ---- media ----
+
+// The upload lands in the PUBLIC store (the CDN folder): the picture is a public asset. The
+// picker is the same one the transport uses — whichever provider can `put` public code; the URL
+// is the browser-reachable public base plus the key, exactly what an Image block's `src` wants.
+@DiServerAction(uploadMediaToken)
+class UploadMediaAction extends ContentAction<{ name: string; type: string; data: string }, { url: string; key: string }> {
+  constructor(
+    @DiInject(PROVIDERS_TOKEN) private readonly providers: readonly IProvider[],
+    @DiInject(PROVIDER_ORIGIN_TOKEN) private readonly providerOrigin: string,
+  ) {
+    super();
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder']) {
+    return builder.object({
+      name: builder.string().min(1).max(200),
+      type: builder.string().min(1).max(100),
+      // base64 of at most MAX_MEDIA_BYTES bytes (4/3 expansion, a little slack for padding)
+      data: builder.string().min(1).max(Math.ceil(MAX_MEDIA_BYTES / 3) * 4 + 4),
+    });
+  }
+
+  protected async run({ name, type, data }: { name: string; type: string; data: string }) {
+    if (!isAllowedMediaType(type)) throw new ContentError('MEDIA', `media: unsupported type ${type}`);
+    const bytes = decodeBase64(data);
+    if (bytes.length > MAX_MEDIA_BYTES) throw new ContentError('MEDIA', `media: ${bytes.length} bytes is over the ${MAX_MEDIA_BYTES} limit`);
+    const handle = new ProviderManager(this.providers).pick('public-code', 'put');
+    if (!handle) throw new ContentTransportError(501, 'media: no public store accepts uploads');
+    const key = mediaObjectKey(name, type);
+    // the key is unique by construction — the object may live in caches forever
+    const res = await handle.put(key, bytes, { contentType: type, cacheControl: 'public, max-age=31536000, immutable' });
+    if (!res.ok) throw new ContentTransportError(res.status, `media: put ${key} failed: ${res.status} ${await res.text()}`);
+    await res.arrayBuffer();
+    const base = publicBaseOf(this.providers) || this.providerOrigin;
+    return { url: `${base.endsWith('/') ? base : `${base}/`}${key}`, key };
+  }
+}
+
 // ---- prefabs ----
 
 @DiServerAction(listPrefabsToken)
@@ -608,6 +652,7 @@ export default defineServerActionsModule({
     PublishPageAction,
     DiscardPageDraftAction,
     DeletePageAction,
+    UploadMediaAction,
     ListPrefabsAction,
     LoadPrefabAction,
     LoadPrefabDraftAction,

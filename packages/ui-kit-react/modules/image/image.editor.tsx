@@ -1,6 +1,7 @@
 import { defineEditorModule } from '@distrojs/react';
-import { useSettingsDraft } from '@distrojs/react';
-import { Input, Text } from '@distrojs/ui';
+import { useMediaUpload, useSettingsDraft } from '@distrojs/react';
+import { useRef, useState } from 'react';
+import { editorForm, Input, Text } from '@distrojs/ui';
 import '@distrojs/ui/base.css';
 import '@distrojs/ui/input.css';
 import '@distrojs/ui/typography.css';
@@ -12,8 +13,41 @@ export default defineEditorModule({
   preview: 'self',
   Component() {
     const { draft, update } = useSettingsDraft<IImageSettings>();
+    const uploader = useMediaUpload();
+    const fileInput = useRef<HTMLInputElement>(null);
+    const [status, setStatus] = useState<string | null>(null);
+    const onPicked = async (file: File | undefined) => {
+      if (!file || !uploader) return;
+      setStatus('Uploading…');
+      try {
+        const url = await uploader.upload(file);
+        update({ src: url, alt: draft.alt || file.name.replace(/\.[^.]*$/, '') });
+        setStatus(null);
+      } catch (e) {
+        setStatus((e as Error).message);
+      }
+    };
     return (
       <div className="dui-root">
+        {uploader && (
+          <div className={editorForm.row}>
+            <input ref={fileInput}
+                   type="file"
+                   accept="image/png,image/jpeg,image/gif,image/webp,image/avif"
+                   data-field="upload"
+                   className={editorForm.hidden}
+                   onChange={(e) => void onPicked(e.target.files?.[0])} />
+            <button type="button"
+                    className={editorForm.button}
+                    data-action="upload-image"
+                    onClick={() => fileInput.current?.click()}>
+              Upload a picture
+            </button>
+            {status && <Text size="sm"
+                             tone="muted"
+                             data-upload-status>{status}</Text>}
+          </div>
+        )}
         <Text size="sm">Image URL</Text>
         <Input value={draft.src}
                data-field="src"

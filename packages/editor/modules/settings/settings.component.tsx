@@ -20,6 +20,7 @@ import { EditingSession, findNodeDoc, ICatalogEntry } from '@distrojs/content';
 import { listComponentsToken } from '../content/contentCommon';
 import { useSelectionEditingSession } from '../content/useEditingSession';
 import { ensureSettingsDraft } from '../content/settingsDraft';
+import { ensureMediaUpload } from '../content/mediaUpload';
 import { hostedPage } from '../content/mountedTree';
 import { useMountedTree } from '../content/useMountedTree';
 
@@ -68,6 +69,8 @@ function Settings() {
   // door is useSettingsDraft (PARENT_DI_TOKEN → SETTINGS_DRAFT_TOKEN)
   ensureSettingsDraft(di, session);
   const self = useComponent().reference;
+  // the picture uploader the hosted forms find through the parent chain
+  ensureMediaUpload(di, self);
   // shares the palette's cache entry (same token+input) — no extra request
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
   const node = state.doc && state.selectedNodeId ? findNodeDoc(state.doc, state.selectedNodeId) : null;

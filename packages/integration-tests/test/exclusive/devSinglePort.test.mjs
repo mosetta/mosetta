@@ -133,8 +133,10 @@ describe('dev single port', () => {
     expect(await (await get('/__distrojs_s3__/public-code/modules.json')).text(), 'object read through the S3 entry')
       .toBe(state.fs.get('public/modules.json'));
     expect((await get('/__distrojs_s3__/nosuchbucket/x')).status, 'unknown bucket → 404').toBe(404);
+    // a WRITE to the public store needs the write key (its media/ corner is writable — uploads);
+    // unsigned it is refused at the gate; signed, an artifact path still answers 405 (contentEndpoints)
     expect((await get('/__distrojs_s3__/public-code/modules.json', { method: 'PUT', body: '{}' })).status,
-      'code buckets are read-only: nobody but the builder writes code').toBe(405);
+      'code buckets: an unsigned write is refused by the closed dev').toBe(403);
   });
 
   it('renders on the same port (artifacts from disk, no network self-requests)', async () => {

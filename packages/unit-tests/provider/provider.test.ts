@@ -232,6 +232,16 @@ describe('SigV4: one implementation for signing and verification', () => {
       .toEqual({ accessKeyId: creds.accessKeyId });
   });
 
+  it('a BYTE body signs by its own bytes — a view into a larger buffer (a node Buffer slice) included', async () => {
+    const pool = new Uint8Array(64).fill(7);
+    const view = pool.subarray(10, 18); // eight bytes with a byteOffset: `.slice().buffer` would be the pool
+    view.set([137, 80, 78, 71, 13, 10, 26, 10]);
+    const url = 'http://x/__distrojs_s3__/public-code/media/a.png';
+    const headers = await signRequest({ method: 'PUT', url, credentials: creds, body: view });
+    const request = new Request(url, { method: 'PUT', body: new Uint8Array(view), headers: { ...headers } });
+    expect(await verifyRequest(request, lookup)).toEqual({ accessKeyId: creds.accessKeyId });
+  });
+
   it('foreign key, tampered body and expired signature are all rejected', async () => {
     expect(await verifyRequest(await signed('GET', URL_), () => null)).toBeNull();
     const swapped = await signed('PUT', 'http://x/__distrojs_s3__/content/pages/a/versions/1.json', '{"a":1}');
