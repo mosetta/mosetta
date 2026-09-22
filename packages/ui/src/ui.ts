@@ -9,7 +9,20 @@ export { variants, type IVariantsConfig, type VariantProps } from './variants';
 export { Button, buttonVariants, type IButtonProps } from './components/button';
 export { Input, type IInputProps } from './components/input';
 export { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from './components/card';
-export { Heading, Text, type IHeadingProps, type ITextProps } from './components/typography';
+export {
+  Heading,
+  Text,
+  List,
+  ListItem,
+  Blockquote,
+  type IHeadingProps,
+  type ITextProps,
+  type IListProps,
+  type IBlockquoteProps,
+} from './components/typography';
+export { Inline } from './components/inline';
+export { InlineField, type IInlineFieldProps } from './components/inlineField';
+export { parseInline, plainTextOf, isSafeHref, type TInlineNode } from './inline';
 export { Stack, stackVariants, type IStackProps } from './components/stack';
 export { editorForm } from './components/form';
 export {

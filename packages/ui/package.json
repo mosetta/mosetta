@@ -12,7 +12,9 @@
     "./form.css": "./css/form.css",
     "./input.css": "./css/input.css",
     "./stack.css": "./css/stack.css",
-    "./typography.css": "./css/typography.css"
+    "./typography.css": "./css/typography.css",
+    "./inline.css": "./css/inline.css",
+    "./inline-field.css": "./css/inline-field.css"
   },
   "scripts": {
     "css": "node scripts/buildCss.mjs",

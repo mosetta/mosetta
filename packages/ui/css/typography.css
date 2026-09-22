@@ -3,6 +3,7 @@
 /*! tailwindcss v4.3.3 | MIT License | https://tailwindcss.com */
 @layer properties;
 .dui-root {
+  --dui-spacing: 0.25rem;
   --dui-text-sm: 0.875rem;
   --dui-text-sm--line-height: calc(1.25 / 0.875);
   --dui-text-base: 1rem;
@@ -20,6 +21,35 @@
   --dui-font-weight-semibold: 600;
   --dui-font-weight-extrabold: 800;
   --dui-tracking-tight: -0.025em;
+}
+.dui\:list-decimal {
+  list-style-type: decimal;
+}
+.dui\:list-disc {
+  list-style-type: disc;
+}
+:where(.dui\:space-y-1 > :not(:last-child)) {
+  --tw-space-y-reverse: 0;
+  margin-block-start: calc(var(--dui-spacing) * var(--tw-space-y-reverse));
+  margin-block-end: calc(var(--dui-spacing) * calc(1 - var(--tw-space-y-reverse)));
+}
+:where(.dui\:space-y-2 > :not(:last-child)) {
+  --tw-space-y-reverse: 0;
+  margin-block-start: calc(calc(var(--dui-spacing) * 2) * var(--tw-space-y-reverse));
+  margin-block-end: calc(calc(var(--dui-spacing) * 2) * calc(1 - var(--tw-space-y-reverse)));
+}
+.dui\:border-l-4 {
+  border-left-style: var(--tw-border-style);
+  border-left-width: 4px;
+}
+.dui\:border-border {
+  border-color: var(--dui-border);
+}
+.dui\:pl-4 {
+  padding-left: calc(var(--dui-spacing) * 4);
+}
+.dui\:pl-6 {
+  padding-left: calc(var(--dui-spacing) * 6);
 }
 .dui\:text-2xl {
   font-size: var(--dui-text-2xl);
@@ -70,6 +100,22 @@
 .dui\:text-muted-foreground {
   color: var(--dui-muted-foreground);
 }
+.dui\:italic {
+  font-style: italic;
+}
+.dui\:not-italic {
+  font-style: normal;
+}
+@property --tw-space-y-reverse {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0;
+}
+@property --tw-border-style {
+  syntax: "*";
+  inherits: false;
+  initial-value: solid;
+}
 @property --tw-font-weight {
   syntax: "*";
   inherits: false;
@@ -81,6 +127,8 @@
 @layer properties {
   @supports ((-webkit-hyphens: none) and (not (margin-trim: inline))) or ((-moz-orient: inline) and (not (color:rgb(from red r g b)))) {
     *, ::before, ::after, ::backdrop {
+      --tw-space-y-reverse: 0;
+      --tw-border-style: solid;
       --tw-font-weight: initial;
       --tw-tracking: initial;
     }

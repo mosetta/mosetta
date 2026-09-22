@@ -1,6 +1,7 @@
 // Typography primitives for the ui-kit distributive (heading/text protocol modules render these).
 // Not shadcn canon — but same conventions: variants + `dui:` prefix (scoped tailwind).
 import { type HTMLAttributes } from 'react';
+import { cn } from '../cn';
 import { variants, type VariantProps } from '../variants';
 
 const headingVariants = variants({
@@ -51,4 +52,47 @@ export interface ITextProps
 export function Text({ tone, size, className, ...props }: ITextProps) {
   return <p className={textVariants({ tone, size, className })}
             {...props} />;
+}
+
+// ---- article blocks: lists and quotes ---------------------------------------------------------
+
+const listVariants = variants({
+  base: 'dui:text-foreground dui:pl-6 dui:space-y-1',
+  variants: {
+    ordered: {
+      true: 'dui:list-decimal',
+      false: 'dui:list-disc',
+    },
+  },
+  defaultVariants: { ordered: 'false' },
+});
+
+export interface IListProps extends HTMLAttributes<HTMLUListElement | HTMLOListElement> {
+  readonly ordered?: boolean;
+}
+
+export function List({ ordered = false, className, ...props }: IListProps) {
+  const Tag = ordered ? 'ol' : 'ul';
+  return <Tag className={listVariants({ ordered: ordered ? 'true' : 'false', className })}
+              {...(props)} />;
+}
+
+export function ListItem({ className, ...props }: HTMLAttributes<HTMLLIElement>) {
+  return <li className={cn('dui:text-base', className)}
+             {...props} />;
+}
+
+export interface IBlockquoteProps extends HTMLAttributes<HTMLQuoteElement> {
+  /** who said it — rendered as a footer line after the quoted blocks */
+  readonly cite?: string;
+}
+
+export function Blockquote({ cite, className, children, ...props }: IBlockquoteProps) {
+  return (
+    <blockquote className={cn('dui:border-l-4 dui:border-border dui:pl-4 dui:italic dui:text-muted-foreground dui:space-y-2', className)}
+                {...props}>
+      {children}
+      {cite ? <footer className="dui:not-italic dui:text-sm">— {cite}</footer> : null}
+    </blockquote>
+  );
 }
