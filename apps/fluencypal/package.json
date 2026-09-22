@@ -1,0 +1,30 @@
+{
+  "name": "@distrojs/fluencypal",
+  "version": "0.0.1",
+  "private": true,
+  "description": "FluencyPal blog: the first hosted distrojs application (Cloudflare Workers + R2)",
+  "exports": {
+    ".": "./distro.json"
+  },
+  "scripts": {
+    "dev": "node ../../packages/cli/bin/distrojs.mjs dev --root . --write",
+    "build": "node ../../packages/cli/bin/distrojs.mjs build --root .",
+    "deploy": "node ../../packages/cli/bin/distrojs.mjs deploy --root .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@distrojs/content": "workspace:*",
+    "@distrojs/core": "workspace:*",
+    "@distrojs/di": "workspace:*",
+    "@distrojs/editor": "workspace:*",
+    "@distrojs/react": "workspace:*",
+    "@distrojs/runtime": "workspace:*",
+    "@distrojs/ui": "workspace:*",
+    "@distrojs/ui-kit-react": "workspace:*",
+    "@types/react": "*",
+    "@types/react-dom": "*",
+    "react": "*",
+    "react-dom": "*",
+    "typescript": "*"
+  }
+}

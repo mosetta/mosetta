@@ -1,0 +1,27 @@
+{
+  // The FluencyPal project on Cloudflare: one Worker per project, the project's config in env.
+  // Everything project-specific is DATA (the PROVIDERS registry, the public origin, the edit
+  // secret); bindings are platform-wide only (the Worker Loader, the cache).
+  "name": "distro-fluencypal",
+  "main": "../../packages/cloudflare/src/worker.ts",
+  "compatibility_date": "2026-09-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "routes": [
+    { "pattern": "fluencypal.mosetta.org", "custom_domain": true }
+  ],
+  "worker_loaders": [
+    { "binding": "LOADER" }
+  ],
+  "vars": {
+    // the origin the public sees the pages under (the client's domain, proxied to us) —
+    // canonical/hreflang/sitemap are built against it, never against the worker's own host
+    "PUBLIC_ORIGIN": "https://www.fluencypal.com",
+    // pages of the editing workbench: behind the edit gate until the real login lands
+    "EDIT_PAGES": "/workbench"
+  },
+  // secrets (wrangler secret put): PROVIDERS — the provider registry JSON with R2 credentials
+  // (see providers.example.json); EDIT_SECRET — the temporary workbench gate
+  "observability": {
+    "enabled": true
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "namespace": "fluencypal",
+  "type": "library",
+  "libraries": [
+    "@distrojs/ui-kit-react",
+    "@distrojs/editor"
+  ]
+}

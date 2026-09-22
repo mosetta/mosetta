@@ -1,0 +1,6 @@
+{
+  "extends": "@distrojs/core/tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "../.."
+  }
+}
