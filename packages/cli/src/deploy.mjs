@@ -36,6 +36,12 @@ const CONTENT_TYPES = {
   '.md': 'text/markdown; charset=utf-8',
 };
 const CONCURRENCY = 8;
+// Artifact names are version-qualified, but a version is re-deployed with new bytes all the
+// time before a release (every package sits at 0.0.1) — and the shell pins every artifact by
+// SRI. A CDN that kept an old copy for hours would fail the integrity check for hours, so
+// public objects carry a SHORT cache life; the edge revalidates by ETag after it. A released
+// version (ADR-0023) may raise this to immutable.
+const PUBLIC_CACHE_CONTROL = 'public, max-age=300';
 
 function walk(dir, base = dir, out = []) {
   if (!fs.existsSync(dir)) return out;
@@ -47,7 +53,7 @@ function walk(dir, base = dir, out = []) {
   return out;
 }
 
-async function uploadAll(handle, files, { log, existing = null, label }) {
+async function uploadAll(handle, files, { log, existing = null, label, cacheControl = undefined }) {
   let done = 0;
   let skipped = 0;
   const queue = [...files];
@@ -59,7 +65,7 @@ async function uploadAll(handle, files, { log, existing = null, label }) {
       }
       const body = new Uint8Array(fs.readFileSync(item.file));
       const type = CONTENT_TYPES[path.extname(item.key).toLowerCase()] ?? 'application/octet-stream';
-      const res = await handle.put(item.key, body, type);
+      const res = await handle.put(item.key, body, { contentType: type, cacheControl });
       if (!res.ok) throw new Error(`${label}: put ${item.key} failed (${res.status} ${(await res.text()).slice(0, 200)})`);
       await res.arrayBuffer();
       done++;
@@ -94,7 +100,7 @@ export async function deploy(root, { registryFile, content = false, forceContent
     };
 
     const summary = {};
-    summary.public = await uploadAll(need('public-code'), walk(path.join(dist, 'public')), { log, label: 'public-code' });
+    summary.public = await uploadAll(need('public-code'), walk(path.join(dist, 'public')), { log, label: 'public-code', cacheControl: PUBLIC_CACHE_CONTROL });
     summary.private = await uploadAll(need('private-code'), walk(path.join(dist, 'private')), { log, label: 'private-code' });
 
     if (content) {
@@ -125,7 +131,7 @@ export async function deploy(root, { registryFile, content = false, forceContent
       let put = 0;
       for (const key of markers) {
         if (existing?.has(key)) continue;
-        const res = await handle.put(key, '{}', CONTENT_TYPES['.json']);
+        const res = await handle.put(key, '{}', { contentType: CONTENT_TYPES['.json'] });
         if (!res.ok) throw new Error(`content: marker ${key} failed (${res.status})`);
         await res.arrayBuffer();
         put++;

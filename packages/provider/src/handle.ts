@@ -63,10 +63,17 @@ export class ProviderHandle {
     return out;
   }
 
-  /** text or bytes; the content type travels unsigned (S3 signs the payload hash, not the type) */
-  put(key: string, body: string | Uint8Array, contentType?: string): Promise<Response> {
+  /**
+   * Text or bytes. The content type and the cache policy are stored WITH the object (S3 object
+   * metadata) and served back with it — that is how a CDN in front of the store learns how long
+   * an artifact may live. Both travel unsigned: S3 signs the payload hash, not the headers.
+   */
+  put(key: string, body: string | Uint8Array, meta: { contentType?: string; cacheControl?: string } = {}): Promise<Response> {
     this.require('put');
-    return this.send('PUT', this.urlFor(key), body, contentType ? { 'content-type': contentType } : {});
+    const headers: Record<string, string> = {};
+    if (meta.contentType) headers['content-type'] = meta.contentType;
+    if (meta.cacheControl) headers['cache-control'] = meta.cacheControl;
+    return this.send('PUT', this.urlFor(key), body, headers);
   }
 
   delete(key: string): Promise<Response> {

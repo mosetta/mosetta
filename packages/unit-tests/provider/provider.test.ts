@@ -150,6 +150,16 @@ describe('handle: connector URLs and refusal of unsupported operations', () => {
     }) as typeof fetch;
     const handle = new ProviderManager([shared], fetchImpl).pick('public-code', 'put', 'list')!;
     expect(handle.urlFor('modules/a.js')).toBe('https://acc.r2.cloudflarestorage.com/distro-cdn/fluencypal/modules/a.js');
+    // put stores the type and the cache policy with the object — a CDN in front serves them back
+    const seen: Record<string, string>[] = [];
+    const putFetch = ((_: RequestInfo | URL, init?: RequestInit) => {
+      seen.push({ ...(init?.headers as Record<string, string>) });
+      return Promise.resolve(new Response(null, { status: 200 }));
+    }) as typeof fetch;
+    await new ProviderManager([shared], putFetch).pick('public-code', 'put')!
+      .put('modules/a.js', 'x', { contentType: 'text/javascript', cacheControl: 'public, max-age=300' });
+    expect(seen[0]['content-type']).toBe('text/javascript');
+    expect(seen[0]['cache-control']).toBe('public, max-age=300');
     const keys = await handle.list('modules/');
     expect(urls[0]).toContain(`prefix=${encodeURIComponent('fluencypal/modules/')}`);
     expect(keys.map((k) => k.key), 'store-relative keys').toEqual(['modules/a.js']);
