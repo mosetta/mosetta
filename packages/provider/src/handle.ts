@@ -47,24 +47,26 @@ export class ProviderHandle {
    */
   async list(prefix: string): Promise<IListedObject[]> {
     this.require('list');
-    const { endpoint, bucket } = this.s3();
+    const { endpoint, bucket, prefix: folder = '' } = this.s3();
     const out: IListedObject[] = [];
     let token: string | null = null;
     do {
-      const query = `list-type=2&prefix=${encodeURIComponent(prefix)}`
+      const query = `list-type=2&prefix=${encodeURIComponent(`${folder}${prefix}`)}`
         + (token ? `&continuation-token=${encodeURIComponent(token)}` : '');
       const res = await this.send('GET', `${endpoint}${bucket}/?${query}`);
       if (!res.ok) throw new Error(`provider "${this.provider.name}": list ${prefix} failed (${res.status})`);
       const page = parseListing(await res.text());
-      out.push(...page.contents);
+      // the connector's folder is the handle's business: listings come back store-relative
+      out.push(...(folder ? page.contents.map((o) => ({ ...o, key: o.key.slice(folder.length) })) : page.contents));
       token = page.next;
     } while (token !== null);
     return out;
   }
 
-  put(key: string, body: string): Promise<Response> {
+  /** text or bytes; the content type travels unsigned (S3 signs the payload hash, not the type) */
+  put(key: string, body: string | Uint8Array, contentType?: string): Promise<Response> {
     this.require('put');
-    return this.send('PUT', this.urlFor(key), body);
+    return this.send('PUT', this.urlFor(key), body, contentType ? { 'content-type': contentType } : {});
   }
 
   delete(key: string): Promise<Response> {
@@ -80,18 +82,20 @@ export class ProviderHandle {
   urlFor(key: string): string {
     const { connector } = this.provider;
     if (connector.transport === 'web') return `${connector.url}${key}`;
-    return `${connector.endpoint}${connector.bucket}/${key}`;
+    return `${connector.endpoint}${connector.bucket}/${connector.prefix ?? ''}${key}`;
   }
 
   private async send(
     method: string,
     url: string,
-    body?: string,
+    body?: string | Uint8Array,
     extraHeaders: Record<string, string> = {},
   ): Promise<Response> {
     const credentials = this.credentials();
     const signed = credentials ? await signRequest({ method, url, credentials, body }) : {};
-    return this.fetchImpl(url, { method, body, headers: { ...extraHeaders, ...signed } });
+    // bytes travel as a detached ArrayBuffer — a Uint8Array view is not a BodyInit under strict lib typings
+    const payload = body instanceof Uint8Array ? body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer : body;
+    return this.fetchImpl(url, { method, body: payload, headers: { ...extraHeaders, ...signed } });
   }
 
   private credentials(): IS3Credentials | null {

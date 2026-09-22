@@ -97,7 +97,7 @@ export async function signRequest(opts: {
   method: string;
   url: string;
   credentials: IS3Credentials;
-  body?: string;
+  body?: string | Uint8Array;
   now?: Date;
 }): Promise<ISignedHeaders> {
   const url = new URL(opts.url);

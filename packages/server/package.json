@@ -9,6 +9,8 @@
   ],
   "exports": {
     "./worker": "./src/worker.ts",
+    "./runner": "./src/RenderWorker.ts",
+    "./types": "./src/types.ts",
     "./devWorker": "./src/devWorker.ts",
     "./render": "./src/renderNode.ts",
     "./router": "./src/router/router.ts",

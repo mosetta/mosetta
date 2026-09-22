@@ -1,0 +1,115 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { importServer } from './serverPackage.mjs';
+import { sectionLog } from './log.mjs';
+
+const require = createRequire(import.meta.url);
+
+// `distrojs deploy`: the built distribution goes to the project's stores by the provider
+// registry — public code to the CDN store, private code to the private store, and (on request)
+// the content seed to the content store. The registry is the same file the Worker gets as its
+// PROVIDERS secret: one description of the project's stores for both sides. No platform API is
+// involved — every store is reached through its provider handle, so a self-hosted S3 deploys the
+// same way as R2.
+
+const CONTENT_TYPES = {
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+};
+const CONCURRENCY = 8;
+
+function walk(dir, base = dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) walk(p, base, out);
+    else if (entry.isFile()) out.push({ file: p, key: path.relative(base, p).split(path.sep).join('/') });
+  }
+  return out;
+}
+
+async function uploadAll(handle, files, { log, existing = null, label }) {
+  let done = 0;
+  let skipped = 0;
+  const queue = [...files];
+  const worker = async () => {
+    for (let item = queue.shift(); item; item = queue.shift()) {
+      if (existing?.has(item.key)) {
+        skipped++;
+        continue;
+      }
+      const body = new Uint8Array(fs.readFileSync(item.file));
+      const type = CONTENT_TYPES[path.extname(item.key).toLowerCase()] ?? 'application/octet-stream';
+      const res = await handle.put(item.key, body, type);
+      if (!res.ok) throw new Error(`${label}: put ${item.key} failed (${res.status} ${(await res.text()).slice(0, 200)})`);
+      await res.arrayBuffer();
+      done++;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, files.length) }, worker));
+  log(`${label}: ${done} object(s) uploaded${skipped ? `, ${skipped} kept (already present)` : ''}`);
+  return { done, skipped };
+}
+
+/**
+ * @param root app root (holds dist/ after `distrojs build`, and pages/ prefabs/ config.json)
+ * @param registryFile the provider registry JSON (default <root>/.distrojs/providers.json)
+ * @param content also seed the content store (keys already present are kept unless forceContent)
+ */
+export async function deploy(root, { registryFile, content = false, forceContent = false, log = sectionLog('deploy') } = {}) {
+  const file = registryFile ?? path.join(root, '.distrojs', 'providers.json');
+  if (!fs.existsSync(file)) throw new Error(`deploy: registry not found at ${file} (copy providers.example.json and fill in the credentials)`);
+  const dist = path.join(root, 'dist');
+  if (!fs.existsSync(path.join(dist, 'public'))) throw new Error(`deploy: no ${dist}/public — run \`distrojs build\` first`);
+
+  // @distrojs/provider is TS source: bundled for node exactly like the server package
+  const { module: provider, cleanup } = await importServer(require.resolve('@distrojs/provider'), { platform: 'node' });
+  try {
+    const providers = provider.parseProviders(JSON.parse(fs.readFileSync(file, 'utf8')));
+    if (!providers.length) throw new Error(`deploy: ${file} holds no valid provider entry`);
+    const manager = new provider.ProviderManager(providers);
+    const need = (store) => {
+      const handle = manager.pick(store, 'put');
+      if (!handle) throw new Error(`deploy: the registry has no "${store}" provider that can put`);
+      return handle;
+    };
+
+    const summary = {};
+    summary.public = await uploadAll(need('public-code'), walk(path.join(dist, 'public')), { log, label: 'public-code' });
+    summary.private = await uploadAll(need('private-code'), walk(path.join(dist, 'private')), { log, label: 'private-code' });
+
+    if (content) {
+      const handle = need('content');
+      const files = [
+        ...walk(path.join(root, 'pages'), root),
+        ...walk(path.join(root, 'prefabs'), root),
+        ...(fs.existsSync(path.join(root, 'config.json')) ? [{ file: path.join(root, 'config.json'), key: 'config.json' }] : []),
+      ];
+      // the seed never overwrites what editors have written: present keys are kept
+      const existing = forceContent ? null : new Set((await handle.list('')).map((o) => o.key));
+      summary.content = await uploadAll(handle, files, { log, existing, label: 'content' });
+    }
+    return summary;
+  } finally {
+    cleanup();
+  }
+}

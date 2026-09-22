@@ -28,6 +28,12 @@ export interface IS3Connector {
   readonly transport: 's3';
   readonly endpoint: string;
   readonly bucket: string;
+  /**
+   * A key prefix inside the bucket (`fluencypal/`): one bucket serves several projects, each
+   * under its own folder. Ends with a slash; the handle prepends it to every key and strips it
+   * from listings, so consumers keep talking in store-relative keys.
+   */
+  readonly prefix?: string;
   readonly credentials?: IS3Credentials;
 }
 
@@ -72,19 +78,21 @@ export function clientProjection(providers: readonly IProvider[]): IProvider[] {
 }
 
 function asConnector(value: unknown): TConnector | null {
-  const c = value as { transport?: unknown; url?: unknown; endpoint?: unknown; bucket?: unknown; credentials?: unknown };
+  const c = value as { transport?: unknown; url?: unknown; endpoint?: unknown; bucket?: unknown; prefix?: unknown; credentials?: unknown };
   if (c?.transport === 'web') {
     return typeof c.url === 'string' && c.url !== '' ? { transport: 'web', url: c.url } : null;
   }
   if (c?.transport === 's3') {
     if (typeof c.endpoint !== 'string' || c.endpoint === '') return null;
     if (typeof c.bucket !== 'string' || c.bucket === '') return null;
+    if (c.prefix !== undefined && (typeof c.prefix !== 'string' || (c.prefix !== '' && !c.prefix.endsWith('/')))) return null;
     const creds = c.credentials as { accessKeyId?: unknown; secretAccessKey?: unknown } | undefined;
     if (creds !== undefined && (typeof creds?.accessKeyId !== 'string' || typeof creds?.secretAccessKey !== 'string')) return null;
     return {
       transport: 's3',
       endpoint: c.endpoint,
       bucket: c.bucket,
+      ...(typeof c.prefix === 'string' && c.prefix !== '' ? { prefix: c.prefix } : {}),
       ...(creds ? { credentials: { accessKeyId: creds.accessKeyId as string, secretAccessKey: creds.secretAccessKey as string } } : {}),
     };
   }

@@ -54,6 +54,48 @@ importers:
         specifier: '*'
         version: 5.9.3
 
+  apps/fluencypal:
+    dependencies:
+      '@distrojs/content':
+        specifier: workspace:*
+        version: link:../../packages/content
+      '@distrojs/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@distrojs/di':
+        specifier: workspace:*
+        version: link:../../packages/di
+      '@distrojs/editor':
+        specifier: workspace:*
+        version: link:../../packages/editor
+      '@distrojs/react':
+        specifier: workspace:*
+        version: link:../../packages/react
+      '@distrojs/runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
+      '@distrojs/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      '@distrojs/ui-kit-react':
+        specifier: workspace:*
+        version: link:../../packages/ui-kit-react
+      '@types/react':
+        specifier: '*'
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: '*'
+        version: 19.2.3(@types/react@19.2.17)
+      react:
+        specifier: 19.2.0
+        version: 19.2.0
+      react-dom:
+        specifier: 19.2.0
+        version: 19.2.0(react@19.2.0)
+      typescript:
+        specifier: '*'
+        version: 5.9.3
+
   apps/online-store:
     dependencies:
       '@distrojs/content':
@@ -152,6 +194,9 @@ importers:
       '@distrojs/build':
         specifier: workspace:*
         version: link:../build
+      '@distrojs/provider':
+        specifier: workspace:*
+        version: link:../provider
       '@distrojs/runtime':
         specifier: workspace:*
         version: link:../runtime
@@ -173,6 +218,15 @@ importers:
       workerd:
         specifier: ^1.20260630.1
         version: 1.20260719.1
+
+  packages/cloudflare:
+    dependencies:
+      '@distrojs/provider':
+        specifier: workspace:*
+        version: link:../provider
+      '@distrojs/server':
+        specifier: workspace:*
+        version: link:../server
 
   packages/content:
     dependencies:

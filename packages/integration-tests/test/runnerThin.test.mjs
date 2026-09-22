@@ -26,6 +26,9 @@ const state = {
       if (url.pathname === '/r') return json({ v: 1, respond: { status: 418, headers: { 'x-router': 'yes' }, body: 'teapot-v1' } });
       if (url.pathname === '/veil') return json({ v: 1, respond: { status: 200, body: 'router-saw-body:' + (await request.text()) } });
       if (url.pathname === '/iso') return json({ v: 1, isolate: { cacheId: 'echo', modules: { 'module.js': { store: 'provider-private', path: 'echo.js' } }, data: { TAG: 'hello' } } });
+      // a LIVE page render: the shell strategy's cacheId shape — the runner may cache it by revision
+      if (url.pathname === '/page') return json({ v: 1, isolate: { cacheId: 'shell:home:' + (url.searchParams.get('rev') ?? '1'), modules: { 'module.js': { store: 'provider-private', path: 'echo.js' } }, data: { TAG: 'r' + (url.searchParams.get('rev') ?? '1') } } });
+      if (url.pathname === '/preview') return json({ v: 1, isolate: { cacheId: 'shell:preview', modules: { 'module.js': { store: 'provider-private', path: 'echo.js' } }, data: { TAG: 'draft' } } });
       if (url.pathname === '/missing') return json({ v: 1, isolate: { cacheId: 'gone', modules: { 'module.js': { store: 'provider-private', path: 'nope.js' } } } });
       if (url.pathname === '/badv') return json({ nonsense: true });
       if (url.pathname === '/boom') throw new Error('router exploded');
@@ -159,6 +162,33 @@ describe('thin runner', () => {
       headers: { 'x-distrojs-provider': 'http://evil.example/' },
     }));
     expect(foreign.status, 'unregistered bucket → refused (no fetch, no execution)').toBe(403);
+  });
+
+  it('caches a live page render under its revision; previews, POSTs and a new revision miss', async () => {
+    // an in-memory double of the Cache API: keyed by the request URL, like caches.default
+    const store = new Map();
+    const cache = {
+      async match(req) { return store.get(new URL(req.url).toString())?.clone(); },
+      async put(req, res) { store.set(new URL(req.url).toString(), res); },
+    };
+    const cached = new RenderWorker(loader, origin, undefined, null, cache);
+    const hit = (p, init) => cached.fetch(new Request(`http://render:3000${p}`, init));
+
+    expect(await (await hit('/page?rev=1')).text(), 'first request renders').toBe('echo:r1:');
+    await new Promise((r) => setTimeout(r, 10)); // put() is fire-and-forget
+    const [key] = [...store.keys()];
+    expect(key, 'the key carries the revision, not just the URL').toContain('__distrojs_rev=shell%3Ahome%3A1');
+    expect(store.get(key).headers.get('cache-control'), 'the stored copy carries its own long freshness').toContain('max-age=31536000');
+
+    // the isolate's env is compose-time: a changed TAG proves the answer came from the cache
+    state.echo = state.echo.replace("'echo:'", "'fresh:'");
+    expect(await (await hit('/page?rev=1')).text(), 'second request: served from the cache').toBe('echo:r1:');
+    expect(await (await hit('/page?rev=2')).text(), 'a new revision is a new key → renders').toMatch(/^(echo|fresh):r2:$/);
+    expect(await (await hit('/preview')).text(), 'a preview is never cached').toMatch(/^(echo|fresh):draft:$/);
+    await new Promise((r) => setTimeout(r, 10));
+    expect([...store.keys()].some((k) => k.includes('preview')), 'no preview entry in the store').toBe(false);
+    expect(await (await hit('/iso', { method: 'POST', body: 'B' })).text(), 'a foreign cacheId passes through').toMatch(/^(echo|fresh):hello:B$/);
+    state.echo = state.echo.replace("'fresh:'", "'echo:'");
   });
 
   it('answers can-not-serve: no provider → 502; no Worker Loader → 501', async () => {

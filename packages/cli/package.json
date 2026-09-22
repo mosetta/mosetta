@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@distrojs/build": "workspace:*",
+    "@distrojs/provider": "workspace:*",
     "@distrojs/runtime": "workspace:*",
     "@distrojs/server": "workspace:*",
     "@rollup/browser": "4.62.3",

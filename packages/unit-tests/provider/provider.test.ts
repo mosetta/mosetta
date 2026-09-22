@@ -135,6 +135,29 @@ describe('handle: connector URLs and refusal of unsupported operations', () => {
       .toBe('https://acc.r2.cloudflarestorage.com/my-app-content/pages/home/versions/2.json');
     expect(parseProviders([real])).toEqual([real]);
   });
+
+  it('a key prefix folds one bucket into per-project folders: keys go in prefixed, listings come back bare', async () => {
+    const shared: IProvider = {
+      name: 'cdn', store: 'public-code', intent: 'read-write',
+      connector: { transport: 's3', endpoint: 'https://acc.r2.cloudflarestorage.com/', bucket: 'distro-cdn', prefix: 'fluencypal/' },
+    };
+    const urls: string[] = [];
+    const listing = '<?xml version="1.0"?><ListBucketResult><Contents><Key>fluencypal/modules/a.js</Key>'
+      + '<Size>1</Size><ETag>&quot;e&quot;</ETag></Contents><IsTruncated>false</IsTruncated></ListBucketResult>';
+    const fetchImpl = ((input: RequestInfo | URL) => {
+      urls.push(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+      return Promise.resolve(new Response(listing, { status: 200 }));
+    }) as typeof fetch;
+    const handle = new ProviderManager([shared], fetchImpl).pick('public-code', 'put', 'list')!;
+    expect(handle.urlFor('modules/a.js')).toBe('https://acc.r2.cloudflarestorage.com/distro-cdn/fluencypal/modules/a.js');
+    const keys = await handle.list('modules/');
+    expect(urls[0]).toContain(`prefix=${encodeURIComponent('fluencypal/modules/')}`);
+    expect(keys.map((k) => k.key), 'store-relative keys').toEqual(['modules/a.js']);
+    // the prefix is a folder: it must end with a slash, and an empty one is dropped
+    expect(parseProviders([{ ...shared, connector: { ...shared.connector, prefix: 'nope' } }])).toEqual([]);
+    expect(parseProviders([{ ...shared, connector: { ...shared.connector, prefix: '' } }])[0].connector)
+      .toEqual({ transport: 's3', endpoint: 'https://acc.r2.cloudflarestorage.com/', bucket: 'distro-cdn' });
+  });
 });
 
 describe('publicBaseOf: the browser-reachable public-code base', () => {

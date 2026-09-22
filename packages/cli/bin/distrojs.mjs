@@ -2,6 +2,7 @@
 import path from 'node:path';
 import { startDev } from '../src/dev.mjs';
 import { staticBuild } from '../src/staticBuild.mjs';
+import { deploy } from '../src/deploy.mjs';
 import { runTypecheck } from '../src/typecheck.mjs';
 import { NodeFileSystem } from '../src/host/nodeFileSystem.mjs';
 import { frameworkFileOf } from '../src/scanner.mjs';
@@ -56,6 +57,17 @@ switch (cmd) {
     await startDev({ root, port, write, typecheck: !flag('--no-typecheck'), fileSystem, engine, frameworkDir });
     break;
   }
+  case 'deploy': {
+    // the built distribution → the project's stores by the provider registry (S3-compatible:
+    // R2, MinIO, …); --content seeds pages/prefabs/config.json without overwriting edits
+    const summary = await deploy(root, {
+      registryFile: opt('--registry', undefined),
+      content: flag('--content') || flag('--force-content'),
+      forceContent: flag('--force-content'),
+    });
+    sectionLog('cli')(`deploy: ${JSON.stringify(summary)}`);
+    break;
+  }
   default:
-    sectionLog('cli')('usage: distrojs <dev|build> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck]');
+    sectionLog('cli')('usage: distrojs <dev|build|deploy> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--registry <file>] [--content|--force-content]');
 }

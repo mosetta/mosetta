@@ -8,10 +8,10 @@ import {
   UNIVERSAL_GLUE_SOURCE,
 } from '@distrojs/router/core';
 import { parseTar } from '@distrojs/tar';
-import { ProviderManager, providersFromSingleOrigin, publicBaseOf } from '@distrojs/provider';
+import { parseProviders, ProviderManager, providersFromSingleOrigin, publicBaseOf } from '@distrojs/provider';
 import type { IProvider } from '@distrojs/provider';
 import type { IIsolateInstruction, IModuleRef, IRouterStores } from '@distrojs/router/core';
-import type { IRenderEnv, IWasmModule, IWorkerLoader } from './types';
+import type { IRenderEnv, IResponseCache, IWasmModule, IWorkerLoader } from './types';
 
 // THE THIN RUNNER: a dumb fetch-compose-run shell with a FROZEN list of duties —
 // socket (ping), mapping the request to the app's stores, fetching+caching artifacts,
@@ -33,6 +33,13 @@ const ARTIFACT_LRU = 256;
 // recomposition: cap on the total size of reported modules — untrusted input must not
 // inflate the composition without bound
 const RECOMPOSE_MAX_BYTES = 32 * 1024 * 1024;
+// Only a LIVE page render is cacheable: the shell strategy names it `shell:<page>:<rev>` and a
+// revision is immutable by construction. Previews (`shell:preview`) and everything else
+// (actions, foreign cacheIds) pass through untouched.
+const CACHEABLE_ID_RE = /^shell:[A-Za-z0-9_.-]+:\d+$/;
+const CACHE_KEY_PARAM = '__distrojs_rev';
+// the stored copy is keyed by revision, so it may live long; the client copy keeps its own headers
+const CACHE_STORE_CONTROL = 'public, max-age=31536000';
 
 // Private catalog descriptor: lives next to the monolith at the formula path; for the router's
 // well-known alias it is the private/modules.json aggregate entry with a wellKnown pointer.
@@ -132,14 +139,23 @@ export class RenderWorker {
     // explicit provider registry (with credentials, from the installation env) for the DEFAULT
     // origin; without it the registry is derived by the single-origin formula
     private readonly explicitRegistry: readonly IProvider[] | null = null,
+    // the edge cache of live page renders (revision-keyed); null → every request renders
+    private readonly htmlCache: IResponseCache | null = null,
   ) {
     // bind to globalThis — workerd is strict about method-call invocation of the global fetch
     this.fetchImpl = (fetchImpl ?? fetch).bind(globalThis);
     this.registry = new Set(defaultOrigin ? [withSlash(defaultOrigin)] : []);
   }
 
-  static fromEnv(env: IRenderEnv): RenderWorker {
-    return new RenderWorker(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '');
+  /** the bindings-only construction: registry from PROVIDERS (JSON text) when the install names one */
+  static fromEnv(env: IRenderEnv, htmlCache: IResponseCache | null = null): RenderWorker {
+    let registry: IProvider[] = [];
+    if (env.PROVIDERS) {
+      try {
+        registry = parseProviders(JSON.parse(env.PROVIDERS));
+      } catch { /* malformed env — same as no registry: the single-origin derivation applies */ }
+    }
+    return new RenderWorker(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '', undefined, registry.length ? registry : null, htmlCache);
   }
 
   async fetch(request: Request, _env?: IRenderEnv): Promise<Response> {
@@ -207,7 +223,23 @@ export class RenderWorker {
       return new Request(request.url, { method: request.method, headers, body });
     };
 
+    // a live page render is served from the edge cache under its revision: the verdict is still
+    // computed on every request (it is the router that knows the revision), only the render is
+    // skipped. Nothing is ever purged — a publish changes the key.
+    const cacheKey = this.cacheKeyFor(request, verdict.isolate);
+    if (cacheKey) {
+      const hit = await this.htmlCache!.match(cacheKey).catch(() => undefined);
+      if (hit) return hit;
+    }
+
     const first = await this.runIsolate(verdict.isolate, replay(), resolver, selector, epoch);
+    if (cacheKey && first.status === 200 && !first.headers.has(RECOMPOSE_HEADER)) {
+      // the stored copy carries its own freshness (the key is the revision); the client's copy
+      // keeps the headers the render chose. put() must not hold the response back.
+      const stored = new Response(first.clone().body, first);
+      stored.headers.set('Cache-Control', CACHE_STORE_CONTROL);
+      void this.htmlCache!.put(cacheKey, stored).catch(() => undefined);
+    }
     if (!first.headers.has(RECOMPOSE_HEADER)) return first;
 
     // phase 2: reported modules are UNTRUSTED — validate names/size, same profile,
@@ -223,6 +255,15 @@ export class RenderWorker {
       return text(502, 'distrojs runner: recompose hop limit (1) exceeded');
     }
     return second;
+  }
+
+  // GET + a cache + a live-page cacheId → the key is the request URL plus the revision. A key
+  // carrying the revision needs no purge; the Cache API demands a GET request as the key.
+  private cacheKeyFor(request: Request, iso: IIsolateInstruction): Request | null {
+    if (!this.htmlCache || request.method !== 'GET' || !CACHEABLE_ID_RE.test(iso.cacheId)) return null;
+    const url = new URL(request.url);
+    url.searchParams.set(CACHE_KEY_PARAM, iso.cacheId);
+    return new Request(url.toString(), { method: 'GET' });
   }
 
   // the recompose payload is the same tar container, just in the opposite direction: manifest + modules
