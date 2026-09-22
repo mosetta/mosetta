@@ -88,23 +88,40 @@ const msg = (e: unknown) => String((e as Error)?.message ?? e);
 // Verdict store names remain the isolates' contract: `provider-*` map to the registry's code
 // stores, `content-*` — to URL VIEWS of the content store (they have their own path grammar —
 // published documents, drafts; these are views, not source keys).
+/**
+ * A located artifact: its address (the cache key) and the way to read it. Code stores are read
+ * THROUGH their provider handle — a credentialed connector (a private R2 bucket) signs the
+ * request; a plain URL would be answered with a 400/403 by the store. Content views keep the
+ * plain fetch: they are URL views by definition.
+ */
+interface ILocated {
+  readonly url: string;
+  read(): Promise<Response>;
+}
+
 class StoreResolver {
   constructor(
     private readonly manager: ProviderManager,
     private readonly stores: IRouterStores,
+    private readonly fetchImpl: typeof fetch,
   ) {}
 
-  url(ref: IModuleRef): string | null {
+  locate(ref: IModuleRef): ILocated | null {
     // a provider's identity is its publicBase (the model carries no origin concept); v1 registry
     // holds the single selected origin — a foreign identity resolves to nothing
     const provider = ref.provider
       ? this.stores.providers.find((p) => p.publicBase === ref.provider)
       : this.stores.providers[0];
+    const viaHandle = (store: 'public-code' | 'private-code'): ILocated | null => {
+      const handle = provider ? this.manager.pick(store, 'get') : null;
+      return handle ? { url: handle.urlFor(ref.path), read: () => handle.get(ref.path) } : null;
+    };
+    const plain = (url: string): ILocated => ({ url, read: () => this.fetchImpl(url) });
     switch (ref.store) {
-      case 'provider-public': return provider ? this.manager.pick('public-code', 'get')?.urlFor(ref.path) ?? null : null;
-      case 'provider-private': return provider ? this.manager.pick('private-code', 'get')?.urlFor(ref.path) ?? null : null;
-      case 'content-public': return this.stores.content.publicBase + ref.path;
-      case 'content-private': return this.stores.content.privateBase + ref.path;
+      case 'provider-public': return viaHandle('public-code');
+      case 'provider-private': return viaHandle('private-code');
+      case 'content-public': return plain(this.stores.content.publicBase + ref.path);
+      case 'content-private': return plain(this.stores.content.privateBase + ref.path);
       default: return null;
     }
   }
@@ -180,7 +197,7 @@ export class RenderWorker {
       ? this.explicitRegistry
       : providersFromSingleOrigin(origin);
     const manager = new ProviderManager(registry, this.fetchImpl);
-    const resolver = new StoreResolver(manager, stores);
+    const resolver = new StoreResolver(manager, stores, this.fetchImpl);
 
     if (!this.loader) return text(501, 'distrojs runner: no Worker Loader binding (LOADER)');
 
@@ -337,7 +354,7 @@ export class RenderWorker {
         }
       }
       const ref = { store: 'provider-private' as const, path };
-      const res = await this.fetchImpl(resolver.url(ref)!);
+      const res = await resolver.locate(ref)!.read();
       if (!res.ok) throw new Error(`${path} fetch ${res.status}`);
       const code = await res.text();
       // private catalog: a known descriptor means delivery MUST match its SRI
@@ -378,9 +395,9 @@ export class RenderWorker {
     const modules: Record<string, string | IWasmModule> = { 'index.js': UNIVERSAL_GLUE_SOURCE };
     for (const [name, ref] of Object.entries(iso.modules)) {
       if (name === 'index.js') return text(502, 'distrojs runner: "index.js" is reserved for the glue');
-      const url = resolver.url(ref);
-      if (!url) return text(502, `distrojs runner: unresolvable store ref for "${name}"`);
-      const code = await this.artifact(url, epoch);
+      const located = resolver.locate(ref);
+      if (!located) return text(502, `distrojs runner: unresolvable store ref for "${name}"`);
+      const code = await this.artifact(located, epoch);
       if (code === null) {
         return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name, store: ref.store, path: ref.path });
       }
@@ -441,13 +458,13 @@ export class RenderWorker {
     try {
       const m = MODULE_PATH_RE.exec(ref.path);
       if (m) {
-        const url = resolver.url({ store: 'provider-private', path: `modules/${m[1]}/${m[1]}.json` });
-        const raw = url ? await this.artifact(url, epoch) : null;
+        const located = resolver.locate({ store: 'provider-private', path: `modules/${m[1]}/${m[1]}.json` });
+        const raw = located ? await this.artifact(located, epoch) : null;
         return raw === null ? null : asDescriptor(JSON.parse(raw));
       }
       if (ref.path === 'defaultRouter.js') {
-        const url = resolver.url({ store: 'provider-private', path: 'modules.json' });
-        const raw = url ? await this.artifact(url, epoch) : null;
+        const located = resolver.locate({ store: 'provider-private', path: 'modules.json' });
+        const raw = located ? await this.artifact(located, epoch) : null;
         if (raw === null) return null;
         const list = JSON.parse(raw) as unknown[];
         if (!Array.isArray(list)) return null;
@@ -472,8 +489,8 @@ export class RenderWorker {
     for (const asset of described.assets ?? []) {
       if (!asset.endsWith('.wasm')) continue;
       if (modules[asset] !== undefined) continue; // an explicit verdict name wins
-      const url = resolver.url({ store: 'provider-private', path: `modules/${described.id}/${asset}` });
-      const bytes = url ? await this.artifactBytes(url, epoch) : null;
+      const located = resolver.locate({ store: 'provider-private', path: `modules/${described.id}/${asset}` });
+      const bytes = located ? await this.artifactBytes(located, epoch) : null;
       if (!bytes) return `${described.id}/${asset}`;
       modules[asset] = { wasm: bytes };
     }
@@ -482,11 +499,11 @@ export class RenderWorker {
 
   // binary artifacts (wasm engines — megabytes): a tiny dedicated cache so neighboring
   // compositions of the same epoch do not re-download them
-  private async artifactBytes(url: string, epoch: string): Promise<ArrayBuffer | null> {
-    const key = `${epoch}|${url}`;
+  private async artifactBytes(located: ILocated, epoch: string): Promise<ArrayBuffer | null> {
+    const key = `${epoch}|${located.url}`;
     const hit = this.binaries.get(key);
     if (hit !== undefined) return hit;
-    const res = await this.fetchImpl(url);
+    const res = await located.read();
     if (!res.ok) return null;
     const bytes = await res.arrayBuffer();
     this.binaries.set(key, bytes);
@@ -494,8 +511,8 @@ export class RenderWorker {
     return bytes;
   }
 
-  private async artifact(url: string, epoch: string): Promise<string | null> {
-    const key = `${epoch}|${url}`;
+  private async artifact(located: ILocated, epoch: string): Promise<string | null> {
+    const key = `${epoch}|${located.url}`;
     const hit = this.artifacts.get(key);
     if (hit !== undefined) {
       // refresh LRU position
@@ -503,7 +520,7 @@ export class RenderWorker {
       this.artifacts.set(key, hit);
       return hit;
     }
-    const res = await this.fetchImpl(url);
+    const res = await located.read();
     if (!res.ok) return null;
     const code = await res.text();
     this.artifacts.set(key, code);

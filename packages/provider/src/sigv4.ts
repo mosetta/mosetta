@@ -37,7 +37,17 @@ function rfc3986(value: string): string {
   return encodeURIComponent(value).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
-const canonicalPath = (pathname: string): string => pathname.split('/').map(rfc3986).join('/');
+/**
+ * An object key as it goes into a URL path: every segment URI-encoded ONCE, slashes kept. A key
+ * with a literal `%` (publish markers carry encodeURIComponent output in their name) or a space
+ * must reach the store encoded, or the store reads a different key than the one signed.
+ */
+export const encodeKey = (key: string): string => key.split('/').map(rfc3986).join('/');
+
+// The canonical URI is the path encoded exactly once (S3 does not double-encode): the URL's
+// pathname is already encoded, so each segment is decoded and re-encoded the RFC 3986 way —
+// the same bytes whether the caller wrote `%20` or the URL parser produced it.
+const canonicalPath = (pathname: string): string => pathname.split('/').map((s) => rfc3986(decodeURIComponent(s))).join('/');
 
 function canonicalQuery(searchParams: URLSearchParams): string {
   const pairs: [string, string][] = [];

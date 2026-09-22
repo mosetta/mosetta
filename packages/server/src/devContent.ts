@@ -96,6 +96,13 @@ export async function contentObject(request: Request, rel: string, env: IContent
     return new Response(res.body, { headers: JSON_HEADERS });
   }
 
+  // publish markers: the prod store holds real ones, dev DERIVES the listing from the metas —
+  // a marker write or delete is accepted and changes nothing, a read has nothing to show
+  if (rel.startsWith(PUBLISHED_PREFIX)) {
+    if (request.method === 'PUT' || request.method === 'DELETE') return json({ derived: rel });
+    return text(404, 'content: markers are derived from the metas here');
+  }
+
   const target = parseContentPath(rel);
   if (!target) return text(400, 'bad content path');
   const binding = bindingFor(env, target.collection);

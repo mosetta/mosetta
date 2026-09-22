@@ -1,6 +1,6 @@
 import { parseListing } from './listing';
 import { opsOf } from './model';
-import { signRequest } from './sigv4';
+import { encodeKey, signRequest } from './sigv4';
 import type { IListedObject, IProvider, IS3Credentials, ProviderOp } from './model';
 
 // A handle is five operations over a concrete connector. The provider is a dumb pipe: mapping
@@ -82,7 +82,7 @@ export class ProviderHandle {
   urlFor(key: string): string {
     const { connector } = this.provider;
     if (connector.transport === 'web') return `${connector.url}${key}`;
-    return `${connector.endpoint}${connector.bucket}/${connector.prefix ?? ''}${key}`;
+    return `${connector.endpoint}${connector.bucket}/${encodeKey(`${connector.prefix ?? ''}${key}`)}`;
   }
 
   private async send(

@@ -107,6 +107,16 @@ describe('content endpoints v2 (real dev worker)', () => {
     expect((await sfetch('pages/home/page.json', { method: 'POST', body: '{}' })).status, 'POST').toBe(405);
   });
 
+  it('accepts publish-marker writes as no-ops: the dev listing is derived from the metas', async () => {
+    // the repository puts markers on publish (a real store needs them); dev owns the metas and
+    // derives the same listing, so a marker write changes nothing and never fails the publish
+    const marker = `pages/published/${encodeURIComponent('/')}~home~1`;
+    expect((await putJson(marker, {})).status, 'marker PUT accepted').toBe(200);
+    expect((await sfetch(marker, { method: 'DELETE' })).status, 'marker DELETE accepted').toBe(200);
+    expect((await sfetch(marker)).status, 'a marker has no body of its own').toBe(404);
+    expect(fs.existsSync(path.join(contentRoot, 'pages', 'published')), 'nothing lands on the disk').toBe(false);
+  });
+
   it('deletes a draft file and then the whole entity', async () => {
     expect((await sfetch(`pages/home/drafts/${DRAFT}.json`, { method: 'DELETE' })).status, 'draft deletable').toBe(200);
     expect(fs.existsSync(path.join(contentRoot, 'pages', 'home', 'drafts', `${DRAFT}.json`))).toBe(false);

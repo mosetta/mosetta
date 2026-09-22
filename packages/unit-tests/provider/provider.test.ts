@@ -205,6 +205,23 @@ describe('SigV4: one implementation for signing and verification', () => {
     expect(await verifyRequest(put, lookup)).toEqual({ accessKeyId: creds.accessKeyId });
   });
 
+  it('a key with a literal % or a space is encoded once in the URL and signed once (S3 canonical URI)', async () => {
+    // publish markers carry encodeURIComponent output in their NAME: `%2F` is part of the key
+    const real: IProvider = {
+      name: 'prod', store: 'content', intent: 'read-write',
+      connector: { transport: 's3', endpoint: 'https://acc.r2.cloudflarestorage.com/', bucket: 'b', credentials: creds },
+    };
+    const handle = new ProviderManager([real]).pick('content', 'put')!;
+    expect(handle.urlFor('pages/published/%2F~home~1')).toBe('https://acc.r2.cloudflarestorage.com/b/pages/published/%252F~home~1');
+    expect(handle.urlFor('media/my photo.png')).toBe('https://acc.r2.cloudflarestorage.com/b/media/my%20photo.png');
+    // both ends compute the canonical path from the same decoded bytes → the roundtrip holds
+    const url = handle.urlFor('pages/published/%2F~home~1');
+    expect(await verifyRequest(await signed('PUT', url, '{}'), lookup)).toEqual({ accessKeyId: creds.accessKeyId });
+    // a URL that arrived with the parser's own encoding (a space as %20) verifies the same way
+    expect(await verifyRequest(await signed('GET', 'http://x/__distrojs_s3__/content/media/my%20photo.png'), lookup))
+      .toEqual({ accessKeyId: creds.accessKeyId });
+  });
+
   it('foreign key, tampered body and expired signature are all rejected', async () => {
     expect(await verifyRequest(await signed('GET', URL_), () => null)).toBeNull();
     const swapped = await signed('PUT', 'http://x/__distrojs_s3__/content/pages/a/versions/1.json', '{"a":1}');

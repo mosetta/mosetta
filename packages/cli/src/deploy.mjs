@@ -107,6 +107,31 @@ export async function deploy(root, { registryFile, content = false, forceContent
       // the seed never overwrites what editors have written: present keys are kept
       const existing = forceContent ? null : new Set((await handle.list('')).map((o) => o.key));
       summary.content = await uploadAll(handle, files, { log, existing, label: 'content' });
+      // the route table is a LISTING of publish markers (pages/published/<pattern>~<name>~<rev>):
+      // the dev store derives it from the metas, a real store needs the markers put — one per
+      // live page of the seed
+      const markers = [];
+      for (const dir of fs.existsSync(path.join(root, 'pages')) ? fs.readdirSync(path.join(root, 'pages')) : []) {
+        const metaFile = path.join(root, 'pages', dir, 'page.json');
+        if (!fs.existsSync(metaFile)) continue;
+        const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+        if (!Number.isInteger(meta.live)) continue;
+        const docFile = path.join(root, 'pages', dir, 'versions', `${meta.live}.json`);
+        if (!fs.existsSync(docFile)) continue;
+        const { pattern } = JSON.parse(fs.readFileSync(docFile, 'utf8'));
+        if (typeof pattern !== 'string') continue;
+        markers.push(`pages/published/${encodeURIComponent(pattern)}~${dir}~${meta.live}`);
+      }
+      let put = 0;
+      for (const key of markers) {
+        if (existing?.has(key)) continue;
+        const res = await handle.put(key, '{}', CONTENT_TYPES['.json']);
+        if (!res.ok) throw new Error(`content: marker ${key} failed (${res.status})`);
+        await res.arrayBuffer();
+        put++;
+      }
+      log(`content: ${put} publish marker(s) put${markers.length - put ? `, ${markers.length - put} kept` : ''}`);
+      summary.content.markers = put;
     }
     return summary;
   } finally {

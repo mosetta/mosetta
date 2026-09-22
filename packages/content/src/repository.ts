@@ -18,7 +18,7 @@ import {
   publishedFormOf,
   RevisionStatus,
 } from './model';
-import { draftPath, draftsPrefix, entityPath, listPrefix, metaPath, versionPath } from './paths';
+import { draftPath, draftsPrefix, entityPath, listPrefix, metaPath, parsePublishedKey, PUBLISHED_PREFIX, publishedKey, versionPath } from './paths';
 import { CONTENT_TRANSPORT_TOKEN, ContentTransportError } from './transport';
 // import type: the name sits in a DECORATED signature — emitDecoratorMetadata under
 // isolatedModules refuses a value-import there (TS1272); di uses explicit tokens, no metadata
@@ -158,7 +158,22 @@ export class ContentRepository {
     if (meta.live != null && meta.live !== rev) versions[String(meta.live)] = 'archived';
     await this.transport.write(metaPath(kind, name), { ...meta, live: rev, versions });
     await this.transport.delete(draftPath(kind, name, draftId));
+    if (kind === 'pages') await this.syncMarkers(name, { pattern: (doc as { pattern?: unknown }).pattern, rev });
     return rev;
+  }
+
+  /**
+   * The route table is a listing of publish MARKERS (`pages/published/<pattern>~<name>~<rev>`,
+   * see paths.ts): the live revision of a page owns exactly one. The new marker lands before the
+   * stale ones go, so a concurrent request never sees the page routeless. A store that derives
+   * the listing itself (dev) treats these writes as no-ops.
+   */
+  private async syncMarkers(name: string, live: { pattern: unknown; rev: number } | null): Promise<void> {
+    const wanted = live && typeof live.pattern === 'string' ? `${PUBLISHED_PREFIX}${publishedKey({ pattern: live.pattern, name, rev: live.rev })}` : null;
+    if (wanted) await this.transport.write(wanted, {});
+    const stale = (await this.transport.keys(PUBLISHED_PREFIX))
+      .filter((key) => key !== wanted && parsePublishedKey(key.slice(PUBLISHED_PREFIX.length))?.name === name);
+    for (const key of stale) await this.transport.delete(key);
   }
 
   async discardDraft(kind: ContentKind, name: string, id: string): Promise<void> {
@@ -170,6 +185,7 @@ export class ContentRepository {
   async delete(kind: ContentKind, name: string): Promise<void> {
     await this.requireMeta(kind, name);
     await this.transport.delete(entityPath(kind, name));
+    if (kind === 'pages') await this.syncMarkers(name, null);
   }
 
   private async requireMeta(kind: ContentKind, name: string): Promise<IContentMeta> {

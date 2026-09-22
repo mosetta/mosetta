@@ -52,6 +52,8 @@ describe('@distrojs/content model', () => {
       this.files.delete(p);
       for (const k of [...this.files.keys()]) if (k.startsWith(`${p}/`)) this.files.delete(k);
     }
+    async keys(prefix) { return [...this.files.keys()].filter((k) => k.startsWith(prefix)).sort(); }
+    markers() { return [...this.files.keys()].filter((k) => k.startsWith('pages/published/')).sort(); }
   }
 
   let tmp = '';
@@ -145,6 +147,8 @@ describe('@distrojs/content model', () => {
 
     // publish → version 1 appears (working fields stripped), live flips, the draft is gone
     expect(await repo.publish('pages', 'home', firstId)).toBe(1);
+    expect(transport.markers(), 'publish puts the route marker: the pattern, the name and the revision live in the key')
+      .toEqual([`pages/published/${encodeURIComponent('/v2')}~home~1`]);
     const afterPublish = await repo.load('pages', 'home');
     expect(afterPublish.meta.live).toBe(1);
     expect(afterPublish.doc, 'published version is pure content').toEqual({ ...page, pattern: '/v2' });
@@ -156,6 +160,7 @@ describe('@distrojs/content model', () => {
     expect(fromLive.doc.baseRev, 'the draft remembers which version it forked').toBe(1);
     expect(fromLive.doc.pattern).toBe('/v2');
     expect(await repo.publish('pages', 'home', fromLive.id)).toBe(2);
+    expect(transport.markers(), 'a re-publish swaps the marker: exactly one per live page').toEqual([`pages/published/${encodeURIComponent('/v2')}~home~2`]);
     const two = await repo.load('pages', 'home');
     expect(two.meta.versions['1']).toBe('archived');
     expect((await repo.load('pages', 'home', 1)).doc.pattern, 'archived version still readable').toBe('/v2');
@@ -174,6 +179,7 @@ describe('@distrojs/content model', () => {
 
     // delete entity → gone entirely
     await repo.delete('pages', 'home');
+    expect(transport.markers(), 'deleting the page takes its marker with it').toEqual([]);
     expect(await repo.list('pages')).toEqual([]);
     await rejects(() => repo.load('pages', 'home'), 'NOT_FOUND');
     await rejects(() => repo.load('pages', 'nope'), 'NOT_FOUND');

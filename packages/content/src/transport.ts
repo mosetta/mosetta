@@ -21,6 +21,8 @@ export interface IContentTransport {
   list(prefix: string): Promise<string[]>;
   /** delete a draft file or a whole entity folder */
   delete(path: string): Promise<void>;
+  /** RAW object keys under a prefix (no domain reconstruction) — for the publish-marker folder */
+  keys(prefix: string): Promise<string[]>;
 }
 
 export const CONTENT_TRANSPORT_TOKEN = new SingleDiToken<IContentTransport>('CONTENT_TRANSPORT_TOKEN');
@@ -94,6 +96,10 @@ export class DevContentTransport implements IContentTransport {
       if (seg && keys.has(metaPath(kind, seg))) names.add(seg);
     }
     return [...names].sort();
+  }
+
+  async keys(prefix: string): Promise<string[]> {
+    return (await (await this.handle('list')).list(prefix)).map((o) => o.key).sort();
   }
 
   async delete(path: string): Promise<void> {
