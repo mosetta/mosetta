@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@distrojs/blog-kit": "workspace:*",
     "@distrojs/content": "workspace:*",
     "@distrojs/core": "workspace:*",
     "@distrojs/di": "workspace:*",

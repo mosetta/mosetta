@@ -84,12 +84,15 @@ describe('router strategies (domain packages)', () => {
     children: [{ id: 'hdr', reference: HERO, children: [] }, { id: 'out', reference: OUTLET, children: [] }],
   };
   const POST = {
-    id: 'post', reference: APP, pattern: '/post',
+    id: 'post', reference: APP, pattern: '/post/first', meta: { title: 'The post', date: '2026-09-01', description: 'about posts' },
     children: [{ id: 'n1', reference: '_ns_pages_t_unit_n_layout_v_live', children: [{ id: 'n2', reference: HERO, children: [] }] }],
   };
+  // an article list: its entries are filled by the strategy from the route table and the metas
+  const LIST = '_ns_distrojs-blog_t_component_n_articleList_v_0_0_1';
+  const INDEX = { id: 'index', reference: APP, pattern: '/post', children: [{ id: 'l', reference: LIST, children: [], settings: { prefix: '/post', limit: 10 } }] };
   const state = { pages: [
     { name: 'home', rev: 1, doc: HOME }, { name: 'srv', rev: 1, doc: SSRPAGE },
-    { name: 'layout', rev: 2, doc: LAYOUT }, { name: 'post', rev: 1, doc: POST },
+    { name: 'layout', rev: 2, doc: LAYOUT }, { name: 'post', rev: 1, doc: POST }, { name: 'index', rev: 1, doc: INDEX },
   ] };
   const keyOf = (p) => `${encodeURIComponent(p.doc.pattern)}~${p.name}~${p.rev}`;
 
@@ -196,13 +199,21 @@ describe('router strategies (domain packages)', () => {
   });
 
   it('expands a live LAYOUT before the verdict: chrome around the body, the layout revision in the cacheId', async () => {
-    const verdict = parseWireVerdict(await route('/post'));
+    const verdict = parseWireVerdict(await route('/post/first'));
     expect(verdict.isolate.cacheId, 'the cache key names the layout and its revision').toBe('shell:post:1+layout@2');
     const page = verdict.isolate.data.PAGE;
     expect(page.children.map((c) => c.id), 'the chrome carries prefixed ids, the unit node is gone').toEqual(['n1/hdr', 'n1/out']);
     expect(page.children[1].children.map((c) => c.id), 'the body sits in the outlet with its own ids').toEqual(['n2']);
     // the layout page itself still answers on its own route, unexpanded
     expect(parseWireVerdict(await route('/_layouts/blog')).isolate.cacheId).toBe('shell:layout:2');
+  });
+
+  it('fills an article list with the pages under its prefix and their metas before the verdict', async () => {
+    const verdict = parseWireVerdict(await route('/post'));
+    const list = verdict.isolate.data.PAGE.children[0];
+    expect(list.settings.entries, 'entries from the route table + meta, never from the browser').toEqual([
+      { pattern: '/post/first', name: 'post', title: 'The post', description: 'about posts', image: '', date: '2026-09-01' },
+    ]);
   });
 
   it('ships the module CLOSURE as map siblings for an effective-ssr page', async () => {

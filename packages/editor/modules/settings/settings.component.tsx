@@ -16,7 +16,7 @@ import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import { useServerAction } from '@distrojs/react/server-action';
 import './settings.css';
 import { useMemo } from 'react';
-import { findNodeDoc, ICatalogEntry } from '@distrojs/content';
+import { EditingSession, findNodeDoc, ICatalogEntry } from '@distrojs/content';
 import { listComponentsToken } from '../content/contentCommon';
 import { useSelectionEditingSession } from '../content/useEditingSession';
 import { ensureSettingsDraft } from '../content/settingsDraft';
@@ -29,6 +29,35 @@ const versionOf = (reference: string) => /_v_(.+)$/.exec(reference)?.[1] ?? '';
 // ONE component, live in the bubble too: the specimen renders against a real session that the
 // editor facet's previewServices seed — with the canvas node selected, so this panel shows its
 // real selected-node shape (id, ssr toggle, no-form hint) without knowing it is being looked at.
+/**
+ * The page's own words: title, description, cover and date. They ride in the document (versioned
+ * with it), feed the head, the article lists and the share card. A field emptied leaves the doc.
+ */
+function PageMetaForm({ session, meta }: { session: EditingSession; meta: Record<string, string> }) {
+  const field = (key: 'title' | 'description' | 'image' | 'date', label: string, placeholder: string, type = 'text') => (
+    <label className="settings__meta-field">
+      <span className="settings__meta-label">{label}</span>
+      <input className="settings__meta-input"
+             type={type}
+             data-test-id={`settings-meta-${key}`}
+             data-field={key}
+             value={meta[key] ?? ''}
+             placeholder={placeholder}
+             onChange={(e) => session.setPageMeta({ [key]: e.target.value })} />
+    </label>
+  );
+  return (
+    <div className="settings__meta"
+         data-test-id="settings-meta">
+      <div className="settings__target">Page</div>
+      {field('title', 'Title', 'what the tab and the list show')}
+      {field('description', 'Description', 'one or two sentences')}
+      {field('image', 'Cover image URL', 'https://…')}
+      {field('date', 'Date', '', 'date')}
+    </div>
+  );
+}
+
 function Settings() {
   // anchored to the last SELECTION, not to the active canvas: hovering another canvas switches
   // the active session (focus follows the pointer), and this panel must keep showing the element
@@ -102,7 +131,8 @@ function Settings() {
            data-settings-root
            data-settings-draft={anchorDraft}>
         {ssrToggle}
-        <div className="settings__hint">Root — page settings; no forms for it yet</div>
+        <PageMetaForm session={session}
+                      meta={(state.doc as { meta?: Record<string, string> }).meta ?? {}} />
       </div>
     );
   }

@@ -56,6 +56,9 @@ importers:
 
   apps/fluencypal:
     dependencies:
+      '@distrojs/blog-kit':
+        specifier: workspace:*
+        version: link:../../packages/blog-kit
       '@distrojs/content':
         specifier: workspace:*
         version: link:../../packages/content
@@ -134,6 +137,27 @@ importers:
       react-dom:
         specifier: 19.2.0
         version: 19.2.0(react@19.2.0)
+      typescript:
+        specifier: '*'
+        version: 5.9.3
+
+  packages/blog-kit:
+    dependencies:
+      '@distrojs/react':
+        specifier: workspace:*
+        version: link:../react
+      '@distrojs/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+      '@distrojs/ui':
+        specifier: workspace:*
+        version: link:../ui
+      '@types/react':
+        specifier: '*'
+        version: 19.2.17
+      react:
+        specifier: 19.2.0
+        version: 19.2.0
       typescript:
         specifier: '*'
         version: 5.9.3
