@@ -1,0 +1,23 @@
+{
+  "name": "@distrojs/blog-kit",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "distrojs-blog distributive: the blocks a blog needs beyond the ui-kit — an article list fed by the server, a slider of images, an external script tag for the site's analytics.",
+  "exports": {
+    ".": "./distro.json"
+  },
+  "dependencies": {
+    "@distrojs/react": "workspace:*",
+    "@distrojs/runtime": "workspace:*",
+    "@distrojs/ui": "workspace:*",
+    "@types/react": "*",
+    "react": "*",
+    "typescript": "*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

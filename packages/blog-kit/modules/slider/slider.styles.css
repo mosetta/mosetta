@@ -1,0 +1,22 @@
+.blog-slider {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
+.blog-slider > * {
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+  height: 100%;
+}
+
+.blog-slider img {
+  height: 100%;
+  width: auto;
+  max-width: none;
+  border-radius: 8px;
+  object-fit: cover;
+}

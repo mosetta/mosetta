@@ -1,0 +1,7 @@
+.blog-script {
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #71717a;
+  padding: 6px 10px;
+  border: 1px dashed #d4d4d8;
+  border-radius: 6px;
+}
