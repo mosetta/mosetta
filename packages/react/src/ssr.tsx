@@ -53,6 +53,11 @@ function headTagsElement(request: IShellRequest) {
 function shellElement(request: IShellRequest) {
   const { envelope, boot, preview } = request;
   const base = envelope.hostBase;
+  // the page's own words in the head (react escapes them): the title a tab and a search result
+  // show, the description a result shows under it; the rest of the head is the SEO feature's
+  const meta = (envelope as { meta?: { title?: unknown; description?: unknown } }).meta;
+  const title = typeof meta?.title === 'string' && meta.title ? meta.title : 'distrojs';
+  const description = typeof meta?.description === 'string' && meta.description ? meta.description : null;
   const { scriptEntries } = boot;
   // boot order matters: #pageContent BEFORE the loader (the resolver prolog reads it
   // synchronously), entries after the loader (processed on DOMContentLoaded). Boot artifacts live
@@ -79,7 +84,8 @@ function shellElement(request: IShellRequest) {
       null,
       createElement('meta', { charSet: 'utf-8' }),
       createElement('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }),
-      createElement('title', null, 'distrojs'),
+      createElement('title', null, title),
+      ...(description ? [createElement('meta', { name: 'description', content: description })] : []),
       createElement('style', raw('html,body,#root{margin:0;padding:0}')),
       // the declared browser closure: warm the whole artifact wave during parsing (systemjs loads
       // via script injection → classic-script destination, `as="script"`)…

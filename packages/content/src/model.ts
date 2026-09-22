@@ -113,9 +113,24 @@ export const PAGE_HISTORY_LIMIT = 20;
 // A page document — the exact flat shape the render path consumes (public/pages/<name>.json).
 // A DRAFT of it additionally carries the working fields (IDraftFields) and the undo stacks;
 // publish strips them all — a published version is pure content.
+/**
+ * What a page says ABOUT itself — the head tags, the entry in an article list, the share card.
+ * Versioned with the document like the pattern is. Every field optional: a page without meta is
+ * a page with an empty head.
+ */
+export interface IPageMeta {
+  readonly title?: string;
+  readonly description?: string;
+  /** an absolute URL of the cover / share image */
+  readonly image?: string;
+  /** ISO date (YYYY-MM-DD) — what an article list sorts by */
+  readonly date?: string;
+}
+
 export interface IPageDoc extends IModuleTreeNodeDoc, Partial<IDraftFields> {
   /** route pattern; versioned WITH the doc so publishing changes the route atomically */
   readonly pattern: string;
+  readonly meta?: IPageMeta;
   readonly fallback?: string;
   readonly devOnly?: boolean;
   /** the draft's working memory (undo); publish strips it — a published page carries none */

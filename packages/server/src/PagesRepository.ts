@@ -3,6 +3,7 @@
 import { PUBLISHED_PREFIX, parsePublishedKey, sortRoutes, versionPath } from '@distrojs/content/paths';
 import type { IPublishedRoute } from '@distrojs/content/paths';
 import type { IModuleTreeNodeDoc } from '@distrojs/content/units';
+import type { IPageMeta } from '@distrojs/content/articleLists';
 import { ProviderManager } from '@distrojs/provider';
 import type { IProvider } from '@distrojs/provider';
 import type { IPage } from './types';
@@ -67,6 +68,13 @@ export class PublishedPagesRepository {
     if (!route) return null;
     const doc = await this.doc(name, route.rev);
     return doc ? { root: doc as unknown as IModuleTreeNodeDoc, rev: route.rev } : null;
+  }
+
+  /** a published page's own words (title, description, cover, date) — what an article list shows */
+  async meta(name: string, rev: number): Promise<IPageMeta | null> {
+    const doc = await this.doc(name, rev);
+    const meta = (doc as { meta?: unknown } | null)?.meta;
+    return meta && typeof meta === 'object' ? meta : null;
   }
 
   /** a published revision's document — immutable, so fetched exactly once */

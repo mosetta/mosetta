@@ -42,10 +42,19 @@ export function createContentSchemas(z: typeof Z) {
     ssr: z.boolean().optional(),
   }));
 
+  // what a page says about itself (head tags, list entries): declared so a save keeps it
+  const pageMeta = z.object({
+    title: z.string().max(300).optional(),
+    description: z.string().max(1000).optional(),
+    image: z.string().max(2000).optional(),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD').optional(),
+  });
+
   const pageBody = z.object({
     id: z.string().min(1),
     reference: canonicalReference,
     pattern: z.string().regex(/^\//, 'route pattern must start with /'),
+    meta: pageMeta.optional(),
     fallback: canonicalReference.optional(),
     devOnly: z.boolean().optional(),
     settings: settings.optional(),

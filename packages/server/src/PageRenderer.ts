@@ -3,6 +3,7 @@ import type { IPage, IPageRenderer, IRenderOptions } from './types';
 
 // embed JSON safely inside <script> (prevent </script> / <!-- breakout)
 const safeJson = (v: unknown): string => JSON.stringify(v).replace(/</g, '\\u003c');
+const escapeHtml = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const withSlash = (u: string): string => (u.endsWith('/') ? u : u + '/');
 
 // SPA shell for SSG/static hosting: page tree JSON + the boot scripts; the client draws the
@@ -38,12 +39,19 @@ export class ShellRenderer implements IPageRenderer {
           + boot.scriptEntries.entryIds.map((id) => `\n<script type="systemjs-module" src="${base}modules/${id}/${id}.js"></script>`).join('')
         : '');
 
+    // the page's own words in the head: a title is what a tab, a search result and a share
+    // card show; the rest of the head (canonical, hreflang, OG) belongs to the SEO feature
+    const meta = (page as { meta?: { title?: unknown; description?: unknown } }).meta;
+    const title = typeof meta?.title === 'string' && meta.title ? escapeHtml(meta.title) : 'distrojs';
+    const description = typeof meta?.description === 'string' && meta.description
+      ? `\n<meta name="description" content="${escapeHtml(meta.description)}">`
+      : '';
     return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>distrojs</title>
+<title>${title}</title>${description}
 <style>html,body,#root{margin:0;padding:0}</style>${links}${previewMark}${bootTags}
 </head>
 <body>

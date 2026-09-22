@@ -11,6 +11,7 @@ import {
   IPageAction,
   IPageDoc,
   PAGE_HISTORY_LIMIT,
+  IPageMeta,
 } from './model';
 
 /**
@@ -590,6 +591,19 @@ export class EditingSession {
   updateNodeSettings(id: string, patch: Record<string, unknown>): void {
     if (!this.state.doc) return;
     this.mutate({ type: 'settings', nodeId: id }, updateNodeSettingsInDoc(this.state.doc, id, patch));
+  }
+
+  /** the page's own words about itself (title, description, cover, date) — one undoable step per patch */
+  setPageMeta(patch: Partial<IPageMeta>): void {
+    const { doc } = this.state;
+    if (!doc) return;
+    const merged: Record<string, string> = {};
+    for (const [key, value] of Object.entries({ ...(doc.meta ?? {}), ...patch })) {
+      if (typeof value === 'string' && value !== '') merged[key] = value; // an emptied field leaves the doc
+    }
+    const { meta, ...rest } = doc;
+    void meta;
+    this.mutate({ type: 'settings', nodeId: doc.id }, Object.keys(merged).length ? { ...rest, meta: merged } : rest);
   }
 
   /** toggle the node-level ssr flag (root: enable page SSR; deeper: opt the branch out) */

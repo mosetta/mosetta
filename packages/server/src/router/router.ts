@@ -5,6 +5,7 @@ import type { IProvider } from '@distrojs/provider';
 import { PublishedPagesRepository } from '../PagesRepository';
 import { PatternRouter } from '../Router';
 import { expandUnits, unitsCacheSuffix } from '@distrojs/content/units';
+import { enrichArticleLists } from '@distrojs/content/articleLists';
 import type { IModuleTreeNodeDoc } from '@distrojs/content/units';
 import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
 import { artifactPath, closureHash, collectSsrRefs, isCssEntityId, isRuntimeSubstitutedId, resolveClosure } from './closure';
@@ -159,7 +160,10 @@ export class PageRenderStrategy implements IRouterStrategy {
     }
     // LAYOUTS expand here, before the verdict: the isolate receives a plain tree, the cache key
     // names every layout revision the render used (publishing the layout re-keys every page)
-    const { doc: page, units } = await expandUnits(stored as unknown as IModuleTreeNodeDoc, (name) => repo.unit(name));
+    const expanded = await expandUnits(stored as unknown as IModuleTreeNodeDoc, (name) => repo.unit(name));
+    const { units } = expanded;
+    // article lists receive their entries here — the block never fetches from the browser
+    const page = await enrichArticleLists(expanded.doc, repo);
 
     const fullId = ssrFullId(page.reference);
     if (!fullId) {

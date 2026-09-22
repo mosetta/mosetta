@@ -19,6 +19,8 @@ import { requestedEditorBridge, withEditorBridge } from '../editorBridge';
 import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
 import { metaPath, versionPath } from '@distrojs/content/paths';
 import { expandUnits } from '@distrojs/content/units';
+import { enrichArticleLists } from '@distrojs/content/articleLists';
+import { parsePublishedKey, PUBLISHED_PREFIX } from '@distrojs/content/paths';
 import type { IModuleTreeNodeDoc, IUnitSource } from '@distrojs/content/units';
 import { collectBrowserBoot, catalogOf, catalogSlice, graphOf } from '../scriptEntries';
 import { collectSsrRefs, resolveClosure, isCssEntityId, isRuntimeSubstitutedId } from '../router/closure';
@@ -352,7 +354,26 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         if (!docRes.ok) return null;
         return { root: (await docRes.json()) as IModuleTreeNodeDoc, rev: meta.live };
       };
-      const stored = (await expandUnits((await res.json()) as IModuleTreeNodeDoc, liveUnit)).doc as unknown as IPage;
+      // article lists in a preview read the same route table and metas the live render does
+      const articles = {
+        routes: async () => {
+          try {
+            return (await content.list(PUBLISHED_PREFIX))
+              .map((o) => parsePublishedKey(o.key.slice(PUBLISHED_PREFIX.length)))
+              .filter((r): r is NonNullable<typeof r> => r !== null);
+          } catch {
+            return [];
+          }
+        },
+        meta: async (name: string, rev: number) => {
+          const docRes = await content.get(versionPath('pages', name, rev));
+          if (!docRes.ok) return null;
+          const meta = ((await docRes.json()) as { meta?: unknown }).meta;
+          return meta && typeof meta === 'object' ? meta as Record<string, string> : null;
+        },
+      };
+      const expanded = (await expandUnits((await res.json()) as IModuleTreeNodeDoc, liveUnit)).doc;
+      const stored = await enrichArticleLists(expanded, articles) as unknown as IPage;
       // an EDITABLE preview (the canvas names the agent it wants) carries that agent as an extra
       // root child — attached to the render copy only, before boot/slice are computed off the doc,
       // so the agent's artifacts enter the browser closure like any other node's. A plain preview
