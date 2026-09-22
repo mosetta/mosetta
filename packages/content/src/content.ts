@@ -9,3 +9,4 @@ export * from './repository';
 export * from './editing';
 export * from './units';
 export * from './articleLists';
+export * from './media';

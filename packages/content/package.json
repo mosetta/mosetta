@@ -12,7 +12,8 @@
     "./paths": "./src/paths.ts",
     "./policy": "./src/policy.ts",
     "./units": "./src/units.ts",
-    "./articleLists": "./src/articleLists.ts"
+    "./articleLists": "./src/articleLists.ts",
+    "./media": "./src/media.ts"
   },
   "dependencies": {
     "@distrojs/di": "workspace:*",
@@ -28,5 +29,4 @@
   "publishConfig": {
     "access": "public"
   }
-
 }

@@ -24,7 +24,7 @@ import { CONTENT_TRANSPORT_TOKEN, ContentTransportError } from './transport';
 // isolatedModules refuses a value-import there (TS1272); di uses explicit tokens, no metadata
 import type { IContentTransport } from './transport';
 
-export type ContentErrorCode = 'NOT_FOUND' | 'ALREADY_EXISTS' | 'NO_REVISION' | 'NO_DRAFT' | 'CONFLICT';
+export type ContentErrorCode = 'NOT_FOUND' | 'ALREADY_EXISTS' | 'NO_REVISION' | 'NO_DRAFT' | 'CONFLICT' | 'MEDIA';
 
 export class ContentError extends Error {
   constructor(

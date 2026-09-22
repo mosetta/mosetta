@@ -17,14 +17,18 @@ function hex(bytes: ArrayBuffer): string {
   return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+// a view's `.slice().buffer` is NOT the view's bytes (a node Buffer slices into the shared pool):
+// the bytes are copied into a fresh array whose buffer is exactly them
+const bytesOf = (data: Uint8Array): ArrayBuffer => new Uint8Array(data).buffer;
+
 async function sha256(data: string | Uint8Array): Promise<string> {
-  return hex(await crypto.subtle.digest('SHA-256', typeof data === 'string' ? encoder.encode(data) : data.slice().buffer));
+  return hex(await crypto.subtle.digest('SHA-256', typeof data === 'string' ? encoder.encode(data) : bytesOf(data)));
 }
 
 async function hmac(key: ArrayBuffer | Uint8Array, data: string): Promise<ArrayBuffer> {
   const cryptoKey = await crypto.subtle.importKey(
     'raw',
-    key instanceof Uint8Array ? key.slice().buffer : key,
+    key instanceof Uint8Array ? bytesOf(key) : key,
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign'],
@@ -153,7 +157,8 @@ export async function verifyRequest(
   if (!secret) return null;
 
   // the body must match the claimed hash — otherwise the signature is "portable" to another payload
-  const body = request.method === 'GET' || request.method === 'HEAD' ? '' : await request.clone().text();
+  // the RAW bytes: a picture is not text, and re-encoding it as text would hash something else
+  const body = request.method === 'GET' || request.method === 'HEAD' ? '' : new Uint8Array(await request.clone().arrayBuffer());
   if ((await sha256(body)) !== claimedHash) return null;
 
   const expected = await computeSignature({

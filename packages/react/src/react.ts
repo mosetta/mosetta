@@ -15,6 +15,7 @@ export * from './hooks/clientState';
 export * from './hooks/usePage';
 export * from './hooks/usePreviewType';
 export * from './hooks/useSettingsDraft';
+export * from './hooks/useMediaUpload';
 export * from './hooks/useModule';
 export * from './hooks/useAddToHead';
 export * from './hooks/useLocalStorageKey';

@@ -1,0 +1,19 @@
+import { SingleDiToken } from '@distrojs/di';
+import { PARENT_DI_TOKEN } from '@distrojs/runtime/client';
+import { useDi } from './di';
+
+// A settings form may offer "upload a picture" — but only when the HOST offers a way to store one.
+// The workbench registers an uploader under this token in its own container; a form reads it
+// through the parent chain (like the settings draft). No host, no uploader → the form shows the
+// URL field alone. The contract is a function: a File in, its public URL out.
+export interface IMediaUpload {
+  upload(file: File): Promise<string>;
+}
+
+export const MEDIA_UPLOAD_TOKEN = new SingleDiToken<IMediaUpload>('MEDIA_UPLOAD_TOKEN');
+
+/** the host's uploader, or null when the form is shown by a host that has none */
+export function useMediaUpload(): IMediaUpload | null {
+  const parent = useDi(PARENT_DI_TOKEN);
+  return parent?.hasByToken(MEDIA_UPLOAD_TOKEN) ? parent.getByToken(MEDIA_UPLOAD_TOKEN) : null;
+}
