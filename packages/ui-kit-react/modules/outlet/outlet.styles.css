@@ -1,0 +1,13 @@
+.ui-outlet[data-outlet-empty] {
+  min-height: 48px;
+  border: 1px dashed #a1a1aa;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ui-outlet__hint {
+  font-size: 12px;
+  color: #71717a;
+}
