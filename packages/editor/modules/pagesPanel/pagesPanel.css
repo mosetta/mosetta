@@ -151,6 +151,13 @@
   padding: 2px 0;
 }
 
+/* the whole-page row closes the expander: set apart by a hairline, the trash sits where every trash sits */
+.pages-panel__page-row {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid #f4f4f5;
+}
+
 .pages-panel__row-label {
   display: flex;
   align-items: baseline;

@@ -14,6 +14,7 @@ import type { IModuleReference } from '@distrojs/core';
 import {
   createPageDraftToken,
   createPageToken,
+  deletePageToken,
   discardPageDraftToken,
   forkPageDraftToken,
   IPageDraftListItem,
@@ -173,6 +174,22 @@ function useDocOpener({ canvasSlot, editingSlots, layout, own }: IOpenerConfig) 
     arrangeAround(placed.primary);
   };
 
+  /**
+   * The page is GONE (deleted whole): every canvas holding one of its documents — a draft or a
+   * read-only revision — goes vacant. The tabs stay: a vacant canvas is what the next open
+   * occupies, and dockview would activate a neighbour on close anyway.
+   */
+  const closeDocsOf = (name: string): void => {
+    if (!hub) {
+      if (session.snapshot().pageName === name) session.closePage();
+      return;
+    }
+    for (const key of hub.keys()) {
+      const held = hub.peek(key);
+      if (held?.snapshot().pageName === name) held.closePage();
+    }
+  };
+
   /** a published revision, read-only: same placement, the session opens in the inspect mode */
   const openRevision = (name: string, rev: number): void => {
     if (activateExisting((s) => s.pageName === name && s.revision === rev)) return;
@@ -207,7 +224,7 @@ function useDocOpener({ canvasSlot, editingSlots, layout, own }: IOpenerConfig) 
     }
   }, [loadRev, session]);
 
-  return { openDraft, openWithDoc, openRevision };
+  return { openDraft, openWithDoc, openRevision, closeDocsOf };
 }
 
 /** the matched characters lit inside the path — what the search found is what the eye finds */
@@ -344,9 +361,13 @@ function RouteItem({ route, match, expanded, highlighted, onToggle, opener, regi
   const discard = useServerAction({ token: discardPageDraftToken, start: EServerActionStart.START_MANUAL });
   const loadForFork = useServerAction({ token: loadPageDraftToken, start: EServerActionStart.START_MANUAL });
   const fork = useServerAction({ token: forkPageDraftToken, start: EServerActionStart.START_MANUAL });
-  const busy = createDraft.isLoading() || publish.isLoading() || discard.isLoading() || fork.isLoading();
+  const remove = useServerAction({ token: deletePageToken, start: EServerActionStart.START_MANUAL });
+  const busy = createDraft.isLoading() || publish.isLoading() || discard.isLoading() || fork.isLoading()
+    || remove.isLoading();
   /** delete asks twice: the first click arms THIS draft's trash, the second one fires */
   const [deleteArmed, setDeleteArmed] = useState<string | null>(null);
+  /** the whole-page trash arms the same way — its own flag, a draft and the page never share one */
+  const [deletePageArmed, setDeletePageArmed] = useState(false);
   /** duplicating a draft loads its doc first — this remembers which duplicate is in flight */
   const forkingRef = useRef<string | null>(null);
 
@@ -367,6 +388,12 @@ function RouteItem({ route, match, expanded, highlighted, onToggle, opener, regi
       }
     }
   }, [loadForFork]);
+
+  // the page is gone with its whole history: whatever canvas showed a piece of it goes vacant;
+  // the listing refetches itself (the action invalidates 'pages') and the row leaves with it
+  useEffect(() => {
+    if (remove.isSuccess() && remove.serverData.ok) opener.closeDocsOf(entity.name);
+  }, [remove]);
 
   const revisions = Object.entries(entity.meta.versions)
     .map(([rev, status]) => ({ rev: Number(rev), status }))
@@ -489,6 +516,35 @@ function RouteItem({ route, match, expanded, highlighted, onToggle, opener, regi
               </span>
             </div>
           ))}
+          <div className="pages-panel__row pages-panel__page-row"
+               data-test-id="pages-page-row">
+            <span className="pages-panel__row-label">
+              <span className="pages-panel__row-note">whole page</span>
+            </span>
+            <span className="pages-panel__row-actions"
+                  data-test-id="pages-row-actions">
+              <ActionIcon testId="pages-row-actions-delete-page"
+                          action="delete-page"
+                          title={deletePageArmed
+                            ? 'Click again to delete this page with every revision and draft'
+                            : 'Delete this page with every revision and draft'}
+                          disabled={busy}
+                          onClick={() => {
+                            if (deletePageArmed) {
+                              setDeletePageArmed(false);
+                              remove.start!({ name: entity.name });
+                            } else {
+                              setDeletePageArmed(true);
+                            }
+                          }}>
+                {deletePageArmed
+                  ? <span className="pages-panel__confirm"
+                          aria-hidden="true">?</span>
+                  : DeleteIcon}
+              </ActionIcon>
+            </span>
+          </div>
+          {remove.isError() && <div className="pages-panel__error">{remove.serverError.code}</div>}
           {publish.isError() && <div className="pages-panel__error">{publish.serverError.code}</div>}
           {publish.isSuccess() && !publish.serverData.ok && (
             <div className="pages-panel__error"

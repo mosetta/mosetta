@@ -165,4 +165,21 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     expect('seq' in published || 'createdAt' in published, 'the published version is pure content').toBe(false);
     expect(fs.existsSync(path.join(contentRoot, 'pages', 'seed', 'drafts', 'seed-work1.json')), 'the draft became the version').toBe(false);
   });
+
+  it('delete page: the whole-page trash asks twice, the entity folder goes, the route leaves the list', async () => {
+    await expandRoute('seed');
+    const trash = () => rootEl.querySelector('[data-page="seed"] [data-action="delete-page"]');
+    expect(trash(), 'the whole-page trash closes the expander').toBeTruthy();
+    expect(trash().querySelector('.pages-panel__confirm'), 'unarmed at first').toBeNull();
+
+    // first click ARMS — nothing leaves the disk
+    trash().dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    await until('the trash shows the confirm mark', () => trash()?.querySelector('.pages-panel__confirm') !== null);
+    expect(fs.existsSync(path.join(contentRoot, 'pages', 'seed')), 'arming deletes nothing').toBe(true);
+
+    // second click FIRES: the provider drops the folder, the list refetches and the route is gone
+    trash().dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    await until('the seed route left the list', () => rootEl.querySelector('[data-page="seed"]') === null);
+    expect(fs.existsSync(path.join(contentRoot, 'pages', 'seed')), 'the entity folder is gone with its history').toBe(false);
+  });
 });
