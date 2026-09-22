@@ -1,14 +1,11 @@
 import { defineEditorModule } from '@distrojs/react';
 import { useSettingsDraft } from '@distrojs/react';
-import { Input, Text } from '@distrojs/ui';
+import { editorForm, InlineField, Text } from '@distrojs/ui';
 import '@distrojs/ui/base.css';
-import '@distrojs/ui/input.css';
 import '@distrojs/ui/typography.css';
 import '@distrojs/ui/form.css';
+import '@distrojs/ui/inline-field.css';
 import { ITextSettings } from './textCommon';
-
-const SELECT_CLASSES
-  = 'dui:flex dui:h-9 dui:w-full dui:rounded-md dui:border dui:border-input dui:bg-transparent dui:px-3 dui:text-sm';
 
 export default defineEditorModule({
   // stands on its own with its default settings — the common preview says everything
@@ -18,11 +15,12 @@ export default defineEditorModule({
     return (
       <div className="dui-root">
         <Text size="sm">Text</Text>
-        <Input value={draft.text}
-               data-field="text"
-               onChange={(e) => update({ text: e.target.value })} />
+        <InlineField value={draft.text}
+                     data-field="text"
+                     focusOnMount
+                     onValueChange={(text) => update({ text })} />
         <Text size="sm">Tone</Text>
-        <select className={SELECT_CLASSES}
+        <select className={editorForm.field}
                 data-field="tone"
                 value={draft.tone}
                 onChange={(e) => update({ tone: e.target.value as ITextSettings['tone'] })}>
@@ -30,7 +28,7 @@ export default defineEditorModule({
                                                                              value={t}>{t}</option>)}
         </select>
         <Text size="sm">Size</Text>
-        <select className={SELECT_CLASSES}
+        <select className={editorForm.field}
                 data-field="size"
                 value={draft.size}
                 onChange={(e) => update({ size: e.target.value as ITextSettings['size'] })}>

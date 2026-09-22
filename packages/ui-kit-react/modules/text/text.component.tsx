@@ -1,16 +1,19 @@
 import { defineComponentModule } from '@distrojs/react';
 import { useSettings } from '@distrojs/react';
-import { Text } from '@distrojs/ui';
+import { Inline, Text } from '@distrojs/ui';
 import '@distrojs/ui/base.css';
 import '@distrojs/ui/typography.css';
+import '@distrojs/ui/inline.css';
 import { ITextSettings } from './textCommon';
 
+// A paragraph. Its string carries the inline grammar (**bold**, *italic*, `code`, [link](url))
+// — the one place writing lives inside composition.
 export default defineComponentModule<ITextSettings>({
   Component() {
     const { text, tone, size } = useSettings<ITextSettings>();
     return <Text className="dui-root"
                  tone={tone}
-                 size={size}>{text}</Text>;
+                 size={size}><Inline text={text} /></Text>;
   },
   defaultSettings() {
     return {
