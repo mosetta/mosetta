@@ -1,5 +1,5 @@
 // The distrojs-ui DISTRIBUTIVE builds and renders end-to-end.
-//   build:  renderapp fixture + @distrojs/ui-kit library root → 7 component + 7 editor modules
+//   build:  renderapp fixture + @distrojs/ui-kit library root → 10 component + 10 editor modules
 //           in modules.json (the catalog's hasEditor pairing base), scoped css artifacts with
 //           the dui theme inside;
 //   render: the /ui page (a tree of ui nodes with node.settings) renders headless — settings
@@ -26,7 +26,7 @@ const require = createRequire(import.meta.url);
 function UI(type, name) {
   return `_ns_distrojs-ui_t_${type}_n_${name}_v_0_0_1`;
 }
-const NAMES = ['stack', 'heading', 'text', 'button', 'card', 'image', 'dock'];
+const NAMES = ['stack', 'heading', 'text', 'button', 'card', 'image', 'dock', 'list', 'item', 'quote'];
 
 describe('distrojs-ui distributive e2e', () => {
   let distro = '';
@@ -50,7 +50,7 @@ describe('distrojs-ui distributive e2e', () => {
     dom?.window.close();
   });
 
-  it('builds 7 component + 7 editor distrojs-ui modules into modules.json', () => {
+  it('builds 10 component + 10 editor distrojs-ui modules into modules.json', () => {
     // modules.json: component + editor facets for every ui module (the hasEditor pairing base)
     const fulls = new Set(modulesIndex.map((m) => m.id));
     for (const n of NAMES) {
@@ -64,7 +64,7 @@ describe('distrojs-ui distributive e2e', () => {
     // dependency artifacts (no re-scoping); base.css is ONE for the whole ui-kit; the module's
     // authored styles stay a per-module scoped artifact as before
     const headingShared = cssDeps(UI('component', 'heading'));
-    expect(headingShared?.length, `heading css → base + typography slices (got: ${headingShared?.join(', ')})`).toBe(2);
+    expect(headingShared?.length, `heading css → base + typography + inline slices (got: ${headingShared?.join(', ')})`).toBe(3);
     expect(headingShared.every((p) => p.startsWith('modules/')), 'slices are catalog entities (flat layout)').toBe(true);
     const buttonShared = cssDeps(UI('component', 'button'));
     expect(buttonShared[0], 'base.css — ONE shared artifact for the whole ui-kit').toBe(headingShared[0]);

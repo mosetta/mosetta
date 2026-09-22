@@ -8,6 +8,8 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ICatalogEntry } from '@distrojs/content';
 import { listComponentsToken } from '../content/contentCommon';
+import { publishVocabulary } from '../content/blockVocabulary';
+import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import { useSelectionEditingSession } from '../content/useEditingSession';
 import { ComponentPreview, IPreviewTarget } from './componentPreview';
 
@@ -50,6 +52,11 @@ function Palette() {
   const self = useComponent().reference;
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
   const holder = useDi(MODULES_HOLDER_TOKEN);
+  const di = useDi(DI_CONTAINER_TOKEN);
+  // the catalog in hand names the blocks a TEXT paste builds with — told once, workbench-wide
+  useEffect(() => {
+    if (catalog.isSuccess() && catalog.serverData.ok) publishVocabulary(di, catalog.serverData.components);
+  }, [catalog, di]);
   // the palette acts on the picked PLACE (insertion point / selection), and the place lives in
   // the session where the pick happened — the selection anchor, immune to hover switching the
   // active canvas while the pointer travels here

@@ -807,11 +807,11 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     const buildOf = () => q('[data-canvas="sandbox"] iframe').getAttribute('data-frame-build');
     const build = buildOf();
     // the settings panel hosts the heading's .editor.tsx form (loaded through the protocol)
-    await until('settings form mounted', () => q('[data-settings-form="node-1"] input[data-field="text"]') !== null);
-    const textInput = q('[data-settings-form="node-1"] input[data-field="text"]');
+    await until('settings form mounted', () => q('[data-settings-form="node-1"] textarea[data-field="text"]') !== null);
+    const textInput = q('[data-settings-form="node-1"] textarea[data-field="text"]');
     expect(textInput.value, 'form draft starts from the seeded settings').toBe('Heading');
 
-    const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+    const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set;
     setValue.call(textInput, 'Hello Distro');
     textInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     expect(q('[data-dirty]'), 'session marked dirty').toBeTruthy();
@@ -841,9 +841,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(treeTab.querySelector('.dv-default-tab-action'));
     await until('the tree panel is gone', () => q('[data-tree]') === null);
 
-    const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+    const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set;
     const type = (text) => {
-      const input = q('[data-settings-form="node-1"] input[data-field="text"]');
+      const input = q('[data-settings-form="node-1"] textarea[data-field="text"]');
       setValue.call(input, text);
       input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     };
@@ -879,7 +879,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // First, the same chord born inside a form input must do NOTHING: fields own their native
     // undo, so a leak here would show up as a SECOND step back (unchecked checkbox below).
     const chord = (init) => new dom.window.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, ...init });
-    q('[data-settings-form="node-1"] input[data-field="text"]').dispatchEvent(chord());
+    q('[data-settings-form="node-1"] textarea[data-field="text"]').dispatchEvent(chord());
 
     dom.window.document.body.dispatchEvent(chord());
     await until('exactly one step back: the ssr opt-out returned', () => q('[data-settings-ssr="node-1"]').checked);
@@ -921,9 +921,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     fs.writeFileSync(draftFile, JSON.stringify(foreign));
 
     // a local edit → the autosave walks into the 412 → CONFLICT parks the saving, the modal rises
-    const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+    const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set;
     const type = (text) => {
-      const input = q('[data-settings-form="node-1"] input[data-field="text"]');
+      const input = q('[data-settings-form="node-1"] textarea[data-field="text"]');
       setValue.call(input, text);
       input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     };
@@ -948,7 +948,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     // …and the saving is un-parked: the next edit reaches the NEW draft over the new chain
     click(q('[data-node-id="node-1"]'));
-    await until('the settings form follows the selection', () => q('[data-settings-form="node-1"] input[data-field="text"]') !== null);
+    await until('the settings form follows the selection', () => q('[data-settings-form="node-1"] textarea[data-field="text"]') !== null);
     type('Hello Distro');
     await until('the follow-up edit lands in the fork', () => savedNode()?.settings?.text === 'Hello Distro');
     expect(JSON.parse(fs.readFileSync(draftFile, 'utf8')).seq, 'the chain continues from the fork').toBe(2);
@@ -964,8 +964,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     foreignNode.settings.text = 'Theirs, saved elsewhere';
     fs.writeFileSync(draftFile, JSON.stringify(foreign));
 
-    const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
-    const input = q('[data-settings-form="node-1"] input[data-field="text"]');
+    const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set;
+    const input = q('[data-settings-form="node-1"] textarea[data-field="text"]');
     setValue.call(input, 'Mine, to be surrendered');
     input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     const modal = () => dom.window.document.querySelector('[data-test-id="conflict-modal"]');
@@ -978,9 +978,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // the adopted doc IS the stored one, chain position included: the next edit continues it
     click(q('[data-node-id="node-1"]'));
     await until('the settings form shows the adopted content', () =>
-      q('[data-settings-form="node-1"] input[data-field="text"]')?.value === 'Theirs, saved elsewhere');
-    setValue.call(q('[data-settings-form="node-1"] input[data-field="text"]'), 'Hello Distro');
-    q('[data-settings-form="node-1"] input[data-field="text"]').dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      q('[data-settings-form="node-1"] textarea[data-field="text"]')?.value === 'Theirs, saved elsewhere');
+    setValue.call(q('[data-settings-form="node-1"] textarea[data-field="text"]'), 'Hello Distro');
+    q('[data-settings-form="node-1"] textarea[data-field="text"]').dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     await until('the next save continues the adopted chain', () =>
       savedNode()?.settings?.text === 'Hello Distro' && JSON.parse(fs.readFileSync(draftFile, 'utf8')).seq === foreign.seq + 1);
   });

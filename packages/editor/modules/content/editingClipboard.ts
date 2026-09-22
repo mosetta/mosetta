@@ -14,6 +14,8 @@ import { CANONICAL_REFERENCE_RE, EditingSession, IModuleTreeNodeDoc } from '@dis
 import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
 import { fieldOwnsEvent } from './editingHotkeys';
 import { blocksLabel, EditingNotices, noticesOf } from './editingNotices';
+import { vocabularyFromDoc, vocabularyOf } from './blockVocabulary';
+import { blocksFromText, hasText } from './pasteText';
 
 const CLIPBOARD_MARK = 'distrojs:blocks';
 
@@ -99,6 +101,7 @@ export class EditingClipboard {
   constructor(
     private readonly session: EditingSession,
     private readonly notices: EditingNotices | null,
+    private readonly di: DiContainer | null = null,
   ) {
     window.addEventListener('copy', this.onCopy);
     window.addEventListener('cut', this.onCut);
@@ -126,16 +129,42 @@ export class EditingClipboard {
     this.notices?.show('cut', blocksLabel('Cut', blocks.length));
   };
 
-  /** anything that is not our envelope is not ours to handle */
+  /**
+   * Two kinds of paste, one door: our envelope lands as the blocks it carries; any other TEXT
+   * becomes blocks by the writing splitter (paragraphs, headings, lists, quotes) — the way an
+   * article written elsewhere enters the page. A field keeps its own paste (text goes INTO it).
+   */
   private readonly onPaste = (event: ClipboardEvent): void => {
     if (fieldOwnsEvent(event.target)) return;
-    const text = event.clipboardData?.getData('text/plain');
+    const text = event.clipboardData?.getData('text/plain') ?? '';
     const blocks = text ? parseBlocks(text) : null;
-    if (!blocks) return;
+    if (blocks) {
+      event.preventDefault();
+      this.session.pasteNodes(blocks);
+      this.notices?.show('paste', blocksLabel('Pasted', blocks.length));
+      return;
+    }
+    if (!hasText(text) || !this.session.snapshot().doc) return;
+    const vocab = this.textVocabulary();
+    if (!vocab) {
+      // nothing to build with: say so instead of silently swallowing a paste
+      this.notices?.show('paste', 'Open the Palette once — then text pastes as blocks');
+      return;
+    }
+    const built = blocksFromText(text, vocab);
+    if (!built.length) return;
     event.preventDefault();
-    this.session.pasteNodes(blocks);
-    this.notices?.show('paste', blocksLabel('Pasted', blocks.length));
+    this.session.pasteNodes(built);
+    this.notices?.show('paste', `${blocksLabel('Pasted', built.length)} from text`);
   };
+
+  /** the catalog's word first (the palette registers it), the page's own blocks otherwise */
+  private textVocabulary() {
+    const fromDi = this.di ? vocabularyOf(this.di) : null;
+    if (fromDi) return fromDi;
+    const doc = this.session.snapshot().doc;
+    return doc ? vocabularyFromDoc(doc) : null;
+  }
 }
 
 export const EDITING_CLIPBOARD_TOKEN = new SingleDiToken<EditingClipboard>('EDITING_CLIPBOARD_TOKEN');
@@ -144,5 +173,5 @@ export function ensureEditingClipboard(di: DiContainer, session: EditingSession)
   if (typeof window === 'undefined') return; // ssr render has no clipboard to listen for
   if (di.hasByToken(EDITING_CLIPBOARD_TOKEN)) return;
   if (di.hasByToken(PREVIEW_TYPE_TOKEN) && di.getByToken(PREVIEW_TYPE_TOKEN) !== null) return;
-  di.registerValueOfToken(EDITING_CLIPBOARD_TOKEN, new EditingClipboard(session, noticesOf(di)));
+  di.registerValueOfToken(EDITING_CLIPBOARD_TOKEN, new EditingClipboard(session, noticesOf(di), di));
 }
