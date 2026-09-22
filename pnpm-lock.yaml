@@ -294,6 +294,9 @@ importers:
       '@distrojs/di':
         specifier: workspace:*
         version: link:../di
+      '@distrojs/provider':
+        specifier: workspace:*
+        version: link:../provider
       '@distrojs/react':
         specifier: workspace:*
         version: link:../react
