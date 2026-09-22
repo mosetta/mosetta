@@ -3,11 +3,13 @@ import { defineComponentModule, moduleScopeClass, useComponent } from '@distrojs
 import { useDi } from '@distrojs/react';
 import { useIsPreviewMode, useLocalStorageKey } from '@distrojs/react';
 import { useServerAction } from '@distrojs/react/server-action';
+import { EServerActionStart } from '@distrojs/server-action/client';
 import './palette.css';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ICatalogEntry } from '@distrojs/content';
-import { listComponentsToken } from '../content/contentCommon';
+import { listComponentsToken, listPagesToken } from '../content/contentCommon';
+import { unitReference } from '@distrojs/content';
 import { publishVocabulary } from '../content/blockVocabulary';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import { useSelectionEditingSession } from '../content/useEditingSession';
@@ -28,6 +30,8 @@ const COLLAPSED_KEY = 'distrojs-editor:palette-collapsed';
  * How long a row must be held before its preview appears. Sweeping the list would otherwise mount
  * a module tree per row it passed under — and fire whatever those modules ask their server for.
  */
+/** pages living here are LAYOUTS — frames other pages embed live */
+const LAYOUTS_PREFIX = '/_layouts/';
 const PREVIEW_DELAY_MS = 200;
 
 /**
@@ -53,6 +57,11 @@ function Palette() {
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
   const holder = useDi(MODULES_HOLDER_TOKEN);
   const di = useDi(DI_CONTAINER_TOKEN);
+  // LAYOUTS: published pages under /_layouts/ — embedded live by a unit node, not copied
+  const pages = useServerAction({ token: listPagesToken, input: {}, ...(previewMode ? { start: EServerActionStart.START_MANUAL } : {}) });
+  const layouts = !previewMode && pages.isSuccess() && pages.serverData.ok
+    ? pages.serverData.pages.filter((p) => p.livePattern?.startsWith(LAYOUTS_PREFIX))
+    : [];
   // the catalog in hand names the blocks a TEXT paste builds with — told once, workbench-wide
   useEffect(() => {
     if (catalog.isSuccess() && catalog.serverData.ok) publishVocabulary(di, catalog.serverData.components);
@@ -93,6 +102,12 @@ function Palette() {
   const components: readonly ICatalogEntry[] = previewMode
     ? SPECIMEN_COMPONENTS
     : (catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.components : []);
+
+  /** a layout node carries no settings and no module of its own — it expands on the server */
+  const insertLayout = (name: string) => {
+    if (!session.snapshot().doc) return;
+    session.insertNode(unitReference(name), {});
+  };
 
   const insert = async (full: string) => {
     if (!session.snapshot().doc) return;
@@ -183,6 +198,47 @@ function Palette() {
            data-test-id="palette-hint"
            data-palette-hint={state.doc ? (point ? 'pick-component' : 'pick-place') : 'no-draft'}>{hint}</div>
       <ul className="palette__tree">
+        {layouts.length > 0 && (
+          <li className="palette__branch"
+              data-branch="layouts"
+              data-collapsed={isCollapsed('layouts') || undefined}>
+            <button type="button"
+                    className="palette__branch-title"
+                    data-test-id="palette-branch-toggle"
+                    data-action="toggle-branch"
+                    aria-expanded={!isCollapsed('layouts')}
+                    onClick={() => toggleBranch('layouts')}>
+              <span className="palette__chevron"
+                    aria-hidden="true">
+                <svg viewBox="0 0 10 10">
+                  <path d="M3 1.5L6.5 5L3 8.5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.6" />
+                </svg>
+              </span>
+              layouts
+            </button>
+            {!isCollapsed('layouts') && (
+              <ul className="palette__leaves">
+                {layouts.map((p) => (
+                  <li key={p.name}
+                      className="palette__item"
+                      data-test-id="palette-layout-row"
+                      data-layout={p.name}
+                      onClick={point
+                        ? () => {
+                          dropPreview();
+                          insertLayout(p.name);
+                        }
+                        : undefined}>
+                    <span className="palette__name">layout · {p.name}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        )}
         {[...groups].map(([branch, components]) => (
           <li key={branch}
               className="palette__branch"

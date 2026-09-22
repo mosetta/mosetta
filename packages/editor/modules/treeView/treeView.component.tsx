@@ -8,7 +8,7 @@ import { defineComponentModule } from '@distrojs/react';
 import './treeView.css';
 import { CSSProperties, Fragment, useEffect } from 'react';
 import { DEFAULT_SLOT } from '@distrojs/react';
-import { EditingSession, findNodeDoc, IEditingState, IModuleTreeNodeDoc } from '@distrojs/content';
+import { EditingSession, findNodeDoc, IEditingState, IModuleTreeNodeDoc, unitNameOf } from '@distrojs/content';
 import { useEditingSession } from '../content/useEditingSession';
 import { useCtrlHeld } from '../content/useCtrlHeld';
 import { blocksLabel, EditingNotices, noticesOf } from '../content/editingNotices';
@@ -16,7 +16,10 @@ import { useDi, useDiOptional } from '@distrojs/react';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import { DOCK_TAB_TOKEN } from '@distrojs/ui';
 
-const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
+const shortName = (reference: string) => {
+  const unit = unitNameOf(reference);
+  return unit !== null ? `layout · ${unit}` : /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
+};
 
 // A TOP-LEVEL component on purpose: defined inside TreeView it would be a NEW element type on
 // every render, and react would unmount and remount every row — the panel's scroll clamps to the

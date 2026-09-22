@@ -77,7 +77,20 @@ describe('router strategies (domain packages)', () => {
   const GRAPH = { [APP]: [REACT], [HERO]: [JSXR, DEP], [JSXR]: [REACT], [REACT]: [], [DEP]: [] };
   // The provider serves a LISTING of published entries (the key carries the route) and
   // revision documents under immutable keys — the collection aggregate and version counter are gone
-  const state = { pages: [{ name: 'home', rev: 1, doc: HOME }, { name: 'srv', rev: 1, doc: SSRPAGE }] };
+  // a LAYOUT page (published like any other) and a post that embeds it live through a unit node
+  const OUTLET = '_ns_distrojs-ui_t_component_n_outlet_v_0_0_1';
+  const LAYOUT = {
+    id: 'layout', reference: APP, pattern: '/_layouts/blog',
+    children: [{ id: 'hdr', reference: HERO, children: [] }, { id: 'out', reference: OUTLET, children: [] }],
+  };
+  const POST = {
+    id: 'post', reference: APP, pattern: '/post',
+    children: [{ id: 'n1', reference: '_ns_pages_t_unit_n_layout_v_live', children: [{ id: 'n2', reference: HERO, children: [] }] }],
+  };
+  const state = { pages: [
+    { name: 'home', rev: 1, doc: HOME }, { name: 'srv', rev: 1, doc: SSRPAGE },
+    { name: 'layout', rev: 2, doc: LAYOUT }, { name: 'post', rev: 1, doc: POST },
+  ] };
   const keyOf = (p) => `${encodeURIComponent(p.doc.pattern)}~${p.name}~${p.rev}`;
 
   function startProvider(overrides = state) {
@@ -180,6 +193,16 @@ describe('router strategies (domain packages)', () => {
     expect(verdict.isolate.data.PAGE, 'the matched page doc rides in data').toEqual(HOME);
     expect(verdict.isolate.data.PROVIDERS[0].publicBase, 'shell srcs load from the PUBLIC store base').toBe(provider.origin);
     expect(Array.isArray(verdict.isolate.data.PROVIDERS[0].modules), 'the catalog snapshot ships in the verdict').toBeTruthy();
+  });
+
+  it('expands a live LAYOUT before the verdict: chrome around the body, the layout revision in the cacheId', async () => {
+    const verdict = parseWireVerdict(await route('/post'));
+    expect(verdict.isolate.cacheId, 'the cache key names the layout and its revision').toBe('shell:post:1+layout@2');
+    const page = verdict.isolate.data.PAGE;
+    expect(page.children.map((c) => c.id), 'the chrome carries prefixed ids, the unit node is gone').toEqual(['n1/hdr', 'n1/out']);
+    expect(page.children[1].children.map((c) => c.id), 'the body sits in the outlet with its own ids').toEqual(['n2']);
+    // the layout page itself still answers on its own route, unexpanded
+    expect(parseWireVerdict(await route('/_layouts/blog')).isolate.cacheId).toBe('shell:layout:2');
   });
 
   it('ships the module CLOSURE as map siblings for an effective-ssr page', async () => {

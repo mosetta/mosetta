@@ -11,6 +11,8 @@
 // nothing to undo afterwards.
 import { NODE_ID_ATTRIBUTE, previewSlots, SLOT_ATTRIBUTE, slotKey } from '@distrojs/react';
 import type { IModuleTreeNode, IPage } from '@distrojs/core';
+import { expandUnitsFrom, isOutletReference, unitOwnerOf } from '@distrojs/content/units';
+import type { IModuleTreeNodeDoc } from '@distrojs/content/units';
 import {
   INodeBox,
   isPreviewPortOffer,
@@ -35,9 +37,14 @@ const SUPPRESSED_EVENTS = ['click', 'auxclick', 'dblclick', 'mousedown', 'mouseu
 /** how long after the last scroll event the page is considered still, and worth measuring again */
 const SCROLL_SETTLE_MS = 150;
 
+// a block of an expanded LAYOUT carries `<layoutNode>/<inner>` as its id: to the editor it IS the
+// layout node — hovering or picking the frame's chrome addresses the layout, never its insides
+const ownerOf = (id: string): string => unitOwnerOf(id) ?? id;
+
 function nodeIdOf(target: EventTarget | null): string | null {
   const host = target instanceof Element ? target.closest(NODE_SELECTOR) : null;
-  return host?.getAttribute(NODE_ID_ATTRIBUTE) ?? null;
+  const id = host?.getAttribute(NODE_ID_ATTRIBUTE) ?? null;
+  return id === null ? null : ownerOf(id);
 }
 
 function depthOf(element: Element): number {
@@ -84,7 +91,10 @@ export function withAgentNode(current: IPage, next: IPage, agentReference: strin
     (child) => child.reference === agentReference && !arriving.has(child.id),
   );
   const children: IModuleTreeNode[] = mine.length ? [...(next.children ?? []), ...mine] : (next.children ?? []);
-  return { ...current, ...next, children };
+  // layouts the realm already shows expand from their rendered chrome — the editor's document
+  // names them raw, and a raw layout node has no module to render
+  const merged = { ...current, ...next, children } as unknown as IModuleTreeNodeDoc;
+  return expandUnitsFrom(current, merged) as unknown as IPage;
 }
 
 export interface IPreviewAgentOptions {
@@ -293,10 +303,28 @@ export class PreviewAgent {
     // what a hidden or mid-relayout iframe looks like — the editor re-asks once it is on screen.
     if (!window.innerWidth || !window.innerHeight) return;
     const boxes: INodeBox[] = [];
+    // a layout's chrome reports ONE box — the union of its blocks — under the layout node's id
+    const unions = new Map<string, INodeBox>();
     for (const element of document.querySelectorAll(NODE_SELECTOR)) {
       const box = boxOf(element, this.range);
-      if (box) boxes.push(box);
+      if (!box) continue;
+      const owner = unitOwnerOf(box.id);
+      if (owner === null) {
+        boxes.push(box);
+        continue;
+      }
+      const known = unions.get(owner);
+      if (!known) {
+        unions.set(owner, { ...box, id: owner, reference: 'layout' });
+      } else {
+        const right = Math.max(known.x + known.width, box.x + box.width);
+        const bottom = Math.max(known.y + known.height, box.y + box.height);
+        const x = Math.min(known.x, box.x);
+        const y = Math.min(known.y, box.y);
+        unions.set(owner, { ...known, x, y, width: right - x, height: bottom - y, depth: Math.min(known.depth, box.depth) });
+      }
     }
+    boxes.push(...unions.values());
     this.send({
       t: 'geometry',
       boxes,
@@ -318,9 +346,18 @@ export class PreviewAgent {
     }
     const slots: ISlotBox[] = [];
     const containers = new Set<Element>();
-    for (const declaration of previewSlots.list()) {
-      const marker = markers.get(slotKey(declaration.ownerId, declaration.slot));
+    for (const raw of previewSlots.list()) {
+      const marker = markers.get(slotKey(raw.ownerId, raw.slot));
       if (!marker) continue;
+      // inside an expanded layout only the OUTLET is a place for the page's blocks — and that
+      // place belongs to the layout node (its children are what the outlet shows)
+      const owner = unitOwnerOf(raw.ownerId);
+      let declaration = raw;
+      if (owner !== null) {
+        const host = marker.closest(NODE_SELECTOR);
+        if (!host || !isOutletReference(host.className)) continue;
+        declaration = { ...raw, ownerId: owner };
+      }
       if (marker.parentElement) containers.add(marker.parentElement);
       const point = marker.getBoundingClientRect();
       // the marker is sizeless — for an empty slot the area worth highlighting is what encloses it
