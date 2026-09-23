@@ -19,6 +19,7 @@ import { windowEvents } from '@distrojs/runtime/dom';
 import { useComponent, useIsPreviewMode, useSettings } from '@distrojs/react';
 import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@distrojs/content';
+import { localizeOverlay } from '@distrojs/content/i18n';
 import './canvas.css';
 import { useCanvasEditingSession } from '../content/useEditingSession';
 import { useCtrlHeld } from '../content/useCtrlHeld';
@@ -815,8 +816,10 @@ function Canvas() {
      */
   useEffect(() => {
     if (!connected || !state.doc || !fitsRealm()) return;
-    command({ t: 'page', page: state.doc });
-  }, [connected, state.doc, refsKey, command]);
+    // the preview shows the chosen language, like the server render under its prefix would:
+    // the overlay applied, the translations dropped — the realm never sees `i18n`
+    command({ t: 'page', page: state.lang ? localizeOverlay(state.doc, state.lang) : state.doc });
+  }, [connected, state.doc, state.lang, refsKey, command]);
 
   /**
      * …and the one case that cannot be pushed: a block of a type this realm never loaded. The frame

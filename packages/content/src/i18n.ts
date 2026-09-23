@@ -92,6 +92,9 @@ export function localizeDoc<T extends IModuleTreeNodeDoc>(doc: T, lang: string, 
   return { doc: localized, complete: missing === 0 };
 }
 
+/** the tree in an OVERLAY language (never the default) — what a canvas pushes into its preview */
+export const localizeOverlay = <T extends IModuleTreeNodeDoc>(doc: T, lang: string): T => localizeDoc(doc, lang, { languages: [lang], defaultLanguage: '' }).doc;
+
 /** a page's meta as seen in `lang`: title/description overlaid, `i18n` dropped */
 export function localizedMeta(meta: IPageMeta, lang: string): IPageMeta {
   const { i18n, ...rest } = meta as IPageMeta & { i18n?: unknown };

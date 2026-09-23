@@ -29,11 +29,14 @@ a home page and the editing workbench page. Article blocks arrive with the blog 
 
    ```bash
    pnpm --filter @distrojs/fluencypal build
-   pnpm --filter @distrojs/fluencypal deploy -- --content
+   pnpm --filter @distrojs/fluencypal run deploy -- --content
    ```
 
-   `--content` also seeds `pages/`, `prefabs/` and `config.json` into the content bucket,
-   skipping keys that already exist (`--force-content` overwrites them).
+   (`run` matters: without it pnpm runs its own `deploy` command.) `--content` also seeds
+   `pages/`, `prefabs/` and `config.json` into the content bucket, skipping keys that already
+   exist (`--force-content` overwrites them). `config.json` names the project's languages
+   (`languages`, `defaultLanguage`); a page is served in every one of them under the language
+   prefix (`/ru/blog`), the default without a prefix.
 3. Give the Worker its secrets once, then deploy it:
 
    ```bash
@@ -47,4 +50,6 @@ a home page and the editing workbench page. Article blocks arrive with the blog 
 
 The workbench opens at `https://fluencypal.mosetta.org/workbench`: without a session it sends
 you to `auth.mosetta.org` to sign in with GitHub; the logins admitted to edit are the `EDITORS`
-var in `wrangler.jsonc`.
+var in `wrangler.jsonc`. The "Translate missing" button in the settings panel goes through
+`/__distrojs__/translate`, answered by Workers AI (the `AI` binding; the model is the optional
+`TRANSLATION_MODEL` var) — for editors only.
