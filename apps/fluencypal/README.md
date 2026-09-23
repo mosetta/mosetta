@@ -38,9 +38,13 @@ a home page and the editing workbench page. Article blocks arrive with the blog 
 
    ```bash
    wrangler secret put PROVIDERS < .distrojs/providers.json
-   wrangler secret put EDIT_SECRET
+   wrangler secret put SESSION_SECRET
    wrangler deploy
    ```
 
-The workbench opens at `https://fluencypal.mosetta.org/workbench?edit=<EDIT_SECRET>`; the
-secret is remembered in a cookie.
+   `SESSION_SECRET` is the platform's session key — the same value the sign-in Worker
+   (`packages/cloudflare/wrangler.auth.jsonc`) holds.
+
+The workbench opens at `https://fluencypal.mosetta.org/workbench`: without a session it sends
+you to `auth.mosetta.org` to sign in with GitHub; the logins admitted to edit are the `EDITORS`
+var in `wrangler.jsonc`.

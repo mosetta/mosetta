@@ -16,11 +16,15 @@
     // the origin the public sees the pages under (the client's domain, proxied to us) —
     // canonical/hreflang/sitemap are built against it, never against the worker's own host
     "PUBLIC_ORIGIN": "https://www.fluencypal.com",
-    // pages of the editing workbench: behind the edit gate until the real login lands
-    "EDIT_PAGES": "/workbench"
+    // pages of the editing workbench: behind the access gate (a platform session + the allow-list)
+    "EDIT_PAGES": "/workbench",
+    // the platform's sign-in Worker and the logins admitted to edit this project
+    "AUTH_ORIGIN": "https://auth.mosetta.org",
+    "EDITORS": "JohnSutray,dmowski"
   },
   // secrets (wrangler secret put): PROVIDERS — the provider registry JSON with R2 credentials
-  // (see providers.example.json); EDIT_SECRET — the temporary workbench gate
+  // (see providers.example.json); SESSION_SECRET — the platform session key (same value as the
+  // auth Worker's)
   "observability": {
     "enabled": true
   }
