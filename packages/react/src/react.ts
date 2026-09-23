@@ -13,6 +13,7 @@ export * from './utils/moduleReference';
 export * from './utils/previewSlots';
 export * from './hooks/clientState';
 export * from './hooks/usePage';
+export * from './hooks/useRoute';
 export * from './hooks/usePreviewType';
 export * from './hooks/useSettingsDraft';
 export * from './hooks/useMediaUpload';

@@ -93,6 +93,8 @@ export interface ISsrIsolateEnv {
   // explicit preview mode: the render doc is fetched PER REQUEST by the revision from
   // previewToken (WYSIWYG); PAGE remains composition-only
   readonly PREVIEW?: boolean;
+  /** what the URL said to the page's pattern — stamped into the envelope as `route` */
+  readonly ROUTE?: IPage['route'] | null;
   // the preview's content provider: the read key is propagated — the draft is re-read by a
   // SIGNED handle at the source key; the entry's shape is validated (composition data)
   readonly CONTENT_PROVIDER?: unknown;
@@ -294,7 +296,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         const page = env.PAGE;
         const { boot, slice } = bootOf(page);
         const shellOf = (ssrRendered: boolean): IShellOptions => ({
-          envelope: { ...page, hostBase: base, ssrRendered, catalog: slice },
+          envelope: { ...page, ...(env?.ROUTE ? { route: env.ROUTE } : {}), hostBase: base, ssrRendered, catalog: slice },
           preview: false,
           boot,
           app: null,
@@ -382,7 +384,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       const doc = bridgeId ? withEditorBridge(stored, bridgeId) : stored;
       const { boot: previewBoot, slice: previewSlice } = bootOf(doc); // the DOC is per-request
       const previewShell = (ssrRendered: boolean): IShellOptions => ({
-        envelope: { ...doc, hostBase: base, ssrRendered, catalog: previewSlice },
+        envelope: { ...doc, ...(env?.ROUTE ? { route: env.ROUTE } : {}), hostBase: base, ssrRendered, catalog: previewSlice },
         preview: true, boot: previewBoot, app: null,
       });
       // LINKING follows the composition doc: isolate contents = f(verdict data); nodes of the

@@ -3,7 +3,7 @@ import type { IModuleRef, IRouterRequestContext, IRouterStrategy, TRouterVerdict
 import { ProviderManager } from '@distrojs/provider';
 import type { IProvider } from '@distrojs/provider';
 import { PublishedPagesRepository } from '../PagesRepository';
-import { PatternRouter } from '../Router';
+import { matchPattern, parsePattern, PatternRouter } from '../Router';
 import { expandUnits, unitsCacheSuffix } from '@distrojs/content/units';
 import { enrichArticleLists } from '@distrojs/content/articleLists';
 import type { IModuleTreeNodeDoc } from '@distrojs/content/units';
@@ -119,6 +119,12 @@ export class PageRenderStrategy implements IRouterStrategy {
       // ssr isolate expands the per-request doc itself the same way at render time
       const repo = repoFor(context.providers);
       const { doc } = await expandUnits(stored as unknown as IModuleTreeNodeDoc, (name) => repo.unit(name));
+      // the preview is opened on the page's REAL path: its own pattern says what the URL means
+      let previewRoute: unknown = null;
+      try {
+        const draftPattern = (stored as { pattern?: unknown }).pattern;
+        previewRoute = typeof draftPattern === 'string' ? matchPattern(parsePattern(draftPattern), url) : null;
+      } catch { /* a malformed pattern matches nothing */ }
       const siblings: Record<string, IModuleRef> = {};
       let closure: string[] = [];
       const snap = await catalogFor(publicBase);
@@ -143,6 +149,7 @@ export class PageRenderStrategy implements IRouterStrategy {
         data: {
           PROVIDERS: [{ publicBase, modules: snap.entities }],
           PAGE: doc,
+          ROUTE: previewRoute,
           PREVIEW: true,
           CONTENT_PROVIDER: draft!.provider,
         },
@@ -152,8 +159,10 @@ export class PageRenderStrategy implements IRouterStrategy {
     // routes come from listing the content store's publish markers: the pattern lives in the
     // key, so exactly one document is downloaded — for the matched page
     const repo = repoFor(context.providers);
-    const route = this.router.resolve(await repo.routes(), url.pathname);
-    if (!route) return null;
+    // the most specific published pattern the URL fits; none → the router's own 404 (no guessing)
+    const resolved = this.router.resolve(await repo.routes(), url);
+    if (!resolved) return null;
+    const { route, match } = resolved;
     const stored = await repo.doc(route.name, route.rev);
     if (!stored) {
       return respondVerdict({ status: 404, body: `page ${route.name}/${route.rev} not found` });
@@ -196,6 +205,7 @@ export class PageRenderStrategy implements IRouterStrategy {
       data: {
         PROVIDERS: [{ publicBase, modules: snap.entities }],
         PAGE: page,
+        ROUTE: match,
       },
     });
   }
