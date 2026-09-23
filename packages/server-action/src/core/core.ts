@@ -10,6 +10,42 @@ import { SingleDiToken } from '@distrojs/di';
 export type ExecutionEnv = 'browser' | 'server';
 export const EXECUTION_ENV_TOKEN = new SingleDiToken<ExecutionEnv>('EXECUTION_ENV_TOKEN');
 
+// ---- who is calling ------------------------------------------------------------------------
+//
+// The identity of the person behind a request is established at the TRUST BOUNDARY (the
+// platform's Worker verifies the session) and handed inward in one header the boundary strips
+// from every incoming request before setting its own. Inside, it is a request-scoped value:
+// an action that cares injects CALLER_TOKEN; most never do.
+export const IDENTITY_HEADER = 'x-distrojs-identity';
+
+export interface ICaller {
+  /** the sign-in strategy that vouched (`github`) */
+  readonly via: string;
+  readonly login: string;
+  readonly email?: string;
+  /** the session token itself — for calling other platform hosts as this person */
+  readonly token?: string;
+}
+
+/** the header's JSON as a caller, or null: absent, malformed, or not naming a login */
+export function parseCaller(header: string | null | undefined): ICaller | null {
+  if (!header) return null;
+  try {
+    const raw = JSON.parse(header) as { via?: unknown; login?: unknown; email?: unknown; token?: unknown };
+    if (typeof raw?.login !== 'string' || !raw.login || typeof raw.via !== 'string' || !raw.via) return null;
+    return {
+      via: raw.via,
+      login: raw.login,
+      ...(typeof raw.email === 'string' ? { email: raw.email } : {}),
+      ...(typeof raw.token === 'string' ? { token: raw.token } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export const CALLER_TOKEN = new SingleDiToken<ICaller | null>('CALLER_TOKEN');
+
 // ---- canonical naming ----
 // MUST agree with cli/runtime/naming.js (the build-side single source of truth for artifact ids) —
 // the CLI runtime is plain dependency-free JS bundled into bootstrap, so the encoder is duplicated

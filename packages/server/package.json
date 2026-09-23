@@ -21,6 +21,7 @@
     "@distrojs/provider": "workspace:*",
     "@distrojs/router": "workspace:*",
     "@distrojs/runtime": "workspace:*",
+    "@distrojs/server-action": "workspace:*",
     "@distrojs/tar": "workspace:*"
   },
   "scripts": {

@@ -116,10 +116,13 @@ export async function deploy(root, { registryFile, content = false, forceContent
       // the route table is a LISTING of publish markers (pages/published/<pattern>~<name>~<rev>):
       // the dev store derives it from the metas, a real store needs the markers put — one per
       // live page of the seed
+      // …but only for pages this run actually seeded: a page the store already holds has moved
+      // on (published from the workbench) — re-putting its seed marker would resurrect an old route
       const markers = [];
       for (const dir of fs.existsSync(path.join(root, 'pages')) ? fs.readdirSync(path.join(root, 'pages')) : []) {
         const metaFile = path.join(root, 'pages', dir, 'page.json');
         if (!fs.existsSync(metaFile)) continue;
+        if (existing?.has(`pages/${dir}/page.json`)) continue;
         const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
         if (!Number.isInteger(meta.live)) continue;
         const docFile = path.join(root, 'pages', dir, 'versions', `${meta.live}.json`);

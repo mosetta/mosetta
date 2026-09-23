@@ -5,6 +5,7 @@ import type { IRenderEnv } from './types';
 import { parseProviders, providersFromSingleOrigin, verifyRequest } from '@distrojs/provider';
 import type { IProvider } from '@distrojs/provider';
 import { MEDIA_PREFIX } from '@distrojs/content/media';
+import { IDENTITY_HEADER } from '@distrojs/server-action/core';
 
 /**
  * Workerd DEV entry: rendering AND static serving on ONE port.
@@ -504,7 +505,13 @@ export default {
     const content = await handleContent(request, url, env);
     if (content) return content;
 
-    // everything else is rendering (page routes, server actions)
+    // everything else is rendering (page routes, server actions). Dev knows keys, not people:
+    // a caller identity may only come from a trust boundary, and an incoming one is stripped
+    if (request.headers.has(IDENTITY_HEADER)) {
+      const headers = new Headers(request.headers);
+      headers.delete(IDENTITY_HEADER);
+      request = new Request(request, { headers });
+    }
     if (!worker) {
       worker = env.FILES
         ? new RenderWorker(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '', localFetch(), registryOf(env).providers)

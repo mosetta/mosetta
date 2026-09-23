@@ -39,6 +39,54 @@ importers:
         specifier: ^2.31.1
         version: 2.31.1(@types/node@26.1.1)
 
+  apps/cabinet:
+    dependencies:
+      '@distrojs/content':
+        specifier: workspace:*
+        version: link:../../packages/content
+      '@distrojs/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@distrojs/di':
+        specifier: workspace:*
+        version: link:../../packages/di
+      '@distrojs/editor':
+        specifier: workspace:*
+        version: link:../../packages/editor
+      '@distrojs/react':
+        specifier: workspace:*
+        version: link:../../packages/react
+      '@distrojs/runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
+      '@distrojs/server-action':
+        specifier: workspace:*
+        version: link:../../packages/server-action
+      '@distrojs/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      '@distrojs/ui-kit-react':
+        specifier: workspace:*
+        version: link:../../packages/ui-kit-react
+      '@types/react':
+        specifier: '*'
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: '*'
+        version: 19.2.3(@types/react@19.2.17)
+      react:
+        specifier: 19.2.0
+        version: 19.2.0
+      react-dom:
+        specifier: 19.2.0
+        version: 19.2.0(react@19.2.0)
+      typescript:
+        specifier: '*'
+        version: 5.9.3
+      zod:
+        specifier: ^3
+        version: 3.25.76
+
   apps/feature-map:
     dependencies:
       '@distrojs/react':
@@ -245,12 +293,18 @@ importers:
 
   packages/cloudflare:
     dependencies:
+      '@distrojs/content':
+        specifier: workspace:*
+        version: link:../content
       '@distrojs/provider':
         specifier: workspace:*
         version: link:../provider
       '@distrojs/server':
         specifier: workspace:*
         version: link:../server
+      '@distrojs/server-action':
+        specifier: workspace:*
+        version: link:../server-action
 
   packages/content:
     dependencies:
@@ -484,6 +538,9 @@ importers:
       '@distrojs/runtime':
         specifier: workspace:*
         version: link:../runtime
+      '@distrojs/server-action':
+        specifier: workspace:*
+        version: link:../server-action
       '@distrojs/tar':
         specifier: workspace:*
         version: link:../tar

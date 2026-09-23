@@ -2,7 +2,14 @@ import { Constructable, DiContainer, DiService, SingleDiToken } from '@distrojs/
 import { parseProviders } from '@distrojs/provider';
 import type { IProvider } from '@distrojs/provider';
 import { z, ZodType } from 'zod';
-import { JsonServerSerializer, ServerActionToken, ServerSerializer } from '../core/core';
+import {
+  CALLER_TOKEN,
+  IDENTITY_HEADER,
+  JsonServerSerializer,
+  parseCaller,
+  ServerActionToken,
+  ServerSerializer,
+} from '../core/core';
 
 // re-export the DI essentials a coder needs — so a server module imports everything from
 // `@distrojs/server-action/server` (not the legacy @distrojs/di directly).
@@ -105,6 +112,8 @@ export function defineServerActionsModule({ services }: IServerModuleDefinition)
         // providers: ALWAYS registered (empty list by default) so the transport's injection
         // never fails; the shape is validated — this is composition data
         di.registerValueOfToken(PROVIDERS_TOKEN, parseProviders(env?.PROVIDERS));
+        // the caller: what the trust boundary verified and handed in (null when nobody signed in)
+        di.registerValueOfToken(CALLER_TOKEN, parseCaller(request.headers.get(IDENTITY_HEADER)));
 
         let action: AnyAction;
         try {
@@ -137,3 +146,6 @@ export function defineServerActionsModule({ services }: IServerModuleDefinition)
     },
   };
 }
+
+export { CALLER_TOKEN, IDENTITY_HEADER, parseCaller } from '../core/core';
+export type { ICaller } from '../core/core';
