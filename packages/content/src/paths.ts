@@ -39,6 +39,9 @@ export const listPrefix = (kind: ContentKind) => `${kind}/`;
 
 export const PUBLISHED_PREFIX = 'pages/published/';
 
+/** the project's content config: the active router, the languages */
+export const CONFIG_PATH = 'config.json';
+
 /** a listing entry: everything route matching needs — no document read required */
 export interface IPublishedRoute {
   readonly pattern: string;

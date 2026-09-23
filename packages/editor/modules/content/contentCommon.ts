@@ -79,13 +79,19 @@ export const forkPageDraftToken = new ServerActionToken<
 
 export const publishPageToken = new ServerActionToken<
   { name: string; draftId: string },
-  ContentActionResult<{ live: number }>
+  ContentActionResult<{ live: number; untranslated: Record<string, number> }>
 >({ actionName: 'publishPage', serverModuleName: 'content', invalidates: ['pages'] });
 
 export const discardPageDraftToken = new ServerActionToken<
   { name: string; draftId: string },
   ContentActionResult<{}>
 >({ actionName: 'discardPageDraft', serverModuleName: 'content', invalidates: ['pages'] });
+
+/** the project's languages (content config.json): the default first */
+export const projectLanguagesToken = new ServerActionToken<
+  {},
+  ContentActionResult<{ languages: string[]; defaultLanguage: string }>
+>({ actionName: 'projectLanguages', serverModuleName: 'content', tags: ['languages'] });
 
 /** a picture from the settings form → the public store's media folder → its URL */
 export const uploadMediaToken = new ServerActionToken<

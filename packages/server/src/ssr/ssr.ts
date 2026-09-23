@@ -17,7 +17,11 @@
 // Any server-render failure degrades to the shell too — SSR is an optimization, never a 500.
 import { requestedEditorBridge, withEditorBridge } from '../editorBridge';
 import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
-import { metaPath, versionPath } from '@distrojs/content/paths';
+import { CONFIG_PATH, metaPath, versionPath } from '@distrojs/content/paths';
+import { DEFAULT_LANGUAGES, languageOfPath, localizeDoc, parseLanguages } from '@distrojs/content/i18n';
+import type { ILanguages } from '@distrojs/content/i18n';
+import { matchPattern, parsePattern } from '../Router';
+import type { IRouteMatch } from '@distrojs/core';
 import { expandUnits } from '@distrojs/content/units';
 import { enrichArticleLists } from '@distrojs/content/articleLists';
 import { parsePublishedKey, PUBLISHED_PREFIX } from '@distrojs/content/paths';
@@ -93,8 +97,10 @@ export interface ISsrIsolateEnv {
   // explicit preview mode: the render doc is fetched PER REQUEST by the revision from
   // previewToken (WYSIWYG); PAGE remains composition-only
   readonly PREVIEW?: boolean;
-  /** what the URL said to the page's pattern — stamped into the envelope as `route` */
-  readonly ROUTE?: IPage['route'] | null;
+  /** the project's languages — the request's language is its first path segment when it names one */
+  readonly LANGUAGES?: ILanguages;
+  /** live: whether PAGE (already localized by the strategy) had every string in its language */
+  readonly TRANSLATED?: boolean;
   // the preview's content provider: the read key is propagated — the draft is re-read by a
   // SIGNED handle at the source key; the entry's shape is validated (composition data)
   readonly CONTENT_PROVIDER?: unknown;
@@ -206,6 +212,23 @@ interface IShellOptions {
 
 // The doctype is the PROTOCOL's, not the renderer's: no html renderer emits it, and a document
 // without it is quirks mode. Prepended to whatever stream the binding produced.
+/**
+ * What THIS request said to the page's pattern — computed per request, never a constant of the
+ * isolate: one cached isolate serves `/blog/a` and `/blog/b` alike. The language prefix is
+ * stripped before matching; a malformed pattern yields an empty match that still names the
+ * language (the shell's `<html lang>` needs it).
+ */
+function routeOf(pattern: unknown, url: URL, languages: ILanguages, translated: boolean): IRouteMatch {
+  const { lang, pathname } = languageOfPath(url.pathname, languages);
+  const target = new URL(url);
+  target.pathname = pathname;
+  let match: IRouteMatch | null = null;
+  try {
+    match = typeof pattern === 'string' ? matchPattern(parsePattern(pattern), target) : null;
+  } catch { /* a malformed pattern matches nothing */ }
+  return { ...(match ?? { pattern: typeof pattern === 'string' ? pattern : '', params: {}, query: {} }), lang, translated };
+}
+
 function withDoctype(stream: ReadableStream): ReadableStream {
   const { readable, writable } = new TransformStream();
   void (async () => {
@@ -295,8 +318,9 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       if (env?.PAGE && env.PREVIEW !== true) {
         const page = env.PAGE;
         const { boot, slice } = bootOf(page);
+        const route = routeOf(page.pattern, new URL(request.url), env.LANGUAGES ?? DEFAULT_LANGUAGES, env.TRANSLATED !== false);
         const shellOf = (ssrRendered: boolean): IShellOptions => ({
-          envelope: { ...page, ...(env?.ROUTE ? { route: env.ROUTE } : {}), hostBase: base, ssrRendered, catalog: slice },
+          envelope: { ...page, route, hostBase: base, ssrRendered, catalog: slice },
           preview: false,
           boot,
           app: null,
@@ -374,8 +398,14 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           return meta && typeof meta === 'object' ? meta as Record<string, string> : null;
         },
       };
+      // the preview renders in the URL's language like a live page would: the languages come
+      // from the content config, read per request (a draft's translations change under its id)
+      const languages = await content.get(CONFIG_PATH).then((r) => (r.ok ? r.json() : null)).then(parseLanguages).catch(() => DEFAULT_LANGUAGES);
+      const { lang } = languageOfPath(previewUrl.pathname, languages);
       const expanded = (await expandUnits((await res.json()) as IModuleTreeNodeDoc, liveUnit)).doc;
-      const stored = await enrichArticleLists(expanded, articles) as unknown as IPage;
+      const localized = localizeDoc(expanded, lang, languages);
+      const stored = await enrichArticleLists(localized.doc, articles, lang) as unknown as IPage;
+      const route = routeOf(stored.pattern, previewUrl, languages, localized.complete);
       // an EDITABLE preview (the canvas names the agent it wants) carries that agent as an extra
       // root child — attached to the render copy only, before boot/slice are computed off the doc,
       // so the agent's artifacts enter the browser closure like any other node's. A plain preview
@@ -384,7 +414,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       const doc = bridgeId ? withEditorBridge(stored, bridgeId) : stored;
       const { boot: previewBoot, slice: previewSlice } = bootOf(doc); // the DOC is per-request
       const previewShell = (ssrRendered: boolean): IShellOptions => ({
-        envelope: { ...doc, ...(env?.ROUTE ? { route: env.ROUTE } : {}), hostBase: base, ssrRendered, catalog: previewSlice },
+        envelope: { ...doc, route, hostBase: base, ssrRendered, catalog: previewSlice },
         preview: true, boot: previewBoot, app: null,
       });
       // LINKING follows the composition doc: isolate contents = f(verdict data); nodes of the

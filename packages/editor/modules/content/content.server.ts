@@ -8,6 +8,7 @@ import {
   ContentSchemas,
   ContentTransportError,
   CONTENT_REPOSITORY_TOKEN,
+  CONTENT_TRANSPORT_TOKEN,
   createContentSchemas,
   DevContentTransport,
   ICatalogEntry,
@@ -35,6 +36,9 @@ import type { ZodType } from 'zod';
 import { ProviderManager, publicBaseOf } from '@distrojs/provider';
 import type { IProvider } from '@distrojs/provider';
 import { decodeBase64, isAllowedMediaType, MAX_MEDIA_BYTES, mediaObjectKey } from '@distrojs/content';
+import type { IContentTransport } from '@distrojs/content';
+import { CONFIG_PATH } from '@distrojs/content/paths';
+import { missingTranslations, parseLanguages } from '@distrojs/content/i18n';
 import {
   ContentActionResult,
   createPageDraftToken,
@@ -53,6 +57,7 @@ import {
   listComponentsToken,
   listPagesToken,
   listPrefabsToken,
+  projectLanguagesToken,
   loadPageDraftToken,
   loadPageToken,
   loadPrefabDraftToken,
@@ -321,10 +326,11 @@ class ForkPageDraftAction extends ContentAction<{ name: string; page: IPageDoc }
 }
 
 @DiServerAction(publishPageToken)
-class PublishPageAction extends ContentAction<{ name: string; draftId: string }, { live: number }> {
+class PublishPageAction extends ContentAction<{ name: string; draftId: string }, { live: number; untranslated: Record<string, number> }> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
+    @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport,
   ) {
     super();
   }
@@ -357,7 +363,33 @@ class PublishPageAction extends ContentAction<{ name: string; draftId: string },
     }
 
     if (issues.length) throw new PublishValidationError(issues);
-    return { live: await this.content.publish('pages', name, draftId) };
+    const live = await this.content.publish('pages', name, draftId);
+    // the hint at publish: which languages this page still shows in the default words, and how
+    // many strings each lacks — the panel says so, the editor decides whether it matters
+    const { languages, defaultLanguage } = parseLanguages(await this.transport.read(CONFIG_PATH).catch(() => null));
+    const untranslated: Record<string, number> = {};
+    for (const lang of languages) {
+      if (lang === defaultLanguage) continue;
+      const missing = missingTranslations(doc, lang).length;
+      if (missing) untranslated[lang] = missing;
+    }
+    return { live, untranslated };
+  }
+}
+
+@DiServerAction(projectLanguagesToken)
+class ProjectLanguagesAction extends ContentAction<{}, { languages: string[]; defaultLanguage: string }> {
+  constructor(@DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport) {
+    super();
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder']) {
+    return builder.object({});
+  }
+
+  protected async run() {
+    const { languages, defaultLanguage } = parseLanguages(await this.transport.read(CONFIG_PATH).catch(() => null));
+    return { languages: [...languages], defaultLanguage };
   }
 }
 
@@ -650,6 +682,7 @@ export default defineServerActionsModule({
     CreatePageDraftAction,
     ForkPageDraftAction,
     PublishPageAction,
+    ProjectLanguagesAction,
     DiscardPageDraftAction,
     DeletePageAction,
     UploadMediaAction,

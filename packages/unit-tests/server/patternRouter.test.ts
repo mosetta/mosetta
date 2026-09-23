@@ -85,3 +85,12 @@ describe('PatternRouter.resolve', () => {
     expect(compareSpecificity(a, b) > 0, 'an earlier literal beats a later one').toBe(true);
   });
 });
+
+describe('the language prefix and the route', () => {
+  it('cacheable ids may carry the language suffix', async () => {
+    const { CACHEABLE_ID_RE } = await import('../../server/src/RenderWorker');
+    expect(CACHEABLE_ID_RE.test('shell:blog:3~ru')).toBe(true);
+    expect(CACHEABLE_ID_RE.test('shell:blog:3+blogLayout@2~pt-br')).toBe(true);
+    expect(CACHEABLE_ID_RE.test('shell:preview:x:abc~ru')).toBe(false);
+  });
+});

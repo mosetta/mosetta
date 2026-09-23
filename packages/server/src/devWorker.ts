@@ -5,6 +5,7 @@ import type { IRenderEnv } from './types';
 import { parseProviders, providersFromSingleOrigin, verifyRequest } from '@distrojs/provider';
 import type { IProvider } from '@distrojs/provider';
 import { MEDIA_PREFIX } from '@distrojs/content/media';
+import { echoTranslator, handleTranslate, TRANSLATE_PATH } from '@distrojs/content/i18n';
 import { IDENTITY_HEADER } from '@distrojs/server-action/core';
 
 /**
@@ -477,6 +478,13 @@ export default {
 
     const s3 = await serveS3(request, url, env);
     if (s3) return s3;
+
+    // the translator dev offers: an echo that marks the language — the flow is exercised, no
+    // model is called (the platform's Worker answers the same path with a real one)
+    if (url.pathname === TRANSLATE_PATH) {
+      const answered = await handleTranslate(request, echoTranslator);
+      return new Response(answered.body, { status: answered.status, headers: { ...CORS, ...Object.fromEntries(answered.headers) } });
+    }
 
     // uploaded pictures: the public URL form of the media folder
     if (request.method === 'GET' && url.pathname.startsWith(`/${MEDIA_PREFIX}`)) {

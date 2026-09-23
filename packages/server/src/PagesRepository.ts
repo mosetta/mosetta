@@ -1,6 +1,8 @@
 // the narrow `@distrojs/content/paths` entry, not the package barrel: the router monolith should
 // receive the key grammar, not the content model/repository/schemas
-import { PUBLISHED_PREFIX, parsePublishedKey, sortRoutes, versionPath } from '@distrojs/content/paths';
+import { CONFIG_PATH, PUBLISHED_PREFIX, parsePublishedKey, sortRoutes, versionPath } from '@distrojs/content/paths';
+import { DEFAULT_LANGUAGES, parseLanguages } from '@distrojs/content/i18n';
+import type { ILanguages } from '@distrojs/content/i18n';
 import type { IPublishedRoute } from '@distrojs/content/paths';
 import type { IModuleTreeNodeDoc } from '@distrojs/content/units';
 import type { IPageMeta } from '@distrojs/content/articleLists';
@@ -32,6 +34,8 @@ export class PublishedPagesRepository {
 
   private readonly docs = new Map<string, IPage>();
 
+  private langs: { at: number; languages: ILanguages } | null = null;
+
   constructor(opts: { providers: readonly IProvider[]; fetch?: typeof fetch; ttlMs?: number }) {
     this.manager = new ProviderManager(opts.providers, opts.fetch);
     this.ttlMs = opts.ttlMs ?? 0;
@@ -56,6 +60,21 @@ export class PublishedPagesRepository {
     );
     this.listing = { at: now, routes };
     return routes;
+  }
+
+  /** the project's languages (content `config.json`); unreadable → the single default, within the same TTL */
+  async languages(now = Date.now()): Promise<ILanguages> {
+    const cached = this.langs;
+    if (cached && this.ttlMs > 0 && now - cached.at < this.ttlMs) return cached.languages;
+    const handle = this.manager.pick('content', 'get');
+    if (!handle) return DEFAULT_LANGUAGES;
+    let languages = cached?.languages ?? DEFAULT_LANGUAGES;
+    try {
+      const res = await handle.get(CONFIG_PATH);
+      languages = res.ok ? parseLanguages(await res.json()) : DEFAULT_LANGUAGES;
+    } catch { /* store unreachable — the previous answer, same as routes() */ }
+    this.langs = { at: now, languages };
+    return languages;
   }
 
   /**

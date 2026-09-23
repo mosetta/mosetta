@@ -3,7 +3,8 @@ import type { IModuleRef, IRouterRequestContext, IRouterStrategy, TRouterVerdict
 import { ProviderManager } from '@distrojs/provider';
 import type { IProvider } from '@distrojs/provider';
 import { PublishedPagesRepository } from '../PagesRepository';
-import { matchPattern, parsePattern, PatternRouter } from '../Router';
+import { PatternRouter } from '../Router';
+import { languageOfPath, localizeDoc } from '@distrojs/content/i18n';
 import { expandUnits, unitsCacheSuffix } from '@distrojs/content/units';
 import { enrichArticleLists } from '@distrojs/content/articleLists';
 import type { IModuleTreeNodeDoc } from '@distrojs/content/units';
@@ -119,12 +120,6 @@ export class PageRenderStrategy implements IRouterStrategy {
       // ssr isolate expands the per-request doc itself the same way at render time
       const repo = repoFor(context.providers);
       const { doc } = await expandUnits(stored as unknown as IModuleTreeNodeDoc, (name) => repo.unit(name));
-      // the preview is opened on the page's REAL path: its own pattern says what the URL means
-      let previewRoute: unknown = null;
-      try {
-        const draftPattern = (stored as { pattern?: unknown }).pattern;
-        previewRoute = typeof draftPattern === 'string' ? matchPattern(parsePattern(draftPattern), url) : null;
-      } catch { /* a malformed pattern matches nothing */ }
       const siblings: Record<string, IModuleRef> = {};
       let closure: string[] = [];
       const snap = await catalogFor(publicBase);
@@ -149,7 +144,6 @@ export class PageRenderStrategy implements IRouterStrategy {
         data: {
           PROVIDERS: [{ publicBase, modules: snap.entities }],
           PAGE: doc,
-          ROUTE: previewRoute,
           PREVIEW: true,
           CONTENT_PROVIDER: draft!.provider,
         },
@@ -159,10 +153,16 @@ export class PageRenderStrategy implements IRouterStrategy {
     // routes come from listing the content store's publish markers: the pattern lives in the
     // key, so exactly one document is downloaded — for the matched page
     const repo = repoFor(context.providers);
+    // the language is the first path segment when the project knows it (`/ru/blog/x`); the route
+    // table is matched against the rest — one published page serves every language
+    const languages = await repo.languages();
+    const { lang, pathname } = languageOfPath(url.pathname, languages);
+    const routeUrl = new URL(url);
+    routeUrl.pathname = pathname;
     // the most specific published pattern the URL fits; none → the router's own 404 (no guessing)
-    const resolved = this.router.resolve(await repo.routes(), url);
+    const resolved = this.router.resolve(await repo.routes(), routeUrl);
     if (!resolved) return null;
-    const { route, match } = resolved;
+    const { route } = resolved;
     const stored = await repo.doc(route.name, route.rev);
     if (!stored) {
       return respondVerdict({ status: 404, body: `page ${route.name}/${route.rev} not found` });
@@ -171,8 +171,12 @@ export class PageRenderStrategy implements IRouterStrategy {
     // names every layout revision the render used (publishing the layout re-keys every page)
     const expanded = await expandUnits(stored as unknown as IModuleTreeNodeDoc, (name) => repo.unit(name));
     const { units } = expanded;
+    // the tree in the request's language: overlays applied, `i18n` dropped — the isolate and the
+    // browser see one language; the cache key names it (a localized doc is another constant)
+    const localized = localizeDoc(expanded.doc, lang, languages);
     // article lists receive their entries here — the block never fetches from the browser
-    const page = await enrichArticleLists(expanded.doc, repo);
+    const page = await enrichArticleLists(localized.doc, repo, lang);
+    const langSuffix = lang === languages.defaultLanguage ? '' : `~${lang}`;
 
     const fullId = ssrFullId(page.reference);
     if (!fullId) {
@@ -197,15 +201,18 @@ export class PageRenderStrategy implements IRouterStrategy {
       }
     }
     return isolateVerdict({
-      cacheId: `shell:${route.name}:${route.rev}${unitsCacheSuffix(units)}`,
+      cacheId: `shell:${route.name}:${route.rev}${unitsCacheSuffix(units)}${langSuffix}`,
       modules: { [ISOLATE_ENTRY_MODULE]: ssrRef(fullId), ...siblings },
       // composition inputs instead of derivatives — catalog snapshot + doc; the isolate computes
       // the closure/boot itself with the same pure function (agreement with the map is by
-      // construction). livereload is dev-BUILD knowledge (the prolog), not the verdict's.
+      // construction). livereload is dev-BUILD knowledge (the prolog), not the verdict's. The
+      // ROUTE MATCH is not here: the isolate is a constant per cacheId while `{slug}` differs per
+      // request — the ssr module matches the page's own pattern against each request itself.
       data: {
         PROVIDERS: [{ publicBase, modules: snap.entities }],
         PAGE: page,
-        ROUTE: match,
+        LANGUAGES: languages,
+        TRANSLATED: localized.complete,
       },
     });
   }

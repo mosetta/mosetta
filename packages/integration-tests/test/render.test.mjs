@@ -66,9 +66,10 @@ describe('render worker (node execution of the Workers handler)', () => {
     expect(loaderJs.includes('__distrojs__/reload'), 'dev loader prolog carries the SSE listener').toBe(true);
   });
 
-  it('serves the SPA catch-all shell on an unknown route', async () => {
+  it('answers an unknown route with an honest 404 — no page is guessed for it', async () => {
+    // the route table has no catch-all (`/{...all}`), so nothing matches: the router's own 404,
+    // never the first page's shell (the old SPA fallback hid every broken link behind a 200)
     const res2 = await worker.fetch(new Request('http://app.local/some/spa/route'), env);
-    expect(res2.status, 'unknown route falls back to a page (SPA catch-all)').toBe(200);
-    expect((await res2.text()).includes('id="pageContent"'), 'catch-all still serves a shell').toBe(true);
+    expect(res2.status, 'unknown route is a 404, not a fallback page').toBe(404);
   });
 });

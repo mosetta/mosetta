@@ -90,9 +90,19 @@ describe('router strategies (domain packages)', () => {
   // an article list: its entries are filled by the strategy from the route table and the metas
   const LIST = '_ns_distrojs-blog_t_component_n_articleList_v_0_0_1';
   const INDEX = { id: 'index', reference: APP, pattern: '/post', children: [{ id: 'l', reference: LIST, children: [], settings: { prefix: '/post', limit: 10 } }] };
+  // a page with translations: one tree, the overlays on the nodes and the meta
+  const LOC = {
+    id: 'loc', reference: APP, pattern: '/loc', meta: { title: 'Hello', i18n: { ru: { title: 'Привет' } } },
+    children: [
+      { id: 't1', reference: HERO, settings: { text: 'One', align: 'left' }, i18n: { ru: { text: 'Один' } }, children: [] },
+      { id: 't2', reference: HERO, settings: { text: 'Two' }, children: [] },
+    ],
+  };
+  const LANGUAGES = { languages: ['en', 'ru'], defaultLanguage: 'en' };
   const state = { pages: [
     { name: 'home', rev: 1, doc: HOME }, { name: 'srv', rev: 1, doc: SSRPAGE },
     { name: 'layout', rev: 2, doc: LAYOUT }, { name: 'post', rev: 1, doc: POST }, { name: 'index', rev: 1, doc: INDEX },
+    { name: 'loc', rev: 1, doc: LOC },
   ] };
   const keyOf = (p) => `${encodeURIComponent(p.doc.pattern)}~${p.name}~${p.rev}`;
 
@@ -112,6 +122,8 @@ describe('router strategies (domain packages)', () => {
           .map((key) => ({ Key: key, Size: 0, ETag: `"${key}"` }));
         res.writeHead(200, { 'content-type': 'application/json' })
           .end(JSON.stringify({ Name: 'content', Prefix: prefix, IsTruncated: false, Contents: contents }));
+      } else if (p === '/__distrojs_s3__/content/config.json') {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(LANGUAGES));
       } else if (version) {
         const hit = overrides.pages.find((x) => x.name === version[1] && String(x.rev) === version[2])?.doc;
         if (!hit) return res.writeHead(404).end('NoSuchKey');
@@ -214,6 +226,28 @@ describe('router strategies (domain packages)', () => {
     expect(list.settings.entries, 'entries from the route table + meta, never from the browser').toEqual([
       { pattern: '/post/first', name: 'post', title: 'The post', description: 'about posts', image: '', date: '2026-09-01' },
     ]);
+  });
+
+  it('serves one page in every language: the prefix picks the language, the doc is localized, the key names it', async () => {
+    const ru = parseWireVerdict(await route('/ru/loc'));
+    expect(ru.isolate.cacheId, 'a localized doc is another isolate constant').toBe('shell:loc:1~ru');
+    expect(ru.isolate.data.PAGE.children.map((c) => c.settings.text), 'the overlay where it exists, the original where not').toEqual(['Один', 'Two']);
+    expect(ru.isolate.data.PAGE.children[0].settings.align, 'other settings stay').toBe('left');
+    expect(ru.isolate.data.PAGE.meta, 'the meta localizes too, i18n never ships').toEqual({ title: 'Привет' });
+    expect(ru.isolate.data.PAGE.children.some((c) => 'i18n' in c)).toBe(false);
+    expect(ru.isolate.data.TRANSLATED, 'one string lacks a translation').toBe(false);
+    expect(ru.isolate.data.LANGUAGES).toEqual(LANGUAGES);
+    // no route match is not the language's fault: the isolate matches per request, the strategy
+    // only strips the prefix — the default language keeps the plain key
+    const en = parseWireVerdict(await route('/loc'));
+    expect(en.isolate.cacheId).toBe('shell:loc:1');
+    expect(en.isolate.data.PAGE.children.map((c) => c.settings.text)).toEqual(['One', 'Two']);
+    expect(en.isolate.data.PAGE.meta).toEqual({ title: 'Hello' });
+    expect(en.isolate.data.TRANSLATED).toBe(true);
+    expect(!('ROUTE' in en.isolate.data), 'the match is per request — never an isolate constant').toBeTruthy();
+    // an unknown prefix is a path like any other → the router's own 404
+    const verdict = parseWireVerdict(await route('/de/loc'));
+    expect(verdict.respond.status).toBe(404);
   });
 
   it('ships the module CLOSURE as map siblings for an effective-ssr page', async () => {

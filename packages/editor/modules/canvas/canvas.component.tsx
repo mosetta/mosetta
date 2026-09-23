@@ -779,7 +779,9 @@ function Canvas() {
   const bridgeId = previewBridgeIdOf(useComponent().reference);
   // a draft token for editing, an `r<rev>` token for the read-only inspection of a published revision
   const previewToken = state.revision != null ? `${state.pageName}.r${state.revision}` : `${state.pageName}.${state.draftId}`;
-  const src = `${pattern}?previewToken=${previewToken}&editorBridge=${bridgeId}`;
+  // a chosen language previews the page under its prefix — the same address a reader would use
+  const langPrefix = state.lang ? `/${state.lang}` : '';
+  const src = `${langPrefix}${pattern}?previewToken=${previewToken}&editorBridge=${bridgeId}`;
   const frameKey = `${src}#${rebuilds}#${restarts}`;
   const { boxes, slots, viewport, hoveredId, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick, onHover);
   // the modifier is watched on BOTH sides of the boundary: the preview realm stamps it on its

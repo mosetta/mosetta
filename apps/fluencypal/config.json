@@ -1,0 +1,4 @@
+{
+  "languages": ["en", "es", "fr", "de", "pt", "it", "ru", "ja", "ko", "zh"],
+  "defaultLanguage": "en"
+}

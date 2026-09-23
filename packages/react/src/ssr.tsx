@@ -76,9 +76,10 @@ function shellElement(request: IShellRequest) {
   // counting from anywhere below reach the engine's per-request channel that way
   const Root = request.app?.Component as FC<{ moduleTreeNode: unknown; ssrChannel: unknown }> | undefined;
   const appElement = Root ? createElement(Root, { moduleTreeNode: envelope, ssrChannel: request.channel }) : null;
+  const lang = (envelope as { route?: { lang?: unknown } }).route?.lang;
   return createElement(
     'html',
-    null,
+    typeof lang === 'string' && lang ? { lang } : null,
     createElement(
       'head',
       null,
