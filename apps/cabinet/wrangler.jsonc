@@ -1,0 +1,25 @@
+{
+  // The cabinet: the platform's own tenant, an ordinary project Worker on the platform's apex.
+  // No privilege — it reads the projects through their public description endpoint.
+  "name": "distro-cabinet",
+  "main": "../../packages/cloudflare/src/worker.ts",
+  "compatibility_date": "2026-09-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "routes": [
+    { "pattern": "mosetta.org", "custom_domain": true }
+  ],
+  "worker_loaders": [
+    { "binding": "LOADER" }
+  ],
+  "vars": {
+    "PUBLIC_ORIGIN": "https://mosetta.org",
+    "EDIT_PAGES": "/workbench",
+    "AUTH_ORIGIN": "https://auth.mosetta.org",
+    "EDITORS": "JohnSutray"
+  },
+  // secrets (wrangler secret put): PROVIDERS (the registry — .distrojs/providers.json, folders of
+  // the platform buckets under cabinet/), SESSION_SECRET (the platform session key)
+  "observability": {
+    "enabled": true
+  }
+}

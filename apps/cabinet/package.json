@@ -1,0 +1,32 @@
+{
+  "name": "@distrojs/cabinet",
+  "version": "0.0.1",
+  "private": true,
+  "description": "mosetta cabinet: the platform's own tenant — a distrojs application that shows a person their projects through the public project API",
+  "exports": {
+    ".": "./distro.json"
+  },
+  "scripts": {
+    "dev": "node ../../packages/cli/bin/distrojs.mjs dev --root . --write",
+    "build": "node ../../packages/cli/bin/distrojs.mjs build --root .",
+    "deploy": "node ../../packages/cli/bin/distrojs.mjs deploy --root .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@distrojs/content": "workspace:*",
+    "@distrojs/core": "workspace:*",
+    "@distrojs/di": "workspace:*",
+    "@distrojs/editor": "workspace:*",
+    "@distrojs/react": "workspace:*",
+    "@distrojs/runtime": "workspace:*",
+    "@distrojs/server-action": "workspace:*",
+    "@distrojs/ui": "workspace:*",
+    "@distrojs/ui-kit-react": "workspace:*",
+    "@types/react": "*",
+    "@types/react-dom": "*",
+    "react": "*",
+    "react-dom": "*",
+    "typescript": "*",
+    "zod": "^3"
+  }
+}
