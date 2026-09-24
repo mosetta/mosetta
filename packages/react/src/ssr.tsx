@@ -18,6 +18,7 @@ import * as jsxRuntime from 'react/jsx-runtime';
 import * as reactDom from 'react-dom/server.edge';
 import { renderToReadableStream } from 'react-dom/server.edge';
 import { createSsrModule } from '@distrojs/server/ssr';
+import { FULL_APP_PREVIEW } from '@distrojs/runtime/client';
 import type { IShellRequest, ISsrModule } from '@distrojs/server/ssr';
 
 // embed JSON safely inside <script> (prevent </script> / <!-- breakout)
@@ -74,8 +75,14 @@ function shellElement(request: IShellRequest) {
   ];
   // the root gets the envelope as its tree and the channel in its props — head writes and action
   // counting from anywhere below reach the engine's per-request channel that way
-  const Root = request.app?.Component as FC<{ moduleTreeNode: unknown; ssrChannel: unknown }> | undefined;
-  const appElement = Root ? createElement(Root, { moduleTreeNode: envelope, ssrChannel: request.channel }) : null;
+  // a PREVIEW is a preview on the server too: the realm mark below reaches only the browser's
+  // container, so the root's prop says it here — blocks that branch on previewness (a hint for
+  // an empty list, a placeholder for an analytics script) render the same html the client
+  // hydrates against
+  const Root = request.app?.Component as FC<{ moduleTreeNode: unknown; ssrChannel: unknown; preview?: { type: string } }> | undefined;
+  const appElement = Root
+    ? createElement(Root, { moduleTreeNode: envelope, ssrChannel: request.channel, ...(preview ? { preview: { type: FULL_APP_PREVIEW } } : {}) })
+    : null;
   const lang = (envelope as { route?: { lang?: unknown } }).route?.lang;
   return createElement(
     'html',
