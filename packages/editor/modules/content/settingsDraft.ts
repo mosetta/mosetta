@@ -1,56 +1,130 @@
 // THE DRAFT the workbench exposes to hosted settings forms — registered in the WORKBENCH's own
 // container under a named token; the form reads it through the parent-container door
 // (PARENT_DI_TOKEN → SETTINGS_DRAFT_TOKEN). One store for the workbench's lifetime, reading
-// whatever is selected when asked: selecting another node hands the same store a new subject,
-// and a snapshot keeps its identity while nothing changed (the session's documents are
-// immutable, so a node's settings object is exactly that).
+// whatever is selected when asked: selecting another node hands the same store a new subject.
 //
-// LANGUAGES: with a language chosen, the form sees the node's words IN THAT LANGUAGE (the
-// overlay over the original, the original where nothing is translated yet) and its edits of
-// translatable fields land in that language's overlay — the original stays as written. Every
-// other field is the node's own, whatever the language. The localized view is memoized per
-// (settings, overlay, language), so the form's store contract holds: same input, same object.
+// REFERENCES: the form sees VALUES. A setting bound to a provider (`{ "$ref": "i18n/k3" }`) is
+// shown as the provider hands it out in the author's current view, and an edit of it goes to the
+// provider's settings (refsEditing.ts) — one undoable step either way. A snapshot keeps its
+// identity while nothing it shows changed, as the store contract requires.
 import { DiContainer } from '@distrojs/di';
-import { EditingSession, findNodeDoc } from '@distrojs/content';
-import { localizedSettings, TRANSLATABLE_KEYS } from '@distrojs/content/i18n';
-import type { IModuleTreeNodeDoc } from '@distrojs/content';
-import { SETTINGS_DRAFT_TOKEN } from '@distrojs/react';
+import { editingSessionHubOf, EditingSession, findNodeDoc } from '@distrojs/content';
+import { isRefValue, MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
+import type { IRefTreeNode } from '@distrojs/runtime/client';
+import { EDITOR_VIEWS_TOKEN, SETTINGS_DRAFT_TOKEN } from '@distrojs/react';
+import type { IFieldBinding } from '@distrojs/react';
+import { RefsEditing } from './refsEditing';
 
 /** the settings of a node that has none — one object, so a snapshot never changes identity */
 const NO_SETTINGS: Record<string, unknown> = {};
 
+interface IShown {
+  readonly settings: Record<string, unknown>;
+  readonly doc: unknown;
+  readonly views: unknown;
+  readonly result: Record<string, unknown>;
+}
+
+const sameValues = (a: Record<string, unknown>, b: Record<string, unknown>): boolean => {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.is(a[key], b[key]));
+};
+
 /** brought into being on first use, like the session — it belongs to the workbench, not a panel */
 export function ensureSettingsDraft(di: DiContainer, session: EditingSession): void {
   if (di.hasByToken(SETTINGS_DRAFT_TOKEN)) return;
-  let memo: { settings: unknown; i18n: unknown; lang: string; value: Record<string, unknown> } | null = null;
+  const holder = di.hasByToken(MODULES_HOLDER_TOKEN) ? di.getByToken(MODULES_HOLDER_TOKEN) : null;
+  const listeners = new Set<() => void>();
+  let shown: IShown | null = null;
+  // a provider's module arrived: what the form shows may resolve differently now
+  const refs = new RefsEditing(holder, () => {
+    shown = null;
+    for (const listener of [...listeners]) listener();
+  });
+
+  const current = () => {
+    const now = session.snapshot();
+    const node = now.doc && now.selectedNodeId ? findNodeDoc(now.doc, now.selectedNodeId) : null;
+    return { now, node, doc: now.doc as unknown as IRefTreeNode | null };
+  };
+
   di.registerValueOfToken(SETTINGS_DRAFT_TOKEN, {
     snapshot: () => {
-      const now = session.snapshot();
-      const selected = now.doc && now.selectedNodeId ? findNodeDoc(now.doc, now.selectedNodeId) : null;
-      if (!selected) return NO_SETTINGS;
-      if (!now.lang) return selected.settings ?? NO_SETTINGS;
-      const { i18n } = selected as IModuleTreeNodeDoc & { i18n?: unknown };
-      if (memo && memo.settings === selected.settings && memo.i18n === i18n && memo.lang === now.lang) return memo.value;
-      memo = { settings: selected.settings, i18n, lang: now.lang, value: localizedSettings(selected, now.lang) };
-      return memo.value;
+      const { now, node, doc } = current();
+      if (!node || !doc) return NO_SETTINGS;
+      const settings = node.settings ?? NO_SETTINGS;
+      if (!Object.values(settings).some(isRefValue)) return settings;
+      if (shown && shown.settings === settings && shown.doc === doc && shown.views === now.views) return shown.result;
+      const result = refs.resolve(doc, node.id, settings, now.views);
+      // another node's edit elsewhere must not hand the form a new object
+      if (shown && shown.settings === settings && sameValues(shown.result, result)) {
+        shown = { ...shown, doc, views: now.views };
+        return shown.result;
+      }
+      shown = { settings, doc, views: now.views, result };
+      return result;
     },
-    subscribe: session.subscribe,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      const off = session.subscribe(listener);
+      return () => {
+        listeners.delete(listener);
+        off();
+      };
+    },
     update: (patch: Record<string, unknown>) => {
-      const now = session.snapshot();
-      const selected = now.selectedNodeId;
-      if (!selected) return;
-      if (!now.lang) {
-        session.updateNodeSettings(selected, patch);
-        return;
-      }
-      const words: Record<string, string> = {};
-      const own: Record<string, unknown> = {};
-      for (const [key, value] of Object.entries(patch)) {
-        if (TRANSLATABLE_KEYS.includes(key) && typeof value === 'string') words[key] = value;
-        else own[key] = value;
-      }
-      if (Object.keys(words).length) session.updateNodeI18n(selected, now.lang, words);
-      if (Object.keys(own).length) session.updateNodeSettings(selected, own);
+      const { now, node, doc } = current();
+      if (!node || !doc) return;
+      session.updateNodesSettings(refs.writePatches(doc, node.id, node.settings ?? {}, patch, now.views));
     },
+    binding: (field: string): IFieldBinding => {
+      const { node, doc } = current();
+      if (!node || !doc) return { provider: null, providers: [] };
+      const value = node.settings?.[field];
+      const provider = isRefValue(value) ? value.$ref.split('/')[0] : null;
+      return { provider, providers: refs.reachable(doc, node.id) };
+    },
+    bind: (field: string, provider: string) => {
+      const { now, node, doc } = current();
+      if (!node || !doc) return;
+      session.updateNodesSettings(refs.bindPatches(doc, node.id, node.settings ?? {}, field, provider, now.views));
+    },
+    unbind: (field: string) => {
+      const { node, doc } = current();
+      if (!node || !doc) return;
+      session.updateNodesSettings(refs.unbindPatches(doc, node.id, node.settings ?? {}, field));
+    },
+    bindScope: async () => {
+      const start = current();
+      if (!start.node || !start.doc) return 0;
+      await refs.loadAll(start.doc);
+      // the author may have picked another node — or edited this document — meanwhile
+      const { now, node, doc } = current();
+      if (!node || !doc || node.id !== start.node.id) return 0;
+      const { patches, bound } = refs.bindScopePatches(doc, node.id, now.views);
+      session.updateNodesSettings(patches);
+      return bound;
+    },
+    usedKeys: () => {
+      const { node, doc } = current();
+      return node && doc ? refs.usedKeys(doc, node.id) : [];
+    },
+    node: () => current().node?.id ?? null,
   });
+}
+
+/**
+ * The provider views, workbench-wide: a provider's chrome in the canvas corner sets them (i18n:
+ * the language being edited), forms read references through them, canvases preview them.
+ */
+export function ensureEditorViews(di: DiContainer, session: EditingSession): void {
+  if (di.hasByToken(EDITOR_VIEWS_TOKEN)) return;
+  const hub = editingSessionHubOf(di);
+  di.registerValueOfToken(EDITOR_VIEWS_TOKEN, hub
+    ? { snapshot: hub.viewsSnapshot, subscribe: hub.subscribeViews, set: (name: string, view: unknown) => hub.setView(name, view) }
+    : {
+      snapshot: () => session.snapshot().views,
+      subscribe: session.subscribe,
+      set: (name: string, view: unknown) => session.setView(name, view),
+    });
 }

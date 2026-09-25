@@ -1,6 +1,7 @@
 import { DiContainer } from '@distrojs/di';
 import type { IModuleTreeNode, IPage } from '@distrojs/core';
 import { DefaultPageManager, PAGE_MANAGER_TOKEN } from './pageManager';
+import { MemoryRefViews, REF_VIEWS_TOKEN } from './refs';
 import {
   FULL_APP_PREVIEW,
   IModulesHolder,
@@ -63,6 +64,8 @@ export function createAppContainer({ moduleTreeNode, ssrChannel, headWriter, par
   di.registerValueOfToken(SSR_RENDER_CHANNEL_TOKEN, ssrChannel ?? null);
   // the parent application's container, whole (the Unity-editor door; null for a page's own boot)
   di.registerValueOfToken(PARENT_DI_TOKEN, parentDi ?? null);
+  // the editor's views of reference providers — empty unless an editor's bridge fills them
+  di.registerValueOfToken(REF_VIEWS_TOKEN, new MemoryRefViews());
   // previewness is a container fact (PREVIEW_TYPE_TOKEN): the mount option wins — it speaks
   // about THIS mounted specimen — the realm mark covers a whole preview iframe, the rest is live
   const realmPreview = typeof window !== 'undefined'

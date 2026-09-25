@@ -13,6 +13,8 @@ export default defineComponentModule<IHeadingSettings>({
     return <Heading className="dui-root"
                     level={level}><Inline text={text} /></Heading>;
   },
+  // may be linked to a provider (i18n) instead of holding the text itself
+  bindable: ['text'],
   defaultSettings() {
     return { text: 'Heading', level: 2 };
   },

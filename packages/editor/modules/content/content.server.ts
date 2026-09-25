@@ -35,10 +35,9 @@ import { DiService, SingleDiToken } from '@distrojs/di';
 import type { ZodType } from 'zod';
 import { ProviderManager, publicBaseOf } from '@distrojs/provider';
 import type { IProvider } from '@distrojs/provider';
-import { decodeBase64, isAllowedMediaType, MAX_MEDIA_BYTES, mediaObjectKey } from '@distrojs/content';
+import { decodeBase64, isAllowedMediaType, MAX_MEDIA_BYTES, mediaObjectKey, unitNameOf } from '@distrojs/content';
 import type { IContentTransport } from '@distrojs/content';
 import { CONFIG_PATH } from '@distrojs/content/paths';
-import { missingTranslations, parseLanguages } from '@distrojs/content/i18n';
 import {
   ContentActionResult,
   createPageDraftToken,
@@ -57,7 +56,7 @@ import {
   listComponentsToken,
   listPagesToken,
   listPrefabsToken,
-  projectLanguagesToken,
+  projectConfigToken,
   loadPageDraftToken,
   loadPageToken,
   loadPrefabDraftToken,
@@ -121,6 +120,19 @@ function pageReferences(page: IPageDoc): string[] {
   collectNodeReferences(page, refs);
   if (page.fallback) refs.add(page.fallback);
   return [...refs];
+}
+
+/**
+ * A page's references checked the way each kind exists: a module against the catalog, an
+ * embedded LAYOUT (a unit reference) against the published pages — a layout is content, it is
+ * never in the catalog.
+ */
+function referenceIssues(refs: readonly string[], known: ReadonlySet<string>, livePages: ReadonlySet<string>): string[] {
+  return refs.flatMap((ref) => {
+    const layout = unitNameOf(ref);
+    if (layout !== null) return livePages.has(layout) ? [] : [`layout ${layout} is not published`];
+    return known.has(ref) ? [] : [`unknown module reference: ${ref}`];
+  });
 }
 
 function prefabReferences(prefab: IPrefabDoc): string[] {
@@ -285,9 +297,8 @@ class SavePageDraftAction extends ContentAction<{ name: string; draftId: string;
   // NOT soft: a page whose seq does not follow the stored draft's comes back as CONFLICT.
   protected async run({ name, draftId, page }: { name: string; draftId: string; page: IPageDoc }) {
     const known = await this.catalog.knownReferences();
-    const warnings = pageReferences(page)
-      .filter((r) => !known.has(r))
-      .map((r) => `unknown module reference: ${r}`);
+    const livePages = new Set((await this.content.list('pages')).filter((p) => p.meta.live != null).map((p) => p.name));
+    const warnings = referenceIssues(pageReferences(page), known, livePages);
     await this.content.saveDraft('pages', name, draftId, page);
     return { warnings };
   }
@@ -326,11 +337,10 @@ class ForkPageDraftAction extends ContentAction<{ name: string; page: IPageDoc }
 }
 
 @DiServerAction(publishPageToken)
-class PublishPageAction extends ContentAction<{ name: string; draftId: string }, { live: number; untranslated: Record<string, number> }> {
+class PublishPageAction extends ContentAction<{ name: string; draftId: string }, { live: number }> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
-    @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport,
   ) {
     super();
   }
@@ -352,9 +362,10 @@ class PublishPageAction extends ContentAction<{ name: string; draftId: string },
     if (!shape.success) issues.push(...shape.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`));
 
     const known = await this.catalog.knownReferences();
-    issues.push(...pageReferences(doc).filter((r) => !known.has(r)).map((r) => `unknown module reference: ${r}`));
+    const pages = await this.content.list('pages');
+    issues.push(...referenceIssues(pageReferences(doc), known, new Set(pages.filter((p) => p.meta.live != null).map((p) => p.name))));
 
-    for (const other of await this.content.list('pages')) {
+    for (const other of pages) {
       if (other.name === name || other.meta.live == null) continue;
       const live = await this.content.load<IPageDoc>('pages', other.name, other.meta.live);
       if (live.doc.pattern === doc.pattern) {
@@ -363,22 +374,13 @@ class PublishPageAction extends ContentAction<{ name: string; draftId: string },
     }
 
     if (issues.length) throw new PublishValidationError(issues);
-    const live = await this.content.publish('pages', name, draftId);
-    // the hint at publish: which languages this page still shows in the default words, and how
-    // many strings each lacks — the panel says so, the editor decides whether it matters
-    const { languages, defaultLanguage } = parseLanguages(await this.transport.read(CONFIG_PATH).catch(() => null));
-    const untranslated: Record<string, number> = {};
-    for (const lang of languages) {
-      if (lang === defaultLanguage) continue;
-      const missing = missingTranslations(doc, lang).length;
-      if (missing) untranslated[lang] = missing;
-    }
-    return { live, untranslated };
+    return { live: await this.content.publish('pages', name, draftId) };
   }
 }
 
-@DiServerAction(projectLanguagesToken)
-class ProjectLanguagesAction extends ContentAction<{}, { languages: string[]; defaultLanguage: string }> {
+/** the project's content config as it is — a project-wide block (i18n) reads its languages */
+@DiServerAction(projectConfigToken)
+class ProjectConfigAction extends ContentAction<{}, { config: Record<string, unknown> }> {
   constructor(@DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport) {
     super();
   }
@@ -388,8 +390,8 @@ class ProjectLanguagesAction extends ContentAction<{}, { languages: string[]; de
   }
 
   protected async run() {
-    const { languages, defaultLanguage } = parseLanguages(await this.transport.read(CONFIG_PATH).catch(() => null));
-    return { languages: [...languages], defaultLanguage };
+    const config = await this.transport.read(CONFIG_PATH).catch(() => null);
+    return { config: config && typeof config === 'object' && !Array.isArray(config) ? config as Record<string, unknown> : {} };
   }
 }
 
@@ -682,7 +684,7 @@ export default defineServerActionsModule({
     CreatePageDraftAction,
     ForkPageDraftAction,
     PublishPageAction,
-    ProjectLanguagesAction,
+    ProjectConfigAction,
     DiscardPageDraftAction,
     DeletePageAction,
     UploadMediaAction,

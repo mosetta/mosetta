@@ -103,42 +103,58 @@ export interface IFoundProvider {
 }
 
 /**
- * The provider a reference in `consumerId`'s settings resolves against. LEXICAL, by the
- * document: a provider serves its parent's subtree (its siblings and everything under them) and
- * its own; walking up from the consumer, the nearest level that holds one wins, children before
+ * Every provider `consumerId` can reach, nearest first, one per name. LEXICAL, by the document:
+ * a provider serves its parent's subtree (its siblings and everything under them) and its own;
+ * walking up from the consumer, the nearest level that holds a name wins it, children before
  * the level's own node. Only providers of the consumer's own document count. A pure function of
  * the tree — the same answer on the server, in the browser and in the editor, whatever order
  * things render in.
  */
+export function reachableRefProviders(
+  root: IRefTreeNode,
+  consumerId: string,
+  declarationOf: (reference: string) => IRefProviderDeclaration | null | undefined,
+  only?: string,
+): IFoundProvider[] {
+  const doc = documentOf(consumerId);
+  const parents = parentsOf(root);
+  const found: IFoundProvider[] = [];
+  const names = new Set<string>();
+  const consider = (node: IRefTreeNode): boolean => {
+    if (documentOf(node.id) !== doc) return false;
+    const declaration = declarationOf(node.reference);
+    if (!declaration || names.has(declaration.name) || (only !== undefined && declaration.name !== only)) return false;
+    names.add(declaration.name);
+    found.push({ node, provides: declaration });
+    return only !== undefined;
+  };
+  let level: IRefTreeNode | null | undefined = findNode(root, consumerId);
+  let first = true;
+  while (level) {
+    for (const child of level.children ?? []) {
+      if (child.id !== consumerId && consider(child)) return found;
+    }
+    if (!first && consider(level)) return found;
+    first = false;
+    level = parents.get(level.id);
+  }
+  return found;
+}
+
+/** the provider a reference named `name` in `consumerId`'s settings resolves against */
 export function findRefProvider(
   root: IRefTreeNode,
   consumerId: string,
   name: string,
   declarationOf: (reference: string) => IRefProviderDeclaration | null | undefined,
 ): IFoundProvider | null {
-  const doc = documentOf(consumerId);
-  const parents = parentsOf(root);
-  const provides = (node: IRefTreeNode): IRefProviderDeclaration | null => {
-    if (documentOf(node.id) !== doc) return null;
-    const declaration = declarationOf(node.reference);
-    return declaration && declaration.name === name ? declaration : null;
-  };
-  let level: IRefTreeNode | null | undefined = findNode(root, consumerId);
-  let first = true;
-  while (level) {
-    for (const child of level.children ?? []) {
-      if (child.id === consumerId) continue;
-      const declaration = provides(child);
-      if (declaration) return { node: child, provides: declaration };
-    }
-    if (!first) {
-      const declaration = provides(level);
-      if (declaration) return { node: level, provides: declaration };
-    }
-    first = false;
-    level = parents.get(level.id);
-  }
-  return null;
+  return reachableRefProviders(root, consumerId, declarationOf, name)[0] ?? null;
+}
+
+/** every node of the tree, depth first */
+export function* treeNodes(root: IRefTreeNode): Generator<IRefTreeNode> {
+  yield root;
+  for (const child of root.children ?? []) yield* treeNodes(child);
 }
 
 /** every reference in a settings object resolved (top-level values only); the same object when none */
@@ -156,12 +172,35 @@ export function resolveRefs(
 }
 
 /**
- * The views the editor chose for providers, by provider name (i18n → { lang: 'ru' }). Registered
- * in a preview application by the editor's bridge; absent on a live page — every view is null.
+ * The views the editor chose for providers, by provider name (i18n → { lang: 'ru' }). Every
+ * application gets an empty store at birth; in a preview the editor's bridge fills it, on a live
+ * page it stays empty — every view is null there.
  */
 export interface IRefViews {
   snapshot(): Readonly<Record<string, unknown>>;
   subscribe(listener: () => void): () => void;
+  set(views: Readonly<Record<string, unknown>>): void;
 }
 
 export const REF_VIEWS_TOKEN = new SingleDiToken<IRefViews>('REF_VIEWS_TOKEN');
+
+export class MemoryRefViews implements IRefViews {
+  private views: Readonly<Record<string, unknown>> = Object.freeze({});
+
+  private readonly listeners = new Set<() => void>();
+
+  readonly snapshot = (): Readonly<Record<string, unknown>> => this.views;
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  set(views: Readonly<Record<string, unknown>>): void {
+    if (views === this.views) return;
+    this.views = views;
+    for (const listener of [...this.listeners]) listener();
+  }
+}

@@ -37,7 +37,7 @@ const RECOMPOSE_MAX_BYTES = 32 * 1024 * 1024;
 // revision is immutable by construction. Previews (`shell:preview`) and everything else
 // (actions, foreign cacheIds) pass through untouched.
 // …optionally followed by the layouts the render used, each with its revision (`+blog@3`)
-export const CACHEABLE_ID_RE = /^shell:[A-Za-z0-9_.-]+:\d+(\+[A-Za-z0-9_.-]+@\d+)*(~[a-z]{2}(-[a-z]{2})?)?$/;
+export const CACHEABLE_ID_RE = /^shell:[A-Za-z0-9_.-]+:\d+(\+[A-Za-z0-9_.-]+@\d+)*$/;
 const CACHE_KEY_PARAM = '__distrojs_rev';
 // the stored copy is keyed by revision, so it may live long; the client copy keeps its own headers
 const CACHE_STORE_CONTROL = 'public, max-age=31536000';

@@ -4,7 +4,7 @@ import { ProviderManager } from '@distrojs/provider';
 import type { IProvider } from '@distrojs/provider';
 import { PublishedPagesRepository } from '../PagesRepository';
 import { PatternRouter } from '../Router';
-import { languageOfPath, localizeDoc } from '@distrojs/content/i18n';
+import { languageOfPath } from '@distrojs/content/i18n';
 import { expandUnits, unitsCacheSuffix } from '@distrojs/content/units';
 import { enrichArticleLists } from '@distrojs/content/articleLists';
 import type { IModuleTreeNodeDoc } from '@distrojs/content/units';
@@ -154,9 +154,10 @@ export class PageRenderStrategy implements IRouterStrategy {
     // key, so exactly one document is downloaded — for the matched page
     const repo = repoFor(context.providers);
     // the language is the first path segment when the project knows it (`/ru/blog/x`); the route
-    // table is matched against the rest — one published page serves every language
+    // table is matched against the rest — one published page serves every language, and which
+    // words a language gets is the page's own business (a provider block reads route.lang)
     const languages = await repo.languages();
-    const { lang, pathname } = languageOfPath(url.pathname, languages);
+    const { pathname } = languageOfPath(url.pathname, languages);
     const routeUrl = new URL(url);
     routeUrl.pathname = pathname;
     // the most specific published pattern the URL fits; none → the router's own 404 (no guessing)
@@ -171,12 +172,8 @@ export class PageRenderStrategy implements IRouterStrategy {
     // names every layout revision the render used (publishing the layout re-keys every page)
     const expanded = await expandUnits(stored as unknown as IModuleTreeNodeDoc, (name) => repo.unit(name));
     const { units } = expanded;
-    // the tree in the request's language: overlays applied, `i18n` dropped — the isolate and the
-    // browser see one language; the cache key names it (a localized doc is another constant)
-    const localized = localizeDoc(expanded.doc, lang, languages);
     // article lists receive their entries here — the block never fetches from the browser
-    const page = await enrichArticleLists(localized.doc, repo, lang);
-    const langSuffix = lang === languages.defaultLanguage ? '' : `~${lang}`;
+    const page = await enrichArticleLists(expanded.doc, repo);
 
     const fullId = ssrFullId(page.reference);
     if (!fullId) {
@@ -201,7 +198,7 @@ export class PageRenderStrategy implements IRouterStrategy {
       }
     }
     return isolateVerdict({
-      cacheId: `shell:${route.name}:${route.rev}${unitsCacheSuffix(units)}${langSuffix}`,
+      cacheId: `shell:${route.name}:${route.rev}${unitsCacheSuffix(units)}`,
       modules: { [ISOLATE_ENTRY_MODULE]: ssrRef(fullId), ...siblings },
       // composition inputs instead of derivatives — catalog snapshot + doc; the isolate computes
       // the closure/boot itself with the same pure function (agreement with the map is by
@@ -212,7 +209,6 @@ export class PageRenderStrategy implements IRouterStrategy {
         PROVIDERS: [{ publicBase, modules: snap.entities }],
         PAGE: page,
         LANGUAGES: languages,
-        TRANSLATED: localized.complete,
       },
     });
   }

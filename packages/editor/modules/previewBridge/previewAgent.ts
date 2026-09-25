@@ -100,6 +100,8 @@ export function withAgentNode(current: IPage, next: IPage, agentReference: strin
 export interface IPreviewAgentOptions {
   /** what a live tree update does in this realm — in practice the page manager's setCurrentPage */
   readonly applyPage?: (page: IPage) => void;
+  /** what new provider views do in this realm — in practice the application's views store */
+  readonly applyViews?: (views: Readonly<Record<string, unknown>>) => void;
 }
 
 export class PreviewAgent {
@@ -181,7 +183,10 @@ export class PreviewAgent {
   private onCommand(command: TPreviewCommand): void {
     if (command.t === 'armed') this.armed = command.armed;
     else if (command.t === 'measure') this.schedule();
-    else if (command.t === 'page') {
+    else if (command.t === 'views') {
+      this.options.applyViews?.(command.views);
+      this.schedule();
+    } else if (command.t === 'page') {
       // the re-render lands after this turn, so the measurement worth reporting is the one the
       // mutation observer takes then; this one keeps a layout-only change from going unnoticed
       this.options.applyPage?.(command.page);

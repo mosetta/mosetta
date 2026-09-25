@@ -13,8 +13,6 @@ import {
   PAGE_HISTORY_LIMIT,
   IPageMeta,
 } from './model';
-import { META_TRANSLATABLE_KEYS, metaWithoutTranslations, TRANSLATABLE_KEYS, withMetaI18n, withNodeI18n, withoutTranslations } from './i18n';
-import type { ITranslationSlot } from './i18n';
 
 /**
  * Where the next block goes, as picked in the preview: a place inside a parent's slot, at a
@@ -111,17 +109,17 @@ export interface IEditingState {
   /** bumped on every successful save — the canvas keys its preview iframe on it (refresh signal) */
   readonly savedCount: number;
   /**
-   * The LANGUAGE being edited: null is the original (the default language, the words as written);
-   * a code means the settings forms show and write that language's overlay, and the canvas
-   * previews the page under its prefix. Workbench-wide by the hub (one switch for every canvas).
+   * The VIEWS the author chose for reference providers, by provider name — i18n: `{ lang }`, the
+   * language being edited. Editor state, never document: forms read and write references through
+   * it, the canvas previews it. Workbench-wide by the hub (one switch for every canvas).
    */
-  readonly lang: string | null;
+  readonly views: Readonly<Record<string, unknown>>;
 }
 
 const IDLE: IEditingState = {
   pageName: null, draftId: null, revision: null, seq: 1, doc: null, selectedNodeId: null, hoveredNodeId: null,
   selectionStamp: 0, selectedSlot: null, declaredSlots: [], multiSelectedIds: [], insertionPoint: null,
-  movingNodeId: null, inspecting: true, dirty: false, saveFailure: null, savedCount: 0, lang: null,
+  movingNodeId: null, inspecting: true, dirty: false, saveFailure: null, savedCount: 0, views: {},
 };
 
 // ---- pure immutable tree ops (unit-testable without a session) ----
@@ -227,15 +225,13 @@ function transformNode(
   return changed ? { ...node, children } : node;
 }
 
-/** the meta with the patch merged: emptied fields leave, translations of touched words are dropped */
+/** the meta with the patch merged; an emptied field leaves the doc */
 function mergeMeta(meta: IPageMeta, patch: Partial<IPageMeta>): IPageMeta {
-  const { i18n, ...words } = meta as IPageMeta & { i18n?: unknown };
   const merged: Record<string, string> = {};
-  for (const [key, value] of Object.entries({ ...words, ...patch })) {
-    if (typeof value === 'string' && value !== '') merged[key] = value; // an emptied field leaves the doc
+  for (const [key, value] of Object.entries({ ...meta, ...patch })) {
+    if (typeof value === 'string' && value !== '') merged[key] = value;
   }
-  const touched = Object.keys(patch).filter((k) => (META_TRANSLATABLE_KEYS as readonly string[]).includes(k));
-  return metaWithoutTranslations({ ...merged, ...(i18n ? { i18n } : {}) }, touched);
+  return merged;
 }
 
 /** the doc with this meta; an empty meta leaves the doc */
@@ -245,19 +241,8 @@ function withMeta(doc: IPageDoc, meta: IPageMeta): IPageDoc {
   return Object.keys(meta).length ? { ...rest, meta } : rest;
 }
 
-/**
- * The ORIGINAL edited: the base settings change, and the translations of every translatable
- * field the patch touched are dropped — a translation of words that no longer exist would be a
- * lie the reader in that language never notices. (Which fields count is TRANSLATABLE_KEYS.)
- */
 export function updateNodeSettingsInDoc(doc: IPageDoc, id: string, patch: Record<string, unknown>): IPageDoc {
-  const touched = Object.keys(patch).filter((k) => TRANSLATABLE_KEYS.includes(k));
-  return transformNode(doc, id, (n) => withoutTranslations({ ...n, settings: { ...n.settings, ...patch } }, touched)) as IPageDoc;
-}
-
-/** one language's overlay of a node patched (empty strings remove entries) */
-export function updateNodeI18nInDoc(doc: IPageDoc, id: string, lang: string, patch: Record<string, string>): IPageDoc {
-  return transformNode(doc, id, (n) => withNodeI18n(n, lang, patch)) as IPageDoc;
+  return transformNode(doc, id, (n) => ({ ...n, settings: { ...n.settings, ...patch } })) as IPageDoc;
 }
 
 const slotOf = (node: IModuleTreeNodeDoc): string => node.slot ?? DEFAULT_SLOT;
@@ -630,10 +615,15 @@ export class EditingSession {
     this.mutate({ type: 'settings', nodeId: id }, updateNodeSettingsInDoc(this.state.doc, id, patch));
   }
 
-  /** a node's words in one language — the settings form writes here while that language is chosen */
-  updateNodeI18n(id: string, lang: string, patch: Record<string, string>): void {
-    if (!this.state.doc) return;
-    this.mutate({ type: 'settings', nodeId: id }, updateNodeI18nInDoc(this.state.doc, id, lang, patch));
+  /**
+   * Several nodes' settings in ONE undoable step — a write through a reference touches the
+   * provider, binding a field touches the provider and the consumer, and the author made one edit.
+   */
+  updateNodesSettings(patches: readonly { readonly nodeId: string; readonly patch: Record<string, unknown> }[]): void {
+    const { doc } = this.state;
+    if (!doc || !patches.length) return;
+    const next = patches.reduce((acc, { nodeId, patch }) => updateNodeSettingsInDoc(acc, nodeId, patch), doc);
+    this.mutate({ type: 'settings', nodeId: patches[0].nodeId }, next);
   }
 
   /** the page's own words about itself (title, description, cover, date) — one undoable step per patch */
@@ -643,30 +633,12 @@ export class EditingSession {
     this.mutate({ type: 'settings', nodeId: doc.id }, withMeta(doc, mergeMeta(doc.meta ?? {}, patch)));
   }
 
-  /** the page's own words in one language */
-  setPageMetaI18n(lang: string, patch: Record<string, string>): void {
-    const { doc } = this.state;
-    if (!doc) return;
-    this.mutate({ type: 'settings', nodeId: doc.id }, withMeta(doc, withMetaI18n(doc.meta ?? {}, lang, patch)));
-  }
-
-  /** translations arrived (the host's translator answered): every slot lands as ONE undoable step */
-  applyTranslations(lang: string, slots: readonly ITranslationSlot[]): void {
-    const { doc } = this.state;
-    if (!doc || !slots.length) return;
-    let next = doc;
-    for (const slot of slots) {
-      next = slot.nodeId === 'meta'
-        ? withMeta(next, withMetaI18n(next.meta ?? {}, lang, { [slot.field]: slot.text }))
-        : updateNodeI18nInDoc(next, slot.nodeId, lang, { [slot.field]: slot.text });
-    }
-    this.mutate({ type: 'settings', nodeId: doc.id }, next);
-  }
-
-  /** which language the forms and the canvas show — null is the original */
-  setLanguage(lang: string | null): void {
-    if (this.state.lang === lang) return;
-    this.set({ ...this.state, lang });
+  /** the author's view of a reference provider (i18n: the language being edited); null clears it */
+  setView(name: string, view: unknown): void {
+    if (Object.is(this.state.views[name] ?? null, view ?? null)) return;
+    const { [name]: old, ...rest } = this.state.views;
+    void old;
+    this.set({ ...this.state, views: view == null ? rest : { ...rest, [name]: view } });
   }
 
   /** toggle the node-level ssr flag (root: enable page SSR; deeper: opt the branch out) */
@@ -973,14 +945,28 @@ export class EditingSessionHub {
     return this.sessions.get(key) ?? null;
   }
 
-  /** the workbench's language — every session shows it, a new session inherits it */
-  private language: string | null = null;
+  /** the workbench's provider views — every session shows them, a new session inherits them */
+  private views: Readonly<Record<string, unknown>> = {};
 
-  /** switch the whole workbench to a language (null — the original) */
-  setLanguage(lang: string | null): void {
-    this.language = lang;
-    for (const session of this.sessions.values()) session.setLanguage(lang);
+  private readonly viewListeners = new Set<() => void>();
+
+  /** one provider's view for the whole workbench (null clears it) */
+  setView(name: string, view: unknown): void {
+    const { [name]: old, ...rest } = this.views;
+    void old;
+    this.views = view == null ? rest : { ...this.views, [name]: view };
+    for (const session of this.sessions.values()) session.setView(name, view);
+    for (const listener of [...this.viewListeners]) listener();
   }
+
+  readonly viewsSnapshot = (): Readonly<Record<string, unknown>> => this.views;
+
+  readonly subscribeViews = (listener: () => void): (() => void) => {
+    this.viewListeners.add(listener);
+    return () => {
+      this.viewListeners.delete(listener);
+    };
+  };
 
   /** the session bound to `key` — created on first ask, or ADOPTED from the default pool */
   sessionFor(key: string): EditingSession {
@@ -995,7 +981,7 @@ export class EditingSessionHub {
       return unowned;
     }
     const fresh = new EditingSession();
-    fresh.setLanguage(this.language);
+    for (const [name, view] of Object.entries(this.views)) fresh.setView(name, view);
     this.sessions.set(key, fresh);
     this.watch(fresh);
     return fresh;

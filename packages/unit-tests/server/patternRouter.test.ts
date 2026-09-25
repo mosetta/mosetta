@@ -86,11 +86,11 @@ describe('PatternRouter.resolve', () => {
   });
 });
 
-describe('the language prefix and the route', () => {
-  it('cacheable ids may carry the language suffix', async () => {
+describe('cacheable render ids', () => {
+  it('a live page revision, with the layouts it embeds; never a preview', async () => {
     const { CACHEABLE_ID_RE } = await import('../../server/src/RenderWorker');
-    expect(CACHEABLE_ID_RE.test('shell:blog:3~ru')).toBe(true);
-    expect(CACHEABLE_ID_RE.test('shell:blog:3+blogLayout@2~pt-br')).toBe(true);
-    expect(CACHEABLE_ID_RE.test('shell:preview:x:abc~ru')).toBe(false);
+    expect(CACHEABLE_ID_RE.test('shell:blog:3')).toBe(true);
+    expect(CACHEABLE_ID_RE.test('shell:blog:3+blogLayout@2')).toBe(true);
+    expect(CACHEABLE_ID_RE.test('shell:preview:x:abc')).toBe(false);
   });
 });

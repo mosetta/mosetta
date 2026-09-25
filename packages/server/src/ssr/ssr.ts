@@ -18,7 +18,7 @@
 import { requestedEditorBridge, withEditorBridge } from '../editorBridge';
 import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
 import { CONFIG_PATH, metaPath, versionPath } from '@distrojs/content/paths';
-import { DEFAULT_LANGUAGES, languageOfPath, localizeDoc, parseLanguages } from '@distrojs/content/i18n';
+import { DEFAULT_LANGUAGES, languageOfPath, parseLanguages } from '@distrojs/content/i18n';
 import type { ILanguages } from '@distrojs/content/i18n';
 import { matchPattern, parsePattern } from '../Router';
 import type { IRouteMatch } from '@distrojs/core';
@@ -68,13 +68,13 @@ export interface IShellChannel {
 }
 
 export interface IShellRequest {
-  /** the tree the server-rendered root gets — FULL settings, exactly as the document holds them */
-  readonly envelope: TEnvelope;
   /**
-   * #pageContent: the envelope with every node's SHIPPED settings in place (useShippedSettings).
-   * Only meaningful once the body settled — call it where the head tags are read, never earlier.
+   * The tree the server-rendered root gets — FULL settings, exactly as the document holds them.
+   * NOT for embedding: #pageContent and the boot scripts are appended by the engine at the end
+   * of <body> once the render finished (the shipped envelope — useShippedSettings); a binding
+   * renders neither.
    */
-  shippedEnvelope(): TEnvelope;
+  readonly envelope: TEnvelope;
   readonly preview: boolean;
   /** boot scripts, preload hints and stylesheets — resolved paths, nothing to compute */
   readonly boot: IBrowserBoot;
@@ -106,8 +106,6 @@ export interface ISsrIsolateEnv {
   readonly PREVIEW?: boolean;
   /** the project's languages — the request's language is its first path segment when it names one */
   readonly LANGUAGES?: ILanguages;
-  /** live: whether PAGE (already localized by the strategy) had every string in its language */
-  readonly TRANSLATED?: boolean;
   // the preview's content provider: the read key is propagated — the draft is re-read by a
   // SIGNED handle at the source key; the entry's shape is validated (composition data)
   readonly CONTENT_PROVIDER?: unknown;
@@ -225,7 +223,7 @@ interface IShellOptions {
  * stripped before matching; a malformed pattern yields an empty match that still names the
  * language (the shell's `<html lang>` needs it).
  */
-function routeOf(pattern: unknown, url: URL, languages: ILanguages, translated: boolean): IRouteMatch {
+function routeOf(pattern: unknown, url: URL, languages: ILanguages): IRouteMatch {
   const { lang, pathname } = languageOfPath(url.pathname, languages);
   const target = new URL(url);
   target.pathname = pathname;
@@ -233,18 +231,42 @@ function routeOf(pattern: unknown, url: URL, languages: ILanguages, translated: 
   try {
     match = typeof pattern === 'string' ? matchPattern(parsePattern(pattern), target) : null;
   } catch { /* a malformed pattern matches nothing */ }
-  return { ...(match ?? { pattern: typeof pattern === 'string' ? pattern : '', params: {}, query: {} }), lang, translated };
+  return { ...(match ?? { pattern: typeof pattern === 'string' ? pattern : '', params: {}, query: {} }), lang };
 }
 
-function withDoctype(stream: ReadableStream): ReadableStream {
-  const { readable, writable } = new TransformStream();
-  void (async () => {
-    const writer = writable.getWriter();
-    await writer.write(new TextEncoder().encode('<!doctype html>'));
-    writer.releaseLock();
-    await stream.pipeTo(writable);
-  })();
-  return readable;
+// embed JSON safely inside <script> (prevent </script> / <!-- breakout)
+const safeJson = (v: unknown): string => JSON.stringify(v).replace(/</g, '\\u003c');
+
+const attr = (value: string): string => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+
+/**
+ * The page's boot, as the PROTOCOL writes it — no binding makes these: #pageContent first (the
+ * loader reads it synchronously), then the loader, then the entries (processed on
+ * DOMContentLoaded). Boot artifacts live in version-qualified module folders — immutable URLs,
+ * no ?v=. No script facet on the root → the envelope alone (visible markup, no hydration).
+ */
+function bootTailHtml(envelope: TEnvelope, boot: IBrowserBoot): string {
+  const base = envelope.hostBase;
+  const tags = [`<script id="pageContent" type="application/json">${safeJson(envelope)}</script>`];
+  if (boot.scriptEntries) {
+    tags.push(`<script src="${attr(`${base}modules/${boot.scriptEntries.loaderId}/system.js`)}"></script>`);
+    for (const id of boot.scriptEntries.entryIds) tags.push(`<script type="systemjs-module" src="${attr(`${base}modules/${id}/${id}.js`)}"></script>`);
+  }
+  return tags.join('');
+}
+
+/**
+ * The finished document: the doctype when the renderer did not write one (it is the protocol's —
+ * a document without it is quirks mode), and the boot appended at the end of <body>. Appended
+ * only once the renderer's stream ENDED: that is when every node — suspended ones included — has
+ * rendered, so what the tail serializes is final. The render is buffered anyway (the head waits
+ * for the body), so reading the stream whole costs nothing that was streaming before.
+ */
+async function withBootTail(stream: ReadableStream, tail: () => string): Promise<string> {
+  // one doctype, the protocol's spelling — whatever the renderer wrote (react writes its own)
+  const html = `<!doctype html>${(await new Response(stream).text()).replace(/^\s*<!doctype[^>]*>/i, '')}`;
+  const at = html.lastIndexOf('</body>');
+  return at === -1 ? html + tail() : html.slice(0, at) + tail() + html.slice(at);
 }
 
 export function createSsrModule(binding: ISsrBinding): ISsrModule {
@@ -292,7 +314,6 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           channel: shellChannel,
           waitHead: () => channel.waitSettled(),
           headTags: () => channel.entries(),
-          shippedEnvelope: () => withShippedSettings(options.envelope, channel.shipped()),
           signal: abort.signal,
         });
         // adapters that cannot abort (preact) hang past the guard — the hard deadline turns
@@ -303,7 +324,9 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         });
         try {
           const stream = await Promise.race([produce, hardDeadline]);
-          return new Response(withDoctype(stream), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+          // the envelope is built only now, when every node has rendered and declared what it ships
+          const html = await withBootTail(stream, () => bootTailHtml(withShippedSettings(options.envelope, channel.shipped()), options.boot));
+          return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } });
         } finally {
           clearTimeout(hardTimer!);
           produce.catch(() => {}); // the raced-out branch must not surface as unhandled
@@ -327,7 +350,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       if (env?.PAGE && env.PREVIEW !== true) {
         const page = env.PAGE;
         const { boot, slice } = bootOf(page);
-        const route = routeOf(page.pattern, new URL(request.url), env.LANGUAGES ?? DEFAULT_LANGUAGES, env.TRANSLATED !== false);
+        const route = routeOf(page.pattern, new URL(request.url), env.LANGUAGES ?? DEFAULT_LANGUAGES);
         const shellOf = (ssrRendered: boolean): IShellOptions => ({
           envelope: { ...page, route, hostBase: base, ssrRendered, catalog: slice },
           preview: false,
@@ -407,14 +430,12 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           return meta && typeof meta === 'object' ? meta as Record<string, string> : null;
         },
       };
-      // the preview renders in the URL's language like a live page would: the languages come
-      // from the content config, read per request (a draft's translations change under its id)
+      // the preview's address names a language like a live one does: the languages come from the
+      // content config, read per request
       const languages = await content.get(CONFIG_PATH).then((r) => (r.ok ? r.json() : null)).then(parseLanguages).catch(() => DEFAULT_LANGUAGES);
-      const { lang } = languageOfPath(previewUrl.pathname, languages);
       const expanded = (await expandUnits((await res.json()) as IModuleTreeNodeDoc, liveUnit)).doc;
-      const localized = localizeDoc(expanded, lang, languages);
-      const stored = await enrichArticleLists(localized.doc, articles, lang) as unknown as IPage;
-      const route = routeOf(stored.pattern, previewUrl, languages, localized.complete);
+      const stored = await enrichArticleLists(expanded, articles) as unknown as IPage;
+      const route = routeOf(stored.pattern, previewUrl, languages);
       // an EDITABLE preview (the canvas names the agent it wants) carries that agent as an extra
       // root child — attached to the render copy only, before boot/slice are computed off the doc,
       // so the agent's artifacts enter the browser closure like any other node's. A plain preview

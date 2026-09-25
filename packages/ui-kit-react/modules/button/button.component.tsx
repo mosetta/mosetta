@@ -17,6 +17,8 @@ export default defineComponentModule<IButtonSettings>({
       </a>
     );
   },
+  // may be linked to a provider (i18n) instead of holding the text itself
+  bindable: ['text'],
   defaultSettings() {
     return { text: 'Button', href: '', variant: 'default', size: 'default' };
   },

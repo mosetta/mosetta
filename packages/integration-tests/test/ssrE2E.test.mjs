@@ -43,7 +43,7 @@ describe('SSR E2E through workerd (stage 5)', () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     const rootStart = html.indexOf('<div id="root"');
-    const rootSlice = html.slice(rootStart, html.indexOf('<script src=', rootStart));
+    const rootSlice = html.slice(rootStart, html.indexOf('<script id="pageContent"', rootStart));
     expect(
       rootSlice.includes('hello-box') && rootSlice.includes('ssr-e2e-greeting'),
       'REAL server markup on the wire (component + node settings) — full chain through workerd',

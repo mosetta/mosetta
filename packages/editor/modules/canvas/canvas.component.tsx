@@ -19,12 +19,14 @@ import { windowEvents } from '@distrojs/runtime/dom';
 import { useComponent, useIsPreviewMode, useSettings } from '@distrojs/react';
 import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@distrojs/content';
-import { localizeOverlay } from '@distrojs/content/i18n';
 import './canvas.css';
 import { useCanvasEditingSession } from '../content/useEditingSession';
 import { useCtrlHeld } from '../content/useCtrlHeld';
 import { parseBlocks, serializeBlocks } from '../content/editingClipboard';
 import { blocksLabel, noticesOf } from '../content/editingNotices';
+import { ensureEditorViews } from '../content/settingsDraft';
+import { useFeedProjectConfig } from '../content/projectConfig';
+import { ProviderChromes } from './providerChrome';
 import { useDi, useDiOptional } from '@distrojs/react';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import { DOCK_TAB_TOKEN } from '@distrojs/ui';
@@ -710,7 +712,12 @@ function Canvas() {
   // the canvas's OWN session, scoped to its dock tab — the rest of the workbench follows the
   // ACTIVE one through the hub's facade
   const { session, state, markInteractive, markHovered, markLeft } = useCanvasEditingSession();
-  const notices = noticesOf(useDi(DI_CONTAINER_TOKEN));
+  const workbenchDi = useDi(DI_CONTAINER_TOKEN);
+  const notices = noticesOf(workbenchDi);
+  // a provider's chrome in this canvas reads and sets the author's views, and reads the project's
+  // config — both exposed by the workbench, fed here too so the canvas does not need the panel
+  ensureEditorViews(workbenchDi, session);
+  useFeedProjectConfig();
   const { paletteSlot = DEFAULT_PALETTE_SLOT } = useSettings<ICanvasSettings>();
   const preview = useIsPreviewMode();
   // hosted in a dock? name OUR tab after the open document and report the draft's identity, so
@@ -780,9 +787,7 @@ function Canvas() {
   const bridgeId = previewBridgeIdOf(useComponent().reference);
   // a draft token for editing, an `r<rev>` token for the read-only inspection of a published revision
   const previewToken = state.revision != null ? `${state.pageName}.r${state.revision}` : `${state.pageName}.${state.draftId}`;
-  // a chosen language previews the page under its prefix — the same address a reader would use
-  const langPrefix = state.lang ? `/${state.lang}` : '';
-  const src = `${langPrefix}${pattern}?previewToken=${previewToken}&editorBridge=${bridgeId}`;
+  const src = `${pattern}?previewToken=${previewToken}&editorBridge=${bridgeId}`;
   const frameKey = `${src}#${rebuilds}#${restarts}`;
   const { boxes, slots, viewport, hoveredId, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick, onHover);
   // the modifier is watched on BOTH sides of the boundary: the preview realm stamps it on its
@@ -816,10 +821,14 @@ function Canvas() {
      */
   useEffect(() => {
     if (!connected || !state.doc || !fitsRealm()) return;
-    // the preview shows the chosen language, like the server render under its prefix would:
-    // the overlay applied, the translations dropped — the realm never sees `i18n`
-    command({ t: 'page', page: state.lang ? localizeOverlay(state.doc, state.lang) : state.doc });
-  }, [connected, state.doc, state.lang, refsKey, command]);
+    command({ t: 'page', page: state.doc });
+  }, [connected, state.doc, refsKey, command]);
+
+  // the author's views of reference providers (i18n: the language being edited) reach the
+  // preview's own store — references there resolve in them, without a reload
+  useEffect(() => {
+    if (connected) command({ t: 'views', views: state.views });
+  }, [connected, state.views, command]);
 
   /**
      * …and the one case that cannot be pushed: a block of a type this realm never loaded. The frame
@@ -1221,6 +1230,7 @@ function Canvas() {
             ) : null}
           </div>
         </div>
+        {!preview && state.doc ? <ProviderChromes doc={state.doc} /> : null}
       </div>
     </div>
   );

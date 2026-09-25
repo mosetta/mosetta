@@ -170,9 +170,10 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
   });
 
   it('server HTML: rendered node present, hole absent, ssrRendered stamped, action data + cache', () => {
-    // judge by the RENDERED #root slice — the #pageContent JSON legitimately carries the whole doc
+    // judge by the RENDERED #root slice — the #pageContent JSON (appended after it) legitimately
+    // carries the whole doc
     const rootStart = serverHtml.indexOf('<div id="root"');
-    const serverRoot = serverHtml.slice(rootStart, serverHtml.indexOf('</body>', rootStart));
+    const serverRoot = serverHtml.slice(rootStart, serverHtml.indexOf('<script id="pageContent"', rootStart));
     expect(serverRoot.includes('hydra-server'), 'server rendered the effective-ssr node').toBeTruthy();
     expect(!serverRoot.includes('hole-client'), 'the ssr:false branch is a HOLE in server HTML').toBeTruthy();
     expect(serverHtml.includes('"ssrRendered":true'), 'the envelope says the server actually rendered').toBeTruthy();

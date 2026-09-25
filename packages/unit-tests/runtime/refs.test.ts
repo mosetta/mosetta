@@ -1,7 +1,7 @@
 // References in settings: the value shape, and where a reference finds its provider — lexically,
 // by the document, whatever order things render in.
 import { describe, expect, it } from 'vitest';
-import { documentOf, findRefProvider, isRefValue, parseRef, resolveRefs } from '../../runtime/src/client/refs';
+import { documentOf, findRefProvider, isRefValue, parseRef, reachableRefProviders, resolveRefs } from '../../runtime/src/client/refs';
 import type { IRefProviderDeclaration, IRefTreeNode } from '../../runtime/src/client/refs';
 
 const I18N = '_ns_i18n_t_component_n_i18n_v_1';
@@ -63,5 +63,15 @@ describe('findRefProvider', () => {
     expect(documentOf('body')).toBe('');
     expect(findRefProvider(root, 'n1/hdr', 'i18n', declarationOf)?.node.id).toBe('n1/i18n');
     expect(findRefProvider(root, 'body', 'i18n', declarationOf)?.node.id).toBe('i18n');
+  });
+});
+
+describe('reachableRefProviders', () => {
+  it('lists every reachable provider once per name, nearest first', () => {
+    const OTHER = '_ns_x_t_component_n_other_v_1';
+    const other: IRefProviderDeclaration = { name: 'other', refs: store.refs };
+    const decl = (reference: string) => (reference === OTHER ? other : declarationOf(reference));
+    const root = n('root', BOX, [n('far', I18N), n('o', OTHER), n('box', BOX, [n('near', I18N), n('t1', TEXT)])]);
+    expect(reachableRefProviders(root, 't1', decl).map((p) => p.node.id)).toEqual(['near', 'o']);
   });
 });

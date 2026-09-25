@@ -21,9 +21,6 @@ import { createSsrModule } from '@distrojs/server/ssr';
 import { FULL_APP_PREVIEW } from '@distrojs/runtime/client';
 import type { IShellRequest, ISsrModule } from '@distrojs/server/ssr';
 
-// embed JSON safely inside <script> (prevent </script> / <!-- breakout)
-const safeJson = (v: unknown): string => JSON.stringify(v).replace(/</g, '\\u003c');
-
 const raw = (html: string) => ({ dangerouslySetInnerHTML: { __html: html } });
 
 /**
@@ -50,24 +47,6 @@ function headTagsElement(request: IShellRequest) {
   return createElement(Suspense, { fallback: null }, createElement(HeadTags, null));
 }
 
-/**
- * #pageContent, serialized LAST: behind the same settle signal as the head tags, so every node
- * that declared what of its settings ships (useShippedSettings) has rendered by then. It stays
- * where the boot order wants it — before the loader, which reads it synchronously.
- */
-function envelopeElement(request: IShellRequest) {
-  let settled = false;
-  const waiting = request.waitHead().then(() => {
-    settled = true;
-  });
-  const PageContent = () => {
-    // eslint-disable-next-line @typescript-eslint/only-throw-error -- Suspense protocol
-    if (!settled) throw waiting;
-    return createElement('script', { id: 'pageContent', type: 'application/json', ...raw(safeJson(request.shippedEnvelope())) });
-  };
-  return createElement(Suspense, { fallback: null }, createElement(PageContent, null));
-}
-
 /** the `<html>` shell: boot data in, an element tree out */
 function shellElement(request: IShellRequest) {
   const { envelope, boot, preview } = request;
@@ -77,20 +56,9 @@ function shellElement(request: IShellRequest) {
   const meta = (envelope as { meta?: { title?: unknown; description?: unknown } }).meta;
   const title = typeof meta?.title === 'string' && meta.title ? meta.title : 'distrojs';
   const description = typeof meta?.description === 'string' && meta.description ? meta.description : null;
-  const { scriptEntries } = boot;
-  // boot order matters: #pageContent BEFORE the loader (the resolver prolog reads it
-  // synchronously), entries after the loader (processed on DOMContentLoaded). Boot artifacts live
-  // in version-qualified module folders — immutable URLs, no ?v=. No script facet on the root →
-  // no boot scripts at all (the page data is still embedded).
-  const bootTags = [
-    envelopeElement(request),
-    ...(scriptEntries
-      ? [
-        createElement('script', { src: `${base}modules/${scriptEntries.loaderId}/system.js` }),
-        ...scriptEntries.entryIds.map((id) => createElement('script', { type: 'systemjs-module', src: `${base}modules/${id}/${id}.js` })),
-      ]
-      : []),
-  ];
+  // #pageContent and the boot scripts are NOT here: the engine appends them at the end of <body>
+  // once the render finished, so the envelope carries what every node declared it ships
+  // (useShippedSettings) — see the engine's withBootTail
   // the root gets the envelope as its tree and the channel in its props — head writes and action
   // counting from anywhere below reach the engine's per-request channel that way
   // a PREVIEW is a preview on the server too: the realm mark below reaches only the browser's
@@ -123,7 +91,6 @@ function shellElement(request: IShellRequest) {
       // the flag must exist BEFORE any boot script runs — ModuleTreeRoot reads it to wrap the tree
       // in ProvidePreview (the whole iframe realm is a preview)
       preview ? createElement('script', raw('window.__distrojsPreview=true')) : null,
-      ...bootTags,
     ),
     createElement('body', null, createElement('div', { id: 'root' }, appElement)),
   );

@@ -79,8 +79,6 @@ export interface IModuleTreeNodeDoc {
   /** effective-ssr flag (SSR epic): true on the ROOT enables server rendering; false opts a
    * branch out (not re-enablable deeper — no islands); absent → inherit */
   readonly ssr?: boolean;
-  /** the node's text settings in other languages: `i18n[lang][field]` (see i18n.ts) */
-  readonly i18n?: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
 
 // What was done to a page tree — the unit the draft's history is made of. One entry per mutation,
@@ -127,8 +125,6 @@ export interface IPageMeta {
   readonly image?: string;
   /** ISO date (YYYY-MM-DD) — what an article list sorts by */
   readonly date?: string;
-  /** title/description in other languages */
-  readonly i18n?: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
 
 export interface IPageDoc extends IModuleTreeNodeDoc, Partial<IDraftFields> {

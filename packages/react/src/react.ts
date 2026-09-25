@@ -16,6 +16,7 @@ export * from './hooks/usePage';
 export * from './hooks/useRoute';
 export * from './hooks/usePreviewType';
 export * from './hooks/useSettingsDraft';
+export * from './hooks/useEditorContracts';
 export * from './hooks/useMediaUpload';
 export * from './hooks/useModule';
 export * from './hooks/useAddToHead';

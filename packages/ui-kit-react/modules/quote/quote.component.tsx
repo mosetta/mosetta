@@ -14,6 +14,8 @@ export default defineComponentModule<IQuoteSettings>({
     return <Blockquote className="dui-root"
                        cite={cite || undefined}>{children}</Blockquote>;
   },
+  // may be linked to a provider (i18n) instead of holding the text itself
+  bindable: ['cite'],
   defaultSettings() {
     return { cite: '' };
   },

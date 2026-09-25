@@ -9,10 +9,8 @@ export interface IRouteMatch {
   readonly pattern: string;
   readonly params: Readonly<Record<string, string | string[]>>;
   readonly query: Readonly<Record<string, string>>;
-  /** the language the page renders in (ISO 639-1); the default when the URL names none */
+  /** the language the address names (ISO 639-1); the project's default when the URL names none */
   readonly lang?: string;
-  /** false when this language lacks translations for some of the page's strings (default text shown) */
-  readonly translated?: boolean;
 }
 
 export interface IPage extends IModuleTreeNode {

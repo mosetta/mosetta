@@ -90,13 +90,11 @@ describe('router strategies (domain packages)', () => {
   // an article list: its entries are filled by the strategy from the route table and the metas
   const LIST = '_ns_distrojs-blog_t_component_n_articleList_v_0_0_1';
   const INDEX = { id: 'index', reference: APP, pattern: '/post', children: [{ id: 'l', reference: LIST, children: [], settings: { prefix: '/post', limit: 10 } }] };
-  // a page with translations: one tree, the overlays on the nodes and the meta
+  // a page served in every language of the project: the words are its own business (a provider
+  // block reads route.lang) — the strategy only strips the language from the address
   const LOC = {
-    id: 'loc', reference: APP, pattern: '/loc', meta: { title: 'Hello', i18n: { ru: { title: 'Привет' } } },
-    children: [
-      { id: 't1', reference: HERO, settings: { text: 'One', align: 'left' }, i18n: { ru: { text: 'Один' } }, children: [] },
-      { id: 't2', reference: HERO, settings: { text: 'Two' }, children: [] },
-    ],
+    id: 'loc', reference: APP, pattern: '/loc',
+    children: [{ id: 't1', reference: HERO, settings: { text: { $ref: 'i18n/t1' } }, children: [] }],
   };
   const LANGUAGES = { languages: ['en', 'ru'], defaultLanguage: 'en' };
   const state = { pages: [
@@ -228,22 +226,13 @@ describe('router strategies (domain packages)', () => {
     ]);
   });
 
-  it('serves one page in every language: the prefix picks the language, the doc is localized, the key names it', async () => {
+  it('serves one page in every language: the prefix is stripped for matching, the page itself is untouched', async () => {
     const ru = parseWireVerdict(await route('/ru/loc'));
-    expect(ru.isolate.cacheId, 'a localized doc is another isolate constant').toBe('shell:loc:1~ru');
-    expect(ru.isolate.data.PAGE.children.map((c) => c.settings.text), 'the overlay where it exists, the original where not').toEqual(['Один', 'Two']);
-    expect(ru.isolate.data.PAGE.children[0].settings.align, 'other settings stay').toBe('left');
-    expect(ru.isolate.data.PAGE.meta, 'the meta localizes too, i18n never ships').toEqual({ title: 'Привет' });
-    expect(ru.isolate.data.PAGE.children.some((c) => 'i18n' in c)).toBe(false);
-    expect(ru.isolate.data.TRANSLATED, 'one string lacks a translation').toBe(false);
-    expect(ru.isolate.data.LANGUAGES).toEqual(LANGUAGES);
-    // no route match is not the language's fault: the isolate matches per request, the strategy
-    // only strips the prefix — the default language keeps the plain key
+    expect(ru.isolate.cacheId, 'one isolate per revision — the language lives in the request').toBe('shell:loc:1');
+    expect(ru.isolate.data.PAGE, 'the document as stored: references stay references').toEqual(LOC);
+    expect(ru.isolate.data.LANGUAGES, 'the isolate learns the languages to read route.lang per request').toEqual(LANGUAGES);
     const en = parseWireVerdict(await route('/loc'));
     expect(en.isolate.cacheId).toBe('shell:loc:1');
-    expect(en.isolate.data.PAGE.children.map((c) => c.settings.text)).toEqual(['One', 'Two']);
-    expect(en.isolate.data.PAGE.meta).toEqual({ title: 'Hello' });
-    expect(en.isolate.data.TRANSLATED).toBe(true);
     expect(!('ROUTE' in en.isolate.data), 'the match is per request — never an isolate constant').toBeTruthy();
     // an unknown prefix is a path like any other → the router's own 404
     const verdict = parseWireVerdict(await route('/de/loc'));

@@ -12,6 +12,8 @@ export default defineComponentModule<IItemSettings>({
     const { text } = useSettings<IItemSettings>();
     return <ListItem className="dui-root"><Inline text={text} /></ListItem>;
   },
+  // may be linked to a provider (i18n) instead of holding the text itself
+  bindable: ['text'],
   defaultSettings() {
     return { text: 'List item' };
   },

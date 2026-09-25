@@ -552,12 +552,6 @@ function RouteItem({ route, match, expanded, highlighted, onToggle, opener, regi
               {publish.serverData.code}
             </div>
           )}
-          {publish.isSuccess() && publish.serverData.ok && Object.keys(publish.serverData.untranslated ?? {}).length > 0 && (
-            <div className="pages-panel__hint"
-                 data-publish-untranslated={Object.keys(publish.serverData.untranslated).join(',')}>
-              Published. Untranslated: {Object.entries(publish.serverData.untranslated).map(([lang, n]) => `${lang} ${n}`).join(', ')}
-            </div>
-          )}
         </div>
       ) : null}
     </li>

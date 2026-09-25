@@ -31,9 +31,6 @@ export function createContentSchemas(z: typeof Z) {
     title: z.string().max(200).optional(),
   };
 
-  // translations: language → field → text; declared, or a save would strip them
-  const i18n = z.record(z.string().regex(/^[a-z]{2}(-[a-z]{2})?$/), z.record(z.string(), z.string()));
-
   const treeNode: Z.ZodType<IModuleTreeNodeDoc> = z.lazy(() => z.object({
     id: z.string().min(1),
     reference: canonicalReference,
@@ -43,7 +40,6 @@ export function createContentSchemas(z: typeof Z) {
     // effective-ssr flag (SSR epic stage 4) — zod strips unknown keys, so the field MUST be
     // declared or every save silently loses it
     ssr: z.boolean().optional(),
-    i18n: i18n.optional(),
   }));
 
   // what a page says about itself (head tags, list entries): declared so a save keeps it
@@ -52,7 +48,6 @@ export function createContentSchemas(z: typeof Z) {
     description: z.string().max(1000).optional(),
     image: z.string().max(2000).optional(),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD').optional(),
-    i18n: i18n.optional(),
   });
 
   const pageBody = z.object({

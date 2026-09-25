@@ -14,11 +14,38 @@ import { useDi } from './di';
 // this binding's reader; another binding writes its own.
 export const SETTINGS_DRAFT_TOKEN = new SingleDiToken<ISettingsDraftContract>('SETTINGS_DRAFT_TOKEN');
 
-/** the draft as the HOST provides it: a store, in the shape everything else in this codebase uses */
+/** how one setting stands against references (see useSettingsBinding) */
+export interface IFieldBinding {
+  /** the provider this field reads from; null while it holds a literal */
+  readonly provider: string | null;
+  /** the providers this node can reach — what the field could be bound to */
+  readonly providers: readonly string[];
+}
+
+/**
+ * The draft as the HOST provides it: a store, in the shape everything else in this codebase uses.
+ * The snapshot carries settings with references RESOLVED, and `update` of a field bound to a
+ * provider writes through to the provider — a form edits values, never references. The optional
+ * members are the reference-aware part; a host that knows no references leaves them out.
+ */
 export interface ISettingsDraftContract<TSettings = Record<string, unknown>> {
   snapshot(): TSettings;
   subscribe(listener: () => void): () => void;
   update(patch: Partial<TSettings>): void;
+  binding?(field: string): IFieldBinding;
+  /** the field becomes a reference to a fresh key of `provider`, holding its current value */
+  bind?(field: string, provider: string): void;
+  /** the field becomes a literal again, holding the value it showed in the original */
+  unbind?(field: string): void;
+  /**
+   * For a PROVIDER's own form: every literal a block in its scope declares `bindable` becomes a
+   * reference to it. Resolves with how many fields were bound.
+   */
+  bindScope?(): Promise<number>;
+  /** for a PROVIDER's own form: the keys of its values that some block in its scope references */
+  usedKeys?(): readonly string[];
+  /** the id of the node the draft is about right now — a long operation checks it did not move */
+  node?(): string | null;
 }
 
 /** the draft as a FORM consumes it — unchanged, so no facet had to be touched */

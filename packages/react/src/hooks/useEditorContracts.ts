@@ -1,0 +1,120 @@
+import { useCallback, useRef, useSyncExternalStore } from 'react';
+import { SingleDiToken } from '@distrojs/di';
+import { PARENT_DI_TOKEN } from '@distrojs/runtime/client';
+import { useDi } from './di';
+import { useSettings } from './NodeContext';
+import { SETTINGS_DRAFT_TOKEN } from './useSettingsDraft';
+import type { IFieldBinding, ISettingsDraftContract } from './useSettingsDraft';
+
+// What a workbench exposes to the editor facets it mounts, beside the settings draft — each a
+// named token in the workbench's own container, read through the parent door, each optional:
+// a facet shown by a host that offers none simply goes without.
+
+/** a field's binding, and the two things a form may do about it */
+export interface ISettingsBinding extends IFieldBinding {
+  bind(provider: string): void;
+  unbind(): void;
+}
+
+const NO_BINDING: IFieldBinding = { provider: null, providers: [] };
+
+function useDraftContract(): ISettingsDraftContract | null {
+  const parent = useDi(PARENT_DI_TOKEN);
+  return parent?.hasByToken(SETTINGS_DRAFT_TOKEN) ? parent.getByToken(SETTINGS_DRAFT_TOKEN) : null;
+}
+
+/**
+ * How `field` of the edited node stands against references — for a form that wants to show it
+ * (a "linked to i18n" mark) or change it. Null when the host knows no references.
+ */
+export function useSettingsBinding(field: string): ISettingsBinding | null {
+  const contract = useDraftContract();
+  const last = useRef<IFieldBinding>(NO_BINDING);
+  const snapshot = useCallback(() => {
+    const next = contract?.binding?.(field) ?? NO_BINDING;
+    const prev = last.current;
+    // the store contract wants a stable object while nothing changed
+    if (prev.provider === next.provider && prev.providers.join('|') === next.providers.join('|')) return prev;
+    last.current = next;
+    return next;
+  }, [contract, field]);
+  const subscribe = useCallback((listener: () => void) => contract?.subscribe(listener) ?? (() => {}), [contract]);
+  const binding = useSyncExternalStore(subscribe, snapshot, snapshot);
+  if (!contract?.binding) return null;
+  return {
+    ...binding,
+    bind: (provider) => contract.bind?.(field, provider),
+    unbind: () => contract.unbind?.(field),
+  };
+}
+
+/** a PROVIDER form's reach over its scope; null when the host offers none */
+export interface IProviderScope {
+  bindScope(): Promise<number>;
+  usedKeys(): readonly string[];
+  /** the provider's settings as they are NOW — after an await, the render's copy is stale */
+  settings(): Record<string, unknown>;
+  /** the node the draft is about now; a long operation stops when the author picked another */
+  node(): string | null;
+}
+
+export function useProviderScope(): IProviderScope | null {
+  const contract = useDraftContract();
+  if (!contract?.bindScope || !contract.usedKeys || !contract.node) return null;
+  return { bindScope: contract.bindScope, usedKeys: contract.usedKeys, settings: contract.snapshot, node: contract.node };
+}
+
+/**
+ * The views the editor chose for providers, by provider name — i18n: which language is being
+ * edited. Editor state, never document: the canvas previews it, forms read and write through it.
+ */
+export interface IEditorViewsContract {
+  snapshot(): Readonly<Record<string, unknown>>;
+  subscribe(listener: () => void): () => void;
+  set(name: string, view: unknown): void;
+}
+
+export const EDITOR_VIEWS_TOKEN = new SingleDiToken<IEditorViewsContract>('EDITOR_VIEWS_TOKEN');
+
+const NO_VIEWS: Readonly<Record<string, unknown>> = Object.freeze({});
+const NO_SUBSCRIPTION = () => () => {};
+
+/** one provider's view and its setter; null when the host keeps no views */
+export function useEditorView<TView>(name: string): { view: TView | null; set(view: TView | null): void } | null {
+  const parent = useDi(PARENT_DI_TOKEN);
+  const contract = parent?.hasByToken(EDITOR_VIEWS_TOKEN) ? parent.getByToken(EDITOR_VIEWS_TOKEN) : null;
+  const snapshot = useCallback(() => contract?.snapshot() ?? NO_VIEWS, [contract]);
+  const views = useSyncExternalStore(contract?.subscribe ?? NO_SUBSCRIPTION, snapshot, snapshot);
+  if (!contract) return null;
+  return { view: (views[name] as TView | undefined) ?? null, set: (view) => contract.set(name, view) };
+}
+
+/**
+ * The project's content config (`config.json`) as the host read it — which languages its
+ * addresses serve, and whatever else a project-wide block wants to know. Null until read, or
+ * when the host offers none.
+ */
+export interface IProjectConfigContract {
+  snapshot(): Readonly<Record<string, unknown>> | null;
+  subscribe(listener: () => void): () => void;
+}
+
+export const EDITOR_PROJECT_CONFIG_TOKEN = new SingleDiToken<IProjectConfigContract>('EDITOR_PROJECT_CONFIG_TOKEN');
+
+export function useProjectConfig(): Readonly<Record<string, unknown>> | null {
+  const parent = useDi(PARENT_DI_TOKEN);
+  const contract = parent?.hasByToken(EDITOR_PROJECT_CONFIG_TOKEN) ? parent.getByToken(EDITOR_PROJECT_CONFIG_TOKEN) : null;
+  const snapshot = useCallback(() => contract?.snapshot() ?? null, [contract]);
+  return useSyncExternalStore(contract?.subscribe ?? NO_SUBSCRIPTION, snapshot, snapshot);
+}
+
+/**
+ * Where the host mounted this editor facet: `settings` — the node's settings form; `chrome` — a
+ * provider's standing control in the corner of the canvas (i18n's language switch). The host
+ * says it in the facet node's own settings.
+ */
+export type TEditorPlacement = 'settings' | 'chrome';
+
+export function useEditorPlacement(): TEditorPlacement {
+  return useSettings<{ placement?: TEditorPlacement }>().placement ?? 'settings';
+}

@@ -117,6 +117,8 @@ export type TPreviewCommand
   = | { readonly t: 'armed'; readonly armed: boolean }
   | { readonly t: 'measure' }
   | { readonly t: 'reveal'; readonly nodeId: string }
+  /** the views the editor chose for reference providers (i18n: the language being edited) */
+  | { readonly t: 'views'; readonly views: Readonly<Record<string, unknown>> }
   /**
    * The tree as the editor now holds it, rendered in place of the one the preview booted with.
    * Only ever sent while the MODULE SET is unchanged: a block of a type this realm never loaded

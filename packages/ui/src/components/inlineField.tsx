@@ -13,6 +13,21 @@ export interface IInlineFieldProps extends Omit<TextareaHTMLAttributes<HTMLTextA
   readonly focusOnMount?: boolean;
   /** how a link's target is asked for; default: window.prompt */
   readonly askHref?: () => string | null;
+  /**
+   * The field's standing against REFERENCES, when the form knows it: the text may come from a
+   * provider (i18n) rather than being written here. Shown as a mark with the one action that
+   * makes sense — link to a provider the block can reach, or unlink back to plain text.
+   */
+  readonly binding?: IInlineFieldBinding | null;
+}
+
+export interface IInlineFieldBinding {
+  /** the provider the text comes from; null while the text is written here */
+  readonly provider: string | null;
+  /** the providers the block can reach */
+  readonly providers: readonly string[];
+  bind(provider: string): void;
+  unbind(): void;
 }
 
 type TMark = { readonly kind: 'bold' | 'italic' | 'link'; readonly label: string; readonly title: string };
@@ -32,7 +47,42 @@ export function wrapSelection(value: string, start: number, end: number, kind: T
   return { next: value.slice(0, start) + wrapped + value.slice(end), caret: start + wrapped.length };
 }
 
-export function InlineField({ value, onValueChange, focusOnMount, askHref, className, ...props }: IInlineFieldProps) {
+const MARK_CLASS = 'dui:inline-flex dui:h-7 dui:min-w-7 dui:items-center dui:justify-center dui:rounded-md dui:border dui:border-input dui:px-2 dui:text-xs dui:font-semibold dui:hover:bg-accent';
+
+function BindingMark({ binding }: { binding: IInlineFieldBinding }) {
+  if (binding.provider) {
+    return (
+      <span className="dui:ml-auto dui:inline-flex dui:items-center dui:gap-1 dui:text-xs dui:text-muted-foreground"
+            data-inline-binding={binding.provider}>
+        linked · {binding.provider}
+        <button type="button"
+                className={MARK_CLASS}
+                title="Unlink: keep the text here, as it reads in the original"
+                data-inline-unbind
+                onClick={() => binding.unbind()}>
+          unlink
+        </button>
+      </span>
+    );
+  }
+  if (!binding.providers.length) return null;
+  return (
+    <span className="dui:ml-auto dui:inline-flex dui:items-center dui:gap-1">
+      {binding.providers.map((provider) => (
+        <button key={provider}
+                type="button"
+                className={MARK_CLASS}
+                title={`Link this text to ${provider}`}
+                data-inline-bind={provider}
+                onClick={() => binding.bind(provider)}>
+          link · {provider}
+        </button>
+      ))}
+    </span>
+  );
+}
+
+export function InlineField({ value, onValueChange, focusOnMount, askHref, binding, className, ...props }: IInlineFieldProps) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (focusOnMount) ref.current?.focus();
@@ -69,7 +119,7 @@ export function InlineField({ value, onValueChange, focusOnMount, askHref, class
         {MARKS.map((mark) => (
           <button key={mark.kind}
                   type="button"
-                  className="dui:inline-flex dui:h-7 dui:min-w-7 dui:items-center dui:justify-center dui:rounded-md dui:border dui:border-input dui:px-2 dui:text-xs dui:font-semibold dui:hover:bg-accent"
+                  className={MARK_CLASS}
                   title={mark.title}
                   aria-label={mark.title}
                   data-inline-mark={mark.kind}
@@ -78,6 +128,7 @@ export function InlineField({ value, onValueChange, focusOnMount, askHref, class
             {mark.label}
           </button>
         ))}
+        {binding ? <BindingMark binding={binding} /> : null}
       </div>
       <textarea ref={ref}
                 className={cn(
@@ -86,7 +137,7 @@ export function InlineField({ value, onValueChange, focusOnMount, askHref, class
                   className,
                 )}
                 rows={1}
-                value={value}
+                value={value ?? ''}
                 onChange={(e) => onValueChange(e.target.value)}
                 {...props} />
     </div>

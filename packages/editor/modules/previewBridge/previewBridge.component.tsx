@@ -8,7 +8,7 @@
 import { defineComponentModule } from '@distrojs/react';
 import { useComponent, usePreviewType, PALETTE_PREVIEW } from '@distrojs/react';
 import { useDi } from '@distrojs/react';
-import { PAGE_MANAGER_TOKEN } from '@distrojs/runtime/client';
+import { PAGE_MANAGER_TOKEN, REF_VIEWS_TOKEN } from '@distrojs/runtime/client';
 import { useEffect } from 'react';
 import { PreviewAgent, withAgentNode } from './previewAgent';
 import { previewBridgeIdOf } from './previewBridgeCommon';
@@ -30,6 +30,8 @@ function BridgeLive() {
   // the page MANAGER is how a new tree reaches a mounted application: the editor sends the tree
   // it holds, this puts it where the root component reads from, and react does the rest
   const pageManager = useDi(PAGE_MANAGER_TOKEN);
+  // the editor's views of reference providers land in the store every application is born with
+  const views = useDi(REF_VIEWS_TOKEN);
   // this module's own full name — the node to carry over every incoming tree
   const self = previewBridgeIdOf(useComponent().reference);
 
@@ -38,10 +40,11 @@ function BridgeLive() {
       applyPage: (page) => pageManager.setCurrentPage(
         withAgentNode(pageManager.getCurrentPage(), page, self),
       ),
+      applyViews: (next) => views.set(next),
     });
     agent.start();
     return () => agent.stop();
-  }, [pageManager, self]);
+  }, [pageManager, views, self]);
   return null;
 }
 

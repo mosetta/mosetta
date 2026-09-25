@@ -7,7 +7,6 @@ import type { IModuleTreeNodeDoc, IPageMeta } from './model';
 
 export type { IPageMeta } from './model';
 import { UNIT_ID_SEPARATOR } from './units';
-import { localizedMeta } from './i18n';
 
 /** the block any distribution ships under this name receives entries */
 export const isArticleListReference = (reference: string): boolean => /_t_component_n_articleList_v_/.test(reference);
@@ -31,8 +30,8 @@ export interface IArticleSource {
 
 const DEFAULT_LIMIT = 50;
 
-/** the entries a list with these settings shows: under the prefix, newest first, capped; metas in `lang` */
-export async function articleEntries(settings: Record<string, unknown> | undefined, source: IArticleSource, lang?: string): Promise<IArticleEntry[]> {
+/** the entries a list with these settings shows: under the prefix, newest first, capped */
+export async function articleEntries(settings: Record<string, unknown> | undefined, source: IArticleSource): Promise<IArticleEntry[]> {
   // the prefix is a FOLDER: `/blog/` holds the articles, `/blog` itself is the index and is not one
   const raw = typeof settings?.prefix === 'string' && settings.prefix.startsWith('/') ? settings.prefix : '/';
   const prefix = raw.endsWith('/') ? raw : `${raw}/`;
@@ -41,8 +40,7 @@ export async function articleEntries(settings: Record<string, unknown> | undefin
     .filter((r) => r.pattern.startsWith(prefix) && !r.pattern.startsWith(LAYOUTS_PREFIX));
   const entries: IArticleEntry[] = [];
   for (const route of routes) {
-    const raw = (await source.meta(route.name, route.rev)) ?? {};
-    const meta = lang ? localizedMeta(raw, lang) : raw;
+    const meta = (await source.meta(route.name, route.rev)) ?? {};
     entries.push({
       pattern: route.pattern,
       name: route.name,
@@ -57,11 +55,11 @@ export async function articleEntries(settings: Record<string, unknown> | undefin
 }
 
 /** every article-list block in the tree gets its entries — the page's own blocks and a layout's chrome alike */
-export async function enrichArticleLists(doc: IModuleTreeNodeDoc, source: IArticleSource, lang?: string): Promise<IModuleTreeNodeDoc> {
+export async function enrichArticleLists(doc: IModuleTreeNodeDoc, source: IArticleSource): Promise<IModuleTreeNodeDoc> {
   const walk = async (node: IModuleTreeNodeDoc): Promise<IModuleTreeNodeDoc> => {
     const children = await Promise.all((node.children ?? []).map(walk));
     if (!isArticleListReference(node.reference)) return { ...node, children };
-    return { ...node, children, settings: { ...(node.settings ?? {}), entries: await articleEntries(node.settings, source, lang) } };
+    return { ...node, children, settings: { ...(node.settings ?? {}), entries: await articleEntries(node.settings, source) } };
   };
   return walk(doc);
 }

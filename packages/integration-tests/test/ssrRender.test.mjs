@@ -125,7 +125,8 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     const res = await ssr.fetch(new Request(`${requestOrigin}/`), ENV);
     expect(res.status).toBe(200);
     const html = await res.text();
-    const root = html.slice(html.indexOf('<div id="root"'), html.indexOf('</body>'));
+    // #root ends where the engine's boot tail begins (the envelope, then the loader)
+    const root = html.slice(html.indexOf('<div id="root"'), html.indexOf('<script id="pageContent"'));
     expect(root.includes('hello-box') && root.includes('Hello from distrojs'),
       'the hello module\'s markup is INSIDE #root — real server render, not a shell').toBeTruthy();
     expect(root.includes('ssr-greetings'), 'node-settings flow through the server render').toBeTruthy();
@@ -211,7 +212,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     };
     const env = { PROVIDERS, CONTENT_PROVIDER, PAGE: { ...PAGE, id: 'prev' }, PREVIEW: true };
     const first = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.draft-seven7`), env)).text();
-    const firstRoot = first.slice(first.indexOf('<div id="root"'), first.indexOf('<script src=', first.indexOf('<div id="root"')));
+    const firstRoot = first.slice(first.indexOf('<div id="root"'), first.indexOf('<script id="pageContent"', first.indexOf('<div id="root"')));
     expect(firstRoot.includes('ssr-greetings'), 'preview renders the draft SERVER-SIDE (same ssr flow)').toBeTruthy();
     expect(firstRoot.includes('action-answer=srv-answer'), 'preview executes actions too (WYSIWYG)').toBeTruthy();
     expect(first.includes('window.__distrojsPreview=true'), 'preview mark still present').toBeTruthy();
@@ -254,7 +255,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     const attached = envelope.children[envelope.children.length - 1];
     expect(attached.reference, 'the agent is the root\'s last child').toBe(BRIDGE);
     expect(attached.ssr, 'opted out of server rendering — a browser-only agent').toBe(false);
-    expect(editable.slice(editable.indexOf('<div id="root"')).includes(BRIDGE),
+    expect(editable.slice(editable.indexOf('<div id="root"'), editable.indexOf('<script id="pageContent"')).includes(BRIDGE),
       'nothing of the agent is server-rendered into #root').toBeFalsy();
     expect(Object.keys(envelope.catalog).includes(BRIDGE),
       'the agent is in the envelope\'s closure slice — the browser will load it').toBeTruthy();
