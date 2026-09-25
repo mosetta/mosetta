@@ -29,7 +29,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     ssr: true,
     children: [
       { id: 'n1', reference: HELLO, children: [], settings: { greeting: 'ssr-greetings' } },
-      { id: 'n2', reference: HEADMETA, children: [], settings: { content: 'ssr-meta-content' } },
+      { id: 'n2', reference: HEADMETA, children: [], settings: { content: 'ssr-meta-content', note: 'stays-on-the-server' } },
       { id: 'n3', reference: ACTIONDEMO, children: [], settings: {} },
     ],
   };
@@ -133,6 +133,11 @@ describe('SSR render stage 3 (real server render into #root)', () => {
       'asset URL resolved via the substituted import.meta.url (provider URL, workerd has none)').toBeTruthy();
     expect(html.includes('id="pageContent"') && html.includes('"hostBase"'),
       'shell envelope intact around the rendered app').toBeTruthy();
+    const envelope = JSON.parse(html.slice(html.indexOf('>', html.indexOf('id="pageContent"')) + 1, html.indexOf('</script>', html.indexOf('id="pageContent"'))));
+    expect(envelope.children.find((c) => c.id === 'n2').settings,
+      'useShippedSettings: the envelope carries what the node declared, serialized after the render').toEqual({ content: 'ssr-meta-content' });
+    expect(html.indexOf('id="pageContent"') < html.indexOf('/system.js'),
+      'the envelope still precedes the loader (read synchronously by it)').toBeTruthy();
     // new-style boot — the loader rides the root script facet's folder on the PROVIDER
     // (immutable URL, no ?v=), the content-store runtime files are gone from the shell
     expect(html.includes(`${origin}modules/_ns_renderfx_t_script_n_main_v_0_0_1/system.js`),

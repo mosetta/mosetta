@@ -1,5 +1,5 @@
 import type { IModuleTreeNode } from '@distrojs/core';
-import type { IMountPreview, ISsrRenderChannel } from '@distrojs/runtime/client';
+import type { IMountPreview, IRefProviderDeclaration, ISsrRenderChannel } from '@distrojs/runtime/client';
 import type { Constructable, DiContainer } from '@distrojs/di';
 import type { FC } from 'react';
 
@@ -9,6 +9,17 @@ export interface IWithComponent<T = {}> {
 
 export interface IComponentModule<TSettings> extends IWithComponent {
   readonly defaultSettings: () => TSettings;
+  /**
+   * This block HANDS OUT values other blocks' settings may reference (`{ "$ref": "<name>/<key>" }`):
+   * a name and a pure adapter over this block's own settings. The page resolves references with
+   * it while rendering, the editor reads and writes through it.
+   */
+  readonly provides?: IRefProviderDeclaration<TSettings>;
+  /**
+   * The settings of this block that MAY hold a reference instead of a literal — the visible
+   * contract a provider's editor relies on when it binds a page's fields (i18n binds the texts).
+   */
+  readonly bindable?: readonly (keyof TSettings & string)[];
 }
 
 /**

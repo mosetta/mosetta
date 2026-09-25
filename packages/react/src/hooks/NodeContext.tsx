@@ -16,6 +16,7 @@ import { useDi } from './di';
 import { ProvidedContext } from '../utils/ProvidedContext';
 import { parseReference } from '../utils/moduleReference';
 import { previewSlots, slotKey, SlotMarker } from '../utils/previewSlots';
+import { useResolvedSettings } from './useResolvedSettings';
 
 export interface IProvidedChild {
   readonly slot: string;
@@ -106,8 +107,20 @@ export function useComponent(): { reference: IModuleReference } {
 // Node settings. NO merging with defaults here:
 // defaultSettings() is an EDITOR-side seed copied into node.settings at insertion; what the tree
 // carries is complete by contract. Absent settings (a node never touched by the editor) read as {}.
+const NO_SETTINGS: Record<string, unknown> = Object.freeze({});
+
+/**
+ * The node's settings as the block uses them: a setting that REFERENCES a value another block
+ * hands out (`{ "$ref": "i18n/k3" }`) arrives as that value — a block never sees the reference.
+ */
 export function useSettings<TSettings>(): TSettings {
-  return (useNodeState().node.settings ?? {}) as TSettings;
+  const { node } = useNodeState();
+  return useResolvedSettings(node.id, (node.settings ?? NO_SETTINGS)) as TSettings;
+}
+
+/** the node's settings exactly as the document holds them — references unresolved */
+export function useRawSettings<TSettings>(): TSettings {
+  return (useNodeState().node.settings ?? NO_SETTINGS) as TSettings;
 }
 
 /** the error a fallback renders for; undefined everywhere outside a fallback */

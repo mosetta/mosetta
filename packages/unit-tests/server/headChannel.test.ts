@@ -72,3 +72,23 @@ describe('HeadChannel collector', () => {
     expect(entries[0][1].html).toBe('second');
   });
 });
+
+describe('shipped settings', () => {
+  it('the channel keeps the last declaration per node', () => {
+    const ch = new HeadChannel(1000);
+    ch.shipSettings('a', { v: 1 });
+    ch.shipSettings('a', { v: 2 });
+    expect([...ch.shipped().entries()]).toEqual([['a', { v: 2 }]]);
+  });
+
+  it('withShippedSettings replaces declared nodes and copies only the paths that change', async () => {
+    const { withShippedSettings } = await import('../../server/src/ssr/shipped');
+    const untouched = { id: 'b', settings: { x: 1 }, children: [] };
+    const tree = { id: 'root', children: [{ id: 'a', settings: { keep: 1, drop: 2 }, children: [] }, untouched] };
+    const out = withShippedSettings(tree, new Map([['a', { keep: 1 }]]));
+    expect(out.children[0].settings).toEqual({ keep: 1 });
+    expect(out.children[1]).toBe(untouched);
+    expect(tree.children[0].settings).toEqual({ keep: 1, drop: 2 });
+    expect(withShippedSettings(tree, new Map())).toBe(tree);
+  });
+});

@@ -1,0 +1,67 @@
+// References in settings: the value shape, and where a reference finds its provider — lexically,
+// by the document, whatever order things render in.
+import { describe, expect, it } from 'vitest';
+import { documentOf, findRefProvider, isRefValue, parseRef, resolveRefs } from '../../runtime/src/client/refs';
+import type { IRefProviderDeclaration, IRefTreeNode } from '../../runtime/src/client/refs';
+
+const I18N = '_ns_i18n_t_component_n_i18n_v_1';
+const TEXT = '_ns_kit_t_component_n_text_v_1';
+const BOX = '_ns_kit_t_component_n_box_v_1';
+
+const store: IRefProviderDeclaration<{ values: Record<string, string> }> = {
+  name: 'i18n',
+  refs: {
+    read: (s, key) => s.values[key],
+    write: (s, key, value) => ({ values: { ...s.values, [key]: String(value) } }),
+    create: (s, value) => ({ settings: { values: { ...s.values, k9: String(value) } }, key: 'k9' }),
+  },
+};
+const declarationOf = (reference: string) => (reference === I18N ? store as unknown as IRefProviderDeclaration : null);
+
+const n = (id: string, reference: string, children: IRefTreeNode[] = [], settings?: Record<string, unknown>): IRefTreeNode => ({ id, reference, children, settings });
+
+describe('reference values', () => {
+  it('shape and address', () => {
+    expect(isRefValue({ $ref: 'i18n/k1' })).toBe(true);
+    expect(isRefValue('i18n/k1')).toBe(false);
+    expect(isRefValue(null)).toBe(false);
+    expect(parseRef('i18n/k1')).toEqual({ name: 'i18n', key: 'k1' });
+    expect(parseRef('i18n/a/b')).toEqual({ name: 'i18n', key: 'a/b' });
+    expect(parseRef('i18n')).toBeNull();
+    expect(parseRef('/k1')).toBeNull();
+  });
+
+  it('resolveRefs replaces top-level references and returns the same object when there are none', () => {
+    const plain = { a: 1 };
+    expect(resolveRefs(plain, () => 'x')).toBe(plain);
+    expect(resolveRefs({ a: 1, t: { $ref: 'i18n/k1' } }, () => 'hello')).toEqual({ a: 1, t: 'hello' });
+  });
+});
+
+describe('findRefProvider', () => {
+  it('a provider serves its siblings and everything under them', () => {
+    const root = n('root', BOX, [n('i18n', I18N), n('box', BOX, [n('t1', TEXT)])]);
+    expect(findRefProvider(root, 't1', 'i18n', declarationOf)?.node.id).toBe('i18n');
+    expect(findRefProvider(root, 't1', 'other', declarationOf)).toBeNull();
+  });
+
+  it('the nearest level wins; a wrapper provides to its own subtree', () => {
+    const root = n('root', BOX, [n('outer', I18N), n('inner', I18N, [n('t1', TEXT)]), n('t2', TEXT)]);
+    expect(findRefProvider(root, 't1', 'i18n', declarationOf)?.node.id).toBe('inner');
+    expect(findRefProvider(root, 't2', 'i18n', declarationOf)?.node.id).toBe('outer');
+  });
+
+  it('never crosses documents: a layout block reads the layout\'s provider, a page block the page\'s', () => {
+    // an expanded page: the layout's blocks carry the `n1/` prefix, the body keeps its own ids
+    const root = n('home', BOX, [
+      n('n1/i18n', I18N),
+      n('n1/hdr', TEXT),
+      n('n1/out', BOX, [n('body', TEXT)]),
+      n('i18n', I18N),
+    ]);
+    expect(documentOf('n1/hdr')).toBe('n1');
+    expect(documentOf('body')).toBe('');
+    expect(findRefProvider(root, 'n1/hdr', 'i18n', declarationOf)?.node.id).toBe('n1/i18n');
+    expect(findRefProvider(root, 'body', 'i18n', declarationOf)?.node.id).toBe('i18n');
+  });
+});

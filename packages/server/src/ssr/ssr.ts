@@ -32,6 +32,7 @@ import type { TCatalog } from '../scriptEntries';
 import type { IBrowserBoot } from '../scriptEntries';
 import type { IPage } from '../types';
 import { HeadChannel } from './headChannel';
+import { withShippedSettings } from './shipped';
 import type { IHeadEntry } from './headChannel';
 import { MiniSystem } from './miniSystem';
 import { normalizeSpecifier } from '@distrojs/runtime/naming';
@@ -62,12 +63,18 @@ export interface IShellChannel {
   addToHead(key: string, tag: string, attributes: Record<string, string>, html?: string): void;
   beginAction(): void;
   completeAction(): void;
+  shipSettings(nodeId: string, settings: Record<string, unknown>): void;
   readonly requestOrigin: string;
 }
 
 export interface IShellRequest {
-  /** #pageContent: the same object the server-rendered root gets as its tree */
+  /** the tree the server-rendered root gets — FULL settings, exactly as the document holds them */
   readonly envelope: TEnvelope;
+  /**
+   * #pageContent: the envelope with every node's SHIPPED settings in place (useShippedSettings).
+   * Only meaningful once the body settled — call it where the head tags are read, never earlier.
+   */
+  shippedEnvelope(): TEnvelope;
   readonly preview: boolean;
   /** boot scripts, preload hints and stylesheets — resolved paths, nothing to compute */
   readonly boot: IBrowserBoot;
@@ -266,6 +273,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           addToHead: channel.addToHead.bind(channel),
           beginAction: channel.beginAction.bind(channel),
           completeAction: channel.completeAction.bind(channel),
+          shipSettings: channel.shipSettings.bind(channel),
           requestOrigin: new URL(request.url).origin,
         };
 
@@ -284,6 +292,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           channel: shellChannel,
           waitHead: () => channel.waitSettled(),
           headTags: () => channel.entries(),
+          shippedEnvelope: () => withShippedSettings(options.envelope, channel.shipped()),
           signal: abort.signal,
         });
         // adapters that cannot abort (preact) hang past the guard — the hard deadline turns

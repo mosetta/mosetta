@@ -55,6 +55,17 @@ export class HeadChannel {
     return [...this.tags.entries()];
   }
 
+  private readonly shippedSettings = new Map<string, Record<string, unknown>>();
+
+  /** a node's settings as they ship in the envelope — keyed by node id, last write wins */
+  shipSettings(nodeId: string, settings: Record<string, unknown>): void {
+    this.shippedSettings.set(nodeId, settings);
+  }
+
+  shipped(): ReadonlyMap<string, Record<string, unknown>> {
+    return this.shippedSettings;
+  }
+
   /** an action started during render — the settle signal now waits for it */
   beginAction(): void {
     this.ensureArmed();

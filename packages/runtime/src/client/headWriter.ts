@@ -16,6 +16,12 @@ export interface IHeadWriter {
 export interface ISsrRenderChannel extends IHeadWriter {
   beginAction(): void;
   completeAction(): void;
+  /**
+   * What of a node's settings ships to the browser in the page envelope (useShippedSettings).
+   * Keyed by node id, last write wins — a component renders more than once while actions
+   * resolve. Optional: an older engine simply ships every node as it is.
+   */
+  shipSettings?(nodeId: string, settings: Record<string, unknown>): void;
   // origin of the ORIGINAL request (the runner) — server-executed actions target the same
   // HTTP endpoint the browser uses, but the isolate needs it absolute
   readonly requestOrigin?: string;

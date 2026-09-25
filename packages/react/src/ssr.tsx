@@ -50,6 +50,24 @@ function headTagsElement(request: IShellRequest) {
   return createElement(Suspense, { fallback: null }, createElement(HeadTags, null));
 }
 
+/**
+ * #pageContent, serialized LAST: behind the same settle signal as the head tags, so every node
+ * that declared what of its settings ships (useShippedSettings) has rendered by then. It stays
+ * where the boot order wants it — before the loader, which reads it synchronously.
+ */
+function envelopeElement(request: IShellRequest) {
+  let settled = false;
+  const waiting = request.waitHead().then(() => {
+    settled = true;
+  });
+  const PageContent = () => {
+    // eslint-disable-next-line @typescript-eslint/only-throw-error -- Suspense protocol
+    if (!settled) throw waiting;
+    return createElement('script', { id: 'pageContent', type: 'application/json', ...raw(safeJson(request.shippedEnvelope())) });
+  };
+  return createElement(Suspense, { fallback: null }, createElement(PageContent, null));
+}
+
 /** the `<html>` shell: boot data in, an element tree out */
 function shellElement(request: IShellRequest) {
   const { envelope, boot, preview } = request;
@@ -65,7 +83,7 @@ function shellElement(request: IShellRequest) {
   // in version-qualified module folders — immutable URLs, no ?v=. No script facet on the root →
   // no boot scripts at all (the page data is still embedded).
   const bootTags = [
-    createElement('script', { id: 'pageContent', type: 'application/json', ...raw(safeJson(envelope)) }),
+    envelopeElement(request),
     ...(scriptEntries
       ? [
         createElement('script', { src: `${base}modules/${scriptEntries.loaderId}/system.js` }),
