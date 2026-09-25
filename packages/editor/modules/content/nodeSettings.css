@@ -1,0 +1,230 @@
+.settings {
+  font: 13px/1.5 ui-sans-serif, system-ui, sans-serif;
+}
+
+.settings__hint {
+  color: #71717a;
+  padding: 12px;
+}
+
+.settings__target {
+  color: #71717a;
+  font-size: 11px;
+  padding: 4px 0;
+}
+
+.settings__ssr {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0;
+  color: #3f3f46;
+  cursor: pointer;
+}
+
+.settings__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 0;
+}
+
+.settings__meta-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings__meta-label {
+  font-size: 11px;
+  color: #71717a;
+}
+
+.settings__meta-input {
+  font: inherit;
+  padding: 4px 8px;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+  background: transparent;
+}
+
+.settings__lang {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 0;
+  border-bottom: 1px solid #e4e4e7;
+}
+
+.settings__lang-select {
+  font: inherit;
+  padding: 2px 6px;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+  background: transparent;
+}
+
+.settings__lang-missing {
+  font-size: 11px;
+  color: #71717a;
+}
+
+.settings__lang-translate {
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 8px;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+  background: #fafafa;
+  cursor: pointer;
+}
+
+.settings__lang-translate:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.settings__lang-error {
+  font-size: 11px;
+  color: #dc2626;
+}
+
+/* The form area with its reference gutter: the pickers sit to the right of the fields the form
+   marks with data-field — drawn by the editor, the form knows nothing of them. */
+.settings__form {
+  position: relative;
+  padding-right: 30px;
+}
+
+.settings__ref {
+  position: absolute;
+  right: 2px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid #d4d4d8;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #71717a;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.settings__ref::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.settings__ref:hover {
+  border-color: #a1a1aa;
+  color: #3f3f46;
+}
+
+.settings__ref--bound {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+/* a bound field wears a ring the form never drew — the editor's, over the form */
+.settings__ref-ring {
+  position: absolute;
+  border: 1px solid #2563eb;
+  border-radius: 6px;
+  pointer-events: none;
+}
+
+.settings__picker {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid #d4d4d8;
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 8px 24px #0000001f;
+  font: 12px/1.4 ui-sans-serif, system-ui, sans-serif;
+}
+
+.settings__picker-search {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-bottom: 1px solid #e4e4e7;
+  font: inherit;
+  outline: none;
+}
+
+.settings__picker-group {
+  padding: 6px 8px 2px;
+  color: #52525b;
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.settings__picker-where {
+  color: #a1a1aa;
+}
+
+.settings__picker-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 8px 4px 20px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings__picker-row:hover {
+  background: #f4f4f5;
+}
+
+.settings__picker-row--current {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.settings__picker-value {
+  margin-left: auto;
+  color: #71717a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 55%;
+}
+
+.settings__picker-action {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-top: 1px solid #e4e4e7;
+  background: transparent;
+  font: inherit;
+  color: #52525b;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings__picker-action:hover {
+  background: #f4f4f5;
+}
+
+.settings__picker-empty {
+  padding: 6px 8px;
+  color: #a1a1aa;
+}

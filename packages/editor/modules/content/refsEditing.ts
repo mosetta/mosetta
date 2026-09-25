@@ -1,18 +1,25 @@
 // REFERENCES, the editor's half. A form edits VALUES; this turns its edits into document changes
 // when a field is a reference: the value is read through the provider's adapter, a write goes to
-// the provider node's settings, binding a field turns a literal into a fresh key of the provider.
-// Plain logic over the session's document and the modules loaded in this realm — the provider's
-// adapter is the same code the page runs, loaded here like the palette loads a specimen.
+// the provider node's settings, binding a field points it at a provider's key (an existing one
+// picked, or a fresh one holding the field's text). Plain logic over the session's document and
+// the modules loaded in this realm — the provider's adapter is the same code the page runs, loaded
+// here like the palette loads a specimen. ONE instance per workbench (ensureRefsEditing): every
+// host of settings — the canvas popover, a settings panel — shares what was loaded.
+import { SingleDiToken } from '@distrojs/di';
+import type { DiContainer } from '@distrojs/di';
 import {
   findRefProvider,
+  instanceRefProviders,
   isRefValue,
+  MODULES_HOLDER_TOKEN,
   parseRef,
+  providerAddressOf,
   reachableRefProviders,
   refValue,
   resolveRefs,
   treeNodes,
 } from '@distrojs/runtime/client';
-import type { IModulesHolder, IRefContext, IRefProviderDeclaration, IRefTreeNode, IRefValue } from '@distrojs/runtime/client';
+import type { IModulesHolder, IRefContext, IRefEntry, IRefProviderDeclaration, IRefTreeNode, IRefValue } from '@distrojs/runtime/client';
 
 /** what a component module may declare about references */
 interface IReferenceDeclarations {
@@ -26,6 +33,18 @@ export interface ISettingsPatch {
   readonly patch: Record<string, unknown>;
 }
 
+/** a provider as a field's picker shows it */
+export interface IRefOption {
+  /** how the reference addresses it: the role (`i18n`), or the instance (`#prices`) */
+  readonly name: string;
+  readonly nodeId: string;
+  /** where it sits, in words the author recognizes */
+  readonly where: string;
+  readonly entries: readonly IRefEntry[];
+  /** it can keep a NEW value — the field's current text becomes one of its keys */
+  readonly canCreate: boolean;
+}
+
 type TViews = Readonly<Record<string, unknown>>;
 
 // a layout embedded into a page is a reference to content, not a component module
@@ -33,20 +52,28 @@ const UNIT_REFERENCE_RE = /^_ns_pages_t_unit_n_/;
 
 const ctxOf = (views: TViews, name: string): IRefContext => ({ view: views[name] ?? null, route: null });
 
+const shortNameOf = (reference: string): string => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
+
 export class RefsEditing {
   private readonly pending = new Set<string>();
 
   private readonly failed = new Set<string>();
 
-  constructor(
-    private readonly holder: IModulesHolder | null,
-    /** told when a module this realm was loading arrived — whatever was resolved may now differ */
-    private readonly onLoaded: () => void,
-  ) {}
+  private readonly listeners = new Set<() => void>();
+
+  constructor(private readonly holder: IModulesHolder | null) {}
+
+  /** told when a module this realm was loading arrived — whatever was resolved may now differ */
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
 
   /**
    * What a component module declares, when it is loaded in this realm; a module not loaded yet
-   * starts loading and answers nothing until then (onLoaded tells when to ask again).
+   * starts loading and answers nothing until then (subscribers are told when to ask again).
    */
   declarations(reference: string): IReferenceDeclarations | null {
     if (!this.holder || UNIT_REFERENCE_RE.test(reference) || this.failed.has(reference)) return null;
@@ -68,10 +95,15 @@ export class RefsEditing {
         })
         .finally(() => {
           this.pending.delete(reference);
-          this.onLoaded();
+          for (const listener of [...this.listeners]) listener();
         });
     }
     return null;
+  }
+
+  /** the settings a block declares may be references */
+  bindable(reference: string): readonly string[] {
+    return this.declarations(reference)?.bindable ?? [];
   }
 
   /** every component module of the tree loaded — what a scope-wide operation must wait for */
@@ -131,19 +163,60 @@ export class RefsEditing {
     ];
   }
 
-  /** the providers a node can reach, by name, nearest first */
-  reachable(doc: IRefTreeNode, nodeId: string): string[] {
-    return reachableRefProviders(doc, nodeId, this.provides).map((found) => found.provides.name);
+  /** every provider a node's field could point at: the nearest of each role, then the instances of its document */
+  private candidates(doc: IRefTreeNode, nodeId: string) {
+    return [...reachableRefProviders(doc, nodeId, this.provides), ...instanceRefProviders(doc, nodeId, this.provides)];
   }
 
-  /** `field` becomes a reference to a fresh key of `name`, holding the value it holds now */
-  bindPatches(doc: IRefTreeNode, nodeId: string, settings: Record<string, unknown>, field: string, name: string, views: TViews): ISettingsPatch[] {
+  /** the providers a node can point at, by address */
+  reachable(doc: IRefTreeNode, nodeId: string): string[] {
+    return this.candidates(doc, nodeId).map((found) => found.name);
+  }
+
+  /** where a node sits, for a person: its parent's block name, or the page itself */
+  private whereOf(doc: IRefTreeNode, nodeId: string): string {
+    for (const node of treeNodes(doc)) {
+      if (!node.children?.some((child) => child.id === nodeId)) continue;
+      return node.id === doc.id ? 'page root' : `in ${shortNameOf(node.reference)}`;
+    }
+    return nodeId === doc.id ? 'the page' : '';
+  }
+
+  /** what a field's picker offers: every reachable provider with the values it hands out */
+  options(doc: IRefTreeNode, nodeId: string, views: TViews): IRefOption[] {
+    return this.candidates(doc, nodeId).map((found) => {
+      let entries: readonly IRefEntry[] = [];
+      try {
+        entries = found.provides.refs.list?.(found.node.settings ?? {}, ctxOf(views, found.name)) ?? [];
+      } catch {
+        entries = [];
+      }
+      return {
+        name: found.name,
+        nodeId: found.node.id,
+        where: this.whereOf(doc, found.node.id),
+        entries,
+        canCreate: typeof found.provides.refs.create === 'function',
+      };
+    });
+  }
+
+  /**
+   * `field` becomes a reference to `name`: to `key` when one was picked, otherwise to a fresh key
+   * holding the value the field holds now (a provider that cannot keep new values answers nothing).
+   */
+  bindPatches(doc: IRefTreeNode, nodeId: string, settings: Record<string, unknown>, field: string, name: string, views: TViews, key?: string): ISettingsPatch[] {
     const found = findRefProvider(doc, nodeId, name, this.provides);
-    if (!found || isRefValue(settings[field])) return [];
-    const { settings: next, key } = found.provides.refs.create(found.node.settings ?? {}, settings[field], ctxOf(views, name));
+    if (!found) return [];
+    if (key !== undefined) return [{ nodeId, patch: { [field]: refValue(name, key) } }];
+    const create = found.provides.refs.create;
+    if (!create) return [];
+    // re-binding a field that already points somewhere starts from the text it SHOWS
+    const current = isRefValue(settings[field]) ? this.read(doc, nodeId, settings[field], {}) : settings[field];
+    const created = create(found.node.settings ?? {}, current, ctxOf(views, name));
     return [
-      { nodeId: found.node.id, patch: next },
-      { nodeId, patch: { [field]: refValue(name, key) } },
+      { nodeId: found.node.id, patch: created.settings },
+      { nodeId, patch: { [field]: refValue(name, created.key) } },
     ];
   }
 
@@ -152,6 +225,12 @@ export class RefsEditing {
     const current = settings[field];
     if (!isRefValue(current)) return [];
     return [{ nodeId, patch: { [field]: this.read(doc, nodeId, current, {}) ?? '' } }];
+  }
+
+  /** the provider node a bound field reads from — what the picker's "show" points at */
+  providerOf(doc: IRefTreeNode, nodeId: string, value: unknown): string | null {
+    const parsed = isRefValue(value) ? parseRef(value.$ref) : null;
+    return parsed ? findRefProvider(doc, nodeId, parsed.name, this.provides)?.node.id ?? null : null;
   }
 
   /** the nodes whose references named like `provider` resolve to it */
@@ -164,27 +243,32 @@ export class RefsEditing {
     return out;
   }
 
+  private providerAt(doc: IRefTreeNode, providerId: string): { node: IRefTreeNode; provides: IRefProviderDeclaration; name: string } | null {
+    const node = [...treeNodes(doc)].find((candidate) => candidate.id === providerId);
+    const provides = node ? this.provides(node.reference) : null;
+    return node && provides ? { node, provides, name: providerAddressOf(provides, node.id) } : null;
+  }
+
   /**
    * Every non-empty literal a block in `providerId`'s scope declares `bindable` becomes a
    * reference to it — the provider's own settings grow one key per field. Modules must be loaded
-   * (loadAll) for the declarations to be known.
+   * (loadAll) for the declarations to be known; a provider that cannot keep new values binds nothing.
    */
   bindScopePatches(doc: IRefTreeNode, providerId: string, views: TViews): { patches: ISettingsPatch[]; bound: number } {
-    const providerNode = [...treeNodes(doc)].find((node) => node.id === providerId);
-    const provides = providerNode ? this.provides(providerNode.reference) : null;
-    if (!providerNode || !provides) return { patches: [], bound: 0 };
-    let providerSettings = providerNode.settings ?? {};
+    const provider = this.providerAt(doc, providerId);
+    const create = provider?.provides.refs.create;
+    if (!provider || !create) return { patches: [], bound: 0 };
+    let providerSettings = provider.node.settings ?? {};
     const patches: ISettingsPatch[] = [];
     let bound = 0;
-    for (const node of this.scopeOf(doc, providerNode, provides.name)) {
-      const fields = this.declarations(node.reference)?.bindable ?? [];
+    for (const node of this.scopeOf(doc, provider.node, provider.name)) {
       const patch: Record<string, unknown> = {};
-      for (const field of fields) {
+      for (const field of this.bindable(node.reference)) {
         const value = node.settings?.[field];
         if (typeof value !== 'string' || !value.trim()) continue;
-        const created = provides.refs.create(providerSettings, value, ctxOf(views, provides.name));
+        const created = create(providerSettings, value, ctxOf(views, provider.name));
         providerSettings = created.settings;
-        patch[field] = refValue(provides.name, created.key);
+        patch[field] = refValue(provider.name, created.key);
         bound += 1;
       }
       if (Object.keys(patch).length) patches.push({ nodeId: node.id, patch });
@@ -195,16 +279,25 @@ export class RefsEditing {
 
   /** the keys of `providerId`'s values that some node in its scope references */
   usedKeys(doc: IRefTreeNode, providerId: string): string[] {
-    const providerNode = [...treeNodes(doc)].find((node) => node.id === providerId);
-    const provides = providerNode ? this.provides(providerNode.reference) : null;
-    if (!providerNode || !provides) return [];
+    const provider = this.providerAt(doc, providerId);
+    if (!provider) return [];
     const keys = new Set<string>();
-    for (const node of this.scopeOf(doc, providerNode, provides.name)) {
+    for (const node of this.scopeOf(doc, provider.node, provider.name)) {
       for (const value of Object.values(node.settings ?? {})) {
         const parsed = isRefValue(value) ? parseRef(value.$ref) : null;
-        if (parsed?.name === provides.name) keys.add(parsed.key);
+        if (parsed?.name === provider.name) keys.add(parsed.key);
       }
     }
     return [...keys];
   }
+}
+
+const REFS_EDITING_TOKEN = new SingleDiToken<RefsEditing>('EDITOR_REFS_EDITING_TOKEN');
+
+/** the workbench's one reference editor — the modules it loaded are shared by every host */
+export function ensureRefsEditing(di: DiContainer): RefsEditing {
+  if (!di.hasByToken(REFS_EDITING_TOKEN)) {
+    di.registerValueOfToken(REFS_EDITING_TOKEN, new RefsEditing(di.hasByToken(MODULES_HOLDER_TOKEN) ? di.getByToken(MODULES_HOLDER_TOKEN) : null));
+  }
+  return di.getByToken(REFS_EDITING_TOKEN);
 }

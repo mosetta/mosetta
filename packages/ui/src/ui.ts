@@ -21,7 +21,7 @@ export {
   type IBlockquoteProps,
 } from './components/typography';
 export { Inline } from './components/inline';
-export { InlineField, type IInlineFieldBinding, type IInlineFieldProps } from './components/inlineField';
+export { InlineField, type IInlineFieldProps } from './components/inlineField';
 export { parseInline, plainTextOf, isSafeHref, type TInlineNode } from './inline';
 export { Stack, stackVariants, type IStackProps } from './components/stack';
 export { editorForm } from './components/form';

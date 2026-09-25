@@ -62,6 +62,17 @@ export const i18nRefs: IRefAdapter<II18nSettings> = {
     }
     return { ...settings, values: { ...valuesOf(settings), [key]: next } };
   },
+  list(settings, ctx) {
+    // a key means nothing to a person — the original text is what they recognize it by
+    return Object.entries(valuesOf(settings)).map(([key, byLang]) => {
+      const original = byLang[settings.defaultLanguage] ?? '';
+      return {
+        key,
+        label: original.length > 60 ? `${original.slice(0, 57)}…` : original || key,
+        value: byLang[languageOf(settings, ctx)] || original,
+      };
+    });
+  },
   create(settings, value) {
     const key = freshKey(valuesOf(settings));
     const text = textOf(value);

@@ -1,5 +1,5 @@
 import { defineEditorModule } from '@distrojs/react';
-import { useSettingsBinding, useSettingsDraft } from '@distrojs/react';
+import { useSettingsDraft } from '@distrojs/react';
 import { InlineField, Text } from '@distrojs/ui';
 import '@distrojs/ui/base.css';
 import '@distrojs/ui/typography.css';
@@ -19,13 +19,10 @@ export default defineEditorModule({
   },
   Component() {
     const { draft, update } = useSettingsDraft<IItemSettings>();
-    // linked to a provider (i18n)? the field shows it, and offers the link where one is reachable
-    const binding = useSettingsBinding('text');
     return (
       <div className="dui-root">
         <Text size="sm">Text</Text>
         <InlineField value={draft.text}
-                     binding={binding}
                      data-field="text"
                      focusOnMount
                      onValueChange={(text) => update({ text })} />

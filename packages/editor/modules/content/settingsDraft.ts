@@ -9,11 +9,11 @@
 // identity while nothing it shows changed, as the store contract requires.
 import { DiContainer } from '@distrojs/di';
 import { editingSessionHubOf, EditingSession, findNodeDoc } from '@distrojs/content';
-import { isRefValue, MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
+import { isRefValue } from '@distrojs/runtime/client';
 import type { IRefTreeNode } from '@distrojs/runtime/client';
 import { EDITOR_VIEWS_TOKEN, SETTINGS_DRAFT_TOKEN } from '@distrojs/react';
 import type { IFieldBinding } from '@distrojs/react';
-import { RefsEditing } from './refsEditing';
+import { ensureRefsEditing } from './refsEditing';
 
 /** the settings of a node that has none — one object, so a snapshot never changes identity */
 const NO_SETTINGS: Record<string, unknown> = {};
@@ -33,11 +33,11 @@ const sameValues = (a: Record<string, unknown>, b: Record<string, unknown>): boo
 /** brought into being on first use, like the session — it belongs to the workbench, not a panel */
 export function ensureSettingsDraft(di: DiContainer, session: EditingSession): void {
   if (di.hasByToken(SETTINGS_DRAFT_TOKEN)) return;
-  const holder = di.hasByToken(MODULES_HOLDER_TOKEN) ? di.getByToken(MODULES_HOLDER_TOKEN) : null;
   const listeners = new Set<() => void>();
   let shown: IShown | null = null;
+  const refs = ensureRefsEditing(di);
   // a provider's module arrived: what the form shows may resolve differently now
-  const refs = new RefsEditing(holder, () => {
+  refs.subscribe(() => {
     shown = null;
     for (const listener of [...listeners]) listener();
   });
@@ -84,10 +84,10 @@ export function ensureSettingsDraft(di: DiContainer, session: EditingSession): v
       const provider = isRefValue(value) ? value.$ref.split('/')[0] : null;
       return { provider, providers: refs.reachable(doc, node.id) };
     },
-    bind: (field: string, provider: string) => {
+    bind: (field: string, provider: string, key?: string) => {
       const { now, node, doc } = current();
       if (!node || !doc) return;
-      session.updateNodesSettings(refs.bindPatches(doc, node.id, node.settings ?? {}, field, provider, now.views));
+      session.updateNodesSettings(refs.bindPatches(doc, node.id, node.settings ?? {}, field, provider, now.views, key));
     },
     unbind: (field: string) => {
       const { node, doc } = current();

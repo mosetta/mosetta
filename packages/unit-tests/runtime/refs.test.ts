@@ -1,7 +1,7 @@
 // References in settings: the value shape, and where a reference finds its provider — lexically,
 // by the document, whatever order things render in.
 import { describe, expect, it } from 'vitest';
-import { documentOf, findRefProvider, isRefValue, parseRef, reachableRefProviders, resolveRefs } from '../../runtime/src/client/refs';
+import { documentOf, findRefProvider, instanceRefProviders, isRefValue, parseRef, reachableRefProviders, resolveRefs } from '../../runtime/src/client/refs';
 import type { IRefProviderDeclaration, IRefTreeNode } from '../../runtime/src/client/refs';
 
 const I18N = '_ns_i18n_t_component_n_i18n_v_1';
@@ -73,5 +73,25 @@ describe('reachableRefProviders', () => {
     const decl = (reference: string) => (reference === OTHER ? other : declarationOf(reference));
     const root = n('root', BOX, [n('far', I18N), n('o', OTHER), n('box', BOX, [n('near', I18N), n('t1', TEXT)])]);
     expect(reachableRefProviders(root, 't1', decl).map((p) => p.node.id)).toEqual(['near', 'o']);
+  });
+});
+
+describe('instance addressing', () => {
+  const TABLE = '_ns_x_t_component_n_table_v_1';
+  const table: IRefProviderDeclaration = { name: 'table', addressedBy: 'id', refs: store.refs };
+  const decl = (reference: string) => (reference === TABLE ? table : declarationOf(reference));
+
+  it('#id finds that node of the consumer\'s document wherever it sits; role lookup skips instances', () => {
+    const root = n('root', BOX, [n('box', BOX, [n('prices', TABLE)]), n('t1', TEXT), n('i18n', I18N)]);
+    expect(findRefProvider(root, 't1', '#prices', decl)?.node.id).toBe('prices');
+    expect(findRefProvider(root, 't1', '#nope', decl)).toBeNull();
+    expect(reachableRefProviders(root, 't1', decl).map((p) => p.name)).toEqual(['i18n']);
+    expect(instanceRefProviders(root, 't1', decl).map((p) => p.name)).toEqual(['#prices']);
+  });
+
+  it('inside a layout, #id means the layout\'s own node — the prefix of the expansion is implied', () => {
+    const root = n('home', BOX, [n('n1/prices', TABLE), n('n1/t', TEXT), n('prices', TABLE), n('body', TEXT)]);
+    expect(findRefProvider(root, 'n1/t', '#prices', decl)?.node.id).toBe('n1/prices');
+    expect(findRefProvider(root, 'body', '#prices', decl)?.node.id).toBe('prices');
   });
 });

@@ -33,8 +33,11 @@ export interface ISettingsDraftContract<TSettings = Record<string, unknown>> {
   subscribe(listener: () => void): () => void;
   update(patch: Partial<TSettings>): void;
   binding?(field: string): IFieldBinding;
-  /** the field becomes a reference to a fresh key of `provider`, holding its current value */
-  bind?(field: string, provider: string): void;
+  /**
+   * The field becomes a reference to `provider`: to `key` when given (a value picked from what the
+   * provider offers), otherwise to a fresh key holding the field's current value.
+   */
+  bind?(field: string, provider: string, key?: string): void;
   /** the field becomes a literal again, holding the value it showed in the original */
   unbind?(field: string): void;
   /**

@@ -3,7 +3,7 @@
 //   insert   → palette click loads the module, SEEDS settings from defaultSettings(), node lands
 //              in the tree (root = insertion target), selected
 //   preview  → canvas renders the draft with the REAL ModuleTreeNodeRenderer (seeded text visible)
-//   settings → the settings panel hosts the node's `.editor.tsx` form (loaded through the protocol);
+//   settings → the canvas popover hosts the node's `.editor.tsx` form (loaded through the protocol);
 //              typing updates the session draft → canvas re-renders live
 //   save     → savePageDraft writes the DRAFT revision to the provider's disk
 //   publish  → pagesPanel flips the revision live (meta on disk)
@@ -234,7 +234,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('session opened on the new draft', () => q('[data-edited-page="sandbox"]') !== null);
     await until('the editing arrangement arrived', () =>
       q('[data-tree]') !== null
-      && ['Palette', 'Settings', 'Pages'].every((t) => rootEl.innerHTML.includes(t)));
+      && ['Palette', 'Pages'].every((t) => rootEl.innerHTML.includes(t)));
+    expect([...rootEl.querySelectorAll('.dv-tab')].map((t) => t.textContent).includes('Settings'),
+      'no settings panel is arranged — the selected block\'s settings open beside it in the canvas').toBe(false);
     // the tabs know WHAT they show (the dock's scoped DockTab, picked up optionally): the canvas
     // tab wears the page name, the tree says whose outline it mirrors
     const tabTitles = () => [...rootEl.querySelectorAll('.dv-tab')].map((t) => t.textContent);
@@ -806,8 +808,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await connectFakePreview([]);
     const buildOf = () => q('[data-canvas="sandbox"] iframe').getAttribute('data-frame-build');
     const build = buildOf();
-    // the settings panel hosts the heading's .editor.tsx form (loaded through the protocol)
+    // the canvas popover hosts the heading's .editor.tsx form (loaded through the protocol)
     await until('settings form mounted', () => q('[data-settings-form="node-1"] textarea[data-field="text"]') !== null);
+    expect(q('[data-test-id="canvas-settings"] [data-settings-form="node-1"]'), 'the form lives in the canvas, beside the block').not.toBeNull();
     const textInput = q('[data-settings-form="node-1"] textarea[data-field="text"]');
     expect(textInput.value, 'form draft starts from the seeded settings').toBe('Heading');
 
@@ -1021,6 +1024,12 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // session), so the settings hold the hub's SELECTION facade instead: they keep showing the
     // element last PICKED — in whichever canvas — until a pick happens elsewhere. The tree keeps
     // following the active canvas, and additionally echoes the inspector's hover as a pale wash.
+    // A workbench that still DOCKS a settings panel keeps the forms there (the canvas popover
+    // steps aside while one is mounted) — the panel is the host whose anchor spans canvases, so
+    // this scenario opens it the way an author would: arranged beside the canvas.
+    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-arrange', { detail: { primary: 'canvas', companions: ['tree', 'palette', 'settings'] } }));
+    await until('the settings panel is docked', () => [...rootEl.querySelectorAll('.dv-tab')].some((t) => t.textContent === 'Settings'));
+    await until('the canvas popover stepped aside for it', () => q('[data-test-id="canvas-settings"]') === null);
     // Canvas 1 is on screen (the previous test focused it back); pick node-1 in ITS session
     click(q('[data-node-id="node-1"]'));
     await until('the settings show the picked node of the FIRST draft', () =>

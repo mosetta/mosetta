@@ -29,7 +29,7 @@ describe('i18n references', () => {
   });
 
   it('create stores the text as the original under a fresh key', () => {
-    const { settings: next, key } = i18nRefs.create(settings, 'New', { view: { lang: 'ru' }, route: null });
+    const { settings: next, key } = i18nRefs.create!(settings, 'New', { view: { lang: 'ru' }, route: null });
     expect(key).toBe('t3');
     expect(next.values.t3).toEqual({ en: 'New' });
     expect(freshKey({})).toBe('t1');

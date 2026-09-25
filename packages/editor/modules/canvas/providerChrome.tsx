@@ -2,18 +2,18 @@
 // what the page's blocks declare — a block whose module `provides` references and ships an editor
 // facet gets it mounted here with `placement: chrome` (useEditorPlacement), through the same
 // mount the settings panel uses for forms. The canvas knows nothing about any provider.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import { useComponent, useDi } from '@distrojs/react';
 import { useServerAction } from '@distrojs/react/server-action';
-import { MODULES_HOLDER_TOKEN, treeNodes } from '@distrojs/runtime/client';
+import { treeNodes } from '@distrojs/runtime/client';
 import type { IRefTreeNode } from '@distrojs/runtime/client';
 import type { ICatalogEntry } from '@distrojs/content';
 import { listComponentsToken } from '../content/contentCommon';
 import { hostedPage } from '../content/mountedTree';
 import { useMountedTree } from '../content/useMountedTree';
 import { formRootOf } from '../content/formRoot';
-import { RefsEditing } from '../content/refsEditing';
+import { ensureRefsEditing } from '../content/refsEditing';
 
 function ProviderChrome({ nodeId, reference, rootReference }: { nodeId: string; reference: string; rootReference: string }) {
   const spec = useMemo(() => ({
@@ -36,10 +36,9 @@ export function ProviderChromes({ doc }: { doc: IRefTreeNode }) {
   const di = useDi(DI_CONTAINER_TOKEN);
   const self = useComponent().reference;
   const [, setLoads] = useState(0);
-  const [refs] = useState(() => new RefsEditing(
-    di.hasByToken(MODULES_HOLDER_TOKEN) ? di.getByToken(MODULES_HOLDER_TOKEN) : null,
-    () => setLoads((n) => n + 1),
-  ));
+  const refs = ensureRefsEditing(di);
+  // a module the realm was loading arrived — a provider may have appeared
+  useEffect(() => refs.subscribe(() => setLoads((n) => n + 1)), [refs]);
   // shares the palette's and the settings panel's cache entry — no extra request
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
   const components: readonly ICatalogEntry[] = catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.components : [];

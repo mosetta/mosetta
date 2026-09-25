@@ -17,7 +17,7 @@
 import { defineComponentModule } from '@distrojs/react';
 import { windowEvents } from '@distrojs/runtime/dom';
 import { useComponent, useIsPreviewMode, useSettings } from '@distrojs/react';
-import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@distrojs/content';
 import './canvas.css';
 import { useCanvasEditingSession } from '../content/useEditingSession';
@@ -27,6 +27,9 @@ import { blocksLabel, noticesOf } from '../content/editingNotices';
 import { ensureEditorViews } from '../content/settingsDraft';
 import { useFeedProjectConfig } from '../content/projectConfig';
 import { ProviderChromes } from './providerChrome';
+import { SettingsPopover } from './settingsPopover';
+import { placePopover } from './popoverPlacement';
+import { ensureSettingsPanels } from '../content/nodeSettings';
 import { useDi, useDiOptional } from '@distrojs/react';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import { DOCK_TAB_TOKEN } from '@distrojs/ui';
@@ -873,6 +876,23 @@ function Canvas() {
   // set in the session). The frame is THICK where a picked region BEGINS (the element's parent
   // is not picked) and thin inside it, so what was actually clicked still reads at a glance.
   const pickedBoxes = state.multiSelectedIds.map((id) => byId.get(id)).filter((box) => box !== undefined);
+
+  // the selected block's settings live beside it — unless the workbench still docks a settings
+  // panel, which then keeps them. Hidden while the page is the visitor's (inspector off), in the
+  // yellow mode and while moving: those modes are about the tree, not one block's settings.
+  const settingsPanels = ensureSettingsPanels(workbenchDi);
+  const panelCount = useSyncExternalStore(settingsPanels.subscribe, settingsPanels.snapshot, settingsPanels.snapshot);
+  const [settingsExpanded, setSettingsExpanded] = useState(false);
+  // the PAGE's settings wait behind a button: opening a draft selects its root, and a popover
+  // docked over the page would hide the very controls one opens a draft to use
+  const [pageSettingsOpen, setPageSettingsOpen] = useState(false);
+  useEffect(() => setPageSettingsOpen(false), [selectedId, state.draftId]);
+  const selectedNode = state.doc && selectedId ? findNodeDoc(state.doc, selectedId) : null;
+  const showSettings = !preview && panelCount === 0 && selectedNode !== null && inspecting
+    && state.multiSelectedIds.length === 0 && !state.movingNodeId;
+  const stageSize = viewport ?? { width: stageRef.current?.clientWidth ?? 800, height: stageRef.current?.clientHeight ?? 600 };
+  // a block the preview has not measured (hidden, not yet rendered) still has settings: docked
+  const settingsPlacement = placePopover(selectedBox ?? null, stageSize, { top: 44 });
   const startsRegion = (id: string): boolean => {
     const parent = state.doc ? parentOfNode(state.doc, id) : null;
     return !parent || !state.multiSelectedIds.includes(parent.id);
@@ -1231,6 +1251,22 @@ function Canvas() {
           </div>
         </div>
         {!preview && state.doc ? <ProviderChromes doc={state.doc} /> : null}
+        {showSettings && selectedNode && selectedNode.id === state.doc?.id && !pageSettingsOpen && !settingsExpanded ? (
+          <button type="button"
+                  className="canvas-view__page-settings"
+                  data-test-id="canvas-page-settings"
+                  onClick={() => setPageSettingsOpen(true)}>
+            Page settings
+          </button>
+        ) : null}
+        {showSettings && selectedNode && (selectedNode.id !== state.doc?.id || pageSettingsOpen || settingsExpanded) ? (
+          <SettingsPopover session={session}
+                           state={state}
+                           placement={settingsPlacement}
+                           expanded={settingsExpanded}
+                           onExpand={setSettingsExpanded}
+                           reference={selectedNode.reference} />
+        ) : null}
       </div>
     </div>
   );

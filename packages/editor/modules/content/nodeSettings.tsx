@@ -1,0 +1,455 @@
+// THE SELECTED NODE'S SETTINGS, as any host shows them — the canvas popover beside the block, or a
+// settings panel a workbench still docks. What the workbench owns around the block's own form:
+// the ssr flag, the page's meta on the root, and the REFERENCE PICKERS.
+//
+// HOSTS, not renders (ADR-0034): the block's form is a MOUNTED application — the block's own
+// library's root mounts it when it ships one, the editor's otherwise. The draft it edits lives in
+// the workbench's container (SETTINGS_DRAFT_TOKEN, read through the parent door).
+//
+// The pickers are drawn BY THE EDITOR, next to the fields the form marks with `data-field`, for
+// the settings the block declares `bindable` — the Unity object-picker circle: grey for a value
+// written here, blue for a value taken from a provider; a click lists what the reachable providers
+// hand out. The form knows nothing of them.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode, RefObject } from 'react';
+import { DI_CONTAINER_TOKEN, SingleDiToken } from '@distrojs/di';
+import type { DiContainer } from '@distrojs/di';
+import { useComponent, useDi } from '@distrojs/react';
+import { useServerAction } from '@distrojs/react/server-action';
+import { EditingSession, findNodeDoc } from '@distrojs/content';
+import type { ICatalogEntry, IEditingState } from '@distrojs/content';
+import { isRefValue, parseRef } from '@distrojs/runtime/client';
+import type { IRefTreeNode } from '@distrojs/runtime/client';
+import './nodeSettings.css';
+import { listComponentsToken } from './contentCommon';
+import { ensureEditorViews, ensureSettingsDraft } from './settingsDraft';
+import { useFeedProjectConfig } from './projectConfig';
+import { formRootOf } from './formRoot';
+import { ensureMediaUpload } from './mediaUpload';
+import { hostedPage } from './mountedTree';
+import { useMountedTree } from './useMountedTree';
+import { ensureRefsEditing } from './refsEditing';
+import type { IRefOption } from './refsEditing';
+
+/**
+ * The page's own words: title, description, cover and date. They ride in the document (versioned
+ * with it), feed the head, the article lists and the share card. A field emptied leaves the doc.
+ */
+function PageMetaForm({ session, meta }: { session: EditingSession; meta: Record<string, string> }) {
+  const field = (key: 'title' | 'description' | 'image' | 'date', label: string, placeholder: string, type = 'text') => (
+    <label className="settings__meta-field">
+      <span className="settings__meta-label">{label}</span>
+      <input className="settings__meta-input"
+             type={type}
+             data-test-id={`settings-meta-${key}`}
+             data-field={key}
+             value={meta[key] ?? ''}
+             placeholder={placeholder}
+             onChange={(e) => session.setPageMeta({ [key]: e.target.value })} />
+    </label>
+  );
+  return (
+    <div className="settings__meta"
+         data-test-id="settings-meta">
+      <div className="settings__target">Page</div>
+      {field('title', 'Title', 'what the tab and the list show')}
+      {field('description', 'Description', 'one or two sentences')}
+      {field('image', 'Cover image URL', 'https://…')}
+      {field('date', 'Date', '', 'date')}
+    </div>
+  );
+}
+
+interface IFieldBox {
+  readonly field: string;
+  readonly top: number;
+  readonly left: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** the picker's greatest height (nodeSettings.css: .settings__picker max-height) plus its shadow */
+const PICKER_HEIGHT = 330;
+
+/** where the marked fields of a mounted form sit, relative to `container` — re-measured as the form changes */
+function useFieldBoxes(container: RefObject<HTMLElement | null>, fields: readonly string[]): IFieldBox[] {
+  const [boxes, setBoxes] = useState<IFieldBox[]>([]);
+  const key = fields.join('|');
+  useEffect(() => {
+    const root = container.current;
+    if (!root || !fields.length) {
+      setBoxes([]);
+      return undefined;
+    }
+    const measure = () => {
+      const origin = root.getBoundingClientRect();
+      const next: IFieldBox[] = [];
+      for (const field of fields) {
+        // a selector would have to quote the field's name; scanning is simpler and cannot misfire
+        const element = [...root.querySelectorAll('[data-field]')].find((el) => el.getAttribute('data-field') === field);
+        if (!element) continue;
+        const rect = element.getBoundingClientRect();
+        next.push({ field, top: rect.top - origin.top, left: rect.left - origin.left, width: rect.width, height: rect.height });
+      }
+      // the mounted form's own height rides along — a picker taller than the rest of the form
+      // reserves the room it needs (see FieldRefs)
+      const form = root.firstElementChild;
+      next.push({ field: '', top: 0, left: 0, width: 0, height: form ? form.getBoundingClientRect().height : 0 });
+      setBoxes((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    };
+    measure();
+    // the observers of the element's OWN window: a host realm may not expose them as globals
+    const view = root.ownerDocument.defaultView;
+    const mutations = view?.MutationObserver ? new view.MutationObserver(measure) : null;
+    mutations?.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+    const resize = view?.ResizeObserver ? new view.ResizeObserver(measure) : null;
+    resize?.observe(root);
+    return () => {
+      mutations?.disconnect();
+      resize?.disconnect();
+    };
+  }, [container, key]);
+  return boxes;
+}
+
+const text = (value: unknown): string => (typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value));
+
+/** the list a picker circle opens: every reachable provider, what it hands out, and the way back */
+function RefPicker({ top, field, current, options, shown, onPick, onCreate, onUnbind, onShow, onClose }: {
+  top: number;
+  field: string;
+  current: { name: string; key: string } | null;
+  options: readonly IRefOption[];
+  shown: unknown;
+  onPick(name: string, key: string): void;
+  onCreate(name: string): void;
+  onUnbind(): void;
+  onShow(): void;
+  onClose(): void;
+}) {
+  const [query, setQuery] = useState('');
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const away = (event: MouseEvent) => {
+      if (!ref.current?.contains(event.target as Node)) onClose();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('mousedown', away, true);
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      document.removeEventListener('mousedown', away, true);
+      document.removeEventListener('keydown', escape, true);
+    };
+  }, [onClose]);
+  const needle = query.trim().toLowerCase();
+  const matches = (label: string, value: unknown) => !needle || label.toLowerCase().includes(needle) || text(value).toLowerCase().includes(needle);
+  return (
+    <div ref={ref}
+         className="settings__picker"
+         style={{ top }}
+         data-test-id="settings-ref-picker"
+         data-ref-field={field}>
+      <input className="settings__picker-search"
+             autoFocus
+             placeholder="Search values"
+             value={query}
+             onChange={(e) => setQuery(e.target.value)} />
+      {options.length === 0 ? <div className="settings__picker-empty">No block around hands out values</div> : null}
+      {options.map((option) => (
+        <div key={option.name}
+             data-ref-provider={option.name}>
+          <div className="settings__picker-group">
+            <span>{option.name}</span>
+            <span className="settings__picker-where">{option.where}</span>
+          </div>
+          {option.entries.filter((entry) => matches(entry.label, entry.value)).map((entry) => {
+            const isCurrent = current?.name === option.name && current.key === entry.key;
+            return (
+              <button key={entry.key}
+                      type="button"
+                      className={`settings__picker-row${isCurrent ? ' settings__picker-row--current' : ''}`}
+                      data-ref-entry={entry.key}
+                      onClick={() => onPick(option.name, entry.key)}>
+                <span>{entry.label}</span>
+                <span className="settings__picker-value">{text(entry.value)}</span>
+              </button>
+            );
+          })}
+          {option.canCreate ? (
+            <button type="button"
+                    className="settings__picker-row"
+                    data-ref-create={option.name}
+                    onClick={() => onCreate(option.name)}>
+              <span>+ New value in {option.name}</span>
+            </button>
+          ) : null}
+        </div>
+      ))}
+      {current ? (
+        <>
+          <button type="button"
+                  className="settings__picker-action"
+                  data-ref-show
+                  onClick={onShow}>
+            Show {current.name}
+          </button>
+          <button type="button"
+                  className="settings__picker-action"
+                  data-ref-unbind
+                  onClick={onUnbind}>
+            None · keep “{text(shown)}” as text
+          </button>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * The circles beside the form's bindable fields, and the picker one of them opens. Reads and
+ * writes through the workbench's reference editor, as one undoable step per choice.
+ */
+function FieldRefs({ container, session, state, node }: {
+  container: RefObject<HTMLElement | null>;
+  session: EditingSession;
+  state: IEditingState;
+  node: IRefTreeNode;
+}) {
+  const di = useDi(DI_CONTAINER_TOKEN);
+  const refs = ensureRefsEditing(di);
+  const [, setLoads] = useState(0);
+  useEffect(() => refs.subscribe(() => setLoads((n) => n + 1)), [refs]);
+  const [open, setOpen] = useState<string | null>(null);
+  useEffect(() => setOpen(null), [node.id]);
+  const fields = refs.bindable(node.reference);
+  const measured = useFieldBoxes(container, fields);
+  const formHeight = measured.find((box) => box.field === '')?.height ?? 0;
+  const boxes = measured.filter((box) => box.field !== '');
+  const opened = boxes.find((box) => box.field === open);
+  // an open picker hangs below its field; the area grows to hold it (the popover scrolls, never clips)
+  const reserve = opened ? Math.max(0, opened.top + opened.height + 4 + PICKER_HEIGHT - formHeight) : 0;
+  const doc = state.doc as unknown as IRefTreeNode | null;
+  if (!doc || !boxes.length) return null;
+  const settings = node.settings ?? {};
+  const views = state.views;
+  const apply = (patches: ReturnType<typeof refs.bindPatches>) => {
+    session.updateNodesSettings(patches);
+    setOpen(null);
+  };
+  return (
+    <>
+      {reserve ? <div style={{ height: reserve }} /> : null}
+      {boxes.map((box) => {
+        const value = settings[box.field];
+        const bound = isRefValue(value) ? parseRef(value.$ref) : null;
+        return (
+          <div key={box.field}>
+            {bound ? <div className="settings__ref-ring"
+                          style={{ top: box.top - 2, left: box.left - 2, width: box.width + 4, height: box.height + 4 }} /> : null}
+            <button type="button"
+                    className={`settings__ref${bound ? ' settings__ref--bound' : ''}`}
+                    style={{ top: box.top + box.height / 2 - 11 }}
+                    title={bound ? `From ${bound.name} · ${bound.key}` : 'Take the value from another block'}
+                    aria-label={bound ? `${box.field}: from ${bound.name}` : `${box.field}: pick a value`}
+                    data-test-id="settings-ref"
+                    data-ref-field={box.field}
+                    data-ref-bound={bound ? bound.name : undefined}
+                    onClick={() => setOpen(open === box.field ? null : box.field)} />
+            {open === box.field ? (
+              <RefPicker top={box.top + box.height + 4}
+                         field={box.field}
+                         current={bound}
+                         options={refs.options(doc, node.id, views)}
+                         shown={bound ? refs.read(doc, node.id, value as { $ref: string }, {}) : value}
+                         onPick={(name, key) => apply(refs.bindPatches(doc, node.id, settings, box.field, name, views, key))}
+                         onCreate={(name) => apply(refs.bindPatches(doc, node.id, settings, box.field, name, views))}
+                         onUnbind={() => apply(refs.unbindPatches(doc, node.id, settings, box.field))}
+                         onShow={() => {
+                           // the Unity "ping": the provider lights up in the tree and the canvas
+                           const providerId = refs.providerOf(doc, node.id, value);
+                           if (!providerId) return;
+                           session.hoverNode(providerId);
+                           setTimeout(() => session.hoverNode(null), 1500);
+                         }}
+                         onClose={() => setOpen(null)} />
+            ) : null}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+/** the block's own form, mounted, with the editor's reference pickers beside its fields */
+function HostedForm({ session, state, node, spec, header }: {
+  session: EditingSession;
+  state: IEditingState;
+  node: IRefTreeNode;
+  spec: Parameters<typeof useMountedTree>[0];
+  header: ReactNode;
+}) {
+  const { ref, failed } = useMountedTree(spec);
+  const area = useRef<HTMLDivElement>(null);
+  return (
+    <>
+      {header}
+      {failed && (
+        <div className="settings__hint"
+             data-host-failed>Could not render this form</div>
+      )}
+      <div className="settings__form"
+           ref={area}>
+        {/* the element the form's own application lives in — nothing of ours goes inside it; the
+            pickers are its siblings, in the gutter to the right */}
+        <div ref={ref} />
+        <FieldRefs container={area}
+                   session={session}
+                   state={state}
+                   node={node} />
+      </div>
+    </>
+  );
+}
+
+export function NodeSettings({ session, state }: { session: EditingSession; state: IEditingState }) {
+  const di = useDi(DI_CONTAINER_TOKEN);
+  // what the workbench EXPOSES to hosted forms, in its own container — the form's side of the
+  // door is useSettingsDraft (PARENT_DI_TOKEN → SETTINGS_DRAFT_TOKEN)
+  ensureSettingsDraft(di, session);
+  // what a provider's form reads beside its draft: the author's views, the project's config
+  ensureEditorViews(di, session);
+  useFeedProjectConfig();
+  const self = useComponent().reference;
+  // the picture uploader the hosted forms find through the parent chain
+  ensureMediaUpload(di, self);
+  // shares the palette's cache entry (same token+input) — no extra request
+  const catalog = useServerAction({ token: listComponentsToken, input: {} });
+  const node = state.doc && state.selectedNodeId ? findNodeDoc(state.doc, state.selectedNodeId) : null;
+  const components: readonly ICatalogEntry[] = catalog.isSuccess() && catalog.serverData.ok
+    ? catalog.serverData.components
+    : [];
+  const entry = node ? components.find((c) => c.id === node.reference) : undefined;
+  const hosted = Boolean(node && state.doc && node.id !== state.doc.id && entry?.hasEditor);
+
+  // the root that will mount the form: the block's own library ships one → it renders its own
+  // blocks and their forms; otherwise ours
+  const rootReference = useMemo(() => (node ? formRootOf(components, node.reference, self) : null), [components, node?.reference, self.namespace, self.version]);
+
+  const spec = useMemo(() => (hosted && node && rootReference
+    ? {
+      rootReference,
+      tree: hostedPage(rootReference, [{
+        id: `settings-form-${node.id}`,
+        reference: node.reference.replace('_t_component_', '_t_editor_'),
+        settings: { placement: 'settings' },
+        children: [],
+      }]),
+    }
+    : null), [hosted, node?.id, node?.reference, rootReference]);
+
+  if (!state.doc || !node) {
+    return <div className="settings settings__hint"
+                data-test-id="settings"
+                data-settings-empty>Select a node in the Tree</div>;
+  }
+  // which draft the shown selection belongs to — the anchor's identity, visible to tests
+  const anchorDraft = state.draftId ?? undefined;
+  // node-level ssr flag (SSR epic stage 4): the ROOT checkbox enables server rendering of the
+  // whole page; on any other node the checkbox opts its BRANCH out (ssr:false — cannot be
+  // re-enabled deeper, no islands). Unchecked → the field is removed from the doc.
+  const flags = node as { ssr?: boolean };
+  const isRoot = node.id === state.doc.id;
+  const ssrToggle = (
+    <label className="settings__ssr">
+      <input type="checkbox"
+             data-test-id="settings-ssr-toggle"
+             data-settings-ssr={node.id}
+             checked={isRoot ? flags.ssr === true : flags.ssr === false}
+             onChange={(e) => session.setNodeSsr(
+               node.id,
+               e.target.checked ? (isRoot ? true : false) : undefined,
+             )} />
+      {isRoot ? 'Render the page on the server (SSR)' : 'Disable server rendering for this branch'}
+    </label>
+  );
+  if (isRoot) {
+    return (
+      <div className="settings"
+           data-test-id="settings"
+           data-settings-root
+           data-settings-draft={anchorDraft}>
+        {ssrToggle}
+        <PageMetaForm session={session}
+                      meta={(state.doc as { meta?: Record<string, string> }).meta ?? {}} />
+      </div>
+    );
+  }
+  if (!entry) return <div className="settings settings__hint">Loading the catalog…</div>;
+  if (!entry.hasEditor) {
+    return (
+      <div className="settings"
+           data-no-editor={node.reference}
+           data-settings-draft={anchorDraft}>
+        {ssrToggle}
+        <div className="settings__hint">The module has no settings form</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="settings"
+         data-test-id="settings"
+         data-settings-form={node.id}
+         data-settings-draft={anchorDraft}>
+      <HostedForm session={session}
+                  state={state}
+                  node={node}
+                  spec={spec}
+                  header={ssrToggle} />
+    </div>
+  );
+}
+
+// ---- which host shows the settings --------------------------------------------------------
+
+/**
+ * How many settings PANELS the workbench has mounted. A workbench that still docks one keeps its
+ * forms there; otherwise the canvas shows them in a popover beside the selected block.
+ */
+export class SettingsPanels {
+  private count = 0;
+
+  private readonly listeners = new Set<() => void>();
+
+  readonly snapshot = (): number => this.count;
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  /** a panel came up; the returned function is its going away */
+  mount(): () => void {
+    this.count += 1;
+    this.notify();
+    return () => {
+      this.count -= 1;
+      this.notify();
+    };
+  }
+
+  private notify(): void {
+    for (const listener of [...this.listeners]) listener();
+  }
+}
+
+const SETTINGS_PANELS_TOKEN = new SingleDiToken<SettingsPanels>('EDITOR_SETTINGS_PANELS_TOKEN');
+
+export function ensureSettingsPanels(di: DiContainer): SettingsPanels {
+  if (!di.hasByToken(SETTINGS_PANELS_TOKEN)) di.registerValueOfToken(SETTINGS_PANELS_TOKEN, new SettingsPanels());
+  return di.getByToken(SETTINGS_PANELS_TOKEN);
+}

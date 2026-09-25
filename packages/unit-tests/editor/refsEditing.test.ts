@@ -28,7 +28,7 @@ const doc = (textSettings: Record<string, unknown>, values: Record<string, Recor
 });
 
 describe('RefsEditing', () => {
-  const refs = new RefsEditing(holder, () => {});
+  const refs = new RefsEditing(holder);
 
   it('a form sees the value in the author\'s view', () => {
     const tree = doc({ text: { $ref: 'i18n/t1' }, tone: 'muted' }, { t1: { en: 'Hello', ru: 'Привет' } });
@@ -64,5 +64,24 @@ describe('RefsEditing', () => {
     expect(patches[0]).toEqual({ nodeId: 'i18n', patch: { defaultLanguage: 'en', values: { t1: { en: 'Hello' } } } });
     expect(patches[1]).toEqual({ nodeId: 'text', patch: { text: { $ref: 'i18n/t1' } } });
     expect(refs.usedKeys(doc({ text: { $ref: 'i18n/t1' } }, { t1: { en: 'Hello' }, t9: { en: 'gone' } }), 'i18n')).toEqual(['t1']);
+  });
+});
+
+describe('the reference picker', () => {
+  const refs = new RefsEditing(holder);
+
+  it('offers every reachable provider with its values labelled by the original text', () => {
+    const tree = doc({ text: 'Hello' }, { t1: { en: 'Hello', ru: 'Привет' } });
+    const [i18n] = refs.options(tree, 'text', { i18n: { lang: 'ru' } });
+    expect(i18n).toMatchObject({ name: 'i18n', nodeId: 'i18n', where: 'page root', canCreate: true });
+    expect(i18n.entries).toEqual([{ key: 't1', label: 'Hello', value: 'Привет' }]);
+  });
+
+  it('picking an existing value points the field at it and leaves the provider as it is', () => {
+    const tree = doc({ text: 'Hello' }, { t1: { en: 'Hello' } });
+    expect(refs.bindPatches(tree, 'text', { text: 'Hello' }, 'text', 'i18n', {}, 't1')).toEqual([
+      { nodeId: 'text', patch: { text: { $ref: 'i18n/t1' } } },
+    ]);
+    expect(refs.providerOf(tree, 'text', { $ref: 'i18n/t1' })).toBe('i18n');
   });
 });

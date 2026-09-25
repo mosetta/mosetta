@@ -485,3 +485,87 @@
   box-shadow: 0 1px 2px #0000000f;
   font: 12px/1.4 ui-sans-serif, system-ui, sans-serif;
 }
+
+/* The selected block's settings, beside the block (see popoverPlacement.ts) — or, expanded, the
+   whole stage for a form that needs room. Over the overlay and the providers' chrome. */
+.canvas-view__settings {
+  position: absolute;
+  z-index: 4;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #e4e4e7;
+  border-radius: 10px;
+  background: #ffffff;
+  box-shadow: 0 10px 30px #00000024;
+  pointer-events: auto;
+  overflow: hidden;
+}
+
+.canvas-view__settings--expanded {
+  inset: 44px 12px 12px 12px;
+}
+
+.canvas-view__settings-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 12px;
+  border-bottom: 1px solid #f4f4f5;
+  font: 12px/1.4 ui-sans-serif, system-ui, sans-serif;
+}
+
+.canvas-view__settings-name {
+  font-weight: 600;
+  color: #18181b;
+}
+
+.canvas-view__settings-id {
+  color: #a1a1aa;
+}
+
+.canvas-view__settings-action {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #52525b;
+  font-size: 15px;
+  line-height: 24px;
+  cursor: pointer;
+}
+
+.canvas-view__settings-action:first-of-type {
+  margin-left: auto;
+}
+
+.canvas-view__settings-action:hover {
+  background: #f4f4f5;
+}
+
+.canvas-view__settings-body {
+  overflow: auto;
+  padding: 4px 12px 12px;
+}
+
+/* the page's own settings, folded: a button in the corner until asked for */
+.canvas-view__page-settings {
+  position: absolute;
+  top: 44px;
+  right: 8px;
+  z-index: 4;
+  padding: 4px 10px;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+  background: #ffffffee;
+  font: 12px/1.4 ui-sans-serif, system-ui, sans-serif;
+  color: #3f3f46;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.canvas-view__page-settings:hover {
+  border-color: #a1a1aa;
+}

@@ -36,6 +36,13 @@ export interface IRefContext {
   readonly route: IRouteMatch | null;
 }
 
+/** one value a provider offers for picking: its key, what a person recognizes it by, and the value */
+export interface IRefEntry {
+  readonly key: string;
+  readonly label: string;
+  readonly value: unknown;
+}
+
 /**
  * A provider's values, as pure functions over its OWN settings. Pure on purpose: the page runs
  * them while rendering, the editor runs them on the document it holds — one code, two realms.
@@ -44,13 +51,27 @@ export interface IRefAdapter<TSettings = Record<string, unknown>> {
   read(settings: TSettings, key: string, ctx: IRefContext): unknown;
   /** the provider's settings with `key` holding `value` */
   write(settings: TSettings, key: string, value: unknown, ctx: IRefContext): TSettings;
-  /** a fresh key holding `value` — how a literal setting becomes a reference */
-  create(settings: TSettings, value: unknown, ctx: IRefContext): { readonly settings: TSettings; readonly key: string };
+  /**
+   * A fresh key holding `value` — how a literal setting becomes a reference to a value the
+   * provider will now keep (i18n). Absent: the provider only hands out values it already has.
+   */
+  create?(settings: TSettings, value: unknown, ctx: IRefContext): { readonly settings: TSettings; readonly key: string };
+  /** the values a person may pick from (the editor's reference picker) */
+  list?(settings: TSettings, ctx: IRefContext): readonly IRefEntry[];
 }
 
-/** what a component module declares to become a provider (`provides` in its definition) */
+/**
+ * What a component module declares to become a provider (`provides` in its definition). Two ways
+ * to be addressed, the provider's choice:
+ * - by ROLE (`addressedBy: 'name'`, the default): `i18n/t3` means "the nearest i18n around me" —
+ *   a block copied to another page, or living in a layout or a prefab, finds that page's provider;
+ * - by INSTANCE (`addressedBy: 'id'`): `#prices/pro` means "the node `prices` of this document" —
+ *   three tables of one kind on a page are three different things to point at.
+ */
 export interface IRefProviderDeclaration<TSettings = Record<string, unknown>> {
+  /** the role name references use (`<name>/<key>`) */
   readonly name: string;
+  readonly addressedBy?: 'name' | 'id';
   readonly refs: IRefAdapter<TSettings>;
 }
 
@@ -73,6 +94,16 @@ export const documentOf = (id: string): string => {
   return at > 0 ? id.slice(0, at) : '';
 };
 
+/** an instance address: `#<node id>` */
+export const INSTANCE_REF_PREFIX = '#';
+
+/** how a reference names this provider node: its role, or `#<id>` (the id inside its own document) */
+export function providerAddressOf(declaration: IRefProviderDeclaration, nodeId: string): string {
+  if (declaration.addressedBy !== 'id') return declaration.name;
+  const doc = documentOf(nodeId);
+  return `${INSTANCE_REF_PREFIX}${doc ? nodeId.slice(doc.length + 1) : nodeId}`;
+}
+
 const parentMaps = new WeakMap<IRefTreeNode, Map<string, IRefTreeNode>>();
 
 function parentsOf(root: IRefTreeNode): Map<string, IRefTreeNode> {
@@ -91,6 +122,12 @@ function parentsOf(root: IRefTreeNode): Map<string, IRefTreeNode> {
   return parents;
 }
 
+/** every node of the tree, depth first */
+export function* treeNodes(root: IRefTreeNode): Generator<IRefTreeNode> {
+  yield root;
+  for (const child of root.children ?? []) yield* treeNodes(child);
+}
+
 export function findNode(root: IRefTreeNode, id: string): IRefTreeNode | null {
   if (root.id === id) return root;
   const parent = parentsOf(root).get(id);
@@ -100,6 +137,8 @@ export function findNode(root: IRefTreeNode, id: string): IRefTreeNode | null {
 export interface IFoundProvider {
   readonly node: IRefTreeNode;
   readonly provides: IRefProviderDeclaration;
+  /** how a reference addresses it: the role, or `#<id>` */
+  readonly name: string;
 }
 
 /**
@@ -123,9 +162,12 @@ export function reachableRefProviders(
   const consider = (node: IRefTreeNode): boolean => {
     if (documentOf(node.id) !== doc) return false;
     const declaration = declarationOf(node.reference);
-    if (!declaration || names.has(declaration.name) || (only !== undefined && declaration.name !== only)) return false;
-    names.add(declaration.name);
-    found.push({ node, provides: declaration });
+    // instance providers are addressed by id wherever they sit — not by the nearest-role walk
+    if (!declaration || declaration.addressedBy === 'id') return false;
+    const name = declaration.name;
+    if (names.has(name) || (only !== undefined && name !== only)) return false;
+    names.add(name);
+    found.push({ node, provides: declaration, name });
     return only !== undefined;
   };
   let level: IRefTreeNode | null | undefined = findNode(root, consumerId);
@@ -141,20 +183,41 @@ export function reachableRefProviders(
   return found;
 }
 
-/** the provider a reference named `name` in `consumerId`'s settings resolves against */
+/**
+ * The provider a reference named `name` in `consumerId`'s settings resolves against: the nearest
+ * one playing that role, or — for `#<id>` — that node of the consumer's own document, wherever it
+ * sits, as long as it provides by instance.
+ */
 export function findRefProvider(
   root: IRefTreeNode,
   consumerId: string,
   name: string,
   declarationOf: (reference: string) => IRefProviderDeclaration | null | undefined,
 ): IFoundProvider | null {
+  if (name.startsWith(INSTANCE_REF_PREFIX)) {
+    const doc = documentOf(consumerId);
+    const id = name.slice(INSTANCE_REF_PREFIX.length);
+    const node = findNode(root, doc ? `${doc}/${id}` : id);
+    const declaration = node ? declarationOf(node.reference) : null;
+    return node && declaration?.addressedBy === 'id' ? { node, provides: declaration, name } : null;
+  }
   return reachableRefProviders(root, consumerId, declarationOf, name)[0] ?? null;
 }
 
-/** every node of the tree, depth first */
-export function* treeNodes(root: IRefTreeNode): Generator<IRefTreeNode> {
-  yield root;
-  for (const child of root.children ?? []) yield* treeNodes(child);
+/** every instance-addressed provider of `consumerId`'s document — what a picker offers beside the reachable roles */
+export function instanceRefProviders(
+  root: IRefTreeNode,
+  consumerId: string,
+  declarationOf: (reference: string) => IRefProviderDeclaration | null | undefined,
+): IFoundProvider[] {
+  const doc = documentOf(consumerId);
+  const out: IFoundProvider[] = [];
+  for (const node of treeNodes(root)) {
+    if (node.id === consumerId || documentOf(node.id) !== doc) continue;
+    const declaration = declarationOf(node.reference);
+    if (declaration?.addressedBy === 'id') out.push({ node, provides: declaration, name: providerAddressOf(declaration, node.id) });
+  }
+  return out;
 }
 
 /** every reference in a settings object resolved (top-level values only); the same object when none */
