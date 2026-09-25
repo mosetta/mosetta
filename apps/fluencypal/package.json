@@ -18,6 +18,7 @@
     "@distrojs/core": "workspace:*",
     "@distrojs/di": "workspace:*",
     "@distrojs/editor": "workspace:*",
+    "@distrojs/i18n-kit": "workspace:*",
     "@distrojs/react": "workspace:*",
     "@distrojs/runtime": "workspace:*",
     "@distrojs/ui": "workspace:*",

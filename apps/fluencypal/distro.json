@@ -4,6 +4,7 @@
   "libraries": [
     "@distrojs/ui-kit-react",
     "@distrojs/editor",
-    "@distrojs/blog-kit"
+    "@distrojs/blog-kit",
+    "@distrojs/i18n-kit"
   ]
 }
