@@ -1,6 +1,6 @@
 // The FULL editing loop through the dock workbench, in a browser-like env:
 //   + draft  → createPageDraft opens the session (auto-open with the returned doc)
-//   insert   → palette click loads the module, SEEDS settings from defaultSettings(), node lands
+//   insert   → a "+" opens the block picker; a pick loads the module, SEEDS defaultSettings(), node lands
 //              in the tree (root = insertion target), selected
 //   preview  → canvas renders the draft with the REAL ModuleTreeNodeRenderer (seeded text visible)
 //   settings → the canvas popover hosts the node's `.editor.tsx` form (loaded through the protocol);
@@ -233,10 +233,11 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q('[data-page="sandbox"] [data-rev="1"] [data-action="duplicate"]'));
     await until('session opened on the new draft', () => q('[data-edited-page="sandbox"]') !== null);
     await until('the editing arrangement arrived', () =>
-      q('[data-tree]') !== null
-      && ['Palette', 'Pages'].every((t) => rootEl.innerHTML.includes(t)));
+      q('[data-tree]') !== null && rootEl.innerHTML.includes('Pages'));
     expect([...rootEl.querySelectorAll('.dv-tab')].map((t) => t.textContent).includes('Settings'),
       'no settings panel is arranged — the selected block\'s settings open beside it in the canvas').toBe(false);
+    expect([...rootEl.querySelectorAll('.dv-tab')].map((t) => t.textContent).includes('Palette'),
+      'no palette panel is arranged — a "+" in the canvas opens the blocks beside itself').toBe(false);
     // the tabs know WHAT they show (the dock's scoped DockTab, picked up optionally): the canvas
     // tab wears the page name, the tree says whose outline it mirrors
     const tabTitles = () => [...rootEl.querySelectorAll('.dv-tab')].map((t) => t.textContent);
@@ -295,49 +296,59 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-canvas="sandbox"] .canvas-view__overlay'), 'selection overlay layer present').toBeTruthy();
   });
 
-  it('insert: a place picked in the preview, then the palette puts a block there', async () => {
-    const tip = () => dom.window.document.querySelector('[data-insert-tip]');
-    // no place picked yet → the palette offers no action at all: picking is the preview's job
-    q(`[data-component="${HEADING}"]`).dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
-    expect(tip(), 'nothing to insert into until the preview says where').toBeNull();
-    expect(q('[data-palette-hint="pick-place"]'), 'and the palette says so').toBeTruthy();
-
-    // the agent reports one rendered slot — the card's default one, empty
+  // the block picker lives in a popover beside the "+" that was pressed
+  const picker = () => q('[data-test-id="canvas-insert-popover"]');
+  const inPicker = (sel) => picker()?.querySelector(sel) ?? null;
+  const search = () => inPicker('[data-test-id="block-picker-search"]');
+  // types into the search the way react hears it: the native value setter, then an input event
+  function typeSearch(value) {
+    const input = search();
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, value);
+    input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  }
+  const rowNames = () => [...picker().querySelectorAll('.block-picker__item .block-picker__name')].map((el) => el.textContent);
+  // select the card, have the preview report its empty slot, press its "+"
+  async function openPicker() {
+    click(q('[data-node-id="card"]'));
     await connectFakePreview([
       { ownerId: 'card', slot: 'default', max: 'many', min: 0, filled: 0, x: 40, y: 60, area: { x: 20, y: 40, width: 200, height: 80 } },
     ]);
+    await until('the card\'s place is offered', () => q('[data-add-point="card:default:0"]') !== null);
+    click(q('[data-add-point="card:default:0"]'));
+    await until('the block picker opened beside the "+"', () => picker() !== null);
+    await until('with the catalog in it', () => inPicker(`[data-component="${HEADING}"]`) !== null);
+  }
+  async function closePicker() {
+    click(q('[data-test-id="canvas-insert-close"]'));
+    await until('the picker closed', () => picker() === null);
+  }
+
+  it('insert: a "+" opens the blocks beside it, and a pick puts the block there', async () => {
     // offers follow the SELECTION: with the page root selected the preview offers the page's own
     // ends, and the card's place appears only once the card is the selected block
+    await connectFakePreview([
+      { ownerId: 'card', slot: 'default', max: 'many', min: 0, filled: 0, x: 40, y: 60, area: { x: 20, y: 40, width: 200, height: 80 } },
+    ]);
     expect(q('[data-add-point="card:default:0"]'), 'not offered while the root is selected').toBeNull();
-    click(q('[data-node-id="card"]'));
-    await until('the card\'s place is offered', () => q('[data-add-point="card:default:0"]') !== null);
-
-    click(q('[data-add-point="card:default:0"]'));
-    // the tooltip and the hint repeat the "+"'s own relative words — never a raw node id
-    q(`[data-component="${HEADING}"]`).dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
-    await until('hovering a row hangs the place\'s words off it, in the preview\'s language', () =>
-      tip() !== null && tip().textContent.includes('add into card#default'));
-    // …from a portal on the document body: inside the row, the dock frame clips the tooltip at
-    // the panel's right edge (and the module-scope host is what its css is written against)
-    expect(tip().closest('.dv-shell'), 'the tooltip left the dock entirely').toBeNull();
-    expect(tip().closest('._ns_distrojs-editor_t_component_n_palette_v_0_0_1'),
-      'the portal carries the module scope its css is written against').toBeTruthy();
-    expect(q('[data-palette-hint="pick-component"]').textContent,
-      'and now asks for a block, naming the place the same way').toContain('add into card#default');
-    // one signal in two places: the picked container in the preview and the palette holding the
-    // answer wear the same marching frame, and nothing else is left drawn on the overlay
+    expect(picker(), 'no place, no picker').toBeNull();
+    await openPicker();
+    // the popover names the place in the preview's own words — never a raw node id
+    expect(picker().querySelector('.canvas-view__settings-name').textContent).toContain('add into card#default');
+    expect(dom.window.document.activeElement, 'the search takes the focus — the picker opens to be typed into')
+      .toBe(search());
+    // the picked container is marked in the preview; the rest of the overlay and the block's
+    // settings step back — naming a place is its own mode
     expect(q('[data-slot-target]'), 'the picked container is marked in the preview').toBeTruthy();
-    expect(q('[data-palette-waiting="card:default"]'), 'and the palette is marked to match').toBeTruthy();
     expect(q('[data-test-id="inspector-select-box"]'), 'the rest of the overlay steps back').toBeNull();
+    expect(q('[data-test-id="canvas-settings"]'), 'the settings popover yields to the picker').toBeNull();
 
-    // palette insert → module loaded through the holder, settings SEEDED from defaultSettings().
-    // The ROW is the trigger (the tooltip is words, not a second target) — click the row itself
-    click(q(`[data-component="${HEADING}"]`));
+    // a pick → module loaded through the holder, settings SEEDED from defaultSettings()
+    click(inPicker(`[data-component="${HEADING}"]`));
     await until('node inserted + selected', () => q('[data-node-id="node-1"][data-selected]') !== null);
     await until('and it landed INSIDE the card, not at the root', () =>
       savedNode() !== undefined && JSON.parse(fs.readFileSync(draftFile, 'utf8'))
         .children.find((n) => n.id === 'card')?.children.some((c) => c.id === 'node-1'));
-    expect(tip(), 'the picked place is spent — the palette goes quiet again').toBeNull();
+    expect(picker(), 'the picked place is spent — the picker closes').toBeNull();
     // a block of a kind this realm never loaded cannot be re-rendered into the running preview:
     // that one case rebuilds the frame — and only once the draft on disk carries the block, since
     // the shell behind ?previewToken renders the SAVED revision
@@ -348,37 +359,56 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the rebuilt frame is waiting for its agent', () => q('[data-overlay-connected]') === null);
   });
 
-  it('palette: a provider branch folds away, and remembers being folded', async () => {
+  it('block picker: a provider branch folds away, and remembers being folded', async () => {
+    await openPicker();
     const branch = '[data-branch="distrojs-ui@0.0.1"]';
-    expect(q(`${branch} [data-component="${HEADING}"]`), 'the branch starts open').toBeTruthy();
-    click(q(`${branch} [data-action="toggle-branch"]`));
-    await until('the branch folded', () => q(`${branch} [data-component="${HEADING}"]`) === null);
-    expect(q(`${branch}[data-collapsed]`), 'and says so').toBeTruthy();
+    expect(inPicker(`${branch} [data-component="${HEADING}"]`), 'the branch starts open').toBeTruthy();
+    click(inPicker(`${branch} [data-action="toggle-branch"]`));
+    await until('the branch folded', () => inPicker(`${branch} [data-component="${HEADING}"]`) === null);
+    expect(inPicker(`${branch}[data-collapsed]`), 'and says so').toBeTruthy();
     // an arrangement of the workbench, like the dock's own layout — never content
     expect(dom.window.localStorage.getItem('distrojs-editor:palette-collapsed'))
       .toContain('distrojs-ui@0.0.1');
-    click(q(`${branch} [data-action="toggle-branch"]`));
-    await until('and opens again', () => q(`${branch} [data-component="${HEADING}"]`) !== null);
+    click(inPicker(`${branch} [data-action="toggle-branch"]`));
+    await until('and opens again', () => inPicker(`${branch} [data-component="${HEADING}"]`) !== null);
+    await closePicker();
   });
 
-  it('palette: holding a component shows it, rendered from its own defaults', async () => {
-    // the bubble lives in a PORTAL on the document body — the panel it belongs to clips its own
-    // content, and this has to leave the dock entirely
+  it('block picker: the search forgives typos and the other keyboard layout, in one flat list', async () => {
+    await openPicker();
+    typeSearch('руфв'); // "head" typed with the Russian layout on
+    await until('the other layout found the heading', () => rowNames()[0] === 'heading');
+    expect(inPicker('[data-action="toggle-branch"]'), 'a search shows one flat list, no branches').toBeNull();
+    expect(inPicker('.block-picker__name mark')?.textContent, 'the matched letters are lit').toBe('head');
+    typeSearch('hedaing'); // a swapped pair
+    await until('a typo still finds it', () => rowNames()[0] === 'heading');
+    typeSearch('zzzzzz');
+    await until('nothing matches — and it says so', () => picker().textContent.includes('Nothing matches'));
+    // Escape clears the search first, and closes the picker only after that
+    const escape = () => search().dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    escape();
+    await until('the search is cleared, the branches are back', () => inPicker('[data-action="toggle-branch"]') !== null);
+    escape();
+    await until('and the second Escape closes the picker', () => picker() === null);
+  });
+
+  it('block picker: holding a component shows it, rendered from its own defaults', async () => {
+    await openPicker();
+    // the bubble lives in a PORTAL on the document body — the popover it belongs to clips its own
+    // content, and this has to leave it entirely
     const bubble = () => dom.window.document.querySelector('[data-component-preview]');
-    const row = q(`[data-component="${HEADING}"]`);
+    const row = inPicker(`[data-component="${HEADING}"]`);
     row.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
     await until('the preview appears once the row is held', () => bubble() !== null);
     await until('with the block itself inside it', () => bubble().textContent.includes('Heading'));
     expect(bubble().getAttribute('data-component-preview')).toBe(HEADING);
-    // …and it is inside a scope host of the palette's own module: a module's css is scoped to its
-    // class, and markup portalled onto the body would otherwise arrive with no styles at all —
-    // present in the DOM, invisible on the screen
-    expect(bubble().closest('._ns_distrojs-editor_t_component_n_palette_v_0_0_1'),
+    // …and it is inside a scope host of the module that shows it: a module's css is scoped to its
+    // class, and markup portalled onto the body would otherwise arrive with no styles at all
+    expect(bubble().closest('._ns_distrojs-editor_t_component_n_canvas_v_0_0_1'),
       'the portal carries the module scope its css is written against').toBeTruthy();
 
     // the SAME application serves the next row — the tree is handed over, not mounted again
-    // (a remount would have to load and boot everything a second time)
-    const textRow = q(`[data-component="${TEXT}"]`);
+    const textRow = inPicker(`[data-component="${TEXT}"]`);
     textRow.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
     await until('the next block takes its place in the bubble', () =>
       bubble()?.getAttribute('data-component-preview') === TEXT && bubble().textContent.includes('Lorem ipsum'));
@@ -388,33 +418,36 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('and it goes with the pointer', () => bubble() === null);
 
     // a preview is DECLARED: a module whose editor facet names none — or that has no editor facet
-    // at all — shows nothing, rather than a guess at how it looks alone. The canvas is the ONE
-    // deliberate facet-less module (the preview-recursion breaker), so it carries this case.
-    const plainRow = q('[data-component="_ns_distrojs-editor_t_component_n_canvas_v_0_0_1"]');
+    // at all — shows nothing, rather than a guess at how it looks alone
+    const plainRow = inPicker('[data-component="_ns_distrojs-editor_t_component_n_canvas_v_0_0_1"]');
     expect(plainRow.getAttribute('data-has-editor'), 'the canvas ships no editor facet').toBe('false');
     plainRow.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 400)); // twice the hold, and then some
     expect(bubble(), 'nothing declared, nothing shown').toBeNull();
     plainRow.dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, relatedTarget: rootEl }));
+    await closePicker();
   });
 
-  it('palette: a page root is not a block, and is not offered as one', () => {
+  it('block picker: a page root is not a block, and is not offered as one', async () => {
+    await openPicker();
     // the build marks the facet that imported defineRootComponentModule; a root takes the page's
     // tree as a prop and can never be someone's child, so the list leaves it out
-    expect(q('[data-component="_ns_online-store_t_component_n_main_v_0_0_1"]'),
-      'the demo app\'s root module is not in the palette').toBeNull();
-    expect(q('[data-component="_ns_online-store_t_component_n_fallback_v_0_0_1"]'),
+    expect(inPicker('[data-component="_ns_online-store_t_component_n_main_v_0_0_1"]'),
+      'the demo app\'s root module is not offered').toBeNull();
+    expect(inPicker('[data-component="_ns_online-store_t_component_n_fallback_v_0_0_1"]'),
       'a fallback IS ui like any other, and stays').toBeTruthy();
+    await closePicker();
   });
 
-  it('palette: a preview that cannot be rendered says so', async () => {
+  it('block picker: a preview that cannot be rendered says so', async () => {
+    await openPicker();
     const holder = globalThis[HOLDER];
     const load = holder.loadModule;
     holder.loadModule = (reference) => (reference === TEXT
       ? Promise.reject(new Error('the module refuses to load'))
       : load(reference));
     const bubble = () => dom.window.document.querySelector('[data-component-preview]');
-    const row = q(`[data-component="${TEXT}"]`);
+    const row = inPicker(`[data-component="${TEXT}"]`);
     row.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
     await until('the bubble says what happened instead of showing nothing', () =>
       bubble()?.querySelector('[data-preview-failed]') !== null && bubble()?.querySelector('[data-preview-failed]') !== undefined);
@@ -425,6 +458,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     row.dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, relatedTarget: rootEl }));
     await until('gone with the pointer, like any other preview', () => bubble() === null);
     holder.loadModule = load;
+    await closePicker();
+    click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 
   it('a slot that already holds children offers both of its ends in one control', async () => {
@@ -474,18 +509,17 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-test-id="inspector-select-box"]'), 'with what it was drawing').toBeTruthy();
   });
 
-  it('inspector off: the preview is handed back to the page, and the palette says so', async () => {
+  it('inspector off: the preview is handed back to the page, and nothing offers a place', async () => {
     await connectFakePreview([]);
     click(q('[data-action="inspect"]'));
     await until('the agent was told to stop taking clicks', () =>
       agentCommands.some((command) => command.t === 'armed' && command.armed === false));
-    expect(q('[data-palette-warning]'), 'the palette explains why nothing can be added').toBeTruthy();
+    expect(q('[data-add-point]'), 'and nothing offers a place to add into').toBeNull();
     expect(q('[data-action="inspect"][data-inspecting]'), 'and the button shows the state').toBeNull();
 
     click(q('[data-action="inspect"]'));
     await until('and back again', () =>
       agentCommands.some((command) => command.t === 'armed' && command.armed === true));
-    expect(q('[data-palette-warning]')).toBeNull();
   });
 
   it('a click cancels the picked place first, and the selection only after it', async () => {

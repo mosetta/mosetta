@@ -1,0 +1,82 @@
+/* The block preview bubble (componentPreview.tsx) — shown beside a block row of the palette and
+   of the canvas's insert popover. */
+
+/* THE PREVIEW BUBBLE. In a portal on the document body — the panel scrolls and clips, and this
+   has to leave the dock entirely — so it is positioned in WINDOW coordinates and given a z-index
+   above the dock but below a full-screen preview (which owns the screen outright).
+   Pointer-transparent: it is to be looked at, never reached, and so can never steal the hover
+   that opened it. */
+.palette-preview {
+  position: fixed;
+  z-index: 2147482000;
+
+  /* NO overflow here: clipping lives on the viewport inside — this box must not cut the half of
+     the beak that stands outside it. The width/height styles are the CONTENT's; the padding and
+     the border ride on top of them (content-box), so the frame never eats into what was measured. */
+  box-sizing: content-box;
+  border: 1px solid #e4e4e7;
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  pointer-events: none;
+
+  /* the panel's own font and size are the EDITOR's; a block previewed inside them would inherit
+     a look it will never have on a page. This is as close to "no inherited styles" as the
+     bubble can honestly get. */
+  color: #18181b;
+  font: 16px/1.5 ui-sans-serif, system-ui, sans-serif;
+}
+
+/* the beak, on the row's own line: a square turned 45°, showing the two sides that face out */
+.palette-preview__beak {
+  position: absolute;
+  left: -5px;
+  width: 8px;
+  height: 8px;
+  border-bottom: 1px solid #e4e4e7;
+  border-left: 1px solid #e4e4e7;
+  background: #ffffff;
+  transform: rotate(45deg);
+}
+
+.palette-preview--flipped .palette-preview__beak {
+  right: -5px;
+  left: auto;
+  border-top: 1px solid #e4e4e7;
+  border-right: 1px solid #e4e4e7;
+  border-bottom: 0;
+  border-left: 0;
+}
+
+/* clipping and centering both live here: past the ceiling the specimen is cut, under it the
+   specimen floats in the middle instead of hugging the corner of the box */
+.palette-preview__viewport {
+  display: flex;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+}
+
+/* measured at its NATURAL size — the box grows to what it shows, never the other way around;
+   `flex: none` keeps the measurement honest when the specimen is wider than the box.
+   `margin: auto` rather than the container centering: a specimen that FITS floats in the middle,
+   a specimen past the ceiling is cut from its TOP-LEFT — the corner where widgets keep their
+   headers — instead of showing a headless middle slice */
+.palette-preview__content {
+  flex: none;
+  width: max-content;
+  margin: auto;
+}
+
+/* an overlay, not a row: the stage stays mounted underneath, whatever state it is in */
+.palette-preview__failed {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inset: 0;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #a1a1aa;
+  font-size: var(--distrojs-wb-font);
+}

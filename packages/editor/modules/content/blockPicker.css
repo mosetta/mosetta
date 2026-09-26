@@ -1,0 +1,145 @@
+/* The block picker (blockPicker.tsx): a search on top, the blocks below — folded by provider while
+   the search is empty, one ranked list while it is not. */
+.block-picker {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: var(--distrojs-wb-font);
+}
+
+.block-picker__search {
+  flex: none;
+  box-sizing: border-box;
+  height: calc(var(--distrojs-wb-icon-box) + 4px);
+  margin: 0 8px 6px;
+  padding: 0 8px;
+  border: 1px solid #d4d4d8;
+  border-radius: 6px;
+  outline: none;
+  background: #ffffff;
+  color: #27272a;
+  font: inherit;
+  font-size: var(--distrojs-wb-font-sm);
+}
+
+.block-picker__search:focus {
+  border-color: #2563eb;
+}
+
+.block-picker__list,
+.block-picker__leaves {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.block-picker__list {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* One branch per provider namespace at a version — and a button, because it folds. A whole
+   provider is a lot of rows to scroll past when the block you want is in the next one. */
+.block-picker__branch-title {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border: 0;
+  background: none;
+  color: #3f3f46;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.block-picker__branch-title:hover {
+  background: #f4f4f5;
+}
+
+/* points down when the branch is open, right when it is folded — the fold is the state, the
+   chevron only reports it */
+.block-picker__chevron {
+  display: flex;
+  width: calc(var(--distrojs-wb-icon-sm) - 2px);
+  height: calc(var(--distrojs-wb-icon-sm) - 2px);
+  align-items: center;
+  justify-content: center;
+  color: #a1a1aa;
+  transform: rotate(90deg);
+  transition: transform 120ms ease;
+}
+
+.block-picker__branch[data-collapsed] .block-picker__chevron {
+  transform: rotate(0deg);
+}
+
+.block-picker__chevron svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.block-picker__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 26px;
+  padding: 2px 10px 2px 24px;
+  cursor: pointer;
+}
+
+/* the ranked list has no branches to indent under */
+.block-picker__list > .block-picker__item {
+  padding-left: 10px;
+}
+
+/* the active row — under the pointer, or walked to with the arrows; Enter inserts it. The green
+   of the place waiting in the preview: the row answers in that place's colour */
+.block-picker__item--active {
+  background: rgb(16 185 129 / 22%);
+}
+
+/* nowhere to insert (a docked palette with no place picked): the rows only show */
+.block-picker__item--inert {
+  cursor: default;
+}
+
+.block-picker__item--inert.block-picker__item--active {
+  background: #f4f4f5;
+}
+
+.block-picker__name {
+  overflow: hidden;
+  color: #18181b;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.block-picker__name mark {
+  padding: 0;
+  border-radius: 2px;
+  color: inherit;
+  background: #fde68a;
+}
+
+/* flat, a row says which provider it comes from — the branch it would have folded under */
+.block-picker__branch-tag {
+  flex: none;
+  color: #a1a1aa;
+  font-size: var(--distrojs-wb-font-2xs);
+}
+
+.block-picker__note {
+  padding: 6px 10px;
+  color: #a1a1aa;
+}
+
+.block-picker__error {
+  padding: 6px 10px;
+  color: #b00;
+}

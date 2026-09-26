@@ -1,4 +1,5 @@
-// The palette's HOVER PREVIEW: a bubble beside the row, showing what a block looks like.
+// The block HOVER PREVIEW: a bubble beside a block row (the palette, the canvas's insert
+// popover), showing what a block looks like.
 //
 // DECLARED AS DATA. A preview exists where the module's editor facet says so — `preview: 'self'`
 // for a block that stands on its own, or a tree for anything richer. Nothing to declare, nothing
@@ -24,9 +25,10 @@ import { PALETTE_PREVIEW, useComponent } from '@distrojs/react';
 import { useDi } from '@distrojs/react';
 import { moduleScopeClass } from '@distrojs/react';
 import type { IEditorModule, IPreviewTree, TPreviewSpec } from '@distrojs/react';
-import { hostedPage, loadModule } from '../content/mountedTree';
-import type { IMountSpec } from '../content/mountedTree';
-import { useMountedTree } from '../content/useMountedTree';
+import { hostedPage, loadModule } from './mountedTree';
+import type { IMountSpec } from './mountedTree';
+import { useMountedTree } from './useMountedTree';
+import './componentPreview.css';
 
 /** the bubble grows with its content, between these */
 const MIN_WIDTH = 160;

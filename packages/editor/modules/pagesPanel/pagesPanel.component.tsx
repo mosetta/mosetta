@@ -35,8 +35,9 @@ import { fittingTags, groupKeyOf, IPathMatch, nameFromPattern, rankPaths } from 
 // the dock is a block of another system (@distrojs/ui-kit-react).
 const DOCK_ARRANGE_EVENT = 'distrojs-ui:dock-arrange';
 const DEFAULT_CANVAS_SLOT = 'canvas';
-// the selected block's settings open beside it in the canvas — no settings panel is arranged
-const DEFAULT_EDITING_SLOTS = ['tree', 'palette'];
+// the selected block's settings and the blocks to insert both open beside the canvas's own
+// controls (popovers) — no settings or palette panel is arranged
+const DEFAULT_EDITING_SLOTS = ['tree'];
 
 /** the search term rides the address like the dock arrangement and the open canvases do */
 export const PAGES_SEARCH_PARAM = 'pagesSearch';

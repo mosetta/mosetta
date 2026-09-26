@@ -15,8 +15,7 @@
 // reports back over a MessageChannel. Boxes arrive in the iframe's viewport coordinates, which is
 // exactly this layer's coordinate space.
 import { defineComponentModule } from '@distrojs/react';
-import { windowEvents } from '@distrojs/runtime/dom';
-import { useComponent, useIsPreviewMode, useSettings } from '@distrojs/react';
+import { useComponent, useIsPreviewMode } from '@distrojs/react';
 import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@distrojs/content';
 import '../content/workbenchScale.css';
@@ -29,6 +28,7 @@ import { ensureEditorViews } from '../content/settingsDraft';
 import { useFeedProjectConfig } from '../content/projectConfig';
 import { ProviderChromes } from './providerChrome';
 import { SettingsPopover } from './settingsPopover';
+import { InsertPopover } from './insertPopover';
 import { TooltipHost } from '../content/tooltips';
 import { placePopover } from './popoverPlacement';
 import { readPopoverSize, writePopoverSize, type IPopoverSize } from './popoverSize';
@@ -83,17 +83,14 @@ function parentOfNode(root: IPageDoc | IModuleTreeNodeDoc, id: string): IModuleT
 // The dock's "bring this panel forward" event. Spelled out rather than imported: the dock is a
 // block of another system (@distrojs/ui-kit-react) and the editor does not depend on it — the two
 // meet at a window event, which is the whole point of the dock exposing one.
-const DOCK_FOCUS_EVENT = 'distrojs-ui:dock-focus';
-const DEFAULT_PALETTE_SLOT = 'palette';
 
 /** how often a panel being dragged is worth a fresh measurement of the page inside */
 const RESIZE_MEASURE_MS = 120;
 
 interface ICanvasSettings {
   /**
-   * Dock panel that holds the palette — pressing "+" brings it forward. Optional with a default:
-   * settings are copied into a node when it is INSERTED and never merged at runtime, so a page
-   * composed before this setting existed carries no value for it.
+   * IGNORED since 2026-09-26: a "+" opens the canvas's own insert popover instead of bringing a
+   * palette panel forward. Kept in the type — pages composed before carry the value.
    */
   readonly paletteSlot?: string;
 }
@@ -453,6 +450,8 @@ const ADD_INSIDE_MIN_HEIGHT = 100;
 
 // the control hangs off a corner: a square button per place, a content glyph between a pair
 const ADD_BUTTON_SIZE = 16;
+/** the insert popover's width — the search and a block's name with its provider */
+const INSERT_POPOVER_WIDTH = 320;
 
 /**
  * The offer as drawn. It sits INSIDE the top-right corner of what it inserts into, touching both
@@ -733,7 +732,6 @@ function Canvas() {
   // config — both exposed by the workbench, fed here too so the canvas does not need the panel
   ensureEditorViews(workbenchDi, session);
   useFeedProjectConfig();
-  const { paletteSlot = DEFAULT_PALETTE_SLOT } = useSettings<ICanvasSettings>();
   const preview = useIsPreviewMode();
   // hosted in a dock? name OUR tab after the open document and report the draft's identity, so
   // "edit this draft" can find an already-open tab. Entirely optional: no dock — nothing to name
@@ -905,7 +903,8 @@ function Canvas() {
   const [pageSettingsOpen, setPageSettingsOpen] = useState(false);
   useEffect(() => setPageSettingsOpen(false), [selectedId, state.draftId]);
   const selectedNode = state.doc && selectedId ? findNodeDoc(state.doc, selectedId) : null;
-  const showSettings = !preview && panelCount === 0 && selectedNode !== null && inspecting
+  // …and naming a place for a block is its own mode: the insert popover takes the floor
+  const showSettings = !preview && panelCount === 0 && selectedNode !== null && inspecting && !state.insertionPoint
     && state.multiSelectedIds.length === 0 && !state.movingNodeId;
   const stageSize = viewport ?? { width: stageRef.current?.clientWidth ?? 800, height: stageRef.current?.clientHeight ?? 600 };
   // a block the preview has not measured (hidden, not yet rendered) still has settings: docked
@@ -921,14 +920,10 @@ function Canvas() {
   // frame nobody is pointing at. It looked exactly like a place that would not let go.
   useEffect(() => setHoveredAdd(null), [point]);
   const isChosen = (at: IInsertionPoint) => point?.parentId === at.parentId && point.slot === at.slot && point.index === at.index;
-  // pressing "+" only NAMES the place; the palette puts a block there. Pressing the chosen one
-  // again takes the choice back.
+  // pressing "+" NAMES the place, and the insert popover opens beside it with the blocks that
+  // can go there. Pressing the chosen one again takes the choice back.
   const pickPlace = (at: IInsertionPoint) => {
-    const chosen = isChosen(at);
-    session.setInsertionPoint(chosen ? null : at);
-    // …and the palette is where the block comes from, so it had better be on screen. The dock
-    // is a generic block: it is asked by a window event, and knows nothing of the editor.
-    if (!chosen) windowEvents.emit(DOCK_FOCUS_EVENT, { slot: paletteSlot });
+    session.setInsertionPoint(isChosen(at) ? null : at);
   };
     // what a place takes on screen: its container, or the band it drew for itself
   const rectOf = (add: IAddPoint): IRect | null => {
@@ -1095,6 +1090,15 @@ function Canvas() {
   // away without a pointer-leave, and a hover left behind would freeze a frame on the overlay
   const hovered = hoveredAdd && points.some((add) => add.key === hoveredAdd.key) ? hoveredAdd : null;
   const marked = pickedAdd ?? (point ? null : hovered);
+  // the insert popover stands beside the control whose "+" was pressed — the whole control (a
+  // pair of ends is one thing to point at), right-anchored the way it is drawn
+  const insertPlacement = (() => {
+    if (!point) return null;
+    const offer = pickedAdd ? addOffers.find((candidate) => candidate.points.includes(pickedAdd)) : undefined;
+    const width = offer ? offer.points.length * ADD_BUTTON_SIZE + (offer.points.length > 1 ? ADD_BUTTON_SIZE : 0) : 0;
+    const anchor = offer ? { x: offer.x - width, y: offer.y, width, height: ADD_BUTTON_SIZE } : null;
+    return placePopover(anchor, stageSize, { top: 44, width: INSERT_POPOVER_WIDTH, minHeight: 260 });
+  })();
 
   // every place the SELECTED block offers, filled ones included: "what can go inside this block"
   // is the question a selection asks, and a slot with children is still a place
@@ -1269,6 +1273,11 @@ function Canvas() {
             </div>
           </div>
           {!preview && state.doc ? <ProviderChromes doc={state.doc} /> : null}
+          {point && insertPlacement && inspecting && !fullscreen ? (
+            <InsertPopover session={session}
+                           point={point}
+                           placement={insertPlacement} />
+          ) : null}
           {showSettings && selectedNode && selectedNode.id === state.doc?.id && !pageSettingsOpen ? (
             <button type="button"
                     className="canvas-view__page-settings"
@@ -1295,6 +1304,6 @@ function Canvas() {
 export default defineComponentModule<ICanvasSettings>({
   Component: Canvas,
   defaultSettings() {
-    return { paletteSlot: DEFAULT_PALETTE_SLOT };
+    return {};
   },
 });

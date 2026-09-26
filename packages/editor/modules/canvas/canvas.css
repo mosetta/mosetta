@@ -608,3 +608,17 @@
 .canvas-view__page-settings:hover {
   border-color: #a1a1aa;
 }
+
+/* the insert popover (insertPopover.tsx) wears the settings popover's frame; its body is the
+   block picker — the search stays put, the list scrolls */
+.canvas-view__insert-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding-top: 8px;
+}
+
+.canvas-view__insert-body > .block-picker {
+  flex: 1 1 auto;
+}
