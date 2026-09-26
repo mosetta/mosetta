@@ -265,9 +265,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // the draft row arrives with the pages panel's refetch — under full-suite load it can lag
     // behind the session that the previous test already observed
     await expandRoute('sandbox');
-    await until('the draft row is listed', () => q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="edit"]`) !== null);
+    await until('the draft row is listed', () => q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="open"]`) !== null);
     expect(canvasGroupActive(), 'the user wandered off — the canvas group lost focus').toBe(false);
-    click(q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="edit"]`));
+    click(q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="open"]`));
     await until('the canvas group is active again', () => canvasGroupActive());
     expect(q('[data-edited-page="sandbox"]'), 'and the open draft stays open').toBeTruthy();
   });
@@ -999,8 +999,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'pages' } }));
     await expandRoute('sandbox');
-    await until('the other draft row is listed', () => q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="edit"]`) !== null);
-    click(q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="edit"]`));
+    await until('the other draft row is listed', () => q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`) !== null);
+    click(q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`));
 
     const canvasTabs = () => [...rootEl.querySelectorAll('.dv-tab')].filter((t) => t.textContent.startsWith('Canvas'));
     await until('a SECOND canvas tab appeared beside the first', () => canvasTabs().length === 2);
@@ -1039,8 +1039,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // the tab; the ACTIVE session switches with it, and the tree follows…
     dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'pages' } }));
     await expandRoute('sandbox');
-    await until('the other draft row is listed', () => q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="edit"]`) !== null);
-    click(q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="edit"]`));
+    await until('the other draft row is listed', () => q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`) !== null);
+    click(q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`));
     await until('the tree follows the second canvas', () => rootEl.innerHTML.includes(`sandbox · ${otherId.slice(0, 8)}`));
     // …while the settings do NOT: the anchor stays with the pick made in the first draft
     expect(q(`[data-settings-form="node-1"][data-settings-draft="${draftId}"]`),

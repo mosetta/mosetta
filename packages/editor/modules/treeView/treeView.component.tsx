@@ -5,6 +5,7 @@
 // business (EditingAutosave, armed by useEditingSession), not this panel's. It used to live here,
 // which meant closing this tab silently stopped saving the page.
 import { defineComponentModule } from '@distrojs/react';
+import '../content/workbenchScale.css';
 import './treeView.css';
 import { CSSProperties, Fragment, useEffect } from 'react';
 import { DEFAULT_SLOT } from '@distrojs/react';

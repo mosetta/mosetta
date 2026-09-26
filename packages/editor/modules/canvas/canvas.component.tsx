@@ -19,6 +19,7 @@ import { windowEvents } from '@distrojs/runtime/dom';
 import { useComponent, useIsPreviewMode, useSettings } from '@distrojs/react';
 import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@distrojs/content';
+import '../content/workbenchScale.css';
 import './canvas.css';
 import { useCanvasEditingSession } from '../content/useEditingSession';
 import { useCtrlHeld } from '../content/useCtrlHeld';

@@ -142,14 +142,14 @@ describe('workbench reload (open canvases survive it)', () => {
 
   it('two drafts open into two canvases, and the address knows both', async () => {
     await expandRoute('sandbox');
-    await until('pages panel is up', () => q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[0]}"] [data-action="edit"]`) !== null);
-    click(q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[0]}"] [data-action="edit"]`));
+    await until('pages panel is up', () => q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[0]}"] [data-action="open"]`) !== null);
+    click(q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[0]}"] [data-action="open"]`));
     await until('first draft on screen', () => rootEl.innerHTML.includes(`sandbox · ${DRAFTS[0].slice(0, 8)}`));
 
     focusPanel('pages');
     await expandRoute('sandbox');
-    await until('pages back', () => q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[1]}"] [data-action="edit"]`) !== null);
-    click(q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[1]}"] [data-action="edit"]`));
+    await until('pages back', () => q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[1]}"] [data-action="open"]`) !== null);
+    click(q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[1]}"] [data-action="open"]`));
     await until('second draft got its own canvas', () => canvasTabs().length === 2);
     await until('the address carries both', () =>
       search().includes(`__sandbox__${DRAFTS[0]}`) && search().includes(`__sandbox__${DRAFTS[1]}`));
@@ -173,8 +173,8 @@ describe('workbench reload (open canvases survive it)', () => {
   it('the field report, on the restored state: a third draft opens a THIRD canvas', async () => {
     focusPanel('pages');
     await expandRoute('sandbox');
-    await until('pages panel is back', () => q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[2]}"] [data-action="edit"]`) !== null);
-    click(q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[2]}"] [data-action="edit"]`));
+    await until('pages panel is back', () => q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[2]}"] [data-action="open"]`) !== null);
+    click(q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[2]}"] [data-action="open"]`));
 
     await until('a THIRD canvas appeared — the restored two were not treated as vacant', () => canvasTabs().length === 3);
     await until('the tree follows the third draft', () => rootEl.innerHTML.includes(`sandbox · ${DRAFTS[2].slice(0, 8)}`));

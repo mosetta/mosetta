@@ -2,13 +2,13 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: var(--distrojs-wb-icon-box);
+  height: var(--distrojs-wb-icon-box);
   border: 0;
   border-radius: 4px;
   background: none;
   color: #71717a;
-  font: 15px/1 ui-sans-serif, system-ui, sans-serif;
+  font: calc(var(--distrojs-wb-icon) + 1px)/1 ui-sans-serif, system-ui, sans-serif;
   cursor: pointer;
 }
 

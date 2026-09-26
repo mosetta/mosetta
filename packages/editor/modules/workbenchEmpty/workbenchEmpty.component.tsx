@@ -11,6 +11,7 @@ import { useComponent, useDiOptional, useSettings } from '@distrojs/react';
 import { windowEvents } from '@distrojs/runtime/dom';
 import { DOCK_LAYOUT_TOKEN, DOCK_TAB_TOKEN } from '@distrojs/ui';
 import { siblingReference } from '../content/moduleSiblings';
+import '../content/workbenchScale.css';
 import './workbenchEmpty.css';
 
 // spelled out rather than imported: the dock is a block of another system — the event fallback

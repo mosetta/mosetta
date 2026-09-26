@@ -1,5 +1,5 @@
 .canvas-view {
-  --canvas-bar: 30px;
+  --canvas-bar: calc(var(--distrojs-wb-icon-box) + 8px);
 
   /* Room under the page for the control that adds a block AFTER the last one. That control stands
      at the page's bottom edge, so a page whose content ends exactly at the bottom of the frame
@@ -33,8 +33,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: var(--distrojs-wb-icon-box);
+  height: var(--distrojs-wb-icon-box);
   padding: 0;
   border: 0;
   border-radius: 4px;
@@ -44,8 +44,8 @@
 }
 
 .canvas-view__action svg {
-  width: 14px;
-  height: 14px;
+  width: var(--distrojs-wb-icon);
+  height: var(--distrojs-wb-icon);
 }
 
 .canvas-view__action:hover {
@@ -71,7 +71,7 @@
   padding: 1px 7px;
   border: 1px solid #d4d4d8;
   border-radius: 9px;
-  font-size: 11px;
+  font-size: var(--distrojs-wb-font-xs);
   line-height: 16px;
   color: #52525b;
   background: #f4f4f5;
@@ -112,7 +112,7 @@
   border-radius: 3px;
   background: #27272a;
   color: #ffffff;
-  font: 11px/16px ui-sans-serif, system-ui, sans-serif;
+  font: var(--distrojs-wb-font-xs)/16px ui-sans-serif, system-ui, sans-serif;
   white-space: nowrap;
 }
 
@@ -157,8 +157,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: calc(var(--distrojs-wb-icon-sm) + 4px);
+  height: calc(var(--distrojs-wb-icon-sm) + 4px);
   padding: 0;
   border: 0;
   border-radius: 4px;
@@ -168,8 +168,8 @@
 }
 
 .canvas-view__close svg {
-  width: 12px;
-  height: 12px;
+  width: var(--distrojs-wb-icon-sm);
+  height: var(--distrojs-wb-icon-sm);
 }
 
 .canvas-view__frame {
@@ -181,7 +181,7 @@
 
 .canvas-view__empty {
   color: #71717a;
-  font: 13px/1.5 ui-sans-serif, system-ui, sans-serif;
+  font: var(--distrojs-wb-font)/1.5 ui-sans-serif, system-ui, sans-serif;
   padding: 12px;
 }
 
@@ -280,7 +280,7 @@
 .canvas-view__add-label {
   padding: 0 6px 0 8px;
   color: #ffffff;
-  font: 11px/16px ui-sans-serif, system-ui, sans-serif;
+  font: var(--distrojs-wb-font-xs)/16px ui-sans-serif, system-ui, sans-serif;
   white-space: nowrap;
 }
 
@@ -380,7 +380,7 @@
   border-radius: 3px 3px 0 0;
   background: #2563eb;
   color: #ffffff;
-  font: 11px/16px ui-sans-serif, system-ui, sans-serif;
+  font: var(--distrojs-wb-font-xs)/16px ui-sans-serif, system-ui, sans-serif;
   white-space: nowrap;
 }
 
@@ -483,7 +483,7 @@
   border-radius: 6px;
   background: #ffffffee;
   box-shadow: 0 1px 2px #0000000f;
-  font: 12px/1.4 ui-sans-serif, system-ui, sans-serif;
+  font: var(--distrojs-wb-font-sm)/1.4 ui-sans-serif, system-ui, sans-serif;
 }
 
 /* The selected block's settings, beside the block (see popoverPlacement.ts) — or, expanded, the
@@ -577,7 +577,7 @@
   gap: 6px;
   padding: 6px 8px 6px 12px;
   border-bottom: 1px solid #f4f4f5;
-  font: 12px/1.4 ui-sans-serif, system-ui, sans-serif;
+  font: var(--distrojs-wb-font-sm)/1.4 ui-sans-serif, system-ui, sans-serif;
 }
 
 .canvas-view__settings-name {
@@ -590,15 +590,15 @@
 }
 
 .canvas-view__settings-action {
-  width: 24px;
-  height: 24px;
+  width: var(--distrojs-wb-icon-box);
+  height: var(--distrojs-wb-icon-box);
   padding: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: #52525b;
-  font-size: 15px;
-  line-height: 24px;
+  font-size: calc(var(--distrojs-wb-icon) - 1px);
+  line-height: var(--distrojs-wb-icon-box);
   cursor: pointer;
 }
 
@@ -627,7 +627,7 @@
   border: 1px solid #e4e4e7;
   border-radius: 6px;
   background: #ffffffee;
-  font: 12px/1.4 ui-sans-serif, system-ui, sans-serif;
+  font: var(--distrojs-wb-font-sm)/1.4 ui-sans-serif, system-ui, sans-serif;
   color: #3f3f46;
   cursor: pointer;
   pointer-events: auto;

@@ -7,6 +7,7 @@
 // one, and what cannot render says so in the editor's words instead of the exception's.
 import { defineFallbackModule } from '@distrojs/react';
 import { useError } from '@distrojs/react';
+import '../content/workbenchScale.css';
 import './hostFallback.css';
 
 export default defineFallbackModule({

@@ -143,3 +143,29 @@ export function nameFromPattern(pattern: string, taken: ReadonlySet<string>): st
     if (!taken.has(candidate)) return candidate;
   }
 }
+
+/**
+ * How many draft tags a folded route row shows: the live tag always stands (its width is taken
+ * first), then drafts in order while they fit; when not all of them do, a "…" tag must fit too.
+ * Widths in pixels, `gap` between neighbouring tags.
+ */
+export function fittingTags({ room, gap, live, drafts, more }: {
+  readonly room: number;
+  readonly gap: number;
+  /** the live tag's width, 0 when nothing is published */
+  readonly live: number;
+  readonly drafts: readonly number[];
+  readonly more: number;
+}): number {
+  const left = room - (live ? live + gap : 0);
+  const all = drafts.reduce((sum, w) => sum + w, 0) + gap * Math.max(0, drafts.length - 1);
+  if (all <= left) return drafts.length;
+  let used = more;
+  let fit = 0;
+  for (const w of drafts) {
+    if (used + gap + w > left) break;
+    used += gap + w;
+    fit += 1;
+  }
+  return fit;
+}

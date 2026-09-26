@@ -20,6 +20,7 @@ import { EditingSession, findNodeDoc } from '@distrojs/content';
 import type { ICatalogEntry, IEditingState } from '@distrojs/content';
 import { isRefValue, parseRef } from '@distrojs/runtime/client';
 import type { IRefTreeNode } from '@distrojs/runtime/client';
+import './workbenchScale.css';
 import './nodeSettings.css';
 import { listComponentsToken } from './contentCommon';
 import { ensureEditorViews, ensureSettingsDraft } from './settingsDraft';
@@ -250,7 +251,7 @@ function FieldRefs({ container, session, state, node }: {
                           style={{ top: box.top - 2, left: box.left - 2, width: box.width + 4, height: box.height + 4 }} /> : null}
             <button type="button"
                     className={`settings__ref${bound ? ' settings__ref--bound' : ''}`}
-                    style={{ top: box.top + box.height / 2 - 11 }}
+                    style={{ top: box.top + box.height / 2 }} // centred on the field by its own css
                     title={bound ? `From ${bound.name} · ${bound.key}` : 'Take the value from another block'}
                     aria-label={bound ? `${box.field}: from ${bound.name}` : `${box.field}: pick a value`}
                     data-test-id="settings-ref"

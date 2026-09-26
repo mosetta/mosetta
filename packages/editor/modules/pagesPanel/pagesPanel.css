@@ -3,7 +3,7 @@
   flex-direction: column;
   height: 100%;
   font-family: ui-sans-serif, system-ui, sans-serif;
-  font-size: 13px;
+  font-size: var(--distrojs-wb-font);
 }
 
 /* the top bar: the search owns the width, the "+" keeps to the corner */
@@ -18,12 +18,12 @@
 .pages-panel__search {
   flex: 1;
   min-width: 0;
-  height: 24px;
+  height: var(--distrojs-wb-icon-box);
   padding: 0 8px;
   border: 1px solid #d4d4d8;
   border-radius: 5px;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--distrojs-wb-font-sm);
   color: #27272a;
   background: #fff;
   outline: none;
@@ -37,8 +37,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: var(--distrojs-wb-icon-box);
+  height: var(--distrojs-wb-icon-box);
   flex: none;
   padding: 0;
   border: 0;
@@ -49,8 +49,8 @@
 }
 
 .pages-panel__create svg {
-  width: 14px;
-  height: 14px;
+  width: var(--distrojs-wb-icon);
+  height: var(--distrojs-wb-icon);
 }
 
 .pages-panel__create:hover {
@@ -77,23 +77,21 @@
   margin: 0;
 }
 
-/* the route row: just the path — the details live behind the click */
+/* the route row OPENS the page; the chevron unfolds its versions; folded, the row names them as
+   tags — the path keeps its natural width, the tags take what is left (right-aligned) */
 .pages-panel__route {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 4px;
   width: 100%;
-  padding: 3px 10px;
-  border: 0;
-  font: inherit;
-  text-align: left;
+  padding: 3px 10px 3px 4px;
   color: #27272a;
-  background: none;
   cursor: pointer;
+  outline: none;
 }
 
-.pages-panel__route:hover {
+.pages-panel__route:hover,
+.pages-panel__route:focus-visible {
   background: #f4f4f5;
 }
 
@@ -101,12 +99,44 @@
   background: #eff6ff;
 }
 
+.pages-panel__chevron {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--distrojs-wb-icon-box);
+  height: var(--distrojs-wb-icon-box);
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: #a1a1aa;
+  background: none;
+  cursor: pointer;
+}
+
+.pages-panel__chevron:hover {
+  color: #27272a;
+  background: #e4e4e7;
+}
+
+.pages-panel__chevron svg {
+  width: var(--distrojs-wb-icon-sm);
+  height: var(--distrojs-wb-icon-sm);
+  transition: transform 120ms ease;
+}
+
+.pages-panel__chevron[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+
 .pages-panel__path {
+  flex: 0 1 auto;
+  min-width: 2em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
+  font-size: var(--distrojs-wb-font-sm);
 }
 
 .pages-panel__path mark {
@@ -116,16 +146,60 @@
   background: #fde68a;
 }
 
-.pages-panel__route-meta {
+.pages-panel__tags {
+  position: relative;
   display: flex;
-  gap: 5px;
-  flex: none;
-  font-size: 10px;
-  color: #a1a1aa;
+  flex: 1 1 0;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
 }
 
-.pages-panel__meta-live {
-  color: #16a34a;
+/* ---- tags: a version named in one chip (the folded row, the version rows, the delete dialog) */
+.pages-panel__tag {
+  flex: none;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
+  font-size: var(--distrojs-wb-font-xs);
+  line-height: 1.4;
+  white-space: nowrap;
+  color: #27272a;
+}
+
+button.pages-panel__tag {
+  cursor: pointer;
+}
+
+button.pages-panel__tag:hover {
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 20%);
+}
+
+.pages-panel__tag--published {
+  background: #d3f2dc;
+}
+
+.pages-panel__tag--archived {
+  color: #71717a;
+  background: #ececee;
+}
+
+.pages-panel__tag--draft {
+  background: #fdf3d0;
+}
+
+.pages-panel__tag--more {
+  color: #52525b;
+  background: #ececee;
+}
+
+/* a tag the row has no room for: still rendered (its width is measured), out of the flow */
+.pages-panel__tag--unfit {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 /* the created/found route flashes once — the eye lands where the action ended */
@@ -138,9 +212,9 @@
   100% { background: transparent; }
 }
 
-/* the expander: drafts and published versions of one route */
+/* the expander: published versions and drafts of one route; a row opens its version */
 .pages-panel__expander {
-  padding: 2px 10px 6px 18px;
+  padding: 2px 10px 6px 26px;
 }
 
 .pages-panel__row {
@@ -148,7 +222,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 2px 0;
+  padding: 1px 0;
 }
 
 /* the whole-page row closes the expander: set apart by a hairline, the trash sits where every trash sits */
@@ -158,7 +232,8 @@
   border-top: 1px solid #f4f4f5;
 }
 
-.pages-panel__row-label {
+.pages-panel__row-label,
+.pages-panel__row-open {
   display: flex;
   align-items: baseline;
   gap: 6px;
@@ -166,32 +241,28 @@
   overflow: hidden;
 }
 
-.pages-panel__rev-chip,
-.pages-panel__draft-chip {
-  padding: 1px 5px;
-  border-radius: 3px;
-  font-size: 11px;
-  white-space: nowrap;
+.pages-panel__row-open {
+  flex: 1;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: none;
+  cursor: pointer;
 }
 
-.pages-panel__rev-chip {
-  background: #d3f2dc;
-}
-
-.pages-panel__publish-row--archived .pages-panel__rev-chip {
-  color: #71717a;
-  background: #ececee;
-}
-
-.pages-panel__draft-chip {
-  background: #fdf3d0;
+.pages-panel__row-open:hover {
+  background: #f4f4f5;
 }
 
 .pages-panel__row-note {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10px;
+  font-size: var(--distrojs-wb-font-2xs);
   color: #a1a1aa;
 }
 
@@ -210,8 +281,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: var(--distrojs-wb-icon-box);
+  height: var(--distrojs-wb-icon-box);
   padding: 0;
   border: 0;
   border-radius: 4px;
@@ -221,8 +292,8 @@
 }
 
 .pages-panel__icon svg {
-  width: 13px;
-  height: 13px;
+  width: var(--distrojs-wb-icon);
+  height: var(--distrojs-wb-icon);
 }
 
 .pages-panel__icon:hover {
@@ -237,7 +308,7 @@
 
 /* the armed trash: the second click is the destructive one, so it reads differently */
 .pages-panel__confirm {
-  font-size: 12px;
+  font-size: var(--distrojs-wb-font-sm);
   font-weight: 700;
   color: #dc2626;
 }
@@ -254,7 +325,7 @@
 .pages-panel__error {
   padding: 2px 0;
   color: #b00;
-  font-size: 11px;
+  font-size: var(--distrojs-wb-font-xs);
 }
 
 /* the create modal: a fixed overlay — the panel may be short, the dialog must not be */
@@ -279,19 +350,19 @@
   padding: 12px;
   border-radius: 8px;
   font-family: ui-sans-serif, system-ui, sans-serif;
-  font-size: 13px;
+  font-size: var(--distrojs-wb-font);
   background: #fff;
   box-shadow: 0 12px 32px rgb(0 0 0 / 25%);
 }
 
 .pages-panel__modal-input {
-  height: 30px;
+  height: calc(var(--distrojs-wb-icon-box) + 6px);
   padding: 0 10px;
   border: 1px solid #d4d4d8;
   border-radius: 6px;
   font: inherit;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
+  font-size: var(--distrojs-wb-font);
   outline: none;
 }
 
@@ -304,7 +375,7 @@
   border: 0;
   border-radius: 5px;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--distrojs-wb-font-sm);
   text-align: left;
   color: #1d4ed8;
   background: #eff6ff;
@@ -312,7 +383,7 @@
 }
 
 .pages-panel__modal-caption {
-  font-size: 11px;
+  font-size: var(--distrojs-wb-font-xs);
   color: #71717a;
 }
 
@@ -329,7 +400,7 @@
   border: 0;
   border-radius: 5px;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--distrojs-wb-font-sm);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   text-align: left;
   color: #27272a;
@@ -366,7 +437,80 @@
 }
 
 .pages-panel__working {
-  font-size: 11px;
+  font-size: var(--distrojs-wb-font-xs);
   color: #71717a;
   white-space: nowrap;
+}
+
+/* ---- the delete-page dialog: the page as the panel shows it, in short — what goes ---- */
+.pages-panel__delete {
+  gap: 10px;
+  padding: 16px;
+}
+
+.pages-panel__delete-title {
+  font-weight: 600;
+  font-size: calc(var(--distrojs-wb-font) + 1px);
+}
+
+.pages-panel__delete-text {
+  color: #52525b;
+}
+
+.pages-panel__delete-page {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  background: #fef2f2;
+}
+
+.pages-panel__delete-path {
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--distrojs-wb-font-sm);
+}
+
+.pages-panel__delete-versions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pages-panel__delete-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.pages-panel__button {
+  height: calc(var(--distrojs-wb-icon-box) + 4px);
+  padding: 0 12px;
+  border: 1px solid #d4d4d8;
+  border-radius: 6px;
+  font: inherit;
+  color: #27272a;
+  background: #fff;
+  cursor: pointer;
+}
+
+.pages-panel__button:hover {
+  background: #f4f4f5;
+}
+
+.pages-panel__button--danger {
+  border-color: #dc2626;
+  color: #fff;
+  background: #dc2626;
+}
+
+.pages-panel__button--danger:hover {
+  background: #b91c1c;
+}
+
+.pages-panel__button:disabled {
+  opacity: 0.6;
+  cursor: default;
 }

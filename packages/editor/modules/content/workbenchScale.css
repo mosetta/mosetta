@@ -1,0 +1,27 @@
+/* The workbench's TYPE AND ICON SCALE — the one place that decides how big the editor reads.
+   Every editor panel (pages, tree, palette, canvas chrome, settings) sizes its text and icons
+   from these variables, so tuning the two knobs below resizes the whole workbench at once.
+
+   Declared on every element of the panel (`*`), not on :root: a module's css is scoped under
+   the module's own class, so a panel can only style itself — each panel that imports this file
+   declares the same scale for its own subtree. The dock's tab row is not an editor panel: it has
+   its own port (--distrojs-dock-font-size, see the dock's stylesheet). */
+* {
+  /* ---- the knobs ---- */
+  /* body text: rows, the tree, the palette, the canvas toolbar */
+  --distrojs-wb-font: 14px;
+  /* an icon glyph: row actions, toolbar buttons */
+  --distrojs-wb-icon: 16px;
+
+  /* ---- derived: tune the knobs, not these ---- */
+  /* secondary text: search fields, paths, panel headers */
+  --distrojs-wb-font-sm: calc(var(--distrojs-wb-font) - 1px);
+  /* chips and tags */
+  --distrojs-wb-font-xs: calc(var(--distrojs-wb-font) - 2px);
+  /* notes beside a label, the smallest marks */
+  --distrojs-wb-font-2xs: calc(var(--distrojs-wb-font) - 3px);
+  /* a compact glyph: chevrons, marks inside a row */
+  --distrojs-wb-icon-sm: calc(var(--distrojs-wb-icon) - 4px);
+  /* the square an icon button takes */
+  --distrojs-wb-icon-box: calc(var(--distrojs-wb-icon) + 8px);
+}

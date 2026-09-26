@@ -2,12 +2,14 @@ import { defineComponentModule } from '@distrojs/react';
 import { windowEvents } from '@distrojs/runtime/dom';
 import { ensureQueryParams } from '@distrojs/runtime/dom';
 import { useServerAction } from '@distrojs/react/server-action';
-import { useComponent, useDi, useDiOptional, useSettings } from '@distrojs/react';
+import { moduleScopeClass, useComponent, useDi, useDiOptional, useSettings } from '@distrojs/react';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import { DockLayout, IDockWant, DOCK_LAYOUT_TOKEN, DOCK_TAB_TOKEN } from '@distrojs/ui';
 import { siblingReference } from '../content/moduleSiblings';
+import '../content/workbenchScale.css';
 import './pagesPanel.css';
-import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { EServerActionStart } from '@distrojs/server-action/client';
 import { EditingSession, EditingSessionHub, editingSessionHubOf, IPageDoc } from '@distrojs/content';
 import type { IModuleReference } from '@distrojs/core';
@@ -26,7 +28,7 @@ import {
   publishPageToken,
 } from '../content/contentCommon';
 import { useEditingSession } from '../content/useEditingSession';
-import { groupKeyOf, IPathMatch, nameFromPattern, rankPaths } from './pagesSearch';
+import { fittingTags, groupKeyOf, IPathMatch, nameFromPattern, rankPaths } from './pagesSearch';
 
 // The dock's "arrange this working set" event — the fallback when the DI contract is absent:
 // the dock is a block of another system (@distrojs/ui-kit-react).
@@ -268,69 +270,42 @@ function HighlightedPath({ path, match }: { path: string; match: IPathMatch | nu
   return <>{parts}</>;
 }
 
-function ActionIcon({ testId, action, title, disabled, onClick, children }: {
-  testId: string;
-  action: string;
-  title: string;
-  disabled?: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button type="button"
-            className="pages-panel__icon"
-            data-test-id={testId}
-            data-action={action}
-            data-title={title}
-            aria-label={title}
-            disabled={disabled}
-            onClick={(e) => {
-              e.stopPropagation(); // the row behind the icon expands/collapses — an action is not that
-              onClick();
-            }}>
-      {children}
-    </button>
-  );
-}
-
-const EditIcon = (
+const ChevronIcon = (
   <svg viewBox="0 0 16 16"
        aria-hidden="true">
-    <path d="M3 13l.7-2.8 7.4-7.4a1.3 1.3 0 0 1 1.8 0l.3.3a1.3 1.3 0 0 1 0 1.8L5.8 12.3z"
+    <path d="M6 3.5L10.5 8 6 12.5"
           fill="none"
           stroke="currentColor"
-          strokeWidth="1.4" />
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round" />
   </svg>
 );
 
-const InspectIcon = (
+// a BRANCH, not two sheets: "a new draft grows from this version" — two stacked sheets read as
+// "copy to the clipboard"
+const NewDraftIcon = (
   <svg viewBox="0 0 16 16"
        aria-hidden="true">
-    <path d="M1.8 8s2.3-4.2 6.2-4.2S14.2 8 14.2 8 11.9 12.2 8 12.2 1.8 8 1.8 8z"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4" />
-    <circle cx="8"
-            cy="8"
-            r="1.9"
+    <circle cx="5"
+            cy="3.6"
+            r="1.6"
             fill="none"
             stroke="currentColor"
             strokeWidth="1.4" />
-  </svg>
-);
-
-const DuplicateIcon = (
-  <svg viewBox="0 0 16 16"
-       aria-hidden="true">
-    <rect x="5.6"
-          y="5.6"
-          width="7.6"
-          height="7.6"
-          rx="1.4"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4" />
-    <path d="M3 10.4V4.4A1.6 1.6 0 0 1 4.6 2.8h6"
+    <circle cx="5"
+            cy="12.4"
+            r="1.6"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4" />
+    <circle cx="11.2"
+            cy="5.6"
+            r="1.6"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4" />
+    <path d="M5 5.2v5.6M11.2 7.2c0 2.6-6.2 1.8-6.2 3.6"
           fill="none"
           stroke="currentColor"
           strokeWidth="1.4" />
@@ -376,6 +351,167 @@ interface IPanelBusy {
 /** how long the freeze waits for the refetched listing before letting go anyway */
 const LISTING_WAIT_MS = 5000;
 
+/** a page's versions as the panel shows them: revisions oldest first, drafts oldest first */
+function versionsOf(entity: IPageListEntry) {
+  const revisions = Object.entries(entity.meta.versions)
+    .map(([rev, status]) => ({ rev: Number(rev), status }))
+    .sort((a, b) => a.rev - b.rev);
+  const drafts = [...entity.drafts].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return { revisions, drafts };
+}
+
+const draftLabel = (draft: IPageDraftListItem): string => draft.title ?? draft.id.slice(0, 8);
+
+/**
+ * How many tags fit the collapsed row: the live tag always shows, then as many drafts as the row
+ * has room for, and a "…" when some are left out. Every tag is RENDERED (the ones that do not fit
+ * sit out of the flow, invisible), so their widths are known before deciding — the row re-decides
+ * whenever its width changes.
+ */
+function useFittingTags(labels: readonly string[]): { ref: (el: HTMLDivElement | null) => void; shown: number } {
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  const [shown, setShown] = useState(labels.length);
+  const key = labels.join('\n');
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const Observer = el?.ownerDocument.defaultView?.ResizeObserver;
+    if (!el || !Observer) return undefined;
+    const observer = new Observer(() => setWidth(el.clientWidth));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [el]);
+  useLayoutEffect(() => {
+    if (!el) return;
+    const gap = parseFloat(el.ownerDocument.defaultView?.getComputedStyle(el).columnGap ?? '') || 0;
+    const widthOf = (selector: string) => [...el.querySelectorAll<HTMLElement>(selector)].map((tag) => tag.offsetWidth);
+    const [live = 0] = widthOf('[data-tag-kind="live"]');
+    const drafts = widthOf('[data-tag-kind="draft"]');
+    const [more = 0] = widthOf('[data-tag-kind="more"]');
+    setShown(fittingTags({ room: el.clientWidth, gap, live, drafts, more }));
+  }, [el, width, key]);
+  return { ref: setEl, shown };
+}
+
+function ActionIcon({ testId, action, title, disabled, onClick, children }: {
+  testId: string;
+  action: string;
+  title: string;
+  disabled?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button type="button"
+            className="pages-panel__icon"
+            data-test-id={testId}
+            data-action={action}
+            data-title={title}
+            aria-label={title}
+            disabled={disabled}
+            onClick={(e) => {
+              e.stopPropagation(); // the row behind the icon opens a version — an action is not that
+              onClick();
+            }}>
+      {children}
+    </button>
+  );
+}
+
+// ---- the delete-page confirmation ----------------------------------------------------------------
+
+/**
+ * "Delete this page?" — asked in a modal that shows WHAT goes: the page's route and every
+ * revision and draft it holds, the way the panel lists them. Portalled to the document body: the
+ * panel freezes while the delete runs, and a frozen panel takes no clicks — the dialog must.
+ */
+function DeletePageModal({ host, route, deleting, error, onCancel, onConfirm }: {
+  /** the document the dialog goes into — the panel's own */
+  host: Document;
+  route: IRouteVm;
+  deleting: boolean;
+  error: string | null;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { revisions, drafts } = versionsOf(route.entity);
+  const self = useComponent().reference;
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => confirmRef.current?.focus(), []);
+  // wrapped in the module's scope host: the panel's css is built under that class, and markup
+  // portalled onto the body would otherwise arrive unstyled
+  return createPortal(
+    <div className={moduleScopeClass(self)}
+         style={{ display: 'contents' }}>
+      <div className="pages-panel__modal-overlay"
+           data-test-id="pages-delete-modal"
+           onClick={() => {
+             if (!deleting) onCancel();
+           }}
+           onKeyDown={(e) => {
+             if (e.key === 'Escape' && !deleting) onCancel();
+           }}>
+        <div className="pages-panel__modal pages-panel__delete"
+             role="alertdialog"
+             aria-label="Delete this page"
+             onClick={(e) => e.stopPropagation()}>
+          <div className="pages-panel__delete-title">Delete this page?</div>
+          <div className="pages-panel__delete-text">
+            Do you really want to delete this page? It goes with every version below, and this
+            cannot be undone.
+          </div>
+          <div className="pages-panel__delete-page"
+               data-test-id="pages-delete-summary">
+            <div className="pages-panel__delete-path">{route.pattern}</div>
+            {revisions.length > 0 ? (
+              <div className="pages-panel__delete-versions">
+                {revisions.map(({ rev, status }) => (
+                  <span key={rev}
+                        className={`pages-panel__tag pages-panel__tag--${status}`}
+                        data-rev={rev}>
+                    r{rev} · {status}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {drafts.length > 0 ? (
+              <div className="pages-panel__delete-versions">
+                {drafts.map((draft) => (
+                  <span key={draft.id}
+                        className="pages-panel__tag pages-panel__tag--draft"
+                        data-draft-id={draft.id}>
+                    {draftLabel(draft)}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </div>
+          {error ? <div className="pages-panel__error">{error}</div> : null}
+          <div className="pages-panel__delete-buttons">
+            <button type="button"
+                    className="pages-panel__button"
+                    data-test-id="pages-delete-cancel"
+                    disabled={deleting}
+                    onClick={onCancel}>
+              Cancel
+            </button>
+            <button ref={confirmRef}
+                    type="button"
+                    className="pages-panel__button pages-panel__button--danger"
+                    data-test-id="pages-delete-confirm"
+                    disabled={deleting}
+                    onClick={onConfirm}>
+              {deleting ? 'Deleting…' : 'Delete page'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>,
+    host.body,
+  );
+}
+
+// ---- one route -----------------------------------------------------------------------------------
+
 interface IRouteItemProps {
   readonly busyPanel: IPanelBusy;
   readonly route: IRouteVm;
@@ -383,11 +519,18 @@ interface IRouteItemProps {
   readonly expanded: boolean;
   readonly highlighted: boolean;
   readonly onToggle: () => void;
+  readonly onExpand: () => void;
   readonly opener: ReturnType<typeof useDocOpener>;
   readonly registerEl: (name: string, el: HTMLLIElement | null) => void;
 }
 
-function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, opener, registerEl }: IRouteItemProps) {
+/**
+ * A route of the panel. The row OPENS the page — its live revision (read-only), or its newest
+ * draft while nothing is published; the chevron unfolds the versions, and every version row opens
+ * that version. Folded, the row still names its versions as tags: the live one, then drafts as
+ * far as the row has room, then "…" (which unfolds). A tag opens its version too.
+ */
+function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, onExpand, opener, registerEl }: IRouteItemProps) {
   const { entity, pattern } = route;
   const createDraft = useServerAction({ token: createPageDraftToken, start: EServerActionStart.START_MANUAL });
   const publish = useServerAction({ token: publishPageToken, start: EServerActionStart.START_MANUAL });
@@ -420,10 +563,10 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
   useEffect(() => () => {
     if (inFlight.current.size > 0) busyPanel.end(false);
   }, []);
-  /** delete asks twice: the first click arms THIS draft's trash, the second one fires */
+  /** discarding a draft asks twice: the first click arms THIS draft's trash, the second one fires */
   const [deleteArmed, setDeleteArmed] = useState<string | null>(null);
-  /** the whole-page trash arms the same way — its own flag, a draft and the page never share one */
-  const [deletePageArmed, setDeletePageArmed] = useState(false);
+  /** the whole page is deleted through a confirmation dialog that shows what goes */
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   /** duplicating a draft loads its doc first — this remembers which duplicate is in flight */
   const forkingRef = useRef<string | null>(null);
   /** the draft a discard or a publish is about — the canvases holding it let go when it lands */
@@ -450,7 +593,10 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
   // the page is gone with its whole history: whatever canvas showed a piece of it goes vacant;
   // the listing refetches itself (the action invalidates 'pages') and the row leaves with it
   useEffect(() => {
-    if (remove.isSuccess() && remove.serverData.ok) opener.closeDocsOf(entity.name);
+    if (remove.isSuccess() && remove.serverData.ok) {
+      setConfirmingDelete(false);
+      opener.closeDocsOf(entity.name);
+    }
   }, [remove]);
   // a discarded draft is gone; a published one became a revision — the canvases holding it let go
   useEffect(() => {
@@ -464,33 +610,114 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
     retiringRef.current = null;
   }, [publish]);
 
-  const revisions = Object.entries(entity.meta.versions)
-    .map(([rev, status]) => ({ rev: Number(rev), status }))
-    .sort((a, b) => a.rev - b.rev);
-  const drafts = [...entity.drafts].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const { revisions, drafts } = versionsOf(entity);
+  const live = entity.meta.live ?? null;
+  // the folded row names the NEWEST drafts first — the ones most likely to be worked on
+  const tagDrafts = [...drafts].reverse();
+  const tags = useFittingTags(tagDrafts.map(draftLabel));
+  // the row's element: a STABLE ref callback — a fresh one per render would be called with null
+  // and the element again on every commit, and the state inside it would never settle
+  const [itemEl, setItemEl] = useState<HTMLLIElement | null>(null);
+  const itemRef = useCallback((el: HTMLLIElement | null) => {
+    registerEl(entity.name, el);
+    setItemEl(el);
+  }, [entity.name]);
 
-  const draftLabel = (draft: IPageDraftListItem): string => draft.title ?? draft.id.slice(0, 8);
+  /** the page itself: its live revision, or its newest draft while nothing is published */
+  const openPage = (): void => {
+    if (live !== null) opener.openRevision(entity.name, live);
+    else if (tagDrafts.length > 0) opener.openDraft(entity.name, tagDrafts[0].id);
+    else onExpand();
+  };
+
+  const removeError = remove.isError()
+    ? remove.serverError.code
+    : remove.isSuccess() && !remove.serverData.ok ? remove.serverData.code : null;
 
   return (
     <li className={`pages-panel__route-item${highlighted ? ' pages-panel__route-item--flash' : ''}`}
-        ref={(el) => registerEl(entity.name, el)}
+        ref={itemRef}
         data-test-id="pages-route"
         data-page={entity.name}
         data-pattern={pattern}
         data-expanded={expanded || undefined}>
-      <button type="button"
-              className="pages-panel__route"
-              aria-expanded={expanded}
-              onClick={onToggle}>
+      <div className="pages-panel__route"
+           role="button"
+           tabIndex={0}
+           data-action="open-page"
+           title={live !== null ? `Open ${pattern} (r${live})` : `Open ${pattern}`}
+           onClick={openPage}
+           onKeyDown={(e) => {
+             if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+               e.preventDefault();
+               openPage();
+             }
+           }}>
+        <button type="button"
+                className="pages-panel__chevron"
+                data-action="toggle"
+                aria-expanded={expanded}
+                aria-label={expanded ? 'Hide versions' : 'Show versions'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggle();
+                }}>
+          {ChevronIcon}
+        </button>
         <span className="pages-panel__path">
           <HighlightedPath path={pattern}
                            match={match} />
         </span>
-        <span className="pages-panel__route-meta">
-          {entity.meta.live != null ? <span className="pages-panel__meta-live">r{entity.meta.live}</span> : null}
-          {drafts.length > 0 ? <span className="pages-panel__meta-drafts">{drafts.length}</span> : null}
-        </span>
-      </button>
+        {expanded ? null : (
+          <div className="pages-panel__tags"
+               ref={tags.ref}
+               data-test-id="pages-route-tags">
+            {live !== null ? (
+              <button type="button"
+                      className="pages-panel__tag pages-panel__tag--published"
+                      data-tag-kind="live"
+                      data-rev={live}
+                      title={`Open r${live} — the live revision (read-only)`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        opener.openRevision(entity.name, live);
+                      }}>
+                r{live}
+              </button>
+            ) : null}
+            {tagDrafts.map((draft, i) => (
+              <button key={draft.id}
+                      type="button"
+                      className={`pages-panel__tag pages-panel__tag--draft${i < tags.shown ? '' : ' pages-panel__tag--unfit'}`}
+                      data-tag-kind="draft"
+                      data-draft-id={draft.id}
+                      tabIndex={i < tags.shown ? 0 : -1}
+                      aria-hidden={i < tags.shown ? undefined : true}
+                      title={`Edit the draft ${draftLabel(draft)}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        opener.openDraft(entity.name, draft.id);
+                      }}>
+                {draftLabel(draft)}
+              </button>
+            ))}
+            {tagDrafts.length > 0 ? (
+              <button type="button"
+                      className={`pages-panel__tag pages-panel__tag--more${tags.shown < tagDrafts.length ? '' : ' pages-panel__tag--unfit'}`}
+                      data-tag-kind="more"
+                      tabIndex={tags.shown < tagDrafts.length ? 0 : -1}
+                      aria-hidden={tags.shown < tagDrafts.length ? undefined : true}
+                      title="Show every version"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onExpand();
+                      }}>
+                …
+              </button>
+            ) : null}
+          </div>
+        )}
+      </div>
       {expanded ? (
         <div className="pages-panel__expander"
              data-test-id="pages-expander">
@@ -500,25 +727,22 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                  data-test-id="pages-publish-row"
                  data-rev={rev}
                  data-status={status}>
-              <span className="pages-panel__row-label">
-                <span className="pages-panel__rev-chip">r{rev}</span>
+              <button type="button"
+                      className="pages-panel__row-open"
+                      data-action="open"
+                      title={`Open r${rev} (read-only — a published revision cannot be edited)`}
+                      onClick={() => opener.openRevision(entity.name, rev)}>
+                <span className={`pages-panel__tag pages-panel__tag--${status}`}>r{rev}</span>
                 <span className="pages-panel__row-note">{status}</span>
-              </span>
+              </button>
               <span className="pages-panel__row-actions"
                     data-test-id="pages-row-actions">
-                <ActionIcon testId="pages-row-actions-edit"
-                            action="edit"
-                            title="Open read-only — a published revision cannot be edited"
-                            disabled={busy}
-                            onClick={() => opener.openRevision(entity.name, rev)}>
-                  {InspectIcon}
-                </ActionIcon>
                 <ActionIcon testId="pages-row-actions-duplicate"
                             action="duplicate"
-                            title="Duplicate into a new draft and open it"
+                            title={`New draft from r${rev}`}
                             disabled={busy}
                             onClick={() => createDraft.start!({ name: entity.name, fromRev: rev })}>
-                  {DuplicateIcon}
+                  {NewDraftIcon}
                 </ActionIcon>
               </span>
             </div>
@@ -529,8 +753,12 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                  data-test-id="pages-draft-row"
                  data-draft-id={draft.id}
                  data-base-rev={draft.baseRev}>
-              <span className="pages-panel__row-label">
-                <span className="pages-panel__draft-chip">{draftLabel(draft)}</span>
+              <button type="button"
+                      className="pages-panel__row-open"
+                      data-action="open"
+                      title="Edit this draft"
+                      onClick={() => opener.openDraft(entity.name, draft.id)}>
+                <span className="pages-panel__tag pages-panel__tag--draft">{draftLabel(draft)}</span>
                 {draft.baseRev != null ? <span className="pages-panel__row-note">from r{draft.baseRev}</span> : null}
                 {draft.pattern !== null && draft.pattern !== pattern ? (
                   <span className="pages-panel__row-note pages-panel__row-note--moved"
@@ -538,25 +766,18 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                     → {draft.pattern}
                   </span>
                 ) : null}
-              </span>
+              </button>
               <span className="pages-panel__row-actions"
                     data-test-id="pages-row-actions">
-                <ActionIcon testId="pages-row-actions-edit"
-                            action="edit"
-                            title="Edit this draft"
-                            disabled={busy}
-                            onClick={() => opener.openDraft(entity.name, draft.id)}>
-                  {EditIcon}
-                </ActionIcon>
                 <ActionIcon testId="pages-row-actions-duplicate"
                             action="duplicate"
-                            title="Duplicate this draft"
+                            title="New draft from this draft"
                             disabled={busy}
                             onClick={() => {
                               forkingRef.current = draft.id;
                               loadForFork.start!({ name: entity.name, draftId: draft.id });
                             }}>
-                  {DuplicateIcon}
+                  {NewDraftIcon}
                 </ActionIcon>
                 <ActionIcon testId="pages-row-actions-publish"
                             action="publish"
@@ -598,26 +819,13 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                   data-test-id="pages-row-actions">
               <ActionIcon testId="pages-row-actions-delete-page"
                           action="delete-page"
-                          title={deletePageArmed
-                            ? 'Click again to delete this page with every revision and draft'
-                            : 'Delete this page with every revision and draft'}
+                          title="Delete this page with every revision and draft"
                           disabled={busy}
-                          onClick={() => {
-                            if (deletePageArmed) {
-                              setDeletePageArmed(false);
-                              remove.start!({ name: entity.name });
-                            } else {
-                              setDeletePageArmed(true);
-                            }
-                          }}>
-                {deletePageArmed
-                  ? <span className="pages-panel__confirm"
-                          aria-hidden="true">?</span>
-                  : DeleteIcon}
+                          onClick={() => setConfirmingDelete(true)}>
+                {DeleteIcon}
               </ActionIcon>
             </span>
           </div>
-          {remove.isError() && <div className="pages-panel__error">{remove.serverError.code}</div>}
           {publish.isError() && <div className="pages-panel__error">{publish.serverError.code}</div>}
           {publish.isSuccess() && !publish.serverData.ok && (
             <div className="pages-panel__error"
@@ -626,6 +834,14 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
             </div>
           )}
         </div>
+      ) : null}
+      {confirmingDelete && itemEl ? (
+        <DeletePageModal host={itemEl.ownerDocument}
+                         route={route}
+                         deleting={remove.isLoading()}
+                         error={removeError}
+                         onCancel={() => setConfirmingDelete(false)}
+                         onConfirm={() => remove.start!({ name: entity.name })} />
       ) : null}
     </li>
   );
@@ -894,6 +1110,7 @@ function PagesPanel() {
                            expanded={expanded.has(item.entity.name)}
                            highlighted={flash?.name === item.entity.name}
                            onToggle={() => toggle(item.entity.name)}
+                           onExpand={() => setExpanded((prev) => new Set(prev).add(item.entity.name))}
                            opener={opener}
                            registerEl={registerEl} />
               ))}

@@ -5,6 +5,7 @@
 import { defineComponentModule } from '@distrojs/react';
 import { useDiOptional } from '@distrojs/react';
 import { DOCK_TAB_ROW_TOKEN } from '@distrojs/ui';
+import '../content/workbenchScale.css';
 import './newTabButton.css';
 
 function NewTabButton() {

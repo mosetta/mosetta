@@ -2,6 +2,7 @@
 // beats scatter) — the tier is what the ranking sorts by, so a tier leak reorders the whole list.
 import { describe, expect, it } from 'vitest';
 import {
+  fittingTags,
   groupKeyOf,
   matchPath,
   nameFromPattern,
@@ -85,5 +86,31 @@ describe('entity name from pattern', () => {
     for (const pattern of ['/', '/a', '/{id}', '/very/deep/path-with-2-things', '/UPPER/case']) {
       expect(nameFromPattern(pattern, none)).toMatch(/^[a-z][A-Za-z0-9]*$/);
     }
+  });
+});
+
+describe('folded route tags', () => {
+  const base = { gap: 4, live: 30, more: 20 };
+
+  it('shows every draft when all of them fit beside the live tag', () => {
+    expect(fittingTags({ ...base, room: 200, drafts: [50, 50] })).toBe(2);
+    // exactly full: 30 + 4 + 50 + 4 + 50 = 138
+    expect(fittingTags({ ...base, room: 138, drafts: [50, 50] })).toBe(2);
+  });
+
+  it('leaves room for "…" when some drafts do not fit', () => {
+    // left after live: 100 - 34 = 66; "…" (20) + 4 + 50 = 74 > 66 → none, only "…"
+    expect(fittingTags({ ...base, room: 100, drafts: [50, 50, 50] })).toBe(0);
+    // left: 150 - 34 = 116; 20 + 4 + 50 = 74 fits, + 54 = 128 does not → one draft and "…"
+    expect(fittingTags({ ...base, room: 150, drafts: [50, 50, 50] })).toBe(1);
+  });
+
+  it('without a live tag the drafts take the whole row', () => {
+    expect(fittingTags({ ...base, live: 0, room: 104, drafts: [50, 50] })).toBe(2);
+    expect(fittingTags({ ...base, live: 0, room: 103, drafts: [50, 50] })).toBe(1);
+  });
+
+  it('no drafts, nothing to fit', () => {
+    expect(fittingTags({ ...base, room: 10, drafts: [] })).toBe(0);
   });
 });

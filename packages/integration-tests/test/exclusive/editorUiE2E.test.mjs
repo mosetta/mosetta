@@ -145,6 +145,18 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     await until('pagesPanel shows the seed route', () => rootEl.querySelector('[data-page="seed"]') !== null);
     expect(rootEl.querySelector('[data-page="seed"]').getAttribute('data-pattern'), 'the row wears the ROUTE, not the key')
       .toBe('/seed');
+    // folded, the row names its versions as tags: the live revision, the drafts, and "…" (jsdom
+    // lays nothing out, so no draft "fits" — every tag is still rendered, the unfit ones hidden)
+    const folded = rootEl.querySelector('[data-page="seed"] [data-test-id="pages-route-tags"]');
+    expect(folded?.querySelector('[data-tag-kind="live"]')?.textContent, 'the live tag').toBe('r1');
+    expect(folded?.querySelector('[data-tag-kind="draft"][data-draft-id="seed-work1"]'), 'a tag per draft').toBeTruthy();
+    const more = folded?.querySelector('[data-tag-kind="more"]');
+    expect(more, 'a "…" tag while drafts are left out').toBeTruthy();
+    // "…" unfolds the versions — the same list the chevron shows
+    more.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    await until('"…" unfolded the versions', () =>
+      rootEl.querySelector('[data-page="seed"] [data-test-id="pages-expander"]') !== null);
+    expect(rootEl.querySelector('[data-page="seed"] [data-action="toggle"]').getAttribute('aria-expanded')).toBe('true');
     await expandRoute('seed');
     expect(status('1'), 'version 1 shown as published').toBe('published');
     expect(rootEl.querySelector('[data-page="seed"] [data-draft-id="seed-work1"]'), 'the draft row shows from the listing').toBeTruthy();
@@ -166,20 +178,33 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     expect(fs.existsSync(path.join(contentRoot, 'pages', 'seed', 'drafts', 'seed-work1.json')), 'the draft became the version').toBe(false);
   });
 
-  it('delete page: the whole-page trash asks twice, the entity folder goes, the route leaves the list', async () => {
+  it('delete page: the whole-page trash asks in a dialog that shows what goes, then the entity folder goes', async () => {
     await expandRoute('seed');
     const trash = () => rootEl.querySelector('[data-page="seed"] [data-action="delete-page"]');
+    const modal = () => dom.window.document.querySelector('[data-test-id="pages-delete-modal"]');
+    const clickEl = (el) => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
     expect(trash(), 'the whole-page trash closes the expander').toBeTruthy();
-    expect(trash().querySelector('.pages-panel__confirm'), 'unarmed at first').toBeNull();
 
-    // first click ARMS — nothing leaves the disk
-    trash().dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
-    await until('the trash shows the confirm mark', () => trash()?.querySelector('.pages-panel__confirm') !== null);
-    expect(fs.existsSync(path.join(contentRoot, 'pages', 'seed')), 'arming deletes nothing').toBe(true);
+    // the trash opens the dialog — nothing leaves the disk
+    clickEl(trash());
+    await until('the delete dialog opened', () => modal() !== null);
+    const summary = modal().querySelector('[data-test-id="pages-delete-summary"]');
+    expect(summary.textContent, 'it names the route that goes').toContain('/');
+    expect(summary.querySelector('[data-rev="2"]'), 'and every revision').not.toBeNull();
+    expect(summary.querySelector('[data-rev="1"]')).not.toBeNull();
+    expect(fs.existsSync(path.join(contentRoot, 'pages', 'seed')), 'opening the dialog deletes nothing').toBe(true);
 
-    // second click FIRES: the provider drops the folder, the list refetches and the route is gone
-    trash().dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    // cancel closes it and keeps the page
+    clickEl(modal().querySelector('[data-test-id="pages-delete-cancel"]'));
+    await until('the dialog closed', () => modal() === null);
+    expect(fs.existsSync(path.join(contentRoot, 'pages', 'seed')), 'cancel deletes nothing').toBe(true);
+
+    // confirm: the provider drops the folder, the list refetches and the route is gone
+    clickEl(trash());
+    await until('the delete dialog opened again', () => modal() !== null);
+    clickEl(modal().querySelector('[data-test-id="pages-delete-confirm"]'));
     await until('the seed route left the list', () => rootEl.querySelector('[data-page="seed"]') === null);
+    expect(modal(), 'the dialog left with it').toBeNull();
     expect(fs.existsSync(path.join(contentRoot, 'pages', 'seed')), 'the entity folder is gone with its history').toBe(false);
   });
 });

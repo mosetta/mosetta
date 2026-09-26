@@ -17,6 +17,14 @@
   font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
+/* The tab row's text size is a PORT: a host that scales its UI sets --distrojs-dock-font-size
+   on an ancestor, and the tabs follow; unset, 14px (dockview's own 13px read small next to the
+   panels). The theme class declares the size on the shell dockview renders, so the override
+   names it. */
+.dock-host [class*='dockview-theme-'] {
+  --dv-tabs-and-actions-container-font-size: var(--distrojs-dock-font-size, 14px);
+}
+
 .dock-panel-body {
   /* border-box is LOAD-BEARING: height 100% + padding at content-box overflows the group's
      content area by 2×padding — a full-height child (the canvas iframe) then shoves into the

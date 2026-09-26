@@ -4,6 +4,7 @@ import { useDi } from '@distrojs/react';
 import { useIsPreviewMode, useLocalStorageKey } from '@distrojs/react';
 import { useServerAction } from '@distrojs/react/server-action';
 import { EServerActionStart } from '@distrojs/server-action/client';
+import '../content/workbenchScale.css';
 import './palette.css';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
