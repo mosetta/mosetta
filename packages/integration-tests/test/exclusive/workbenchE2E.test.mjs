@@ -1144,6 +1144,14 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // autosave can bring the published draft back
     await until('the canvas reopened the draft as the published revision', () =>
       rootEl.innerHTML.includes('published r2 — read-only'));
+    // …and its settings LOOK read-only: a block picked there shows its form disabled, every control
+    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'tree' } }));
+    await until('the tree shows the revision', () => q('[data-node-id="node-1"]') !== null);
+    click(q('[data-node-id="node-1"]'));
+    await until('the revision\'s form is mounted', () => q('[data-settings-form="node-1"] textarea[data-field="text"]') !== null);
+    expect(q('[data-settings-form="node-1"]').closest('fieldset')?.disabled, 'the settings sit in a disabled fieldset').toBe(true);
+    expect(q('[data-settings-form="node-1"] textarea[data-field="text"]').matches(':disabled'), 'the block\'s own field is disabled too').toBe(true);
+    expect(q('[data-test-id="settings-read-only"]'), 'and they say why').not.toBeNull();
   });
 
   it('dock arrangement rides the address bar as a compact readable parameter', async () => {

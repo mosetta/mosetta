@@ -228,3 +228,19 @@
   padding: 6px 8px;
   color: #a1a1aa;
 }
+
+/* the settings of a node, as one fieldset: disabled on a published revision (read-only) */
+.settings__fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.settings__fieldset[disabled] {
+  opacity: 0.75;
+}
+
+.settings__read-only {
+  padding: 6px 0;
+}
