@@ -20,6 +20,7 @@ import {
 } from './model';
 import { draftPath, draftsPrefix, entityPath, listPrefix, metaPath, parsePublishedKey, PUBLISHED_PREFIX, publishedKey, versionPath } from './paths';
 import { CONTENT_TRANSPORT_TOKEN, ContentTransportError } from './transport';
+import { draftRejection } from './policy';
 // import type: the name sits in a DECORATED signature — emitDecoratorMetadata under
 // isolatedModules refuses a value-import there (TS1272); di uses explicit tokens, no metadata
 import type { IContentTransport } from './transport';
@@ -104,11 +105,21 @@ export class ContentRepository {
   }
 
   /**
-   * The save is the CONFLICT gate: the doc must carry `seq = stored.seq + 1` — the store refuses
-   * a broken chain with 412, surfaced here as CONFLICT (someone else saved this draft meanwhile).
+   * The save is the CONFLICT gate: the doc must carry `seq = stored.seq + 1`. Checked HERE, before
+   * the write, whatever store sits behind the transport: a plain object store (R2 over S3) writes
+   * whatever it is given, and only the dev store refused a broken chain itself (412). Without the
+   * check a save into a draft discarded or published meanwhile silently brought it back, and two
+   * tabs overwrote each other. A draft that is gone answers CONFLICT too — the editor offers to
+   * fork the working copy. (Read-then-write: the window between them is the store's to close,
+   * with a conditional write, once a transport offers one.)
    */
   async saveDraft(kind: ContentKind, name: string, id: string, doc: unknown): Promise<void> {
     await this.requireMeta(kind, name);
+    const stored = await this.transport.read(draftPath(kind, name, id));
+    const rejection = stored == null
+      ? `${kind}/${name} draft ${id} is gone (discarded or published)`
+      : draftRejection(stored, doc);
+    if (rejection) throw new ContentError('CONFLICT', rejection);
     try {
       await this.transport.write(draftPath(kind, name, id), doc);
     } catch (e) {

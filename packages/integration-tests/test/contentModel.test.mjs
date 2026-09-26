@@ -123,6 +123,28 @@ describe('@distrojs/content model', () => {
     expect(s.meta.safeParse({ live: null, versions: { 1: 'draft' } }).success, 'drafts no longer live in the meta').toBe(false);
   });
 
+  it('guards the draft chain itself over a store that enforces nothing (R2): no resurrection, no silent overwrite', async () => {
+    // a plain object store: writes whatever it is given, like R2 behind the S3 transport
+    const plain = new MemTransport(() => new Error('never'));
+    plain.write = async (p, json) => { plain.files.set(p, JSON.parse(JSON.stringify(json))); };
+    const repo = new ContentRepository(plain);
+    const id = await repo.create('pages', 'home', page);
+    await repo.saveDraft('pages', 'home', id, { ...page, seq: 2 });
+    await rejects(() => repo.saveDraft('pages', 'home', id, { ...page, seq: 2 }), 'CONFLICT');
+
+    // a canvas still holding a DISCARDED draft autosaves — refused, the draft stays gone
+    await repo.discardDraft('pages', 'home', id);
+    await rejects(() => repo.saveDraft('pages', 'home', id, { ...page, seq: 3 }), 'CONFLICT');
+    expect(await repo.listDrafts('pages', 'home'), 'the discarded draft did not come back').toEqual([]);
+
+    // …and one holding a PUBLISHED draft (it became a revision) likewise
+    const second = await repo.createDraft('pages', 'home').catch(() => null)
+      ?? { id: await repo.forkDraft('pages', 'home', { ...page }).then((d) => d.id) };
+    await repo.publish('pages', 'home', second.id);
+    await rejects(() => repo.saveDraft('pages', 'home', second.id, { ...page, seq: 2 }), 'CONFLICT');
+    expect(await repo.listDrafts('pages', 'home'), 'the published draft did not come back').toEqual([]);
+  });
+
   it('runs the repository machine: create/list/loadDraft/saveDraft/publish/discard/delete on two axes', async () => {
     const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
     const repo = new ContentRepository(transport);
