@@ -30,9 +30,16 @@ const sameValues = (a: Record<string, unknown>, b: Record<string, unknown>): boo
   return keys.length === Object.keys(b).length && keys.every((key) => Object.is(a[key], b[key]));
 };
 
-/** brought into being on first use, like the session — it belongs to the workbench, not a panel */
-export function ensureSettingsDraft(di: DiContainer, session: EditingSession): void {
+/**
+ * Brought into being on first use, like the session — it belongs to the WORKBENCH, not to the
+ * host that happened to ask first. So it follows the hub's SELECTION facade — the session where
+ * the last pick happened — never the asking canvas's own session: with two canvases (a duplicate
+ * opens a second one), a draft bound to the first would show the first canvas's selection in the
+ * second one's popover and write the second one's edits into the first.
+ */
+export function ensureSettingsDraft(di: DiContainer, asking: EditingSession): void {
   if (di.hasByToken(SETTINGS_DRAFT_TOKEN)) return;
+  const session = editingSessionHubOf(di)?.selection ?? asking;
   const listeners = new Set<() => void>();
   let shown: IShown | null = null;
   const refs = ensureRefsEditing(di);
