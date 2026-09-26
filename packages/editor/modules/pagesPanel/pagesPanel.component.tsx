@@ -191,6 +191,22 @@ function useDocOpener({ canvasSlot, editingSlots, layout, own }: IOpenerConfig) 
     }
   };
 
+  /**
+   * A DRAFT is gone from the store — discarded, or published (it became revision `live`). Every
+   * canvas still holding it lets go: a discarded draft leaves its canvas vacant, a published one
+   * reopens there as the read-only revision it became. A canvas that kept the draft would autosave
+   * the next edit into a draft that no longer exists.
+   */
+  const retireDraft = (name: string, draftId: string, live?: number): void => {
+    const held = hub ? hub.keys().map((key) => hub.peek(key)).filter((s): s is EditingSession => s !== null) : [session];
+    for (const s of held) {
+      const state = s.snapshot();
+      if (state.pageName !== name || state.draftId !== draftId) continue;
+      if (live !== undefined && state.doc) s.openRevision(name, live, state.doc);
+      else s.closePage();
+    }
+  };
+
   /** a published revision, read-only: same placement, the session opens in the inspect mode */
   const openRevision = (name: string, rev: number): void => {
     if (activateExisting((s) => s.pageName === name && s.revision === rev)) return;
@@ -225,7 +241,7 @@ function useDocOpener({ canvasSlot, editingSlots, layout, own }: IOpenerConfig) 
     }
   }, [loadRev, session]);
 
-  return { openDraft, openWithDoc, openRevision, closeDocsOf };
+  return { openDraft, openWithDoc, openRevision, closeDocsOf, retireDraft };
 }
 
 /** the matched characters lit inside the path — what the search found is what the eye finds */
@@ -345,7 +361,23 @@ const PublishIcon = (
   </svg>
 );
 
+/**
+ * The panel's FREEZE: an action on a row (publish, discard, duplicate, delete) and the listing's
+ * refetch after it are one operation to the author — the old list stays on screen until the new
+ * one arrives, and a second click on a row that is about to disappear does damage. So the whole
+ * list is frozen from the moment an action starts until the listing it changed has come back.
+ */
+interface IPanelBusy {
+  begin(): void;
+  /** `changed`: the action landed and changed the listing — the freeze holds until it is refetched */
+  end(changed: boolean): void;
+}
+
+/** how long the freeze waits for the refetched listing before letting go anyway */
+const LISTING_WAIT_MS = 5000;
+
 interface IRouteItemProps {
+  readonly busyPanel: IPanelBusy;
   readonly route: IRouteVm;
   readonly match: IPathMatch | null;
   readonly expanded: boolean;
@@ -355,7 +387,7 @@ interface IRouteItemProps {
   readonly registerEl: (name: string, el: HTMLLIElement | null) => void;
 }
 
-function RouteItem({ route, match, expanded, highlighted, onToggle, opener, registerEl }: IRouteItemProps) {
+function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, opener, registerEl }: IRouteItemProps) {
   const { entity, pattern } = route;
   const createDraft = useServerAction({ token: createPageDraftToken, start: EServerActionStart.START_MANUAL });
   const publish = useServerAction({ token: publishPageToken, start: EServerActionStart.START_MANUAL });
@@ -365,12 +397,37 @@ function RouteItem({ route, match, expanded, highlighted, onToggle, opener, regi
   const remove = useServerAction({ token: deletePageToken, start: EServerActionStart.START_MANUAL });
   const busy = createDraft.isLoading() || publish.isLoading() || discard.isLoading() || fork.isLoading()
     || remove.isLoading();
+  // the panel freezes while any of this row's actions runs, and until the listing it changed
+  // is back: which actions were in flight is remembered so their outcome decides the wait
+  const actions = [createDraft, publish, discard, fork, remove];
+  const inFlight = useRef(new Set<number>());
+  useEffect(() => {
+    const wasBusy = inFlight.current.size > 0;
+    actions.forEach((action, i) => {
+      if (action.isLoading()) inFlight.current.add(i);
+    });
+    if (!wasBusy && busy) busyPanel.begin();
+    if (wasBusy && !busy) {
+      const changed = [...inFlight.current].some((i) => {
+        const done = actions[i];
+        return done.isSuccess() && done.serverData.ok;
+      });
+      inFlight.current.clear();
+      busyPanel.end(changed);
+    }
+  });
+  // a row that leaves mid-action (its page was deleted elsewhere) must not keep the panel frozen
+  useEffect(() => () => {
+    if (inFlight.current.size > 0) busyPanel.end(false);
+  }, []);
   /** delete asks twice: the first click arms THIS draft's trash, the second one fires */
   const [deleteArmed, setDeleteArmed] = useState<string | null>(null);
   /** the whole-page trash arms the same way — its own flag, a draft and the page never share one */
   const [deletePageArmed, setDeletePageArmed] = useState(false);
   /** duplicating a draft loads its doc first — this remembers which duplicate is in flight */
   const forkingRef = useRef<string | null>(null);
+  /** the draft a discard or a publish is about — the canvases holding it let go when it lands */
+  const retiringRef = useRef<string | null>(null);
 
   // a fresh draft duplicated from a REVISION is the start of editing — it opens where a draft opens
   useEffect(() => {
@@ -395,6 +452,17 @@ function RouteItem({ route, match, expanded, highlighted, onToggle, opener, regi
   useEffect(() => {
     if (remove.isSuccess() && remove.serverData.ok) opener.closeDocsOf(entity.name);
   }, [remove]);
+  // a discarded draft is gone; a published one became a revision — the canvases holding it let go
+  useEffect(() => {
+    if (!retiringRef.current || !discard.isSuccess() || !discard.serverData.ok) return;
+    opener.retireDraft(entity.name, retiringRef.current);
+    retiringRef.current = null;
+  }, [discard]);
+  useEffect(() => {
+    if (!retiringRef.current || !publish.isSuccess() || !publish.serverData.ok) return;
+    opener.retireDraft(entity.name, retiringRef.current, publish.serverData.live);
+    retiringRef.current = null;
+  }, [publish]);
 
   const revisions = Object.entries(entity.meta.versions)
     .map(([rev, status]) => ({ rev: Number(rev), status }))
@@ -494,7 +562,10 @@ function RouteItem({ route, match, expanded, highlighted, onToggle, opener, regi
                             action="publish"
                             title="Publish this draft"
                             disabled={busy}
-                            onClick={() => publish.start!({ name: entity.name, draftId: draft.id })}>
+                            onClick={() => {
+                              retiringRef.current = draft.id;
+                              publish.start!({ name: entity.name, draftId: draft.id });
+                            }}>
                   {PublishIcon}
                 </ActionIcon>
                 <ActionIcon testId="pages-row-actions-delete"
@@ -504,6 +575,7 @@ function RouteItem({ route, match, expanded, highlighted, onToggle, opener, regi
                             onClick={() => {
                               if (deleteArmed === draft.id) {
                                 setDeleteArmed(null);
+                                retiringRef.current = draft.id;
                                 discard.start!({ name: entity.name, draftId: draft.id });
                               } else {
                                 setDeleteArmed(draft.id);
@@ -714,6 +786,25 @@ function PagesPanel() {
 
   const opener = useDocOpener({ canvasSlot, editingSlots, layout, own });
 
+  // the freeze (see IPanelBusy): actions in flight, then the wait for the listing they changed
+  const [actionsInFlight, setActionsInFlight] = useState(0);
+  const [awaitingListing, setAwaitingListing] = useState(false);
+  const listing = pages.isSuccess() ? pages.serverData : null;
+  useEffect(() => setAwaitingListing(false), [listing]);
+  useEffect(() => {
+    if (!awaitingListing) return undefined;
+    const timer = setTimeout(() => setAwaitingListing(false), LISTING_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [awaitingListing]);
+  const busyPanel = useMemo<IPanelBusy>(() => ({
+    begin: () => setActionsInFlight((n) => n + 1),
+    end: (changed) => {
+      setActionsInFlight((n) => Math.max(0, n - 1));
+      if (changed) setAwaitingListing(true);
+    },
+  }), []);
+  const frozen = actionsInFlight > 0 || awaitingListing;
+
   const toggle = (name: string): void => setExpanded((prev) => {
     const next = new Set(prev);
     if (next.has(name)) next.delete(name);
@@ -757,8 +848,10 @@ function PagesPanel() {
   if (!result.ok) return <div className="pages-panel pages-panel__error">pages failed: {result.code}</div>;
 
   return (
-    <div className="pages-panel"
-         data-test-id="pages-panel">
+    <div className={`pages-panel${frozen ? ' pages-panel--frozen' : ''}`}
+         data-test-id="pages-panel"
+         data-frozen={frozen || undefined}
+         aria-busy={frozen || undefined}>
       <div className="pages-panel__bar">
         <input className="pages-panel__search"
                data-test-id="pages-search-bar"
@@ -767,9 +860,12 @@ function PagesPanel() {
                value={term}
                spellCheck={false}
                onChange={(e) => setTerm(e.target.value)} />
+        {frozen ? <span className="pages-panel__working"
+                        data-test-id="pages-panel-working">Working…</span> : null}
         <button type="button"
                 className="pages-panel__create"
                 data-test-id="pages-panel-create"
+                disabled={frozen}
                 data-title="Create a page"
                 aria-label="Create a page"
                 onClick={() => setCreating(true)}>
@@ -792,6 +888,7 @@ function PagesPanel() {
                 data-group={key}>
               {entries.map(({ item, match }) => (
                 <RouteItem key={item.entity.name}
+                           busyPanel={busyPanel}
                            route={item}
                            match={term.trim() ? match : null}
                            expanded={expanded.has(item.entity.name)}

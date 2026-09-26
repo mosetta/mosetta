@@ -1131,11 +1131,19 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the (forked) draft row is listed', () =>
       q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="publish"]`) !== null);
     click(q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="publish"]`));
+    // the panel is FROZEN from the click until the refetched listing is back — no second action
+    // on a row that is about to change
+    await until('the pages panel froze', () => q('[data-test-id="pages-panel"][data-frozen]') !== null);
     await until('version 2 published in the UI', () =>
       q('[data-page="sandbox"] [data-rev="2"]')?.getAttribute('data-status') === 'published');
+    await until('and it thawed with the refetched listing', () => q('[data-test-id="pages-panel"][data-frozen]') === null);
     const meta = JSON.parse(fs.readFileSync(path.join(contentRoot, 'pages', 'sandbox', 'page.json'), 'utf8'));
     expect(meta, 'live flipped on disk').toEqual({ live: 2, versions: { 1: 'archived', 2: 'published' } });
     expect(fs.existsSync(draftFile), 'the draft became a version — its file is gone').toBe(false);
+    // the canvas that held the draft now shows the revision it became — read-only, so no
+    // autosave can bring the published draft back
+    await until('the canvas reopened the draft as the published revision', () =>
+      rootEl.innerHTML.includes('published r2 — read-only'));
   });
 
   it('dock arrangement rides the address bar as a compact readable parameter', async () => {

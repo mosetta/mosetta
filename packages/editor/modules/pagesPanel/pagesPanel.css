@@ -356,3 +356,17 @@
   color: #a1a1aa;
   cursor: default;
 }
+
+/* FROZEN while an action and the listing refetch after it run: the old list stays readable but
+   takes no clicks — a second click on a row about to change is the mistake this prevents */
+.pages-panel--frozen .pages-panel__groups {
+  pointer-events: none;
+  opacity: 0.5;
+  transition: opacity 0.15s;
+}
+
+.pages-panel__working {
+  font-size: 11px;
+  color: #71717a;
+  white-space: nowrap;
+}
