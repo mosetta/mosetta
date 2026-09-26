@@ -150,7 +150,7 @@
   display: flex;
   flex: 1 1 0;
   justify-content: flex-start;
-  gap: 4px;
+  gap: 4px; /* TAG_GAP in pagesPanel.component.tsx */
   margin-left: 4px;
   min-width: 0;
   overflow: hidden;

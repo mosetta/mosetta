@@ -7,19 +7,23 @@ import { useDiOptional } from '@distrojs/react';
 import { DOCK_TAB_ROW_TOKEN } from '@distrojs/ui';
 import '../content/workbenchScale.css';
 import './newTabButton.css';
+import { TooltipHost } from '../content/tooltips';
 
 function NewTabButton() {
   const row = useDiOptional(DOCK_TAB_ROW_TOKEN);
   if (!row) return null; // no cooperating dock row — no tab to offer
 
   return (
-    <button type="button"
-            className="new-tab-button"
-            data-test-id="new-tab-button"
-            title="new tab"
-            onClick={() => row.openEmpty()}>
-      +
-    </button>
+    <TooltipHost>
+      <button type="button"
+              className="new-tab-button"
+              data-test-id="new-tab-button"
+              data-tooltip="Open a new empty tab in this row"
+              aria-label="New tab"
+              onClick={() => row.openEmpty()}>
+        +
+      </button>
+    </TooltipHost>
   );
 }
 

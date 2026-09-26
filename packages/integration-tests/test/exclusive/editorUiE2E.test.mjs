@@ -152,6 +152,12 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     expect(folded?.querySelector('[data-tag-kind="draft"][data-draft-id="seed-work1"]'), 'a tag per draft').toBeTruthy();
     const more = folded?.querySelector('[data-tag-kind="more"]');
     expect(more, 'a "…" tag while drafts are left out').toBeTruthy();
+    // hidden actions explain themselves: the platform tooltip shows at once, no native titles
+    const chevron = rootEl.querySelector('[data-page="seed"] [data-action="toggle"]');
+    chevron.dispatchEvent(new dom.window.Event('pointerover', { bubbles: true }));
+    await until('the chevron explains itself', () =>
+      dom.window.document.querySelector('[data-test-id="workbench-tooltip"]')?.textContent.startsWith('Show every version'));
+    expect(rootEl.querySelector('[data-test-id="pages-panel"] [title]'), 'no native title in the panel').toBeNull();
     // "…" unfolds the versions — the same list the chevron shows
     more.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
     await until('"…" unfolded the versions', () =>

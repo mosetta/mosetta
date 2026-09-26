@@ -6,6 +6,7 @@ import { defineComponentModule, useDi } from '@distrojs/react';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import { useSelectionEditingSession } from '../content/useEditingSession';
 import { ensureSettingsPanels, NodeSettings } from '../content/nodeSettings';
+import { TooltipHost } from '../content/tooltips';
 
 function Settings() {
   // anchored to the last SELECTION, not to the active canvas: hovering another canvas switches
@@ -14,8 +15,12 @@ function Settings() {
   const { session, state } = useSelectionEditingSession();
   const panels = ensureSettingsPanels(useDi(DI_CONTAINER_TOKEN));
   useEffect(() => panels.mount(), [panels]);
-  return <NodeSettings session={session}
-                       state={state} />;
+  return (
+    <TooltipHost>
+      <NodeSettings session={session}
+                    state={state} />
+    </TooltipHost>
+  );
 }
 
 export default defineComponentModule({

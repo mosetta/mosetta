@@ -252,7 +252,9 @@ function FieldRefs({ container, session, state, node }: {
             <button type="button"
                     className={`settings__ref${bound ? ' settings__ref--bound' : ''}`}
                     style={{ top: box.top + box.height / 2 }} // centred on the field by its own css
-                    title={bound ? `From ${bound.name} · ${bound.key}` : 'Take the value from another block'}
+                    data-tooltip={bound
+                      ? `The value comes from ${bound.name} · ${bound.key} — click to pick another or unlink it`
+                      : 'Take the value from another block — click to pick one'}
                     aria-label={bound ? `${box.field}: from ${bound.name}` : `${box.field}: pick a value`}
                     data-test-id="settings-ref"
                     data-ref-field={box.field}

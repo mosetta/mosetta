@@ -11,6 +11,7 @@ import { CSSProperties, Fragment, useEffect } from 'react';
 import { DEFAULT_SLOT } from '@distrojs/react';
 import { EditingSession, findNodeDoc, IEditingState, IModuleTreeNodeDoc, unitNameOf } from '@distrojs/content';
 import { useEditingSession } from '../content/useEditingSession';
+import { TooltipHost } from '../content/tooltips';
 import { useCtrlHeld } from '../content/useCtrlHeld';
 import { blocksLabel, EditingNotices, noticesOf } from '../content/editingNotices';
 import { useDi, useDiOptional } from '@distrojs/react';
@@ -73,6 +74,7 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily, read
     return (
       <div className={`tree-view__slot${allPicked ? ' tree-view__slot--multi' : ''}${isSelected ? ' tree-view__slot--selected' : ''}`}
            data-test-id="tree-slot-row"
+           data-tooltip="Select this slot — a paste lands inside it · Ctrl+click picks every block in it"
            data-slot={slotName}
            data-slot-of={node.id}
            data-selected={isSelected || undefined}
@@ -158,7 +160,7 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily, read
                     className="tree-view__move"
                     data-test-id="tree-move-button"
                     data-action="move"
-                    title="move node"
+                    data-tooltip={'Move this block — then click "move here" where it should go'}
                     onClick={(e) => {
                       e.stopPropagation(); session.startMove(node.id);
                     }}>
@@ -174,7 +176,7 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily, read
                     className="tree-view__remove"
                     data-test-id="tree-remove-button"
                     data-action="remove"
-                    title="remove node"
+                    data-tooltip="Remove this block with everything inside it (undo brings it back)"
                     onClick={(e) => {
                       e.stopPropagation(); session.removeNode(node.id);
                     }}>
@@ -245,36 +247,38 @@ function TreeView() {
   }
 
   return (
-    // the container knows the modifier so a plain :hover can wear the mode's colour — with Ctrl
-    // down, pointing at a row promises the yellow pick, exactly like hovering in the canvas
-    <div className={`tree-view${ctrlHeld ? ' tree-view--ctrl' : ''}${movingId ? ' tree-view--move' : ''}`}
-         data-test-id="tree"
-         data-tree
-         data-tree-moving={movingId ?? undefined}
-         data-tree-readonly={readOnly || undefined}>
-      {/* no save button: the draft saves itself after a lull, and a button that is disabled
+    <TooltipHost>
+      {/* the container knows the modifier so a plain :hover can wear the mode's colour — with Ctrl
+        down, pointing at a row promises the yellow pick, exactly like hovering in the canvas */}
+      <div className={`tree-view${ctrlHeld ? ' tree-view--ctrl' : ''}${movingId ? ' tree-view--move' : ''}`}
+           data-test-id="tree"
+           data-tree
+           data-tree-moving={movingId ?? undefined}
+           data-tree-readonly={readOnly || undefined}>
+        {/* no save button: the draft saves itself after a lull, and a button that is disabled
             whenever there is nothing to save only ever says what the dot already says */}
-      <div className="tree-view__header">
-        <span data-edited-page={state.pageName}>
-          {state.pageName} · {readOnly ? `r${state.revision}` : state.draftId?.slice(0, 8)}
-        </span>
-        {state.dirty && <span className="tree-view__dirty"
-                              data-dirty
-                              title="unsaved — the draft persists itself after a pause">●</span>}
+        <div className="tree-view__header">
+          <span data-edited-page={state.pageName}>
+            {state.pageName} · {readOnly ? `r${state.revision}` : state.draftId?.slice(0, 8)}
+          </span>
+          {state.dirty && <span className="tree-view__dirty"
+                                data-dirty
+                                data-tooltip="Unsaved changes — the draft saves itself after a pause">●</span>}
+        </div>
+        {state.saveFailure && (
+          <div className="tree-view__error"
+               data-save-error={state.saveFailure}>{state.saveFailure}</div>
+        )}
+        <NodeRow node={doc}
+                 depth={0}
+                 doc={doc}
+                 state={state}
+                 session={session}
+                 notices={notices}
+                 movingFamily={movingFamily}
+                 readOnly={readOnly} />
       </div>
-      {state.saveFailure && (
-        <div className="tree-view__error"
-             data-save-error={state.saveFailure}>{state.saveFailure}</div>
-      )}
-      <NodeRow node={doc}
-               depth={0}
-               doc={doc}
-               state={state}
-               session={session}
-               notices={notices}
-               movingFamily={movingFamily}
-               readOnly={readOnly} />
-    </div>
+    </TooltipHost>
   );
 }
 

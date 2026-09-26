@@ -81,7 +81,7 @@ export function SettingsPopover({ session, state, placement, size, onResize, sta
         <button type="button"
                 className="canvas-view__settings-action"
                 data-test-id="canvas-settings-close"
-                title="Close (deselect the block)"
+                data-tooltip="Close the settings — the block is deselected"
                 aria-label="Close settings"
                 onClick={() => session.selectNode(null)}>
           ×
@@ -93,7 +93,7 @@ export function SettingsPopover({ session, state, placement, size, onResize, sta
       </div>
       <div className={`canvas-view__settings-grip canvas-view__settings-grip--${corner.vertical}-${corner.horizontal}`}
            data-test-id="canvas-settings-grip"
-           title="Drag to resize · double-click for the default size"
+           data-tooltip="Drag to resize the settings — the size is remembered · double-click for the default"
            aria-hidden="true"
            onPointerDown={grab}
            onPointerMove={follow}

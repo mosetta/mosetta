@@ -28,6 +28,7 @@ import {
   publishPageToken,
 } from '../content/contentCommon';
 import { useEditingSession } from '../content/useEditingSession';
+import { TooltipHost } from '../content/tooltips';
 import { fittingTags, groupKeyOf, IPathMatch, nameFromPattern, rankPaths } from './pagesSearch';
 
 // The dock's "arrange this working set" event — the fallback when the DI contract is absent:
@@ -368,6 +369,10 @@ const draftLabel = (draft: IPageDraftListItem): string => draft.title ?? draft.i
  * sit out of the flow, invisible), so their widths are known before deciding — the row re-decides
  * whenever its width changes.
  */
+/** the gap between tags — `.pages-panel__tags { gap }` (a constant, not read back: getComputedStyle
+ *  is slow, and in a test DOM it can hang) */
+const TAG_GAP = 4;
+
 function useFittingTags(labels: readonly string[]): { ref: (el: HTMLDivElement | null) => void; shown: number } {
   const [el, setEl] = useState<HTMLDivElement | null>(null);
   const [shown, setShown] = useState(labels.length);
@@ -382,20 +387,22 @@ function useFittingTags(labels: readonly string[]): { ref: (el: HTMLDivElement |
   }, [el]);
   useLayoutEffect(() => {
     if (!el) return;
-    const gap = parseFloat(el.ownerDocument.defaultView?.getComputedStyle(el).columnGap ?? '') || 0;
     const widthOf = (selector: string) => [...el.querySelectorAll<HTMLElement>(selector)].map((tag) => tag.offsetWidth);
     const [live = 0] = widthOf('[data-tag-kind="live"]');
     const drafts = widthOf('[data-tag-kind="draft"]');
     const [more = 0] = widthOf('[data-tag-kind="more"]');
-    setShown(fittingTags({ room: el.clientWidth, gap, live, drafts, more }));
+    setShown(fittingTags({ room: el.clientWidth, gap: TAG_GAP, live, drafts, more }));
   }, [el, width, key]);
   return { ref: setEl, shown };
 }
 
-function ActionIcon({ testId, action, title, disabled, onClick, children }: {
+function ActionIcon({ testId, action, label, tooltip, disabled, onClick, children }: {
   testId: string;
   action: string;
-  title: string;
+  /** the name a screen reader says */
+  label: string;
+  /** what a click will do — shown on hover (TooltipHost) */
+  tooltip: string;
   disabled?: boolean;
   onClick: () => void;
   children: ReactNode;
@@ -405,8 +412,8 @@ function ActionIcon({ testId, action, title, disabled, onClick, children }: {
             className="pages-panel__icon"
             data-test-id={testId}
             data-action={action}
-            data-title={title}
-            aria-label={title}
+            data-tooltip={tooltip}
+            aria-label={label}
             disabled={disabled}
             onClick={(e) => {
               e.stopPropagation(); // the row behind the icon opens a version — an action is not that
@@ -645,7 +652,11 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
            role="button"
            tabIndex={0}
            data-action="open-page"
-           title={live !== null ? `Open ${pattern} (r${live})` : `Open ${pattern}`}
+           data-tooltip={live !== null
+             ? `Open ${pattern} in a canvas — its live revision r${live}, read-only`
+             : tagDrafts.length > 0
+               ? `Open ${pattern} in a canvas — its newest draft ${draftLabel(tagDrafts[0])}, for editing`
+               : `Show the versions of ${pattern}`}
            onClick={openPage}
            onKeyDown={(e) => {
              if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
@@ -658,6 +669,9 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                 data-action="toggle"
                 aria-expanded={expanded}
                 aria-label={expanded ? 'Hide versions' : 'Show versions'}
+                data-tooltip={expanded
+                  ? 'Hide the versions of this page'
+                  : 'Show every version of this page — its revisions and drafts'}
                 onClick={(e) => {
                   e.stopPropagation();
                   onToggle();
@@ -677,7 +691,7 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                       className="pages-panel__tag pages-panel__tag--published"
                       data-tag-kind="live"
                       data-rev={live}
-                      title={`Open r${live} — the live revision (read-only)`}
+                      data-tooltip={`Open r${live}, the live revision, in a canvas — read-only`}
                       onClick={(e) => {
                         e.stopPropagation();
                         opener.openRevision(entity.name, live);
@@ -693,7 +707,7 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                       data-draft-id={draft.id}
                       tabIndex={i < tags.shown ? 0 : -1}
                       aria-hidden={i < tags.shown ? undefined : true}
-                      title={`Edit the draft ${draftLabel(draft)}`}
+                      data-tooltip={`Open the draft ${draftLabel(draft)} in a canvas, for editing`}
                       onClick={(e) => {
                         e.stopPropagation();
                         opener.openDraft(entity.name, draft.id);
@@ -707,7 +721,7 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                       data-tag-kind="more"
                       tabIndex={tags.shown < tagDrafts.length ? 0 : -1}
                       aria-hidden={tags.shown < tagDrafts.length ? undefined : true}
-                      title="Show every version"
+                      data-tooltip={`Show every version — ${tagDrafts.length - tags.shown} more draft(s) do not fit here`}
                       onClick={(e) => {
                         e.stopPropagation();
                         onExpand();
@@ -730,7 +744,9 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
               <button type="button"
                       className="pages-panel__row-open"
                       data-action="open"
-                      title={`Open r${rev} (read-only — a published revision cannot be edited)`}
+                      data-tooltip={status === 'published'
+                        ? `Open r${rev}, the live revision, in a canvas — read-only (make a new draft from it to change it)`
+                        : `Open r${rev}, an earlier revision, in a canvas — read-only (make a new draft from it to bring it back)`}
                       onClick={() => opener.openRevision(entity.name, rev)}>
                 <span className={`pages-panel__tag pages-panel__tag--${status}`}>r{rev}</span>
                 <span className="pages-panel__row-note">{status}</span>
@@ -739,7 +755,8 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                     data-test-id="pages-row-actions">
                 <ActionIcon testId="pages-row-actions-duplicate"
                             action="duplicate"
-                            title={`New draft from r${rev}`}
+                            label={`New draft from r${rev}`}
+                            tooltip={`New draft from r${rev} — it opens in a canvas for editing`}
                             disabled={busy}
                             onClick={() => createDraft.start!({ name: entity.name, fromRev: rev })}>
                   {NewDraftIcon}
@@ -756,13 +773,13 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
               <button type="button"
                       className="pages-panel__row-open"
                       data-action="open"
-                      title="Edit this draft"
+                      data-tooltip={`Open the draft ${draftLabel(draft)} in a canvas, for editing`}
                       onClick={() => opener.openDraft(entity.name, draft.id)}>
                 <span className="pages-panel__tag pages-panel__tag--draft">{draftLabel(draft)}</span>
                 {draft.baseRev != null ? <span className="pages-panel__row-note">from r{draft.baseRev}</span> : null}
                 {draft.pattern !== null && draft.pattern !== pattern ? (
                   <span className="pages-panel__row-note pages-panel__row-note--moved"
-                        data-title="This draft moves the page to another route">
+                        data-tooltip={`Publishing this draft moves the page to ${draft.pattern}`}>
                     → {draft.pattern}
                   </span>
                 ) : null}
@@ -771,7 +788,8 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                     data-test-id="pages-row-actions">
                 <ActionIcon testId="pages-row-actions-duplicate"
                             action="duplicate"
-                            title="New draft from this draft"
+                            label="New draft from this draft"
+                            tooltip="New draft from this draft — a copy appears in this list"
                             disabled={busy}
                             onClick={() => {
                               forkingRef.current = draft.id;
@@ -781,7 +799,10 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                 </ActionIcon>
                 <ActionIcon testId="pages-row-actions-publish"
                             action="publish"
-                            title="Publish this draft"
+                            label="Publish this draft"
+                            tooltip={live !== null
+                              ? `Publish this draft — it becomes the live revision in place of r${live}`
+                              : 'Publish this draft — it becomes the live revision'}
                             disabled={busy}
                             onClick={() => {
                               retiringRef.current = draft.id;
@@ -791,7 +812,10 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                 </ActionIcon>
                 <ActionIcon testId="pages-row-actions-delete"
                             action="delete"
-                            title={deleteArmed === draft.id ? 'Click again to discard this draft' : 'Discard this draft'}
+                            label="Discard this draft"
+                            tooltip={deleteArmed === draft.id
+                              ? 'Click again to discard this draft for good'
+                              : 'Discard this draft — a second click confirms'}
                             disabled={busy}
                             onClick={() => {
                               if (deleteArmed === draft.id) {
@@ -819,7 +843,8 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                   data-test-id="pages-row-actions">
               <ActionIcon testId="pages-row-actions-delete-page"
                           action="delete-page"
-                          title="Delete this page with every revision and draft"
+                          label="Delete this page"
+                          tooltip="Delete the whole page with every revision and draft — asks to confirm first"
                           disabled={busy}
                           onClick={() => setConfirmingDelete(true)}>
                 {DeleteIcon}
@@ -1064,75 +1089,77 @@ function PagesPanel() {
   if (!result.ok) return <div className="pages-panel pages-panel__error">pages failed: {result.code}</div>;
 
   return (
-    <div className={`pages-panel${frozen ? ' pages-panel--frozen' : ''}`}
-         data-test-id="pages-panel"
-         data-frozen={frozen || undefined}
-         aria-busy={frozen || undefined}>
-      <div className="pages-panel__bar">
-        <input className="pages-panel__search"
-               data-test-id="pages-search-bar"
-               type="search"
-               placeholder="Search routes — /path, initials (ags), anything"
-               value={term}
-               spellCheck={false}
-               onChange={(e) => setTerm(e.target.value)} />
-        {frozen ? <span className="pages-panel__working"
-                        data-test-id="pages-panel-working">Working…</span> : null}
-        <button type="button"
-                className="pages-panel__create"
-                data-test-id="pages-panel-create"
-                disabled={frozen}
-                data-title="Create a page"
-                aria-label="Create a page"
-                onClick={() => setCreating(true)}>
-          <svg viewBox="0 0 16 16"
-               aria-hidden="true">
-            <path d="M8 3.2v9.6M3.2 8h9.6"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7" />
-          </svg>
-        </button>
-      </div>
-      {groups.length === 0 ? (
-        <div className="pages-panel__empty">{term.trim() ? 'Nothing matches' : 'No pages yet'}</div>
-      ) : (
-        <div className="pages-panel__groups">
-          {groups.map(([key, entries]) => (
-            <ul key={key}
-                className="pages-panel__group"
-                data-group={key}>
-              {entries.map(({ item, match }) => (
-                <RouteItem key={item.entity.name}
-                           busyPanel={busyPanel}
-                           route={item}
-                           match={term.trim() ? match : null}
-                           expanded={expanded.has(item.entity.name)}
-                           highlighted={flash?.name === item.entity.name}
-                           onToggle={() => toggle(item.entity.name)}
-                           onExpand={() => setExpanded((prev) => new Set(prev).add(item.entity.name))}
-                           opener={opener}
-                           registerEl={registerEl} />
-              ))}
-            </ul>
-          ))}
+    <TooltipHost>
+      <div className={`pages-panel${frozen ? ' pages-panel--frozen' : ''}`}
+           data-test-id="pages-panel"
+           data-frozen={frozen || undefined}
+           aria-busy={frozen || undefined}>
+        <div className="pages-panel__bar">
+          <input className="pages-panel__search"
+                 data-test-id="pages-search-bar"
+                 type="search"
+                 placeholder="Search routes — /path, initials (ags), anything"
+                 value={term}
+                 spellCheck={false}
+                 onChange={(e) => setTerm(e.target.value)} />
+          {frozen ? <span className="pages-panel__working"
+                          data-test-id="pages-panel-working">Working…</span> : null}
+          <button type="button"
+                  className="pages-panel__create"
+                  data-test-id="pages-panel-create"
+                  disabled={frozen}
+                  data-tooltip="Create a page at a new path"
+                  aria-label="Create a page"
+                  onClick={() => setCreating(true)}>
+            <svg viewBox="0 0 16 16"
+                 aria-hidden="true">
+              <path d="M8 3.2v9.6M3.2 8h9.6"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.7" />
+            </svg>
+          </button>
         </div>
-      )}
-      {creating ? (
-        <CreateModal routes={routes}
-                     own={own}
-                     onClose={() => setCreating(false)}
-                     onJump={(name) => {
-                       setCreating(false);
-                       reveal(name);
-                     }}
-                     onCreated={(name, draftId) => {
-                       setCreating(false);
-                       reveal(name);
-                       opener.openDraft(name, draftId);
-                     }} />
-      ) : null}
-    </div>
+        {groups.length === 0 ? (
+          <div className="pages-panel__empty">{term.trim() ? 'Nothing matches' : 'No pages yet'}</div>
+        ) : (
+          <div className="pages-panel__groups">
+            {groups.map(([key, entries]) => (
+              <ul key={key}
+                  className="pages-panel__group"
+                  data-group={key}>
+                {entries.map(({ item, match }) => (
+                  <RouteItem key={item.entity.name}
+                             busyPanel={busyPanel}
+                             route={item}
+                             match={term.trim() ? match : null}
+                             expanded={expanded.has(item.entity.name)}
+                             highlighted={flash?.name === item.entity.name}
+                             onToggle={() => toggle(item.entity.name)}
+                             onExpand={() => setExpanded((prev) => new Set(prev).add(item.entity.name))}
+                             opener={opener}
+                             registerEl={registerEl} />
+                ))}
+              </ul>
+            ))}
+          </div>
+        )}
+        {creating ? (
+          <CreateModal routes={routes}
+                       own={own}
+                       onClose={() => setCreating(false)}
+                       onJump={(name) => {
+                         setCreating(false);
+                         reveal(name);
+                       }}
+                       onCreated={(name, draftId) => {
+                         setCreating(false);
+                         reveal(name);
+                         opener.openDraft(name, draftId);
+                       }} />
+        ) : null}
+      </div>
+    </TooltipHost>
   );
 }
 

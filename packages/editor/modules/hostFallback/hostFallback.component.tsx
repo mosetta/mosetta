@@ -9,6 +9,7 @@ import { defineFallbackModule } from '@distrojs/react';
 import { useError } from '@distrojs/react';
 import '../content/workbenchScale.css';
 import './hostFallback.css';
+import { TooltipHost } from '../content/tooltips';
 
 export default defineFallbackModule({
   Component() {
@@ -16,11 +17,13 @@ export default defineFallbackModule({
     return (
       // the message is for a content manager; the exception itself is one hover away, for whoever
       // wrote the block
-      <div className="host-fallback"
-           data-host-failed
-           title={error?.message ?? ''}>
-        Could not render this
-      </div>
+      <TooltipHost>
+        <div className="host-fallback"
+             data-host-failed
+             data-tooltip={error?.message ?? ''}>
+          Could not render this
+        </div>
+      </TooltipHost>
     );
   },
   defaultSettings() {

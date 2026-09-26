@@ -29,6 +29,7 @@ import { ensureEditorViews } from '../content/settingsDraft';
 import { useFeedProjectConfig } from '../content/projectConfig';
 import { ProviderChromes } from './providerChrome';
 import { SettingsPopover } from './settingsPopover';
+import { TooltipHost } from '../content/tooltips';
 import { placePopover } from './popoverPlacement';
 import { readPopoverSize, writePopoverSize, type IPopoverSize } from './popoverSize';
 import { ensureSettingsPanels } from '../content/nodeSettings';
@@ -330,7 +331,7 @@ function Outline({ box, kind, label, size, onRemove }: {
                     className="canvas-view__tag-action"
                     data-test-id="inspector-remove-button"
                     data-action="remove-node"
-                    data-title="Delete this block"
+                    data-tooltip="Delete this block"
                     aria-label="Delete this block"
                     onClick={onRemove}>
               <svg viewBox="0 0 16 16"
@@ -538,7 +539,7 @@ function ActionBar({ inspecting, readonlyLabel, canCut, canCopy, canPaste, canUn
               className="canvas-view__action"
               data-test-id="canvas-restart-button"
               data-action="restart"
-              data-title="Restart the preview — a fresh page, nothing remembered"
+              data-tooltip="Restart the preview — a fresh page, nothing remembered"
               aria-label="Restart the preview"
               onClick={onRestart}>
         <svg viewBox="0 0 16 16"
@@ -557,7 +558,7 @@ function ActionBar({ inspecting, readonlyLabel, canCut, canCopy, canPaste, canUn
               className="canvas-view__action canvas-view__action--play"
               data-test-id="canvas-fullscreen-button"
               data-action="fullscreen"
-              data-title="Full screen — the page over everything else"
+              data-tooltip="Full screen — the page over everything else"
               aria-label="Full screen"
               onClick={onFullscreen}>
         <svg viewBox="0 0 16 16"
@@ -571,7 +572,7 @@ function ActionBar({ inspecting, readonlyLabel, canCut, canCopy, canPaste, canUn
               data-test-id="canvas-inspect-toggle"
               data-action="inspect"
               data-inspecting={inspecting || undefined}
-              data-title={inspecting
+              data-tooltip={inspecting
                 ? 'Inspector on — clicks select blocks. Turn it off to use the page itself'
                 : 'Inspector off — the page behaves as it will for a visitor'}
               aria-label={inspecting ? 'Turn the inspector off' : 'Turn the inspector on'}
@@ -594,7 +595,7 @@ function ActionBar({ inspecting, readonlyLabel, canCut, canCopy, canPaste, canUn
       {readonlyLabel ? (
         <span className="canvas-view__readonly"
               data-test-id="canvas-readonly-badge"
-              data-title="A published revision is immutable — duplicate it into a draft to change it">
+              data-tooltip="A published revision is immutable — duplicate it into a draft to change it">
           {readonlyLabel}
         </span>
       ) : null}
@@ -605,7 +606,7 @@ function ActionBar({ inspecting, readonlyLabel, canCut, canCopy, canPaste, canUn
               className="canvas-view__action canvas-view__action--history canvas-view__action--right"
               data-test-id="canvas-cut-button"
               data-action="cut"
-              data-title="Cut the selection (Ctrl+X)"
+              data-tooltip="Cut the selection (Ctrl+X)"
               aria-label="Cut the selection"
               disabled={!canCut}
               onClick={onCut}>
@@ -633,7 +634,7 @@ function ActionBar({ inspecting, readonlyLabel, canCut, canCopy, canPaste, canUn
               className="canvas-view__action canvas-view__action--history"
               data-test-id="canvas-copy-button"
               data-action="copy"
-              data-title="Copy the selection (Ctrl+C)"
+              data-tooltip="Copy the selection (Ctrl+C)"
               aria-label="Copy the selection"
               disabled={!canCopy}
               onClick={onCopy}>
@@ -657,7 +658,7 @@ function ActionBar({ inspecting, readonlyLabel, canCut, canCopy, canPaste, canUn
               className="canvas-view__action canvas-view__action--history"
               data-test-id="canvas-paste-button"
               data-action="paste"
-              data-title="Paste blocks (Ctrl+V)"
+              data-tooltip="Paste blocks (Ctrl+V)"
               aria-label="Paste blocks"
               disabled={!canPaste}
               onClick={onPaste}>
@@ -681,7 +682,7 @@ function ActionBar({ inspecting, readonlyLabel, canCut, canCopy, canPaste, canUn
               className="canvas-view__action canvas-view__action--history"
               data-test-id="canvas-undo-button"
               data-action="undo"
-              data-title="Undo (Ctrl+Z)"
+              data-tooltip="Undo (Ctrl+Z)"
               aria-label="Undo"
               disabled={!canUndo}
               onClick={onUndo}>
@@ -701,7 +702,7 @@ function ActionBar({ inspecting, readonlyLabel, canCut, canCopy, canPaste, canUn
               className="canvas-view__action canvas-view__action--history"
               data-test-id="canvas-redo-button"
               data-action="redo"
-              data-title="Redo (Ctrl+Shift+Z)"
+              data-tooltip="Redo (Ctrl+Shift+Z)"
               aria-label="Redo"
               disabled={!canRedo}
               onClick={onRedo}>
@@ -1114,178 +1115,180 @@ function Canvas() {
   }
 
   return (
-  // dock-panel-flush: opt-in to the dock's full-bleed panel contract (no padding around the iframe)
-    <div className={`canvas-view dock-panel-flush${fullscreen ? ' canvas-view--fullscreen' : ''}`}
-         data-canvas={state.pageName ?? undefined}
-         data-fullscreen={fullscreen || undefined}
-         /* a pointerDOWN inside this canvas is deliberate — the focus stays; a mere hover only
+    <TooltipHost>
+      {/* dock-panel-flush: opt-in to the dock's full-bleed panel contract (no padding around the iframe) */}
+      <div className={`canvas-view dock-panel-flush${fullscreen ? ' canvas-view--fullscreen' : ''}`}
+           data-canvas={state.pageName ?? undefined}
+           data-fullscreen={fullscreen || undefined}
+           /* a pointerDOWN inside this canvas is deliberate — the focus stays; a mere hover only
               BORROWS it (markHovered), and the leave returns a still-borrowed focus to the
               selection anchor (markLeft), taking the pale tree highlight along */
-         onPointerDownCapture={markInteractive}
-         onPointerEnter={markHovered}
-         onPointerLeave={() => {
-           session.hoverNode(null);
-           markLeft();
-         }}>
-      {/* the BUTTON shows the toggle's own state, not the full-screen override — leaving full
+           onPointerDownCapture={markInteractive}
+           onPointerEnter={markHovered}
+           onPointerLeave={() => {
+             session.hoverNode(null);
+             markLeft();
+           }}>
+        {/* the BUTTON shows the toggle's own state, not the full-screen override — leaving full
             screen puts the editor back exactly as it was found */}
-      <ActionBar inspecting={state.inspecting}
-                 readonlyLabel={state.revision != null
-                   ? `published r${state.revision} — read-only`
-                   : null}
-                 canCut={state.revision == null && session.copySelection().length > 0}
-                 canCopy={session.copySelection().length > 0}
-                 canPaste={state.revision == null && state.doc !== null
+        <ActionBar inspecting={state.inspecting}
+                   readonlyLabel={state.revision != null
+                     ? `published r${state.revision} — read-only`
+                     : null}
+                   canCut={state.revision == null && session.copySelection().length > 0}
+                   canCopy={session.copySelection().length > 0}
+                   canPaste={state.revision == null && state.doc !== null
                    && typeof navigator !== 'undefined' && Boolean(navigator.clipboard?.readText)}
-                 canUndo={state.revision == null && (state.doc?.history?.length ?? 0) > 0}
-                 canRedo={state.revision == null && (state.doc?.redo?.length ?? 0) > 0}
-                 onRestart={() => setRestarts((count) => count + 1)}
-                 onFullscreen={() => setFullscreen(true)}
-                 onInspecting={(on) => session.setInspecting(on)}
-                 onCut={() => {
-                   const blocks = session.copySelection();
-                   if (!blocks.length) return;
-                   void navigator.clipboard?.writeText(serializeBlocks(blocks));
-                   session.removeSelection();
-                   notices?.show('cut', blocksLabel('Cut', blocks.length));
-                 }}
-                 onCopy={() => {
-                   const blocks = session.copySelection();
-                   if (!blocks.length) return;
-                   void navigator.clipboard?.writeText(serializeBlocks(blocks));
-                   notices?.show('copy', blocksLabel('Copied', blocks.length));
-                 }}
-                 onPaste={() => {
-                   void navigator.clipboard?.readText().then((text) => {
-                     const blocks = parseBlocks(text);
-                     if (!blocks) return;
-                     session.pasteNodes(blocks);
-                     notices?.show('paste', blocksLabel('Pasted', blocks.length));
-                   }).catch(() => undefined); // permission refused → nothing to paste
-                 }}
-                 onUndo={() => {
-                   session.undo(); // the button is disabled on an empty stack — the step happened
-                   notices?.show('undo', 'Undone');
-                 }}
-                 onRedo={() => {
-                   session.redo();
-                   notices?.show('redo', 'Redone');
-                 }} />
-      <div className="canvas-view__stage"
-           ref={stageRef}>
-        {fullscreen ? (
-          <button type="button"
-                  className="canvas-view__close"
-                  data-test-id="canvas-exit-fullscreen-button"
-                  data-action="exit-fullscreen"
-                  data-title="Leave full screen"
-                  aria-label="Leave full screen"
-                  onClick={() => setFullscreen(false)}>
-            <svg viewBox="0 0 16 16"
-                 aria-hidden="true">
-              <path d="M4.5 4.5l7 7M11.5 4.5l-7 7"
-                    stroke="currentColor"
-                    strokeWidth="1.8" />
-            </svg>
-          </button>
-        ) : null}
-        <iframe key={frameKey}
-                ref={frameRef}
-                className="canvas-view__frame"
-                title={state.revision != null
-                  ? `preview: ${state.pageName} r${state.revision}`
-                  : `preview: ${state.pageName} draft ${state.draftId}`}
-                data-preview-src={src}
-                /* which build of the frame this is: bumped only when the preview cannot be
+                   canUndo={state.revision == null && (state.doc?.history?.length ?? 0) > 0}
+                   canRedo={state.revision == null && (state.doc?.redo?.length ?? 0) > 0}
+                   onRestart={() => setRestarts((count) => count + 1)}
+                   onFullscreen={() => setFullscreen(true)}
+                   onInspecting={(on) => session.setInspecting(on)}
+                   onCut={() => {
+                     const blocks = session.copySelection();
+                     if (!blocks.length) return;
+                     void navigator.clipboard?.writeText(serializeBlocks(blocks));
+                     session.removeSelection();
+                     notices?.show('cut', blocksLabel('Cut', blocks.length));
+                   }}
+                   onCopy={() => {
+                     const blocks = session.copySelection();
+                     if (!blocks.length) return;
+                     void navigator.clipboard?.writeText(serializeBlocks(blocks));
+                     notices?.show('copy', blocksLabel('Copied', blocks.length));
+                   }}
+                   onPaste={() => {
+                     void navigator.clipboard?.readText().then((text) => {
+                       const blocks = parseBlocks(text);
+                       if (!blocks) return;
+                       session.pasteNodes(blocks);
+                       notices?.show('paste', blocksLabel('Pasted', blocks.length));
+                     }).catch(() => undefined); // permission refused → nothing to paste
+                   }}
+                   onUndo={() => {
+                     session.undo(); // the button is disabled on an empty stack — the step happened
+                     notices?.show('undo', 'Undone');
+                   }}
+                   onRedo={() => {
+                     session.redo();
+                     notices?.show('redo', 'Redone');
+                   }} />
+        <div className="canvas-view__stage"
+             ref={stageRef}>
+          {fullscreen ? (
+            <button type="button"
+                    className="canvas-view__close"
+                    data-test-id="canvas-exit-fullscreen-button"
+                    data-action="exit-fullscreen"
+                    data-tooltip="Leave full screen"
+                    aria-label="Leave full screen"
+                    onClick={() => setFullscreen(false)}>
+              <svg viewBox="0 0 16 16"
+                   aria-hidden="true">
+                <path d="M4.5 4.5l7 7M11.5 4.5l-7 7"
+                      stroke="currentColor"
+                      strokeWidth="1.8" />
+              </svg>
+            </button>
+          ) : null}
+          <iframe key={frameKey}
+                  ref={frameRef}
+                  className="canvas-view__frame"
+                  title={state.revision != null
+                    ? `preview: ${state.pageName} r${state.revision}`
+                    : `preview: ${state.pageName} draft ${state.draftId}`}
+                  data-preview-src={src}
+                  /* which build of the frame this is: bumped only when the preview cannot be
                      updated in place, so a save that changes nothing structural leaves it alone */
-                data-frame-build={rebuilds}
-                src={src} />
-        <div className="canvas-view__overlay"
-             data-test-id="inspector"
-             data-overlay-connected={connected || undefined}
-             data-overlay-boxes={boxes.length}
-             data-overlay-slots={slots.length}>
-          <div className="canvas-view__layer"
-               ref={overlayRef}>
-            {/* inspector off: the page is the visitor's for a moment, and nothing is drawn on it */}
-            {inspecting && marked ? (
-            /* picked: everything else steps back, so the one green frame on screen is the
+                  data-frame-build={rebuilds}
+                  src={src} />
+          <div className="canvas-view__overlay"
+               data-test-id="inspector"
+               data-overlay-connected={connected || undefined}
+               data-overlay-boxes={boxes.length}
+               data-overlay-slots={slots.length}>
+            <div className="canvas-view__layer"
+                 ref={overlayRef}>
+              {/* inspector off: the page is the visitor's for a moment, and nothing is drawn on it */}
+              {inspecting && marked ? (
+              /* picked: everything else steps back, so the one green frame on screen is the
                    answer to "where will it land" — and the palette wears the same frame.
                    Hovered: the same frame, shown before the click rather than after it. */
-              <TargetFrame rect={rectOf(marked)}
-                           area={`${marked.at.parentId}:${marked.at.slot}`}
-                           label={slotLabel(nameOf(marked.at.parentId), marked.at.slot)} />
-            ) : null}
-            {inspecting && !point ? (
-              <>
-                {restingSlots.map(({ slot, area }) => (
-                  <SlotArea key={`area:${slot.ownerId}:${slot.slot}`}
-                            slot={slot}
-                            area={area} />
-                ))}
-                {/* the slot AS the selection (picked in the tree): its container wears the green
+                <TargetFrame rect={rectOf(marked)}
+                             area={`${marked.at.parentId}:${marked.at.slot}`}
+                             label={slotLabel(nameOf(marked.at.parentId), marked.at.slot)} />
+              ) : null}
+              {inspecting && !point ? (
+                <>
+                  {restingSlots.map(({ slot, area }) => (
+                    <SlotArea key={`area:${slot.ownerId}:${slot.slot}`}
+                              slot={slot}
+                              area={area} />
+                  ))}
+                  {/* the slot AS the selection (picked in the tree): its container wears the green
                       child box — the same frame an insert lights, because that is what it means */}
-                {(() => {
-                  const sel = state.selectedSlot;
-                  const declared = sel
-                    ? slots.find((s) => s.ownerId === sel.parentId && s.slot === sel.slot)
-                    : undefined;
-                  if (!sel || !declared) return null;
-                  return <TargetFrame rect={drawableArea(declared)}
-                                      area={`${sel.parentId}:${sel.slot}`}
-                                      label={slotLabel(nameOf(sel.parentId), sel.slot)} />;
-                })()}
-                {hoveredBox ? <Outline box={hoveredBox}
-                                       kind={hoverCtrl ? 'hover-pick' : 'hover'} /> : null}
-                {/* every picked element is shown; the region's first element wears the thick frame */}
-                {pickedBoxes.map((box) => (
-                  <Outline key={`pick:${box.id}`}
-                           box={box}
-                           kind={startsRegion(box.id) ? 'pick' : 'pick-covered'} />
-                ))}
-                {selectedBox ? (
-                  <Outline box={selectedBox}
-                           kind="select"
-                           size
-                           label={selectedBox.height >= ADD_INSIDE_MIN_HEIGHT
-                             ? shortName(selectedBox.reference)
-                             : undefined}
-                           onRemove={selectedBox.id === state.doc.id || state.revision != null
-                             ? undefined // no page without its root; no removals in a read-only view
-                             : () => session.removeNode(selectedBox.id)} />
-                ) : null}
-                {/* the "+" controls belong to the insert flow — the yellow mode holds the floor */}
-                {pickedBoxes.length === 0 && addOffers.map((offer) => (
-                  <InsertionOffer key={offer.key}
-                                  offer={offer}
-                                  chosen={isChosen}
-                                  onPick={pickPlace}
-                                  onHover={setHoveredAdd} />
-                ))}
-              </>
-            ) : null}
+                  {(() => {
+                    const sel = state.selectedSlot;
+                    const declared = sel
+                      ? slots.find((s) => s.ownerId === sel.parentId && s.slot === sel.slot)
+                      : undefined;
+                    if (!sel || !declared) return null;
+                    return <TargetFrame rect={drawableArea(declared)}
+                                        area={`${sel.parentId}:${sel.slot}`}
+                                        label={slotLabel(nameOf(sel.parentId), sel.slot)} />;
+                  })()}
+                  {hoveredBox ? <Outline box={hoveredBox}
+                                         kind={hoverCtrl ? 'hover-pick' : 'hover'} /> : null}
+                  {/* every picked element is shown; the region's first element wears the thick frame */}
+                  {pickedBoxes.map((box) => (
+                    <Outline key={`pick:${box.id}`}
+                             box={box}
+                             kind={startsRegion(box.id) ? 'pick' : 'pick-covered'} />
+                  ))}
+                  {selectedBox ? (
+                    <Outline box={selectedBox}
+                             kind="select"
+                             size
+                             label={selectedBox.height >= ADD_INSIDE_MIN_HEIGHT
+                               ? shortName(selectedBox.reference)
+                               : undefined}
+                             onRemove={selectedBox.id === state.doc.id || state.revision != null
+                               ? undefined // no page without its root; no removals in a read-only view
+                               : () => session.removeNode(selectedBox.id)} />
+                  ) : null}
+                  {/* the "+" controls belong to the insert flow — the yellow mode holds the floor */}
+                  {pickedBoxes.length === 0 && addOffers.map((offer) => (
+                    <InsertionOffer key={offer.key}
+                                    offer={offer}
+                                    chosen={isChosen}
+                                    onPick={pickPlace}
+                                    onHover={setHoveredAdd} />
+                  ))}
+                </>
+              ) : null}
+            </div>
           </div>
+          {!preview && state.doc ? <ProviderChromes doc={state.doc} /> : null}
+          {showSettings && selectedNode && selectedNode.id === state.doc?.id && !pageSettingsOpen ? (
+            <button type="button"
+                    className="canvas-view__page-settings"
+                    data-test-id="canvas-page-settings"
+                    onClick={() => setPageSettingsOpen(true)}>
+              Page settings
+            </button>
+          ) : null}
+          {showSettings && selectedNode && (selectedNode.id !== state.doc?.id || pageSettingsOpen) ? (
+            <SettingsPopover session={session}
+                             state={state}
+                             placement={settingsPlacement}
+                             size={popoverSize}
+                             onResize={resizePopover}
+                             stage={stageSize}
+                             reference={selectedNode.reference} />
+          ) : null}
         </div>
-        {!preview && state.doc ? <ProviderChromes doc={state.doc} /> : null}
-        {showSettings && selectedNode && selectedNode.id === state.doc?.id && !pageSettingsOpen ? (
-          <button type="button"
-                  className="canvas-view__page-settings"
-                  data-test-id="canvas-page-settings"
-                  onClick={() => setPageSettingsOpen(true)}>
-            Page settings
-          </button>
-        ) : null}
-        {showSettings && selectedNode && (selectedNode.id !== state.doc?.id || pageSettingsOpen) ? (
-          <SettingsPopover session={session}
-                           state={state}
-                           placement={settingsPlacement}
-                           size={popoverSize}
-                           onResize={resizePopover}
-                           stage={stageSize}
-                           reference={selectedNode.reference} />
-        ) : null}
       </div>
-    </div>
+    </TooltipHost>
   );
 }
 
