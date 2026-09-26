@@ -18,6 +18,7 @@ const importCode = (code) =>
 // provider-private alias (no config.json → default policy), a private echo module
 const state = {
   version: '1',
+  catalog: '1', // the public catalog's generation — browser-only modules live only there
   config: null, // content-private/config.json — runtime data; null → 404 → default policy
   router: `export default {
     async fetch(request, env) {
@@ -71,6 +72,12 @@ describe('thin runner', () => {
         // freshness epoch (previously the epoch was the pages-collection version — publishing and
         // rebuilding hit the same key)
         const etag = `"gen-${state.version}"`;
+        if (req.headers['if-none-match'] === etag) return res.writeHead(304, { ETag: etag }).end();
+        return res.writeHead(200, { ETag: etag }).end(JSON.stringify([]));
+      }
+      if (p === '/modules.json') {
+        // the public catalog: the entities a page ships in its envelope, with their integrities
+        const etag = `"cat-${state.catalog}"`;
         if (req.headers['if-none-match'] === etag) return res.writeHead(304, { ETag: etag }).end();
         return res.writeHead(200, { ETag: etag }).end(JSON.stringify([]));
       }
@@ -190,11 +197,18 @@ describe('thin runner', () => {
     expect(await (await hit('/page?rev=1')).text(), 'a new generation is a new key → renders again').toBe('fresh:r1:');
     await new Promise((r) => setTimeout(r, 10));
     expect([...store.keys()].filter((k) => k.includes('shell%3Ahome%3A1')).length, 'one entry per generation').toBe(2);
-    expect(await (await hit('/preview')).text(), 'a preview is never cached').toMatch(/^(echo|fresh):draft:$/);
+    // a deploy that changes ONLY browser code: the private aggregate is byte-identical (same
+    // ETag), the public catalog carries the new integrities — still a new generation
+    state.echo = state.echo.replace("'fresh:'", "'client:'");
+    state.catalog = String(Number(state.catalog) + 1);
+    expect(await (await hit('/page?rev=1')).text(), 'a new public catalog is a new key → renders again').toBe('client:r1:');
+    await new Promise((r) => setTimeout(r, 10));
+    expect([...store.keys()].filter((k) => k.includes('shell%3Ahome%3A1')).length, 'the catalog is part of the generation').toBe(3);
+    expect(await (await hit('/preview')).text(), 'a preview is never cached').toMatch(/^(echo|fresh|client):draft:$/);
     await new Promise((r) => setTimeout(r, 10));
     expect([...store.keys()].some((k) => k.includes('preview')), 'no preview entry in the store').toBe(false);
-    expect(await (await hit('/iso', { method: 'POST', body: 'B' })).text(), 'a foreign cacheId passes through').toMatch(/^(echo|fresh):hello:B$/);
-    state.echo = state.echo.replace("'fresh:'", "'echo:'");
+    expect(await (await hit('/iso', { method: 'POST', body: 'B' })).text(), 'a foreign cacheId passes through').toMatch(/^(echo|fresh|client):hello:B$/);
+    state.echo = state.echo.replace("'client:'", "'echo:'");
   });
 
   it('answers can-not-serve: no provider → 502; no Worker Loader → 501', async () => {

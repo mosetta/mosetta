@@ -147,8 +147,8 @@ export class RenderWorker {
 
   private readonly binaries = new Map<string, ArrayBuffer>();
 
-  // ETag of the private aggregate = the provider's generation (see epochFor)
-  private epochTag: string | null = null;
+  // ETags of the two catalogs, per store — together the provider's generation (see epochFor)
+  private readonly catalogTags = new Map<string, string>();
 
   constructor(
     private readonly loader: IWorkerLoader | null,
@@ -319,24 +319,38 @@ export class RenderWorker {
    *
    * Previously this probed the dev server's `pages-version` counter: publishing a page declared
    * artifacts stale, and an artifact rebuild invalidated all page isolates. Now the signal is
-   * taken from where it actually lives: the catalog's private aggregate (`modules.json`), via a
-   * conditional ETag request. No ETag (the provider does not serve one) — the old fallback: a
-   * TTL bucket.
+   * taken from where it actually lives — the provider's two catalogs, each via a conditional ETag
+   * request:
+   * - the private aggregate (`modules.json` of private code): router and ssr descriptors;
+   * - the public catalog (`modules.json` of public code): the entities and their integrities a
+   *   page ships in its envelope. A browser-only module (an editor panel, a client block) is
+   *   absent from the private aggregate, so a deploy that changes only it would leave the
+   *   private ETag as it was — and a cached isolate or page would keep pinning the old bytes.
+   * No ETag at all (the provider does not serve one) — the old fallback: a TTL bucket.
    */
   private async epochFor(manager: ProviderManager): Promise<string> {
-    const handle = manager.pick('private-code', 'conditionalGet');
-    if (handle) {
-      try {
-        const res = await handle.conditionalGet('modules.json', this.epochTag);
-        if (res.status === 304 && this.epochTag) return this.epochTag;
-        const tag = res.ok ? res.headers.get('ETag') : null;
-        if (tag) {
-          this.epochTag = tag;
-          return tag;
-        }
-      } catch { /* provider unreachable — fall back to the TTL bucket, same as without an ETag */ }
+    const [priv, pub] = await Promise.all([
+      this.catalogTag(manager, 'private-code'),
+      this.catalogTag(manager, 'public-code'),
+    ]);
+    if (!priv && !pub) return `t${Math.floor(Date.now() / 30_000)}`;
+    return pub ? `${priv ?? ''}+${pub}` : priv!;
+  }
+
+  private async catalogTag(manager: ProviderManager, store: 'private-code' | 'public-code'): Promise<string | null> {
+    const handle = manager.pick(store, 'conditionalGet');
+    if (!handle) return null;
+    const known = this.catalogTags.get(store) ?? null;
+    try {
+      const res = await handle.conditionalGet('modules.json', known);
+      if (res.status === 304 && known) return known;
+      const tag = res.ok ? res.headers.get('ETag') : null;
+      await res.body?.cancel();
+      if (tag) this.catalogTags.set(store, tag);
+      return tag;
+    } catch {
+      return null; // provider unreachable — the caller falls back to the TTL bucket
     }
-    return `t${Math.floor(Date.now() / 30_000)}`;
   }
 
   // The active router: config.json is RUNTIME data of the CONTENT store —

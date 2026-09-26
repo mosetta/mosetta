@@ -42,6 +42,10 @@ const CONCURRENCY = 8;
 // public objects carry a SHORT cache life; the edge revalidates by ETag after it. A released
 // version (ADR-0023) may raise this to immutable.
 const PUBLIC_CACHE_CONTROL = 'public, max-age=300';
+// The catalogs name the integrity of every artifact: a stale copy makes pages pin bytes that are
+// no longer there, so they are always revalidated.
+const CATALOG_CACHE_CONTROL = 'no-cache';
+const CATALOG_KEY = 'modules.json';
 
 function walk(dir, base = dir, out = []) {
   if (!fs.existsSync(dir)) return out;
@@ -51,6 +55,22 @@ function walk(dir, base = dir, out = []) {
     else if (entry.isFile()) out.push({ file: p, key: path.relative(base, p).split(path.sep).join('/') });
   }
   return out;
+}
+
+/**
+ * The code upload, in phases: every artifact first, the catalogs last. A catalog names the
+ * integrities of the artifacts — published before them, a page rendered in between pins bytes
+ * that are not there yet (and a CDN caches the old bytes under the new content address). The
+ * private aggregate goes very last: its new ETag tells the runner the new generation is complete.
+ */
+export function uploadPhases(publicFiles, privateFiles) {
+  const isCatalog = (f) => f.key === CATALOG_KEY;
+  return [
+    { label: 'public-code', store: 'public-code', files: publicFiles.filter((f) => !isCatalog(f)), cacheControl: PUBLIC_CACHE_CONTROL },
+    { label: 'private-code', store: 'private-code', files: privateFiles.filter((f) => !isCatalog(f)) },
+    { label: 'public-code catalog', store: 'public-code', files: publicFiles.filter(isCatalog), cacheControl: CATALOG_CACHE_CONTROL },
+    { label: 'private-code catalog', store: 'private-code', files: privateFiles.filter(isCatalog) },
+  ];
 }
 
 async function uploadAll(handle, files, { log, existing = null, label, cacheControl = undefined }) {
@@ -100,8 +120,9 @@ export async function deploy(root, { registryFile, content = false, forceContent
     };
 
     const summary = {};
-    summary.public = await uploadAll(need('public-code'), walk(path.join(dist, 'public')), { log, label: 'public-code', cacheControl: PUBLIC_CACHE_CONTROL });
-    summary.private = await uploadAll(need('private-code'), walk(path.join(dist, 'private')), { log, label: 'private-code' });
+    for (const phase of uploadPhases(walk(path.join(dist, 'public')), walk(path.join(dist, 'private')))) {
+      summary[phase.label] = await uploadAll(need(phase.store), phase.files, { log, label: phase.label, cacheControl: phase.cacheControl });
+    }
 
     if (content) {
       const handle = need('content');
