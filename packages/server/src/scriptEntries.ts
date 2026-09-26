@@ -10,6 +10,7 @@
 // boot.
 import { entityFilePath, artifactPath, resolveClosure, isCssEntityId, isPackageEntityId } from './router/closure';
 import type { TDependencyGraph } from './router/closure';
+import { versionedUrl } from '@distrojs/runtime/resolver';
 
 export interface IScriptEntries {
   readonly loaderId: string;
@@ -58,6 +59,10 @@ export interface IBootLink {
 
 export interface IBrowserBoot {
   readonly scriptEntries: IScriptEntries | null;
+  /** the loader's store-relative path, content-addressed; null without a root script facet */
+  readonly loaderPath: string | null;
+  /** the entries' store-relative paths, content-addressed — what `<script type=systemjs-module>` loads */
+  readonly entryPaths: readonly string[];
   readonly preloadPaths: readonly IBootLink[];
   readonly stylePaths: readonly IBootLink[];
 }
@@ -151,7 +156,8 @@ export function catalogSlice(page: unknown, catalog: TCatalog): TCatalog {
 // css paths of the closure's entities in cascade order (dependencies layer → module layer)
 function stylePathsOf(closure: readonly string[], catalog: TCatalog): IBootLink[] {
   const cssOf = (ids: readonly string[]): IBootLink[] => ids.flatMap((id) => (catalog[id]?.assets ?? []).filter((a) => a.endsWith('.css')).map((a) => ({
-    path: entityFilePath(id, a),
+    // content-addressed by the entity's integrity — the browser loader builds the same url
+    path: versionedUrl(entityFilePath(id, a), catalog[id]?.integrity),
     integrity: isCssEntityId(id) ? catalog[id]?.integrity : undefined,
   })));
   const seen = new Set<string>();
@@ -167,10 +173,15 @@ export function collectBrowserBoot(page: unknown, catalog: TCatalog): IBrowserBo
   const eager = collectEagerRefs(doc);
   const roots = [...eager, ...(scriptEntries ? scriptEntries.entryIds : [])];
   const closure = resolveClosure(roots, graphOf(catalog));
+  // every url here is CONTENT-ADDRESSED (`?v=<hash>`, see versionedUrl in the runtime resolver):
+  // the browser loader derives the same urls from the envelope's catalog slice, so a preload and
+  // the script that uses it are one address — and new bytes are always a new address
   return {
     scriptEntries,
+    loaderPath: scriptEntries ? versionedUrl(`modules/${scriptEntries.loaderId}/system.js`, catalog[scriptEntries.loaderId]?.integrity) : null,
+    entryPaths: (scriptEntries?.entryIds ?? []).map((id) => versionedUrl(artifactPath(id), catalog[id]?.integrity)),
     preloadPaths: closure.filter((id) => !isCssEntityId(id))
-      .map((id) => ({ path: artifactPath(id), integrity: catalog[id]?.integrity })),
+      .map((id) => ({ path: versionedUrl(artifactPath(id), catalog[id]?.integrity), integrity: catalog[id]?.integrity })),
     stylePaths: stylePathsOf(closure, catalog),
   };
 }

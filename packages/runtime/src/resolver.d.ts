@@ -8,10 +8,20 @@ export interface IRuntimeResolver {
   readonly shared: Record<string, unknown>;
 }
 
-export function createResolver(opts?: {
+export interface IResolverOptions {
   base?: string;
   config?: unknown;
   warn?: (message: string) => void;
-}): IRuntimeResolver;
+  /** the artifact's integrity when known — the url is then content-addressed (`?v=`) */
+  integrityOf?: (id: string) => string | undefined;
+}
 
-export function installResolver(system: unknown, opts?: { base?: string; config?: unknown }): IRuntimeResolver;
+export function createResolver(opts?: IResolverOptions): IRuntimeResolver;
+
+export function installResolver(system: unknown, opts?: IResolverOptions): IRuntimeResolver;
+
+/** the url-safe version token of an integrity (`sha256-…`); null without one */
+export function versionTokenOf(integrity: string | undefined | null): string | null;
+
+/** `url` addressed by its content: `?v=<token>` appended when the integrity is known */
+export function versionedUrl(url: string, integrity: string | undefined | null): string;

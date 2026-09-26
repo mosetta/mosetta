@@ -9,7 +9,7 @@
 // The HOST DISTRIBUTIVE ROOT is data: the shell stamps `hostBase` into the pageContent envelope
 // at render time (the STORED doc stays environment-agnostic). Absent → resolved relative to the
 // page's own URL ('.'), which covers SSG/static hosting where the page sits at the provider root.
-import { installResolver } from './resolver.js';
+import { installResolver, versionedUrl } from './resolver.js';
 import { createModuleLoader } from './moduleLoader.js';
 
 const HOLDER = '__distrojsModules__';
@@ -27,6 +27,8 @@ export interface ICatalogEntity {
   id?: string;
   assets?: string[];
   dependencies?: string[];
+  /** SRI of the entity's main artifact — also its content address (versionedUrl) */
+  integrity?: string;
 }
 
 export interface IPageTree extends IPageNode {
@@ -80,7 +82,10 @@ export function installResolverFromPage(): { tree: IPageTree; base: string } {
   const base = withSlash(new URL(tree.hostBase || '.', location.href).href);
 
   // version alignment (singleton/pin) is DATA from the app node's settings — not baked in here.
-  installResolver(g.System, { base, config: tree.settings && tree.settings.versions });
+  // Artifact urls are content-addressed by the page's catalog slice (see versionedUrl): the same
+  // hashes the shell put on its preload links, so a preload and its use are one address.
+  const slice = tree.catalog ?? {};
+  installResolver(g.System, { base, config: tree.settings && tree.settings.versions, integrityOf: (id: string) => slice[id]?.integrity });
   g[PAGE_BOOT] = { tree, base };
   return g[PAGE_BOOT];
 }
@@ -134,6 +139,11 @@ async function run(): Promise<IStartResult> {
   const catalog = new Map<string, ICatalogEntity | null>(Object.entries(tree.catalog ?? {}));
   const DEP_PREFIX = '_ns_package_t_package_n_';
   const entityFileUrl = (id: string, file: string, pb: string): string => new URL('modules/' + id + '/' + file, pb).href; // flat layout
+  // an artifact of the page's slice is addressed by its content, exactly as the shell addressed
+  // it; an entity outside the slice (an editor's insertion) keeps its plain address — one url per
+  // entity in a realm, whichever way it is reached
+  const sliceIntegrity = (id: string): string | undefined => tree.catalog?.[id]?.integrity;
+  const artifactUrl = (id: string, file: string, pb: string): string => versionedUrl(entityFileUrl(id, file, pb), sliceIntegrity(id));
   const fetched = new Map<string, Promise<ICatalogEntity | null>>();
   const entityOf = (id: string, pb: string): Promise<ICatalogEntity | null> => {
     if (catalog.has(id)) return Promise.resolve(catalog.get(id) ?? null);
@@ -178,7 +188,7 @@ async function run(): Promise<IStartResult> {
       for (const [id, e] of closure) {
         if (id.startsWith(DEP_PREFIX) !== pkgLayer) continue;
         for (const a of e?.assets ?? []) {
-          if (a.endsWith('.css')) injectCssOnce(entityFileUrl(id, a, pb));
+          if (a.endsWith('.css')) injectCssOnce(artifactUrl(id, a, pb));
         }
       }
     };
@@ -190,7 +200,7 @@ async function run(): Promise<IStartResult> {
   // load every referenced module from ITS provider via the SAFE loader. load() never rejects, so
   // Promise.all can't blow up — a failed module lands as { error } inside its IModule and is isolated
   // later by the React error boundary (→ fallback for that subtree only).
-  const loader = createModuleLoader(System, (ref: string, pb: string) => new URL('modules/' + ref + '/' + ref + '.js', pb).href);
+  const loader = createModuleLoader(System, (ref: string, pb: string) => artifactUrl(ref, ref + '.js', pb));
   // preload only the eager part of the tree; lazy nodes load on demand (useModule → Suspense)
   await Promise.all([...refBases].filter(([ref]) => !lazy.has(ref)).map(([ref, pb]) => loader.load(ref, pb)));
 

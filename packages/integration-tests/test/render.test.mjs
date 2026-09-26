@@ -42,12 +42,12 @@ describe('render worker (node execution of the Workers handler)', () => {
     expect(res.headers.get('content-type'), 'html content-type').toMatch(/text\/html/);
     const html = await res.text();
     // The root's script facet drives the boot — the loader from the facet's OWN folder
-    // (immutable version-qualified URL, no ?v=), entries as systemjs-module tags, #pageContent
+    // (content-addressed: `?v=<hash>`), entries as systemjs-module tags, #pageContent
     // BEFORE the loader (the resolver prolog reads it synchronously), no bootstrap.js
     const SCRIPT_MAIN = '_ns_renderfx_t_script_n_main_v_0_0_1';
     expect(html.includes(`${provider.origin}/modules/${SCRIPT_MAIN}/system.js`), 'loader from the root script facet folder').toBe(true);
     expect(
-      html.includes(`type="systemjs-module" src="${provider.origin}/modules/${SCRIPT_MAIN}/${SCRIPT_MAIN}.js"`),
+      html.includes(`type="systemjs-module" src="${provider.origin}/modules/${SCRIPT_MAIN}/${SCRIPT_MAIN}.js?v=`),
       'root script facet emitted as a systemjs-module entry',
     ).toBe(true);
     expect(

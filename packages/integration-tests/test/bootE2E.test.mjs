@@ -78,8 +78,9 @@ describe('boot-through-entries e2e', () => {
 
   it('ships the SSG shell boot tags in contract order: pageContent → loader → entries', () => {
     assert.ok(html.indexOf('id="pageContent"') < html.indexOf(`modules/${SCRIPT_MAIN}/system.js`), '#pageContent precedes the loader');
-    assert.ok(html.includes(`type="systemjs-module" src="modules/${SCRIPT_MAIN}/${SCRIPT_MAIN}.js"`), 'root entry tag shipped');
-    assert.ok(html.includes(`type="systemjs-module" src="modules/${SCRIPT_HELLO}/${SCRIPT_HELLO}.js"`), 'early-script entry tag shipped');
+    // every boot url is content-addressed: the artifact's hash rides in the query
+    assert.ok(html.includes(`type="systemjs-module" src="modules/${SCRIPT_MAIN}/${SCRIPT_MAIN}.js?v=`), 'root entry tag shipped, content-addressed');
+    assert.ok(html.includes(`type="systemjs-module" src="modules/${SCRIPT_HELLO}/${SCRIPT_HELLO}.js?v=`), 'early-script entry tag shipped, content-addressed');
   });
 
   it('executes the early script facet (non-root module code ran at page load)', async () => {

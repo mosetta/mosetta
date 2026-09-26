@@ -242,15 +242,16 @@ const attr = (value: string): string => value.replace(/&/g, '&amp;').replace(/"/
 /**
  * The page's boot, as the PROTOCOL writes it — no binding makes these: #pageContent first (the
  * loader reads it synchronously), then the loader, then the entries (processed on
- * DOMContentLoaded). Boot artifacts live in version-qualified module folders — immutable URLs,
- * no ?v=. No script facet on the root → the envelope alone (visible markup, no hydration).
+ * DOMContentLoaded). Boot urls are content-addressed (`?v=<hash>`, see collectBrowserBoot): a
+ * rebuild under an unchanged version is a new address. No script facet on the root → the envelope
+ * alone (visible markup, no hydration).
  */
 function bootTailHtml(envelope: TEnvelope, boot: IBrowserBoot): string {
   const base = envelope.hostBase;
   const tags = [`<script id="pageContent" type="application/json">${safeJson(envelope)}</script>`];
-  if (boot.scriptEntries) {
-    tags.push(`<script src="${attr(`${base}modules/${boot.scriptEntries.loaderId}/system.js`)}"></script>`);
-    for (const id of boot.scriptEntries.entryIds) tags.push(`<script type="systemjs-module" src="${attr(`${base}modules/${id}/${id}.js`)}"></script>`);
+  if (boot.loaderPath) {
+    tags.push(`<script src="${attr(`${base}${boot.loaderPath}`)}"></script>`);
+    for (const path of boot.entryPaths) tags.push(`<script type="systemjs-module" src="${attr(`${base}${path}`)}"></script>`);
   }
   return tags.join('');
 }

@@ -11,6 +11,28 @@ import {
   isDependencyFullId,
 } from './naming.js';
 
+// CONTENT-ADDRESSED ARTIFACT URLS. An artifact's address carries its integrity: `…/<id>.js?v=<hash>`.
+// A versioned folder alone is not enough — a rebuild under an unchanged version (every deploy
+// of a 0.0.1 distribution) replaces the bytes behind the same address, and a cache that still
+// holds the old ones (the CDN edge, the browser) serves them against a page that pins the new
+// digest: the browser refuses them. With the hash in the address new bytes are a new address.
+// The version token is the integrity digest itself, url-safe and short — the SAME function builds
+// the shell's preload links, its boot scripts and every url the browser loader resolves, so a
+// preloaded script and the script that uses it are one address.
+/** the url-safe version token of an integrity (`sha256-…`); null without one */
+export function versionTokenOf(integrity) {
+  if (typeof integrity !== 'string' || !integrity) return null;
+  const digest = integrity.replace(/^sha\d+-/, '').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return digest ? digest.slice(0, 16) : null;
+}
+
+/** `url` addressed by its content: `?v=<token>` appended when the integrity is known */
+export function versionedUrl(url, integrity) {
+  const token = versionTokenOf(integrity);
+  if (!token) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}v=${token}`;
+}
+
 // Distributive root of the importer: artifacts live at <root>/{modules,dependencies,runtime}/...
 // Derived from parentUrl so an ISOLATED dep resolves against its importer's OWN provider
 // (multi-provider co-location), falling back to a configured base for top-level imports (no parent).
@@ -54,9 +76,11 @@ function applyPolicy(id, shared) {
  * shares one instance. `config` is `{ shared }`. `setConfig` lets the bootstrap refine policy before
  * importing page modules.
  *
- * @param {{ base?: string, config?: { shared?: Record<string, unknown> }, warn?: (m: string) => void }} [options]
+ * `integrityOf(id)` — the artifact's integrity when known: the url is then content-addressed.
+ *
+ * @param {{ base?: string, config?: { shared?: Record<string, unknown> }, warn?: (m: string) => void, integrityOf?: (id: string) => string | undefined }} [options]
  */
-export function createResolver({ base, config, warn = (m) => console.warn(m) } = {}) {
+export function createResolver({ base, config, warn = (m) => console.warn(m), integrityOf } = {}) {
   let shared = { ...(config && config.shared) };
   const warned = new Set();
 
@@ -89,7 +113,9 @@ export function createResolver({ base, config, warn = (m) => console.warn(m) } =
       // isolated/pinned-non-singleton → co-located with the importer's provider.
       const root = p.singleton ? base : providerRootOf(parentUrl, base);
       if (p.singleton) maybeWarn(p, parentUrl);
-      return new URL(`modules/${p.target}/${p.target}.js`, root).href;
+      // content-addressed when the caller knows the artifact's integrity (the browser, from the
+      // page's catalog); the server links by address and passes none
+      return versionedUrl(new URL(`modules/${p.target}/${p.target}.js`, root).href, integrityOf ? integrityOf(p.target) : undefined);
     },
   };
 }

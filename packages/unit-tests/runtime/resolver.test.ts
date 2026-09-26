@@ -65,3 +65,22 @@ describe('runtime resolver', () => {
     expect(r.resolveUrl('https://host/x.js', undefined)).toBeNull();
   });
 });
+
+describe('content-addressed artifact urls', () => {
+  it('the version token is the integrity digest, url-safe and short; no integrity → the plain url', async () => {
+    const { versionTokenOf, versionedUrl } = await import('../../runtime/src/resolver.js');
+    expect(versionTokenOf('sha256-ab+c/d==')).toBe('ab-c_d');
+    expect(versionTokenOf(undefined)).toBeNull();
+    expect(versionedUrl('https://cdn/x/modules/a/a.js', 'sha256-ZZZ=')).toBe('https://cdn/x/modules/a/a.js?v=ZZZ');
+    expect(versionedUrl('https://cdn/x/a.js?q=1', 'sha256-ZZZ=')).toBe('https://cdn/x/a.js?q=1&v=ZZZ');
+    expect(versionedUrl('https://cdn/x/a.js', undefined)).toBe('https://cdn/x/a.js');
+  });
+
+  it('the resolver addresses a dependency by content when its integrity is known — and only then', async () => {
+    const { createResolver } = await import('../../runtime/src/resolver.js');
+    const id = '_ns_package_t_package_n_zod_v_3_0_0';
+    const known = createResolver({ base: 'https://cdn/p/', integrityOf: (x: string) => (x === id ? 'sha256-QQ==' : undefined) });
+    expect(known.resolveUrl(id)).toBe(`https://cdn/p/modules/${id}/${id}.js?v=QQ`);
+    expect(createResolver({ base: 'https://cdn/p/' }).resolveUrl(id)).toBe(`https://cdn/p/modules/${id}/${id}.js`);
+  });
+});

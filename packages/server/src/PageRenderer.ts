@@ -35,8 +35,8 @@ export class ShellRenderer implements IPageRenderer {
       + boot.stylePaths.map((l) => `\n<link rel="stylesheet" href="${base}${l.path}"${sri(l)}>`).join('');
     const bootTags = `\n<script id="pageContent" type="application/json">${safeJson(envelope)}</script>`
       + (boot.scriptEntries
-        ? `\n<script src="${base}modules/${boot.scriptEntries.loaderId}/system.js"></script>`
-          + boot.scriptEntries.entryIds.map((id) => `\n<script type="systemjs-module" src="${base}modules/${id}/${id}.js"></script>`).join('')
+        ? `\n<script src="${base}${boot.loaderPath}"></script>`
+          + boot.entryPaths.map((path) => `\n<script type="systemjs-module" src="${base}${path}"></script>`).join('')
         : '');
 
     // the page's own words in the head: a title is what a tab, a search result and a share
