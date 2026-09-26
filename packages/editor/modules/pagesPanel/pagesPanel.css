@@ -62,15 +62,12 @@
   padding: 4px 0 8px;
 }
 
-/* groups are the visual rhythm: a small gap separates path families (/a…, then /b…) */
+/* groups keep path families (/a…, then /b…) together in the order; no gap between them — the
+   rows read as one list */
 .pages-panel__group {
   list-style: none;
-  margin: 0 0 10px;
+  margin: 0;
   padding: 0;
-}
-
-.pages-panel__group:last-child {
-  margin-bottom: 0;
 }
 
 .pages-panel__route-item {
@@ -78,7 +75,7 @@
 }
 
 /* the route row OPENS the page; the chevron unfolds its versions; folded, the row names them as
-   tags — the path keeps its natural width, the tags take what is left (right-aligned) */
+   tags right after the path — the path keeps its natural width, the tags take what is left */
 .pages-panel__route {
   display: flex;
   align-items: center;
@@ -130,8 +127,10 @@
 }
 
 .pages-panel__path {
+  /* its natural width first (the tags get the rest); it shrinks with an ellipsis only when the
+     path alone is wider than the row */
   flex: 0 1 auto;
-  min-width: 2em;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -150,8 +149,9 @@
   position: relative;
   display: flex;
   flex: 1 1 0;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 4px;
+  margin-left: 4px;
   min-width: 0;
   overflow: hidden;
 }
