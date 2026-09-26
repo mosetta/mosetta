@@ -241,10 +241,13 @@ export class RenderWorker {
       return new Request(request.url, { method: request.method, headers, body });
     };
 
-    // a live page render is served from the edge cache under its revision: the verdict is still
-    // computed on every request (it is the router that knows the revision), only the render is
-    // skipped. Nothing is ever purged — a publish changes the key.
-    const cacheKey = this.cacheKeyFor(request, verdict.isolate);
+    // a live page render is served from the edge cache under its revision AND the provider's
+    // generation: the verdict is still computed on every request (it is the router that knows
+    // the revision), only the render is skipped. Nothing is ever purged — a publish changes the
+    // revision, a deploy of the code changes the generation. The generation matters because the
+    // html pins every artifact by integrity: artifacts rebuilt under the same versioned address
+    // would be refused by the browser against a page cached before the deploy.
+    const cacheKey = this.cacheKeyFor(request, verdict.isolate, epoch);
     if (cacheKey) {
       const hit = await this.htmlCache!.match(cacheKey).catch(() => undefined);
       if (hit) return hit;
@@ -275,12 +278,12 @@ export class RenderWorker {
     return second;
   }
 
-  // GET + a cache + a live-page cacheId → the key is the request URL plus the revision. A key
-  // carrying the revision needs no purge; the Cache API demands a GET request as the key.
-  private cacheKeyFor(request: Request, iso: IIsolateInstruction): Request | null {
+  // GET + a cache + a live-page cacheId → the key is the request URL plus the revision and the
+  // provider's generation. A key carrying both needs no purge; the Cache API demands a GET request.
+  private cacheKeyFor(request: Request, iso: IIsolateInstruction, epoch: string): Request | null {
     if (!this.htmlCache || request.method !== 'GET' || !CACHEABLE_ID_RE.test(iso.cacheId)) return null;
     const url = new URL(request.url);
-    url.searchParams.set(CACHE_KEY_PARAM, iso.cacheId);
+    url.searchParams.set(CACHE_KEY_PARAM, `${iso.cacheId}@${epoch}`);
     return new Request(url.toString(), { method: 'GET' });
   }
 

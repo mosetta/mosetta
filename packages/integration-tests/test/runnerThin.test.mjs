@@ -184,6 +184,12 @@ describe('thin runner', () => {
     state.echo = state.echo.replace("'echo:'", "'fresh:'");
     expect(await (await hit('/page?rev=1')).text(), 'second request: served from the cache').toBe('echo:r1:');
     expect(await (await hit('/page?rev=2')).text(), 'a new revision is a new key → renders').toMatch(/^(echo|fresh):r2:$/);
+    // a DEPLOY of the code (the provider's generation moves) under the same revision: the page
+    // cached before it pins the old artifacts by integrity — it must not be served again
+    state.version = String(Number(state.version) + 1);
+    expect(await (await hit('/page?rev=1')).text(), 'a new generation is a new key → renders again').toBe('fresh:r1:');
+    await new Promise((r) => setTimeout(r, 10));
+    expect([...store.keys()].filter((k) => k.includes('shell%3Ahome%3A1')).length, 'one entry per generation').toBe(2);
     expect(await (await hit('/preview')).text(), 'a preview is never cached').toMatch(/^(echo|fresh):draft:$/);
     await new Promise((r) => setTimeout(r, 10));
     expect([...store.keys()].some((k) => k.includes('preview')), 'no preview entry in the store').toBe(false);
