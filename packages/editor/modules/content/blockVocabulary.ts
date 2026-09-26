@@ -51,14 +51,25 @@ export function vocabularyFromDoc(doc: IModuleTreeNodeDoc): IBlockVocabulary | n
   return version ? vocabularyAt(version) : null;
 }
 
-export const BLOCK_VOCABULARY_TOKEN = new SingleDiToken<IBlockVocabulary>('BLOCK_VOCABULARY_TOKEN');
+/**
+ * Held in ONE mutable holder per workbench: every palette that mounts publishes the catalog it
+ * got — closing the palette and opening it again (or a second palette) publishes again, and a
+ * container takes a token once. The latest catalog wins.
+ */
+interface IVocabularyHolder {
+  current: IBlockVocabulary | null;
+}
 
-/** the palette calls this once the catalog is in: from then on a text paste knows its blocks */
+export const BLOCK_VOCABULARY_TOKEN = new SingleDiToken<IVocabularyHolder>('BLOCK_VOCABULARY_TOKEN');
+
+/** a palette calls this whenever its catalog is in: from then on a text paste knows its blocks */
 export function publishVocabulary(di: DiContainer, entries: readonly ICatalogEntry[]): void {
   const vocab = vocabularyFromCatalog(entries);
-  if (vocab) di.registerValueOfToken(BLOCK_VOCABULARY_TOKEN, vocab);
+  if (!vocab) return;
+  if (!di.hasByToken(BLOCK_VOCABULARY_TOKEN)) di.registerValueOfToken(BLOCK_VOCABULARY_TOKEN, { current: null });
+  di.getByToken(BLOCK_VOCABULARY_TOKEN).current = vocab;
 }
 
 export function vocabularyOf(di: DiContainer): IBlockVocabulary | null {
-  return di.hasByToken(BLOCK_VOCABULARY_TOKEN) ? di.getByToken(BLOCK_VOCABULARY_TOKEN) : null;
+  return di.hasByToken(BLOCK_VOCABULARY_TOKEN) ? di.getByToken(BLOCK_VOCABULARY_TOKEN).current : null;
 }

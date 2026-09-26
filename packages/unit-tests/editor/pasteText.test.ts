@@ -4,7 +4,8 @@
 // to the block's own grammar. The vocabulary is resolved from the catalog or from the page.
 import { describe, expect, it } from 'vitest';
 import { blocksFromText, hasText } from '../../editor/modules/content/pasteText';
-import { vocabularyFromCatalog, vocabularyFromDoc } from '../../editor/modules/content/blockVocabulary';
+import { publishVocabulary, vocabularyFromCatalog, vocabularyFromDoc, vocabularyOf } from '../../editor/modules/content/blockVocabulary';
+import { DiContainer } from '../../di/src/di';
 import type { ICatalogEntry, IModuleTreeNodeDoc } from '../../content/src/model';
 
 const V = {
@@ -60,6 +61,15 @@ describe('the vocabulary', () => {
       .toBe('_ns_distrojs-ui_t_component_n_text_v_0_0_2');
     expect(vocabularyFromCatalog([entry('text'), entry('heading')]), 'an incomplete kit is no vocabulary').toBeNull();
     expect(vocabularyFromCatalog([]), 'nothing at all').toBeNull();
+  });
+
+  it('published again and again — a palette that mounts twice — the latest catalog wins, nothing throws', () => {
+    const all = ['heading', 'text', 'list', 'item', 'quote'];
+    const di = new DiContainer();
+    expect(vocabularyOf(di)).toBeNull();
+    publishVocabulary(di, all.map((n) => entry(n)));
+    publishVocabulary(di, all.map((n) => entry(n, '0.0.2')));
+    expect(vocabularyOf(di)?.text).toBe('_ns_distrojs-ui_t_component_n_text_v_0_0_2');
   });
 
   it('from the page: the first distrojs-ui block met names the version', () => {
