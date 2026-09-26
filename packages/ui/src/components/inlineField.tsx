@@ -32,6 +32,12 @@ export function wrapSelection(value: string, start: number, end: number, kind: T
   return { next: value.slice(0, start) + wrapped + value.slice(end), caret: start + wrapped.length };
 }
 
+/** the textarea as tall as its text: the content height plus its own borders (border-box) */
+function fitHeight(el: HTMLTextAreaElement): void {
+  el.style.height = 'auto';
+  el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+}
+
 const MARK_CLASS = 'dui:inline-flex dui:h-7 dui:min-w-7 dui:items-center dui:justify-center dui:rounded-md dui:border dui:border-input dui:px-2 dui:text-xs dui:font-semibold dui:hover:bg-accent';
 
 export function InlineField({ value, onValueChange, focusOnMount, askHref, className, ...props }: IInlineFieldProps) {
@@ -39,13 +45,25 @@ export function InlineField({ value, onValueChange, focusOnMount, askHref, class
   useEffect(() => {
     if (focusOnMount) ref.current?.focus();
   }, [focusOnMount]);
-  // the textarea follows its content: an article paragraph is longer than one row
+  // the textarea follows its content: an article paragraph is longer than one row — and its
+  // WIDTH: the same text wraps into more rows when the form narrows (a resized popover), so the
+  // height is measured again whenever the width changes, not only when the text does
+  useEffect(() => {
+    if (ref.current) fitHeight(ref.current);
+  }, [value]);
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${el.scrollHeight}px`;
-  }, [value]);
+    const Observer = el?.ownerDocument.defaultView?.ResizeObserver;
+    if (!el || !Observer) return undefined;
+    let width = el.clientWidth;
+    const observer = new Observer(() => {
+      if (el.clientWidth === width) return; // our own height write — nothing to re-measure
+      width = el.clientWidth;
+      fitHeight(el);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const apply = (kind: TMark['kind']) => {
     const el = ref.current;

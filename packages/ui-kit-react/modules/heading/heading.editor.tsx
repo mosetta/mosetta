@@ -24,7 +24,7 @@ export default defineEditorModule({
                      focusOnMount
                      onValueChange={(text) => update({ text })} />
         <Text size="sm">Level</Text>
-        <select className={editorForm.field}
+        <select className={editorForm.select}
                 data-field="level"
                 value={draft.level}
                 onChange={(e) => update({ level: Number(e.target.value) as IHeadingSettings['level'] })}>

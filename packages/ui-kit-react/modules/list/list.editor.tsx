@@ -28,7 +28,7 @@ export default defineEditorModule({
     return (
       <div className="dui-root">
         <Text size="sm">Kind</Text>
-        <select className={editorForm.field}
+        <select className={editorForm.select}
                 data-field="ordered"
                 value={draft.ordered ? 'ordered' : 'bulleted'}
                 onChange={(e) => update({ ordered: e.target.value === 'ordered' })}>

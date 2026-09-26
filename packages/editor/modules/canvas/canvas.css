@@ -502,8 +502,73 @@
   overflow: hidden;
 }
 
-.canvas-view__settings--expanded {
-  inset: 44px 12px 12px 12px;
+/* while the grip is dragged, the form below must not catch the pointer or select its text */
+.canvas-view__settings--resizing {
+  user-select: none;
+}
+
+/* a grip on the top edge sits in the head's left corner — the name steps aside for it */
+.canvas-view__settings--grip-top .canvas-view__settings-head {
+  padding-left: 20px;
+}
+
+/* the grip sits in the popover's free corner (the one away from the block and the edge it hugs) */
+.canvas-view__settings-grip {
+  position: absolute;
+  z-index: 1;
+  width: 16px;
+  height: 16px;
+  padding: 3px;
+  box-sizing: border-box;
+  color: #a1a1aa;
+  touch-action: none;
+}
+
+.canvas-view__settings-grip:hover,
+.canvas-view__settings--resizing .canvas-view__settings-grip {
+  color: #52525b;
+}
+
+.canvas-view__settings-grip svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.canvas-view__settings-grip--bottom-right {
+  right: 0;
+  bottom: 0;
+  cursor: nwse-resize;
+}
+
+.canvas-view__settings-grip--bottom-left {
+  left: 0;
+  bottom: 0;
+  cursor: nesw-resize;
+}
+
+.canvas-view__settings-grip--bottom-left svg {
+  transform: scaleX(-1);
+}
+
+.canvas-view__settings-grip--top-right {
+  right: 0;
+  top: 0;
+  cursor: nesw-resize;
+}
+
+.canvas-view__settings-grip--top-right svg {
+  transform: scaleY(-1);
+}
+
+.canvas-view__settings-grip--top-left {
+  left: 0;
+  top: 0;
+  cursor: nwse-resize;
+}
+
+.canvas-view__settings-grip--top-left svg {
+  transform: scale(-1);
 }
 
 .canvas-view__settings-head {
@@ -546,6 +611,8 @@
 }
 
 .canvas-view__settings-body {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
   padding: 4px 12px 12px;
 }

@@ -528,6 +528,7 @@ export class EditingSession {
   startMove(id: string): void {
     const { doc } = this.state;
     if (!doc || id === doc.id || !findNodeDoc(doc, id)) return;
+    if (this.state.revision !== null) return; // a read-only view offers no mode that edits
     this.set({
       ...this.state,
       movingNodeId: id,
@@ -570,6 +571,7 @@ export class EditingSession {
   /** a "+" in the preview was pressed (or dismissed) — the next insert targets exactly this place */
   setInsertionPoint(point: IInsertionPoint | null): void {
     if (!this.state.doc) return;
+    if (point && this.state.revision !== null) return; // nothing can be inserted into a revision
     // naming a place is another mode — it dissolves the others (dismissing names nothing)
     this.set({
       ...this.state,

@@ -33,12 +33,14 @@ interface INodeRowProps {
   readonly notices: EditingNotices | null;
   /** the travelling node with its whole subtree — rows tinted, gaps inside offered to nobody */
   readonly movingFamily: ReadonlySet<string>;
+  /** a published revision is inspected: rows select, nothing offers to change the tree */
+  readonly readOnly: boolean;
 }
 
 // EVERY slot with children gets its own titled section — the default one included: the outline
 // shows WHERE a node sits, always. A slot row is not a node; it is a DOOR to its children —
 // a Ctrl-click on it picks (or releases) all of them, the row lights when every one is in.
-function NodeRow({ node, depth, doc, state, session, notices, movingFamily }: INodeRowProps) {
+function NodeRow({ node, depth, doc, state, session, notices, movingFamily, readOnly }: INodeRowProps) {
   const movingId = state.movingNodeId;
   const children = node.children ?? [];
   const inDefaultSlot = (child: IModuleTreeNodeDoc) => !child.slot || child.slot === DEFAULT_SLOT;
@@ -149,7 +151,7 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily }: IN
         <span className="tree-view__label">
           {node.id === doc.id ? `${doc.id} (root)` : shortName(node.reference)}
         </span>
-        {node.id !== doc.id && !movingId && (
+        {node.id !== doc.id && !movingId && !readOnly && (
           <span className="tree-view__row-actions">
             <button type="button"
                     className="tree-view__move"
@@ -192,7 +194,8 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily }: IN
                        state={state}
                        session={session}
                        notices={notices}
-                       movingFamily={movingFamily} />
+                       movingFamily={movingFamily}
+                       readOnly={readOnly} />
             </Fragment>
           ))}
           {moveZone(slot, slotChildren.length, depth + 2)}
@@ -222,6 +225,9 @@ function TreeView() {
   }
 
   const doc = state.doc;
+  // a published revision is immutable (the session refuses every edit): the tree still selects,
+  // but offers no move and no removal
+  const readOnly = state.revision !== null;
   // The MOVE mode (its own exclusive mode — isolation keeps modes from breeding emergent bugs):
   // one node is travelling, rows stop being hover/click targets, and the GAPS between them take
   // over — a purple "move here" tip per legal position. Gaps inside the travelling branch (a
@@ -243,11 +249,14 @@ function TreeView() {
     <div className={`tree-view${ctrlHeld ? ' tree-view--ctrl' : ''}${movingId ? ' tree-view--move' : ''}`}
          data-test-id="tree"
          data-tree
-         data-tree-moving={movingId ?? undefined}>
+         data-tree-moving={movingId ?? undefined}
+         data-tree-readonly={readOnly || undefined}>
       {/* no save button: the draft saves itself after a lull, and a button that is disabled
             whenever there is nothing to save only ever says what the dot already says */}
       <div className="tree-view__header">
-        <span data-edited-page={state.pageName}>{state.pageName} · {state.draftId?.slice(0, 8)}</span>
+        <span data-edited-page={state.pageName}>
+          {state.pageName} · {readOnly ? `r${state.revision}` : state.draftId?.slice(0, 8)}
+        </span>
         {state.dirty && <span className="tree-view__dirty"
                               data-dirty
                               title="unsaved — the draft persists itself after a pause">●</span>}
@@ -262,7 +271,8 @@ function TreeView() {
                state={state}
                session={session}
                notices={notices}
-               movingFamily={movingFamily} />
+               movingFamily={movingFamily}
+               readOnly={readOnly} />
     </div>
   );
 }

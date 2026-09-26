@@ -20,7 +20,7 @@ export default defineEditorModule({
                      focusOnMount
                      onValueChange={(text) => update({ text })} />
         <Text size="sm">Tone</Text>
-        <select className={editorForm.field}
+        <select className={editorForm.select}
                 data-field="tone"
                 value={draft.tone}
                 onChange={(e) => update({ tone: e.target.value as ITextSettings['tone'] })}>
@@ -28,7 +28,7 @@ export default defineEditorModule({
                                                                              value={t}>{t}</option>)}
         </select>
         <Text size="sm">Size</Text>
-        <select className={editorForm.field}
+        <select className={editorForm.select}
                 data-field="size"
                 value={draft.size}
                 onChange={(e) => update({ size: e.target.value as ITextSettings['size'] })}>

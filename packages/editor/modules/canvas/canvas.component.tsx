@@ -29,6 +29,7 @@ import { useFeedProjectConfig } from '../content/projectConfig';
 import { ProviderChromes } from './providerChrome';
 import { SettingsPopover } from './settingsPopover';
 import { placePopover } from './popoverPlacement';
+import { readPopoverSize, writePopoverSize, type IPopoverSize } from './popoverSize';
 import { ensureSettingsPanels } from '../content/nodeSettings';
 import { useDi, useDiOptional } from '@distrojs/react';
 import { DI_CONTAINER_TOKEN } from '@distrojs/di';
@@ -48,6 +49,15 @@ const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? r
 
 /** how a place is named on screen — the block that opened it and the slot, default one included */
 const slotLabel = (owner: string, slot: string) => `${owner}#${slot}`;
+
+/** the window's localStorage, or null where reading it throws (blocked site data, sandboxing) */
+function localStorageOrNull(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
 
 /** every module a tree names — the set a realm has to hold already to be able to render it */
 function referencesOf(node: IModuleTreeNodeDoc | IPageDoc | null): string[] {
@@ -882,7 +892,12 @@ function Canvas() {
   // yellow mode and while moving: those modes are about the tree, not one block's settings.
   const settingsPanels = ensureSettingsPanels(workbenchDi);
   const panelCount = useSyncExternalStore(settingsPanels.subscribe, settingsPanels.snapshot, settingsPanels.snapshot);
-  const [settingsExpanded, setSettingsExpanded] = useState(false);
+  // the popover's size is the author's wish, remembered across popovers and reloads
+  const [popoverSize, setPopoverSize] = useState<IPopoverSize>(() => readPopoverSize(localStorageOrNull()));
+  const resizePopover = useCallback((size: IPopoverSize) => {
+    setPopoverSize(size);
+    writePopoverSize(localStorageOrNull(), size);
+  }, []);
   // the PAGE's settings wait behind a button: opening a draft selects its root, and a popover
   // docked over the page would hide the very controls one opens a draft to use
   const [pageSettingsOpen, setPageSettingsOpen] = useState(false);
@@ -892,7 +907,7 @@ function Canvas() {
     && state.multiSelectedIds.length === 0 && !state.movingNodeId;
   const stageSize = viewport ?? { width: stageRef.current?.clientWidth ?? 800, height: stageRef.current?.clientHeight ?? 600 };
   // a block the preview has not measured (hidden, not yet rendered) still has settings: docked
-  const settingsPlacement = placePopover(selectedBox ?? null, stageSize, { top: 44 });
+  const settingsPlacement = placePopover(selectedBox ?? null, stageSize, { top: 44, width: popoverSize.width });
   const startsRegion = (id: string): boolean => {
     const parent = state.doc ? parentOfNode(state.doc, id) : null;
     return !parent || !state.multiSelectedIds.includes(parent.id);
@@ -1251,7 +1266,7 @@ function Canvas() {
           </div>
         </div>
         {!preview && state.doc ? <ProviderChromes doc={state.doc} /> : null}
-        {showSettings && selectedNode && selectedNode.id === state.doc?.id && !pageSettingsOpen && !settingsExpanded ? (
+        {showSettings && selectedNode && selectedNode.id === state.doc?.id && !pageSettingsOpen ? (
           <button type="button"
                   className="canvas-view__page-settings"
                   data-test-id="canvas-page-settings"
@@ -1259,12 +1274,13 @@ function Canvas() {
             Page settings
           </button>
         ) : null}
-        {showSettings && selectedNode && (selectedNode.id !== state.doc?.id || pageSettingsOpen || settingsExpanded) ? (
+        {showSettings && selectedNode && (selectedNode.id !== state.doc?.id || pageSettingsOpen) ? (
           <SettingsPopover session={session}
                            state={state}
                            placement={settingsPlacement}
-                           expanded={settingsExpanded}
-                           onExpand={setSettingsExpanded}
+                           size={popoverSize}
+                           onResize={resizePopover}
+                           stage={stageSize}
                            reference={selectedNode.reference} />
         ) : null}
       </div>

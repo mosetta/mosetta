@@ -414,8 +414,8 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
 
 /**
  * The selected node's settings. A published revision is read-only (versions are immutable — the
- * session refuses every edit), and the settings say so rather than look editable: everything sits
- * in a DISABLED FIELDSET, and the browser disables every control inside it — the ssr flag, the
+ * session refuses every edit), and the settings look it rather than look editable (the canvas
+ * toolbar already says why): everything sits in a DISABLED FIELDSET, and the browser disables every control inside it — the ssr flag, the
  * meta, the reference pickers and the block's own mounted form alike, whatever binding drew it.
  */
 export function NodeSettings({ session, state }: { session: EditingSession; state: IEditingState }) {
@@ -424,12 +424,6 @@ export function NodeSettings({ session, state }: { session: EditingSession; stat
     <fieldset className="settings__fieldset"
               disabled={readOnly}
               data-read-only={readOnly || undefined}>
-      {readOnly ? (
-        <div className="settings__hint settings__read-only"
-             data-test-id="settings-read-only">
-          A published revision — read-only. Duplicate it into a draft to edit.
-        </div>
-      ) : null}
       <NodeSettingsBody session={session}
                         state={state} />
     </fieldset>

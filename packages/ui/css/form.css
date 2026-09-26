@@ -48,6 +48,12 @@
 .dui\:px-3 {
   padding-inline: calc(var(--dui-spacing) * 3);
 }
+.dui\:pr-9 {
+  padding-right: calc(var(--dui-spacing) * 9);
+}
+.dui\:pl-3 {
+  padding-left: calc(var(--dui-spacing) * 3);
+}
 .dui\:text-sm {
   font-size: var(--dui-text-sm);
   line-height: var(--tw-leading, var(--dui-text-sm--line-height));

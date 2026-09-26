@@ -1151,7 +1151,10 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the revision\'s form is mounted', () => q('[data-settings-form="node-1"] textarea[data-field="text"]') !== null);
     expect(q('[data-settings-form="node-1"]').closest('fieldset')?.disabled, 'the settings sit in a disabled fieldset').toBe(true);
     expect(q('[data-settings-form="node-1"] textarea[data-field="text"]').matches(':disabled'), 'the block\'s own field is disabled too').toBe(true);
-    expect(q('[data-test-id="settings-read-only"]'), 'and they say why').not.toBeNull();
+    // …and the tree edits nothing either: rows select, but offer no move and no removal
+    expect(q('[data-test-id="tree"][data-tree-readonly]'), 'the tree knows it shows a revision').not.toBeNull();
+    expect(q('[data-test-id="tree-move-button"]'), 'no move button on any row').toBeNull();
+    expect(q('[data-test-id="tree-remove-button"]'), 'no remove button on any row').toBeNull();
   });
 
   it('dock arrangement rides the address bar as a compact readable parameter', async () => {

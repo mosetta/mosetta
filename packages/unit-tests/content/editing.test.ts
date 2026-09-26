@@ -819,6 +819,17 @@ describe('EditingSession: the move mode — one node travels, everything else st
     expect(session.snapshot().movingNodeId).toBeNull();
   });
 
+  it('an inspected revision offers no mode that edits: no move, no insertion point', () => {
+    const session = new EditingSession();
+    session.openRevision('home', 3, deepPage());
+    session.startMove('card');
+    expect(session.snapshot().movingNodeId, 'a revision does not enter the move mode').toBeNull();
+    session.setInsertionPoint({ parentId: 'home', slot: 'default', index: 0 });
+    expect(session.snapshot().insertionPoint, 'nor names a place to insert').toBeNull();
+    session.removeNode('card');
+    expect(session.snapshot().doc!.children.map((c) => c.id), 'and the tree stays as published').toEqual(['card', 'other']);
+  });
+
   it('moving DOWN within a slot survives the index shift', () => {
     // "after other" is index 2 of a document that still holds card at index 0 — the anchor
     // conversion is what keeps the landing honest once card is out

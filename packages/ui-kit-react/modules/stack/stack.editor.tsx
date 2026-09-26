@@ -1,13 +1,10 @@
 import { defineEditorModule } from '@distrojs/react';
 import { useSettingsDraft } from '@distrojs/react';
-import { Text } from '@distrojs/ui';
+import { editorForm, Text } from '@distrojs/ui';
 import '@distrojs/ui/base.css';
 import '@distrojs/ui/typography.css';
 import '@distrojs/ui/form.css';
 import { IStackSettings } from './stackCommon';
-
-const SELECT_CLASSES
-  = 'dui:flex dui:h-9 dui:w-full dui:rounded-md dui:border dui:border-input dui:bg-transparent dui:px-3 dui:text-sm';
 
 function Select<T extends string>({ field, value, options, onPick }: {
   field: string;
@@ -16,7 +13,7 @@ function Select<T extends string>({ field, value, options, onPick }: {
   onPick: (v: T) => void;
 }) {
   return (
-    <select className={SELECT_CLASSES}
+    <select className={editorForm.select}
             data-field={field}
             value={value}
             onChange={(e) => onPick(e.target.value as T)}>

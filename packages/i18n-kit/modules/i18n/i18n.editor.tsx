@@ -39,7 +39,7 @@ function LanguageSwitch() {
             data-test-id="i18n-language"
             value={view.view?.lang ?? ''}
             onChange={(e) => view.set(e.target.value ? { lang: e.target.value } : null)}
-            style={{ font: 'inherit', border: 0, background: 'transparent' }}>
+            style={{ font: 'inherit', border: 0, backgroundColor: 'transparent' }}>
       <option value="">{defaultLanguage} · original</option>
       {languages.filter((l) => l !== defaultLanguage).map((l) => <option key={l}
                                                                          value={l}>{l}</option>)}
@@ -120,7 +120,7 @@ function I18nForm() {
     <div className="dui-root"
          data-test-id="i18n-form">
       <Text size="sm">Original language</Text>
-      <select className={editorForm.field}
+      <select className={editorForm.select}
               data-field="defaultLanguage"
               value={draft.defaultLanguage}
               onChange={(e) => update({ defaultLanguage: e.target.value })}>
