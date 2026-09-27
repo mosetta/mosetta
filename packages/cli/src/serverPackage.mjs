@@ -32,6 +32,20 @@ export const SERVER_DEV_WORKER_ENTRY = resolveServerEntry('devWorker', 'devWorke
 export const SERVER_RENDER_ENTRY = resolveServerEntry('render', 'renderNode.ts');
 
 // Bundle a server entry to a single ESM string. platform 'neutral' = Web API (workerd); 'node' = in-process.
+// In-process (node) execution of a server entry — tests, the static render: workerd's own
+// `cloudflare:workers` does not exist there. The host entrypoint only needs the base class to
+// exist; node has no ctx.exports, so the runner falls back to in-process capabilities.
+const WORKERS_SHIM = {
+  name: 'distrojs-cloudflare-workers-shim',
+  setup(build) {
+    build.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare:workers', namespace: 'distrojs-cf-shim' }));
+    build.onLoad({ filter: /.*/, namespace: 'distrojs-cf-shim' }, () => ({
+      contents: 'export class WorkerEntrypoint { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }',
+      loader: 'js',
+    }));
+  },
+};
+
 export async function bundleServer(entry, { platform = 'neutral', mode = 'development' } = {}) {
   // with the same wasm engine as the distributive: the CLI has no native binaries
   const { bundle } = await createWasmEngine();
@@ -43,6 +57,9 @@ export async function bundleServer(entry, { platform = 'neutral', mode = 'develo
     target: 'es2022',
     write: false,
     minify: mode === 'production',
+    // the Workers runtime's own modules (WorkerEntrypoint for the store capability) — workerd
+    // provides them at run time; in node a shim stands in
+    ...(platform === 'node' ? { plugins: [WORKERS_SHIM] } : { external: ['cloudflare:*'] }),
   });
   return result.outputFiles[0].text;
 }

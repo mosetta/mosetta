@@ -1,0 +1,145 @@
+// STORE CAPABILITIES — how an isolate running module code reaches a store without its keys.
+//
+// The host (the runner's worker) holds the provider registry with credentials. An isolate gets,
+// per store, an RPC stub (a Worker Loader env binding: `ctx.exports.<Entrypoint>({ props })`) and
+// a provider entry naming it (`{ transport: 'capability', binding }`). The props — the real
+// provider with its keys, and the granted mode — stay on the host's side: the isolate can call
+// the stub, never read what is behind it. Cloudflare: "a Dynamic Worker can only access what you
+// explicitly give it".
+//
+// This file is platform-neutral: `StoreCapabilityCore` is what the host's entrypoint class
+// delegates to (the entrypoint itself extends `WorkerEntrypoint` and lives with the host), and
+// `capabilityView` is how the host turns its registry into what an isolate may see.
+import { ProviderHandle } from './handle';
+import type { IListedObject, IProvider, ProviderIntent } from './model';
+
+/** what an isolate may call on a store stub — the shape the host's entrypoint implements */
+export interface IStoreCapability {
+  get(key: string): Promise<Response>;
+  conditionalGet(key: string, etag: string | null): Promise<Response>;
+  list(prefix: string): Promise<IListedObject[]>;
+  put(key: string, body: string | Uint8Array, meta?: { contentType?: string; cacheControl?: string }): Promise<Response>;
+  delete(key: string): Promise<Response>;
+}
+
+/** what the host grants: one provider of its registry, in one mode — the stub's props */
+export interface ICapabilityGrant {
+  readonly provider: IProvider;
+  readonly mode: ProviderIntent;
+}
+
+/** how a host turns a grant into something an isolate's env can carry (an RPC stub) */
+export type TCapabilityGrant = (grant: ICapabilityGrant) => unknown;
+
+/** a request the capability refuses — the key is not a plain store key, or the mode forbids it */
+export class CapabilityError extends Error {}
+
+/**
+ * A store key as a capability accepts it: relative, `/`-separated, no empty, `.` or `..` segment.
+ * An object address is built as `<endpoint><bucket>/<prefix><key>` with every segment
+ * percent-encoded (`encodeKey`) — so an escaped `%2e%2e` or `%2F` stays inert (`%252e…`), while
+ * a LITERAL `..` segment would be folded away by the URL parser: `a/../../other-project/x` leaves
+ * the granted folder. Escapes are legitimate (a publish marker is `<encodeURIComponent(route)>~…`);
+ * a backslash or a control character has no business in a key.
+ */
+export function safeStoreKey(key: string, { allowEmpty = false, allowTrailingSlash = false } = {}): string {
+  if (typeof key !== 'string') throw new CapabilityError('store key: not a string');
+  if (key === '') {
+    if (allowEmpty) return key;
+    throw new CapabilityError('store key: empty');
+  }
+  // eslint-disable-next-line no-control-regex
+  if (/[\\\u0000-\u001f\u007f]/.test(key)) throw new CapabilityError(`store key: forbidden character in "${key}"`);
+  if (key.startsWith('/')) throw new CapabilityError(`store key: absolute "${key}"`);
+  const body = allowTrailingSlash && key.endsWith('/') ? key.slice(0, -1) : key;
+  for (const segment of body.split('/')) {
+    if (segment === '' || segment === '.' || segment === '..') {
+      throw new CapabilityError(`store key: unsafe segment in "${key}"`);
+    }
+  }
+  return key;
+}
+
+/**
+ * The HOST side of a store capability: the granted provider (keys included) and mode. Every call
+ * is checked — the key is a plain store key, a write needs a read-write grant — and then goes
+ * through an ordinary provider handle, which signs it and keeps it inside the provider's folder.
+ */
+export class StoreCapabilityCore implements IStoreCapability {
+  // TRUE private fields: the grant holds the keys, and a `#` field is invisible to anything that
+  // walks the object — JSON, structured clone, a curious `Object.keys`
+  readonly #grant: ICapabilityGrant;
+
+  readonly #handle: ProviderHandle;
+
+  constructor(grant: ICapabilityGrant, fetchImpl?: typeof fetch) {
+    this.#grant = grant;
+    this.#handle = new ProviderHandle(grant.provider, fetchImpl);
+  }
+
+  get(key: string): Promise<Response> {
+    return this.#handle.get(safeStoreKey(key));
+  }
+
+  conditionalGet(key: string, etag: string | null): Promise<Response> {
+    return this.#handle.conditionalGet(safeStoreKey(key), etag);
+  }
+
+  list(prefix: string): Promise<IListedObject[]> {
+    return this.#handle.list(safeStoreKey(prefix, { allowEmpty: true, allowTrailingSlash: true }));
+  }
+
+  put(key: string, body: string | Uint8Array, meta: { contentType?: string; cacheControl?: string } = {}): Promise<Response> {
+    this.#writable();
+    return this.#handle.put(safeStoreKey(key), body, meta);
+  }
+
+  delete(key: string): Promise<Response> {
+    this.#writable();
+    return this.#handle.delete(safeStoreKey(key));
+  }
+
+  #writable(): void {
+    if (this.#grant.mode !== 'read-write') throw new CapabilityError(`store "${this.#grant.provider.name}": read-only capability`);
+  }
+}
+
+/** the env names capabilities arrive under: one per registry entry, by position */
+export const capabilityBinding = (index: number): string => `STORE_${index}`;
+const BINDING_RE = /^STORE_(\d+)$/;
+
+/** the registry position a capability binding name stands for, or null */
+export function registryIndexOf(binding: string): number | null {
+  const hit = BINDING_RE.exec(binding);
+  return hit ? Number(hit[1]) : null;
+}
+
+/** the mode an isolate gets: never more than the provider's own intent, never more than asked */
+export function effectiveMode(provider: IProvider, mode: ProviderIntent): ProviderIntent {
+  return mode === 'read-write' && provider.intent === 'read-write' ? 'read-write' : 'read';
+}
+
+/**
+ * What an isolate may see of the host's registry: `web` entries as they are (an address, no
+ * secret), every other entry replaced by a capability reference — and the stubs to put next to
+ * it in the isolate's env. `mode` caps what the stubs allow.
+ */
+export function capabilityView(
+  registry: readonly IProvider[],
+  mode: ProviderIntent,
+  grant: TCapabilityGrant,
+): { providers: IProvider[]; bindings: Record<string, unknown> } {
+  const providers: IProvider[] = [];
+  const bindings: Record<string, unknown> = {};
+  registry.forEach((provider, index) => {
+    if (provider.connector.transport === 'web') {
+      providers.push(provider);
+      return;
+    }
+    const binding = capabilityBinding(index);
+    const granted = effectiveMode(provider, mode);
+    providers.push({ name: provider.name, store: provider.store, intent: granted, connector: { transport: 'capability', binding } });
+    bindings[binding] = grant({ provider, mode: granted });
+  });
+  return { providers, bindings };
+}

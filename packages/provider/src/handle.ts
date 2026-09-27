@@ -1,12 +1,14 @@
 import { parseListing } from './listing';
-import { opsOf } from './model';
+import { opsOf, stubOf } from './model';
 import { encodeKey, signRequest } from './sigv4';
+import type { IStoreCapability } from './capability';
 import type { IListedObject, IProvider, IS3Credentials, ProviderOp } from './model';
 
 // A handle is five operations over a concrete connector. The provider is a dumb pipe: mapping
 // statuses to domain errors and policy (revision rules) live with the consumer, ABOVE the
 // transport. If the s3 connector has credentials, every request is SigV4-signed: the same
-// signing code works against the dev imitation and real R2/S3.
+// signing code works against the dev imitation and real R2/S3. A CAPABILITY connector has
+// neither address nor keys: every operation is a call on the stub the host granted (capability.ts).
 
 /** an operation the provider does not have was requested — a SELECTION error, not a network one */
 export class ProviderOpError extends Error {
@@ -31,12 +33,16 @@ export class ProviderHandle {
 
   get(key: string): Promise<Response> {
     this.require('get');
+    const stub = this.capability();
+    if (stub) return stub.get(key);
     return this.send('GET', this.urlFor(key));
   }
 
   /** conditional read: a 304 on ETag match is returned as is — revalidation is the consumer's job */
   conditionalGet(key: string, etag: string | null): Promise<Response> {
     this.require('conditionalGet');
+    const stub = this.capability();
+    if (stub) return stub.conditionalGet(key, etag);
     return this.send('GET', this.urlFor(key), undefined, etag ? { 'If-None-Match': etag } : {});
   }
 
@@ -47,6 +53,8 @@ export class ProviderHandle {
    */
   async list(prefix: string): Promise<IListedObject[]> {
     this.require('list');
+    const stub = this.capability();
+    if (stub) return stub.list(prefix);
     const { endpoint, bucket, prefix: folder = '' } = this.s3();
     const out: IListedObject[] = [];
     let token: string | null = null;
@@ -70,6 +78,8 @@ export class ProviderHandle {
    */
   put(key: string, body: string | Uint8Array, meta: { contentType?: string; cacheControl?: string } = {}): Promise<Response> {
     this.require('put');
+    const stub = this.capability();
+    if (stub) return stub.put(key, body, meta);
     const headers: Record<string, string> = {};
     if (meta.contentType) headers['content-type'] = meta.contentType;
     if (meta.cacheControl) headers['cache-control'] = meta.cacheControl;
@@ -78,6 +88,8 @@ export class ProviderHandle {
 
   delete(key: string): Promise<Response> {
     this.require('delete');
+    const stub = this.capability();
+    if (stub) return stub.delete(key);
     return this.send('DELETE', this.urlFor(key));
   }
 
@@ -89,6 +101,8 @@ export class ProviderHandle {
   urlFor(key: string): string {
     const { connector } = this.provider;
     if (connector.transport === 'web') return `${connector.url}${key}`;
+    // no address behind a capability — a stable name still serves as a cache key
+    if (connector.transport === 'capability') return `capability:${connector.binding}/${key}`;
     return `${connector.endpoint}${connector.bucket}/${encodeKey(`${connector.prefix ?? ''}${key}`)}`;
   }
 
@@ -103,6 +117,15 @@ export class ProviderHandle {
     // bytes travel as a detached ArrayBuffer — a Uint8Array view is not a BodyInit under strict lib typings
     const payload = body instanceof Uint8Array ? body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer : body;
     return this.fetchImpl(url, { method, body: payload, headers: { ...extraHeaders, ...signed } });
+  }
+
+  /** the granted stub, for a capability connector; a capability parsed without its stub is an error */
+  private capability(): IStoreCapability | null {
+    const { connector } = this.provider;
+    if (connector.transport !== 'capability') return null;
+    const stub = stubOf(connector) as IStoreCapability | undefined;
+    if (!stub) throw new Error(`provider "${this.provider.name}": capability "${connector.binding}" was not granted`);
+    return stub;
   }
 
   private credentials(): IS3Credentials | null {

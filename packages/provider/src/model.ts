@@ -37,7 +37,19 @@ export interface IS3Connector {
   readonly credentials?: IS3Credentials;
 }
 
-export type TConnector = IWebConnector | IS3Connector;
+/**
+ * A store reached through a CAPABILITY the host handed in — an RPC stub in the isolate's env under
+ * `binding`. No address, no keys: the host holds both, and the stub does only what the host
+ * granted (read, or read and write) inside the store it was granted for (see capability.ts).
+ * This is how an isolate running module code touches a store: the keys never enter it.
+ */
+export interface ICapabilityConnector {
+  readonly transport: 'capability';
+  /** the env name the stub arrives under */
+  readonly binding: string;
+}
+
+export type TConnector = IWebConnector | IS3Connector | ICapabilityConnector;
 
 export interface IProvider {
   /** for humans and logs; an id will arrive together with the control plane */
@@ -59,6 +71,8 @@ const STORES: readonly StoreKind[] = ['content', 'public-code', 'private-code'];
 /** operations are derived from the connector and the intent — the provider-selection contract */
 export function opsOf(provider: IProvider): ReadonlySet<ProviderOp> {
   if (provider.connector.transport === 'web') return new Set(['get', 'conditionalGet']);
+  // s3 and capability alike: listing and reads; writes only with a read-write intent (a
+  // capability's host enforces the same on its side — the intent here only steers selection)
   const ops: ProviderOp[] = ['get', 'conditionalGet', 'list'];
   if (provider.intent === 'read-write') ops.push('put', 'delete');
   return new Set(ops);
@@ -78,7 +92,10 @@ export function clientProjection(providers: readonly IProvider[]): IProvider[] {
 }
 
 function asConnector(value: unknown): TConnector | null {
-  const c = value as { transport?: unknown; url?: unknown; endpoint?: unknown; bucket?: unknown; prefix?: unknown; credentials?: unknown };
+  const c = value as { transport?: unknown; url?: unknown; endpoint?: unknown; bucket?: unknown; prefix?: unknown; credentials?: unknown; binding?: unknown };
+  if (c?.transport === 'capability') {
+    return typeof c.binding === 'string' && /^[A-Z][A-Z0-9_]*$/.test(c.binding) ? { transport: 'capability', binding: c.binding } : null;
+  }
   if (c?.transport === 'web') {
     return typeof c.url === 'string' && c.url !== '' ? { transport: 'web', url: c.url } : null;
   }
@@ -99,12 +116,25 @@ function asConnector(value: unknown): TConnector | null {
   return null;
 }
 
+/** the stub a capability connector was bound to (see parseProviders) — never serialized */
+const STUBS = new WeakMap<ICapabilityConnector, unknown>();
+
+/** the stub behind a capability connector, or undefined when it was parsed without bindings */
+export function stubOf(connector: ICapabilityConnector): unknown {
+  return STUBS.get(connector);
+}
+
 /**
  * Descriptor validation (e.g. of a `/__distrojs__/providers` response): a descriptor is data
  * from the network, the shape is checked in full; malformed entries are dropped silently rather
  * than crashing the consumer.
+ *
+ * `bindings` — the isolate's env: a capability connector is bound to the stub under its name
+ * here, and an entry whose stub is missing is dropped (a capability that was not granted is no
+ * provider at all). The stub is kept aside, not on the object: the provider list travels on as
+ * data (a router hands it to an action's verdict), and a stub has no business being serialized.
  */
-export function parseProviders(value: unknown): IProvider[] {
+export function parseProviders(value: unknown, bindings?: Record<string, unknown>): IProvider[] {
   if (!Array.isArray(value)) return [];
   const out: IProvider[] = [];
   for (const entry of value) {
@@ -114,6 +144,11 @@ export function parseProviders(value: unknown): IProvider[] {
     if (p.intent !== 'read' && p.intent !== 'read-write') continue;
     const connector = asConnector(p.connector);
     if (!connector) continue;
+    if (connector.transport === 'capability') {
+      const stub = bindings?.[connector.binding];
+      if (!stub) continue;
+      STUBS.set(connector, stub);
+    }
     out.push({ name: p.name, store: p.store as StoreKind, intent: p.intent, connector });
   }
   return out;

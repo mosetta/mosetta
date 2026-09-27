@@ -31,9 +31,25 @@ const state = {
       if (url.pathname === '/page') return json({ v: 1, isolate: { cacheId: 'shell:home:' + (url.searchParams.get('rev') ?? '1'), modules: { 'module.js': { store: 'provider-private', path: 'echo.js' } }, data: { TAG: 'r' + (url.searchParams.get('rev') ?? '1') } } });
       if (url.pathname === '/preview') return json({ v: 1, isolate: { cacheId: 'shell:preview', modules: { 'module.js': { store: 'provider-private', path: 'echo.js' } }, data: { TAG: 'draft' } } });
       if (url.pathname === '/missing') return json({ v: 1, isolate: { cacheId: 'gone', modules: { 'module.js': { store: 'provider-private', path: 'nope.js' } } } });
+      // the providers the router SEES go on into a target's data — an action writes, a render reads
+      if (url.pathname === '/action') return json({ v: 1, isolate: { cacheId: 'sa:probe', modules: { 'module.js': { store: 'provider-private', path: 'probe.js' } }, data: { PROVIDERS: env.PROVIDERS } } });
+      if (url.pathname === '/render') return json({ v: 1, isolate: { cacheId: 'shell:probe:1', modules: { 'module.js': { store: 'provider-private', path: 'probe.js' } }, data: { PROVIDERS: env.PROVIDERS } } });
       if (url.pathname === '/badv') return json({ nonsense: true });
       if (url.pathname === '/boom') throw new Error('router exploded');
       return json({ v: 1, respond: { status: 404, body: 'none' } });
+    },
+  };`,
+  // a target isolate probing the store it was granted: may it write, may it read
+  probe: `export default {
+    async fetch(request, env) {
+      const cap = (env.PROVIDERS ?? []).find((p) => p.connector && p.connector.transport === 'capability');
+      const stub = cap && env[cap.connector.binding];
+      let write = 'no stub';
+      if (stub) {
+        try { write = 'status ' + (await stub.put('pages/probe.json', '{}')).status; } catch (e) { write = 'refused: ' + e.message; }
+      }
+      const read = stub ? (await stub.get('config.json')).status : 'no stub';
+      return new Response(JSON.stringify({ intent: cap && cap.intent, write, read }));
     },
   };`,
   echo: `export default {
@@ -84,6 +100,8 @@ describe('thin runner', () => {
       if (p === '/private/defaultRouter.js') return res.writeHead(200).end(state.router);
       if (p === '/private/modules/_ns_x_t_router_n_alt_v_1/_ns_x_t_router_n_alt_v_1.js') return res.writeHead(200).end(state.altRouter ?? '');
       if (p === '/private/echo.js') return res.writeHead(200).end(state.echo);
+      if (p === '/private/probe.js') return res.writeHead(200).end(state.probe);
+      if (p === '/__distrojs_s3__/content/pages/probe.json' && req.method === 'PUT') return res.writeHead(200).end();
       res.writeHead(404).end('nope');
     });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -216,5 +234,35 @@ describe('thin runner', () => {
     expect((await bare.fetch(new Request('http://x/r'))).status).toBe(502);
     const noLoader = new RenderWorker(null, origin);
     expect((await noLoader.fetch(new Request('http://x/r'))).status).toBe(501);
+  });
+
+  it('no key enters any isolate: the router reads, an action writes, a render reads — through stubs', async () => {
+    // a registry WITH credentials, as a production install has
+    const SECRET = { accessKeyId: 'AKIA-RUNNER-TEST', secretAccessKey: 'runner-secret-value' };
+    const registry = [
+      { name: 'content', store: 'content', intent: 'read-write', connector: { transport: 's3', endpoint: `${origin}__distrojs_s3__/`, bucket: 'content', credentials: SECRET } },
+      { name: 'code', store: 'public-code', intent: 'read', connector: { transport: 'web', url: origin } },
+      { name: 'code', store: 'private-code', intent: 'read', connector: { transport: 'web', url: `${origin}private/` } },
+    ];
+    const keyedLoader = fakeLoader();
+    const keyed = new RenderWorker(keyedLoader, origin, undefined, registry);
+    const hit = (p) => keyed.fetch(new Request(`http://render:3000${p}`, { method: 'POST', body: 'x' }));
+
+    const action = await (await hit('/action')).json();
+    expect(action, 'an action is granted read-write: its write goes out, signed by the runner').toEqual({ intent: 'read-write', write: 'status 200', read: 404 });
+    const render = await (await hit('/render')).json();
+    expect(render.intent, 'a render is granted read only').toBe('read');
+    expect(render.write, 'and its write is refused by the capability, before any request').toMatch(/^refused: .*read-only/);
+
+    expect(keyedLoader.envs.size, 'router + two targets were composed').toBe(3);
+    for (const [name, env] of keyedLoader.envs) {
+      const wire = JSON.stringify(env);
+      expect(wire, `${name}: no key id`).not.toContain(SECRET.accessKeyId);
+      expect(wire, `${name}: no secret`).not.toContain(SECRET.secretAccessKey);
+      expect(wire, `${name}: not even the store's address`).not.toContain('__distrojs_s3__');
+    }
+    const routerEnv = [...keyedLoader.envs].find(([name]) => name.startsWith('router:'))[1];
+    expect(routerEnv.PROVIDERS[0].connector, 'the router sees a capability reference').toEqual({ transport: 'capability', binding: 'STORE_0' });
+    expect(routerEnv.PROVIDERS[0].intent, 'and a read-only one').toBe('read');
   });
 });

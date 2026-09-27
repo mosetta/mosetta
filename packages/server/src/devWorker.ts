@@ -3,6 +3,8 @@ import { contentObject, handleContent, listContentKeys } from './devContent';
 import type { IContentEnv } from './devContent';
 import type { IRenderEnv } from './types';
 import { parseProviders, providersFromSingleOrigin, verifyRequest } from '@distrojs/provider';
+import { grantThrough, useCapabilityFetch } from './storeCapability';
+import type { IHostContext } from './storeCapability';
 import type { IProvider } from '@distrojs/provider';
 import { MEDIA_PREFIX } from '@distrojs/content/media';
 import { echoTranslator, handleTranslate, TRANSLATE_PATH } from '@distrojs/content/i18n';
@@ -440,8 +442,13 @@ function localFetch(): typeof fetch {
   };
 }
 
+// the store capability every isolate reaches its stores through — offered via ctx.exports
+export { StoreCapability } from './storeCapability';
+// …and it reaches our own origin the way the runner does: from disk, no loopback socket
+useCapabilityFetch(localFetch());
+
 export default {
-  async fetch(request: Request, env: IDevEnv): Promise<Response> {
+  async fetch(request: Request, env: IDevEnv, ctx?: IHostContext): Promise<Response> {
     const url = new URL(request.url);
     activeEnv = env;
 
@@ -525,6 +532,6 @@ export default {
         ? new RenderWorker(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '', localFetch(), registryOf(env).providers)
         : RenderWorker.fromEnv(env);
     }
-    return worker.fetch(request, env);
+    return worker.fetch(request, env, grantThrough(ctx));
   },
 };

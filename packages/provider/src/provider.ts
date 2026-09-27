@@ -1,5 +1,6 @@
-export { clientProjection, clientSafe, opsOf, parseProviders } from './model';
+export { clientProjection, clientSafe, opsOf, parseProviders, stubOf } from './model';
 export type {
+  ICapabilityConnector,
   IListedObject,
   IProvider,
   IS3Connector,
@@ -18,3 +19,13 @@ export { publicBaseOf } from './projection';
 export { encodeKey, signRequest, verifyRequest } from './sigv4';
 export type { ISignedHeaders, IVerifiedRequest } from './sigv4';
 export { providersFromSingleOrigin } from './singleOrigin';
+export {
+  capabilityBinding,
+  CapabilityError,
+  capabilityView,
+  effectiveMode,
+  registryIndexOf,
+  safeStoreKey,
+  StoreCapabilityCore,
+} from './capability';
+export type { ICapabilityGrant, IStoreCapability, TCapabilityGrant } from './capability';

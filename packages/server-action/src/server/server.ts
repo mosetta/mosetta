@@ -20,9 +20,10 @@ export { DiInject } from '@distrojs/di';
 // content transport is an opt-in service of a trusted module (`@distrojs/content`).
 export const PROVIDER_ORIGIN_TOKEN = new SingleDiToken<string>('PROVIDER_ORIGIN_TOKEN');
 
-// The isolate's providers: the registry arrives AS IS, write credentials included — selective
-// secret provisioning per module will arrive as a separate system; until then the write fence
-// is NOT env but the trusted module's DI opt-in of the transport.
+// The isolate's providers: the host's registry as an isolate may see it — web entries (an
+// address, no secret) and CAPABILITIES (RPC stubs the host granted, `@distrojs/provider`
+// capability.ts): no key ever enters the isolate. An action isolate is granted read-write where
+// the store allows it; per-module grants are the next layer (ADR-0046).
 export const PROVIDERS_TOKEN = new SingleDiToken<readonly IProvider[]>('PROVIDERS_TOKEN');
 
 // @distrojs/server-action / server — how a coder authors a server-action module. Bundled into a
@@ -111,7 +112,7 @@ export function defineServerActionsModule({ services }: IServerModuleDefinition)
         }
         // providers: ALWAYS registered (empty list by default) so the transport's injection
         // never fails; the shape is validated — this is composition data
-        di.registerValueOfToken(PROVIDERS_TOKEN, parseProviders(env?.PROVIDERS));
+        di.registerValueOfToken(PROVIDERS_TOKEN, parseProviders(env?.PROVIDERS, env as Record<string, unknown> | undefined));
         // the caller: what the trust boundary verified and handed in (null when nobody signed in)
         di.registerValueOfToken(CALLER_TOKEN, parseCaller(request.headers.get(IDENTITY_HEADER)));
 

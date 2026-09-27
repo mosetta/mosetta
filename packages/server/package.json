@@ -14,7 +14,8 @@
     "./devWorker": "./src/devWorker.ts",
     "./render": "./src/renderNode.ts",
     "./router": "./src/router/router.ts",
-    "./ssr": "./src/ssr/ssr.ts"
+    "./ssr": "./src/ssr/ssr.ts",
+    "./storeCapability": "./src/storeCapability.ts"
   },
   "dependencies": {
     "@distrojs/content": "workspace:*",

@@ -393,7 +393,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       }
       // the content provider MUST arrive from the composition EXPLICITLY — deriving content
       // addresses from the public base would be a landmine once store connectors are independent
-      const contentProvider = parseProviders([env?.CONTENT_PROVIDER])[0];
+      const contentProvider = parseProviders([env?.CONTENT_PROVIDER], env as unknown as Record<string, unknown> | undefined)[0];
       if (!contentProvider) {
         return new Response('preview: CONTENT_PROVIDER is not configured', { status: 500 });
       }

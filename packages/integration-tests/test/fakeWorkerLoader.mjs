@@ -14,15 +14,19 @@ import { pathToFileURL } from 'node:url';
 
 export function fakeWorkerLoader(log = []) {
   const isolates = new Map();
+  // every composed isolate's env, by name — what a test may assert about what an isolate was given
+  const envs = new Map();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-fake-isolates-'));
   let seq = 0;
   return {
     log,
+    envs,
     get(name, factory) {
       if (!isolates.has(name)) {
         log.push(name);
         isolates.set(name, (async () => {
           const { modules, env } = await factory();
+          envs.set(name, env);
           // one numbered dir per isolate (names carry URLs/colons — unsafe as paths); node's ESM
           // cache is per file URL, so a fresh dir per composition also means fresh evaluation
           const dir = path.join(root, String(seq++));

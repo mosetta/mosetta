@@ -24,6 +24,10 @@ export function resolveWorkerdBin() {
 // Write the bundled worker + a .capnp config into a fresh temp dir. The worker fetches artifacts/pages
 // from the static provider over HTTP, so it needs outbound to localhost (private/local) — granted via a
 // permissive `internet` network service set as globalOutbound. PROVIDER_ORIGIN comes in as a text binding.
+// ctx.exports (loopback RPC bindings) became a default in workerd on this date; before it, the
+// flag is required — and naming it on a later date is an error
+const CTX_EXPORTS_DEFAULT_SINCE = '2025-11-17';
+
 export function writeWorkerdConfig({
   workerCode, port, providerOrigin, compatibilityDate = '2024-11-01',
   staticDir = null, appRoot = null, contentRoot = null, providersJson = null,
@@ -73,7 +77,9 @@ const mainWorker :Workerd.Worker = (
   modules = [
     (name = "worker.js", esModule = embed "worker.js"),
   ],
-  compatibilityDate = "${compatibilityDate}",
+  compatibilityDate = "${compatibilityDate}",${compatibilityDate < CTX_EXPORTS_DEFAULT_SINCE ? `
+  # ctx.exports: the store capability stubs isolates get instead of keys (default since ${CTX_EXPORTS_DEFAULT_SINCE})
+  compatibilityFlags = ["enable_ctx_exports"],` : ''}
   globalOutbound = "internet",
   bindings = [
     # the app's provider when no trusted-layer headers arrive (dev default)

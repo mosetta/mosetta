@@ -8,8 +8,17 @@ import {
   UNIVERSAL_GLUE_SOURCE,
 } from '@distrojs/router/core';
 import { parseTar } from '@distrojs/tar';
-import { parseProviders, ProviderManager, providersFromSingleOrigin, publicBaseOf } from '@distrojs/provider';
-import type { IProvider } from '@distrojs/provider';
+import {
+  capabilityView,
+  effectiveMode,
+  parseProviders,
+  ProviderManager,
+  providersFromSingleOrigin,
+  publicBaseOf,
+  registryIndexOf,
+  StoreCapabilityCore,
+} from '@distrojs/provider';
+import type { IProvider, ProviderIntent, TCapabilityGrant } from '@distrojs/provider';
 import type { IIsolateInstruction, IModuleRef, IRouterStores } from '@distrojs/router/core';
 import type { IRenderEnv, IResponseCache, IWasmModule, IWorkerLoader } from './types';
 
@@ -84,7 +93,8 @@ const msg = (e: unknown) => String((e as Error)?.message ?? e);
 // Resolves store-qualified refs against the app's registry — a verdict can only SELECT
 // from registered stores, never name a URL. Credentials NEVER travel in requests: they live in
 // the runner's registry (the PROVIDER LIST — dev: providersFromSingleOrigin, no keys;
-// prod: explicit entries with S3 credentials) and never enter any isolate.
+// prod: explicit entries with S3 credentials) and never enter any isolate — an isolate reaches a
+// store through a CAPABILITY the runner grants (an RPC stub, `@distrojs/provider` capability.ts).
 //
 // Verdict store names remain the isolates' contract: `provider-*` map to the registry's code
 // stores, `content-*` — to URL VIEWS of the content store (they have their own path grammar —
@@ -129,6 +139,38 @@ class StoreResolver {
 }
 
 interface ICachedRouter { epoch: string; isolateName: string; code: string }
+
+/**
+ * What a target isolate may do with the stores its verdict names: a server action writes (where
+ * the store allows it), everything else — an SSR render, a preview — reads.
+ */
+const modeOfIsolate = (iso: IIsolateInstruction): ProviderIntent => (iso.cacheId.startsWith('sa:') ? 'read-write' : 'read');
+
+/**
+ * The target isolate's env: the verdict's data, plus a stub for every capability it names. The
+ * router passes providers on as data (`PROVIDERS` of an action, `CONTENT_PROVIDER` of a preview);
+ * those name capabilities by registry position (`STORE_<i>`), and the RUNNER decides what each is
+ * worth — the provider from its own registry, the mode by the kind of isolate. The router cannot
+ * raise a grant: it names a store, it does not say what the stub may do.
+ */
+function grantedEnv(iso: IIsolateInstruction, registry: readonly IProvider[], grant: TCapabilityGrant): Record<string, unknown> {
+  const data: Record<string, unknown> = { ...(iso.data ?? {}) };
+  const mode = modeOfIsolate(iso);
+  const bindings: Record<string, unknown> = {};
+  const bind = (entry: unknown): unknown => {
+    const connector = (entry as { connector?: { transport?: unknown; binding?: unknown } } | null)?.connector;
+    if (connector?.transport !== 'capability' || typeof connector.binding !== 'string') return entry;
+    const index = registryIndexOf(connector.binding);
+    const provider = index === null ? undefined : registry[index];
+    if (!provider) return entry; // names nothing the runner holds — parses as "not granted" inside
+    const granted = effectiveMode(provider, mode);
+    bindings[connector.binding] ??= grant({ provider, mode: granted });
+    return { ...(entry as object), intent: granted };
+  };
+  if (Array.isArray(data.PROVIDERS)) data.PROVIDERS = data.PROVIDERS.map(bind);
+  if (data.CONTENT_PROVIDER !== undefined) data.CONTENT_PROVIDER = bind(data.CONTENT_PROVIDER);
+  return { ...data, ...bindings };
+}
 
 export class RenderWorker {
   private readonly fetchImpl: typeof fetch;
@@ -176,7 +218,14 @@ export class RenderWorker {
     return new RenderWorker(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '', undefined, registry.length ? registry : null, htmlCache);
   }
 
-  async fetch(request: Request, _env?: IRenderEnv): Promise<Response> {
+  /**
+   * `grant` turns a store grant into an RPC stub an isolate's env can carry — the host passes
+   * `(g) => ctx.exports.<StoreCapability entrypoint>({ props: g })`. Without it (tests, in-process
+   * fake loaders) the grant is the capability object itself: the same checks, no RPC hop — and a
+   * real Worker Loader refuses to carry it, so a host that forgets fails loudly, never leaks.
+   */
+  async fetch(request: Request, _env?: IRenderEnv, grant?: TCapabilityGrant): Promise<Response> {
+    const granting: TCapabilityGrant = grant ?? ((g) => new StoreCapabilityCore(g, this.fetchImpl));
     const { pathname } = new URL(request.url);
     // socket readiness — answered by the runner itself (the router may not even be fetchable yet)
     if (pathname === '/__distrojs_ping__') return new Response(null, { status: 204 });
@@ -211,7 +260,7 @@ export class RenderWorker {
     const selector = withSlash(origin);
     let router: { fetch(request: Request): Promise<Response> };
     try {
-      router = await this.routerFor(selector, registry, resolver, manager, epoch);
+      router = await this.routerFor(selector, registry, resolver, manager, epoch, granting);
     } catch (e) {
       return text(502, `distrojs runner: router unavailable (${msg(e)})`);
     }
@@ -253,7 +302,7 @@ export class RenderWorker {
       if (hit) return hit;
     }
 
-    const first = await this.runIsolate(verdict.isolate, replay(), resolver, selector, epoch);
+    const first = await this.runIsolate(verdict.isolate, replay(), resolver, selector, epoch, registry, granting);
     if (cacheKey && first.status === 200 && !first.headers.has(RECOMPOSE_HEADER)) {
       // the stored copy carries its own freshness (the key is the revision); the client's copy
       // keeps the headers the render chose. put() must not hold the response back.
@@ -271,7 +320,7 @@ export class RenderWorker {
     } catch (e) {
       return text(502, `distrojs runner: bad recompose payload (${msg(e)})`);
     }
-    const second = await this.runIsolate(verdict.isolate, replay(true), resolver, selector, epoch, extra);
+    const second = await this.runIsolate(verdict.isolate, replay(true), resolver, selector, epoch, registry, granting, extra);
     if (second.headers.has(RECOMPOSE_HEADER)) {
       return text(502, 'distrojs runner: recompose hop limit (1) exceeded');
     }
@@ -359,7 +408,14 @@ export class RenderWorker {
   // DISTRIBUTIVE (the provider the content store pairs with — selector header /
   // DEFAULT_PROVIDER_ORIGIN). A broken ref is a loud fetch error (502 upstream), not a silent
   // fallback.
-  private async routerFor(selector: string, registry: readonly IProvider[], resolver: StoreResolver, manager: ProviderManager, epoch: string) {
+  private async routerFor(
+    selector: string,
+    registry: readonly IProvider[],
+    resolver: StoreResolver,
+    manager: ProviderManager,
+    epoch: string,
+    grant: TCapabilityGrant,
+  ) {
     let cached = this.routers.get(selector);
     if (!cached || cached.epoch !== epoch) {
       let path = 'defaultRouter.js';
@@ -391,13 +447,14 @@ export class RenderWorker {
         compatibilityFlags: COMPAT_FLAGS,
         mainModule: 'index.js',
         modules: { 'index.js': UNIVERSAL_GLUE_SOURCE, [ISOLATE_ENTRY_MODULE]: code },
-        // Providers go into the isolate AS IS — write credentials included: selective secret
-        // provisioning per module is a future system, and a policy shim (a writer list stored in
-        // data the writers themselves write) is a one-line escalation. The write fence is the
-        // trusted module's DI opt-in of the transport; dev closedness is about the TUNNEL.
-        // PROVIDER_ORIGIN is the single-origin derivation input and the address for actions
-        // (DevContentTransport)
-        env: { PROVIDER_ORIGIN: publicBaseOf(registry), PROVIDERS: registry },
+        // The router READS: routes, documents, the project config — its providers are the
+        // registry as an isolate may see it (web entries + read-only capabilities), the stubs next
+        // to them. No key enters the isolate (ADR-0046). PROVIDER_ORIGIN is the single-origin
+        // derivation input and the address for actions (DevContentTransport).
+        env: (() => {
+          const view = capabilityView(registry, 'read', grant);
+          return { PROVIDER_ORIGIN: publicBaseOf(registry), PROVIDERS: view.providers, ...view.bindings };
+        })(),
       }))
       .getEntrypoint();
   }
@@ -408,6 +465,8 @@ export class RenderWorker {
     resolver: StoreResolver,
     selector: string,
     epoch: string,
+    registry: readonly IProvider[],
+    grant: TCapabilityGrant,
     extraModules: Record<string, string | IWasmModule> | null = null,
   ): Promise<Response> {
     const modules: Record<string, string | IWasmModule> = { 'index.js': UNIVERSAL_GLUE_SOURCE };
@@ -457,7 +516,7 @@ export class RenderWorker {
       compatibilityFlags: COMPAT_FLAGS,
       mainModule: 'index.js',
       modules,
-      env: iso.data ?? {},
+      env: grantedEnv(iso, registry, grant),
     }));
     try {
       // the ORIGINAL request — with its body — goes to the target; the response streams through

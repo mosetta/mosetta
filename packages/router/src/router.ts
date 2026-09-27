@@ -29,7 +29,7 @@ import type { IProvider } from '@distrojs/provider';
 // context handed to every strategy alongside the request (the request arrives BODYLESS —
 // a strategy that needs the body must route it to a target isolate via an isolate-verdict)
 export interface IRouterRequestContext {
-  /** the runner's registry projection without secrets — the address source for every store */
+  /** the runner's registry as the router may see it: web entries and read-only capabilities — no keys */
   providers: readonly IProvider[];
   // convenience: the app provider's browser-fetchable public base (its identity)
   providerOrigin: string;
@@ -94,7 +94,8 @@ export function defineRouterModule({ services }: IRouterModuleDefinition): IRout
 
         // an explicit projection wins; without it — the standard single-origin list (dev/small
         // installs). Malformed explicit-projection entries are dropped silently (composition data)
-        const explicit = parseProviders(env?.PROVIDERS);
+        // capability entries find their stubs in the same env (the host's grants — no keys here)
+        const explicit = parseProviders(env?.PROVIDERS, env as Record<string, unknown> | undefined);
         const providers = explicit.length ? explicit : providersFromSingleOrigin(env?.PROVIDER_ORIGIN ?? '');
         const context: IRouterRequestContext = {
           providers,
