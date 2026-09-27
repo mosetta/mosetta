@@ -602,6 +602,8 @@ importers:
 
   packages/tar: {}
 
+  packages/tenancy: {}
+
   packages/ui:
     dependencies:
       '@distrojs/di':

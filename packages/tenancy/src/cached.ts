@@ -1,0 +1,84 @@
+// A short-lived cache in front of any registry — the hot path (every request finds its project by
+// host) must not wait on a database. It is a WRAPPER over the port, not part of an adapter: swap
+// the database, keep the cache.
+//
+// Only `bySubdomain` is cached: a found project for `ttlMs`, an unknown subdomain for the much
+// shorter `missTtlMs` — a project created a moment ago must not answer 404 for long. A mutation
+// through this wrapper drops what it cached; a mutation elsewhere (another isolate) shows after
+// the TTL at the latest.
+import type { IMember, IMembership, IProjectRecord, IUserRecord, IUserRef, TProjectStatus, TRole } from './model';
+import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
+
+export interface ICacheOptions {
+  readonly ttlMs?: number;
+  readonly missTtlMs?: number;
+  readonly now?: () => number;
+}
+
+export class CachedRegistry implements IProjectRegistry {
+  private readonly cache = new Map<string, { at: number; value: IProjectRecord | null }>();
+
+  private readonly ttlMs: number;
+
+  private readonly missTtlMs: number;
+
+  private readonly now: () => number;
+
+  constructor(private readonly inner: IProjectRegistry, { ttlMs = 30_000, missTtlMs = 2_000, now = Date.now }: ICacheOptions = {}) {
+    this.ttlMs = ttlMs;
+    this.missTtlMs = missTtlMs;
+    this.now = now;
+  }
+
+  async bySubdomain(subdomain: string): Promise<IProjectRecord | null> {
+    const hit = this.cache.get(subdomain);
+    if (hit && this.now() - hit.at < (hit.value ? this.ttlMs : this.missTtlMs)) return hit.value;
+    const value = await this.inner.bySubdomain(subdomain);
+    this.cache.set(subdomain, { at: this.now(), value });
+    return value;
+  }
+
+  byId(id: string): Promise<IProjectRecord | null> {
+    return this.inner.byId(id);
+  }
+
+  async create(input: ICreateProjectInput): Promise<TCreateProjectResult> {
+    const result = await this.inner.create(input);
+    this.cache.clear();
+    return result;
+  }
+
+  async setStatus(id: string, status: TProjectStatus): Promise<boolean> {
+    const result = await this.inner.setStatus(id, status);
+    this.cache.clear();
+    return result;
+  }
+
+  listFor(user: IUserRef): Promise<IMembership[]> {
+    return this.inner.listFor(user);
+  }
+
+  members(projectId: string): Promise<IMember[]> {
+    return this.inner.members(projectId);
+  }
+
+  setMember(projectId: string, user: IUserRef, role: TRole): Promise<boolean> {
+    return this.inner.setMember(projectId, user, role);
+  }
+
+  removeMember(projectId: string, user: IUserRef): Promise<boolean> {
+    return this.inner.removeMember(projectId, user);
+  }
+
+  ensureUser(user: IUserRef): Promise<IUserRecord> {
+    return this.inner.ensureUser(user);
+  }
+
+  user(user: IUserRef): Promise<IUserRecord | null> {
+    return this.inner.user(user);
+  }
+
+  setProjectLimit(user: IUserRef, limit: number): Promise<IUserRecord> {
+    return this.inner.setProjectLimit(user, limit);
+  }
+}

@@ -1,0 +1,135 @@
+// THE CONTRACT every registry adapter keeps — one suite, run against each adapter. An adapter that
+// fails it does not go into the platform: this is what "the database can be replaced" means.
+import { describe, expect, it } from 'vitest';
+import type { IProjectRegistry } from '../../tenancy/src/tenancy';
+
+const alice = { via: 'github', login: 'Alice' };
+const bob = { via: 'github', login: 'bob' };
+
+/** a clock that moves one second per record, so "newest first" is decidable */
+export function steppingClock() {
+  let t = Date.UTC(2026, 8, 27);
+  let n = 0;
+  return {
+    now: () => new Date((t += 1000)).toISOString(),
+    newId: () => `id-${++n}`,
+  };
+}
+
+export function describeRegistryContract(name: string, make: () => Promise<IProjectRegistry> | IProjectRegistry) {
+  describe(`${name}: the registry contract`, () => {
+    it('a person is created on first sight with a project limit of 0, logins compared case-insensitively', async () => {
+      const registry = await make();
+      const first = await registry.ensureUser(alice);
+      expect(first).toMatchObject({ via: 'github', login: 'alice', projectLimit: 0 });
+      const again = await registry.ensureUser({ via: 'GitHub', login: 'ALICE' });
+      expect(again.createdAt, 'the same person, not a second record').toBe(first.createdAt);
+      expect(await registry.user({ via: 'github', login: 'nobody' })).toBeNull();
+    });
+
+    it('creates a project only within the owner\'s limit — unknown people and new people may own none', async () => {
+      const registry = await make();
+      expect(await registry.create({ subdomain: 'acme', owner: alice })).toMatchObject({ ok: false, code: 'LIMIT_REACHED' });
+      await registry.ensureUser(alice);
+      expect(await registry.create({ subdomain: 'acme', owner: alice })).toMatchObject({ ok: false, code: 'LIMIT_REACHED' });
+      await registry.setProjectLimit(alice, 1);
+      const created = await registry.create({ subdomain: 'acme', owner: alice });
+      expect(created.ok).toBe(true);
+      expect(await registry.create({ subdomain: 'acme-two', owner: alice }), 'one is the limit').toMatchObject({ ok: false, code: 'LIMIT_REACHED' });
+    });
+
+    it('a created project: provisioning, shared, its own folder of the shared bucket, owned by its creator', async () => {
+      const registry = await make();
+      await registry.setProjectLimit(alice, 1);
+      const result = await registry.create({ subdomain: 'acme', owner: alice });
+      if (!result.ok) throw new Error(result.message);
+      const { project } = result;
+      expect(project).toMatchObject({ subdomain: 'acme', status: 'provisioning', mode: 'shared' });
+      expect(project.storage).toEqual({ bucket: null, prefix: `projects/${project.id}/` });
+      expect(await registry.bySubdomain('acme')).toEqual(project);
+      expect(await registry.byId(project.id)).toEqual(project);
+      expect(await registry.members(project.id)).toEqual([{ user: { via: 'github', login: 'alice' }, role: 'owner' }]);
+    });
+
+    it('a dedicated project keeps the storage it was given', async () => {
+      const registry = await make();
+      await registry.setProjectLimit(alice, 1);
+      const result = await registry.create({ subdomain: 'legacy', owner: alice, mode: 'dedicated', status: 'active', storage: { bucket: 'own-bucket', prefix: '' } });
+      expect(result).toMatchObject({ ok: true, project: { mode: 'dedicated', status: 'active', storage: { bucket: 'own-bucket', prefix: '' } } });
+    });
+
+    it('refuses a malformed or reserved subdomain', async () => {
+      const registry = await make();
+      await registry.setProjectLimit(alice, 5);
+      for (const subdomain of ['ab', 'Acme', '-acme', 'acme-', 'a--b', 'www', 'cdn', 'auth', 'with.dot', 'x'.repeat(33)]) {
+        expect(await registry.create({ subdomain, owner: alice }), subdomain).toMatchObject({ ok: false, code: 'INVALID_SUBDOMAIN' });
+      }
+    });
+
+    it('a taken subdomain fails whole: no project and no membership for the second owner', async () => {
+      const registry = await make();
+      await registry.setProjectLimit(alice, 1);
+      await registry.setProjectLimit(bob, 1);
+      expect((await registry.create({ subdomain: 'acme', owner: alice })).ok).toBe(true);
+      expect(await registry.create({ subdomain: 'acme', owner: bob })).toMatchObject({ ok: false, code: 'SUBDOMAIN_TAKEN' });
+      expect(await registry.listFor(bob)).toEqual([]);
+      expect((await registry.create({ subdomain: 'bobs', owner: bob })).ok, 'and bob\'s limit was not spent').toBe(true);
+    });
+
+    it('two creates racing within a limit of one: exactly one wins', async () => {
+      const registry = await make();
+      await registry.setProjectLimit(alice, 1);
+      const results = await Promise.all([
+        registry.create({ subdomain: 'first', owner: alice }),
+        registry.create({ subdomain: 'second', owner: alice }),
+      ]);
+      expect(results.filter((r) => r.ok)).toHaveLength(1);
+      expect(await registry.listFor(alice)).toHaveLength(1);
+    });
+
+    it('lists a person\'s projects with their role, newest first', async () => {
+      const registry = await make();
+      await registry.setProjectLimit(alice, 2);
+      await registry.setProjectLimit(bob, 1);
+      const a1 = await registry.create({ subdomain: 'alpha', owner: alice });
+      const b1 = await registry.create({ subdomain: 'bravo', owner: bob });
+      const a2 = await registry.create({ subdomain: 'charlie', owner: alice });
+      if (!a1.ok || !b1.ok || !a2.ok) throw new Error('setup');
+      await registry.setMember(b1.project.id, alice, 'editor');
+      const listed = (await registry.listFor({ via: 'github', login: 'ALICE' })).map((m) => [m.project.subdomain, m.role]);
+      expect(listed).toEqual([['charlie', 'owner'], ['bravo', 'editor'], ['alpha', 'owner']]);
+    });
+
+    it('members: added, re-roled, removed — but a project keeps its last owner', async () => {
+      const registry = await make();
+      await registry.setProjectLimit(alice, 1);
+      const result = await registry.create({ subdomain: 'acme', owner: alice });
+      if (!result.ok) throw new Error(result.message);
+      const id = result.project.id;
+      expect(await registry.setMember(id, bob, 'editor')).toBe(true);
+      expect(await registry.setMember(id, bob, 'owner'), 'a role changes in place').toBe(true);
+      expect((await registry.members(id)).map((m) => [m.user.login, m.role])).toEqual([['alice', 'owner'], ['bob', 'owner']]);
+      expect(await registry.removeMember(id, alice), 'one of two owners may go').toBe(true);
+      expect(await registry.removeMember(id, bob), 'the last owner stays').toBe(false);
+      expect(await registry.removeMember(id, alice), 'already gone').toBe(false);
+      expect(await registry.setMember('no-such-project', bob, 'editor')).toBe(false);
+    });
+
+    it('status changes; an unknown project says so', async () => {
+      const registry = await make();
+      await registry.setProjectLimit(alice, 1);
+      const result = await registry.create({ subdomain: 'acme', owner: alice });
+      if (!result.ok) throw new Error(result.message);
+      expect(await registry.setStatus(result.project.id, 'active')).toBe(true);
+      expect((await registry.bySubdomain('acme'))?.status).toBe('active');
+      expect(await registry.setStatus('no-such-project', 'active')).toBe(false);
+      expect(await registry.bySubdomain('nothing-here')).toBeNull();
+    });
+
+    it('a limit is never negative or fractional', async () => {
+      const registry = await make();
+      expect((await registry.setProjectLimit(alice, -3)).projectLimit).toBe(0);
+      expect((await registry.setProjectLimit(alice, 2.7)).projectLimit).toBe(2);
+    });
+  });
+}

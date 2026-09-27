@@ -1,0 +1,97 @@
+// The platform's tenancy model: people, projects, who may do what where. Records are plain data
+// — what every adapter stores and returns, whatever it stores it in.
+
+/** a person, as a sign-in names them: the identity provider and the login there */
+export interface IUserRef {
+  /** the identity provider (`github`) */
+  readonly via: string;
+  /** the login at that provider — compared case-insensitively (GitHub logins are) */
+  readonly login: string;
+}
+
+export interface IUserRecord extends IUserRef {
+  /** how many projects this person may own; new people get 0, the platform raises it */
+  readonly projectLimit: number;
+  readonly createdAt: string;
+}
+
+/**
+ * - provisioning: the record exists, its content is being seeded — not served yet
+ * - active: served
+ * - suspended: kept, not served (abuse, unpaid, the owner's request)
+ * - deleting: its content is being removed; the record goes last
+ */
+export type TProjectStatus = 'provisioning' | 'active' | 'suspended' | 'deleting';
+export const PROJECT_STATUSES: readonly TProjectStatus[] = ['provisioning', 'active', 'suspended', 'deleting'];
+
+/**
+ * - shared: served by the platform's common worker, found by its host
+ * - dedicated: a worker of its own, configured from that worker's env (the first projects)
+ */
+export type TProjectMode = 'shared' | 'dedicated';
+
+/** where a project's content lives: a bucket (null — the platform's shared one) and a folder in it */
+export interface IProjectStorage {
+  readonly bucket: string | null;
+  /** '' or a folder ending with '/' */
+  readonly prefix: string;
+}
+
+export interface IProjectRecord {
+  readonly id: string;
+  /** `<subdomain>.<platform domain>` — unique, the project's address */
+  readonly subdomain: string;
+  readonly status: TProjectStatus;
+  readonly mode: TProjectMode;
+  readonly storage: IProjectStorage;
+  readonly createdAt: string;
+}
+
+export type TRole = 'owner' | 'editor';
+export const ROLES: readonly TRole[] = ['owner', 'editor'];
+
+export interface IMember {
+  readonly user: IUserRef;
+  readonly role: TRole;
+}
+
+export interface IMembership {
+  readonly project: IProjectRecord;
+  readonly role: TRole;
+}
+
+/** the key a person is compared by — the provider and the login, case folded */
+export function userKey(user: IUserRef): string {
+  return `${user.via.toLowerCase()}:${user.login.toLowerCase()}`;
+}
+
+export function normalizeUser(user: IUserRef): IUserRef {
+  return { via: user.via.toLowerCase(), login: user.login.toLowerCase() };
+}
+
+/**
+ * Addresses the platform keeps for itself: its own services, and names a visitor would trust as
+ * the platform's. A project may not take them.
+ */
+export const RESERVED_SUBDOMAINS: ReadonlySet<string> = new Set([
+  'www', 'api', 'app', 'apps', 'auth', 'login', 'signin', 'account', 'accounts', 'admin', 'administrator',
+  'root', 'cdn', 'static', 'assets', 'media', 'files', 'mail', 'email', 'smtp', 'imap', 'ftp', 'ns', 'ns1', 'ns2',
+  'dns', 'cabinet', 'console', 'dashboard', 'platform', 'mosetta', 'distro', 'distrojs', 'map', 'status', 'help',
+  'support', 'docs', 'blog', 'dev', 'staging', 'test', 'preview', 'workbench', 'billing', 'pay', 'payments',
+  'security', 'abuse', 'official',
+]);
+
+const SUBDOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$/;
+
+/** why a subdomain cannot be a project's address, or null when it can */
+export function subdomainIssue(subdomain: string): string | null {
+  if (!SUBDOMAIN_RE.test(subdomain)) {
+    return '3–32 characters: lowercase letters, digits and hyphens, not starting or ending with a hyphen';
+  }
+  if (subdomain.includes('--')) return 'no double hyphens';
+  if (RESERVED_SUBDOMAINS.has(subdomain)) return 'reserved by the platform';
+  return null;
+}
+
+/** the folder a shared-bucket project's content lives in — by id, so a rename moves nothing */
+export const projectPrefix = (id: string): string => `projects/${id}/`;

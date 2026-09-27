@@ -1,0 +1,20 @@
+{
+  "name": "@distrojs/tenancy",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "distrojs project registry: users, projects and memberships behind a port of domain operations, with an in-memory adapter and a SQL adapter for Cloudflare D1 (portable SQL, plain migrations).",
+  "type": "module",
+  "files": [
+    "src",
+    "migrations"
+  ],
+  "exports": {
+    ".": "./src/tenancy.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
