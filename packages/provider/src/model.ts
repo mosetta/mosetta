@@ -1,7 +1,14 @@
 // The provider model: "which store, with what intent, through which connector".
 // Everything derivable is COMPUTED (opsOf, clientSafe), never stored as fields: stored means drifting.
 
-export type StoreKind = 'content' | 'public-code' | 'private-code';
+/**
+ * - content: pages, drafts, the project config — what editors write
+ * - public-code / private-code: the distribution's artifacts
+ * - media: files editors upload, served publicly. Optional: without one, uploads go to
+ *   public-code (a project that owns its distribution); with one, they go to the project's own
+ *   media folder — a shared distribution's code folder is nobody's to upload into.
+ */
+export type StoreKind = 'content' | 'public-code' | 'private-code' | 'media';
 
 export type ProviderOp = 'get' | 'conditionalGet' | 'list' | 'put' | 'delete';
 
@@ -66,7 +73,7 @@ export interface IListedObject {
   readonly etag: string;
 }
 
-const STORES: readonly StoreKind[] = ['content', 'public-code', 'private-code'];
+const STORES: readonly StoreKind[] = ['content', 'public-code', 'private-code', 'media'];
 
 /** operations are derived from the connector and the intent — the provider-selection contract */
 export function opsOf(provider: IProvider): ReadonlySet<ProviderOp> {

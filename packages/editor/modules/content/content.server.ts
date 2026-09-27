@@ -454,14 +454,20 @@ class UploadMediaAction extends ContentAction<{ name: string; type: string; data
     if (!isAllowedMediaType(type)) throw new ContentError('MEDIA', `media: unsupported type ${type}`);
     const bytes = decodeBase64(data);
     if (bytes.length > MAX_MEDIA_BYTES) throw new ContentError('MEDIA', `media: ${bytes.length} bytes is over the ${MAX_MEDIA_BYTES} limit`);
-    const handle = new ProviderManager(this.providers).pick('public-code', 'put');
+    // the project's media store when it has one (a project on the platform's shared distribution),
+    // else the public-code store (a project that owns its distribution)
+    const manager = new ProviderManager(this.providers);
+    const media = manager.pick('media', 'put');
+    const handle = media ?? manager.pick('public-code', 'put');
     if (!handle) throw new ContentTransportError(501, 'media: no public store accepts uploads');
     const key = mediaObjectKey(name, type);
     // the key is unique by construction — the object may live in caches forever
     const res = await handle.put(key, bytes, { contentType: type, cacheControl: 'public, max-age=31536000, immutable' });
     if (!res.ok) throw new ContentTransportError(res.status, `media: put ${key} failed: ${res.status} ${await res.text()}`);
     await res.arrayBuffer();
-    const base = publicBaseOf(this.providers) || this.providerOrigin;
+    const mediaWeb = this.providers.find((p) => p.store === 'media' && p.connector.transport === 'web');
+    const base = (media && mediaWeb?.connector.transport === 'web' ? mediaWeb.connector.url : '')
+      || publicBaseOf(this.providers) || this.providerOrigin;
     return { url: `${base.endsWith('/') ? base : `${base}/`}${key}`, key };
   }
 }
