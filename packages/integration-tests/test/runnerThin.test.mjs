@@ -34,6 +34,7 @@ const state = {
       // the providers the router SEES go on into a target's data — an action writes, a render reads
       if (url.pathname === '/action') return json({ v: 1, isolate: { cacheId: 'sa:probe', modules: { 'module.js': { store: 'provider-private', path: 'probe.js' } }, data: { PROVIDERS: env.PROVIDERS } } });
       if (url.pathname === '/render') return json({ v: 1, isolate: { cacheId: 'shell:probe:1', modules: { 'module.js': { store: 'provider-private', path: 'probe.js' } }, data: { PROVIDERS: env.PROVIDERS } } });
+      if (url.pathname === '/headers') return json({ v: 1, isolate: { cacheId: 'headers', modules: { 'module.js': { store: 'provider-private', path: 'headers.js' } }, data: { ROUTER_SAW_COOKIE: request.headers.has('cookie') } } });
       if (url.pathname === '/badv') return json({ nonsense: true });
       if (url.pathname === '/boom') throw new Error('router exploded');
       return json({ v: 1, respond: { status: 404, body: 'none' } });
@@ -50,6 +51,12 @@ const state = {
       }
       const read = stub ? (await stub.get('config.json')).status : 'no stub';
       return new Response(JSON.stringify({ intent: cap && cap.intent, write, read }));
+    },
+  };`,
+  // what a target isolate is handed of the request's headers
+  headers: `export default {
+    async fetch(request, env) {
+      return new Response(JSON.stringify({ routerSawCookie: env.ROUTER_SAW_COOKIE, cookie: request.headers.get('cookie'), identity: request.headers.get('x-test-identity') }));
     },
   };`,
   echo: `export default {
@@ -101,6 +108,7 @@ describe('thin runner', () => {
       if (p === '/private/modules/_ns_x_t_router_n_alt_v_1/_ns_x_t_router_n_alt_v_1.js') return res.writeHead(200).end(state.altRouter ?? '');
       if (p === '/private/echo.js') return res.writeHead(200).end(state.echo);
       if (p === '/private/probe.js') return res.writeHead(200).end(state.probe);
+      if (p === '/private/headers.js') return res.writeHead(200).end(state.headers);
       if (p === '/__distrojs_s3__/content/pages/probe.json' && req.method === 'PUT') return res.writeHead(200).end();
       res.writeHead(404).end('nope');
     });
@@ -264,5 +272,23 @@ describe('thin runner', () => {
     const routerEnv = [...keyedLoader.envs].find(([name]) => name.startsWith('router:'))[1];
     expect(routerEnv.PROVIDERS[0].connector, 'the router sees a capability reference').toEqual({ transport: 'capability', binding: 'STORE_0' });
     expect(routerEnv.PROVIDERS[0].intent, 'and a read-only one').toBe('read');
+  });
+
+  it('no cookie reaches an isolate — the router or the target — while other headers do', async () => {
+    const res = await call('/headers', { headers: { cookie: 'distrojs-session=platform-wide-token', 'x-test-identity': 'kept' } });
+    expect(await res.json()).toEqual({ routerSawCookie: false, cookie: null, identity: 'kept' });
+  });
+
+  it('two projects on one host never share an isolate: the scope is part of every isolate name', async () => {
+    const shared = fakeLoader();
+    const a = new RenderWorker(shared, origin, undefined, null, null, 'project-a');
+    const b = new RenderWorker(shared, origin, undefined, null, null, 'project-b');
+    await a.fetch(new Request('http://render:3000/iso', { method: 'POST', body: 'x' }));
+    await b.fetch(new Request('http://render:3000/iso', { method: 'POST', body: 'x' }));
+    const routers = shared.log.filter((n) => n.startsWith('router:'));
+    const targets = shared.log.filter((n) => n.startsWith('iso:'));
+    expect(routers, 'a router per project').toHaveLength(2);
+    expect(targets, 'a target isolate per project').toHaveLength(2);
+    expect(routers.some((n) => n.includes('project-a')) && routers.some((n) => n.includes('project-b'))).toBe(true);
   });
 });

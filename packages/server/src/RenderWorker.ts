@@ -141,6 +141,18 @@ class StoreResolver {
 interface ICachedRouter { epoch: string; isolateName: string; code: string }
 
 /**
+ * The headers an isolate sees: the request's, WITHOUT its cookies. Cookies are the browser's
+ * credentials for the host — the platform session among them — and code that runs in an isolate
+ * (a router, a render, a module's server action) has no business holding them: who the caller is
+ * arrives verified in the identity header the trust boundary sets.
+ */
+function inwardHeaders(from: Headers): Headers {
+  const headers = new Headers(from);
+  headers.delete('cookie');
+  return headers;
+}
+
+/**
  * What a target isolate may do with the stores its verdict names: a server action writes (where
  * the store allows it), everything else — an SSR render, a preview — reads.
  */
@@ -201,6 +213,10 @@ export class RenderWorker {
     private readonly explicitRegistry: readonly IProvider[] | null = null,
     // the edge cache of live page renders (revision-keyed); null → every request renders
     private readonly htmlCache: IResponseCache | null = null,
+    // WHOSE isolates these are: the Worker Loader caches isolates by name for the whole host, and
+    // an isolate's env carries its project's store grants — two projects served by one host (the
+    // platform's shared worker) must never share a name. '' for a host that serves one project.
+    private readonly scope: string = '',
   ) {
     // bind to globalThis — workerd is strict about method-call invocation of the global fetch
     this.fetchImpl = (fetchImpl ?? fetch).bind(globalThis);
@@ -265,8 +281,9 @@ export class RenderWorker {
       return text(502, `distrojs runner: router unavailable (${msg(e)})`);
     }
 
-    // the router gets the request BODYLESS — the body flows only into the target isolate
-    const verdictRes = await router.fetch(new Request(request.url, { method: request.method, headers: request.headers }));
+    // the router gets the request BODYLESS — the body flows only into the target isolate — and,
+    // like every isolate, WITHOUT cookies (see inwardHeaders)
+    const verdictRes = await router.fetch(new Request(request.url, { method: request.method, headers: inwardHeaders(request.headers) }));
     let verdict;
     try {
       if (verdictRes.status !== 200) {
@@ -285,7 +302,7 @@ export class RenderWorker {
     // original request into a second composition — a stream cannot be replayed
     const body = request.method === 'GET' || request.method === 'HEAD' ? null : await request.arrayBuffer();
     const replay = (recomposed = false) => {
-      const headers = new Headers(request.headers);
+      const headers = inwardHeaders(request.headers);
       if (recomposed) headers.set(RECOMPOSED_HEADER, '1');
       return new Request(request.url, { method: request.method, headers, body });
     };
@@ -436,7 +453,7 @@ export class RenderWorker {
       if (described?.integrity && (await sriOf(code)) !== described.integrity) {
         throw new Error(`integrity mismatch: ${described.id} does not match the catalog descriptor`);
       }
-      cached = { epoch, code, isolateName: `router:${selector}:${epoch}` };
+      cached = { epoch, code, isolateName: `router:${this.scope}|${selector}:${epoch}` };
       this.routers.set(selector, cached);
       if (this.routers.size > 8) this.routers.delete(this.routers.keys().next().value!);
     }
@@ -511,7 +528,7 @@ export class RenderWorker {
       const digest = await crypto.subtle.digest('SHA-256', total.slice().buffer);
       suffix = `+rc:${toBase64(new Uint8Array(digest)).slice(0, 16)}`;
     }
-    const isolate = this.loader!.get(`iso:${selector}:${epoch}:${iso.cacheId}${suffix}`, () => ({
+    const isolate = this.loader!.get(`iso:${this.scope}|${selector}:${epoch}:${iso.cacheId}${suffix}`, () => ({
       compatibilityDate: COMPAT_DATE,
       compatibilityFlags: COMPAT_FLAGS,
       mainModule: 'index.js',
