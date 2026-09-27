@@ -11,6 +11,17 @@
   "worker_loaders": [
     { "binding": "LOADER" }
   ],
+  // the platform's project registry (@distrojs/tenancy): people, projects, memberships. The
+  // schema is the package's plain SQL migrations — `wrangler d1 migrations apply distro-platform
+  // --remote` from here applies the new ones
+  "d1_databases": [
+    {
+      "binding": "PLATFORM_DB",
+      "database_name": "distro-platform",
+      "database_id": "0dcdddc0-af8a-4067-a4f5-771c4b77fa4f",
+      "migrations_dir": "../../packages/tenancy/migrations"
+    }
+  ],
   "vars": {
     "PUBLIC_ORIGIN": "https://mosetta.org",
     "EDIT_PAGES": "/workbench",
