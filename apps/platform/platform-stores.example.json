@@ -1,0 +1,65 @@
+[
+  {
+    "name": "project-content",
+    "store": "content",
+    "intent": "read-write",
+    "connector": {
+      "transport": "s3",
+      "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
+      "bucket": "distro-projects",
+      "prefix": "{contentPrefix}",
+      "credentials": {
+        "accessKeyId": "<R2_ACCESS_KEY_ID>",
+        "secretAccessKey": "<R2_SECRET_ACCESS_KEY>"
+      }
+    }
+  },
+  {
+    "name": "platform-cdn",
+    "store": "public-code",
+    "intent": "read",
+    "connector": {
+      "transport": "web",
+      "url": "https://cdn.mosetta.org/platform/"
+    }
+  },
+  {
+    "name": "platform-private",
+    "store": "private-code",
+    "intent": "read",
+    "connector": {
+      "transport": "s3",
+      "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
+      "bucket": "distro-fluencypal-private",
+      "prefix": "platform/",
+      "credentials": {
+        "accessKeyId": "<R2_ACCESS_KEY_ID>",
+        "secretAccessKey": "<R2_SECRET_ACCESS_KEY>"
+      }
+    }
+  },
+  {
+    "name": "project-media",
+    "store": "media",
+    "intent": "read",
+    "connector": {
+      "transport": "web",
+      "url": "https://cdn.mosetta.org/projects/{projectId}/"
+    }
+  },
+  {
+    "name": "project-media-upload",
+    "store": "media",
+    "intent": "read-write",
+    "connector": {
+      "transport": "s3",
+      "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
+      "bucket": "distro-cdn",
+      "prefix": "projects/{projectId}/",
+      "credentials": {
+        "accessKeyId": "<R2_ACCESS_KEY_ID>",
+        "secretAccessKey": "<R2_SECRET_ACCESS_KEY>"
+      }
+    }
+  }
+]

@@ -1,0 +1,39 @@
+{
+  // The platform's SHARED Worker (ADR-0046): every project of the projects' domain
+  // (<site>.mosetta.app), found by host in the platform registry. Creating a project is a registry
+  // record and seeded content — nothing is deployed per project.
+  "name": "distro-platform",
+  "main": "../../packages/cloudflare/src/platformWorker.ts",
+  "compatibility_date": "2026-09-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "routes": [
+    { "pattern": "*.mosetta.app/*", "zone_name": "mosetta.app" },
+    { "pattern": "mosetta.app/*", "zone_name": "mosetta.app" }
+  ],
+  "worker_loaders": [
+    { "binding": "LOADER" }
+  ],
+  "ai": {
+    "binding": "AI"
+  },
+  "d1_databases": [
+    {
+      "binding": "PLATFORM_DB",
+      "database_name": "distro-platform",
+      "database_id": "0dcdddc0-af8a-4067-a4f5-771c4b77fa4f",
+      "migrations_dir": "../../packages/tenancy/migrations"
+    }
+  ],
+  "vars": {
+    "PROJECTS_DOMAIN": "mosetta.app",
+    "PLATFORM_DOMAIN": "mosetta.org",
+    "AUTH_ORIGIN": "https://auth.mosetta.org",
+    "EDIT_PAGES": "/workbench"
+  },
+  // secrets (wrangler secret put): PLATFORM_PROVIDERS (the store template —
+  // platform-stores.example.json), PROJECTS_SESSION_SECRET (the projects' domain key, shared with
+  // the auth Worker only)
+  "observability": {
+    "enabled": true
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "name": "@distrojs/platform",
+  "version": "0.0.1",
+  "private": true,
+  "description": "The distrojs platform distribution: the UI kits, the blog kit, i18n and the editor, built and deployed once for every project of the platform's shared Worker",
+  "exports": {
+    ".": "./distro.json"
+  },
+  "scripts": {
+    "build": "node ../../packages/cli/bin/distrojs.mjs build --root .",
+    "deploy": "node ../../packages/cli/bin/distrojs.mjs deploy --root ."
+  },
+  "dependencies": {
+    "@distrojs/blog-kit": "workspace:*",
+    "@distrojs/cloudflare": "workspace:*",
+    "@distrojs/content": "workspace:*",
+    "@distrojs/core": "workspace:*",
+    "@distrojs/di": "workspace:*",
+    "@distrojs/editor": "workspace:*",
+    "@distrojs/i18n-kit": "workspace:*",
+    "@distrojs/react": "workspace:*",
+    "@distrojs/runtime": "workspace:*",
+    "@distrojs/ui": "workspace:*",
+    "@distrojs/ui-kit-react": "workspace:*",
+    "@types/react": "*",
+    "@types/react-dom": "*",
+    "react": "*",
+    "react-dom": "*",
+    "typescript": "*"
+  }
+}
