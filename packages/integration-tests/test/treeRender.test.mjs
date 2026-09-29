@@ -31,7 +31,7 @@ describe('live tree update: what re-renders', () => {
   let result = null;
 
   beforeAll(async () => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-tree-render-'));
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-tree-render-'));
     dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/', pretendToBeVisual: true });
     globalThis.window = dom.window;
     globalThis.document = dom.window.document;

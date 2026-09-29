@@ -1,7 +1,7 @@
 {
-  "name": "@distrojs/react",
+  "name": "@mosetta/react",
   "version": "0.0.1",
-  "description": "React binding of the distrojs protocol: definers, hooks, tree renderer, DI adapter, server-action hook, startAndMount. Subpath exports only (no barrel) \u2014 each entry ships as its own dependency artifact; ./context is the internal state-singleton entry the others re-export from.",
+  "description": "React binding of the mosetta protocol: definers, hooks, tree renderer, DI adapter, server-action hook, startAndMount. Subpath exports only (no barrel) \u2014 each entry ships as its own dependency artifact; ./context is the internal state-singleton entry the others re-export from.",
   "license": "MIT",
   "type": "commonjs",
   "exports": {
@@ -11,11 +11,11 @@
     "./start": "./src/start.ts"
   },
   "dependencies": {
-    "@distrojs/core": "workspace:*",
-    "@distrojs/di": "workspace:*",
-    "@distrojs/runtime": "workspace:*",
-    "@distrojs/server": "workspace:*",
-    "@distrojs/server-action": "workspace:*",
+    "@mosetta/core": "workspace:*",
+    "@mosetta/di": "workspace:*",
+    "@mosetta/runtime": "workspace:*",
+    "@mosetta/server": "workspace:*",
+    "@mosetta/server-action": "workspace:*",
     "@types/react": "*",
     "@types/react-dom": "*",
     "react": "*",

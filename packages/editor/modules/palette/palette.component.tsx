@@ -1,8 +1,8 @@
-import { defineComponentModule } from '@distrojs/react';
-import { useIsPreviewMode } from '@distrojs/react';
+import { defineComponentModule } from '@mosetta/react';
+import { useIsPreviewMode } from '@mosetta/react';
 import '../content/workbenchScale.css';
 import './palette.css';
-import { ICatalogEntry } from '@distrojs/content';
+import { ICatalogEntry } from '@mosetta/content';
 import { useSelectionEditingSession } from '../content/useEditingSession';
 import { BlockPicker } from '../content/blockPicker';
 

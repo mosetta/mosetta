@@ -7,7 +7,7 @@ import {
   withEditorBridge,
 } from '../../server/src/editorBridge';
 
-const BRIDGE = '_ns_distrojs-editor_t_component_n_previewBridge_v_0_0_1';
+const BRIDGE = '_ns_mosetta-editor_t_component_n_previewBridge_v_0_0_1';
 const CARD = '_ns_shop_t_component_n_card_v_1_0_0';
 const CATALOG = { [BRIDGE]: {}, [CARD]: {} };
 

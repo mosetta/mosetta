@@ -3,7 +3,7 @@
 // language; the block's own job at render time is to ship each visitor only the languages they
 // can see. Placed in a page's root like any block, it serves the whole page; a layout carries
 // its own for its own words.
-import { defineComponentModule, PALETTE_PREVIEW, useIsPreviewMode, usePreviewType, useRoute, useShippedSettings } from '@distrojs/react';
+import { defineComponentModule, PALETTE_PREVIEW, useIsPreviewMode, usePreviewType, useRoute, useShippedSettings } from '@mosetta/react';
 import { I18N_PROVIDER, i18nRefs, valuesFor } from './i18nCommon';
 import type { II18nSettings } from './i18nCommon';
 

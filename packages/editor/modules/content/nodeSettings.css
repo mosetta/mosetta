@@ -1,5 +1,5 @@
 .settings {
-  font: var(--distrojs-wb-font)/1.5 ui-sans-serif, system-ui, sans-serif;
+  font: var(--mosetta-wb-font)/1.5 ui-sans-serif, system-ui, sans-serif;
 }
 
 .settings__hint {
@@ -9,7 +9,7 @@
 
 .settings__target {
   color: #71717a;
-  font-size: var(--distrojs-wb-font-xs);
+  font-size: var(--mosetta-wb-font-xs);
   padding: 4px 0;
 }
 
@@ -43,7 +43,7 @@
 }
 
 .settings__meta-label {
-  font-size: var(--distrojs-wb-font-xs);
+  font-size: var(--mosetta-wb-font-xs);
   color: #71717a;
 }
 
@@ -73,13 +73,13 @@
 }
 
 .settings__lang-missing {
-  font-size: var(--distrojs-wb-font-xs);
+  font-size: var(--mosetta-wb-font-xs);
   color: #71717a;
 }
 
 .settings__lang-translate {
   font: inherit;
-  font-size: var(--distrojs-wb-font-sm);
+  font-size: var(--mosetta-wb-font-sm);
   padding: 2px 8px;
   border: 1px solid #e4e4e7;
   border-radius: 6px;
@@ -93,7 +93,7 @@
 }
 
 .settings__lang-error {
-  font-size: var(--distrojs-wb-font-xs);
+  font-size: var(--mosetta-wb-font-xs);
   color: #dc2626;
 }
 
@@ -101,7 +101,7 @@
    marks with data-field — drawn by the editor, the form knows nothing of them. */
 .settings__form {
   position: relative;
-  padding-right: calc(var(--distrojs-wb-icon-box) + 8px);
+  padding-right: calc(var(--mosetta-wb-icon-box) + 8px);
 }
 
 .settings__ref {
@@ -109,8 +109,8 @@
   right: 2px;
   /* `top` is the field's middle — the circle centres on it whatever its size */
   transform: translateY(-50%);
-  width: var(--distrojs-wb-icon-box);
-  height: var(--distrojs-wb-icon-box);
+  width: var(--mosetta-wb-icon-box);
+  height: var(--mosetta-wb-icon-box);
   padding: 0;
   border: 1px solid #d4d4d8;
   border-radius: 50%;
@@ -160,7 +160,7 @@
   border-radius: 8px;
   background: #ffffff;
   box-shadow: 0 8px 24px #0000001f;
-  font: var(--distrojs-wb-font-sm)/1.4 ui-sans-serif, system-ui, sans-serif;
+  font: var(--mosetta-wb-font-sm)/1.4 ui-sans-serif, system-ui, sans-serif;
 }
 
 .settings__picker-search {

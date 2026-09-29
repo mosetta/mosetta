@@ -13,8 +13,8 @@ import http from 'node:http';
 import esbuild from 'esbuild';
 import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { installResolver } from '@distrojs/runtime/resolver';
-import { createModuleLoader } from '@distrojs/runtime/module-loader';
+import { installResolver } from '@mosetta/runtime/resolver';
+import { createModuleLoader } from '@mosetta/runtime/module-loader';
 import { build } from '../../build/src/build.mjs';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
 import { mountRoot } from './harness/mountRoot.mjs';
@@ -85,7 +85,7 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
     const refs = new Set();
     (function walk(n) { if (n.reference) refs.add(n.reference); (n.children ?? []).forEach(walk); })(tree);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
-    globalThis.__distrojsModules__ = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
+    globalThis.__mosettaModules__ = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
 
     const rootEl = dom.window.document.getElementById('root');
     await mountRoot({ loader, distro, rootEl, page: tree });
@@ -135,7 +135,7 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
     const graph = Object.fromEntries(JSON.parse(state.fs.get('public/modules.json')).map((e) => [e.id, e.dependencies ?? []]));
     const CLIENT_MODULES = resolveClosure(collectSsrRefs(PAGE), graph).map((id) => `${id}.js`);
     const PROVIDERS = [{ publicBase: origin, modules: JSON.parse(state.fs.get('public/modules.json')) }];
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-ssr-hydrate-'));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-ssr-hydrate-'));
     fs.writeFileSync(path.join(dir, 'module.js'), state.fs.get(`private/modules/${SSR}/${SSR}.js`));
     for (const name of CLIENT_MODULES) {
       fs.writeFileSync(path.join(dir, name), state.fs.get(`public/${artifactPath(name.replace(/\.js$/, ''))}`));
@@ -146,7 +146,7 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
     })).text();
 
     // ---- client side: jsdom over the SERVER html, modules from the static dist, unconditional hydrate
-    outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-dist-')); // own dist: tests run CONCURRENTLY
+    outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-dist-')); // own dist: tests run CONCURRENTLY
     await staticBuild(root, { ...nodeBinding, outDir, log: () => {} });
     distro = path.join(outDir, 'public');
 
@@ -181,12 +181,12 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
       'the server executed the FROM_SERVER action once and shipped the DATA').toBeTruthy();
     expect(serverRoot.includes('client-action=loading'),
       'the FROM_CLIENT query shipped as Loading — the server did not pay for it').toBeTruthy();
-    expect(serverHtml.slice(0, serverHtml.indexOf('</head>')).includes('id="distroActionCache"'),
+    expect(serverHtml.slice(0, serverHtml.indexOf('</head>')).includes('id="mosettaActionCache"'),
       'the action cache script shipped in <head>').toBeTruthy();
   });
 
   it('hydrates over server HTML: clean, hole filled in, head tag upserted, action seeded (no refetch)', async () => {
-    expect(serverHtml.slice(0, serverHtml.indexOf('</head>')).includes('data-distro-head-key="headmeta-demo"'),
+    expect(serverHtml.slice(0, serverHtml.indexOf('</head>')).includes('data-mosetta-head-key="headmeta-demo"'),
       'server head carries the keyed tag of the head-writing module').toBeTruthy();
     const rootEl = await startClient(serverHtml);
     const html = rootEl.innerHTML;
@@ -195,7 +195,7 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
     expect(hydrationErrors.length,
       `NO hydration errors expected, got: ${hydrationErrors.map((a) => a[0]).join(' | ')}`).toBe(0);
     // the client re-write UPSERTS over the server tag by key — exactly ONE tag, fresh content
-    const keyed = [...globalThis.document.head.querySelectorAll('[data-distro-head-key="headmeta-demo"]')];
+    const keyed = [...globalThis.document.head.querySelectorAll('[data-mosetta-head-key="headmeta-demo"]')];
     expect(keyed.length, 'client addToHead REPLACED the server tag (no duplicates)').toBe(1);
     expect(keyed[0].getAttribute('content'), 'the upserted tag carries the settings value').toBe('hydra-meta');
     // stage 4: the head cache SEEDED the client query — the hydrated DOM shows the server's data
@@ -206,7 +206,7 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
     expect(html.includes('client-action=hydra-answer'), 'FROM_CLIENT fetched after hydration').toBeTruthy();
     expect(actionCalls, 'exactly one server call (FROM_SERVER) + one client call (FROM_CLIENT)').toBe(2);
     // the reserved-key guard holds on the CLIENT too: the shipped cache script is untouched
-    const cacheTags = [...globalThis.document.head.querySelectorAll('[data-distro-head-key="distro-action-cache"]')];
+    const cacheTags = [...globalThis.document.head.querySelectorAll('[data-mosetta-head-key="mosetta-action-cache"]')];
     expect(cacheTags.length, 'exactly one cache script in head').toBe(1);
     expect(cacheTags[0].textContent.includes('hydra-answer') && !cacheTags[0].outerHTML.includes('evil-meta'),
       'the client render did NOT clobber the reserved cache entry').toBeTruthy();
@@ -223,7 +223,7 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
       'shell case: everything client-renders after the mirror pass').toBeTruthy();
     expect(hydrationErrors.length, 'empty-#root hydration is CLEAN (all-holes first pass)').toBe(0);
     // no server copy to replace → the DOM twin APPENDS the tag after the client render
-    const keyed = [...globalThis.document.head.querySelectorAll('[data-distro-head-key="headmeta-demo"]')];
+    const keyed = [...globalThis.document.head.querySelectorAll('[data-mosetta-head-key="headmeta-demo"]')];
     expect(keyed.length, 'shell case: client addToHead appended exactly one keyed tag').toBe(1);
   });
 });

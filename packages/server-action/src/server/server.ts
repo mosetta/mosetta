@@ -1,6 +1,6 @@
-import { Constructable, DiContainer, DiService, SingleDiToken } from '@distrojs/di';
-import { parseProviders } from '@distrojs/provider';
-import type { IProvider } from '@distrojs/provider';
+import { Constructable, DiContainer, DiService, SingleDiToken } from '@mosetta/di';
+import { parseProviders } from '@mosetta/provider';
+import type { IProvider } from '@mosetta/provider';
 import { z, ZodType } from 'zod';
 import {
   CALLER_TOKEN,
@@ -12,23 +12,23 @@ import {
 } from '../core/core';
 
 // re-export the DI essentials a coder needs — so a server module imports everything from
-// `@distrojs/server-action/server` (not the legacy @distrojs/di directly).
-export { DiInject } from '@distrojs/di';
+// `@mosetta/server-action/server` (not the legacy @mosetta/di directly).
+export { DiInject } from '@mosetta/di';
 
 // The isolate's provider origin — low-level, NON-secret context (an origin string, not a capability),
 // registered by the glue from the isolate env. The framework blesses NO write access with it: a writable
-// content transport is an opt-in service of a trusted module (`@distrojs/content`).
+// content transport is an opt-in service of a trusted module (`@mosetta/content`).
 export const PROVIDER_ORIGIN_TOKEN = new SingleDiToken<string>('PROVIDER_ORIGIN_TOKEN');
 
 // The isolate's providers: the host's registry as an isolate may see it — web entries (an
-// address, no secret) and CAPABILITIES (RPC stubs the host granted, `@distrojs/provider`
+// address, no secret) and CAPABILITIES (RPC stubs the host granted, `@mosetta/provider`
 // capability.ts): no key ever enters the isolate. An action isolate is granted read-write where
 // the store allows it; per-module grants are the next layer (ADR-0046).
 export const PROVIDERS_TOKEN = new SingleDiToken<readonly IProvider[]>('PROVIDERS_TOKEN');
 
-// @distrojs/server-action / server — how a coder authors a server-action module. Bundled into a
+// @mosetta/server-action / server — how a coder authors a server-action module. Bundled into a
 // self-contained Web-API monolith and executed in a Worker Loader isolate. DI + decorators
-// are kept (the `@distrojs/di` container is Web-clean — explicit-token injection, no reflect-metadata).
+// are kept (the `@mosetta/di` container is Web-clean — explicit-token injection, no reflect-metadata).
 
 export interface ICreateSchema {
   builder: typeof z;

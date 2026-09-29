@@ -4,7 +4,7 @@
 // one gets. The same NodeSettings a settings panel would show — the canvas only decides where
 // it goes and how big it may be.
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import type { EditingSession, IEditingState } from '@distrojs/content';
+import type { EditingSession, IEditingState } from '@mosetta/content';
 import { NodeSettings } from '../content/nodeSettings';
 import type { IPopoverPlacement } from './popoverPlacement';
 import { DEFAULT_POPOVER_SIZE, gripCornerOf, resizeBox, type IPopoverSize, type IResizedBox } from './popoverSize';

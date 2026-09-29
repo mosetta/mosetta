@@ -7,7 +7,7 @@
 //     the content bucket is writable under the SAME revision policy as the legacy channel;
 //  3) the CONTENT CHANNEL inside the worker itself: read, revision write, publish, immutability
 //     (409), delete — on top of writable disk services over pages/ and prefabs/;
-//  3a) the self-description descriptor `/__distrojs__/providers` instead of capabilities;
+//  3a) the self-description descriptor `/__mosetta__/providers` instead of capabilities;
 //  3b) CLOSED BY DEFAULT: private surfaces respond only to a SigV4 signature, the
 //      key's intent = ACL; sourcemaps are open ONLY for loopback (DevTools cannot sign);
 //  4) writing the next build is ALL OR NOTHING: a failed build leaves the previous tree intact,
@@ -40,7 +40,7 @@ function cssUrlOf(name) {
 /** frames off the dev stream: a chunk boundary is not a frame boundary, so buffer until a blank line */
 function listenDevStream(origin, onFrame) {
   let buffer = '';
-  return http.get(`${origin}/__distrojs__/reload`, (res) => {
+  return http.get(`${origin}/__mosetta__/reload`, (res) => {
     res.on('data', (chunk) => {
       buffer += String(chunk);
       let cut = buffer.indexOf('\n\n');
@@ -81,8 +81,8 @@ describe('dev single port', () => {
   const rget = (p, init) => signedFetch(`${dev.origin}${p}`, init, dev.keys.read);
   const wsend = (p, init) => signedFetch(`${dev.origin}${p}`, init, dev.keys.write);
 
-  const contentUrl = (rel) => `/__distrojs__/content/${rel}`;
-  const s3ContentUrl = (rel) => `/__distrojs_s3__/content/${rel}`;
+  const contentUrl = (rel) => `/__mosetta__/content/${rel}`;
+  const s3ContentUrl = (rel) => `/__mosetta_s3__/content/${rel}`;
   const put = (rel, body) => wsend(contentUrl(rel), { method: 'PUT', body: JSON.stringify(body) });
   const doc = (pattern) => ({ id: PROBE, reference: '_ns_renderfx_t_component_n_hello_v_0_0_1', pattern, children: [] });
 
@@ -126,16 +126,16 @@ describe('dev single port', () => {
 
   it('S3 entry: private-code listing + read by key, code buckets read-only', async () => {
     // S3-like entry — bucket = store; private buckets require a signature
-    const listing = await (await rget('/__distrojs_s3__/private-code/?prefix=modules/')).json();
+    const listing = await (await rget('/__mosetta_s3__/private-code/?prefix=modules/')).json();
     assert.ok(Array.isArray(listing.Contents) && listing.Contents.length > 0, 'listing by prefix returns objects');
     assert.ok(listing.Contents.every((o) => o.Key.startsWith('modules/') && typeof o.Size === 'number' && o.ETag),
       'keys are bucket-relative, objects carry a size and an ETag');
-    expect(await (await get('/__distrojs_s3__/public-code/modules.json')).text(), 'object read through the S3 entry')
+    expect(await (await get('/__mosetta_s3__/public-code/modules.json')).text(), 'object read through the S3 entry')
       .toBe(state.fs.get('public/modules.json'));
-    expect((await get('/__distrojs_s3__/nosuchbucket/x')).status, 'unknown bucket → 404').toBe(404);
+    expect((await get('/__mosetta_s3__/nosuchbucket/x')).status, 'unknown bucket → 404').toBe(404);
     // a WRITE to the public store needs the write key (its media/ corner is writable — uploads);
     // unsigned it is refused at the gate; signed, an artifact path still answers 405 (contentEndpoints)
-    expect((await get('/__distrojs_s3__/public-code/modules.json', { method: 'PUT', body: '{}' })).status,
+    expect((await get('/__mosetta_s3__/public-code/modules.json', { method: 'PUT', body: '{}' })).status,
       'code buckets: an unsigned write is refused by the closed dev').toBe(403);
   });
 
@@ -157,19 +157,19 @@ describe('dev single port', () => {
       'published revision is immutable (checked at the trust boundary)').toBe(409);
     expect((await put(`pages/${PROBE}/page.json`, { live: null, versions: { 1: 'draft' } })).status,
       'a published revision cannot go back to draft').toBe(409);
-    const published = await (await get('/__distrojs__/pages/published/')).json();
+    const published = await (await get('/__mosetta__/pages/published/')).json();
     expect(published.some((k) => k.includes(`~${PROBE}~1`)), 'the published page made it into the route table').toBe(true);
-    expect((await (await get(`/__distrojs__/pages/${PROBE}/1.json`)).json()).pattern,
+    expect((await (await get(`/__mosetta__/pages/${PROBE}/1.json`)).json()).pattern,
       'the published revision document is served').toBe('/tmpprobe');
     const names = await (await rget(contentUrl('pages/'))).json();
     expect(names.includes(PROBE), 'entity is visible in the collection listing').toBe(true);
 
     // the same object through the S3 surface of the content store: one implementation, two URL surfaces
-    const s3Keys = await (await rget(`/__distrojs_s3__/content/?prefix=pages/${PROBE}/`)).json();
+    const s3Keys = await (await rget(`/__mosetta_s3__/content/?prefix=pages/${PROBE}/`)).json();
     expect(s3Keys.Contents.some((o) => o.Key === `pages/${PROBE}/versions/1.json`),
       'S3 list of the content store enumerates source keys').toBe(true);
     // publish markers: in prod publish puts them into the bucket, dev synthesizes them from metas
-    const markers = await (await rget('/__distrojs_s3__/content/?prefix=pages/published/')).json();
+    const markers = await (await rget('/__mosetta_s3__/content/?prefix=pages/published/')).json();
     expect(markers.Contents.some((o) => o.Key.endsWith(`~${PROBE}~1`)),
       'pages/published/ markers are synthesized in the S3 list — the router sees the publication via the provider').toBe(true);
     expect((await (await rget(s3ContentUrl(`pages/${PROBE}/versions/1.json`))).json()).pattern,
@@ -179,8 +179,8 @@ describe('dev single port', () => {
 
     // CLOSED BY DEFAULT: without a signature, private does not answer;
     // the key's intent is a real ACL
-    expect((await get('/__distrojs_s3__/content/?prefix=pages/')).status, 'content store without a signature is closed').toBe(403);
-    expect((await get('/__distrojs_s3__/private-code/modules.json')).status, 'private-code without a signature is closed').toBe(403);
+    expect((await get('/__mosetta_s3__/content/?prefix=pages/')).status, 'content store without a signature is closed').toBe(403);
+    expect((await get('/__mosetta_s3__/private-code/modules.json')).status, 'private-code without a signature is closed').toBe(403);
     expect((await get(contentUrl(`pages/${PROBE}/versions/1.json`))).status, 'the legacy form is closed by the same check').toBe(403);
     expect((await rget(s3ContentUrl('pages/authprobe/versions/1.json'), { method: 'PUT', body: '{}' })).status,
       'the READ key does not write: write intent is an ACL, not a declaration').toBe(403);
@@ -193,8 +193,8 @@ describe('dev single port', () => {
   });
 
   it('providers descriptor: content writable, endpoint from request origin', async () => {
-    // the self-description descriptor — replaced /__distrojs__/capabilities
-    const providers = await (await get('/__distrojs__/providers')).json();
+    // the self-description descriptor — replaced /__mosetta__/capabilities
+    const providers = await (await get('/__mosetta__/providers')).json();
     const content = providers.find((p) => p.store === 'content');
     const pubCode = providers.find((p) => p.store === 'public-code');
     const privCode = providers.filter((p) => p.store === 'private-code');
@@ -207,7 +207,7 @@ describe('dev single port', () => {
       'private-code in two connectors: web for reads (same URLs), s3 for listing').toEqual(['s3', 'web']);
     // the path itself is no longer special (it goes to render as a regular route) — what matters
     // is that the `{writable}` capability response no longer exists
-    expect((await (await get('/__distrojs__/capabilities')).text()).includes('"writable"'),
+    expect((await (await get('/__mosetta__/capabilities')).text()).includes('"writable"'),
       'the old capabilities crutch is gone').toBe(false);
   });
 
@@ -215,7 +215,7 @@ describe('dev single port', () => {
     expect(fs.existsSync(path.join(dev.staticDir, 'current', 'public', 'modules.json')),
       'the `current/` tree is served').toBe(true);
     expect(fs.existsSync(path.join(dev.staticDir, 'next')), 'no `next/` remains after the swap').toBe(false);
-    expect(await (await get('/__distrojs_dev__/status.json')).json(),
+    expect(await (await get('/__mosetta_dev__/status.json')).json(),
       'status: build and types are clean').toEqual({ ok: true, build: null, typescript: null, stamp: '' });
     // the error overlay lives in the dev prolog (it ships with the LAST SUCCESSFUL build and thus
     // works when the build is broken); check that it is in the artifact and polls the status
@@ -226,8 +226,8 @@ describe('dev single port', () => {
     expect(prolog.includes('status.json'), 'and polls nothing').toBe(false);
     // and ONE talker per origin: the lock elects it, the channel carries the news to the rest
     // (the editor alone is three realms per tab — a subscription each would drain the origin)
-    expect(prolog.includes("new BroadcastChannel('distrojs-dev')"), 'the dev news fans out over a channel').toBe(true);
-    expect(prolog.includes("locks.request('distrojs-dev-channel'"), 'and a web lock elects the single talker').toBe(true);
+    expect(prolog.includes("new BroadcastChannel('mosetta-dev')"), 'the dev news fans out over a channel').toBe(true);
+    expect(prolog.includes("locks.request('mosetta-dev-channel'"), 'and a web lock elects the single talker').toBe(true);
   });
 
   it('build failure: previous tree intact, lock released, reason in status', async () => {
@@ -240,17 +240,17 @@ describe('dev single port', () => {
       if (status) pushed.push(status);
     });
     fs.writeFileSync(componentFile, 'import { nope } from "./nowhere-at-all";\nexport default nope;\n');
-    await waitFor('the build failed and it is visible in status', async () => (await (await get('/__distrojs_dev__/status.json')).json()).ok === false);
+    await waitFor('the build failed and it is visible in status', async () => (await (await get('/__mosetta_dev__/status.json')).json()).ok === false);
     await waitFor('and the failure was PUSHED down the stream', () => pushed.some((s) => s.ok === false && /nowhere-at-all/.test(s.build ?? '')));
     stream.destroy();
-    const broken = await (await get('/__distrojs_dev__/status.json')).json();
+    const broken = await (await get('/__mosetta_dev__/status.json')).json();
     expect(broken.build, 'status carries the real failure reason').toMatch(/nowhere-at-all/);
     expect(broken.stamp, 'the problem has a fingerprint — the overlay remembers which one was dismissed').toBeTruthy();
     expect(await (await get(cssUrlOf('hello'))).text(),
       'the previous tree is served whole: writing the next build is all or nothing').toBe(beforeBytes);
     expect((await get('/')).status, 'the lock was released despite the failure — dev is not stuck').toBe(200);
     fs.writeFileSync(componentFile, componentOriginal);
-    await waitFor('status cleared after the fix', async () => (await (await get('/__distrojs_dev__/status.json')).json()).ok === true);
+    await waitFor('status cleared after the fix', async () => (await (await get('/__mosetta_dev__/status.json')).json()).ok === true);
   });
 
   it('lock file: static and render wait under the lock, answer after removal', async () => {
@@ -290,7 +290,7 @@ describe('dev single port', () => {
   });
 
   it('shutdown frees the port and kills workerd', async () => {
-    // shutdown must free the port — otherwise the next `distrojs dev` will not start
+    // shutdown must free the port — otherwise the next `mosetta dev` will not start
     const workerdPid = dev.child.pid;
     await dev.shutdown();
     const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };

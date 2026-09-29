@@ -26,9 +26,9 @@ export { packageDirOf, packageVersionOf } from './packageMeta.mjs';
 // (loader, bootstrap, default facets). The list lives here so that the scanner and the plan
 // packer build `catalog.framework` from the same enumeration.
 export const FRAMEWORK_RESOLUTIONS = [
-  '@distrojs/build',
-  '@distrojs/runtime',
-  '@distrojs/runtime/bootstrap',
+  '@mosetta/build',
+  '@mosetta/runtime',
+  '@mosetta/runtime/bootstrap',
   'systemjs/dist/system.js',
   'systemjs/dist/extras/named-register.js',
 ];
@@ -88,7 +88,7 @@ export class PackagesResolver {
   }
 
   /**
-   * Resolve from the TOOL'S OWN installation, not the distributive: systemjs, `@distrojs/runtime`
+   * Resolve from the TOOL'S OWN installation, not the distributive: systemjs, `@mosetta/runtime`
    * and the rest of the FRAMEWORK_RESOLUTIONS list — via precomputed catalog answers.
    */
   resolveFramework(specifier) {

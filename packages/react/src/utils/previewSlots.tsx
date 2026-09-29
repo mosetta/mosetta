@@ -28,7 +28,7 @@ export interface ISlotDeclaration {
 }
 
 /** the marker's identity in the DOM; the editor measures where the "+" should go by it */
-export const SLOT_ATTRIBUTE = 'data-distro-slot';
+export const SLOT_ATTRIBUTE = 'data-mosetta-slot';
 
 export const slotKey = (ownerId: string, slot: string): string => `${ownerId}:${slot}`;
 

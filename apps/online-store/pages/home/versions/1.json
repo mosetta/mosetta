@@ -9,8 +9,8 @@
         "react": { "singleton": true },
         "react-dom": { "singleton": true },
         "scheduler": { "singleton": true },
-        "@distrojs/di": { "singleton": true },
-        "@distrojs/runtime": { "singleton": true }
+        "@mosetta/di": { "singleton": true },
+        "@mosetta/runtime": { "singleton": true }
       }
     }
   },

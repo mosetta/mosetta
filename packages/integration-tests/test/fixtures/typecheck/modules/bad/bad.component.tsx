@@ -1,6 +1,6 @@
-import { defineComponentModule } from '@distrojs/react';
+import { defineComponentModule } from '@mosetta/react';
 
-// DELIBERATE type error (TS2322) — typecheckGate pins the `distrojs build` gate on it;
+// DELIBERATE type error (TS2322) — typecheckGate pins the `mosetta build` gate on it;
 // esbuild strips types blindly, so with --no-typecheck the module still builds
 const label: number = 'not a number';
 

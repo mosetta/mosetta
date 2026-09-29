@@ -1,8 +1,8 @@
 {
-  "name": "@distrojs/server",
+  "name": "@mosetta/server",
   "version": "0.0.1",
   "license": "MIT",
-  "description": "distrojs render runtime: the thin runner, page routing, server rendering of modules in isolates and the development worker. Runs in workerd; consumed as TS source.",
+  "description": "mosetta render runtime: the thin runner, page routing, server rendering of modules in isolates and the development worker. Runs in workerd; consumed as TS source.",
   "type": "module",
   "files": [
     "src"
@@ -21,12 +21,13 @@
     "./storeCapability": "./src/storeCapability.ts"
   },
   "dependencies": {
-    "@distrojs/content": "workspace:*",
-    "@distrojs/provider": "workspace:*",
-    "@distrojs/router": "workspace:*",
-    "@distrojs/runtime": "workspace:*",
-    "@distrojs/server-action": "workspace:*",
-    "@distrojs/tar": "workspace:*"
+    "@mosetta/content": "workspace:*",
+    "@mosetta/core": "workspace:*",
+    "@mosetta/provider": "workspace:*",
+    "@mosetta/router": "workspace:*",
+    "@mosetta/runtime": "workspace:*",
+    "@mosetta/server-action": "workspace:*",
+    "@mosetta/tar": "workspace:*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

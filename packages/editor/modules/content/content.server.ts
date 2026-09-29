@@ -20,7 +20,7 @@ import {
   IPrefabDoc,
   PrefabType,
   publishedFormOf,
-} from '@distrojs/content';
+} from '@mosetta/content';
 import {
   DiInject,
   DiServerAction,
@@ -29,12 +29,12 @@ import {
   IServerActionPayload,
   PROVIDER_ORIGIN_TOKEN,
   ServerAction,
-} from '@distrojs/server-action/server';
-import { DiService, SingleDiToken } from '@distrojs/di';
+} from '@mosetta/server-action/server';
+import { DiService, SingleDiToken } from '@mosetta/di';
 import type { ZodType } from 'zod';
-import { unitOf } from '@distrojs/content';
-import type { IContentTransport } from '@distrojs/content';
-import { CONFIG_PATH } from '@distrojs/content/paths';
+import { unitOf } from '@mosetta/content';
+import type { IContentTransport } from '@mosetta/content';
+import { CONFIG_PATH } from '@mosetta/content/paths';
 import {
   ContentActionResult,
   createPageDraftToken,

@@ -4,7 +4,7 @@
 // useSyncExternalStore. The session never touches the content API: it is the single source of the
 // draft being edited, and WRITING that draft out belongs to a service alongside it (the editor's
 // EditingAutosave) — not to this class, and not to whichever panel happens to be open.
-import { DiContainer, SingleDiToken } from '@distrojs/di';
+import { DiContainer, SingleDiToken } from '@mosetta/di';
 import {
   DEFAULT_SLOT,
   IModuleTreeNodeDoc,

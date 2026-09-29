@@ -1,6 +1,6 @@
 // deep import ON PURPOSE: the core ROOT barrel re-exports the client layer,
-// which imports @distrojs/di back — the ./errors leaf keeps the file graph acyclic
-import { AppError } from '@distrojs/core';
+// which imports @mosetta/di back — the ./errors leaf keeps the file graph acyclic
+import { AppError } from '@mosetta/core';
 import { Constructable } from './constructable';
 import { Scope } from './scope';
 import { AnyDiToken, MultiDiToken, SingleDiToken } from './tokens';

@@ -78,7 +78,7 @@ describe('router strategies (domain packages)', () => {
   // The provider serves a LISTING of published entries (the key carries the route) and
   // revision documents under immutable keys — the collection aggregate and version counter are gone
   // a LAYOUT page (published like any other) and a post that embeds it live through a unit node
-  const OUTLET = '_ns_distrojs-ui_t_component_n_outlet_v_0_0_1';
+  const OUTLET = '_ns_mosetta-ui_t_component_n_outlet_v_0_0_1';
   const LAYOUT = {
     id: 'layout', reference: APP, pattern: '/_layouts/blog',
     children: [{ id: 'hdr', reference: HERO, children: [] }, { id: 'out', reference: OUTLET, children: [] }],
@@ -88,7 +88,7 @@ describe('router strategies (domain packages)', () => {
     children: [{ id: 'n1', reference: '_ns_pages_t_unit_n_layout_v_live', children: [{ id: 'n2', reference: HERO, children: [] }] }],
   };
   // an article list: its entries are filled by the strategy from the route table and the metas
-  const LIST = '_ns_distrojs-blog_t_component_n_articleList_v_0_0_1';
+  const LIST = '_ns_mosetta-blog_t_component_n_articleList_v_0_0_1';
   const INDEX = { id: 'index', reference: APP, pattern: '/post', children: [{ id: 'l', reference: LIST, children: [], settings: { prefix: '/post', limit: 10 } }] };
   // a page served in every language of the project: the words are its own business (a provider
   // block reads route.lang) — the strategy only strips the language from the address
@@ -112,16 +112,16 @@ describe('router strategies (domain packages)', () => {
       const p = url.pathname;
       // S3 form of the content store: the strategy takes the content provider
       // from the projection — publication markers via listing, documents (and drafts) by source keys
-      const version = /^\/__distrojs_s3__\/content\/pages\/([a-z][A-Za-z0-9]*)\/versions\/([1-9][0-9]*)\.json$/.exec(p);
-      const draftKey = /^\/__distrojs_s3__\/content\/pages\/([a-z][A-Za-z0-9]*)\/drafts\/([a-z0-9-]+)\.json$/.exec(p);
-      if (p === '/__distrojs_s3__/content/' || (p.startsWith('/__distrojs_s3__/content/') && url.searchParams.has('prefix'))) {
+      const version = /^\/__mosetta_s3__\/content\/pages\/([a-z][A-Za-z0-9]*)\/versions\/([1-9][0-9]*)\.json$/.exec(p);
+      const draftKey = /^\/__mosetta_s3__\/content\/pages\/([a-z][A-Za-z0-9]*)\/drafts\/([a-z0-9-]+)\.json$/.exec(p);
+      if (p === '/__mosetta_s3__/content/' || (p.startsWith('/__mosetta_s3__/content/') && url.searchParams.has('prefix'))) {
         const prefix = url.searchParams.get('prefix') ?? '';
         const contents = [...overrides.pages.map((x) => `pages/published/${keyOf(x)}`), ...(overrides.gone ?? []).map((g) => `pages/gone/${encodeURIComponent(g)}`)]
           .filter((key) => key.startsWith(prefix))
           .map((key) => ({ Key: key, Size: 0, ETag: `"${key}"` }));
         res.writeHead(200, { 'content-type': 'application/json' })
           .end(JSON.stringify({ Name: 'content', Prefix: prefix, IsTruncated: false, Contents: contents }));
-      } else if (p === '/__distrojs_s3__/content/config.json') {
+      } else if (p === '/__mosetta_s3__/content/config.json') {
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(LANGUAGES));
       } else if (version) {
         const hit = overrides.pages.find((x) => x.name === version[1] && String(x.rev) === version[2])?.doc;
@@ -287,7 +287,7 @@ describe('router strategies (domain packages)', () => {
     expect(previewVerdict.isolate.data.CONTENT_PROVIDER?.store,
       'the ssr isolate gets the projection\'s content PROVIDER (re-reads the draft via a signed handle)').toBe('content');
     expect(previewVerdict.isolate.data.CONTENT_PROVIDER?.connector?.endpoint,
-      'the connector points at the source\'s S3 entry').toBe(`${provider.origin}__distrojs_s3__/`);
+      'the connector points at the source\'s S3 entry').toBe(`${provider.origin}__mosetta_s3__/`);
     const missing = parseWireVerdict(await route('/?previewToken=home.draft-nosuch'));
     expect(missing.respond.status, 'unknown draft → 404 respond-verdict').toBe(404);
     const bad = parseWireVerdict(await route('/?previewToken=..%2Fevil'));
@@ -316,7 +316,7 @@ describe('router strategies (domain packages)', () => {
     const verdict = parseWireVerdict(await route('/', {
       PROVIDERS: [
         { name: 'cdn', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'http://cdn.example/' } },
-        { name: 'content', store: 'content', intent: 'read', connector: { transport: 's3', endpoint: `${provider.origin}__distrojs_s3__/`, bucket: 'content' } },
+        { name: 'content', store: 'content', intent: 'read', connector: { transport: 's3', endpoint: `${provider.origin}__mosetta_s3__/`, bucket: 'content' } },
       ],
     }));
     expect(verdict.isolate.data.PROVIDERS[0].publicBase,
@@ -334,7 +334,7 @@ describe('router strategies (domain packages)', () => {
   });
 
   it('serves the sitemap: concrete server-rendered pages, every language, under the public origin', async () => {
-    const res = await glue.fetch(new Request('http://render:3000/sitemap.xml', { headers: { 'x-distrojs-public-origin': 'https://www.acme.com' } }), ENV);
+    const res = await glue.fetch(new Request('http://render:3000/sitemap.xml', { headers: { 'x-mosetta-public-origin': 'https://www.acme.com' } }), ENV);
     const verdict = parseWireVerdict(await res.json());
     expect(verdict.respond.headers['content-type']).toContain('application/xml');
     const xml = verdict.respond.body;

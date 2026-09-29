@@ -1,4 +1,4 @@
-import { formatBytes } from '@distrojs/build';
+import { formatBytes } from '@mosetta/build';
 
 export { formatBytes };
 

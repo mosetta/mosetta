@@ -6,8 +6,8 @@
 // every application container carries — so construction is the container's job. (EditingAutosave
 // next door is built by hand for a reason this service does not have: it needs the caller's module
 // reference and a manual server-data handle, which a container cannot know by itself.)
-import { DI_CONTAINER_TOKEN, DiContainer, DiInject, DiService, SingleDiToken } from '@distrojs/di';
-import { MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
+import { DI_CONTAINER_TOKEN, DiContainer, DiInject, DiService, SingleDiToken } from '@mosetta/di';
+import { MODULES_HOLDER_TOKEN } from '@mosetta/runtime/client';
 import { MountedTree } from './mountedTree';
 
 export const TREE_MOUNTER_TOKEN = new SingleDiToken<TreeMounter>('TREE_MOUNTER_TOKEN');

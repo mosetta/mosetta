@@ -1,6 +1,6 @@
 // Client/hydration state WITHOUT a context: none of it is tree-scoped data.
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
-import { getIsClient } from '@distrojs/runtime/client';
+import { getIsClient } from '@mosetta/runtime/client';
 
 /** a realm fact, not a render fact — constant for the life of the session */
 export function useIsClient(): boolean {

@@ -1,6 +1,6 @@
-import { SingleDiToken } from '@distrojs/di';
+import { SingleDiToken } from '@mosetta/di';
 
-// @distrojs/server-action / core — the shared contract, imported by BOTH the client hook and the server
+// @mosetta/server-action / core — the shared contract, imported by BOTH the client hook and the server
 // module. Web-API native: serializers speak the platform `Request`/`Response`, never node
 // `http.IncomingMessage` / `stream.Readable`.
 
@@ -16,13 +16,13 @@ export const EXECUTION_ENV_TOKEN = new SingleDiToken<ExecutionEnv>('EXECUTION_EN
 // platform's Worker verifies the session) and handed inward in one header the boundary strips
 // from every incoming request before setting its own. Inside, it is a request-scoped value:
 // an action that cares injects CALLER_TOKEN; most never do.
-export const IDENTITY_HEADER = 'x-distrojs-identity';
+export const IDENTITY_HEADER = 'x-mosetta-identity';
 
 // The boundary's own CREDENTIAL: the session cookie the platform's Worker signs and reads. Code
 // inside learns WHO through the identity header, never holds the key itself: the runner drops
 // this cookie from every request it hands an isolate, and any Set-Cookie of it from an isolate's
 // answer. Every other cookie is the project's own and passes both ways.
-export const SESSION_COOKIE = 'distrojs-session';
+export const SESSION_COOKIE = 'mosetta-session';
 
 export interface ICaller {
   /** the sign-in strategy that vouched (`github`) */

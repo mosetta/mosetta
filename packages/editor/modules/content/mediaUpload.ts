@@ -3,9 +3,9 @@
 // straight to the store → the file's public URL. Registered ONCE in the workbench container under
 // MEDIA_UPLOAD_TOKEN; a hosted form (an Image or a Video block's facet) finds it through the
 // parent chain. A video of a hundred megabytes never passes through a server action.
-import { DiContainer } from '@distrojs/di';
-import { MEDIA_UPLOAD_TOKEN } from '@distrojs/react';
-import { MEDIA_UPLOAD_PATH, mediaIssue } from '@distrojs/content/media';
+import { DiContainer } from '@mosetta/di';
+import { MEDIA_UPLOAD_TOKEN } from '@mosetta/react';
+import { MEDIA_UPLOAD_PATH, mediaIssue } from '@mosetta/content/media';
 
 interface ISignedUpload {
   readonly upload?: { readonly method: string; readonly url: string; readonly headers: Readonly<Record<string, string>> };

@@ -1,4 +1,4 @@
-// Editor content API e2e: the REAL @distrojs/editor content server module runs in a
+// Editor content API e2e: the REAL @mosetta/editor content server module runs in a
 // workerd Worker Loader isolate and drives the full revision lifecycle against the dev provider:
 //   catalog → createPage → saveDraft (soft warnings) → publish (strict) → immutability → createDraft →
 //   re-publish/archive → pattern-conflict rejection → discard → delete → prefab cycle.
@@ -15,10 +15,10 @@ import { nodeBinding } from './harness/buildBinding.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..', '..', '..', 'apps', 'online-store');
-const FULL = '_ns_distrojs-editor_t_server_n_content_v_0_0_1';
+const FULL = '_ns_mosetta-editor_t_server_n_content_v_0_0_1';
 
-const APP_REF = '_ns_distrojs-editor_t_component_n_page_v_0_0_1';
-const CMP_REF = '_ns_distrojs-editor_t_component_n_palette_v_0_0_1';
+const APP_REF = '_ns_mosetta-editor_t_component_n_page_v_0_0_1';
+const CMP_REF = '_ns_mosetta-editor_t_component_n_palette_v_0_0_1';
 const UNKNOWN_REF = '_ns_nowhere_t_component_n_ghost_v_9_9_9';
 
 describe('editor content API e2e (real workerd)', () => {
@@ -53,7 +53,7 @@ describe('editor content API e2e (real workerd)', () => {
   const readDisk = (...rel) => JSON.parse(fs.readFileSync(onDisk(...rel), 'utf8'));
 
   beforeAll(async () => {
-    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-editorcontent-'));
+    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-editorcontent-'));
     port = await freePort();
     // ONE port: dev boots a workerd that serves both render and the content channel —
     // no separate provider or manual spawn anymore
@@ -72,18 +72,18 @@ describe('editor content API e2e (real workerd)', () => {
     expect(fulls.includes(CMP_REF), 'editor components are in the catalog').toBe(true);
     expect(fulls.includes('_ns_online-store_t_component_n_fallback_v_0_0_1'), 'app components too').toBe(true);
     expect(catalog.components.every((c) => c.reference.type === 'component'), 'default filter = components').toBe(true);
-    // facet pairing BOTH ways: distrojs-ui modules ship real `.editor.tsx` forms →
+    // facet pairing BOTH ways: mosetta-ui modules ship real `.editor.tsx` forms →
     // hasEditor=true; modules without a facet (the canvas — the preview-recursion breaker,
     // deliberately unpreviewable) stay false
     const byFull = new Map(catalog.components.map((c) => [c.id, c]));
-    expect(byFull.get('_ns_distrojs-editor_t_component_n_canvas_v_0_0_1')?.hasEditor,
+    expect(byFull.get('_ns_mosetta-editor_t_component_n_canvas_v_0_0_1')?.hasEditor,
       'no editor facet (canvas) → hasEditor=false').toBe(false);
-    const uiHeading = byFull.get('_ns_distrojs-ui_t_component_n_heading_v_0_0_1');
-    expect(uiHeading, 'distrojs-ui modules joined the app catalog (libraries root)').toBeTruthy();
+    const uiHeading = byFull.get('_ns_mosetta-ui_t_component_n_heading_v_0_0_1');
+    expect(uiHeading, 'mosetta-ui modules joined the app catalog (libraries root)').toBeTruthy();
     expect(uiHeading.hasEditor, 'editor facet shipped → hasEditor=true (pairing positive)').toBe(true);
     const scripts = await ok('listComponents', { types: ['script'] });
     expect(
-      scripts.components.some((c) => c.id === '_ns_distrojs-editor_t_script_n_page_v_0_0_1'),
+      scripts.components.some((c) => c.id === '_ns_mosetta-editor_t_script_n_page_v_0_0_1'),
       'type filter works (script facets — the app type is gone)',
     ).toBe(true);
   });

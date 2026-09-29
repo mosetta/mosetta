@@ -4,7 +4,7 @@ import {
   ICreateSchema,
   IServerActionPayload,
   ServerAction,
-} from '@distrojs/server-action/server';
+} from '@mosetta/server-action/server';
 import { echoToken } from './echoCommon';
 
 @DiServerAction(echoToken)

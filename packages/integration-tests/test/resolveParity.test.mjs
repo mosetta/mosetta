@@ -34,7 +34,7 @@ describe('resolve parity (probeFile vs node)', () => {
 
   beforeAll(() => {
     // realpath: on macOS /tmp is a symlink, and `require.resolve` returns the dereferenced path
-    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-resolve-')));
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-resolve-')));
     write('package.json', '{"name":"parity-fixture"}\n');
     req = createRequire(path.join(root, 'x.js'));
   }, 120_000);

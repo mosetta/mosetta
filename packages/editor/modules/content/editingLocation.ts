@@ -4,24 +4,24 @@
 // each entry's session is keyed by the tab id before any canvas mounts, the draft is loaded into
 // it, and the mounting canvas simply picks its session up. A workbench service like the autosave: armed by whoever touches the session
 // first, owned by no panel, real workbench only.
-import { DiContainer, SingleDiToken } from '@distrojs/di';
+import { DiContainer, SingleDiToken } from '@mosetta/di';
 import {
   DEFAULT_EDITING_SESSION_KEY,
   EditingSessionHub,
   editingSessionHubOf,
   ILoadedDraft,
   IPageDoc,
-} from '@distrojs/content';
-import { DockLayout, DOCK_LAYOUT_TOKEN } from '@distrojs/ui';
-import { ensureQueryParams, QueryParams } from '@distrojs/runtime/dom';
-import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
-import { fullServerModuleId } from '@distrojs/server-action/core';
+} from '@mosetta/content';
+import { DockLayout, DOCK_LAYOUT_TOKEN } from '@mosetta/ui';
+import { ensureQueryParams, QueryParams } from '@mosetta/runtime/dom';
+import { PREVIEW_TYPE_TOKEN } from '@mosetta/runtime/client';
+import { fullServerModuleId } from '@mosetta/server-action/core';
 import {
   ensureServerActionClient,
   IServerDataHandle,
   SERVER_DATA_MANAGER,
-} from '@distrojs/server-action/client';
-import type { IModuleReference } from '@distrojs/core';
+} from '@mosetta/server-action/client';
+import type { IModuleReference } from '@mosetta/core';
 import { ContentActionResult, loadPageDraftToken } from './contentCommon';
 import { siblingReference } from './moduleSiblings';
 

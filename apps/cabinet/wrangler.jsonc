@@ -1,7 +1,7 @@
 {
   // The cabinet: the platform's own tenant, a project Worker on the platform's apex. Its one
   // difference from any project: the Worker answers the signed-in person's projects and creates
-  // new ones (/__distrojs__/projects) — the registry and the store template below make it so.
+  // new ones (/__mosetta__/projects) — the registry and the store template below make it so.
   "name": "distro-cabinet",
   "main": "../../packages/cloudflare/src/worker.ts",
   "compatibility_date": "2026-09-15",
@@ -12,7 +12,7 @@
   "worker_loaders": [
     { "binding": "LOADER" }
   ],
-  // the platform's project registry (@distrojs/tenancy): people, projects, memberships. The
+  // the platform's project registry (@mosetta/tenancy): people, projects, memberships. The
   // schema is the package's plain SQL migrations — `wrangler d1 migrations apply distro-platform
   // --remote` from here applies the new ones
   "d1_databases": [
@@ -33,9 +33,9 @@
     "PROJECTS_DOMAIN": "mosetta.app",
     "TEMPLATE_PROJECT": "template"
   },
-  // secrets (wrangler secret put): PROVIDERS (the registry — .distrojs/providers.json, folders of
+  // secrets (wrangler secret put): PROVIDERS (the registry — .mosetta/providers.json, folders of
   // the platform buckets under cabinet/), SESSION_SECRET (the platform session key),
-  // PLATFORM_PROVIDERS (the shared Worker's store template — apps/platform/.distrojs/platform-stores.json;
+  // PLATFORM_PROVIDERS (the shared Worker's store template — apps/platform/.mosetta/platform-stores.json;
   // new projects' content is written through it)
   "observability": {
     "enabled": true

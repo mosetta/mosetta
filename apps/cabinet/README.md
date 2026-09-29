@@ -1,8 +1,8 @@
 # mosetta cabinet
 
-The platform's own tenant: a distrojs application on `mosetta.org` that shows a signed-in person
+The platform's own tenant: a mosetta application on `mosetta.org` that shows a signed-in person
 their projects and creates new ones. Both are answered by the Worker itself
-(`/__distrojs__/projects`), not by module code: the project registry and the shared bucket stay
+(`/__mosetta__/projects`), not by module code: the project registry and the shared bucket stay
 with the Worker, and no session token reaches an isolate. A new project is a registry record and
 a copy of the template project's content; nothing is deployed for it.
 

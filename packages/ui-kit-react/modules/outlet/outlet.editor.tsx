@@ -1,7 +1,7 @@
-import { defineEditorModule } from '@distrojs/react';
-import { Text } from '@distrojs/ui';
-import '@distrojs/ui/base.css';
-import '@distrojs/ui/typography.css';
+import { defineEditorModule } from '@mosetta/react';
+import { Text } from '@mosetta/ui';
+import '@mosetta/ui/base.css';
+import '@mosetta/ui/typography.css';
 
 export default defineEditorModule({
   preview: 'self',

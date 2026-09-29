@@ -113,7 +113,7 @@ describe('artifact cache between build iterations', () => {
   });
 
   it('missing graph file invalidates the artifact', async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-cache-'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-cache-'));
     try {
       const victim = path.join(tmp, 'source.ts');
       fs.writeFileSync(victim, 'export const x = 1;\n');

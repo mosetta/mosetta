@@ -3,7 +3,7 @@
 // List with Items, Quote with a Text inside. Writing stays writing at the door; the page holds
 // composition only. Inline marks (**bold**, [link](url)) stay inside the strings — that is
 // the block's own grammar, not this splitter's business.
-import type { IModuleTreeNodeDoc } from '@distrojs/content';
+import type { IModuleTreeNodeDoc } from '@mosetta/content';
 
 /** the references the splitter builds with — one distribution's text blocks at one version */
 export interface IBlockVocabulary {

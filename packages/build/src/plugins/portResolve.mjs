@@ -31,7 +31,7 @@ export function portResolve(fileSystem, resolver, baseDir) {
   };
 
   return {
-    name: 'distrojs-port-resolve',
+    name: 'mosetta-port-resolve',
 
     resolveId(source, importer) {
       if (isOwnedByAnotherPlugin(source)) return null;

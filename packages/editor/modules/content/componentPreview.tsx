@@ -19,12 +19,12 @@
 // SIZED BY WHAT IT SHOWS, up to a ceiling, never shrinking while one preview is open.
 import { createPortal } from 'react-dom';
 import { useEffect, useState } from 'react';
-import { MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
-import type { IMountPreview } from '@distrojs/runtime/client';
-import { PALETTE_PREVIEW, useComponent } from '@distrojs/react';
-import { useDi } from '@distrojs/react';
-import { moduleScopeClass } from '@distrojs/react';
-import type { IEditorModule, IPreviewTree, TPreviewSpec } from '@distrojs/react';
+import { MODULES_HOLDER_TOKEN } from '@mosetta/runtime/client';
+import type { IMountPreview } from '@mosetta/runtime/client';
+import { PALETTE_PREVIEW, useComponent } from '@mosetta/react';
+import { useDi } from '@mosetta/react';
+import { moduleScopeClass } from '@mosetta/react';
+import type { IEditorModule, IPreviewTree, TPreviewSpec } from '@mosetta/react';
 import { hostedPage, loadModule } from './mountedTree';
 import type { IMountSpec } from './mountedTree';
 import { useMountedTree } from './useMountedTree';

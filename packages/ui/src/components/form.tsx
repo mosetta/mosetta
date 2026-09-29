@@ -1,5 +1,5 @@
 // The editor-form look dictionary: the SINGLE source of dui:* classes for editor facets —
-// the tailwind scan for '@distrojs/ui/form.css' runs over THIS file. A new class in the
+// the tailwind scan for '@mosetta/ui/form.css' runs over THIS file. A new class in the
 // editor goes here first, otherwise the utility misses the slice and the look silently breaks
 // (the invariant is held by uiKitE2E: every dui:* class in ui-kit sources must be covered by css).
 // Leftover: migrate editor facets from hand-written class strings to these presets.

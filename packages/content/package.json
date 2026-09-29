@@ -1,8 +1,8 @@
 {
-  "name": "@distrojs/content",
+  "name": "@mosetta/content",
   "version": "0.0.1",
   "license": "MIT",
-  "description": "distrojs content domain: revisioned pages/prefabs model, zod schema factories, content transport (dev HTTP / prod S3 seam) and the revision state-machine repository. Web-API clean.",
+  "description": "mosetta content domain: revisioned pages/prefabs model, zod schema factories, content transport (dev HTTP / prod S3 seam) and the revision state-machine repository. Web-API clean.",
   "type": "module",
   "files": [
     "src"
@@ -17,9 +17,9 @@
     "./i18n": "./src/i18n.ts"
   },
   "dependencies": {
-    "@distrojs/di": "workspace:*",
-    "@distrojs/provider": "workspace:*",
-    "@distrojs/server-action": "workspace:*"
+    "@mosetta/di": "workspace:*",
+    "@mosetta/provider": "workspace:*",
+    "@mosetta/server-action": "workspace:*"
   },
   "devDependencies": {
     "zod": "^3"

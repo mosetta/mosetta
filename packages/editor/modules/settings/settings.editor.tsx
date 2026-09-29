@@ -1,4 +1,4 @@
-import { defineEditorModule } from '@distrojs/react';
+import { defineEditorModule } from '@mosetta/react';
 import { PreviewEditingSession } from '../content/previewEnvironment';
 
 export default defineEditorModule({

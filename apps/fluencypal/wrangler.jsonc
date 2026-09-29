@@ -12,7 +12,7 @@
   "worker_loaders": [
     { "binding": "LOADER" }
   ],
-  // the platform's translator (Workers AI) — behind /__distrojs__/translate, editors only
+  // the platform's translator (Workers AI) — behind /__mosetta__/translate, editors only
   "ai": { "binding": "AI" },
   "vars": {
     // the origin the public sees the pages under (the client's domain, proxied to us) —

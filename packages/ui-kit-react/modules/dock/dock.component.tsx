@@ -4,17 +4,17 @@
 // contract — which is how a page holding nothing but a dock and a blank-tab block winds itself
 // up into a full workbench, click by click. The user's arrangement (drag/resize/close, dynamic
 // tabs with their references) lives in the ADDRESS BAR — a compact query parameter named after
-// settings.storageKey (grammar: @distrojs/ui dockArrangement) — so it survives a browser restart,
+// settings.storageKey (grammar: @mosetta/ui dockArrangement) — so it survives a browser restart,
 // rides a duplicated tab, and travels to another person as a link; localStorage did none of that.
 // dockview's css ships scoped like any module css.
 //
-// COOPERATION is optional on both sides (@distrojs/ui dock contract): the dock registers a
+// COOPERATION is optional on both sides (@mosetta/ui dock contract): the dock registers a
 // DockLayout manager in the page's DI and hands every panel a scoped DockTab (and every tab row a
 // DockTabRow) — content that knows the contract may drive the layout or name its own tab; content
 // that does not is hosted exactly as before.
-import { defineComponentModule } from '@distrojs/react';
-import { ModuleTreeNodeRenderer, ProvideDiScope, useChildEntries, useDi, useDiScope, useSettings } from '@distrojs/react';
-import { BlockScope, DI_CONTAINER_TOKEN, DiContainer } from '@distrojs/di';
+import { defineComponentModule } from '@mosetta/react';
+import { ModuleTreeNodeRenderer, ProvideDiScope, useChildEntries, useDi, useDiScope, useSettings } from '@mosetta/react';
+import { BlockScope, DI_CONTAINER_TOKEN, DiContainer } from '@mosetta/di';
 import {
   COMPONENT_TAB_PREFIX,
   DockLayout,
@@ -35,9 +35,9 @@ import {
   TArrangedNode,
   parseArrangement,
   serializeArrangement,
-} from '@distrojs/ui';
-import { ensureQueryParams } from '@distrojs/runtime/dom';
-import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
+} from '@mosetta/ui';
+import { ensureQueryParams } from '@mosetta/runtime/dom';
+import { PREVIEW_TYPE_TOKEN } from '@mosetta/runtime/client';
 import {
   DockviewApi,
   DockviewPanelApi,
@@ -151,7 +151,7 @@ const refViewOf = (leaf: ISerializedLeaf) => leaf.data.activeView ?? leaf.data.v
 const EDGE_EPSILON = 0.5;
 
 // ---- the arrangement on the wire: dockview's serialized grid ↔ the neutral compact model
-// (@distrojs/ui dockArrangement) that the query parameter carries --------------------------------
+// (@mosetta/ui dockArrangement) that the query parameter carries --------------------------------
 
 /** what the serialized grid travels beside — enough of dockview's toJSON to read references */
 interface ISerializedDock {
@@ -275,7 +275,7 @@ function dockviewJsonOf(arrangement: IArrangement, panels: IDockPanel[], emptyCh
   };
 }
 
-// ---- the DI face of the dock (@distrojs/ui contract) -------------------------------------------
+// ---- the DI face of the dock (@mosetta/ui contract) -------------------------------------------
 
 /**
  * The dock's layout manager: proxies the view api the component attaches on every mount. One

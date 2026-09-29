@@ -5,8 +5,8 @@ import { createRequire } from 'node:module';
 import { sectionLog } from './log.mjs';
 
 // App-level typecheck: the build pipeline itself never checks types (esbuild strips them
-// blindly), so the CLI runs the CONSUMER'S OWN tsc against the app root — @distrojs/core ships
-// `typescript` as a dependency, so any distrojs closure has a binary to resolve. Both entry
+// blindly), so the CLI runs the CONSUMER'S OWN tsc against the app root — @mosetta/core ships
+// `typescript` as a dependency, so any mosetta closure has a binary to resolve. Both entry
 // points are safe-to-lose: no tsconfig / no typescript / checker crash → one notice line and
 // the dev/build flow continues exactly as before the feature existed.
 
@@ -30,7 +30,7 @@ function forwardTo(log) {
   };
 }
 
-/** blocking gate for `distrojs build` — resolves false ONLY on real type errors */
+/** blocking gate for `mosetta build` — resolves false ONLY on real type errors */
 export function runTypecheck({ root, log = sectionLog('typescript') } = {}) {
   const { tsconfig, tscBin } = typecheckTargets(root);
   if (!tsconfig) {

@@ -6,7 +6,7 @@ import { deploy } from '../src/deploy.mjs';
 import { runTypecheck } from '../src/typecheck.mjs';
 import { NodeFileSystem } from '../src/host/nodeFileSystem.mjs';
 import { frameworkFileOf } from '../src/scanner.mjs';
-import { packageDirOf } from '@distrojs/build/packagesResolver';
+import { packageDirOf } from '@mosetta/build/packagesResolver';
 import { loadEngine } from '../src/engineLoader.mjs';
 import { sectionLog } from '../src/log.mjs';
 
@@ -29,12 +29,12 @@ const root = path.resolve(opt('--root', process.cwd()));
 // `esbuild-wasm`) — the same set that ships into the isolate. The framework deliberately has no
 // native binaries (per-OS platform builds, CI matrices and differential verification of two
 // engines are a class of problems we do not have to own). Extra speed comes via the
-// `distro.engine.mjs` hook (see engineLoader.mjs).
+// `mosetta.engine.mjs` hook (see engineLoader.mjs).
 const fileSystem = new NodeFileSystem();
-// The directory GENERATED facets' imports (default router/ssr) resolve from: the @distrojs/build
-// installation, where @distrojs/router, @distrojs/server and react are declared.
+// The directory GENERATED facets' imports (default router/ssr) resolve from: the @mosetta/build
+// installation, where @mosetta/router, @mosetta/server and react are declared.
 // Computed HERE and passed down — the builder must not derive its own location.
-const frameworkDir = packageDirOf(fileSystem, frameworkFileOf('@distrojs/build'));
+const frameworkDir = packageDirOf(fileSystem, frameworkFileOf('@mosetta/build'));
 const engine = await loadEngine(root, { mode: cmd === 'build' ? 'production' : 'development', log: sectionLog('cli') });
 
 switch (cmd) {
@@ -69,5 +69,5 @@ switch (cmd) {
     break;
   }
   default:
-    sectionLog('cli')('usage: distrojs <dev|build|deploy> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--registry <file>] [--content|--force-content]');
+    sectionLog('cli')('usage: mosetta <dev|build|deploy> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--registry <file>] [--content|--force-content]');
 }

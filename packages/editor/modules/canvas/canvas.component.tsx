@@ -14,10 +14,10 @@
 // layer: hovering and clicking happen in the iframe, where the agent hit-tests the real DOM and
 // reports back over a MessageChannel. Boxes arrive in the iframe's viewport coordinates, which is
 // exactly this layer's coordinate space.
-import { defineComponentModule } from '@distrojs/react';
-import { useComponent, useIsPreviewMode } from '@distrojs/react';
+import { defineComponentModule } from '@mosetta/react';
+import { useComponent, useIsPreviewMode } from '@mosetta/react';
 import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@distrojs/content';
+import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@mosetta/content';
 import '../content/workbenchScale.css';
 import './canvas.css';
 import { useCanvasEditingSession } from '../content/useEditingSession';
@@ -33,9 +33,9 @@ import { TooltipHost } from '../content/tooltips';
 import { placePopover } from './popoverPlacement';
 import { readPopoverSize, writePopoverSize, type IPopoverSize } from './popoverSize';
 import { ensureSettingsPanels } from '../content/nodeSettings';
-import { useDi, useDiOptional } from '@distrojs/react';
-import { DI_CONTAINER_TOKEN } from '@distrojs/di';
-import { DOCK_TAB_TOKEN } from '@distrojs/ui';
+import { useDi, useDiOptional } from '@mosetta/react';
+import { DI_CONTAINER_TOKEN } from '@mosetta/di';
+import { DOCK_TAB_TOKEN } from '@mosetta/ui';
 import {
   INodeBox,
   isPreviewHello,
@@ -81,7 +81,7 @@ function parentOfNode(root: IPageDoc | IModuleTreeNodeDoc, id: string): IModuleT
 }
 
 // The dock's "bring this panel forward" event. Spelled out rather than imported: the dock is a
-// block of another system (@distrojs/ui-kit-react) and the editor does not depend on it — the two
+// block of another system (@mosetta/ui-kit-react) and the editor does not depend on it — the two
 // meet at a window event, which is the whole point of the dock exposing one.
 
 /** how often a panel being dragged is worth a fresh measurement of the page inside */
@@ -262,7 +262,7 @@ function usePreviewLink(
       // conversation private either way
       const targetOrigin = event.origin && event.origin !== 'null' ? event.origin : '*';
       (event.source).postMessage(
-        { distrojs: PREVIEW_PORT, protocol: PREVIEW_PROTOCOL_VERSION },
+        { mosetta: PREVIEW_PORT, protocol: PREVIEW_PROTOCOL_VERSION },
         { targetOrigin, transfer: [channel.port2] },
       );
       setConnected(true);

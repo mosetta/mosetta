@@ -1,6 +1,6 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react';
-import { SingleDiToken } from '@distrojs/di';
-import { PARENT_DI_TOKEN } from '@distrojs/runtime/client';
+import { SingleDiToken } from '@mosetta/di';
+import { PARENT_DI_TOKEN } from '@mosetta/runtime/client';
 import { useDi } from './di';
 import { useSettings } from './NodeContext';
 import { SETTINGS_DRAFT_TOKEN } from './useSettingsDraft';

@@ -1,7 +1,7 @@
 // The i18n block's data and its reference adapter — the same pure functions the page runs while
 // rendering and the editor runs on the document. A value is one text in several languages; a
 // block's setting references it as `{ "$ref": "i18n/<key>" }`.
-import type { IRefAdapter, IRefContext } from '@distrojs/runtime/client';
+import type { IRefAdapter, IRefContext } from '@mosetta/runtime/client';
 
 /** one text, by language */
 export type TByLanguage = Readonly<Record<string, string>>;

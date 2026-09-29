@@ -3,10 +3,10 @@
 // (the editor) opts IN by adding a transport implementation to its `services`; an ordinary module has no
 // transport (injecting the token throws → no write access blessed by default). Prod: an S3 transport
 // gated by a store-access secret from a secret store (deferred — just the seam).
-import { DiInject, DiService, SingleDiToken } from '@distrojs/di';
-import { PROVIDER_ORIGIN_TOKEN, PROVIDERS_TOKEN } from '@distrojs/server-action/server';
-import { ProviderManager, parseProviders } from '@distrojs/provider';
-import type { IProvider, ProviderHandle, ProviderOp } from '@distrojs/provider';
+import { DiInject, DiService, SingleDiToken } from '@mosetta/di';
+import { PROVIDER_ORIGIN_TOKEN, PROVIDERS_TOKEN } from '@mosetta/server-action/server';
+import { ProviderManager, parseProviders } from '@mosetta/provider';
+import type { IProvider, ProviderHandle, ProviderOp } from '@mosetta/provider';
 import { metaPath } from './paths';
 import type { ContentKind } from './model';
 
@@ -116,7 +116,7 @@ export class DevContentTransport implements IContentTransport {
         // fallback for compositions without an env projection: the self-description descriptor
         // (it carries no credentials — against a locked-down dev such a transport can only do
         // what is open)
-        const res = await this.fetchImpl(`${this.origin}/__distrojs__/providers`);
+        const res = await this.fetchImpl(`${this.origin}/__mosetta__/providers`);
         if (!res.ok) throw new ContentTransportError(res.status, `provider descriptor failed: ${res.status} ${await res.text()}`);
         return new ProviderManager(parseProviders(await res.json()), this.fetchImpl);
       })();

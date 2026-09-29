@@ -88,7 +88,7 @@ describe('CLI router/shell build + delivery', () => {
     withApp = await build(path.join(here, 'fixtures', 'renderapp'), { ...nodeBinding, log: () => {} });
     const ssrJs = withApp.fs.get('private/modules/_ns_renderfx_t_ssr_n_main_v_0_0_1/_ns_renderfx_t_ssr_n_main_v_0_0_1.js');
     expect(ssrJs, 'ssr facet emitted per APP module at private/modules/<full-id>/').toBeTruthy();
-    expect(ssrJs.includes('__distrojsPreview') && ssrJs.includes('pageContent'),
+    expect(ssrJs.includes('__mosettaPreview') && ssrJs.includes('pageContent'),
       'the ssr monolith carries the shell (createElement twin of the old ShellRenderer)').toBe(true);
     expect(/export\s*\{[^}]*\bdefault\b|export default/.test(ssrJs), 'universal-glue convention (DEFAULT export)').toBeTruthy();
   });
@@ -110,9 +110,9 @@ describe('CLI router/shell build + delivery', () => {
       const router = await fetch(`${provider.origin}/private/defaultRouter.js`);
       expect(router.status).toBe(200);
       expect((await router.text()).includes('ROUTER_STRATEGIES_TOKEN'), 'canonical router served from provider-private').toBeTruthy();
-      expect((await fetch(`${provider.origin}/__distrojs__/content/router.js`)).status,
+      expect((await fetch(`${provider.origin}/__mosetta__/content/router.js`)).status,
         'no router on the content channel — the zone carries DATA only (provider code decides between 400 and 404)').not.toBe(200);
-      expect((await fetch(`${provider.origin}/__distrojs__/content/config.json`)).status,
+      expect((await fetch(`${provider.origin}/__mosetta__/content/config.json`)).status,
         'no authored config.json → 404 (the runner falls back to the canonical default)').toBe(404);
     } finally {
       provider.watcher.close();

@@ -14,7 +14,7 @@ export const DEFAULT_POPOVER_SIZE: IPopoverSize = { width: 340, height: null };
 export const MIN_POPOVER_WIDTH = 240;
 export const MIN_POPOVER_HEIGHT = 120;
 
-const STORAGE_KEY = 'distrojs:editor:settings-popover-size';
+const STORAGE_KEY = 'mosetta:editor:settings-popover-size';
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 

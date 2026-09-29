@@ -26,7 +26,7 @@ describe('languageOfPath', () => {
 });
 
 describe('handleTranslate', () => {
-  const post = (body: unknown) => new Request('http://x/__distrojs__/translate', { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
+  const post = (body: unknown) => new Request('http://x/__mosetta__/translate', { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
 
   it('answers item by item through the port; refuses bad shapes; 501 without a translator', async () => {
     const ok = await handleTranslate(post({ from: 'en', to: 'ru', items: [{ id: 'x', text: 'Hello' }] }), echoTranslator);
@@ -35,6 +35,6 @@ describe('handleTranslate', () => {
     expect((await handleTranslate(post({ from: 'en', to: 'en', items: [{ id: 'x', text: 'Hello' }] }), echoTranslator)).status).toBe(400);
     expect((await handleTranslate(post({ from: 'en', to: 'ru', items: [] }), echoTranslator)).status).toBe(400);
     expect((await handleTranslate(post({ from: 'en', to: 'ru', items: [{ id: 'x', text: 'Hello' }] }), null)).status).toBe(501);
-    expect((await handleTranslate(new Request('http://x/__distrojs__/translate'), echoTranslator)).status).toBe(405);
+    expect((await handleTranslate(new Request('http://x/__mosetta__/translate'), echoTranslator)).status).toBe(405);
   });
 });

@@ -1,4 +1,4 @@
-// @distrojs/content — the content domain: revisioned pages/prefabs model, zod schema
+// @mosetta/content — the content domain: revisioned pages/prefabs model, zod schema
 // factories (zod injected — zero runtime deps), the content transport seam (dev HTTP / prod S3) and
 // the revision state-machine repository. Web-API clean: safe to import from an isolate, node, or the browser.
 export * from './model';

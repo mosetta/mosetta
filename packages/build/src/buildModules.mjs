@@ -16,7 +16,7 @@ import { mtimeStamp } from './artifactCache.mjs';
 // Every bare specifier (npm AND framework packages) is external — they become
 // import-map-resolved System deps. Relative/absolute imports are bundled into the module.
 // css is NEVER external: rollup consults `external` BEFORE plugin resolveId hooks, and a bare
-// css import ('@distrojs/ui/ui.css') must reach cssIntercept, not the dep closure.
+// css import ('@mosetta/ui/ui.css') must reach cssIntercept, not the dep closure.
 const isExternal = (id) =>
   !id.endsWith('.css') && !id.startsWith('.') && !path.isAbsolute(id) && !id.startsWith('\0');
 
@@ -24,7 +24,7 @@ const isExternal = (id) =>
 // the store's private counterpart; dev DX comes from the dev server's SourceMap response header
 export const sourcemapFor = () => true;
 
-// user hooks: plugins from distro.build.mjs land BEFORE the framework ones (React
+// user hooks: plugins from mosetta.build.mjs land BEFORE the framework ones (React
 // Compiler wants original JSX, an scss plugin must run before cssIntercept), the rollupOptions
 // escape hatch transforms the composed INPUT options (output shape is protocol — not exposed)
 export function userPluginsFor(buildConfig, target, mode) {
@@ -162,10 +162,10 @@ export async function buildModule(fileSystem, mod, { resolver, mode = 'developme
   return { full, descriptor, jsCode: code, map, css, sharedCss, assets: allAssets, watchFiles, rawImports };
 }
 
-/** how `import { defineRootComponentModule } from '@distrojs/react'` looks once bundled */
+/** how `import { defineRootComponentModule } from '@mosetta/react'` looks once bundled */
 const ROOT_DEFINER_RE = /\.defineRootComponentModule\b/;
 
-const VIRTUAL_PROLOG = '\0distrojs-loader-prolog-entry';
+const VIRTUAL_PROLOG = '\0mosetta-loader-prolog-entry';
 
 // identical across modules, roots and rebuilds — built once per mode, but VALIDATED by the
 // mtimes of its own source graph: the dev server process is long-lived, and a checkout (or
@@ -184,7 +184,7 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
     && prologCache.configStamp === (buildConfig?.stamp ?? 'none')
     && mtimeStamp(fileSystem, prologCache.watchFiles) === prologCache.stamp) return prologCache;
   // livereload is BUILD knowledge: the dev prolog itself listens to the provider's SSE
-  // (the dev provider's /__distrojs__/reload endpoint, base — from the envelope), prod is clean
+  // (the dev provider's /__mosetta__/reload endpoint, base — from the envelope), prod is clean
   // by construction; the cross-cutting machinery (verdicts/env/shells) knows nothing about dev
   // mode. The guard — one subscription per realm (as many prologs as script facets).
   // The page's dev companions: SSE reload and the ERROR OVERLAY. The overlay lives here rather
@@ -199,14 +199,14 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
   // the server and fans the news out over a BroadcastChannel; every other realm only listens.
   const livereloadSnippet = mode === 'development'
     ? 'try {\n'
-      + '  if (!globalThis.__distrojsReload) {\n'
-      + '    globalThis.__distrojsReload = true;\n'
+      + '  if (!globalThis.__mosettaReload) {\n'
+      + '    globalThis.__mosettaReload = true;\n'
       + '    var show = function (status) {\n'
-      + "      var id = 'distrojs-dev-overlay';\n"
+      + "      var id = 'mosetta-dev-overlay';\n"
       + '      var node = document.getElementById(id);\n'
       + '      var broken = status && status.ok === false;\n'
       + '      if (!broken) { if (node) node.remove(); return; }\n'
-      + '      if (globalThis.__distrojsOverlayHidden === status.stamp) return;\n'
+      + '      if (globalThis.__mosettaOverlayHidden === status.stamp) return;\n'
       + "      if (!node) { node = document.createElement('div'); node.id = id; document.body.appendChild(node); }\n"
       + "      node.setAttribute('style', 'position:fixed;inset:0;z-index:2147483647;overflow:auto;"
       + "background:rgba(20,20,24,.96);color:#f5f5f5;font:12px/1.5 ui-monospace,monospace;padding:24px');\n"
@@ -216,7 +216,7 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
       + "      node.innerHTML = '<button style=\"position:sticky;top:0;float:right;cursor:pointer\">close</button>"
       + "<pre style=\"white-space:pre-wrap;margin:0\">' + parts.join('\\n\\n') + '</pre>';\n"
       + "      node.querySelector('button').onclick = function () {\n"
-      + '        globalThis.__distrojsOverlayHidden = status.stamp;\n'
+      + '        globalThis.__mosettaOverlayHidden = status.stamp;\n'
       + '        node.remove();\n'
       + '      };\n'
       + '    };\n'
@@ -224,7 +224,7 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
       // the fan-out: news reaches every realm of the origin over the channel, so only the realm
       // holding the lock ever opens a socket. A late-arriving realm asks for the last status
       // instead of fetching it (`ask`), and the leader answers off its own memory
-      + "    var chan = typeof BroadcastChannel === 'function' ? new BroadcastChannel('distrojs-dev') : null;\n"
+      + "    var chan = typeof BroadcastChannel === 'function' ? new BroadcastChannel('mosetta-dev') : null;\n"
       + '    var leading = false;\n'
       + '    var last = null;\n'
       + '    var apply = function (msg) {\n'
@@ -232,14 +232,14 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
       + '      show(msg.status);\n'
       + '    };\n'
       + '    var tell = function (msg) {\n'
-      + '      if (chan) chan.postMessage({ distrojs: true, reload: msg.reload, status: msg.status });\n'
+      + '      if (chan) chan.postMessage({ mosetta: true, reload: msg.reload, status: msg.status });\n'
       + '      apply(msg);\n'
       + '    };\n'
       + '    if (chan) chan.onmessage = function (e) {\n'
       + '      var msg = e.data;\n'
-      + '      if (!msg || !msg.distrojs) return;\n'
+      + '      if (!msg || !msg.mosetta) return;\n'
       + '      if (msg.ask) {\n'
-      + '        if (leading && last) chan.postMessage({ distrojs: true, status: last });\n'
+      + '        if (leading && last) chan.postMessage({ mosetta: true, status: last });\n'
       + '        return;\n'
       + '      }\n'
       + '      apply(msg);\n'
@@ -249,7 +249,7 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
       // never learns about a broken build a whole second late either
       + '    var lead = function () {\n'
       + '      leading = true;\n'
-      + "      var src = new EventSource(new URL('__distrojs__/reload', base).href);\n"
+      + "      var src = new EventSource(new URL('__mosetta__/reload', base).href);\n"
       + '      src.onmessage = function (e) {\n'
       + "        if (e.data === 'reload') tell({ reload: true });\n"
       + '      };\n'
@@ -266,18 +266,18 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
       // then every realm speaks for itself, as it did before
       + "    var locks = typeof navigator === 'object' && navigator ? navigator.locks : null;\n"
       + '    if (chan && locks && typeof locks.request === "function") {\n'
-      + "      locks.request('distrojs-dev-channel', function () {\n"
+      + "      locks.request('mosetta-dev-channel', function () {\n"
       + '        lead();\n'
       + '        return new Promise(function () {});\n'
       + '      }).catch(function () { if (!leading) lead(); });\n'
-      + '      chan.postMessage({ distrojs: true, ask: true });\n'
+      + '      chan.postMessage({ mosetta: true, ask: true });\n'
       + '    } else {\n'
       + '      lead();\n'
       + '    }\n'
       + '  }\n'
       + '} catch (e) { /* dev-only, optional */ }\n'
     : '';
-  const bootstrapEntry = resolver.resolveFramework('@distrojs/runtime/bootstrap');
+  const bootstrapEntry = resolver.resolveFramework('@mosetta/runtime/bootstrap');
   const source =
     `import { installResolverFromPage } from ${JSON.stringify(bootstrapEntry)};\n`
     + `const { base } = installResolverFromPage();\n${livereloadSnippet}`;
@@ -285,7 +285,7 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
     input: VIRTUAL_PROLOG,
     plugins: [
       {
-        name: 'distrojs-loader-prolog',
+        name: 'mosetta-loader-prolog',
         resolveId: (id) => (id === VIRTUAL_PROLOG ? id : null),
         load: (id) => (id === VIRTUAL_PROLOG ? source : null),
       },
@@ -301,7 +301,7 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
     },
   });
   const { output } = await bundle.generate({
-    format: 'iife', name: 'distrojsLoaderProlog', plugins: mode === 'production' ? [minifyChunk(engine)] : [],
+    format: 'iife', name: 'mosettaLoaderProlog', plugins: mode === 'production' ? [minifyChunk(engine)] : [],
   });
   const watchFiles = bundle.watchFiles.slice();
   // the GENERATOR is part of the prolog's graph: the livereload/overlay snippet is authored

@@ -28,7 +28,7 @@ export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 export const MEDIA_PREFIX = 'media/';
 
 /** where the editor asks its host to sign an upload (the host answers it itself) */
-export const MEDIA_UPLOAD_PATH = '/__distrojs__/media/upload';
+export const MEDIA_UPLOAD_PATH = '/__mosetta__/media/upload';
 
 /** raster images and web video only: an svg can carry script, and no page needs one uploaded */
 export function mediaKindOf(type: string): TMediaKind | null {

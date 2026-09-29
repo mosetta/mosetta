@@ -1,10 +1,10 @@
 // Declarative ui node: content comes from node.settings, no events/bindings.
-import { defineComponentModule } from '@distrojs/react';
-import { useSettings } from '@distrojs/react';
-import { Heading, Inline } from '@distrojs/ui';
-import '@distrojs/ui/base.css';
-import '@distrojs/ui/typography.css';
-import '@distrojs/ui/inline.css';
+import { defineComponentModule } from '@mosetta/react';
+import { useSettings } from '@mosetta/react';
+import { Heading, Inline } from '@mosetta/ui';
+import '@mosetta/ui/base.css';
+import '@mosetta/ui/typography.css';
+import '@mosetta/ui/inline.css';
 import { IHeadingSettings } from './headingCommon';
 
 export default defineComponentModule<IHeadingSettings>({

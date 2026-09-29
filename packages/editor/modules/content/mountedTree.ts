@@ -6,14 +6,14 @@
 // What a MountedTree keeps is ONE application: a new spec with the same root hands the running
 // application a new tree (IMountHandle.render), and only a different ROOT — a provider on another
 // binding — or a different element is worth building a new application for.
-import { Errors } from '@distrojs/core';
-import type { DiContainer } from '@distrojs/di';
-import type { IModulesHolder, IMountPreview } from '@distrojs/runtime/client';
-import type { IMountHandle, IRootComponentModule } from '@distrojs/react';
-import type { IModuleTreeNode } from '@distrojs/core';
+import { Errors } from '@mosetta/core';
+import type { DiContainer } from '@mosetta/di';
+import type { IModulesHolder, IMountPreview } from '@mosetta/runtime/client';
+import type { IMountHandle, IRootComponentModule } from '@mosetta/react';
+import type { IModuleTreeNode } from '@mosetta/core';
 
 /** what a HOST shows in place of anything it mounted that failed to render */
-export const HOST_FALLBACK = '_ns_distrojs-editor_t_component_n_hostFallback_v_0_0_1';
+export const HOST_FALLBACK = '_ns_mosetta-editor_t_component_n_hostFallback_v_0_0_1';
 
 export interface IMountSpec {
   /** the root module that will mount this tree — its binding is what actually renders */

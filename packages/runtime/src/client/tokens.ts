@@ -1,5 +1,5 @@
-import { SingleDiToken } from '@distrojs/di';
-import type { Constructable, DiContainer } from '@distrojs/di';
+import { SingleDiToken } from '@mosetta/di';
+import type { Constructable, DiContainer } from '@mosetta/di';
 import { IModule } from './module';
 import type { ISsrRenderChannel } from './headWriter';
 
@@ -58,7 +58,7 @@ export interface IMountPreview {
 /**
  * Previewness as a CONTAINER fact, not a flag smuggled through markup: createAppContainer
  * computes it once per application — the mount option wins (it speaks about this one mounted
- * specimen), the realm mark `__distrojsPreview` covers the whole preview iframe, and everything
+ * specimen), the realm mark `__mosettaPreview` covers the whole preview iframe, and everything
  * else is an ordinary live application (null).
  */
 export const PREVIEW_TYPE_TOKEN = new SingleDiToken<TPreviewType | null>('PREVIEW_TYPE_TOKEN');

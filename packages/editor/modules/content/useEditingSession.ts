@@ -1,15 +1,15 @@
 // Shared by the workbench's smart widgets (bundled per module — the SESSION instance is shared via
-// DI, and the EditingSession class itself lives in the shared @distrojs/content dependency artifact).
+// DI, and the EditingSession class itself lives in the shared @mosetta/content dependency artifact).
 //
 // Touching the session also brings its AUTOSAVE, CONFLICT interceptor, HOTKEYS and CLIPBOARD into
 // being. All are properties of the workbench rather than of any panel: whichever widget renders
 // first creates them, the rest just poke at them, and closing a panel takes nothing with it.
-import { useDi, useDiOptional } from '@distrojs/react';
+import { useDi, useDiOptional } from '@mosetta/react';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
-import { useComponent } from '@distrojs/react';
-import { DI_CONTAINER_TOKEN } from '@distrojs/di';
-import { DOCK_TAB_TOKEN } from '@distrojs/ui';
-import { EditingSession, editingSessionHubOf, ensureEditingSession, IEditingState } from '@distrojs/content';
+import { useComponent } from '@mosetta/react';
+import { DI_CONTAINER_TOKEN } from '@mosetta/di';
+import { DOCK_TAB_TOKEN } from '@mosetta/ui';
+import { EditingSession, editingSessionHubOf, ensureEditingSession, IEditingState } from '@mosetta/content';
 import { ensureEditingAutosave } from './editingAutosave';
 import { ensureEditingHotkeys } from './editingHotkeys';
 import { ensureEditingClipboard } from './editingClipboard';

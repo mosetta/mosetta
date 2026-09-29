@@ -189,7 +189,7 @@ describe('providersFromSingleOrigin: the single-origin formula (dev descriptor =
 
   it('content is writable through the S3 entry; the client projection is public-code only', () => {
     expect(manager.pick('content', 'put')!.urlFor('config.json'))
-      .toBe('http://127.0.0.1:3000/__distrojs_s3__/content/config.json');
+      .toBe('http://127.0.0.1:3000/__mosetta_s3__/content/config.json');
     const client = clientProjection(providersFromSingleOrigin('http://x/'));
     expect(client.map((p) => p.store)).toEqual(['public-code']);
   });
@@ -202,7 +202,7 @@ describe('providersFromSingleOrigin: the single-origin formula (dev descriptor =
 describe('SigV4: one implementation for signing and verification', () => {
   const creds = { accessKeyId: 'DEVR1234', secretAccessKey: 'topsecret' };
   const lookup = (id: string) => (id === creds.accessKeyId ? creds.secretAccessKey : null);
-  const URL_ = 'http://127.0.0.1:3000/__distrojs_s3__/content/?prefix=pages%2Fpublished%2F';
+  const URL_ = 'http://127.0.0.1:3000/__mosetta_s3__/content/?prefix=pages%2Fpublished%2F';
 
   async function signed(method: string, url: string, body?: string, now = new Date()) {
     const headers = await signRequest({ method, url, credentials: creds, body, now });
@@ -211,7 +211,7 @@ describe('SigV4: one implementation for signing and verification', () => {
 
   it('roundtrip: a signed request passes verification (with query and with body)', async () => {
     expect(await verifyRequest(await signed('GET', URL_), lookup)).toEqual({ accessKeyId: creds.accessKeyId });
-    const put = await signed('PUT', 'http://127.0.0.1:3000/__distrojs_s3__/content/pages/home/versions/1.json', '{"a":1}');
+    const put = await signed('PUT', 'http://127.0.0.1:3000/__mosetta_s3__/content/pages/home/versions/1.json', '{"a":1}');
     expect(await verifyRequest(put, lookup)).toEqual({ accessKeyId: creds.accessKeyId });
   });
 
@@ -228,7 +228,7 @@ describe('SigV4: one implementation for signing and verification', () => {
     const url = handle.urlFor('pages/published/%2F~home~1');
     expect(await verifyRequest(await signed('PUT', url, '{}'), lookup)).toEqual({ accessKeyId: creds.accessKeyId });
     // a URL that arrived with the parser's own encoding (a space as %20) verifies the same way
-    expect(await verifyRequest(await signed('GET', 'http://x/__distrojs_s3__/content/media/my%20photo.png'), lookup))
+    expect(await verifyRequest(await signed('GET', 'http://x/__mosetta_s3__/content/media/my%20photo.png'), lookup))
       .toEqual({ accessKeyId: creds.accessKeyId });
   });
 
@@ -236,7 +236,7 @@ describe('SigV4: one implementation for signing and verification', () => {
     const pool = new Uint8Array(64).fill(7);
     const view = pool.subarray(10, 18); // eight bytes with a byteOffset: `.slice().buffer` would be the pool
     view.set([137, 80, 78, 71, 13, 10, 26, 10]);
-    const url = 'http://x/__distrojs_s3__/public-code/media/a.png';
+    const url = 'http://x/__mosetta_s3__/public-code/media/a.png';
     const headers = await signRequest({ method: 'PUT', url, credentials: creds, body: view });
     const request = new Request(url, { method: 'PUT', body: new Uint8Array(view), headers: { ...headers } });
     expect(await verifyRequest(request, lookup)).toEqual({ accessKeyId: creds.accessKeyId });
@@ -244,7 +244,7 @@ describe('SigV4: one implementation for signing and verification', () => {
 
   it('foreign key, tampered body and expired signature are all rejected', async () => {
     expect(await verifyRequest(await signed('GET', URL_), () => null)).toBeNull();
-    const swapped = await signed('PUT', 'http://x/__distrojs_s3__/content/pages/a/versions/1.json', '{"a":1}');
+    const swapped = await signed('PUT', 'http://x/__mosetta_s3__/content/pages/a/versions/1.json', '{"a":1}');
     const tampered = new Request(swapped.url, { method: 'PUT', body: '{"a":2}', headers: swapped.headers });
     expect(await verifyRequest(tampered, lookup)).toBeNull();
     const old = await signed('GET', URL_, undefined, new Date(Date.now() - 16 * 60 * 1000));
@@ -260,7 +260,7 @@ describe('SigV4: one implementation for signing and verification', () => {
     }) as typeof fetch;
     const keyed = new ProviderManager([{
       name: 'dev', store: 'content', intent: 'read-write',
-      connector: { transport: 's3', endpoint: 'http://127.0.0.1:3000/__distrojs_s3__/', bucket: 'content', credentials: creds },
+      connector: { transport: 's3', endpoint: 'http://127.0.0.1:3000/__mosetta_s3__/', bucket: 'content', credentials: creds },
     }], capture);
     await keyed.pick('content', 'list')!.list('pages/published/');
     expect(await verifyRequest(seen!, lookup)).toEqual({ accessKeyId: creds.accessKeyId });

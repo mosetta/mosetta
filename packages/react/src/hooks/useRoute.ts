@@ -1,4 +1,4 @@
-import type { IRouteMatch } from '@distrojs/core';
+import type { IRouteMatch } from '@mosetta/core';
 import { usePageValue } from './usePage';
 
 const selectRoute = (page: { route?: IRouteMatch }): IRouteMatch | null => page.route ?? null;

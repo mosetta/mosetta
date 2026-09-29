@@ -18,8 +18,8 @@ import assert from 'node:assert';
 import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDev } from '../../../cli/src/dev.mjs';
-import { installResolver } from '@distrojs/runtime/resolver';
-import { createModuleLoader } from '@distrojs/runtime/module-loader';
+import { installResolver } from '@mosetta/runtime/resolver';
+import { createModuleLoader } from '@mosetta/runtime/module-loader';
 import { freePort } from '../harness/freePort.mjs';
 import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
@@ -28,9 +28,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..', '..', '..', '..', 'apps', 'online-store');
 const distro = path.join(root, 'dist', 'public');
 const require = createRequire(import.meta.url);
-const HEADING = '_ns_distrojs-ui_t_component_n_heading_v_0_0_1';
-const TEXT = '_ns_distrojs-ui_t_component_n_text_v_0_0_1';
-const HOLDER = '__distrojsModules__';
+const HEADING = '_ns_mosetta-ui_t_component_n_heading_v_0_0_1';
+const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
+const HOLDER = '__mosettaModules__';
 
 describe('workbench e2e (draft → insert → configure → preview → autosave → publish)', () => {
   let contentRoot = '';
@@ -93,7 +93,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     agentPort = null;
     agentCommands.length = 0;
     const greeting = new dom.window.Event('message');
-    greeting.data = { distrojs: 'distrojs:preview-hello', protocol: 1 };
+    greeting.data = { mosetta: 'mosetta:preview-hello', protocol: 1 };
     greeting.origin = dom.window.location.origin;
     // the greeting must come FROM the canvas's own frame: with several canvases possible, the
     // editor only listens to its own contentWindow — so the fake presents exactly that, with
@@ -123,7 +123,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     const WORKER_ORIGIN = `http://127.0.0.1:${PORT}`;
 
     // isolated content: one page 'sandbox' with a single published empty revision — the UI does the rest
-    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-workbench-'));
+    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-workbench-'));
     fs.mkdirSync(path.join(contentRoot, 'pages', 'sandbox', 'versions'), { recursive: true });
     fs.writeFileSync(
       path.join(contentRoot, 'pages', 'sandbox', 'page.json'),
@@ -138,11 +138,11 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       // section, not inline with the default-slot ones
       children: [{
         id: 'card',
-        reference: '_ns_distrojs-ui_t_component_n_card_v_0_0_1',
+        reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_1',
         settings: { title: 'Card', description: '' },
         children: [{
           id: 'badge',
-          reference: '_ns_distrojs-ui_t_component_n_text_v_0_0_1',
+          reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_1',
           slot: 'footer',
           settings: {},
           children: [],
@@ -162,7 +162,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       fallback: '_ns_online-store_t_component_n_fallback_v_0_0_1',
       children: [{
         id: 'meta-dock',
-        reference: '_ns_distrojs-ui_t_component_n_dock_v_0_0_1',
+        reference: '_ns_mosetta-ui_t_component_n_dock_v_0_0_1',
         settings: { storageKey: 'meta', panels: [{ id: 'a', child: 'meta-a', title: 'A', dock: 'center' }] },
         children: [],
       }],
@@ -262,7 +262,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       ?.closest('.dv-groupview')?.classList.contains('dv-active-group') === true;
     // the arrangement put TREE over the pages tab (top-left row): only the active tab renders,
     // so the pages panel must be brought forward again — the same click a user would make
-    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'pages' } }));
+    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'pages' } }));
     // the draft row arrives with the pages panel's refetch — under full-suite load it can lag
     // behind the session that the previous test already observed
     await expandRoute('sandbox');
@@ -291,7 +291,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // matched in parts: jsdom's selector engine does not handle "&" inside an exact attribute match
     await until('canvas shows the preview iframe', () =>
       q(`[data-canvas="sandbox"] iframe[data-preview-src^="/sandbox?previewToken=sandbox.${draftId}"]`
-        + '[data-preview-src$="editorBridge=_ns_distrojs-editor_t_component_n_previewBridge_v_0_0_1"]') !== null);
+        + '[data-preview-src$="editorBridge=_ns_mosetta-editor_t_component_n_previewBridge_v_0_0_1"]') !== null);
     // and the pointer-transparent overlay it draws selection on, still empty (no agent report yet)
     expect(q('[data-canvas="sandbox"] .canvas-view__overlay'), 'selection overlay layer present').toBeTruthy();
   });
@@ -361,14 +361,14 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
   it('block picker: a provider branch folds away, and remembers being folded', async () => {
     await openPicker();
-    const branch = '[data-branch="distrojs-ui@0.0.1"]';
+    const branch = '[data-branch="mosetta-ui@0.0.1"]';
     expect(inPicker(`${branch} [data-component="${HEADING}"]`), 'the branch starts open').toBeTruthy();
     click(inPicker(`${branch} [data-action="toggle-branch"]`));
     await until('the branch folded', () => inPicker(`${branch} [data-component="${HEADING}"]`) === null);
     expect(inPicker(`${branch}[data-collapsed]`), 'and says so').toBeTruthy();
     // an arrangement of the workbench, like the dock's own layout — never content
-    expect(dom.window.localStorage.getItem('distrojs-editor:palette-collapsed'))
-      .toContain('distrojs-ui@0.0.1');
+    expect(dom.window.localStorage.getItem('mosetta-editor:palette-collapsed'))
+      .toContain('mosetta-ui@0.0.1');
     click(inPicker(`${branch} [data-action="toggle-branch"]`));
     await until('and opens again', () => inPicker(`${branch} [data-component="${HEADING}"]`) !== null);
     await closePicker();
@@ -404,7 +404,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(bubble().getAttribute('data-component-preview')).toBe(HEADING);
     // …and it is inside a scope host of the module that shows it: a module's css is scoped to its
     // class, and markup portalled onto the body would otherwise arrive with no styles at all
-    expect(bubble().closest('._ns_distrojs-editor_t_component_n_canvas_v_0_0_1'),
+    expect(bubble().closest('._ns_mosetta-editor_t_component_n_canvas_v_0_0_1'),
       'the portal carries the module scope its css is written against').toBeTruthy();
 
     // the SAME application serves the next row — the tree is handed over, not mounted again
@@ -419,7 +419,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     // a preview is DECLARED: a module whose editor facet names none — or that has no editor facet
     // at all — shows nothing, rather than a guess at how it looks alone
-    const plainRow = inPicker('[data-component="_ns_distrojs-editor_t_component_n_canvas_v_0_0_1"]');
+    const plainRow = inPicker('[data-component="_ns_mosetta-editor_t_component_n_canvas_v_0_0_1"]');
     expect(plainRow.getAttribute('data-has-editor'), 'the canvas ships no editor facet').toBe('false');
     plainRow.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 400)); // twice the hold, and then some
@@ -560,8 +560,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // multi-selection (the substrate of copy/paste): same hover, same click, same tree — in
     // yellow. The modes are exclusive in the SESSION, so canvas and tree agree by construction.
     await connectFakePreview([], [
-      { id: 'card', reference: '_ns_distrojs-ui_t_component_n_card_v_0_0_1', depth: 0, x: 10, y: 10, width: 300, height: 200 },
-      { id: 'node-1', reference: '_ns_distrojs-ui_t_component_n_heading_v_0_0_1', depth: 1, x: 20, y: 40, width: 100, height: 40 },
+      { id: 'card', reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_1', depth: 0, x: 10, y: 10, width: 300, height: 200 },
+      { id: 'node-1', reference: '_ns_mosetta-ui_t_component_n_heading_v_0_0_1', depth: 1, x: 20, y: 40, width: 100, height: 40 },
     ]);
     // the owner's example starts from an ordinary blue selection…
     agentPort.postMessage({ t: 'pick', nodeId: 'card' });
@@ -653,7 +653,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the copy button lights up with the pick', () => q('[data-test-id="canvas-copy-button"]').disabled === false);
     expect(q('[data-test-id="canvas-paste-button"]').disabled, 'paste is offered — a draft is open').toBe(false);
     click(q('[data-test-id="canvas-copy-button"]'));
-    await until('the clipboard holds the envelope', () => clipText.includes('distrojs:blocks'));
+    await until('the clipboard holds the envelope', () => clipText.includes('mosetta:blocks'));
     const notice = (kind) => dom.window.document.querySelector(`[data-test-id="notice"][data-notice-kind="${kind}"]`);
     expect(notice('copy')?.textContent, 'the copy got its receipt in the corner').toContain('Copied 1 block');
     const envelope = JSON.parse(clipText);
@@ -787,7 +787,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   });
 
   it('the selection carries its own delete — the root does not', async () => {
-    const box = (id) => ({ id, reference: '_ns_distrojs-ui_t_component_n_text_v_0_0_1', depth: 1, x: 20, y: 40, width: 200, height: 120 });
+    const box = (id) => ({ id, reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_1', depth: 1, x: 20, y: 40, width: 200, height: 120 });
     // the geometry of both, so either can be the selected one without another conversation (a save
     // re-keys the frame, and the boxes of the realm that is gone go with it)
     await connectFakePreview([], [box('sandbox'), box('badge')]);
@@ -820,7 +820,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // a narrow first block: hung off ITS right edge, the control lands in the far top corner with
     // its label unfolding off the screen — the place belongs to the page, so it takes the page's side
     await connectFakePreview([], [
-      { id: 'card', reference: '_ns_distrojs-ui_t_component_n_card_v_0_0_1', depth: 0, x: 20, y: 0, width: 120, height: 60 },
+      { id: 'card', reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_1', depth: 0, x: 20, y: 0, width: 120, height: 60 },
     ]);
     await until('the page offers its ends', () => q('[data-add-offer="page:start"]') !== null);
     const anchorOf = (key) => Number(/translate\((-?[\d.]+)px/.exec(q(`[data-add-offer="${key}"]`).getAttribute('style'))[1]);
@@ -892,7 +892,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('and keeps reaching it', () => savedNode()?.settings?.text === 'Hello Distro');
 
     // bring it back for the tests after this one (the dock re-creates a closed panel on request)
-    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'tree' } }));
+    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'tree' } }));
     await until('the tree panel is back', () => q('[data-tree]') !== null);
   });
 
@@ -943,7 +943,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // runner → router isolate → verdict → ssr isolate)
     const previewHtml = await (await fetch(`/sandbox?previewToken=sandbox.${draftId}`)).text();
     expect(previewHtml.includes('Hello Distro'), 'preview shell embeds the saved draft doc').toBe(true);
-    expect(previewHtml.includes('__distrojsPreview'), 'preview shell carries the realm mark').toBe(true);
+    expect(previewHtml.includes('__mosettaPreview'), 'preview shell carries the realm mark').toBe(true);
     expect(previewHtml.includes('/system.js') && previewHtml.includes('systemjs-module'),
       'preview shell boots the real runtime (script-facet loader + entries)').toBe(true);
     expect(previewHtml.includes('EventSource'), 'no livereload inside the preview shell').toBe(false);
@@ -1031,7 +1031,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       .find((id) => id !== draftId);
     expect(otherId, 'the pre-fork draft is still listed on disk').toBeTruthy();
 
-    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'pages' } }));
+    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'pages' } }));
     await expandRoute('sandbox');
     await until('the other draft row is listed', () => q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`) !== null);
     click(q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`));
@@ -1043,7 +1043,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // bring the FIRST canvas forward — the tree follows back: a session per canvas, the ACTIVE
     // one speaks (dock-focus rather than a synthetic tab click: dockview activates tabs on
     // pointerdown, which jsdom cannot fake faithfully)
-    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'canvas' } }));
+    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'canvas' } }));
     await until('the tree follows back to the first canvas', () => rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
 
     // …and the address bar knows both open drafts — the reload story starts here
@@ -1061,7 +1061,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // A workbench that still DOCKS a settings panel keeps the forms there (the canvas popover
     // steps aside while one is mounted) — the panel is the host whose anchor spans canvases, so
     // this scenario opens it the way an author would: arranged beside the canvas.
-    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-arrange', { detail: { primary: 'canvas', companions: ['tree', 'palette', 'settings'] } }));
+    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-arrange', { detail: { primary: 'canvas', companions: ['tree', 'palette', 'settings'] } }));
     await until('the settings panel is docked', () => [...rootEl.querySelectorAll('.dv-tab')].some((t) => t.textContent === 'Settings'));
     await until('the canvas popover stepped aside for it', () => q('[data-test-id="canvas-settings"]') === null);
     // Canvas 1 is on screen (the previous test focused it back); pick node-1 in ITS session
@@ -1071,7 +1071,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     // bring the SECOND canvas forward the user's way — edit on its (already open) draft finds
     // the tab; the ACTIVE session switches with it, and the tree follows…
-    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'pages' } }));
+    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'pages' } }));
     await expandRoute('sandbox');
     await until('the other draft row is listed', () => q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`) !== null);
     click(q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`));
@@ -1098,7 +1098,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     // ONE blue block per workspace: back in the first canvas, it sees the anchor living in the
     // second and SURRENDERS its own blue selection — quietly, without stealing the anchor back
-    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'canvas' } }));
+    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'canvas' } }));
     await until('the tree follows the first canvas back', () => rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
     await until('its blue selection surrendered to the pick in the second', () => q('[data-node-id][data-selected]') === null);
     expect(q(`[data-settings-form="node-1"][data-settings-draft="${otherId}"]`),
@@ -1128,14 +1128,14 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     const canvasTabs = () => [...rootEl.querySelectorAll('.dv-tab')].filter((t) => t.textContent.startsWith('Canvas'));
     expect(canvasTabs().length, 'two busy canvases to start from').toBe(2);
 
-    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'pages' } }));
+    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'pages' } }));
     await expandRoute('meta');
     click(q('[data-page="meta"] [data-rev="1"] [data-action="duplicate"]'));
     await until('a THIRD canvas appeared', () => canvasTabs().length === 3);
     await until('the tree follows the fresh draft of the other page', () => rootEl.innerHTML.includes('meta · '));
 
     // the first canvas still holds its own sandbox draft — nothing was evicted
-    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'canvas' } }));
+    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'canvas' } }));
     await until('the first canvas still shows ITS draft', () => rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
 
     // tidy: the extra canvases leave the story the way a user would take them out
@@ -1160,7 +1160,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   it('publish: edited page went live', async () => {
     // publish the draft → it becomes version 2, live flips on disk, the list refetches itself
     // (the pages tab first: it sits behind the tree in the top-left row)
-    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'pages' } }));
+    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'pages' } }));
     await expandRoute('sandbox');
     await until('the (forked) draft row is listed', () =>
       q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="publish"]`) !== null);
@@ -1179,7 +1179,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the canvas reopened the draft as the published revision', () =>
       rootEl.innerHTML.includes('published r2 — read-only'));
     // …and its settings LOOK read-only: a block picked there shows its form disabled, every control
-    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'tree' } }));
+    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'tree' } }));
     await until('the tree shows the revision', () => q('[data-node-id="node-1"]') !== null);
     click(q('[data-node-id="node-1"]'));
     await until('the revision\'s form is mounted', () => q('[data-settings-form="node-1"] textarea[data-field="text"]') !== null);
@@ -1246,7 +1246,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // the dock renders LIVE (iframe isolation makes self-instantiation safe; the observed
     // absence of recursion), and the chain is broken at exactly ONE point: the canvas inside
     // the preview realm refuses to spawn a nested preview (no iframe-in-iframe)
-    dom.window.__distrojsPreview = true;
+    dom.window.__mosettaPreview = true;
     const previewRootEl = globalThis.document.createElement('div');
     previewRootEl.id = 'preview-root';
     previewRootEl.setAttribute('data-modules-holder', HOLDER);
@@ -1258,7 +1258,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       children: [
         {
           id: 'meta-dock',
-          reference: '_ns_distrojs-ui_t_component_n_dock_v_0_0_1',
+          reference: '_ns_mosetta-ui_t_component_n_dock_v_0_0_1',
           settings: {
             storageKey: 'meta',
             panels: [
@@ -1267,7 +1267,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
             ],
           },
           children: [
-            { id: 'meta-canvas', reference: '_ns_distrojs-editor_t_component_n_canvas_v_0_0_1', children: [] },
+            { id: 'meta-canvas', reference: '_ns_mosetta-editor_t_component_n_canvas_v_0_0_1', children: [] },
           ],
         },
       ],
@@ -1276,6 +1276,6 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(previewRootEl.innerHTML.includes('dv-tab'), 'dockview tabs mounted inside the preview').toBe(true);
     await until('canvas stub breaks the chain', () => previewRootEl.querySelector('[data-canvas-preview-stub]') !== null);
     expect(previewRootEl.querySelectorAll('iframe').length, 'no nested preview iframe — the ONLY breaker').toBe(0);
-    dom.window.__distrojsPreview = false;
+    dom.window.__mosettaPreview = false;
   });
 });

@@ -1,4 +1,4 @@
-import { defineComponentModule } from '@distrojs/react';
+import { defineComponentModule } from '@mosetta/react';
 import { NOTE } from './note.magic';
 import info from './info.txt';
 

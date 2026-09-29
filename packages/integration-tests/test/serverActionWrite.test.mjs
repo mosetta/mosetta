@@ -13,7 +13,7 @@ import { nodeBinding } from './harness/buildBinding.mjs';
 import { freePort } from './harness/freePort.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const root = path.join(here, 'fixtures', 'sawrite'); // build root (resolves @distrojs/server-action)
+const root = path.join(here, 'fixtures', 'sawrite'); // build root (resolves @mosetta/server-action)
 const FULL = '_ns_sa_t_server_n_store_v_0_0_1';
 
 describe('server-action write path (stage 3/4)', () => {
@@ -22,7 +22,7 @@ describe('server-action write path (stage 3/4)', () => {
   let port = 0;
 
   beforeAll(async () => {
-    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-content-')); // writes land here (temp)
+    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-content-')); // writes land here (temp)
     port = await freePort();
     // ONE port: dev boots a workerd that serves both rendering and the content
     // channel — no separate provider or manual spawn anymore
@@ -38,7 +38,7 @@ describe('server-action write path (stage 3/4)', () => {
   // 1) providers descriptor: "writable" is no longer a flag — the editor looks for a
   // content provider with read-write intent (the put operation)
   it('providers descriptor: content is read-write over s3', async () => {
-    const providers = await (await fetch(`${dev.origin}/__distrojs__/providers`)).json();
+    const providers = await (await fetch(`${dev.origin}/__mosetta__/providers`)).json();
     const content = providers.find((p) => p.store === 'content');
     expect(content?.intent, 'dev declares a writable content provider').toBe('read-write');
     expect(content?.connector.transport, 'content travels over the S3 entry').toBe('s3');

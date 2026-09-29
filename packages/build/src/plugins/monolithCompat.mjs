@@ -2,7 +2,7 @@ import { builtinModules, path } from '../nodeApi.mjs';
 
 /**
  * Monolith compatibility with workerd — the FRAMEWORK DEFAULTS of packing: everything that used
- * to be a "recipe" in the platform's distro.build.mjs lives here in one place and works for any
+ * to be a "recipe" in the platform's mosetta.build.mjs lives here in one place and works for any
  * server facet. None of it requires node — the shims are generated as virtual modules.
  *
  * What and why:
@@ -23,7 +23,7 @@ import { builtinModules, path } from '../nodeApi.mjs';
  *    the action puts the DECLARED wasm module. Goes away once upstream adds a parameter.
  */
 
-const SHIM_NAMESPACE = 'distrojs-node-shim';
+const SHIM_NAMESPACE = 'mosetta-node-shim';
 // there is nothing esbuild can turn a `require()` of an external module into ("Dynamic require
 // is not supported"), so `node:*` require calls also go to the shim — it gives a STATIC binding;
 // `node:*` import declarations stay external (workerd provides them)
@@ -34,7 +34,7 @@ const ROLLUP_WASM_URL_RE = /void 0===(\w+)&&\(\1=new URL\("bindings_wasm_bg\.was
 
 export function monolithCompat(fileSystem, resolver) {
   return {
-    name: 'distrojs-monolith-compat',
+    name: 'mosetta-monolith-compat',
     setup(build) {
       build.onResolve({ filter: BARE_BUILTINS_RE }, (args) => ({
         path: args.path,

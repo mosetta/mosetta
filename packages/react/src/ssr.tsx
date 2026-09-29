@@ -1,6 +1,6 @@
-// @distrojs/react/ssr — the REACT half of a server render: `export default defineSsrModule()`.
+// @mosetta/react/ssr — the REACT half of a server render: `export default defineSsrModule()`.
 //
-// Everything dialect-specific lives here, and nothing else does. The engine (@distrojs/server/ssr)
+// Everything dialect-specific lives here, and nothing else does. The engine (@mosetta/server/ssr)
 // knows which artifacts enter the isolate and how they link, how the head channel counts, what a
 // preview token means and what a shell must carry; it hands all of that over as DATA. This file
 // knows how to make an element, how to hold the head open until the body settles, and how to turn
@@ -17,9 +17,9 @@ import * as react from 'react';
 import * as jsxRuntime from 'react/jsx-runtime';
 import * as reactDom from 'react-dom/server.edge';
 import { renderToReadableStream } from 'react-dom/server.edge';
-import { createSsrModule } from '@distrojs/server/ssr';
-import { FULL_APP_PREVIEW } from '@distrojs/runtime/client';
-import type { IShellRequest, ISsrModule } from '@distrojs/server/ssr';
+import { createSsrModule } from '@mosetta/server/ssr';
+import { FULL_APP_PREVIEW } from '@mosetta/runtime/client';
+import type { IShellRequest, ISsrModule } from '@mosetta/server/ssr';
 
 const raw = (html: string) => ({ dangerouslySetInnerHTML: { __html: html } });
 
@@ -39,7 +39,7 @@ function headTagsElement(request: IShellRequest) {
     // the key attribute lets the browser twin (DomHeadWriter) UPSERT over these tags
     return request.headTags().map(([key, entry]) => createElement(entry.tag, {
       key,
-      'data-distro-head-key': key,
+      'data-mosetta-head-key': key,
       ...entry.attributes,
       ...(entry.html !== undefined ? raw(entry.html) : {}),
     }));
@@ -54,7 +54,7 @@ function shellElement(request: IShellRequest) {
   // the page's own words in the head (react escapes them): the title a tab and a search result
   // show, the description a result shows under it; the rest of the head is the SEO feature's
   const meta = (envelope as { meta?: { title?: unknown; description?: unknown } }).meta;
-  const title = typeof meta?.title === 'string' && meta.title ? meta.title : 'distrojs';
+  const title = typeof meta?.title === 'string' && meta.title ? meta.title : 'mosetta';
   const description = typeof meta?.description === 'string' && meta.description ? meta.description : null;
   // #pageContent and the boot scripts are NOT here: the engine appends them at the end of <body>
   // once the render finished, so the envelope carries what every node declared it ships
@@ -90,7 +90,7 @@ function shellElement(request: IShellRequest) {
       headTagsElement(request),
       // the flag must exist BEFORE any boot script runs — ModuleTreeRoot reads it to wrap the tree
       // in ProvidePreview (the whole iframe realm is a preview)
-      preview ? createElement('script', raw('window.__distrojsPreview=true')) : null,
+      preview ? createElement('script', raw('window.__mosettaPreview=true')) : null,
     ),
     createElement('body', null, createElement('div', { id: 'root' }, appElement)),
   );

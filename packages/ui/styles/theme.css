@@ -1,4 +1,4 @@
-/* @distrojs/ui theme + SCOPED preflight . Everything lives under .dui-root —
+/* @mosetta/ui theme + SCOPED preflight . Everything lives under .dui-root —
  * NO global selectors: the editor shares one document with the page being edited, and a global
  * reset would pollute foreign protocol space. Components must render inside a .dui-root element. */
 

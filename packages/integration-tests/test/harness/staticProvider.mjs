@@ -60,8 +60,8 @@ const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers
 // content-public one, and the router monolith lives there.
 function keyFor(p) {
   if (p.startsWith('/private/')) return `private/${p.slice('/private/'.length)}`;
-  if (p.startsWith('/__distrojs__/content/')) return `content-private/${p.slice('/__distrojs__/content/'.length)}`;
-  if (p.startsWith('/__distrojs__/')) return `content-public/${p.slice('/__distrojs__/'.length)}`;
+  if (p.startsWith('/__mosetta__/content/')) return `content-private/${p.slice('/__mosetta__/content/'.length)}`;
+  if (p.startsWith('/__mosetta__/')) return `content-public/${p.slice('/__mosetta__/'.length)}`;
   return `public/${p.slice(1)}`;
 }
 
@@ -112,8 +112,8 @@ export async function startStaticProvider({ root, port, contentRoot, fileSystem,
     // S3 form of the content store: the runner reads config.json; the projected router strategy
     // reads publication markers via listing and documents (including preview drafts) by source
     // keys. Writes and revision rules still do NOT move here.
-    if (p.startsWith('/__distrojs_s3__/content/')) {
-      const rest = p.slice('/__distrojs_s3__/content/'.length);
+    if (p.startsWith('/__mosetta_s3__/content/')) {
+      const rest = p.slice('/__mosetta_s3__/content/'.length);
       const query = new URL(req.url, 'http://localhost').searchParams;
       if (!rest || rest.endsWith('/') || query.has('prefix')) {
         const prefix = query.get('prefix') ?? rest;
@@ -137,10 +137,10 @@ export async function startStaticProvider({ root, port, contentRoot, fileSystem,
     }
 
     // published pages: the route table and revision documents
-    if (p === '/__distrojs__/pages/published/') {
+    if (p === '/__mosetta__/pages/published/') {
       return send(200, { 'Content-Type': CTYPES['.json'] }, JSON.stringify(publishedKeysFrom(pageEntities())));
     }
-    const publishedDoc = /^\/__distrojs__\/pages\/([a-z][A-Za-z0-9]*)\/([1-9][0-9]*)\.json$/.exec(p);
+    const publishedDoc = /^\/__mosetta__\/pages\/([a-z][A-Za-z0-9]*)\/([1-9][0-9]*)\.json$/.exec(p);
     if (publishedDoc) {
       const [, name, rev] = publishedDoc;
       const meta = readJson(path.join(sourceRoot, 'pages', name, 'page.json'));
@@ -148,7 +148,7 @@ export async function startStaticProvider({ root, port, contentRoot, fileSystem,
       const doc = readJson(path.join(sourceRoot, 'pages', name, 'versions', `${rev}.json`));
       return doc ? send(200, { 'Content-Type': CTYPES['.json'] }, JSON.stringify(doc)) : send(404, { 'Content-Type': 'text/plain' }, 'not found');
     }
-    if (p === '/__distrojs__/content/config.json') {
+    if (p === '/__mosetta__/content/config.json') {
       const cfg = readJson(path.join(root, 'config.json'));
       return cfg ? send(200, { 'Content-Type': CTYPES['.json'] }, JSON.stringify(cfg)) : send(404, { 'Content-Type': 'text/plain' }, 'no app config');
     }
@@ -166,7 +166,7 @@ export async function startStaticProvider({ root, port, contentRoot, fileSystem,
     if (key.startsWith('content-public/') && key.endsWith('.js')) {
       const rel = key.slice('content-public/'.length);
       if (builder.getState().fs.get(`content-private/${rel}.map`) !== undefined) {
-        headers.SourceMap = `/__distrojs__/content/${rel}.map`;
+        headers.SourceMap = `/__mosetta__/content/${rel}.map`;
       }
     }
     const etag = etagOf(key, file);

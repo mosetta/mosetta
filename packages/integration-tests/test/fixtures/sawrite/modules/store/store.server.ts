@@ -2,7 +2,7 @@ import {
   CONTENT_REPOSITORY_TOKEN,
   ContentRepository,
   DevContentTransport,
-} from '@distrojs/content';
+} from '@mosetta/content';
 import {
   DiInject,
   DiServerAction,
@@ -10,7 +10,7 @@ import {
   ICreateSchema,
   IServerActionPayload,
   ServerAction,
-} from '@distrojs/server-action/server';
+} from '@mosetta/server-action/server';
 import { savePageToken } from './storeCommon';
 
 // Writes a page into the source folder — the isolate has no disk, so the content repository delegates

@@ -3,8 +3,8 @@
 // workbench like the autosave and the hotkeys, and deliberately PLAIN DOM: no panel may own the
 // layer (panels close), and a service that draws its own fixed container on the body needs no
 // react host and no module-scoped css — one injected style tag, prefixed class names.
-import { DiContainer, SingleDiToken } from '@distrojs/di';
-import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
+import { DiContainer, SingleDiToken } from '@mosetta/di';
+import { PREVIEW_TYPE_TOKEN } from '@mosetta/runtime/client';
 
 export type TNoticeKind = 'copy' | 'cut' | 'paste' | 'undo' | 'redo' | 'move' | 'fork';
 
@@ -31,15 +31,15 @@ const ICONS: Record<TNoticeKind, string> = {
 };
 
 const STYLE = `
-.distrojs-notices { position: fixed; top: 12px; right: 12px; z-index: 2147483100; display: flex;
+.mosetta-notices { position: fixed; top: 12px; right: 12px; z-index: 2147483100; display: flex;
   flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
-.distrojs-notice { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 6px;
+.mosetta-notice { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 6px;
   background: #27272a; color: #ffffff; font: 13px/18px ui-sans-serif, system-ui, sans-serif;
   box-shadow: 0 4px 12px rgb(0 0 0 / 15%); opacity: 0; transform: translateY(-6px);
   transition: opacity 0.2s ease, transform 0.2s ease; }
-.distrojs-notice--shown { opacity: 1; transform: translateY(0); }
-.distrojs-notice__icon { display: flex; }
-.distrojs-notice__icon svg { width: 14px; height: 14px; display: block; }
+.mosetta-notice--shown { opacity: 1; transform: translateY(0); }
+.mosetta-notice__icon { display: flex; }
+.mosetta-notice__icon svg { width: 14px; height: 14px; display: block; }
 `;
 
 /** "Copied 2 blocks" and its kin — the counts every clipboard notice speaks in */
@@ -52,11 +52,11 @@ export class EditingNotices {
 
   show(kind: TNoticeKind, text: string): void {
     const toast = document.createElement('div');
-    toast.className = 'distrojs-notice';
+    toast.className = 'mosetta-notice';
     toast.setAttribute('data-test-id', 'notice');
     toast.setAttribute('data-notice-kind', kind);
     const icon = document.createElement('span');
-    icon.className = 'distrojs-notice__icon';
+    icon.className = 'mosetta-notice__icon';
     icon.setAttribute('aria-hidden', 'true');
     icon.innerHTML = ICONS[kind];
     const label = document.createElement('span');
@@ -66,9 +66,9 @@ export class EditingNotices {
     // the shown class lands a frame later, so the slide-in transition has a state to start from.
     // The WINDOW's rAF, not the bare global: this service runs wherever the workbench realm is
     // mounted, and a bare name resolves against the module's own realm (node in the jsdom e2e)
-    window.requestAnimationFrame(() => toast.classList.add('distrojs-notice--shown'));
+    window.requestAnimationFrame(() => toast.classList.add('mosetta-notice--shown'));
     setTimeout(() => {
-      toast.classList.remove('distrojs-notice--shown');
+      toast.classList.remove('mosetta-notice--shown');
       setTimeout(() => toast.remove(), 300);
     }, NOTICE_MS);
   }
@@ -79,7 +79,7 @@ export class EditingNotices {
     style.textContent = STYLE;
     document.head.appendChild(style);
     this.container = document.createElement('div');
-    this.container.className = 'distrojs-notices';
+    this.container.className = 'mosetta-notices';
     this.container.setAttribute('data-test-id', 'notices');
     document.body.appendChild(this.container);
     return this.container;

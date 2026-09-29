@@ -19,7 +19,7 @@ import {
   MultiDiToken,
   Scope,
   SingleDiToken,
-} from '@distrojs/di';
+} from '@mosetta/di';
 
 class BaseTestScope extends GlobalScope {
   get scopeName() {
@@ -39,7 +39,7 @@ class OtherTestScope extends Scope {
   }
 }
 
-describe('@distrojs/di', () => {
+describe('@mosetta/di', () => {
   describe('Scope', () => {
     it('throws DiInvalidScopeError when subclass does not implement scopeName', () => {
       class PreBadScope extends Scope {

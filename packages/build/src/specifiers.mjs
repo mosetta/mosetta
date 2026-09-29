@@ -3,7 +3,7 @@
 // does it build into" — shared by the closure walker (build.mjs) and the per-build external
 // rewriter (output.paths in buildModules/buildDependencies).
 import { builtinModules } from './nodeApi.mjs';
-import { dependencyFullId } from '@distrojs/runtime/naming';
+import { dependencyFullId } from '@mosetta/runtime/naming';
 import { CLIENT_CONDITIONS } from './conditions.mjs';
 import { applyBrowserField, applyBrowserEntry } from './browserField.mjs';
 import { packageVersionOf } from './packageMeta.mjs';
@@ -18,9 +18,9 @@ export const BUILTINS = new Set([...builtinModules, ...builtinModules.map((m) =>
 export const SHIMS = {};
 
 // Framework runtime modules resolved specially into the closure: a component's bare
-// import of '@distrojs/runtime' gets the package's ROOT (asset) surface as a dependency artifact.
+// import of '@mosetta/runtime' gets the package's ROOT (asset) surface as a dependency artifact.
 // Resolved from the TOOL'S OWN installation (resolver.resolveFramework), not from the distributive.
-export const FRAMEWORK_SPECIFIERS = new Set(['@distrojs/runtime']);
+export const FRAMEWORK_SPECIFIERS = new Set(['@mosetta/runtime']);
 
 const SKIP_PREFIXES = ['@types/'];
 

@@ -61,7 +61,7 @@ describe('per-module provider tree loading', () => {
     // bundle start() straight from the runtime source — same shape a script facet consumes
     const bundled = await esbuild.build({
       stdin: {
-        contents: 'import { start } from \'@distrojs/runtime/bootstrap\';\nglobalThis.__start = start;\n',
+        contents: 'import { start } from \'@mosetta/runtime/bootstrap\';\nglobalThis.__start = start;\n',
         resolveDir: here,
         loader: 'ts',
       },
@@ -106,7 +106,7 @@ describe('per-module provider tree loading', () => {
     expect(boot.rootEl, 'start() resolves with the mount target').toBe(rootEl);
     expect(boot.tree.reference, 'start() resolves with the parsed page tree').toBe(APP);
     expect(typeof boot.holder.getModule, 'start() resolves with the modules holder').toBe('function');
-    expect(rootEl.getAttribute('data-modules-holder'), 'holder wired on root').toBe('__distrojsModules__');
+    expect(rootEl.getAttribute('data-modules-holder'), 'holder wired on root').toBe('__mosettaModules__');
     expect(boot.holder.getModule(APP), 'root module reachable through the holder').toBeTruthy();
   });
 });

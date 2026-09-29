@@ -1,10 +1,10 @@
-import { defineEditorModule } from '@distrojs/react';
-import { useSettingsDraft } from '@distrojs/react';
-import { editorForm, Input, Text } from '@distrojs/ui';
-import '@distrojs/ui/base.css';
-import '@distrojs/ui/input.css';
-import '@distrojs/ui/typography.css';
-import '@distrojs/ui/form.css';
+import { defineEditorModule } from '@mosetta/react';
+import { useSettingsDraft } from '@mosetta/react';
+import { editorForm, Input, Text } from '@mosetta/ui';
+import '@mosetta/ui/base.css';
+import '@mosetta/ui/input.css';
+import '@mosetta/ui/typography.css';
+import '@mosetta/ui/form.css';
 import { IScriptSettings } from './scriptCommon';
 
 export default defineEditorModule({

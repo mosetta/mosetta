@@ -1,8 +1,8 @@
 // Video node: a file the browser plays as it is (mp4, webm) — from the project's media store on
 // the CDN, or any address. No transcoding, no streaming service: `preload="metadata"` fetches
 // only what the first frame and the length need, and the CDN answers the byte ranges a player asks.
-import { defineComponentModule } from '@distrojs/react';
-import { useSettings } from '@distrojs/react';
+import { defineComponentModule } from '@mosetta/react';
+import { useSettings } from '@mosetta/react';
 import { IVideoSettings } from './videoCommon';
 import './video.styles.css';
 

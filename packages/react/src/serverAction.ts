@@ -19,15 +19,15 @@
 // conditional hooks (branches are value-level), no module-level shared state. Opt-in suspense throws
 // the waiter promise — the legacy protocol both runtimes (and preact's renderToStringAsync) support.
 import { useCallback, useState, useSyncExternalStore } from 'react';
-import { useComponent } from '@distrojs/react';
-import { useDi } from '@distrojs/react';
+import { useComponent } from '@mosetta/react';
+import { useDi } from '@mosetta/react';
 import {
   EServerActionStart,
   EXECUTION_ENV_TOKEN,
   fullServerModuleId,
   ServerActionToken,
-} from '@distrojs/server-action/core';
-import { DI_CONTAINER_TOKEN } from '@distrojs/di';
+} from '@mosetta/server-action/core';
+import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import {
   ensureServerActionClient,
   IdleServerData,
@@ -37,7 +37,7 @@ import {
   ServerData,
   SSR_ACTION_RECORDER_TOKEN,
   stableStringify,
-} from '@distrojs/server-action/client';
+} from '@mosetta/server-action/client';
 
 export interface IUseServerActionOptions<TIn extends {}, TOut> {
   readonly token: ServerActionToken<TIn, TOut>;

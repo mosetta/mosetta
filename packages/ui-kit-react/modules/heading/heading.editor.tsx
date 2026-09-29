@@ -1,12 +1,12 @@
 // Settings form facet (node-settings model): reads/writes the inspector host's draft via
 // useSettingsDraft — never touches the content API itself.
-import { defineEditorModule } from '@distrojs/react';
-import { useSettingsDraft } from '@distrojs/react';
-import { editorForm, InlineField, Text } from '@distrojs/ui';
-import '@distrojs/ui/base.css';
-import '@distrojs/ui/typography.css';
-import '@distrojs/ui/form.css';
-import '@distrojs/ui/inline-field.css';
+import { defineEditorModule } from '@mosetta/react';
+import { useSettingsDraft } from '@mosetta/react';
+import { editorForm, InlineField, Text } from '@mosetta/ui';
+import '@mosetta/ui/base.css';
+import '@mosetta/ui/typography.css';
+import '@mosetta/ui/form.css';
+import '@mosetta/ui/inline-field.css';
 import { IHeadingSettings } from './headingCommon';
 
 const LEVELS = [1, 2, 3, 4] as const;

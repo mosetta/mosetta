@@ -8,7 +8,7 @@
 // compatibility is FRAMEWORK defaults for monoliths (`plugins/monolithCompat.mjs`) — the
 // application has nothing to do here.
 //
-// TENANT HOOKS go through recomposition: phase 1 sees distro.build.mjs in the sources, BUNDLES it
+// TENANT HOOKS go through recomposition: phase 1 sees mosetta.build.mjs in the sources, BUNDLES it
 // with its own engines (without executing!) and answers the RUNNER with a recompose container; the
 // runner adds the module to the set and replays the request; phase 2 finds CONFIG_MODULE in the
 // SET, imports it (the code became executable through the only legitimate path — composition) and
@@ -20,8 +20,8 @@ import {
   buildConfigFrom,
   writeTar,
   CONFIG_MODULE,
-} from '@distrojs/build/archive';
-import { RECOMPOSE_HEADER, RECOMPOSE_MANIFEST_ENTRY, RECOMPOSED_HEADER } from '@distrojs/router/core';
+} from '@mosetta/build/archive';
+import { RECOMPOSE_HEADER, RECOMPOSE_MANIFEST_ENTRY, RECOMPOSED_HEADER } from '@mosetta/router/core';
 // @ts-expect-error — the esbuild browser build ships no types on this subpath
 import * as esbuild from 'esbuild-wasm/esm/browser.min.js';
 import { rollup } from '@rollup/browser';

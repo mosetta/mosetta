@@ -9,7 +9,7 @@ const REF = '_ns_shop_t_component_n_card_v_0_0_1';
 const node = (id: string, extra: Partial<IModuleTreeNodeDoc> = {}): IModuleTreeNodeDoc => ({
   id, reference: REF, children: [], ...extra,
 });
-const envelope = (blocks: unknown) => JSON.stringify({ distrojs: 'distrojs:blocks', version: 1, blocks });
+const envelope = (blocks: unknown) => JSON.stringify({ mosetta: 'mosetta:blocks', version: 1, blocks });
 
 describe('clipboard envelope: round trip and refusal of everything else', () => {
   it('what serialize writes, parse reads back — structure, slots, settings, ssr', () => {
@@ -24,7 +24,7 @@ describe('clipboard envelope: round trip and refusal of everything else', () => 
   it('anything that is not our envelope is not ours: junk, other JSON, wrong marker, empty blocks', () => {
     expect(parseBlocks('just some text')).toBeNull();
     expect(parseBlocks('{"foo": 1}')).toBeNull();
-    expect(parseBlocks(JSON.stringify({ distrojs: 'distrojs:other', blocks: [node('a')] }))).toBeNull();
+    expect(parseBlocks(JSON.stringify({ mosetta: 'mosetta:other', blocks: [node('a')] }))).toBeNull();
     expect(parseBlocks(envelope([]))).toBeNull();
     expect(parseBlocks(envelope('not-an-array'))).toBeNull();
   });

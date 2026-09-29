@@ -1,6 +1,6 @@
-import { parseContentPath, metaRejection, draftRejection, statusOf, publishedKeysFrom, IMMUTABLE } from '@distrojs/content/policy';
-import { GONE_PREFIX, PUBLISHED_PREFIX } from '@distrojs/content/paths';
-import type { ContentKind, IContentMeta } from '@distrojs/content';
+import { parseContentPath, metaRejection, draftRejection, statusOf, publishedKeysFrom, IMMUTABLE } from '@mosetta/content/policy';
+import { GONE_PREFIX, PUBLISHED_PREFIX } from '@mosetta/content/paths';
+import type { ContentKind, IContentMeta } from '@mosetta/content';
 
 /**
  * The CONTENT CHANNEL inside the dev worker.
@@ -14,7 +14,7 @@ import type { ContentKind, IContentMeta } from '@distrojs/content';
  * `pages/` and `prefabs/` (plus a read-only root for `config.json`). The worker physically
  * cannot write into source code — stronger than the old regex check.
  *
- * Revision rules are shared (`@distrojs/content/policy`): the prod provider will apply the same.
+ * Revision rules are shared (`@mosetta/content/policy`): the prod provider will apply the same.
  */
 
 interface IFetcher {
@@ -28,7 +28,7 @@ export interface IContentEnv {
   readonly APP?: IFetcher;
 }
 
-const CONTENT_PREFIX = '/__distrojs__/content/';
+const CONTENT_PREFIX = '/__mosetta__/content/';
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
 const JSON_HEADERS = { ...CORS, 'Content-Type': 'application/json; charset=utf-8' };
 
@@ -83,8 +83,8 @@ async function publishedKeys(env: IContentEnv): Promise<string[]> {
 
 /**
  * A single object of the `content` store: GET/PUT/DELETE with the revision policy. One shared
- * implementation for TWO URL surfaces — the legacy content channel `/__distrojs__/content/<rel>`
- * and the S3 entry `/__distrojs_s3__/content/<rel>`.
+ * implementation for TWO URL surfaces — the legacy content channel `/__mosetta__/content/<rel>`
+ * and the S3 entry `/__mosetta_s3__/content/<rel>`.
  */
 export async function contentObject(request: Request, rel: string, env: IContentEnv): Promise<Response> {
   // the app's runtime config is a REGULAR object of the content store; its source is read-only
@@ -236,7 +236,7 @@ export async function handleContent(request: Request, url: URL, env: IContentEnv
   const p = decodeURIComponent(url.pathname);
 
   // listing of published pages + documents of published revisions
-  if (p === `/__distrojs__/${PUBLISHED_PREFIX}`) {
+  if (p === `/__mosetta__/${PUBLISHED_PREFIX}`) {
     const keys = await publishedKeys(env);
     const body = JSON.stringify(keys);
     const etag = `"${keys.length}-${body.length}-${body.split('~')[1] ?? ''}"`;
@@ -245,7 +245,7 @@ export async function handleContent(request: Request, url: URL, env: IContentEnv
     }
     return new Response(body, { headers: { ...JSON_HEADERS, ETag: etag, 'Cache-Control': 'no-cache' } });
   }
-  const publishedDoc = /^\/__distrojs__\/pages\/([a-z][A-Za-z0-9]*)\/([1-9][0-9]*)\.json$/.exec(p);
+  const publishedDoc = /^\/__mosetta__\/pages\/([a-z][A-Za-z0-9]*)\/([1-9][0-9]*)\.json$/.exec(p);
   if (publishedDoc) {
     const [, name, rev] = publishedDoc;
     const meta = await readMeta(env, 'pages', name);

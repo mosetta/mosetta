@@ -22,7 +22,7 @@ export class ShellRenderer implements IPageRenderer {
     // dev-mode knowledge stayed with the build
     // the flag must exist BEFORE any boot script runs — ModuleTreeRoot reads it to wrap the tree
     // in ProvidePreview (the whole iframe realm is a preview)
-    const previewMark = preview ? '\n<script>window.__distrojsPreview=true</script>' : '';
+    const previewMark = preview ? '\n<script>window.__mosettaPreview=true</script>' : '';
 
     // the unified catalog: boot tags/preloads/styles come from it; the page's closure slice
     // travels IN THE ENVELOPE — the browser runtime handles loading with the same structure
@@ -42,7 +42,7 @@ export class ShellRenderer implements IPageRenderer {
     // the page's own words in the head: a title is what a tab, a search result and a share
     // card show; the rest of the head (canonical, hreflang, OG) belongs to the SEO feature
     const meta = (page as { meta?: { title?: unknown; description?: unknown } }).meta;
-    const title = typeof meta?.title === 'string' && meta.title ? escapeHtml(meta.title) : 'distrojs';
+    const title = typeof meta?.title === 'string' && meta.title ? escapeHtml(meta.title) : 'mosetta';
     const description = typeof meta?.description === 'string' && meta.description
       ? `\n<meta name="description" content="${escapeHtml(meta.description)}">`
       : '';

@@ -1,17 +1,17 @@
 {
-  "name": "@distrojs/cli",
+  "name": "@mosetta/cli",
   "version": "0.0.1",
   "license": "MIT",
-  "description": "distrojs CLI: development server (single port, live reload, type-check companion) and static publishing of a deployable distributive.",
+  "description": "mosetta CLI: development server (single port, live reload, type-check companion) and static publishing of a deployable distributive.",
   "type": "module",
   "bin": {
-    "distrojs": "./bin/distrojs.mjs"
+    "mosetta": "./bin/mosetta.mjs"
   },
   "dependencies": {
-    "@distrojs/build": "workspace:*",
-    "@distrojs/provider": "workspace:*",
-    "@distrojs/runtime": "workspace:*",
-    "@distrojs/server": "workspace:*",
+    "@mosetta/build": "workspace:*",
+    "@mosetta/provider": "workspace:*",
+    "@mosetta/runtime": "workspace:*",
+    "@mosetta/server": "workspace:*",
     "@rollup/browser": "4.62.3",
     "chokidar": "^4.0.3",
     "esbuild-wasm": "0.24.2",

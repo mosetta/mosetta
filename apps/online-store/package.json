@@ -1,25 +1,25 @@
 {
-  "name": "@distrojs/online-store",
+  "name": "@mosetta/online-store",
   "version": "0.0.1",
   "private": true,
   "description": "online store example app components",
   "exports": {
-    ".": "./distro.json"
+    ".": "./mosetta.json"
   },
   "scripts": {
-    "dev": "node ../../packages/cli/bin/distrojs.mjs dev --root . --write",
-    "build": "node ../../packages/cli/bin/distrojs.mjs build --root .",
+    "dev": "node ../../packages/cli/bin/mosetta.mjs dev --root . --write",
+    "build": "node ../../packages/cli/bin/mosetta.mjs build --root .",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@distrojs/content": "workspace:*",
-    "@distrojs/core": "workspace:*",
-    "@distrojs/di": "workspace:*",
-    "@distrojs/editor": "workspace:*",
-    "@distrojs/react": "workspace:*",
-    "@distrojs/runtime": "workspace:*",
-    "@distrojs/ui": "workspace:*",
-    "@distrojs/ui-kit-react": "workspace:*",
+    "@mosetta/content": "workspace:*",
+    "@mosetta/core": "workspace:*",
+    "@mosetta/di": "workspace:*",
+    "@mosetta/editor": "workspace:*",
+    "@mosetta/react": "workspace:*",
+    "@mosetta/runtime": "workspace:*",
+    "@mosetta/ui": "workspace:*",
+    "@mosetta/ui-kit-react": "workspace:*",
     "@types/react": "*",
     "@types/react-dom": "*",
     "react": "*",

@@ -1,7 +1,7 @@
 {
-  "name": "@distrojs/ui",
+  "name": "@mosetta/ui",
   "version": "0.0.1",
-  "description": "distrojs UI base library: shadcn-style primitives with prefix-scoped tailwind",
+  "description": "mosetta UI base library: shadcn-style primitives with prefix-scoped tailwind",
   "license": "MIT",
   "type": "commonjs",
   "exports": {
@@ -21,7 +21,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@distrojs/di": "workspace:*",
+    "@mosetta/di": "workspace:*",
     "@types/react": "*",
     "react": "*",
     "typescript": "*"

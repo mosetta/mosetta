@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { writeTar, gzip, SCAN_ENTRY } from '@distrojs/build/archive';
-import { loadLockEdges, scanCatalog, scanToolingCatalog } from '@distrojs/build/scanner';
-import { packageDirOf } from '@distrojs/build/packagesResolver';
+import { writeTar, gzip, SCAN_ENTRY } from '@mosetta/build/archive';
+import { loadLockEdges, scanCatalog, scanToolingCatalog } from '@mosetta/build/scanner';
+import { packageDirOf } from '@mosetta/build/packagesResolver';
 import { NodeFileSystem } from './host/nodeFileSystem.mjs';
 import { frameworkResolutions } from './scanner.mjs';
 

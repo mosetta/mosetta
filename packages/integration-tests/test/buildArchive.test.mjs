@@ -27,7 +27,7 @@ describe('build archive ("sources + tarballs + scan = build")', () => {
     expect(archive.length > 100_000, `container assembled (${archive.length} bytes)`).toBe(true);
     const { manifest, fileSystem: unpacked } = await unpackArchive(archive);
     expect(manifest.root.startsWith('/repo/'), 'the world is virtual: /repo mirrors the lock layout').toBe(true);
-    expect(unpacked.exists(path.join(manifest.root, 'distro.json')), 'sources unpacked').toBe(true);
+    expect(unpacked.exists(path.join(manifest.root, 'mosetta.json')), 'sources unpacked').toBe(true);
     expect(unpacked.exists('/repo/pnpm-lock.yaml'), 'the lock arrived — the inside scan is possible').toBe(true);
   });
 
@@ -57,12 +57,12 @@ describe('build archive ("sources + tarballs + scan = build")', () => {
     expect(viaArchive.prefabs.length, 'prefabs match').toBe(direct.prefabs.length);
   });
 
-  it('distro.build.mjs in sources → loud refusal with a recipe, not a silent hook-less build', async () => {
-    // a distributive WITH distro.build.mjs (build hooks) — the isolate refuses LOUDLY instead of
+  it('mosetta.build.mjs in sources → loud refusal with a recipe, not a silent hook-less build', async () => {
+    // a distributive WITH mosetta.build.mjs (build hooks) — the isolate refuses LOUDLY instead of
     // silently building the wrong artifacts without hooks (no foreign code runs here)
     const hooked = await packBuildArchive({ root: path.join(here, 'fixtures', 'buildconfig'), frameworkDir, mode: 'development' });
     await assert.rejects(() => buildFromArchive(hooked, { engine }),
-      (e) => e.message.includes('distro.build.mjs') && e.message.includes('traditional way'),
+      (e) => e.message.includes('mosetta.build.mjs') && e.message.includes('traditional way'),
       'the refusal must name the cause and the way out');
   });
 

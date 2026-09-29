@@ -1,13 +1,13 @@
-// the narrow `@distrojs/content/paths` entry, not the package barrel: the router monolith should
+// the narrow `@mosetta/content/paths` entry, not the package barrel: the router monolith should
 // receive the key grammar, not the content model/repository/schemas
-import { CONFIG_PATH, GONE_PREFIX, parseGoneKey, PUBLISHED_PREFIX, parsePublishedKey, sortRoutes, versionPath } from '@distrojs/content/paths';
-import { DEFAULT_LANGUAGES, parseLanguages } from '@distrojs/content/i18n';
-import type { ILanguages } from '@distrojs/content/i18n';
-import type { IPublishedRoute } from '@distrojs/content/paths';
-import type { IModuleTreeNodeDoc } from '@distrojs/content/units';
-import type { IPageMeta } from '@distrojs/content/articleLists';
-import { ProviderManager } from '@distrojs/provider';
-import type { IProvider } from '@distrojs/provider';
+import { CONFIG_PATH, GONE_PREFIX, parseGoneKey, PUBLISHED_PREFIX, parsePublishedKey, sortRoutes, versionPath } from '@mosetta/content/paths';
+import { DEFAULT_LANGUAGES, parseLanguages } from '@mosetta/content/i18n';
+import type { ILanguages } from '@mosetta/content/i18n';
+import type { IPublishedRoute } from '@mosetta/content/paths';
+import type { IModuleTreeNodeDoc } from '@mosetta/content/units';
+import type { IPageMeta } from '@mosetta/content/articleLists';
+import { ProviderManager } from '@mosetta/provider';
+import type { IProvider } from '@mosetta/provider';
 import type { IPage } from './types';
 
 /**

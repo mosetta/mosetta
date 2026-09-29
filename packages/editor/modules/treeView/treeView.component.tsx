@@ -4,19 +4,19 @@
 // It shows whether the draft is on disk, but does not put it there: writing is the workbench's
 // business (EditingAutosave, armed by useEditingSession), not this panel's. It used to live here,
 // which meant closing this tab silently stopped saving the page.
-import { defineComponentModule } from '@distrojs/react';
+import { defineComponentModule } from '@mosetta/react';
 import '../content/workbenchScale.css';
 import './treeView.css';
 import { CSSProperties, Fragment, useEffect } from 'react';
-import { DEFAULT_SLOT } from '@distrojs/react';
-import { EditingSession, findNodeDoc, IEditingState, IModuleTreeNodeDoc, unitOf } from '@distrojs/content';
+import { DEFAULT_SLOT } from '@mosetta/react';
+import { EditingSession, findNodeDoc, IEditingState, IModuleTreeNodeDoc, unitOf } from '@mosetta/content';
 import { useEditingSession } from '../content/useEditingSession';
 import { TooltipHost } from '../content/tooltips';
 import { useCtrlHeld } from '../content/useCtrlHeld';
 import { blocksLabel, EditingNotices, noticesOf } from '../content/editingNotices';
-import { useDi, useDiOptional } from '@distrojs/react';
-import { DI_CONTAINER_TOKEN } from '@distrojs/di';
-import { DOCK_TAB_TOKEN } from '@distrojs/ui';
+import { useDi, useDiOptional } from '@mosetta/react';
+import { DI_CONTAINER_TOKEN } from '@mosetta/di';
+import { DOCK_TAB_TOKEN } from '@mosetta/ui';
 
 const shortName = (reference: string) => {
   const unit = unitOf(reference);

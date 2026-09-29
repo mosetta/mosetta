@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
-import { installResolver } from '@distrojs/runtime/resolver';
+import { installResolver } from '@mosetta/runtime/resolver';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -21,7 +21,7 @@ describe('dependency closure via SystemJS', () => {
   beforeAll(async () => {
     // self-sufficient: build own dist into tmp (previously leaned on renderHeadless's dist — a
     // hidden inter-test dependency that breaks under concurrency and on a fresh clone)
-    outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-dist-'));
+    outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-dist-'));
     await staticBuild(root, { ...nodeBinding, outDir, log: () => {} });
     distro = path.join(outDir, 'public');
 

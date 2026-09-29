@@ -132,7 +132,7 @@ export function stubOf(connector: ICapabilityConnector): unknown {
 }
 
 /**
- * Descriptor validation (e.g. of a `/__distrojs__/providers` response): a descriptor is data
+ * Descriptor validation (e.g. of a `/__mosetta__/providers` response): a descriptor is data
  * from the network, the shape is checked in full; malformed entries are dropped silently rather
  * than crashing the consumer.
  *

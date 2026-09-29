@@ -1,22 +1,22 @@
-import { defineEditorModule } from '@distrojs/react';
-import { useSettingsDraft } from '@distrojs/react';
-import { Input, Text } from '@distrojs/ui';
-import '@distrojs/ui/base.css';
-import '@distrojs/ui/input.css';
-import '@distrojs/ui/typography.css';
-import '@distrojs/ui/form.css';
+import { defineEditorModule } from '@mosetta/react';
+import { useSettingsDraft } from '@mosetta/react';
+import { Input, Text } from '@mosetta/ui';
+import '@mosetta/ui/base.css';
+import '@mosetta/ui/input.css';
+import '@mosetta/ui/typography.css';
+import '@mosetta/ui/form.css';
 import { ICardSettings } from './cardCommon';
 
 // siblings of the SAME distribution at the SAME version — a preview tree names full references
-const TEXT = '_ns_distrojs-ui_t_component_n_text_v_0_0_1';
-const BUTTON = '_ns_distrojs-ui_t_component_n_button_v_0_0_1';
+const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
+const BUTTON = '_ns_mosetta-ui_t_component_n_button_v_0_0_1';
 
 export default defineEditorModule({
   // an empty card says nothing about being a container — the specimen fills both named slots
   preview: {
     children: [{
       id: 'card',
-      reference: '_ns_distrojs-ui_t_component_n_card_v_0_0_1',
+      reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_1',
       settings: { title: 'Card', description: 'A short description under the title.' },
       children: [
         {

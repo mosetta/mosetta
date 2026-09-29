@@ -4,7 +4,7 @@
 // parent block's — see ModuleTreeNodeRenderer), and the hooks resolve tokens FROM that scope,
 // so a facility registered for a subtree (a dock panel's tab handle) is found by walking the
 // scope chain instead of by wrapping containers.
-import { DiContainer, GlobalScope, IWithDi, MultiDiToken, Scope, SingleDiToken } from '@distrojs/di';
+import { DiContainer, GlobalScope, IWithDi, MultiDiToken, Scope, SingleDiToken } from '@mosetta/di';
 import { ReactNode, useCallback, useSyncExternalStore } from 'react';
 import { ProvidedContext } from '../utils/ProvidedContext';
 

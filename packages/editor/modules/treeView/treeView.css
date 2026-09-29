@@ -6,7 +6,7 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  font: var(--distrojs-wb-font)/1.5 ui-sans-serif, system-ui, sans-serif;
+  font: var(--mosetta-wb-font)/1.5 ui-sans-serif, system-ui, sans-serif;
 }
 
 .tree-view__empty {
@@ -88,7 +88,7 @@
    Not a node, but a DOOR and a selectable one: plain click selects it, Ctrl passes to children */
 .tree-view__slot {
   color: #a1a1aa;
-  font-size: var(--distrojs-wb-font-xs);
+  font-size: var(--mosetta-wb-font-xs);
   padding: 2px 8px;
   letter-spacing: 0.02em;
   border-radius: 4px;
@@ -142,8 +142,8 @@
 }
 
 .tree-view__move svg {
-  width: var(--distrojs-wb-icon-sm);
-  height: var(--distrojs-wb-icon-sm);
+  width: var(--mosetta-wb-icon-sm);
+  height: var(--mosetta-wb-icon-sm);
 }
 
 /* purple is the MOVE colour, everywhere the mode shows */
@@ -207,7 +207,7 @@
   border-radius: 3px;
   background: #8b5cf6;
   color: #ffffff;
-  font-size: calc(var(--distrojs-wb-font-2xs) - 1px);
+  font-size: calc(var(--mosetta-wb-font-2xs) - 1px);
   line-height: 12px;
   cursor: pointer;
 }

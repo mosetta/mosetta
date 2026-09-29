@@ -5,14 +5,14 @@
 // the isolate only through Worker Loader composition; imported siblings self-register against
 // the global `System` this class is installed as.
 //
-// Resolution mirrors the client EXACTLY by reusing @distrojs/runtime's resolver (version policy:
+// Resolution mirrors the client EXACTLY by reusing @mosetta/runtime's resolver (version policy:
 // singleton/pin remap, co-location by parentUrl) — server and client can never disagree on which
 // version links. The registry is keyed by the same formula URLs the client would load, which also
 // gives modules their real provider URL as `import.meta.url` (workerd supplies none — pinned by
 // isolateSiblings) — so `__asset(rel, meta.url)` produces correct absolute URLs in server HTML.
-import { createResolver } from '@distrojs/runtime/resolver';
-import type { IRuntimeResolver } from '@distrojs/runtime/resolver';
-import { parseDependencyFullId } from '@distrojs/runtime/naming';
+import { createResolver } from '@mosetta/runtime/resolver';
+import type { IRuntimeResolver } from '@mosetta/runtime/resolver';
+import { parseDependencyFullId } from '@mosetta/runtime/naming';
 
 type TNamespace = Record<string, unknown>;
 type TExportFn = (nameOrObj: string | TNamespace, value?: unknown) => unknown;
@@ -31,7 +31,7 @@ type TDeclare = (exportFn: TExportFn, context: IDeclareContext) => IRegistration
 
 // substitution keys are NORMALIZED specifiers (naming canon): every composed VERSION of a
 // substituted package links against the runtime-provided namespace — the singleton-by-runtime
-const SUB_PREFIX = 'distro-sub:';
+const SUB_PREFIX = 'mosetta-sub:';
 
 export class MiniSystem {
   private readonly resolver: IRuntimeResolver;

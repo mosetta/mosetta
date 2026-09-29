@@ -9,10 +9,10 @@
 // block means "select this block", not "follow the link". Suppression happens in the capture phase
 // at the document root, above react's root container, so the application's handlers never run —
 // nothing to undo afterwards.
-import { NODE_ID_ATTRIBUTE, previewSlots, SLOT_ATTRIBUTE, slotKey } from '@distrojs/react';
-import type { IModuleTreeNode, IPage } from '@distrojs/core';
-import { expandUnitsFrom, isOutletReference, unitOwnerOf } from '@distrojs/content/units';
-import type { IModuleTreeNodeDoc } from '@distrojs/content/units';
+import { NODE_ID_ATTRIBUTE, previewSlots, SLOT_ATTRIBUTE, slotKey } from '@mosetta/react';
+import type { IModuleTreeNode, IPage } from '@mosetta/core';
+import { expandUnitsFrom, isOutletReference, unitOwnerOf } from '@mosetta/content/units';
+import type { IModuleTreeNodeDoc } from '@mosetta/content/units';
 import {
   INodeBox,
   isPreviewPortOffer,
@@ -141,7 +141,7 @@ export class PreviewAgent {
       if (this.port || attempts++ >= HELLO_ATTEMPTS) return this.stopGreeting();
       // the greeting carries no page data, so an unknown embedder learns nothing from it; the
       // channel that follows is what actually opens the conversation
-      window.parent.postMessage({ distrojs: PREVIEW_HELLO, protocol: PREVIEW_PROTOCOL_VERSION }, '*');
+      window.parent.postMessage({ mosetta: PREVIEW_HELLO, protocol: PREVIEW_PROTOCOL_VERSION }, '*');
     };
     greet();
     this.helloTimer = setInterval(greet, HELLO_INTERVAL_MS);

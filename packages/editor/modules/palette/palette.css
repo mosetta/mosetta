@@ -5,7 +5,7 @@
   min-height: 100%;
   padding: 8px 0;
   font-family: ui-sans-serif, system-ui, sans-serif;
-  font-size: var(--distrojs-wb-font);
+  font-size: var(--mosetta-wb-font);
 }
 
 /* the strip is always there, whatever it says: a hint that comes and goes would shift the list
@@ -14,7 +14,7 @@
   min-height: 32px;
   margin: 0 10px 6px;
   color: #71717a;
-  font-size: var(--distrojs-wb-font-sm);
+  font-size: var(--mosetta-wb-font-sm);
   line-height: 16px;
 }
 
@@ -38,7 +38,7 @@
   border-radius: 4px;
   background: #fed7aa;
   color: #7c2d12;
-  font-size: var(--distrojs-wb-font-sm);
+  font-size: var(--mosetta-wb-font-sm);
   line-height: 16px;
 }
 
@@ -58,11 +58,11 @@
   background-repeat: repeat-x, repeat-x, repeat-y, repeat-y;
   background-position: 0 0, 0 100%, 0 0, 100% 0;
   background-size: 6px 1px, 6px 1px, 1px 6px, 1px 6px;
-  animation: distrojs-marching-border 1s linear infinite;
+  animation: mosetta-marching-border 1s linear infinite;
 }
 
 /* top rightwards, bottom leftwards, left upwards, right downwards — one circuit of the perimeter */
-@keyframes distrojs-marching-border {
+@keyframes mosetta-marching-border {
   to {
     background-position: 6px 0, -6px 100%, 0 -6px, 100% 6px;
   }

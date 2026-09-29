@@ -13,7 +13,7 @@ import { nodeBinding } from './harness/buildBinding.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const { fileSystem } = nodeBinding;
 // sourceBase is the APP being built, as in a real build: the GENERATED ssr grain imports the
-// binding's definer (@distrojs/react/ssr), and which binding renders a page is the app's choice —
+// binding's definer (@mosetta/react/ssr), and which binding renders a page is the app's choice —
 // so it resolves from the app's directory, not the framework's
 const buildOpts = {
   resolver: nodeBinding.resolver,
@@ -80,7 +80,7 @@ describe('shell as a degenerate ssr module', () => {
     expect(html.includes('id="pageContent"') && html.includes('_ns_x_t_component_n_hero_v_1'), 'page doc embedded as JSON').toBe(true);
     expect(html.includes('<div id="root"></div>'), '#root is EMPTY — Component render joins with the SSR epic').toBe(true);
     expect(html.includes('EventSource'), 'shell carries NO livereload (the dev prolog listens to SSE itself)').toBe(false);
-    expect(html.includes('__distrojsPreview'), 'no preview mark on live pages').toBe(false);
+    expect(html.includes('__mosettaPreview'), 'no preview mark on live pages').toBe(false);
   });
 
   it('emits the new-style boot: pageContent → co-located loader → entries; preload closure + declared css', async () => {
@@ -89,9 +89,9 @@ describe('shell as a degenerate ssr module', () => {
     // systemjs-module entries, NO bootstrap.js
     const SCRIPTS = ['_ns_renderfx_t_script_n_main_v_0_0_1', '_ns_renderfx_t_script_n_hello_v_0_0_1'];
     const CATALOG = [ // entry → runtime/react → react-dom/client (the preload closure walks edges)
-      { id: SCRIPTS[0], dependencies: ['_ns_package_t_package_n_a_distrojs_runtime_react_v_0_0_1'] },
+      { id: SCRIPTS[0], dependencies: ['_ns_package_t_package_n_a_mosetta_runtime_react_v_0_0_1'] },
       { id: SCRIPTS[1] },
-      { id: '_ns_package_t_package_n_a_distrojs_runtime_react_v_0_0_1', reference: { type: 'package' }, dependencies: ['_ns_package_t_package_n_react-dom_client_v_19_2_0'] },
+      { id: '_ns_package_t_package_n_a_mosetta_runtime_react_v_0_0_1', reference: { type: 'package' }, dependencies: ['_ns_package_t_package_n_react-dom_client_v_19_2_0'] },
       { id: '_ns_package_t_package_n_react-dom_client_v_19_2_0', reference: { type: 'package' } },
       { id: '_ns_renderfx_t_component_n_hello_v_0_0_1', assets: ['_ns_renderfx_t_component_n_hello_v_0_0_1.css'] },
     ];
@@ -143,7 +143,7 @@ describe('shell as a degenerate ssr module', () => {
   it('renders the preview shell: per-request draft fetch, mark, 404/400 paths', async () => {
     // preview mode: per-request draft fetch from the content-private store
     previewServer = http.createServer((req, res) => {
-      if (new URL(req.url, 'http://x').pathname === '/__distrojs__/content/pages/home/drafts/draft-four44.json') {
+      if (new URL(req.url, 'http://x').pathname === '/__mosetta__/content/pages/home/drafts/draft-four44.json') {
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(DRAFT));
       } else {
         res.writeHead(404).end();
@@ -156,13 +156,13 @@ describe('shell as a degenerate ssr module', () => {
     const env = {
       PROVIDERS: [{ publicBase: 'http://prov:4321/' }],
       PREVIEW: true,
-      CONTENT_PROVIDER: { name: 't', store: 'content', intent: 'read', connector: { transport: 's3', endpoint: `${origin}__distrojs__/`, bucket: 'content' } },
+      CONTENT_PROVIDER: { name: 't', store: 'content', intent: 'read', connector: { transport: 's3', endpoint: `${origin}__mosetta__/`, bucket: 'content' } },
     };
 
     const ok = await ssr.fetch(new Request('http://render:3000/?previewToken=home.draft-four44'), env);
     expect(ok.status).toBe(200);
     const html = await ok.text();
-    expect(html.includes('window.__distrojsPreview=true'), 'preview mark before bootstrap').toBe(true);
+    expect(html.includes('window.__mosettaPreview=true'), 'preview mark before bootstrap').toBe(true);
     expect(html.includes('_ns_x_t_component_n_draftonly_v_1'), 'DRAFT doc rendered (fetched per request)').toBe(true);
     expect(html.includes('EventSource'), 'no livereload inside preview').toBe(false);
 

@@ -1,5 +1,5 @@
 {
-  "name": "@distrojs/di",
+  "name": "@mosetta/di",
   "version": "0.0.1",
   "license": "MIT",
   "description": "Dependency injection system",
@@ -7,7 +7,7 @@
     ".": "./src/di.ts"
   },
   "dependencies": {
-    "@distrojs/core": "workspace:*"
+    "@mosetta/core": "workspace:*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

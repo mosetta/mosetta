@@ -1,7 +1,7 @@
 // Feature map: the delivery plan drawn as colour-coded blocks, grouped by wave (the priority
 // axis) or by status. The plan arrives as node settings — this module renders whatever it is given.
-import { defineComponentModule } from '@distrojs/react';
-import { useSettings } from '@distrojs/react';
+import { defineComponentModule } from '@mosetta/react';
+import { useSettings } from '@mosetta/react';
 import './featureMap.css';
 import {
   FeatureStatus,

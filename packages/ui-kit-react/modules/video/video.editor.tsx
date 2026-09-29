@@ -1,11 +1,11 @@
-import { defineEditorModule } from '@distrojs/react';
-import { useMediaUpload, useSettingsDraft } from '@distrojs/react';
+import { defineEditorModule } from '@mosetta/react';
+import { useMediaUpload, useSettingsDraft } from '@mosetta/react';
 import { useRef, useState } from 'react';
-import { editorForm, Input, Text } from '@distrojs/ui';
-import '@distrojs/ui/base.css';
-import '@distrojs/ui/input.css';
-import '@distrojs/ui/typography.css';
-import '@distrojs/ui/form.css';
+import { editorForm, Input, Text } from '@mosetta/ui';
+import '@mosetta/ui/base.css';
+import '@mosetta/ui/input.css';
+import '@mosetta/ui/typography.css';
+import '@mosetta/ui/form.css';
 import { IVideoSettings } from './videoCommon';
 
 const VIDEO_TYPES = 'video/mp4,video/webm';

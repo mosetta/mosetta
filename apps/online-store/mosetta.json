@@ -2,15 +2,15 @@
   "namespace": "online-store",
   "type": "library",
   "libraries": [
-    "@distrojs/ui-kit-react"
+    "@mosetta/ui-kit-react"
   ],
   "devLibraries": [
-    "@distrojs/editor"
+    "@mosetta/editor"
   ],
   "devPages": [
     {
       "path": "/",
-      "reference": "_ns_distrojs-editor_t_page_n_developer_v_0_0_1"
+      "reference": "_ns_mosetta-editor_t_page_n_developer_v_0_0_1"
     }
   ]
 }

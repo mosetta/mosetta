@@ -8,7 +8,7 @@
   height: 100%;
   gap: 12px;
   color: #52525b;
-  font: var(--distrojs-wb-font)/1.5 ui-sans-serif, system-ui, sans-serif;
+  font: var(--mosetta-wb-font)/1.5 ui-sans-serif, system-ui, sans-serif;
 }
 
 .workbench-empty__message {

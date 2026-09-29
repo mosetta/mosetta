@@ -1,18 +1,18 @@
-import { defineComponentModule } from '@distrojs/react';
-import { windowEvents } from '@distrojs/runtime/dom';
-import { ensureQueryParams } from '@distrojs/runtime/dom';
-import { useServerAction } from '@distrojs/react/server-action';
-import { moduleScopeClass, useComponent, useDi, useDiOptional, useSettings } from '@distrojs/react';
-import { DI_CONTAINER_TOKEN } from '@distrojs/di';
-import { DockLayout, IDockWant, DOCK_LAYOUT_TOKEN, DOCK_TAB_TOKEN } from '@distrojs/ui';
+import { defineComponentModule } from '@mosetta/react';
+import { windowEvents } from '@mosetta/runtime/dom';
+import { ensureQueryParams } from '@mosetta/runtime/dom';
+import { useServerAction } from '@mosetta/react/server-action';
+import { moduleScopeClass, useComponent, useDi, useDiOptional, useSettings } from '@mosetta/react';
+import { DI_CONTAINER_TOKEN } from '@mosetta/di';
+import { DockLayout, IDockWant, DOCK_LAYOUT_TOKEN, DOCK_TAB_TOKEN } from '@mosetta/ui';
 import { siblingReference } from '../content/moduleSiblings';
 import '../content/workbenchScale.css';
 import './pagesPanel.css';
 import { ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { EServerActionStart } from '@distrojs/server-action/client';
-import { EditingSession, EditingSessionHub, editingSessionHubOf, IPageDoc } from '@distrojs/content';
-import type { IModuleReference } from '@distrojs/core';
+import { EServerActionStart } from '@mosetta/server-action/client';
+import { EditingSession, EditingSessionHub, editingSessionHubOf, IPageDoc } from '@mosetta/content';
+import type { IModuleReference } from '@mosetta/core';
 import {
   createPageDraftToken,
   createPageToken,
@@ -32,8 +32,8 @@ import { TooltipHost } from '../content/tooltips';
 import { fittingTags, groupKeyOf, IPathMatch, nameFromPattern, rankPaths } from './pagesSearch';
 
 // The dock's "arrange this working set" event — the fallback when the DI contract is absent:
-// the dock is a block of another system (@distrojs/ui-kit-react).
-const DOCK_ARRANGE_EVENT = 'distrojs-ui:dock-arrange';
+// the dock is a block of another system (@mosetta/ui-kit-react).
+const DOCK_ARRANGE_EVENT = 'mosetta-ui:dock-arrange';
 const DEFAULT_CANVAS_SLOT = 'canvas';
 // the selected block's settings and the blocks to insert both open beside the canvas's own
 // controls (popovers) — no settings or palette panel is arranged

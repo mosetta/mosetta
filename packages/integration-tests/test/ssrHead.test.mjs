@@ -35,7 +35,7 @@ function createUseAction(channel) {
 }
 
 function buildTree({ h, Suspense, channel, useAction, kinds }) {
-  const HeadTagsProbe = () => { // mirrors the real HeadTags in @distrojs/server/ssr
+  const HeadTagsProbe = () => { // mirrors the real HeadTags in @mosetta/server/ssr
     if (!channel.settled) throw channel.waitSettled();
     return channel.entries().map(([key, e]) => h(e.tag, {
       key,
@@ -118,7 +118,7 @@ describe('ssr HeadChannel stabilized-zero counter', () => {
     console.error = (...a) => errors.push(a.map(String).join(' '));
     const abort = new AbortController();
     void channel.waitSettled().then(() => { // replicates the defineSsrModule orchestration
-      if (channel.forced) setTimeout(() => abort.abort(new Error('distrojs ssr render timeout')), 20);
+      if (channel.forced) setTimeout(() => abort.abort(new Error('mosetta ssr render timeout')), 20);
     });
     const stream = await renderToReadableStream(
       buildTree({ h, Suspense, channel, useAction, kinds: ['parallel', 'hang'] }),

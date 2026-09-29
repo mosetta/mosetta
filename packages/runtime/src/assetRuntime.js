@@ -1,4 +1,4 @@
-// The component-facing surface of @distrojs/runtime (the package ROOT export): built into the
+// The component-facing surface of @mosetta/runtime (the package ROOT export): built into the
 // dependency closure as a System artifact; asset imports resolve to `__asset(rel, import.meta.url)`.
 // Default: resolve the co-located asset against the module's own URL (relocatable, no baked origin).
 // Override app-wide via setAssetResolver (e.g. point assets at a CDN / a provider / transform).

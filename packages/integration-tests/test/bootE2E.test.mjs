@@ -40,7 +40,7 @@ describe('boot-through-entries e2e', () => {
   }
 
   beforeAll(async () => {
-    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-dist-')); // own dist: tests run CONCURRENTLY
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-dist-')); // own dist: tests run CONCURRENTLY
     await staticBuild(root, { ...nodeBinding, outDir, log: () => {} });
     distro = path.join(outDir, 'public');
 
@@ -90,20 +90,20 @@ describe('boot-through-entries e2e', () => {
   it('mounts the tree through the real chain via the root script facet', async () => {
     // the root's script facet booted the page: startAndMount → start() → hydrateRoot; the SSG
     // #root is empty → the mirror pass is all-holes, content fills in after mount
-    await until('root Component mounts the tree', () => window.document.getElementById('root').innerHTML.includes('Hello from distrojs'));
+    await until('root Component mounts the tree', () => window.document.getElementById('root').innerHTML.includes('Hello from mosetta'));
     const rootEl = window.document.getElementById('root');
     expect(rootEl.innerHTML.includes('hello-box'), 'child component markup rendered').toBeTruthy();
-    expect(rootEl.getAttribute('data-modules-holder'), 'holder wired by start()').toBe('__distrojsModules__');
-    expect(window.__distrojsModules__.getModule(SCRIPT_HELLO.replace('_t_script_', '_t_component_')), 'holder serves tree modules').toBeTruthy();
+    expect(rootEl.getAttribute('data-modules-holder'), 'holder wired by start()').toBe('__mosettaModules__');
+    expect(window.__mosettaModules__.getModule(SCRIPT_HELLO.replace('_t_script_', '_t_component_')), 'holder serves tree modules').toBeTruthy();
   });
 
   it('warns + skips on double mount, DOM intact', async () => {
     // the double-mount guard: a second mounting facet warns + skips — the DOM is
-    // left untouched. Exercised through the SAME SystemJS space (the @distrojs/react/start
+    // left untouched. Exercised through the SAME SystemJS space (the @mosetta/react/start
     // artifact).
     const startDep = fs.readdirSync(path.join(distro, 'modules')) // flat layout (all entities under modules/)
-      .find((d) => d.includes('distrojs_react_start'));
-    expect(startDep, '@distrojs/react/start dependency artifact shipped').toBeTruthy();
+      .find((d) => d.includes('mosetta_react_start'));
+    expect(startDep, '@mosetta/react/start dependency artifact shipped').toBeTruthy();
     const ns = await window.System.import(`${origin}/modules/${startDep}/${startDep}.js`);
     const rootEl = window.document.getElementById('root');
     const before = rootEl.innerHTML;

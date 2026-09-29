@@ -13,16 +13,16 @@ import { PackagesResolver, packageDirOf } from '../../../build/src/packagesResol
 const fileSystem = new NodeFileSystem();
 // where the packages that import GENERATED facets live: the builder does not infer its own
 // location, the caller supplies the directory
-const frameworkDir = packageDirOf(fileSystem, frameworkFileOf('@distrojs/build'));
+const frameworkDir = packageDirOf(fileSystem, frameworkFileOf('@mosetta/build'));
 
 // The catalog comes from the portable scanner (lock + sources through the port), as in the CLI
 // and as it will be in the isolate. Direct build() tests build DIFFERENT fixtures with one
-// resolver, so the catalog is the union of scans of all fixtures with a distro.json (per-directory
+// resolver, so the catalog is the union of scans of all fixtures with a mosetta.json (per-directory
 // edges do not conflict: the same importer yields the same targets).
 const fixturesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures');
 const edges = {};
 for (const e of fs.readdirSync(fixturesDir, { withFileTypes: true })) {
-  if (!e.isDirectory() || !fs.existsSync(path.join(fixturesDir, e.name, 'distro.json'))) continue;
+  if (!e.isDirectory() || !fs.existsSync(path.join(fixturesDir, e.name, 'mosetta.json'))) continue;
   const scanned = scanCatalog({ fileSystem, root: path.join(fixturesDir, e.name), frameworkDir });
   for (const [dir, bucket] of Object.entries(scanned.edges)) Object.assign((edges[dir] ??= {}), bucket);
 }

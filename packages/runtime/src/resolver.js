@@ -94,7 +94,7 @@ export function createResolver({ base, config, warn = (m) => console.warn(m), in
       ? 'major mismatch — likely incompatible'
       : 'version substitution';
     const dot = (v) => v.replace(/_/g, '.');
-    warn(`[distrojs] singleton ${p.key}: ${dot(p.requested)} → ${dot(p.canonical)} (${sev})`
+    warn(`[mosetta] singleton ${p.key}: ${dot(p.requested)} → ${dot(p.canonical)} (${sev})`
       + (parentUrl ? ` for ${parentUrl}` : ''));
   }
 

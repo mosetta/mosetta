@@ -3,7 +3,7 @@
 // transitive closure over the build's dependency-graph manifest (public dependencies.json).
 // Pure and fetch-free — the strategy supplies the graph; pinned by unit tests.
 
-import { parseDependencyFullId } from '@distrojs/runtime/naming';
+import { parseDependencyFullId } from '@mosetta/runtime/naming';
 
 interface ITreeNode {
   readonly reference?: unknown;
@@ -50,7 +50,7 @@ export function resolveClosure(roots: readonly string[], graph: TDependencyGraph
 }
 
 // FLAT layout: all entities under modules/. The canon prefix remains
-// the naming canon's dependency marker (see @distrojs/runtime naming.js, pinned by namingParity)
+// the naming canon's dependency marker (see @mosetta/runtime naming.js, pinned by namingParity)
 const DEP_PREFIX = '_ns_package_t_package_n_';
 
 /** store-relative path of ANY entity file (js/css/asset) — one formula */

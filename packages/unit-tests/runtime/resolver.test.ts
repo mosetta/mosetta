@@ -2,8 +2,8 @@
 // and policy (pin / singleton collapse / substitution warning). Moved from the integration
 // suite (test/resolver.mjs) — pure logic, no build needed.
 import { describe, expect, it } from 'vitest';
-import { createResolver } from '@distrojs/runtime/resolver';
-import { dependencyFullId } from '@distrojs/runtime/naming';
+import { createResolver } from '@mosetta/runtime/resolver';
+import { dependencyFullId } from '@mosetta/runtime/naming';
 
 const base = 'https://host.example/app/';
 const lodash3 = dependencyFullId('lodash', '3.0.0');

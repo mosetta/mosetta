@@ -8,17 +8,17 @@
 import { MessageChannel } from 'node:worker_threads';
 import { JSDOM } from 'jsdom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { previewSlots } from '@distrojs/react';
+import { previewSlots } from '@mosetta/react';
 import { PreviewAgent, withAgentNode } from '../../editor/modules/previewBridge/previewAgent';
 import { PREVIEW_HELLO, PREVIEW_PORT, PREVIEW_PROTOCOL_VERSION } from '../../editor/modules/previewBridge/previewBridgeCommon';
 
 const PAGE = `<!doctype html><html><body>
-  <div data-distro-node="node-1" class="_ns_shop_t_component_n_card_v_0_0_1" data-rect="10,20,300,120">
+  <div data-mosetta-node="node-1" class="_ns_shop_t_component_n_card_v_0_0_1" data-rect="10,20,300,120">
     <section id="inside" data-rect="10,20,300,80"><a id="link" href="/elsewhere">go</a>
-      <span data-distro-slot="node-1:default" data-rect="12,95,0,0"></span>
+      <span data-mosetta-slot="node-1:default" data-rect="12,95,0,0"></span>
     </section>
   </div>
-  <div data-distro-node="node-2" class="_ns_shop_t_component_n_empty_v_0_0_1">
+  <div data-mosetta-node="node-2" class="_ns_shop_t_component_n_empty_v_0_0_1">
     <span id="invisible"></span>
   </div>
 </body></html>`;
@@ -46,7 +46,7 @@ describe('preview bridge protocol (agent side, jsdom)', () => {
     channel.port1.onmessage = (message) => events.push(message.data);
     editorPort = channel.port1;
     const offer = new dom.window.Event('message');
-    offer.data = { distrojs: PREVIEW_PORT, protocol: PREVIEW_PROTOCOL_VERSION };
+    offer.data = { mosetta: PREVIEW_PORT, protocol: PREVIEW_PROTOCOL_VERSION };
     offer.ports = [channel.port2];
     dom.window.dispatchEvent(offer);
     await settle();
@@ -102,8 +102,8 @@ describe('preview bridge protocol (agent side, jsdom)', () => {
   });
 
   it('greets the embedder and says nothing else until a channel comes back', async () => {
-    expect(greetings[0], 'the greeting announces a distrojs preview and its protocol')
-      .toEqual({ distrojs: PREVIEW_HELLO, protocol: PREVIEW_PROTOCOL_VERSION });
+    expect(greetings[0], 'the greeting announces a mosetta preview and its protocol')
+      .toEqual({ mosetta: PREVIEW_HELLO, protocol: PREVIEW_PROTOCOL_VERSION });
     // before the channel exists there is nowhere to report to — and no listeners are attached
     const beforeLink = dom.window.document.getElementById('link');
     const ignored = new dom.window.MouseEvent('click', { bubbles: true, cancelable: true });
@@ -230,13 +230,13 @@ describe('preview bridge protocol (agent side, jsdom)', () => {
       ssrRendered: true, // stamped by the shell; lives in the envelope, never in the document
       children: [
         { id: 'card', reference: 'card-v1', children: [] },
-        { id: '__distrojsEditorBridge', reference: 'agent-v1', children: [] },
+        { id: '__mosettaEditorBridge', reference: 'agent-v1', children: [] },
       ],
     };
     const next = { id: 'home', reference: 'root', pattern: '/', children: [{ id: 'card', reference: 'card-v1', children: [] }] };
     const merged = withAgentNode(current, next, 'agent-v1');
     expect(merged.children.map((child) => child.id), 'the agent rides on, last as always')
-      .toEqual(['card', '__distrojsEditorBridge']);
+      .toEqual(['card', '__mosettaEditorBridge']);
     expect(merged.ssrRendered, 'and what the boot envelope added on top of the document stays').toBe(true);
   });
 

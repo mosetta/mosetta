@@ -10,8 +10,8 @@
 // the renderer writes as it walks: a component re-reads it exactly when the renderer re-rendered
 // it — the memo path IS the subscription. The context never propagates at all.
 import { ReactNode, useMemo, useSyncExternalStore } from 'react';
-import type { IModuleReference, IModuleTreeNode } from '@distrojs/core';
-import { DI_CONTAINER_TOKEN, DiContainer } from '@distrojs/di';
+import type { IModuleReference, IModuleTreeNode } from '@mosetta/core';
+import { DI_CONTAINER_TOKEN, DiContainer } from '@mosetta/di';
 import { useDi } from './di';
 import { ProvidedContext } from '../utils/ProvidedContext';
 import { parseReference } from '../utils/moduleReference';

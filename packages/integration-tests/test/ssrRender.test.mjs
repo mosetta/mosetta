@@ -65,7 +65,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
   beforeAll(async () => {
     state = await build(path.join(here, 'fixtures', 'renderapp'), { ...nodeBinding, log: () => {} });
 
-    // closure via the REAL strategy pieces (@distrojs/server router/closure)
+    // closure via the REAL strategy pieces (@mosetta/server router/closure)
     const closureSrc = await esbuild.build({
       entryPoints: [path.resolve(here, '..', '..', 'server', 'src', 'router', 'closure.ts')],
       bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
@@ -101,7 +101,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     const closure = closureMod.resolveClosure(closureMod.collectSsrRefs(PAGE), graph);
     CLIENT_MODULES = closure.map((id) => `${id}.js`);
 
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-ssr-render-'));
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-ssr-render-'));
 
     PROVIDERS = [{ publicBase: origin, modules: JSON.parse(state.fs.get('public/modules.json')) }];
     ENV = {
@@ -127,7 +127,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     const html = await res.text();
     // #root ends where the engine's boot tail begins (the envelope, then the loader)
     const root = html.slice(html.indexOf('<div id="root"'), html.indexOf('<script id="pageContent"'));
-    expect(root.includes('hello-box') && root.includes('Hello from distrojs'),
+    expect(root.includes('hello-box') && root.includes('Hello from mosetta'),
       'the hello module\'s markup is INSIDE #root — real server render, not a shell').toBeTruthy();
     expect(root.includes('ssr-greetings'), 'node-settings flow through the server render').toBeTruthy();
     expect(root.includes(`${origin}modules/${HELLO}/icon`),
@@ -149,7 +149,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     const head = html.slice(0, html.indexOf('</head>'));
     expect(
       head.includes('name="headmeta-demo"') && head.includes('content="ssr-meta-content"')
-        && head.includes('data-distro-head-key="headmeta-demo"'),
+        && head.includes('data-mosetta-head-key="headmeta-demo"'),
       'module addToHead during render → keyed tag INSIDE <head> (DI channel through Component props)',
     ).toBeTruthy();
     expect(root.includes('headmeta-box') && root.includes('ssr-meta-content'),
@@ -162,11 +162,11 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     // exactly one call, the FROM_SERVER one
     expect(root.includes('client-action=loading'), 'START_FROM_CLIENT ships its Loading stub').toBeTruthy();
     expect(actionCalls, 'the isolate hit the runner-origin endpoint exactly once (FROM_SERVER only)').toBe(1);
-    expect(head.includes('id="distroActionCache"') && head.includes('data-distro-head-key="distro-action-cache"'),
+    expect(head.includes('id="mosettaActionCache"') && head.includes('data-mosetta-head-key="mosetta-action-cache"'),
       'the action cache script shipped inside <head>').toBeTruthy();
     expect(head.includes('srv-answer') && head.includes('/greet#'),
       'the cache carries the result under the canonical query key').toBeTruthy();
-    const cacheScript = head.slice(head.indexOf('id="distroActionCache"'), head.indexOf('</script>', head.indexOf('id="distroActionCache"')));
+    const cacheScript = head.slice(head.indexOf('id="mosettaActionCache"'), head.indexOf('</script>', head.indexOf('id="mosettaActionCache"')));
     expect(!cacheScript.includes('client'),
       'the FROM_CLIENT query is NOT in the cache — it never ran on the server').toBeTruthy();
     expect(!head.includes('evil-meta'),
@@ -215,7 +215,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     const firstRoot = first.slice(first.indexOf('<div id="root"'), first.indexOf('<script id="pageContent"', first.indexOf('<div id="root"')));
     expect(firstRoot.includes('ssr-greetings'), 'preview renders the draft SERVER-SIDE (same ssr flow)').toBeTruthy();
     expect(firstRoot.includes('action-answer=srv-answer'), 'preview executes actions too (WYSIWYG)').toBeTruthy();
-    expect(first.includes('window.__distrojsPreview=true'), 'preview mark still present').toBeTruthy();
+    expect(first.includes('window.__mosettaPreview=true'), 'preview mark still present').toBeTruthy();
     expect(first.includes('"ssrRendered":true'), 'envelope: the server rendered the preview').toBeTruthy();
 
     // the draft mutates under its id (autosave) — the SAME isolate must show the edit
@@ -230,7 +230,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
   // only when the provider offers that entity: the URL shared with observers stays the honest
   // page, and a production distributive without the editor has nothing to attach even if asked.
   it('attaches the editor agent to an editable preview, and to nothing else', async () => {
-    const BRIDGE = '_ns_distrojs-editor_t_component_n_previewBridge_v_0_0_1';
+    const BRIDGE = '_ns_mosetta-editor_t_component_n_previewBridge_v_0_0_1';
     const draft = { ...PAGE, id: 'prev' };
     contentSrv = http.createServer((req, res) => {
       if (new URL(req.url, 'http://x').pathname === '/content/pages/prev/drafts/draft-eight8.json') {

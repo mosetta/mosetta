@@ -11,7 +11,7 @@
 // is network hygiene on top: superseded/abandoned requests actually disappear from the wire (devtools
 // shows them as cancelled, not as zombie in-flights). Mutations are NEVER aborted: by the time anyone
 // could cancel, the write is already on the server, and skipping the .then would lose `invalidate`.
-import { DiInject, DiService, SingleDiToken } from '@distrojs/di';
+import { DiInject, DiService, SingleDiToken } from '@mosetta/di';
 import {
   ClientSerializer,
   IServerActionRequest,

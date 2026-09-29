@@ -13,13 +13,13 @@ import {
   useProjectConfig,
   useProviderScope,
   useSettingsDraft,
-} from '@distrojs/react';
-import { editorForm, Text } from '@distrojs/ui';
-import { parseLanguages, TRANSLATE_PATH } from '@distrojs/content/i18n';
-import type { ITranslateResponse } from '@distrojs/content/i18n';
-import '@distrojs/ui/base.css';
-import '@distrojs/ui/typography.css';
-import '@distrojs/ui/form.css';
+} from '@mosetta/react';
+import { editorForm, Text } from '@mosetta/ui';
+import { parseLanguages, TRANSLATE_PATH } from '@mosetta/content/i18n';
+import type { ITranslateResponse } from '@mosetta/content/i18n';
+import '@mosetta/ui/base.css';
+import '@mosetta/ui/typography.css';
+import '@mosetta/ui/form.css';
 import { I18N_PROVIDER, missingIn } from './i18nCommon';
 import type { II18nSettings, II18nView, TByLanguage } from './i18nCommon';
 

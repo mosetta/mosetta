@@ -22,7 +22,7 @@ describe('popover size memory', () => {
     expect(readPopoverSize(storage)).toEqual(DEFAULT_POPOVER_SIZE);
     writePopoverSize(storage, { width: 520, height: 400 });
     expect(readPopoverSize(storage)).toEqual({ width: 520, height: 400 });
-    storage.setItem('distrojs:editor:settings-popover-size', '{not json');
+    storage.setItem('mosetta:editor:settings-popover-size', '{not json');
     expect(readPopoverSize(storage)).toEqual(DEFAULT_POPOVER_SIZE);
     expect(readPopoverSize(null), 'no storage at all').toEqual(DEFAULT_POPOVER_SIZE);
   });

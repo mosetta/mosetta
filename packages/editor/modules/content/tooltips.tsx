@@ -36,7 +36,7 @@ const BUBBLE_STYLE: CSSProperties = {
   background: '#27272a',
   color: '#ffffff',
   fontFamily: 'ui-sans-serif, system-ui, sans-serif',
-  fontSize: 'var(--distrojs-wb-font-xs, 12px)',
+  fontSize: 'var(--mosetta-wb-font-xs, 12px)',
   lineHeight: 1.4,
   whiteSpace: 'normal',
   overflowWrap: 'anywhere',

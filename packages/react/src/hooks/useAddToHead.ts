@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useDi } from './di';
-import { HEAD_WRITER_TOKEN, IHeadWriter, RESERVED_HEAD_KEYS } from '@distrojs/runtime/client';
+import { HEAD_WRITER_TOKEN, IHeadWriter, RESERVED_HEAD_KEYS } from '@mosetta/runtime/client';
 
 // Modules write head tags DURING RENDER — on the server the tag must land in the per-request
 // collector before the body settles (an effect would fire after the page shipped). The write is
@@ -17,7 +17,7 @@ export function useAddToHead(): IHeadWriter['addToHead'] {
       if (RESERVED_HEAD_KEYS.has(key)) {
         if (!warned.has(key)) {
           warned.add(key);
-          console.warn(`[distrojs] head key "${key}" is reserved for the framework — write ignored`);
+          console.warn(`[mosetta] head key "${key}" is reserved for the framework — write ignored`);
         }
         return;
       }

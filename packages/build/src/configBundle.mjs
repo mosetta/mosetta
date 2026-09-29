@@ -4,7 +4,7 @@ import { monolithCompat, monolithCompatOptions } from './plugins/monolithCompat.
 import { MONOLITH_CONDITIONS } from './conditions.mjs';
 
 /**
- * Bundling the tenant's `distro.build.mjs` FOR PHASE 2 of recomposition.
+ * Bundling the tenant's `mosetta.build.mjs` FOR PHASE 2 of recomposition.
  *
  * The config is foreign code and is NOT executed here: only bundled into one ESM module with
  * the same compatibility set as the monoliths (builtin shims, node:* external, patches). ONLY
@@ -12,15 +12,15 @@ import { MONOLITH_CONDITIONS } from './conditions.mjs';
  * bundle under the name CONFIG_MODULE, and the action imports it from the bundle.
  *
  * The config's closure is already in the body: the scanner collects seeds from
- * distro.build.mjs itself too (SOURCE_EXTENSIONS includes .mjs), so its dependencies arrive
+ * mosetta.build.mjs itself too (SOURCE_EXTENSIONS includes .mjs), so its dependencies arrive
  * normally. A non-portable config (node natives, unresolvable imports) fails here with a
  * bundling error — it goes into the text of the loud refusal.
  */
 
-export const CONFIG_MODULE = 'distro.config.js';
+export const CONFIG_MODULE = 'mosetta.config.js';
 
 export async function bundleBuildConfig(fileSystem, resolver, { engine, root, frameworkDir }) {
-  const file = path.join(root, 'distro.build.mjs');
+  const file = path.join(root, 'mosetta.build.mjs');
   const result = await engine.bundle({
     entryPoints: [file],
     bundle: true,
@@ -41,16 +41,16 @@ export async function bundleBuildConfig(fileSystem, resolver, { engine, root, fr
 
 const asFn = (v, name) => {
   if (v === undefined || v === null) return null;
-  if (typeof v !== 'function') throw new Error(`distro.build.mjs: \`${name}\` must be a function`);
+  if (typeof v !== 'function') throw new Error(`mosetta.build.mjs: \`${name}\` must be a function`);
   return v;
 };
 
 /** Hooks from an ALREADY IMPORTED (by composition) config module — same shape as the CLI's loadBuildConfig. */
 export function buildConfigFrom(ns) {
   const cfg = ns?.default ?? {};
-  if (typeof cfg !== 'object') throw new Error('distro.build.mjs must default-export an object of hooks');
+  if (typeof cfg !== 'object') throw new Error('mosetta.build.mjs must default-export an object of hooks');
   return {
-    file: 'distro.build.mjs',
+    file: 'mosetta.build.mjs',
     stamp: 'recomposed', // the composition's identity already includes the config module's hash
     clientPlugins: asFn(cfg.clientPlugins, 'clientPlugins'),
     serverEsbuild: asFn(cfg.serverEsbuild, 'serverEsbuild'),

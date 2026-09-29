@@ -25,7 +25,7 @@ const rules = base
 
 const declares = (body: string) => body.split(';').map((line) => line.trim()).filter(Boolean);
 
-describe('@distrojs/ui theme', () => {
+describe('@mosetta/ui theme', () => {
   it('carries the palette on a plain .dui-root — custom properties collide with nothing', () => {
     const palette = rules.filter((rule) => rule.selector === '.dui-root');
     expect(palette, 'the palette lives in one plain block').toHaveLength(1);

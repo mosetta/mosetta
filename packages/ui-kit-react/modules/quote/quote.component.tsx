@@ -1,10 +1,10 @@
 // A quotation: a container whose child blocks (usually Text) are the quoted words, with an
 // optional attribution line.
-import { defineComponentModule } from '@distrojs/react';
-import { useChildren, useSettings } from '@distrojs/react';
-import { Blockquote } from '@distrojs/ui';
-import '@distrojs/ui/base.css';
-import '@distrojs/ui/typography.css';
+import { defineComponentModule } from '@mosetta/react';
+import { useChildren, useSettings } from '@mosetta/react';
+import { Blockquote } from '@mosetta/ui';
+import '@mosetta/ui/base.css';
+import '@mosetta/ui/typography.css';
 import { IQuoteSettings } from './quoteCommon';
 
 export default defineComponentModule<IQuoteSettings>({

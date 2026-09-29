@@ -31,7 +31,7 @@ describe('npm lock scan (package-lock v3 dialect)', () => {
   }
 
   beforeAll(() => {
-    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-npmlock-')));
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-npmlock-')));
     frameworkDir = path.join(root, 'no-framework-here'); // the framework layer plays no part in this test
 
     // sources: react, foo, the wslib workspace and devlib (the offender for the devDependencies

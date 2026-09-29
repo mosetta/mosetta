@@ -15,10 +15,10 @@
         "scheduler": {
           "singleton": true
         },
-        "@distrojs/di": {
+        "@mosetta/di": {
           "singleton": true
         },
-        "@distrojs/runtime": {
+        "@mosetta/runtime": {
           "singleton": true
         }
       }
@@ -27,7 +27,7 @@
   "children": [
     {
       "id": "node-10",
-      "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+      "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
       "children": [],
       "settings": {
         "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -37,7 +37,7 @@
     },
     {
       "id": "node-1",
-      "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+      "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
       "children": [],
       "settings": {
         "text": "Button",
@@ -48,7 +48,7 @@
     },
     {
       "id": "node-15",
-      "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+      "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
       "children": [],
       "settings": {
         "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -58,11 +58,11 @@
     },
     {
       "id": "node-2",
-      "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+      "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
       "children": [
         {
           "id": "node-4",
-          "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+          "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
           "children": [],
           "settings": {
             "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -72,7 +72,7 @@
         },
         {
           "id": "node-3",
-          "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+          "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
           "children": [],
           "settings": {
             "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -82,7 +82,7 @@
         },
         {
           "id": "node-11",
-          "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+          "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
           "children": [],
           "slot": "footer",
           "settings": {
@@ -100,7 +100,7 @@
     },
     {
       "id": "node-6",
-      "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+      "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
       "children": [],
       "settings": {
         "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -110,7 +110,7 @@
     },
     {
       "id": "node-7",
-      "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+      "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
       "children": [],
       "settings": {
         "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -120,7 +120,7 @@
     },
     {
       "id": "node-8",
-      "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+      "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
       "children": [],
       "settings": {
         "title": "Card",
@@ -129,7 +129,7 @@
     },
     {
       "id": "node-12",
-      "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+      "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
       "children": [],
       "settings": {
         "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -139,7 +139,7 @@
     },
     {
       "id": "node-13",
-      "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+      "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
       "children": [],
       "settings": {
         "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -149,7 +149,7 @@
     },
     {
       "id": "node-14",
-      "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+      "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
       "children": [],
       "settings": {
         "title": "Card",
@@ -181,10 +181,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -193,7 +193,7 @@
         "children": [
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -204,11 +204,11 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [
               {
                 "id": "node-13",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "slot": "footer",
                 "settings": {
@@ -219,7 +219,7 @@
               },
               {
                 "id": "node-14",
-                "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
                 "children": [],
                 "settings": {
                   "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -229,7 +229,7 @@
               },
               {
                 "id": "node-18",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -239,7 +239,7 @@
               },
               {
                 "id": "node-15",
-                "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Button",
@@ -256,7 +256,7 @@
           },
           {
             "id": "node-17",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -266,7 +266,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -299,10 +299,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -311,7 +311,7 @@
         "children": [
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -322,11 +322,11 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [
               {
                 "id": "node-13",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "slot": "footer",
                 "settings": {
@@ -337,7 +337,7 @@
               },
               {
                 "id": "node-14",
-                "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
                 "children": [],
                 "settings": {
                   "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -347,7 +347,7 @@
               },
               {
                 "id": "node-15",
-                "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Button",
@@ -364,7 +364,7 @@
           },
           {
             "id": "node-17",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -374,7 +374,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -407,10 +407,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -419,7 +419,7 @@
         "children": [
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -430,11 +430,11 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [
               {
                 "id": "node-13",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "slot": "footer",
                 "settings": {
@@ -445,7 +445,7 @@
               },
               {
                 "id": "node-14",
-                "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
                 "children": [],
                 "settings": {
                   "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -455,7 +455,7 @@
               },
               {
                 "id": "node-18",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -465,7 +465,7 @@
               },
               {
                 "id": "node-15",
-                "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Button",
@@ -482,7 +482,7 @@
           },
           {
             "id": "node-17",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -492,7 +492,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -525,10 +525,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -537,7 +537,7 @@
         "children": [
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -548,11 +548,11 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [
               {
                 "id": "node-14",
-                "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
                 "children": [],
                 "settings": {
                   "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -562,7 +562,7 @@
               },
               {
                 "id": "node-18",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -572,7 +572,7 @@
               },
               {
                 "id": "node-15",
-                "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Button",
@@ -589,7 +589,7 @@
           },
           {
             "id": "node-17",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -599,7 +599,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -632,10 +632,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -644,7 +644,7 @@
         "children": [
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -655,11 +655,11 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [
               {
                 "id": "node-14",
-                "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
                 "children": [],
                 "settings": {
                   "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -669,7 +669,7 @@
               },
               {
                 "id": "node-18",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -679,7 +679,7 @@
               },
               {
                 "id": "node-15",
-                "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Button",
@@ -696,7 +696,7 @@
           },
           {
             "id": "node-19",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -706,7 +706,7 @@
           },
           {
             "id": "node-17",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -716,7 +716,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -749,10 +749,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -761,7 +761,7 @@
         "children": [
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -772,7 +772,7 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -781,7 +781,7 @@
           },
           {
             "id": "node-19",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -791,7 +791,7 @@
           },
           {
             "id": "node-17",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -801,7 +801,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -834,10 +834,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -846,7 +846,7 @@
         "children": [
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -857,11 +857,11 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [
               {
                 "id": "node-20",
-                "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
                 "children": [],
                 "settings": {
                   "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -871,7 +871,7 @@
               },
               {
                 "id": "node-21",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -881,7 +881,7 @@
               },
               {
                 "id": "node-22",
-                "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Button",
@@ -898,7 +898,7 @@
           },
           {
             "id": "node-19",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -908,7 +908,7 @@
           },
           {
             "id": "node-17",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -918,7 +918,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -951,10 +951,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -986,10 +986,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -998,7 +998,7 @@
         "children": [
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -1009,11 +1009,11 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [
               {
                 "id": "node-3",
-                "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
                 "children": [],
                 "settings": {
                   "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -1023,7 +1023,7 @@
               },
               {
                 "id": "node-4",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1033,7 +1033,7 @@
               },
               {
                 "id": "node-5",
-                "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Button",
@@ -1050,7 +1050,7 @@
           },
           {
             "id": "node-6",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1060,7 +1060,7 @@
           },
           {
             "id": "node-7",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1070,7 +1070,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -1103,10 +1103,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -1115,7 +1115,7 @@
         "children": [
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -1126,7 +1126,7 @@
           },
           {
             "id": "node-9",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1136,11 +1136,11 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [
               {
                 "id": "node-3",
-                "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
                 "children": [],
                 "settings": {
                   "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -1150,7 +1150,7 @@
               },
               {
                 "id": "node-4",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1160,7 +1160,7 @@
               },
               {
                 "id": "node-5",
-                "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Button",
@@ -1177,7 +1177,7 @@
           },
           {
             "id": "node-6",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1187,7 +1187,7 @@
           },
           {
             "id": "node-7",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1197,7 +1197,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -1230,10 +1230,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -1242,7 +1242,7 @@
         "children": [
           {
             "id": "node-10",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1252,7 +1252,7 @@
           },
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -1263,7 +1263,7 @@
           },
           {
             "id": "node-9",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1273,11 +1273,11 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [
               {
                 "id": "node-3",
-                "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
                 "children": [],
                 "settings": {
                   "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -1287,7 +1287,7 @@
               },
               {
                 "id": "node-4",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1297,7 +1297,7 @@
               },
               {
                 "id": "node-5",
-                "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Button",
@@ -1314,7 +1314,7 @@
           },
           {
             "id": "node-6",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1324,7 +1324,7 @@
           },
           {
             "id": "node-7",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1334,7 +1334,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -1367,10 +1367,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -1379,7 +1379,7 @@
         "children": [
           {
             "id": "node-10",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1389,7 +1389,7 @@
           },
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -1400,7 +1400,7 @@
           },
           {
             "id": "node-9",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1410,11 +1410,11 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [
               {
                 "id": "node-3",
-                "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
                 "children": [],
                 "settings": {
                   "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -1424,7 +1424,7 @@
               },
               {
                 "id": "node-4",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1440,7 +1440,7 @@
           },
           {
             "id": "node-6",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1450,7 +1450,7 @@
           },
           {
             "id": "node-7",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1460,7 +1460,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -1493,10 +1493,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -1505,7 +1505,7 @@
         "children": [
           {
             "id": "node-10",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1515,7 +1515,7 @@
           },
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -1526,7 +1526,7 @@
           },
           {
             "id": "node-9",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1536,11 +1536,11 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [
               {
                 "id": "node-3",
-                "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
                 "children": [],
                 "settings": {
                   "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -1550,7 +1550,7 @@
               },
               {
                 "id": "node-4",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1560,7 +1560,7 @@
               },
               {
                 "id": "node-11",
-                "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
                 "children": [],
                 "slot": "footer",
                 "settings": {
@@ -1578,7 +1578,7 @@
           },
           {
             "id": "node-6",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1588,7 +1588,7 @@
           },
           {
             "id": "node-7",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1598,7 +1598,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -1631,10 +1631,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -1643,7 +1643,7 @@
         "children": [
           {
             "id": "node-10",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1653,7 +1653,7 @@
           },
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -1664,7 +1664,7 @@
           },
           {
             "id": "node-9",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1674,11 +1674,11 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [
               {
                 "id": "node-3",
-                "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
                 "children": [],
                 "settings": {
                   "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -1688,7 +1688,7 @@
               },
               {
                 "id": "node-4",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1698,7 +1698,7 @@
               },
               {
                 "id": "node-11",
-                "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
                 "children": [],
                 "slot": "footer",
                 "settings": {
@@ -1710,7 +1710,7 @@
               },
               {
                 "id": "node-12",
-                "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
                 "children": [],
                 "slot": "footer",
                 "settings": {
@@ -1728,7 +1728,7 @@
           },
           {
             "id": "node-6",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1738,7 +1738,7 @@
           },
           {
             "id": "node-7",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1748,7 +1748,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -1781,10 +1781,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -1793,7 +1793,7 @@
         "children": [
           {
             "id": "node-10",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1803,7 +1803,7 @@
           },
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -1814,7 +1814,7 @@
           },
           {
             "id": "node-9",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1824,11 +1824,11 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [
               {
                 "id": "node-3",
-                "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
                 "children": [],
                 "settings": {
                   "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -1838,7 +1838,7 @@
               },
               {
                 "id": "node-4",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1848,7 +1848,7 @@
               },
               {
                 "id": "node-11",
-                "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
                 "children": [],
                 "slot": "footer",
                 "settings": {
@@ -1866,7 +1866,7 @@
           },
           {
             "id": "node-6",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1876,7 +1876,7 @@
           },
           {
             "id": "node-7",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1886,7 +1886,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -1919,10 +1919,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -1931,7 +1931,7 @@
         "children": [
           {
             "id": "node-10",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1941,7 +1941,7 @@
           },
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -1952,7 +1952,7 @@
           },
           {
             "id": "node-9",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1962,11 +1962,11 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [
               {
                 "id": "node-3",
-                "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
                 "children": [],
                 "settings": {
                   "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -1976,7 +1976,7 @@
               },
               {
                 "id": "node-4",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -1986,7 +1986,7 @@
               },
               {
                 "id": "node-11",
-                "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
                 "children": [],
                 "slot": "footer",
                 "settings": {
@@ -2004,7 +2004,7 @@
           },
           {
             "id": "node-6",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2014,7 +2014,7 @@
           },
           {
             "id": "node-7",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2024,7 +2024,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -2033,7 +2033,7 @@
           },
           {
             "id": "node-12",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2043,7 +2043,7 @@
           },
           {
             "id": "node-13",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2053,7 +2053,7 @@
           },
           {
             "id": "node-14",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -2086,10 +2086,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -2098,7 +2098,7 @@
         "children": [
           {
             "id": "node-10",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2108,7 +2108,7 @@
           },
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -2119,11 +2119,11 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [
               {
                 "id": "node-3",
-                "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
                 "children": [],
                 "settings": {
                   "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -2133,7 +2133,7 @@
               },
               {
                 "id": "node-4",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2143,7 +2143,7 @@
               },
               {
                 "id": "node-11",
-                "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
                 "children": [],
                 "slot": "footer",
                 "settings": {
@@ -2161,7 +2161,7 @@
           },
           {
             "id": "node-6",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2171,7 +2171,7 @@
           },
           {
             "id": "node-7",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2181,7 +2181,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -2190,7 +2190,7 @@
           },
           {
             "id": "node-12",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2200,7 +2200,7 @@
           },
           {
             "id": "node-13",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2210,7 +2210,7 @@
           },
           {
             "id": "node-14",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -2243,10 +2243,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -2255,7 +2255,7 @@
         "children": [
           {
             "id": "node-10",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2265,7 +2265,7 @@
           },
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -2276,7 +2276,7 @@
           },
           {
             "id": "node-15",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2286,11 +2286,11 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [
               {
                 "id": "node-3",
-                "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
                 "children": [],
                 "settings": {
                   "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -2300,7 +2300,7 @@
               },
               {
                 "id": "node-4",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2310,7 +2310,7 @@
               },
               {
                 "id": "node-11",
-                "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
                 "children": [],
                 "slot": "footer",
                 "settings": {
@@ -2328,7 +2328,7 @@
           },
           {
             "id": "node-6",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2338,7 +2338,7 @@
           },
           {
             "id": "node-7",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2348,7 +2348,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -2357,7 +2357,7 @@
           },
           {
             "id": "node-12",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2367,7 +2367,7 @@
           },
           {
             "id": "node-13",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2377,7 +2377,7 @@
           },
           {
             "id": "node-14",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -2410,10 +2410,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -2422,7 +2422,7 @@
         "children": [
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -2433,7 +2433,7 @@
           },
           {
             "id": "node-10",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2443,7 +2443,7 @@
           },
           {
             "id": "node-15",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2453,11 +2453,11 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [
               {
                 "id": "node-3",
-                "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
                 "children": [],
                 "settings": {
                   "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -2467,7 +2467,7 @@
               },
               {
                 "id": "node-4",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2477,7 +2477,7 @@
               },
               {
                 "id": "node-11",
-                "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
                 "children": [],
                 "slot": "footer",
                 "settings": {
@@ -2495,7 +2495,7 @@
           },
           {
             "id": "node-6",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2505,7 +2505,7 @@
           },
           {
             "id": "node-7",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2515,7 +2515,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -2524,7 +2524,7 @@
           },
           {
             "id": "node-12",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2534,7 +2534,7 @@
           },
           {
             "id": "node-13",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2544,7 +2544,7 @@
           },
           {
             "id": "node-14",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -2577,10 +2577,10 @@
               "scheduler": {
                 "singleton": true
               },
-              "@distrojs/di": {
+              "@mosetta/di": {
                 "singleton": true
               },
-              "@distrojs/runtime": {
+              "@mosetta/runtime": {
                 "singleton": true
               }
             }
@@ -2589,7 +2589,7 @@
         "children": [
           {
             "id": "node-10",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2599,7 +2599,7 @@
           },
           {
             "id": "node-1",
-            "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Button",
@@ -2610,7 +2610,7 @@
           },
           {
             "id": "node-15",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2620,11 +2620,11 @@
           },
           {
             "id": "node-2",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [
               {
                 "id": "node-3",
-                "reference": "_ns_distrojs-ui_t_component_n_image_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_1",
                 "children": [],
                 "settings": {
                   "src": "https://fastly.picsum.photos/id/237/200/300.jpg?hmac=TmmQSbShHz9CdQm0NkEjx1Dyh_Y984R9LpNrpvH2D_U",
@@ -2634,7 +2634,7 @@
               },
               {
                 "id": "node-4",
-                "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
                 "children": [],
                 "settings": {
                   "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2644,7 +2644,7 @@
               },
               {
                 "id": "node-11",
-                "reference": "_ns_distrojs-ui_t_component_n_button_v_0_0_1",
+                "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_1",
                 "children": [],
                 "slot": "footer",
                 "settings": {
@@ -2662,7 +2662,7 @@
           },
           {
             "id": "node-6",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2672,7 +2672,7 @@
           },
           {
             "id": "node-7",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2682,7 +2682,7 @@
           },
           {
             "id": "node-8",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",
@@ -2691,7 +2691,7 @@
           },
           {
             "id": "node-12",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2701,7 +2701,7 @@
           },
           {
             "id": "node-13",
-            "reference": "_ns_distrojs-ui_t_component_n_text_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_1",
             "children": [],
             "settings": {
               "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -2711,7 +2711,7 @@
           },
           {
             "id": "node-14",
-            "reference": "_ns_distrojs-ui_t_component_n_card_v_0_0_1",
+            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
             "children": [],
             "settings": {
               "title": "Card",

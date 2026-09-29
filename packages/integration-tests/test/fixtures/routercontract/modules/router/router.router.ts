@@ -10,8 +10,8 @@ import {
   isolateVerdict,
   respondVerdict,
   TRouterVerdict,
-} from '@distrojs/router';
-import { DiService, SingleDiToken } from '@distrojs/di';
+} from '@mosetta/router';
+import { DiService, SingleDiToken } from '@mosetta/di';
 
 class Greeting {
   readonly word = 'hello';

@@ -10,20 +10,20 @@ import { MessageChannel } from 'node:worker_threads';
 import path from 'node:path';
 import { JSDOM } from 'jsdom';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { installResolver } from '@distrojs/runtime/resolver';
-import { createModuleLoader } from '@distrojs/runtime/module-loader';
+import { installResolver } from '@mosetta/runtime/resolver';
+import { createModuleLoader } from '@mosetta/runtime/module-loader';
 import { mountRoot } from '../harness/mountRoot.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..', '..', '..', '..', 'apps', 'online-store');
 const distro = path.join(root, 'dist', 'public');
 const require = createRequire(import.meta.url);
-const HOLDER = '__distrojsModules__';
+const HOLDER = '__mosettaModules__';
 
 const ROOT_REF = '_ns_online-store_t_component_n_main_v_0_0_1';
-const DOCK_REF = '_ns_distrojs-ui_t_component_n_dock_v_0_0_1';
-const EMPTY_REF = '_ns_distrojs-editor_t_component_n_workbenchEmpty_v_0_0_1';
-const PAGES_REF = '_ns_distrojs-editor_t_component_n_pagesPanel_v_0_0_1';
+const DOCK_REF = '_ns_mosetta-ui_t_component_n_dock_v_0_0_1';
+const EMPTY_REF = '_ns_mosetta-editor_t_component_n_workbenchEmpty_v_0_0_1';
+const PAGES_REF = '_ns_mosetta-editor_t_component_n_pagesPanel_v_0_0_1';
 const PARAM = 'bootstrap-e2e';
 
 describe('dock bootstrap (a dock + a blank block wind up the workbench)', () => {

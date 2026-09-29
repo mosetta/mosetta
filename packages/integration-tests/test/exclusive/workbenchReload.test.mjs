@@ -14,8 +14,8 @@ import fs from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDev } from '../../../cli/src/dev.mjs';
-import { installResolver } from '@distrojs/runtime/resolver';
-import { createModuleLoader } from '@distrojs/runtime/module-loader';
+import { installResolver } from '@mosetta/runtime/resolver';
+import { createModuleLoader } from '@mosetta/runtime/module-loader';
 import { freePort } from '../harness/freePort.mjs';
 import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
@@ -24,7 +24,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..', '..', '..', '..', 'apps', 'online-store');
 const distro = path.join(root, 'dist', 'public');
 const require = createRequire(import.meta.url);
-const HOLDER = '__distrojsModules__';
+const HOLDER = '__mosettaModules__';
 
 const DRAFTS = ['seeded-one', 'seeded-two', 'seeded-three'];
 
@@ -57,7 +57,7 @@ describe('workbench reload (open canvases survive it)', () => {
     }
     await until(`route ${name} expanded`, () => q(`[data-page="${name}"] [data-test-id="pages-expander"]`) !== null);
   }
-  const focusPanel = (slot) => dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot } }));
+  const focusPanel = (slot) => dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot } }));
   const canvasTabs = () => [...rootEl.querySelectorAll('.dv-tab')].filter((t) => t.textContent.startsWith('Canvas'));
   const search = () => dom.window.location.search;
 
@@ -73,7 +73,7 @@ describe('workbench reload (open canvases survive it)', () => {
     const WORKER_ORIGIN = `http://127.0.0.1:${PORT}`;
 
     // isolated content: one published page + THREE seeded drafts of it on disk
-    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-reload-'));
+    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-reload-'));
     fs.mkdirSync(path.join(contentRoot, 'pages', 'sandbox', 'versions'), { recursive: true });
     fs.mkdirSync(path.join(contentRoot, 'pages', 'sandbox', 'drafts'), { recursive: true });
     const doc = {

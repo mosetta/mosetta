@@ -1,5 +1,5 @@
-import { SingleDiToken } from '@distrojs/di';
-import type { IRouteMatch } from '@distrojs/core';
+import { SingleDiToken } from '@mosetta/di';
+import type { IRouteMatch } from '@mosetta/core';
 
 // REFERENCES IN SETTINGS. A setting's value may be a literal or a reference to a value another
 // block hands out: `{ "$ref": "i18n/k3" }` — provider name, slash, key. The block that hands it

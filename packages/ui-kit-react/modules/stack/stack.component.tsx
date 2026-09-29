@@ -1,9 +1,9 @@
 // Composition node: lays out its tree children (default slot) via the library Stack.
-import { defineComponentModule } from '@distrojs/react';
-import { useChildren, useSettings } from '@distrojs/react';
-import { Stack } from '@distrojs/ui';
-import '@distrojs/ui/base.css';
-import '@distrojs/ui/stack.css';
+import { defineComponentModule } from '@mosetta/react';
+import { useChildren, useSettings } from '@mosetta/react';
+import { Stack } from '@mosetta/ui';
+import '@mosetta/ui/base.css';
+import '@mosetta/ui/stack.css';
 import { IStackSettings } from './stackCommon';
 
 export default defineComponentModule<IStackSettings>({

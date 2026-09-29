@@ -1,13 +1,13 @@
 // The signed-in person's projects, and a new one. The platform's Worker answers both itself
-// (/__distrojs__/projects): the registry and the buckets stay there, no module code holds them.
+// (/__mosetta__/projects): the registry and the buckets stay there, no module code holds them.
 // Client-rendered: the answer depends on the person's session, which the browser carries.
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { defineComponentModule } from '@distrojs/react';
+import { defineComponentModule } from '@mosetta/react';
 import './projects.styles.css';
 
 const AUTH = 'https://auth.mosetta.org';
-const API = '/__distrojs__/projects';
+const API = '/__mosetta__/projects';
 
 interface IProject {
   readonly id: string;
@@ -84,7 +84,7 @@ function Card({ project }: { project: IProject }) {
       )}
       <details className="cab-rewrites">
         <summary>Rewrites for your domain (vercel.json)</summary>
-        <p className="cab-muted">Put this in the project on your domain and the blog paths will be served by distro while every URL stays yours.</p>
+        <p className="cab-muted">Put this in the project on your domain and the blog paths will be served by mosetta while every URL stays yours.</p>
         <textarea readOnly
                   rows={14}
                   value={rewritesFor(project.host)} />

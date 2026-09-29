@@ -1,5 +1,5 @@
 {
-  "extends": "@distrojs/core/tsconfig.base.json",
+  "extends": "@mosetta/core/tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true
   },

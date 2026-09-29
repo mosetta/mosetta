@@ -1,10 +1,10 @@
 // One list item: a line with inline markup. Lives inside a List block.
-import { defineComponentModule } from '@distrojs/react';
-import { useSettings } from '@distrojs/react';
-import { Inline, ListItem } from '@distrojs/ui';
-import '@distrojs/ui/base.css';
-import '@distrojs/ui/typography.css';
-import '@distrojs/ui/inline.css';
+import { defineComponentModule } from '@mosetta/react';
+import { useSettings } from '@mosetta/react';
+import { Inline, ListItem } from '@mosetta/ui';
+import '@mosetta/ui/base.css';
+import '@mosetta/ui/typography.css';
+import '@mosetta/ui/inline.css';
 import { IItemSettings } from './itemCommon';
 
 export default defineComponentModule<IItemSettings>({

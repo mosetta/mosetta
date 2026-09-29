@@ -1,8 +1,8 @@
 {
-  "name": "@distrojs/runtime",
+  "name": "@mosetta/runtime",
   "version": "0.0.1",
   "license": "MIT",
-  "description": "distrojs browser runtime: start() (resolver prolog, tree loading, holder), dependency resolver, safe module loader, asset runtime. Framework-agnostic — the react mount (startAndMount) lives in @distrojs/react/start. Ships as an ordinary dependency artifact; the root export is the component-facing asset surface.",
+  "description": "mosetta browser runtime: start() (resolver prolog, tree loading, holder), dependency resolver, safe module loader, asset runtime. Framework-agnostic — the react mount (startAndMount) lives in @mosetta/react/start. Ships as an ordinary dependency artifact; the root export is the component-facing asset surface.",
   "type": "module",
   "files": [
     "src"
@@ -17,8 +17,8 @@
     "./naming": "./src/naming.js"
   },
   "dependencies": {
-    "@distrojs/core": "workspace:*",
-    "@distrojs/di": "workspace:*"
+    "@mosetta/core": "workspace:*",
+    "@mosetta/di": "workspace:*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

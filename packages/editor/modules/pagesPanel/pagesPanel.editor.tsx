@@ -1,4 +1,4 @@
-import { defineEditorModule } from '@distrojs/react';
+import { defineEditorModule } from '@mosetta/react';
 
 export default defineEditorModule({
   // the panel itself is the preview: mounted standalone it lists the app's pages live — its own

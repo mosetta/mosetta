@@ -1,8 +1,8 @@
 {
-  "name": "@distrojs/router",
+  "name": "@mosetta/router",
   "version": "0.0.1",
   "license": "MIT",
-  "description": "distrojs router-module contract: defineRouterModule + strategies, verdict schema, router glue. Routing is distribution code executed in an isolate; the runner stays a dumb fetch-compose-run shell.",
+  "description": "mosetta router-module contract: defineRouterModule + strategies, verdict schema, router glue. Routing is distribution code executed in an isolate; the runner stays a dumb fetch-compose-run shell.",
   "type": "module",
   "files": [
     "src"
@@ -12,8 +12,8 @@
     "./core": "./src/core/core.ts"
   },
   "dependencies": {
-    "@distrojs/di": "workspace:*",
-    "@distrojs/provider": "workspace:*",
+    "@mosetta/di": "workspace:*",
+    "@mosetta/provider": "workspace:*",
     "zod": "^3"
   },
   "scripts": {

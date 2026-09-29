@@ -2,13 +2,13 @@ import { RenderWorker } from './RenderWorker';
 import { contentObject, handleContent, listContentKeys } from './devContent';
 import type { IContentEnv } from './devContent';
 import type { IRenderEnv } from './types';
-import { parseProviders, providersFromSingleOrigin, verifyPresigned, verifyRequest } from '@distrojs/provider';
+import { parseProviders, providersFromSingleOrigin, verifyPresigned, verifyRequest } from '@mosetta/provider';
 import { grantThrough, useCapabilityFetch } from './storeCapability';
 import type { IHostContext } from './storeCapability';
-import type { IProvider } from '@distrojs/provider';
-import { MEDIA_PREFIX } from '@distrojs/content/media';
-import { echoTranslator, handleTranslate, TRANSLATE_PATH } from '@distrojs/content/i18n';
-import { IDENTITY_HEADER } from '@distrojs/server-action/core';
+import type { IProvider } from '@mosetta/provider';
+import { MEDIA_PREFIX } from '@mosetta/content/media';
+import { echoTranslator, handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n';
+import { IDENTITY_HEADER } from '@mosetta/server-action/core';
 import { handleMediaUpload, MEDIA_UPLOAD_PATH } from './mediaUpload';
 
 /**
@@ -41,15 +41,15 @@ import { handleMediaUpload, MEDIA_UPLOAD_PATH } from './mediaUpload';
  * The PROD entry (`worker.ts`) knows nothing about any of this.
  */
 
-const S3_PREFIX = '/__distrojs_s3__/';
-const CONTENT_PUBLIC_PREFIX = '/__distrojs__/';
+const S3_PREFIX = '/__mosetta_s3__/';
+const CONTENT_PUBLIC_PREFIX = '/__mosetta__/';
 // base of the content-PRIVATE zone: home of the router artifact and content-public source maps
-const CONTENT_PRIVATE_PREFIX = '/__distrojs__/content/';
-const RELOAD_PATH = '/__distrojs__/reload';
+const CONTENT_PRIVATE_PREFIX = '/__mosetta__/content/';
+const RELOAD_PATH = '/__mosetta__/reload';
 // dev build status for the error overlay
-const STATUS_PATH = '/__distrojs_dev__/status.json';
+const STATUS_PATH = '/__mosetta_dev__/status.json';
 // self-description descriptor: which providers this dev is ready to serve
-const PROVIDERS_PATH = '/__distrojs__/providers';
+const PROVIDERS_PATH = '/__mosetta__/providers';
 const PRIVATE_PREFIX = '/private/';
 // an S3 bucket = a STORE; code buckets map onto zones of the artifact tree
 const CODE_BUCKETS: Record<string, string> = { 'public-code': 'public', 'private-code': 'private' };
@@ -196,7 +196,7 @@ async function waitUnlocked(env: IDevEnv): Promise<void> {
     if (res.status === 404) return;
     await res.arrayBuffer(); // body is not needed, but the stream must be closed
     if (Date.now() >= deadline) {
-      console.warn('[distrojs dev] lock held longer than the timeout — serving the previous generation');
+      console.warn('[mosetta dev] lock held longer than the timeout — serving the previous generation');
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
@@ -428,7 +428,7 @@ function localFetch(): typeof fetch {
     const own = env.DEFAULT_PROVIDER_ORIGIN ?? '';
     if (!own || !request.url.startsWith(own)) return real(request);
     const requestUrl = new URL(request.url);
-    // S3 form BEFORE keyFor: otherwise `/__distrojs_s3__/…` would match the public zone
+    // S3 form BEFORE keyFor: otherwise `/__mosetta_s3__/…` would match the public zone
     const s3 = await serveS3(request, requestUrl, env);
     if (s3) return s3;
     const key = keyFor(requestUrl.pathname);
@@ -440,7 +440,7 @@ function localFetch(): typeof fetch {
     // HERE from our own bindings: no socket comes into play at all
     const inside = await handleContent(request, new URL(request.url), env);
     if (inside) return inside;
-    console.warn(`[distrojs dev] self-fetch not served locally: ${request.url}`);
+    console.warn(`[mosetta dev] self-fetch not served locally: ${request.url}`);
     return real(request);
   };
 }
@@ -477,7 +477,7 @@ export default {
       // a rebuild is in progress — every OTHER request waits for it to finish
       await waitUnlocked(env);
       // self-description: a provider list derived from the REQUEST origin — works through a
-      // tunnel too. Replaced `/__distrojs__/capabilities`: writable is no longer a flag but the
+      // tunnel too. Replaced `/__mosetta__/capabilities`: writable is no longer a flag but the
       // content provider's `put` operation.
       if (url.pathname === PROVIDERS_PATH) {
         return new Response(JSON.stringify(providersFromSingleOrigin(url.origin)), {

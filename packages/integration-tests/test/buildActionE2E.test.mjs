@@ -63,7 +63,7 @@ describe('build action e2e', () => {
     expect(descriptor.assets.includes('bindings_wasm_bg.wasm'), 'rollup wasm is a descriptor asset').toBe(true);
     expect(state.fs.get(`private/modules/${FULL}/esbuild.wasm`).length > 5_000_000, 'engine bytes are in place').toBe(true);
     const monolith = state.fs.get(`private/modules/${FULL}/${FULL}.js`);
-    expect(monolith.includes('__ROLLUP_WASM__'), 'rollup URL patch applied by the distro.build.mjs hook').toBe(true);
+    expect(monolith.includes('__ROLLUP_WASM__'), 'rollup URL patch applied by the mosetta.build.mjs hook').toBe(true);
     expect(monolith.includes('bindings_wasm_bg.wasm",import.meta.url'), 'default wasm URL fetch cut out').toBe(false);
   });
 
@@ -95,7 +95,7 @@ describe('build action e2e', () => {
   });
 
   it('executes tenant hooks via recomposition', async () => {
-    // hookedapp has a portable distro.build.mjs; locally node runs it (loadBuildConfig), in the
+    // hookedapp has a portable mosetta.build.mjs; locally node runs it (loadBuildConfig), in the
     // isolate it's phase 2 after recompose. sha256 must converge: same hook code, two runtimes.
     const hookedRoot = path.join(here, 'fixtures', 'hookedapp');
     const hookedArchive = await packBuildArchive({ root: hookedRoot, frameworkDir: nodeBinding.frameworkDir, mode: 'development' });
@@ -127,7 +127,7 @@ describe('build action e2e', () => {
 
   it('SELF-BUILD: the builder builds its own distribution', async () => {
     // The action builds the very distribution whose monolith is currently executing. The most
-    // honest portability test: the builder closure includes both wasm engines and @distrojs/build,
+    // honest portability test: the builder closure includes both wasm engines and @mosetta/build,
     // and the result must match a local build of the same fixture.
     const selfArchive = await packBuildArchive({ root: platformRoot, frameworkDir: nodeBinding.frameworkDir, mode: 'development' });
     const selfLocal = await build(platformRoot, { ...nodeBinding, log: () => {} });

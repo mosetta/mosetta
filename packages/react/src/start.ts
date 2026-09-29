@@ -1,4 +1,4 @@
-// @distrojs/runtime/react — the react-specific start surface: how a tree gets PUT somewhere.
+// @mosetta/runtime/react — the react-specific start surface: how a tree gets PUT somewhere.
 //
 // Two callers, one implementation. A page boots through its script facet, which is a one-liner
 // over `startAndMount()`; a HOST (the editor showing a block, a panel showing a form) has an
@@ -11,12 +11,12 @@
 // modules read).
 import { createElement, type FC } from 'react';
 import { hydrateRoot } from 'react-dom/client';
-import { start } from '@distrojs/runtime/bootstrap';
-import type { IModuleTreeNode } from '@distrojs/core';
-import type { IMountHandle, IMountOptions, IRootComponentModule, IRootComponentProps } from '@distrojs/react';
-import { DefaultRootComponent } from '@distrojs/react';
+import { start } from '@mosetta/runtime/bootstrap';
+import type { IModuleTreeNode } from '@mosetta/core';
+import type { IMountHandle, IMountOptions, IRootComponentModule, IRootComponentProps } from '@mosetta/react';
+import { DefaultRootComponent } from '@mosetta/react';
 
-const MOUNTED = '__distrojsMounted__';
+const MOUNTED = '__mosettaMounted__';
 
 /**
  * HYDRATION, always — including into an element with nothing in it.
@@ -58,7 +58,7 @@ export const defaultReactRoot = reactRoot(DefaultRootComponent);
 export async function startAndMount(): Promise<void> {
   const g = globalThis as Record<string, unknown>;
   if (g[MOUNTED]) {
-    console.warn('[distrojs] startAndMount: page already mounted — skipped (one mounting script facet per page)');
+    console.warn('[mosetta] startAndMount: page already mounted — skipped (one mounting script facet per page)');
     return;
   }
   g[MOUNTED] = true;
@@ -68,8 +68,8 @@ export async function startAndMount(): Promise<void> {
   const root = boot.tree.reference ? boot.holder.getModule(boot.tree.reference) : undefined;
   const module = root?.module as IRootComponentModule | undefined;
   if (module?.Component == null) {
-    console.error('[distrojs] startAndMount: root module has no Component export');
-    boot.rootEl.textContent = '[distrojs] runtime failed: root module has no Component export';
+    console.error('[mosetta] startAndMount: root module has no Component export');
+    boot.rootEl.textContent = '[mosetta] runtime failed: root module has no Component export';
     return;
   }
   const mount = module.mount ?? reactRoot(module.Component).mount;

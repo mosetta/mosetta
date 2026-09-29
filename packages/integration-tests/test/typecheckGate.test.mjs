@@ -1,5 +1,5 @@
 // CLI typecheck gate (the typecheck fixture carries a DELIBERATE TS2322 error). Pins:
-//  1) `distrojs build` fails on the type error BEFORE emission (exit≠0, TS error in the output, empty dist);
+//  1) `mosetta build` fails on the type error BEFORE emission (exit≠0, TS error in the output, empty dist);
 //  2) `--no-typecheck` builds as before (esbuild strips types blindly) — the artifact is emitted;
 //  3) the dev companion (startTypecheckWatch, analog of fork-ts-checker): tsc --watch as a child,
 //     the error streams into the injected log (section/header comes from sectionLog by default),
@@ -14,7 +14,7 @@ import { startTypecheckWatch } from '../../cli/src/typecheck.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'typecheck');
-const bin = path.join(here, '..', '..', 'cli', 'bin', 'distrojs.mjs');
+const bin = path.join(here, '..', '..', 'cli', 'bin', 'mosetta.mjs');
 const ARTIFACT = '_ns_tcheck_t_component_n_bad_v_0_0_1';
 
 describe('typecheck gate', () => {

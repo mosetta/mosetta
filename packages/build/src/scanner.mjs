@@ -8,7 +8,7 @@ import { depPathToFilename } from '@pnpm/dependency-path';
  * The input is exactly what a scanner isolate would have: a file port under which the
  * distributive sources and the lockfile live. No node_modules traversal, no `createRequire`,
  * no direct disk access: the "(importer, name) → package dir" edges are read from the lock,
- * the narrowing seeds come from bare specifiers in the sources and from `distro.json`, and the
+ * the narrowing seeds come from bare specifiers in the sources and from `mosetta.json`, and the
  * closure is completed over the lock edges without reading third-party code. In dev the CLI
  * calls this same scanner before every build iteration.
  *
@@ -212,7 +212,7 @@ function packageNameOf(specifier) {
 }
 
 /** Build config file name: its imports are TOOLING and get their own closure (see below). */
-export const BUILD_CONFIG_FILE = 'distro.build.mjs';
+export const BUILD_CONFIG_FILE = 'mosetta.build.mjs';
 
 /** Bare specifiers of a single file. */
 function specifiersOfFile(fileSystem, file) {
@@ -261,7 +261,7 @@ export function scanSourceSpecifiers(fileSystem, rootDir, { skipFiles = new Set(
 
 /**
  * PRODUCT closure of the distributive: lock edges narrowed to the seeds — imports of the
- * sources (EXCEPT the build config) and the distro.json libraries — plus the framework layer
+ * sources (EXCEPT the build config) and the mosetta.json libraries — plus the framework layer
  * as a whole. Packages outside the closure do not enter the catalog: importing an undeclared
  * one is a resolve error.
  *
@@ -271,7 +271,7 @@ export function scanSourceSpecifiers(fileSystem, rootDir, { skipFiles = new Set(
  *   - dev (`includeDev: true`): the edges are available (devLibraries live exactly there), but
  *     a source seed resolved through devDependencies immediately gets a warning in `log`.
  *
- * Imports of `distro.build.mjs` do NOT enter this closure: the build config is a TOOL, its
+ * Imports of `mosetta.build.mjs` do NOT enter this closure: the build config is a TOOL, its
  * dependencies legitimately live in devDependencies, and demanding `dependencies` for them
  * would be harmful advice. They get their own closure — `scanToolingCatalog`.
  */
@@ -293,7 +293,7 @@ export function scanCatalog({ fileSystem, root, frameworkDir, includeDev = true,
   );
   let cfg = null;
   try {
-    cfg = fileSystem.readJson(path.join(root, 'distro.json'));
+    cfg = fileSystem.readJson(path.join(root, 'mosetta.json'));
   } catch { /* not a distributive — imports only */ }
   for (const lib of [...(cfg?.libraries ?? []), ...(cfg?.devLibraries ?? [])]) {
     names.add(packageNameOf(lib));
@@ -343,7 +343,7 @@ export function scanCatalog({ fileSystem, root, frameworkDir, includeDev = true,
 }
 
 /**
- * BUILD CONFIG closure: seeds are the imports of `distro.build.mjs` and the specifiers of its
+ * BUILD CONFIG closure: seeds are the imports of `mosetta.build.mjs` and the specifiers of its
  * `buildConfigWasm` knob. Here devDependencies are ALWAYS allowed, with no warnings: a build
  * tool (an scss compiler, lightningcss-wasm, …) is exactly what should live in devDependencies
  * rather than in product dependencies.
@@ -362,9 +362,9 @@ export function scanToolingCatalog({ fileSystem, root, frameworkDir }) {
     [...specifiersOfFile(fileSystem, path.join(root, BUILD_CONFIG_FILE))].map(packageNameOf),
   );
   try {
-    const cfg = fileSystem.readJson(path.join(root, 'distro.json'));
+    const cfg = fileSystem.readJson(path.join(root, 'mosetta.json'));
     for (const spec of Object.values(cfg?.buildConfigWasm ?? {})) names.add(packageNameOf(spec));
-  } catch { /* no distro.json — config imports only */ }
+  } catch { /* no mosetta.json — config imports only */ }
 
   const keep = new Set([...contexts, frameworkDir]);
   const queue = [];

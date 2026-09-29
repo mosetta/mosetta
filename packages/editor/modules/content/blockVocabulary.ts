@@ -1,12 +1,12 @@
 // WHICH blocks a text paste becomes: the splitter needs full references (namespace, name,
 // version), and it must not guess them. Two sources, in order: the catalog the palette has in
 // hand (registered here when it arrives), and the page itself — a document that already shows a
-// distrojs-ui block names the version to use. Neither → the paste is declined with a hint.
-import { DiContainer, SingleDiToken } from '@distrojs/di';
-import type { ICatalogEntry, IModuleTreeNodeDoc } from '@distrojs/content';
+// mosetta-ui block names the version to use. Neither → the paste is declined with a hint.
+import { DiContainer, SingleDiToken } from '@mosetta/di';
+import type { ICatalogEntry, IModuleTreeNodeDoc } from '@mosetta/content';
 import type { IBlockVocabulary } from './pasteText';
 
-const UI_NAMESPACE = 'distrojs-ui';
+const UI_NAMESPACE = 'mosetta-ui';
 const NAMES: (keyof IBlockVocabulary)[] = ['heading', 'text', 'list', 'item', 'quote'];
 
 const reference = (version: string, name: string) => `_ns_${UI_NAMESPACE}_t_component_n_${name}_v_${version}`;
@@ -36,7 +36,7 @@ export function vocabularyFromCatalog(entries: readonly ICatalogEntry[]): IBlock
 
 const NODE_RE = new RegExp(`^_ns_${UI_NAMESPACE}_t_component_n_[A-Za-z0-9]+_v_(.+)$`);
 
-/** the ui-kit version the PAGE already uses — the first distrojs-ui block met in document order */
+/** the ui-kit version the PAGE already uses — the first mosetta-ui block met in document order */
 export function vocabularyFromDoc(doc: IModuleTreeNodeDoc): IBlockVocabulary | null {
   const walk = (node: IModuleTreeNodeDoc): string | null => {
     const m = NODE_RE.exec(node.reference);

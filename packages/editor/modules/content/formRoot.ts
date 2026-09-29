@@ -2,8 +2,8 @@
 // its own blocks and their forms (a form written in another binding is shown by that binding);
 // otherwise the editor's own page root does. Shared by every host of editor facets — the settings
 // panel's form and a provider's chrome in the canvas corner.
-import type { ICatalogEntry } from '@distrojs/content';
-import type { IModuleReference } from '@distrojs/core';
+import type { ICatalogEntry } from '@mosetta/content';
+import type { IModuleReference } from '@mosetta/core';
 
 const namespaceOf = (reference: string) => /^_ns_(.+?)_t_/.exec(reference)?.[1] ?? '';
 const versionOf = (reference: string) => /_v_(.+)$/.exec(reference)?.[1] ?? '';

@@ -1,9 +1,9 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import { useDi } from './di';
-import { PAGE_MANAGER_TOKEN, PageManager } from '@distrojs/runtime/client';
-import type { IPage } from '@distrojs/core';
+import { PAGE_MANAGER_TOKEN, PageManager } from '@mosetta/runtime/client';
+import type { IPage } from '@mosetta/core';
 
-// the manager itself is framework-agnostic and lives in @distrojs/runtime;
+// the manager itself is framework-agnostic and lives in @mosetta/runtime;
 // this entry keeps only the react-facing hooks
 //
 // SUBSCRIBED, not read once: the page is swappable (see PageManager — live composition in the

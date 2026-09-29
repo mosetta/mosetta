@@ -5,10 +5,10 @@
 //
 // A component facet, not a page-level script, on purpose: the agent then arrives, loads and dies
 // through the very protocol it serves — one code path for every module of a page.
-import { defineComponentModule } from '@distrojs/react';
-import { useComponent, usePreviewType, PALETTE_PREVIEW } from '@distrojs/react';
-import { useDi } from '@distrojs/react';
-import { PAGE_MANAGER_TOKEN, REF_VIEWS_TOKEN } from '@distrojs/runtime/client';
+import { defineComponentModule } from '@mosetta/react';
+import { useComponent, usePreviewType, PALETTE_PREVIEW } from '@mosetta/react';
+import { useDi } from '@mosetta/react';
+import { PAGE_MANAGER_TOKEN, REF_VIEWS_TOKEN } from '@mosetta/runtime/client';
 import { useEffect } from 'react';
 import { PreviewAgent, withAgentNode } from './previewAgent';
 import { previewBridgeIdOf } from './previewBridgeCommon';

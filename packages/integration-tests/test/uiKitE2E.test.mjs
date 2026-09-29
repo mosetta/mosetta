@@ -1,10 +1,10 @@
-// The distrojs-ui DISTRIBUTIVE builds and renders end-to-end.
-//   build:  renderapp fixture + @distrojs/ui-kit library root → 12 component + 12 editor modules
+// The mosetta-ui DISTRIBUTIVE builds and renders end-to-end.
+//   build:  renderapp fixture + @mosetta/ui-kit library root → 12 component + 12 editor modules
 //           in modules.json (the catalog's hasEditor pairing base), scoped css artifacts with
 //           the dui theme inside;
 //   render: the /ui page (a tree of ui nodes with node.settings) renders headless — settings
 //           reach the markup, variant axes switch classes, named card slots fill, css delivered
-//           via the bare '@distrojs/ui/ui.css' import lands scoped per module.
+//           via the bare '@mosetta/ui/ui.css' import lands scoped per module.
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { MessageChannel } from 'node:worker_threads';
@@ -14,8 +14,8 @@ import os from 'node:os';
 import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
-import { installResolver } from '@distrojs/runtime/resolver';
-import { createModuleLoader } from '@distrojs/runtime/module-loader';
+import { installResolver } from '@mosetta/runtime/resolver';
+import { createModuleLoader } from '@mosetta/runtime/module-loader';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
@@ -24,11 +24,11 @@ const root = path.join(here, 'fixtures', 'renderapp');
 const require = createRequire(import.meta.url);
 
 function UI(type, name) {
-  return `_ns_distrojs-ui_t_${type}_n_${name}_v_0_0_1`;
+  return `_ns_mosetta-ui_t_${type}_n_${name}_v_0_0_1`;
 }
 const NAMES = ['stack', 'heading', 'text', 'button', 'card', 'image', 'video', 'dock', 'list', 'item', 'quote', 'outlet'];
 
-describe('distrojs-ui distributive e2e', () => {
+describe('mosetta-ui distributive e2e', () => {
   let distro = '';
   let modulesIndex = null;
   let catalogById = null;
@@ -39,7 +39,7 @@ describe('distrojs-ui distributive e2e', () => {
   }
 
   beforeAll(async () => {
-    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-dist-')); // own dist: tests run CONCURRENTLY
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-dist-')); // own dist: tests run CONCURRENTLY
     distro = path.join(outDir, 'public');
     await staticBuild(root, { ...nodeBinding, outDir, log: () => {} });
     modulesIndex = JSON.parse(fs.readFileSync(path.join(distro, 'modules.json'), 'utf8'));
@@ -50,7 +50,7 @@ describe('distrojs-ui distributive e2e', () => {
     dom?.window.close();
   });
 
-  it('builds 12 component + 12 editor distrojs-ui modules into modules.json', () => {
+  it('builds 12 component + 12 editor mosetta-ui modules into modules.json', () => {
     // modules.json: component + editor facets for every ui module (the hasEditor pairing base)
     const fulls = new Set(modulesIndex.map((m) => m.id));
     for (const n of NAMES) {
@@ -60,7 +60,7 @@ describe('distrojs-ui distributive e2e', () => {
   });
 
   it('ships granular shared css slices (one base for the kit), plain styles path intact', () => {
-    // css artifacts: granular '@distrojs/ui/<slice>.css' slices ship as SHARED
+    // css artifacts: granular '@mosetta/ui/<slice>.css' slices ship as SHARED
     // dependency artifacts (no re-scoping); base.css is ONE for the whole ui-kit; the module's
     // authored styles stay a per-module scoped artifact as before
     const headingShared = cssDeps(UI('component', 'heading'));
@@ -132,10 +132,10 @@ describe('distrojs-ui distributive e2e', () => {
 
     const loader = createModuleLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
-    globalThis.__distrojsModules__ = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
+    globalThis.__mosettaModules__ = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
 
     const rootEl = document.getElementById('root');
-    rootEl.setAttribute('data-modules-holder', '__distrojsModules__');
+    rootEl.setAttribute('data-modules-holder', '__mosettaModules__');
     await mountRoot({ loader, distro, rootEl, page });
     await new Promise((r) => setTimeout(r, 100));
 
@@ -143,7 +143,7 @@ describe('distrojs-ui distributive e2e', () => {
     // settings → markup
     expect(/<h1[^>]*>UI Kit demo<\/h1>/.test(html), 'heading: settings text + level=1 → h1').toBeTruthy();
     expect(html.includes('dui:text-4xl'), 'heading level variant classes').toBeTruthy();
-    expect(html.includes('built from distrojs-ui') && html.includes('dui:text-muted-foreground'), 'text: tone=muted').toBe(true);
+    expect(html.includes('built from mosetta-ui') && html.includes('dui:text-muted-foreground'), 'text: tone=muted').toBe(true);
     expect(/<a[^>]*href="\/buy"[^>]*>Buy now<\/a>/.test(html), 'button: declarative anchor with href').toBeTruthy();
     expect(html.includes('dui:bg-destructive'), 'button variant=destructive classes').toBeTruthy();
     // stack direction from settings

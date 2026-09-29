@@ -12,14 +12,14 @@
 // hand out. The form knows nothing of them.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
-import { DI_CONTAINER_TOKEN, SingleDiToken } from '@distrojs/di';
-import type { DiContainer } from '@distrojs/di';
-import { useComponent, useDi } from '@distrojs/react';
-import { useServerAction } from '@distrojs/react/server-action';
-import { EditingSession, findNodeDoc } from '@distrojs/content';
-import type { ICatalogEntry, IEditingState } from '@distrojs/content';
-import { isRefValue, parseRef } from '@distrojs/runtime/client';
-import type { IRefTreeNode } from '@distrojs/runtime/client';
+import { DI_CONTAINER_TOKEN, SingleDiToken } from '@mosetta/di';
+import type { DiContainer } from '@mosetta/di';
+import { useComponent, useDi } from '@mosetta/react';
+import { useServerAction } from '@mosetta/react/server-action';
+import { EditingSession, findNodeDoc } from '@mosetta/content';
+import type { ICatalogEntry, IEditingState } from '@mosetta/content';
+import { isRefValue, parseRef } from '@mosetta/runtime/client';
+import type { IRefTreeNode } from '@mosetta/runtime/client';
 import './workbenchScale.css';
 import './nodeSettings.css';
 import { listComponentsToken } from './contentCommon';

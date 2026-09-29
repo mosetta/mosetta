@@ -3,12 +3,12 @@
 // facet gets it mounted here with `placement: chrome` (useEditorPlacement), through the same
 // mount the settings panel uses for forms. The canvas knows nothing about any provider.
 import { useEffect, useMemo, useState } from 'react';
-import { DI_CONTAINER_TOKEN } from '@distrojs/di';
-import { useComponent, useDi } from '@distrojs/react';
-import { useServerAction } from '@distrojs/react/server-action';
-import { treeNodes } from '@distrojs/runtime/client';
-import type { IRefTreeNode } from '@distrojs/runtime/client';
-import type { ICatalogEntry } from '@distrojs/content';
+import { DI_CONTAINER_TOKEN } from '@mosetta/di';
+import { useComponent, useDi } from '@mosetta/react';
+import { useServerAction } from '@mosetta/react/server-action';
+import { treeNodes } from '@mosetta/runtime/client';
+import type { IRefTreeNode } from '@mosetta/runtime/client';
+import type { ICatalogEntry } from '@mosetta/content';
 import { listComponentsToken } from '../content/contentCommon';
 import { hostedPage } from '../content/mountedTree';
 import { useMountedTree } from '../content/useMountedTree';

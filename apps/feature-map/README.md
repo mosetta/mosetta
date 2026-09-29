@@ -1,6 +1,6 @@
-# @distrojs/feature-map
+# @mosetta/feature-map
 
-A small distrojs application that draws a delivery plan as colour-coded blocks: features grouped by
+A small mosetta application that draws a delivery plan as colour-coded blocks: features grouped by
 wave (the priority axis) or by status, with day totals and a progress bar.
 
 The plan is **content**, not code — it lives in a page revision, so the module renders whatever plan

@@ -24,7 +24,7 @@ import { packageDirOf } from './packageMeta.mjs';
  */
 
 /** Stub specifier: `"…": false` in the map. The plugin serves an empty module for it. */
-export const BROWSER_EMPTY = '\0distrojs-browser-empty';
+export const BROWSER_EMPTY = '\0mosetta-browser-empty';
 
 const EXTENSIONS = ['', '.mjs', '.js', '.ts', '.tsx', '.json'];
 

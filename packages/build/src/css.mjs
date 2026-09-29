@@ -6,7 +6,7 @@ import { hashedAssetName } from './hash.mjs';
 // Scope every rule's selectors under `.<scopeClass>` (skip @keyframes steps).
 function scopePlugin(scopeClass) {
   const plugin = () => ({
-    postcssPlugin: 'distrojs-scope',
+    postcssPlugin: 'mosetta-scope',
     // Once + walkRules visits each existing rule exactly once (the Rule visitor re-runs on mutation).
     Once(root) {
       root.walkRules((rule) => {
@@ -27,12 +27,12 @@ function scopePlugin(scopeClass) {
 function neutralizeGlobals() {
   const GLOBAL_ROOT = /^(html|body|:root|:host)(?![\w-])/;
   const plugin = () => ({
-    postcssPlugin: 'distrojs-neutralize-globals',
+    postcssPlugin: 'mosetta-neutralize-globals',
     Once(root) {
       root.walkRules((rule) => {
         const parent = rule.parent;
         if (parent && parent.type === 'atrule' && /keyframes$/i.test(parent.name)) return;
-        rule.selectors = rule.selectors.map((s) => (GLOBAL_ROOT.test(s.trim()) ? `.distro-neutralized-global ${s}` : s));
+        rule.selectors = rule.selectors.map((s) => (GLOBAL_ROOT.test(s.trim()) ? `.mosetta-neutralized-global ${s}` : s));
       });
     },
   });
@@ -43,7 +43,7 @@ function neutralizeGlobals() {
 // Rewrite relative url(...) refs → ./<hashed>, collecting assets to co-locate next to the stylesheet.
 function urlRewrite(fileSystem, cssDir, assets) {
   const plugin = () => ({
-    postcssPlugin: 'distrojs-url-rewrite',
+    postcssPlugin: 'mosetta-url-rewrite',
     Declaration(decl) {
       if (!decl.value || !decl.value.includes('url(')) return;
       const parsed = valueParser(decl.value);
@@ -73,7 +73,7 @@ function urlRewrite(fileSystem, cssDir, assets) {
  * we were missing is compression, and the engine already has it; a full css compiler is +16 MB
  * of wasm in EVERY isolate's bundle (the whole build bundle is 18.9 MB today) for percentage
  * points of compression and browserslist lowering — i.e. for one distributive's configuration.
- * Whoever needs that plugs their own into `distro.build.mjs` (the hook path was verified with
+ * Whoever needs that plugs their own into `mosetta.build.mjs` (the hook path was verified with
  * lightningcss-wasm exactly).
  *
  * `target` is NOT set: we want compression, not syntax rewriting — lowering for old browsers is

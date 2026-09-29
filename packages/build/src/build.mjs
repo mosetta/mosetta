@@ -58,7 +58,7 @@ class OutputFS {
  * Returns { fs, prefabs, pages, watchFiles, watchDirs, report }.
  *
  * The function READS through the port and mutates nothing: no writes, no execution
- * (`distro.build.mjs` arrives already loaded — `buildConfig`). `fileSystem`, `engine`, `log`,
+ * (`mosetta.build.mjs` arrives already loaded — `buildConfig`). `fileSystem`, `engine`, `log`,
  * `frameworkDir` have no defaults on purpose: the environment binding is supplied from outside,
  * otherwise a default would quietly pull node back into portable code.
  */
@@ -103,18 +103,18 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   // 1) distributive roots (app + libraries; devLibraries only outside production) → modules
   const roots = discoverRoots(fileSystem, root, { resolver, includeDev: mode !== 'production', log });
   const mods = roots.flatMap((r) => discoverModulesIn(fileSystem, r));
-  log(`distrojs: ${roots.length} root(s), ${mods.length} client module(s)`);
-  // composition inputs are watched too: distro.json (library list), package.json (version feeds
+  log(`mosetta: ${roots.length} root(s), ${mods.length} client module(s)`);
+  // composition inputs are watched too: mosetta.json (library list), package.json (version feeds
   // full-ids) of the app and every root, plus the app's runtime config.json (router selection) —
   // a checkout or a hand edit that changes ANY of them must trigger a rescan-rebuild, not require
   // a dev-server restart (chokidar accepts not-yet-existing paths and fires on creation)
   for (const dir of new Set([root, ...roots.map((r) => r.dir)])) {
-    watchFiles.add(path.join(dir, 'distro.json'));
+    watchFiles.add(path.join(dir, 'mosetta.json'));
     watchFiles.add(path.join(dir, 'package.json'));
   }
   watchFiles.add(path.join(root, 'config.json'));
 
-  // build-extension hooks: distro.build.mjs of the APP root, fresh per build() run
+  // build-extension hooks: mosetta.build.mjs of the APP root, fresh per build() run
   // (mtime cache-bust) — an edit of the config is a composition change like any other
   if (buildConfig.file) watchFiles.add(buildConfig.file);
   // the data-level knob rides along: extra asset extensions (a custom asset type in
@@ -123,8 +123,8 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
 
   // Artifact-cache EPOCH: everything that changes the build as a whole rather than through
   // individual graph files — mode, config hooks, the package catalog (a reinstall changes
-  // resolution without touching sources) and the composition inputs (distro.json/package.json of
-  // the roots, config.json, distro.build.mjs itself). An epoch change wipes the cache entirely;
+  // resolution without touching sources) and the composition inputs (mosetta.json/package.json of
+  // the roots, config.json, mosetta.build.mjs itself). An epoch change wipes the cache entirely;
   // within an epoch artifacts live by the mtime of their graphs.
   cache?.epoch([mode, buildConfig?.stamp ?? 'none', resolver.stamp, mtimeStamp(fileSystem, [...watchFiles])].join('|'));
 
@@ -186,7 +186,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
 
   // 2) — the ROOT-LEVEL runtime files (bootstrap.js/system.js and their content-public copies)
   // are GONE: the loader ships co-located with script facets (§ above), the
-  // bootstrap logic lives in @distrojs/runtime shipped as an ordinary dependency artifact.
+  // bootstrap logic lives in @mosetta/runtime shipped as an ordinary dependency artifact.
 
   // 3) dependency closure — keyed by version-qualified full-id. Specifiers resolve
   // FROM THE IMPORTER (node semantics): a module's externals from its package, a
@@ -287,9 +287,9 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   for (const pg of pages) out.set(`${PUB}/pages/${pg.name}.json`, JSON.stringify(pg.json, null, 2));
 
   // 5) server-action modules → PRIVATE monoliths: one self-contained ESM per module, run
-  // in a Worker Loader isolate; not client artifacts, not split into deps. Legacy @distrojs/* server
+  // in a Worker Loader isolate; not client artifacts, not split into deps. Legacy @mosetta/* server
   // modules can't bundle for Web API yet (node builtins) → each is warn-skipped (not silently dropped)
-  // until the framework is consolidated into @distrojs/server-action.
+  // until the framework is consolidated into @mosetta/server-action.
   //
   // PRIVATE CATALOG: private entities carry the same descriptors as public ones:
   // id + reference + assets + dependencies + integrity, a per-entity json next to the monolith
@@ -330,7 +330,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
       serverCount++;
     } catch (e) {
       log(`  ! server module ${sm.name}@${sm.namespace} not bundled (${String(e.message || e)})`
-        + ` — skipped; needs @distrojs/server-action Web-API port`);
+        + ` — skipped; needs @mosetta/server-action Web-API port`);
     }
   }
   // no glue artifacts anymore: the UNIVERSAL glue is embedded in the runner and
@@ -409,7 +409,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   // for the runner — composition, integrity, well-known pointers
   out.set('private/modules.json', JSON.stringify(privateDescriptors, null, 2));
 
-  log(`distrojs: ${moduleResults.length} module(s), ${depCount} dependency artifact(s), ${prefabs.length} prefab(s), ${pages.length} page(s)`
+  log(`mosetta: ${moduleResults.length} module(s), ${depCount} dependency artifact(s), ${prefabs.length} prefab(s), ${pages.length} page(s)`
     + (serverCount ? `, ${serverCount} server monolith(s)` : '')
     + `, router (${router.custom ? 'facet' : 'default'}${routerMods.length ? `, ${routerMods.length} facet(s)` : ''}), ${ssrCount} ssr`);
   const watchDirs = [

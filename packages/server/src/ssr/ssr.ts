@@ -7,7 +7,7 @@
 // factory, suspense semantics, streaming and the root's props are all its dialect, and this file
 // names none of them (it used to name all of them, through a react-shaped `runtime` parameter).
 // The binding hands over an ISsrBinding: the namespaces it substitutes at link time, and a
-// renderShell that gets the shell as DATA and gives back a stream. @distrojs/react/ssr is one.
+// renderShell that gets the shell as DATA and gives back a stream. @mosetta/react/ssr is one.
 //
 // An effective-ssr page's verdict composes the page's module CLOSURE as map siblings and lists
 // their names in data.CLIENT_MODULES (stage 2). This module imports the siblings (they
@@ -17,15 +17,15 @@
 // Any server-render failure degrades to the shell too — SSR is an optimization, never a 500.
 import { requestedEditorBridge, withEditorBridge } from '../editorBridge';
 import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
-import { CONFIG_PATH, metaPath, versionPath } from '@distrojs/content/paths';
-import { DEFAULT_LANGUAGES, languageOfPath, parseLanguages } from '@distrojs/content/i18n';
-import type { ILanguages } from '@distrojs/content/i18n';
+import { CONFIG_PATH, metaPath, versionPath } from '@mosetta/content/paths';
+import { DEFAULT_LANGUAGES, languageOfPath, parseLanguages } from '@mosetta/content/i18n';
+import type { ILanguages } from '@mosetta/content/i18n';
 import { matchPattern, parsePattern } from '../Router';
-import type { IRouteMatch } from '@distrojs/core';
-import { expandUnits, prefabLoader } from '@distrojs/content/units';
-import { enrichArticleLists } from '@distrojs/content/articleLists';
-import { parsePublishedKey, PUBLISHED_PREFIX } from '@distrojs/content/paths';
-import type { IModuleTreeNodeDoc, IUnitRef, IUnitSource } from '@distrojs/content/units';
+import type { IRouteMatch } from '@mosetta/core';
+import { expandUnits, prefabLoader } from '@mosetta/content/units';
+import { enrichArticleLists } from '@mosetta/content/articleLists';
+import { parsePublishedKey, PUBLISHED_PREFIX } from '@mosetta/content/paths';
+import type { IModuleTreeNodeDoc, IUnitRef, IUnitSource } from '@mosetta/content/units';
 import { collectBrowserBoot, catalogOf, catalogSlice, graphOf } from '../scriptEntries';
 import { collectSsrRefs, resolveClosure, isCssEntityId, isRuntimeSubstitutedId } from '../router/closure';
 import type { TCatalog } from '../scriptEntries';
@@ -37,8 +37,8 @@ import { publicOriginOf, seoHeadTags } from '../seo';
 import type { IHeadTag } from '../seo';
 import type { IHeadEntry } from './headChannel';
 import { MiniSystem } from './miniSystem';
-import { normalizeSpecifier } from '@distrojs/runtime/naming';
-import { parseProviders, ProviderHandle } from '@distrojs/provider';
+import { normalizeSpecifier } from '@mosetta/runtime/naming';
+import { parseProviders, ProviderHandle } from '@mosetta/provider';
 
 /**
  * What a binding hands the engine. Two things, and neither of them is a component:
@@ -131,7 +131,7 @@ interface ILinkedClosure {
 const withSlash = (u: string): string => (u && !u.endsWith('/') ? `${u}/` : u);
 
 const DEP_PREFIX = '_ns_package_t_package_n_';
-const HOLDER = '__distrojsModules__';
+const HOLDER = '__mosettaModules__';
 
 // Render timeout, ordered: the channel guard force-resolves the counter at
 // RENDER_TIMEOUT (head ships with whatever was collected), the stream aborts a beat later
@@ -310,7 +310,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         // abort a beat later (hung boundaries fall back inline instead of hanging the render)
         const abort = new AbortController();
         void channel.waitSettled().then(() => {
-          if (channel.forced) setTimeout(() => abort.abort(new Error('distrojs ssr render timeout')), ABORT_DELAY_MS);
+          if (channel.forced) setTimeout(() => abort.abort(new Error('mosetta ssr render timeout')), ABORT_DELAY_MS);
         });
 
         const produce = binding.renderShell({
@@ -327,7 +327,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         // that into a rejection the callers degrade to the shell
         let hardTimer: ReturnType<typeof setTimeout>;
         const hardDeadline = new Promise<never>((_, reject) => {
-          hardTimer = setTimeout(() => reject(new Error('distrojs ssr render deadline')), HARD_DEADLINE_MS);
+          hardTimer = setTimeout(() => reject(new Error('mosetta ssr render deadline')), HARD_DEADLINE_MS);
         });
         try {
           const stream = await Promise.race([produce, hardDeadline]);
@@ -348,7 +348,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         const boot = collectBrowserBoot(doc, catalog);
         if (!boot.scriptEntries && !warnedNoBoot) {
           warnedNoBoot = true;
-          console.warn('[distrojs ssr] page root has no script facet — the page ships without boot scripts and will not hydrate');
+          console.warn('[mosetta ssr] page root has no script facet — the page ships without boot scripts and will not hydrate');
         }
         return { boot, slice: catalogSlice(doc, catalog) };
       };
@@ -390,7 +390,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
             });
           } catch (e) {
             // visible in dev logs — the WHY of a degraded page must not vanish
-            console.error('[distrojs ssr] server render failed — degrading to the shell:', e);
+            console.error('[mosetta ssr] server render failed — degrading to the shell:', e);
             return render(shellOf(false));
           }
         }
@@ -482,7 +482,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
             app: closure.app,
           });
         } catch (e) {
-          console.error('[distrojs ssr] preview server render failed — degrading to the shell:', e);
+          console.error('[mosetta ssr] preview server render failed — degrading to the shell:', e);
           return render(previewShell(false));
         }
       }

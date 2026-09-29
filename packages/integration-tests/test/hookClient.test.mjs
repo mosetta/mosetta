@@ -47,7 +47,7 @@ describe('useServerAction under react', () => {
   }
 
   beforeAll(() => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-hook-react-'));
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-hook-react-'));
     dom = new JSDOM('<!doctype html><html><body></body></html>', {
       url: 'http://localhost/',
       pretendToBeVisual: true,

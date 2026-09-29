@@ -31,16 +31,16 @@ export async function startDev({
   // the CLI bin alone. Every other caller — tests, harnesses, tooling — states its port, and
   // takes a dynamic one (freePort). A library default would let any of them land on 3000 by
   // simply forgetting the field.
-  if (!Number.isInteger(port)) throw new Error('startDev: an explicit port is required (the CLI default lives in bin/distrojs.mjs)');
+  if (!Number.isInteger(port)) throw new Error('startDev: an explicit port is required (the CLI default lives in bin/mosetta.mjs)');
   // quiet (tests): mute summaries — [assets], static counters, the dev address; warnings
   // ([cli] warnings, [workerd], [esbuild]) stay loud
   const clog = sectionLog('cli');
   // port busy — almost always a workerd copy that survived a previous run. Saying so directly
   // is cheaper than leaving the user with a bare "readiness timed out"
   if (await probePort(port)) {
-    const stale = await fetch(`http://127.0.0.1:${port}/__distrojs_ping__`).then((r) => r.status === 204).catch(() => false);
+    const stale = await fetch(`http://127.0.0.1:${port}/__mosetta_ping__`).then((r) => r.status === 204).catch(() => false);
     throw new Error(stale
-      ? `port ${port} is taken by a previous distrojs dev process — close it (or pick another: --port <n>)`
+      ? `port ${port} is taken by a previous mosetta dev process — close it (or pick another: --port <n>)`
       : `port ${port} is taken by another process — pick a free one: --port <n>`);
   }
   const plog = quiet ? silentLog : sectionLog('provider');
@@ -49,7 +49,7 @@ export async function startDev({
   // where content writes land: the app's source folders by default; tests substitute a temp
   // dir so writes don't mutate the fixture
   const contentSource = contentRoot ? fs.realpathSync(contentRoot) : appRoot;
-  const staticDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-static-')));
+  const staticDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-static-')));
   const store = createStaticDir(staticDir);
   // content bindings point at specific folders — they must exist even if the app has not created them yet
   // media: pictures uploaded from the workbench — the dev's stand-in for the CDN folder
@@ -121,7 +121,7 @@ export async function startDev({
 
   let down = false;
   // GUARANTEED kill: SIGTERM → wait → SIGKILL. A surviving workerd holds the port and the next
-  // `distrojs dev` fails to start; so exiting waits for the child to actually die.
+  // `mosetta dev` fails to start; so exiting waits for the child to actually die.
   const shutdown = async () => {
     if (down) return;
     down = true;

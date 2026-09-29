@@ -58,7 +58,7 @@ const state = {
     async fetch(request, env) {
       // and an answer that tries to set the platform's session cookie beside one of its own
       const headers = new Headers();
-      headers.append('set-cookie', 'distrojs-session=forged; Domain=mosetta.org; Path=/');
+      headers.append('set-cookie', 'mosetta-session=forged; Domain=mosetta.org; Path=/');
       headers.append('set-cookie', 'theme=dark; Path=/');
       return new Response(JSON.stringify({ routerSawCookie: env.ROUTER_SAW_COOKIE, cookie: request.headers.get('cookie'), identity: request.headers.get('x-test-identity') }), { headers });
     },
@@ -80,7 +80,7 @@ describe('thin runner', () => {
   const call = (pathOrUrl, init) => worker.fetch(new Request(`http://render:3000${pathOrUrl}`, init));
 
   beforeAll(async () => {
-    // bundle the real RenderWorker (pulls @distrojs/router/core: schema + glue + stores)
+    // bundle the real RenderWorker (pulls @mosetta/router/core: schema + glue + stores)
     const bundled = await esbuild.build({
       entryPoints: [path.resolve(here, '..', '..', 'server', 'src', 'RenderWorker.ts')],
       bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'silent',
@@ -90,7 +90,7 @@ describe('thin runner', () => {
     server = http.createServer((req, res) => {
       const p = new URL(req.url, 'http://x').pathname;
       // config.json — an object of the content store: the runner reads it in S3 form
-      if (p === '/__distrojs_s3__/content/config.json') {
+      if (p === '/__mosetta_s3__/content/config.json') {
         if (state.config) return res.writeHead(200).end(JSON.stringify(state.config));
         return res.writeHead(404).end('no app config');
       }
@@ -113,7 +113,7 @@ describe('thin runner', () => {
       if (p === '/private/echo.js') return res.writeHead(200).end(state.echo);
       if (p === '/private/probe.js') return res.writeHead(200).end(state.probe);
       if (p === '/private/headers.js') return res.writeHead(200).end(state.headers);
-      if (p === '/__distrojs_s3__/content/pages/probe.json' && req.method === 'PUT') return res.writeHead(200).end();
+      if (p === '/__mosetta_s3__/content/pages/probe.json' && req.method === 'PUT') return res.writeHead(200).end();
       res.writeHead(404).end('nope');
     });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -128,7 +128,7 @@ describe('thin runner', () => {
   });
 
   it('answers ping with 204 from the runner itself, no router involved', async () => {
-    expect((await call('/__distrojs_ping__')).status).toBe(204);
+    expect((await call('/__mosetta_ping__')).status).toBe(204);
   });
 
   it('passes a respond verdict through (status + headers + body)', async () => {
@@ -192,11 +192,11 @@ describe('thin runner', () => {
     const known = await worker.fetch(new Request('http://render:3000/iso', {
       method: 'POST',
       body: 'x',
-      headers: { 'x-distrojs-provider': origin },
+      headers: { 'x-mosetta-provider': origin },
     }));
     expect((await known.text()).startsWith('echo:'), 'registered bucket in the header → served').toBe(true);
     const foreign = await worker.fetch(new Request('http://render:3000/iso', {
-      headers: { 'x-distrojs-provider': 'http://evil.example/' },
+      headers: { 'x-mosetta-provider': 'http://evil.example/' },
     }));
     expect(foreign.status, 'unregistered bucket → refused (no fetch, no execution)').toBe(403);
   });
@@ -214,7 +214,7 @@ describe('thin runner', () => {
     expect(await (await hit('/page?rev=1')).text(), 'first request renders').toBe('echo:r1:');
     await new Promise((r) => setTimeout(r, 10)); // put() is fire-and-forget
     const [key] = [...store.keys()];
-    expect(key, 'the key carries the revision, not just the URL').toContain('__distrojs_rev=shell%3Ahome%3A1');
+    expect(key, 'the key carries the revision, not just the URL').toContain('__mosetta_rev=shell%3Ahome%3A1');
     expect(store.get(key).headers.get('cache-control'), 'the stored copy carries its own long freshness').toContain('max-age=31536000');
 
     // the isolate's env is compose-time: a changed TAG proves the answer came from the cache
@@ -252,7 +252,7 @@ describe('thin runner', () => {
     // a registry WITH credentials, as a production install has
     const SECRET = { accessKeyId: 'AKIA-RUNNER-TEST', secretAccessKey: 'runner-secret-value' };
     const registry = [
-      { name: 'content', store: 'content', intent: 'read-write', connector: { transport: 's3', endpoint: `${origin}__distrojs_s3__/`, bucket: 'content', credentials: SECRET } },
+      { name: 'content', store: 'content', intent: 'read-write', connector: { transport: 's3', endpoint: `${origin}__mosetta_s3__/`, bucket: 'content', credentials: SECRET } },
       { name: 'code', store: 'public-code', intent: 'read', connector: { transport: 'web', url: origin } },
       { name: 'code', store: 'private-code', intent: 'read', connector: { transport: 'web', url: `${origin}private/` } },
     ];
@@ -271,7 +271,7 @@ describe('thin runner', () => {
       const wire = JSON.stringify(env);
       expect(wire, `${name}: no key id`).not.toContain(SECRET.accessKeyId);
       expect(wire, `${name}: no secret`).not.toContain(SECRET.secretAccessKey);
-      expect(wire, `${name}: not even the store's address`).not.toContain('__distrojs_s3__');
+      expect(wire, `${name}: not even the store's address`).not.toContain('__mosetta_s3__');
     }
     const routerEnv = [...keyedLoader.envs].find(([name]) => name.startsWith('router:'))[1];
     expect(routerEnv.PROVIDERS[0].connector, 'the router sees a capability reference').toEqual({ transport: 'capability', binding: 'STORE_0' });
@@ -279,9 +279,9 @@ describe('thin runner', () => {
   });
 
   it('the session cookie reaches no isolate — the router or the target — while the project\'s own cookies do', async () => {
-    const res = await call('/headers', { headers: { cookie: 'theme=dark; distrojs-session=platform-wide-token; cart=1', 'x-test-identity': 'kept' } });
+    const res = await call('/headers', { headers: { cookie: 'theme=dark; mosetta-session=platform-wide-token; cart=1', 'x-test-identity': 'kept' } });
     expect(await res.json()).toEqual({ routerSawCookie: 'theme=dark; cart=1', cookie: 'theme=dark; cart=1', identity: 'kept' });
-    const alone = await call('/headers', { headers: { cookie: 'distrojs-session=platform-wide-token' } });
+    const alone = await call('/headers', { headers: { cookie: 'mosetta-session=platform-wide-token' } });
     expect((await alone.json()).cookie, 'nothing left: no cookie header at all').toBeNull();
   });
 

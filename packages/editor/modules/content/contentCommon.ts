@@ -11,8 +11,8 @@ import {
   IPageDoc,
   IPrefabDoc,
   PrefabType,
-} from '@distrojs/content';
-import { ServerActionToken } from '@distrojs/server-action/core';
+} from '@mosetta/content';
+import { ServerActionToken } from '@mosetta/server-action/core';
 
 // Domain failures are structured results (not transport 5xx): the editor UI branches on `code`
 // (NOT_FOUND / ALREADY_EXISTS / NO_REVISION / NO_DRAFT / CONFLICT / PUBLISH_VALIDATION / …).

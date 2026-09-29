@@ -1,4 +1,4 @@
-import { SingleDiToken } from '@distrojs/di';
+import { SingleDiToken } from '@mosetta/di';
 
 // The head-writing channel — ONE API, two worlds:
 // - during a server render the app receives the ssr module's per-request HeadChannel as the
@@ -31,12 +31,12 @@ export const HEAD_WRITER_TOKEN = new SingleDiToken<IHeadWriter>('HEAD_WRITER_TOK
 
 // the server HeadTags render stamps the SAME key attribute on its tags, so a client re-write
 // REPLACES the server-rendered tag instead of duplicating it
-export const HEAD_KEY_ATTRIBUTE = 'data-distro-head-key';
+export const HEAD_KEY_ATTRIBUTE = 'data-mosetta-head-key';
 
 // Well-known FRAMEWORK head keys — module writes through useAddToHead are IGNORED (+warn).
 // The action cache script is written by the ssr recorder and read by hydration seeding; a
 // module upsert under the same key would clobber the shipped cache.
-export const ACTION_CACHE_HEAD_KEY = 'distro-action-cache';
+export const ACTION_CACHE_HEAD_KEY = 'mosetta-action-cache';
 export const RESERVED_HEAD_KEYS: ReadonlySet<string> = new Set([ACTION_CACHE_HEAD_KEY]);
 
 /**

@@ -9,8 +9,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { installResolver } from '@distrojs/runtime/resolver';
-import { createModuleLoader } from '@distrojs/runtime/module-loader';
+import { installResolver } from '@mosetta/runtime/resolver';
+import { createModuleLoader } from '@mosetta/runtime/module-loader';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
@@ -33,7 +33,7 @@ describe('headless render (script-facet mount path)', () => {
   let loader = null;
 
   beforeAll(async () => {
-    outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-dist-')); // own dist: tests run CONCURRENTLY
+    outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-dist-')); // own dist: tests run CONCURRENTLY
     distro = path.join(outDir, 'public');
     // dist is gitignored and NOT rebuilt by other tests — build fresh or silently test stale artifacts
     await staticBuild(root, { ...nodeBinding, outDir, log: () => {} });
@@ -74,7 +74,7 @@ describe('headless render (script-facet mount path)', () => {
   });
 
   it('mounts the child tree via root Component; scope + asset + node-settings verified', async () => {
-    const HOLDER = '__distrojsModules__';
+    const HOLDER = '__mosettaModules__';
     globalThis[HOLDER] = {
       getModule: (ref) => loader.get(ref),
       loadModule: (ref) => loader.load(ref),
@@ -91,7 +91,7 @@ describe('headless render (script-facet mount path)', () => {
 
     const helloRef = page.children[0].reference;
     const html = rootEl.innerHTML;
-    expect(html.includes('Hello from distrojs'), 'rendered output must contain the hello content').toBe(true);
+    expect(html.includes('Hello from mosetta'), 'rendered output must contain the hello content').toBe(true);
     expect(html.includes('renderfx/hello'), 'rendered reference line present').toBe(true);
     expect(html.includes('hello-box'), 'component markup present').toBe(true);
     expect(html.includes('display: contents'), 'scope wrapper (display:contents) present').toBe(true);

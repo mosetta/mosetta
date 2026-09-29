@@ -28,7 +28,7 @@ describe('FetchServerActionExecutor contract (error trichotomy)', () => {
   }
 
   beforeAll(async () => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-executor-'));
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-executor-'));
 
     // delegating stub INSTALLED BEFORE construction — the executor binds globalThis.fetch at that moment
     globalThis.fetch = (url, init) => {

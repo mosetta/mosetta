@@ -19,7 +19,7 @@ const packageJsonSchema = {
     main: false,
     name: {
       type: 'string',
-      pattern: '^@distrojs\\/[^/]+$',
+      pattern: '^@mosetta\\/[^/]+$',
     },
     description: {
       type: 'string',
@@ -48,7 +48,7 @@ export default [
       '**/node_modules/**',
       '**/dist/**',
       // the ROOT build dir specifically (like `/build` in .gitignore), not any `build/`:
-      // a broad `**/build/**` silently excluded the whole @distrojs/build package from linting
+      // a broad `**/build/**` silently excluded the whole @mosetta/build package from linting
       '/build/**',
       '**/*.config.js',
       '**/*.config.mjs',
@@ -330,8 +330,8 @@ export default [
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [{
-          group: ['react', 'react-dom', 'react-dom/*', 'react/*', '@distrojs/react', '@distrojs/react/*'],
-          message: 'core/runtime are framework-agnostic: react lives in @distrojs/react.',
+          group: ['react', 'react-dom', 'react-dom/*', 'react/*', '@mosetta/react', '@mosetta/react/*'],
+          message: 'core/runtime are framework-agnostic: react lives in @mosetta/react.',
         }],
       }],
     },
@@ -350,17 +350,17 @@ export default [
       'no-restricted-imports': ['error', {
         patterns: [{
           group: ['node:*', 'fs', 'path', 'os', 'crypto', 'module', 'url', 'child_process', 'process'],
-          message: '@distrojs/build is environment-agnostic: I/O and resolution go through the '
+          message: '@mosetta/build is environment-agnostic: I/O and resolution go through the '
             + 'BuildHost port, the pure standard library through src/nodeApi.mjs.',
         }],
       }],
     },
   },
 
-  // Unit tests call the untyped JS runtime (@distrojs/runtime) — the unsafe-* family flags any
+  // Unit tests call the untyped JS runtime (@mosetta/runtime) — the unsafe-* family flags any
   // coming from JSDoc types; unit correctness is held by the tsc gate and the asserts themselves.
   {
-    // @distrojs/cloudflare: the Worker's env is read in ONE file — the project config is a single
+    // @mosetta/cloudflare: the Worker's env is read in ONE file — the project config is a single
     // object features consume, so the config's source can change (env → a host lookup) without
     // touching them. Any other `env.X` in the package is the portability leak this rule catches.
     files: ['packages/cloudflare/src/**/*.ts'],

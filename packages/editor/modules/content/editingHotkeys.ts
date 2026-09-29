@@ -4,9 +4,9 @@
 //
 // Armed ONLY in the real workbench (PREVIEW_TYPE null): a palette specimen runs its own session
 // in the same window, and a listener per specimen would undo in every demo at once.
-import { DiContainer, SingleDiToken } from '@distrojs/di';
-import { EditingSession } from '@distrojs/content';
-import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
+import { DiContainer, SingleDiToken } from '@mosetta/di';
+import { EditingSession } from '@mosetta/content';
+import { PREVIEW_TYPE_TOKEN } from '@mosetta/runtime/client';
 import { EditingNotices, noticesOf } from './editingNotices';
 
 /**

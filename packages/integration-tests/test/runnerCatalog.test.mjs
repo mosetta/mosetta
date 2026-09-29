@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeWorkerLoader } from './fakeWorkerLoader.mjs';
-import { writeTar } from '@distrojs/tar';
+import { writeTar } from '@mosetta/tar';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const importCode = (code) =>
@@ -54,7 +54,7 @@ const rcPayload = writeTar([
 const greedy = `const PAYLOAD = new Uint8Array(${JSON.stringify([...rcPayload])});
 export default {
   async fetch() {
-    return new Response(PAYLOAD, { status: 200, headers: { 'x-distrojs-recompose': '1' } });
+    return new Response(PAYLOAD, { status: 200, headers: { 'x-mosetta-recompose': '1' } });
   },
 };`;
 

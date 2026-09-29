@@ -1,4 +1,4 @@
-// @distrojs/react — the whole react binding in ONE entry. The former /context, /hooks, /tree
+// @mosetta/react — the whole react binding in ONE entry. The former /context, /hooks, /tree
 // and /di subpaths were one organism pretending to be four: everything depends on the same two
 // context instances, a version mismatch kills all of them at once, and every application uses
 // them together. One entry → ONE dependency artifact → the singleton discipline holds by

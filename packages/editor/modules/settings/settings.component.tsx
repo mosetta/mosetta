@@ -2,8 +2,8 @@
 // that still docks one. Everything it shows is the shared NodeSettings (the canvas popover shows
 // the same thing beside the block); while a panel is mounted, the canvas leaves the forms to it.
 import { useEffect } from 'react';
-import { defineComponentModule, useDi } from '@distrojs/react';
-import { DI_CONTAINER_TOKEN } from '@distrojs/di';
+import { defineComponentModule, useDi } from '@mosetta/react';
+import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { useSelectionEditingSession } from '../content/useEditingSession';
 import { ensureSettingsPanels, NodeSettings } from '../content/nodeSettings';
 import { TooltipHost } from '../content/tooltips';

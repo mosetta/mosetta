@@ -1,4 +1,4 @@
-import { IModule, MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
+import { IModule, MODULES_HOLDER_TOKEN } from '@mosetta/runtime/client';
 import { useDi } from './di';
 
 

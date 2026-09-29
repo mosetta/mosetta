@@ -1,9 +1,9 @@
-import { defineComponentModule } from '@distrojs/react';
-import { useSettings } from '@distrojs/react';
-import { Inline, Text } from '@distrojs/ui';
-import '@distrojs/ui/base.css';
-import '@distrojs/ui/typography.css';
-import '@distrojs/ui/inline.css';
+import { defineComponentModule } from '@mosetta/react';
+import { useSettings } from '@mosetta/react';
+import { Inline, Text } from '@mosetta/ui';
+import '@mosetta/ui/base.css';
+import '@mosetta/ui/typography.css';
+import '@mosetta/ui/inline.css';
 import { ITextSettings } from './textCommon';
 
 // A paragraph. Its string carries the inline grammar (**bold**, *italic*, `code`, [link](url))

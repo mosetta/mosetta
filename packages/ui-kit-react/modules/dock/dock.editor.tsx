@@ -1,14 +1,14 @@
-import { defineEditorModule } from '@distrojs/react';
-import { useSettingsDraft } from '@distrojs/react';
-import { Input, Text } from '@distrojs/ui';
-import '@distrojs/ui/base.css';
-import '@distrojs/ui/input.css';
-import '@distrojs/ui/typography.css';
-import '@distrojs/ui/form.css';
+import { defineEditorModule } from '@mosetta/react';
+import { useSettingsDraft } from '@mosetta/react';
+import { Input, Text } from '@mosetta/ui';
+import '@mosetta/ui/base.css';
+import '@mosetta/ui/input.css';
+import '@mosetta/ui/typography.css';
+import '@mosetta/ui/form.css';
 import { IDockSettings } from './dockCommon';
 
 /** a sibling of the SAME distribution at the SAME version — a preview tree names full references */
-const TEXT = '_ns_distrojs-ui_t_component_n_text_v_0_0_1';
+const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
 
 const panelText = (id: string, slot: string, text: string) => ({
   id,
@@ -23,7 +23,7 @@ export default defineEditorModule({
   preview: {
     children: [{
       id: 'dock',
-      reference: '_ns_distrojs-ui_t_component_n_dock_v_0_0_1',
+      reference: '_ns_mosetta-ui_t_component_n_dock_v_0_0_1',
       settings: {
         // NOT 'workbench': a preview realm never persists at all, but a distinct name keeps
         // the specimen honest even if it ever renders outside one

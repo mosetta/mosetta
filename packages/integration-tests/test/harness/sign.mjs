@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 
 // SigV4 signing for tests that hit the CLOSED dev surfaces directly. The implementation is the
-// same one the client and the verifier use (`@distrojs/provider/src/sigv4.ts`): node does not
+// same one the client and the verifier use (`@mosetta/provider/src/sigv4.ts`): node does not
 // import TS — bundle on the fly, like the rest of the tests.
 const here = path.dirname(fileURLToPath(import.meta.url));
 let lib = null;

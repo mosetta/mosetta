@@ -24,7 +24,7 @@ describe('static publish (stage 4, SSG)', () => {
   }
 
   beforeAll(async () => {
-    outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-dist-'));
+    outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-dist-'));
     await staticBuild(root, { ...nodeBinding, outDir, log: () => {} });
   }, 120_000);
 
@@ -105,9 +105,9 @@ describe('static publish (stage 4, SSG)', () => {
       expect(loader.includes('pageContent'), 'co-located loader carries the resolver prolog (reads #pageContent)').toBeTruthy();
     }
     const deps = fs.readdirSync(path.join(outDir, 'public', 'modules')).filter((d) => d.startsWith('_ns_package_')); // flat layout
-    expect(deps.some((d) => d.includes('a_distrojs_react_start')), '@distrojs/react/start shipped as a dependency artifact').toBeTruthy();
-    expect(deps.some((d) => /a_distrojs_react_v/.test(d)), 'the react binding is ONE root artifact (the singleton entry)').toBeTruthy();
-    expect(deps.some((d) => d.includes('a_distrojs_react_context') || d.includes('a_distrojs_react_hooks')),
+    expect(deps.some((d) => d.includes('a_mosetta_react_start')), '@mosetta/react/start shipped as a dependency artifact').toBeTruthy();
+    expect(deps.some((d) => /a_mosetta_react_v/.test(d)), 'the react binding is ONE root artifact (the singleton entry)').toBeTruthy();
+    expect(deps.some((d) => d.includes('a_mosetta_react_context') || d.includes('a_mosetta_react_hooks')),
       'the merged subpaths no longer ship as artifacts of their own').toBe(false);
     expect(deps.some((d) => d.includes('react-dom') && d.includes('client')), 'react-dom/client in the closure (seeded via the script facet)').toBeTruthy();
     const reactDomDir = deps.find((d) => d.includes('react-dom') && d.includes('client'));

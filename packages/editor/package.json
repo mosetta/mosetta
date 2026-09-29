@@ -1,20 +1,20 @@
 {
-  "name": "@distrojs/editor",
+  "name": "@mosetta/editor",
   "version": "0.0.1",
   "license": "MIT",
-  "description": "distrojs visual editor distributive: palette, page tree, inspector, isolated draft preview and the content API behind them.",
+  "description": "mosetta visual editor distributive: palette, page tree, inspector, isolated draft preview and the content API behind them.",
   "exports": {
-    ".": "./distro.json"
+    ".": "./mosetta.json"
   },
   "dependencies": {
-    "@distrojs/content": "workspace:*",
-    "@distrojs/core": "workspace:*",
-    "@distrojs/di": "workspace:*",
-    "@distrojs/provider": "workspace:*",
-    "@distrojs/react": "workspace:*",
-    "@distrojs/runtime": "workspace:*",
-    "@distrojs/server-action": "workspace:*",
-    "@distrojs/ui": "workspace:*",
+    "@mosetta/content": "workspace:*",
+    "@mosetta/core": "workspace:*",
+    "@mosetta/di": "workspace:*",
+    "@mosetta/provider": "workspace:*",
+    "@mosetta/react": "workspace:*",
+    "@mosetta/runtime": "workspace:*",
+    "@mosetta/server-action": "workspace:*",
+    "@mosetta/ui": "workspace:*",
     "@types/react": "*",
     "@types/react-dom": "*",
     "react": "*",

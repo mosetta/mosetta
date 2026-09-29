@@ -20,7 +20,7 @@ const withoutPort = {
   ...nodeBinding.engine,
   bundle: (options) => nodeBinding.engine.bundle({
     ...options,
-    plugins: (options.plugins ?? []).filter((p) => p.name !== 'distrojs-port-resolve-esbuild'),
+    plugins: (options.plugins ?? []).filter((p) => p.name !== 'mosetta-port-resolve-esbuild'),
   }),
 };
 
@@ -63,7 +63,7 @@ describe('monolith port-resolution parity', () => {
       engine: {
         ...nodeBinding.engine,
         bundle: (options) => {
-          sawPlugin.push((options.plugins ?? []).some((p) => p.name === 'distrojs-port-resolve-esbuild'));
+          sawPlugin.push((options.plugins ?? []).some((p) => p.name === 'mosetta-port-resolve-esbuild'));
           return nodeBinding.engine.bundle(options);
         },
       },

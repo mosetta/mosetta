@@ -15,7 +15,7 @@ const own = parseProviders([
   { name: 'code', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.example/acme/' } },
   { name: 'code-upload', store: 'public-code', intent: 'read-write', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'distro-cdn', prefix: 'acme/', credentials } },
 ]);
-const ask = (providers: typeof shared, body: unknown) => handleMediaUpload(new Request('https://acme.mosetta.app/__distrojs__/media/upload', { method: 'POST', body: JSON.stringify(body) }), providers);
+const ask = (providers: typeof shared, body: unknown) => handleMediaUpload(new Request('https://acme.mosetta.app/__mosetta__/media/upload', { method: 'POST', body: JSON.stringify(body) }), providers);
 
 describe('signing a media upload', () => {
   it('a video for the project\'s media store: a presigned PUT and the address it will be read at', async () => {

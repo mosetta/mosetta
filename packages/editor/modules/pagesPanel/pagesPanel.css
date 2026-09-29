@@ -3,7 +3,7 @@
   flex-direction: column;
   height: 100%;
   font-family: ui-sans-serif, system-ui, sans-serif;
-  font-size: var(--distrojs-wb-font);
+  font-size: var(--mosetta-wb-font);
 }
 
 /* the top bar: the search owns the width, the "+" keeps to the corner */
@@ -18,12 +18,12 @@
 .pages-panel__search {
   flex: 1;
   min-width: 0;
-  height: var(--distrojs-wb-icon-box);
+  height: var(--mosetta-wb-icon-box);
   padding: 0 8px;
   border: 1px solid #d4d4d8;
   border-radius: 5px;
   font: inherit;
-  font-size: var(--distrojs-wb-font-sm);
+  font-size: var(--mosetta-wb-font-sm);
   color: #27272a;
   background: #fff;
   outline: none;
@@ -37,8 +37,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: var(--distrojs-wb-icon-box);
-  height: var(--distrojs-wb-icon-box);
+  width: var(--mosetta-wb-icon-box);
+  height: var(--mosetta-wb-icon-box);
   flex: none;
   padding: 0;
   border: 0;
@@ -49,8 +49,8 @@
 }
 
 .pages-panel__create svg {
-  width: var(--distrojs-wb-icon);
-  height: var(--distrojs-wb-icon);
+  width: var(--mosetta-wb-icon);
+  height: var(--mosetta-wb-icon);
 }
 
 .pages-panel__create:hover {
@@ -101,8 +101,8 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: var(--distrojs-wb-icon-box);
-  height: var(--distrojs-wb-icon-box);
+  width: var(--mosetta-wb-icon-box);
+  height: var(--mosetta-wb-icon-box);
   padding: 0;
   border: 0;
   border-radius: 4px;
@@ -117,8 +117,8 @@
 }
 
 .pages-panel__chevron svg {
-  width: var(--distrojs-wb-icon-sm);
-  height: var(--distrojs-wb-icon-sm);
+  width: var(--mosetta-wb-icon-sm);
+  height: var(--mosetta-wb-icon-sm);
   transition: transform 120ms ease;
 }
 
@@ -135,7 +135,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: var(--distrojs-wb-font-sm);
+  font-size: var(--mosetta-wb-font-sm);
 }
 
 .pages-panel__path mark {
@@ -163,7 +163,7 @@
   border: 0;
   border-radius: 4px;
   font: inherit;
-  font-size: var(--distrojs-wb-font-xs);
+  font-size: var(--mosetta-wb-font-xs);
   line-height: 1.4;
   white-space: nowrap;
   color: #27272a;
@@ -199,8 +199,8 @@ button.pages-panel__tag:hover {
 }
 
 .pages-panel__tag--locked svg {
-  width: var(--distrojs-wb-icon-sm);
-  height: var(--distrojs-wb-icon-sm);
+  width: var(--mosetta-wb-icon-sm);
+  height: var(--mosetta-wb-icon-sm);
 }
 
 .pages-panel__tag--more {
@@ -275,7 +275,7 @@ button.pages-panel__tag:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--distrojs-wb-font-2xs);
+  font-size: var(--mosetta-wb-font-2xs);
   color: #a1a1aa;
 }
 
@@ -294,8 +294,8 @@ button.pages-panel__tag:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: var(--distrojs-wb-icon-box);
-  height: var(--distrojs-wb-icon-box);
+  width: var(--mosetta-wb-icon-box);
+  height: var(--mosetta-wb-icon-box);
   padding: 0;
   border: 0;
   border-radius: 4px;
@@ -305,8 +305,8 @@ button.pages-panel__tag:hover {
 }
 
 .pages-panel__icon svg {
-  width: var(--distrojs-wb-icon);
-  height: var(--distrojs-wb-icon);
+  width: var(--mosetta-wb-icon);
+  height: var(--mosetta-wb-icon);
 }
 
 .pages-panel__icon:hover {
@@ -321,7 +321,7 @@ button.pages-panel__tag:hover {
 
 /* the armed trash: the second click is the destructive one, so it reads differently */
 .pages-panel__confirm {
-  font-size: var(--distrojs-wb-font-sm);
+  font-size: var(--mosetta-wb-font-sm);
   font-weight: 700;
   color: #dc2626;
 }
@@ -338,7 +338,7 @@ button.pages-panel__tag:hover {
 .pages-panel__error {
   padding: 2px 0;
   color: #b00;
-  font-size: var(--distrojs-wb-font-xs);
+  font-size: var(--mosetta-wb-font-xs);
 }
 
 /* the create modal: a fixed overlay — the panel may be short, the dialog must not be */
@@ -363,19 +363,19 @@ button.pages-panel__tag:hover {
   padding: 12px;
   border-radius: 8px;
   font-family: ui-sans-serif, system-ui, sans-serif;
-  font-size: var(--distrojs-wb-font);
+  font-size: var(--mosetta-wb-font);
   background: #fff;
   box-shadow: 0 12px 32px rgb(0 0 0 / 25%);
 }
 
 .pages-panel__modal-input {
-  height: calc(var(--distrojs-wb-icon-box) + 6px);
+  height: calc(var(--mosetta-wb-icon-box) + 6px);
   padding: 0 10px;
   border: 1px solid #d4d4d8;
   border-radius: 6px;
   font: inherit;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: var(--distrojs-wb-font);
+  font-size: var(--mosetta-wb-font);
   outline: none;
 }
 
@@ -388,7 +388,7 @@ button.pages-panel__tag:hover {
   border: 0;
   border-radius: 5px;
   font: inherit;
-  font-size: var(--distrojs-wb-font-sm);
+  font-size: var(--mosetta-wb-font-sm);
   text-align: left;
   color: #1d4ed8;
   background: #eff6ff;
@@ -396,7 +396,7 @@ button.pages-panel__tag:hover {
 }
 
 .pages-panel__modal-caption {
-  font-size: var(--distrojs-wb-font-xs);
+  font-size: var(--mosetta-wb-font-xs);
   color: #71717a;
 }
 
@@ -413,7 +413,7 @@ button.pages-panel__tag:hover {
   border: 0;
   border-radius: 5px;
   font: inherit;
-  font-size: var(--distrojs-wb-font-sm);
+  font-size: var(--mosetta-wb-font-sm);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   text-align: left;
   color: #27272a;
@@ -450,7 +450,7 @@ button.pages-panel__tag:hover {
 }
 
 .pages-panel__working {
-  font-size: var(--distrojs-wb-font-xs);
+  font-size: var(--mosetta-wb-font-xs);
   color: #71717a;
   white-space: nowrap;
 }
@@ -463,7 +463,7 @@ button.pages-panel__tag:hover {
 
 .pages-panel__delete-title {
   font-weight: 600;
-  font-size: calc(var(--distrojs-wb-font) + 1px);
+  font-size: calc(var(--mosetta-wb-font) + 1px);
 }
 
 .pages-panel__delete-text {
@@ -483,7 +483,7 @@ button.pages-panel__tag:hover {
 .pages-panel__delete-path {
   overflow-wrap: anywhere;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: var(--distrojs-wb-font-sm);
+  font-size: var(--mosetta-wb-font-sm);
 }
 
 .pages-panel__delete-versions {
@@ -499,7 +499,7 @@ button.pages-panel__tag:hover {
 }
 
 .pages-panel__button {
-  height: calc(var(--distrojs-wb-icon-box) + 4px);
+  height: calc(var(--mosetta-wb-icon-box) + 4px);
   padding: 0 12px;
   border: 1px solid #d4d4d8;
   border-radius: 6px;

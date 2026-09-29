@@ -21,7 +21,7 @@ const TRANSFORM = {
  */
 export function transformTs(engine) {
   return {
-    name: 'distrojs-transform',
+    name: 'mosetta-transform',
     async transform(code, id) {
       if (!TS_RE.test(id)) return null;
       const r = await engine.transform(code, {
@@ -42,7 +42,7 @@ export function transformTs(engine) {
  */
 export function minifyChunk(engine) {
   return {
-    name: 'distrojs-minify',
+    name: 'mosetta-minify',
     async renderChunk(code) {
       const r = await engine.transform(code, {
         loader: 'js',

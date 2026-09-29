@@ -1,5 +1,5 @@
-import { DI_CONTAINER_TOKEN } from '@distrojs/di';
-import { SSR_RENDER_CHANNEL_TOKEN } from '@distrojs/runtime/client';
+import { DI_CONTAINER_TOKEN } from '@mosetta/di';
+import { SSR_RENDER_CHANNEL_TOKEN } from '@mosetta/runtime/client';
 import { useDi } from './di';
 import { useNode, useRawSettings } from './NodeContext';
 

@@ -6,7 +6,7 @@ import { sectionLog } from './log.mjs';
 
 const require = createRequire(import.meta.url);
 
-// `distrojs deploy`: the built distribution goes to the project's stores by the provider
+// `mosetta deploy`: the built distribution goes to the project's stores by the provider
 // registry — public code to the CDN store, private code to the private store, and (on request)
 // the content seed to the content store. The registry is the same file the Worker gets as its
 // PROVIDERS secret: one description of the project's stores for both sides. No platform API is
@@ -101,18 +101,18 @@ async function uploadAll(handle, files, { log, existing = null, label, cacheCont
 }
 
 /**
- * @param root app root (holds dist/ after `distrojs build`, and pages/ prefabs/ config.json)
- * @param registryFile the provider registry JSON (default <root>/.distrojs/providers.json)
+ * @param root app root (holds dist/ after `mosetta build`, and pages/ prefabs/ config.json)
+ * @param registryFile the provider registry JSON (default <root>/.mosetta/providers.json)
  * @param content also seed the content store (keys already present are kept unless forceContent)
  */
 export async function deploy(root, { registryFile, content = false, forceContent = false, log = sectionLog('deploy') } = {}) {
-  const file = registryFile ?? path.join(root, '.distrojs', 'providers.json');
+  const file = registryFile ?? path.join(root, '.mosetta', 'providers.json');
   if (!fs.existsSync(file)) throw new Error(`deploy: registry not found at ${file} (copy providers.example.json and fill in the credentials)`);
   const dist = path.join(root, 'dist');
-  if (!fs.existsSync(path.join(dist, 'public'))) throw new Error(`deploy: no ${dist}/public — run \`distrojs build\` first`);
+  if (!fs.existsSync(path.join(dist, 'public'))) throw new Error(`deploy: no ${dist}/public — run \`mosetta build\` first`);
 
-  // @distrojs/provider is TS source: bundled for node exactly like the server package
-  const { module: provider, cleanup } = await importServer(require.resolve('@distrojs/provider'), { platform: 'node' });
+  // @mosetta/provider is TS source: bundled for node exactly like the server package
+  const { module: provider, cleanup } = await importServer(require.resolve('@mosetta/provider'), { platform: 'node' });
   try {
     const providers = provider.parseProviders(JSON.parse(fs.readFileSync(file, 'utf8')));
     if (!providers.length) throw new Error(`deploy: ${file} holds no valid provider entry`);

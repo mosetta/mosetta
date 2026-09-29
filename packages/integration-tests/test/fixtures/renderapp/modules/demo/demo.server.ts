@@ -4,8 +4,8 @@ import {
   ICreateSchema,
   IServerActionPayload,
   ServerAction,
-} from '@distrojs/server-action/server';
-import { ServerActionToken } from '@distrojs/server-action/core';
+} from '@mosetta/server-action/server';
+import { ServerActionToken } from '@mosetta/server-action/core';
 
 // The real monolith behind the actiondemo component: during an ssr render
 // the ISOLATE calls it over the SAME /api/server-action endpoint the browser uses — full loop

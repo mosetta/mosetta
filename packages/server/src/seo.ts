@@ -1,4 +1,4 @@
-import type { ILanguages } from '@distrojs/content/i18n';
+import type { ILanguages } from '@mosetta/content/i18n';
 
 // WHAT A SEARCH ENGINE AND A SHARE CARD READ — derived from the page's own words (its meta), its
 // route and the project's languages, against the project's PUBLIC ORIGIN: the pages may be served
@@ -10,7 +10,7 @@ import type { ILanguages } from '@distrojs/content/i18n';
  * The project's public origin, as the trust boundary knows it (the Worker's config), handed to
  * the render in a header nobody else may set. Absent (dev, tests) → the request's own origin.
  */
-export const PUBLIC_ORIGIN_HEADER = 'x-distrojs-public-origin';
+export const PUBLIC_ORIGIN_HEADER = 'x-mosetta-public-origin';
 
 export function publicOriginOf(request: Request): string {
   const declared = (request.headers.get(PUBLIC_ORIGIN_HEADER) ?? '').replace(/\/+$/, '');

@@ -6,9 +6,9 @@ import {
   IRouterStrategy,
   respondVerdict,
   TRouterVerdict,
-} from '@distrojs/router';
-import { ServerActionStrategy } from '@distrojs/server-action/router';
-import { PageRenderStrategy } from '@distrojs/server/router';
+} from '@mosetta/router';
+import { ServerActionStrategy } from '@mosetta/server-action/router';
+import { PageRenderStrategy } from '@mosetta/server/router';
 
 @DiRouterStrategy()
 class TeapotStrategy implements IRouterStrategy {

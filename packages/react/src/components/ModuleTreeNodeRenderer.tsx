@@ -4,17 +4,17 @@ import { usePageOf } from '../hooks/usePage';
 import { IComponentModule } from '../utils/definers';
 import { ComponentErrorHandler } from './ComponentErrorHandler';
 import { memo, Suspense, useEffect, useMemo, useState } from 'react';
-import { IWithModuleTreeNode } from '@distrojs/core';
+import { IWithModuleTreeNode } from '@mosetta/core';
 import { useModule } from '../hooks/useModule';
-import { BlockScope, DI_CONTAINER_TOKEN, IWithDi } from '@distrojs/di';
+import { BlockScope, DI_CONTAINER_TOKEN, IWithDi } from '@mosetta/di';
 import { ProvideDi, ProvideDiScope, useDi, useDiScope } from '../hooks/di';
-import { isNodeServerRendered, PAGE_MANAGER_TOKEN } from '@distrojs/runtime/client';
-import type { ISsrFlags } from '@distrojs/runtime/client';
+import { isNodeServerRendered, PAGE_MANAGER_TOKEN } from '@mosetta/runtime/client';
+import type { ISsrFlags } from '@mosetta/runtime/client';
 
 
 /**
  * The tree node's identity in the DOM, carried by the scope host of every rendered node.
- * The editor's preview agent hit-tests and measures through it (`closest('[data-distro-node]')`);
+ * The editor's preview agent hit-tests and measures through it (`closest('[data-mosetta-node]')`);
  * integration tests address nodes by it too.
  *
  * Emitted ALWAYS, not only under preview: the preview flag is a browser-side realm mark, so a
@@ -24,7 +24,7 @@ import type { ISsrFlags } from '@distrojs/runtime/client';
  * The host is `display: contents`, so it generates no box of its own — a reader wanting geometry
  * measures the CONTENTS (a Range over the element), not the element.
  */
-export const NODE_ID_ATTRIBUTE = 'data-distro-node';
+export const NODE_ID_ATTRIBUTE = 'data-mosetta-node';
 
 // Inner body: resolving the module (useModule) and rendering it both happen HERE, INSIDE the error
 // boundary — so a failed module load (useModule throws its IModule.error) is isolated to this subtree

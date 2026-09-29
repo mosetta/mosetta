@@ -1,9 +1,9 @@
-// @distrojs/server-action / client — the client slice: the ServerData model, the
+// @mosetta/server-action / client — the client slice: the ServerData model, the
 // tag-invalidated query cache and the fetch transport. The react hook (useServerAction) lives in
-// the binding — @distrojs/react/server-action.
-import { DiContainer } from '@distrojs/di';
-import { SSR_RENDER_CHANNEL_TOKEN } from '@distrojs/runtime/client';
-import type { ISsrRenderChannel } from '@distrojs/runtime/client';
+// the binding — @mosetta/react/server-action.
+import { DiContainer } from '@mosetta/di';
+import { SSR_RENDER_CHANNEL_TOKEN } from '@mosetta/runtime/client';
+import type { ISsrRenderChannel } from '@mosetta/runtime/client';
 import { CLIENT_SERIALIZER_TOKEN, EXECUTION_ENV_TOKEN, JsonClientSerializer, SERVER_ACTION_EXECUTOR_TOKEN } from '../core/core';
 import { FetchServerActionExecutor, OriginFetchServerActionExecutor } from './executor';
 import { ServerDataManager } from './manager';

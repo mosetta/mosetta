@@ -11,8 +11,8 @@ import os from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
 import { JSDOM } from 'jsdom';
-import { installResolver } from '@distrojs/runtime/resolver';
-import { createModuleLoader } from '@distrojs/runtime/module-loader';
+import { installResolver } from '@mosetta/runtime/resolver';
+import { createModuleLoader } from '@mosetta/runtime/module-loader';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
@@ -45,7 +45,7 @@ describe('render resilience (broken module isolation)', () => {
   beforeAll(async () => {
     // self-sufficient: build own dist into tmp (previously leaned on renderHeadless's dist — a
     // hidden inter-test dependency that breaks under concurrency and on a fresh clone)
-    outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-dist-'));
+    outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-dist-'));
     await staticBuild(root, { ...nodeBinding, outDir, log: () => {} });
     distro = path.join(outDir, 'public');
 
@@ -82,7 +82,7 @@ describe('render resilience (broken module isolation)', () => {
   });
 
   it('isolation: hello renders + broken module shows fallback; app intact', async () => {
-    const HOLDER = '__distrojsModules__';
+    const HOLDER = '__mosettaModules__';
     globalThis[HOLDER] = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
     const rootEl = document.getElementById('root');
     rootEl.setAttribute('data-modules-holder', HOLDER);
@@ -91,7 +91,7 @@ describe('render resilience (broken module isolation)', () => {
     await new Promise((r) => setTimeout(r, 100));
 
     const html = rootEl.innerHTML;
-    expect(html.includes('Hello from distrojs'), 'healthy sibling rendered').toBe(true);
+    expect(html.includes('Hello from mosetta'), 'healthy sibling rendered').toBe(true);
     expect(html.includes(`fallback for ${NS}/missing`), 'broken module isolated → fallback rendered for its subtree').toBe(true);
     expect(rootEl.innerHTML.length > 0, 'app did not crash').toBe(true);
   });

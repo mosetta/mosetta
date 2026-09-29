@@ -2,7 +2,7 @@
   "namespace": "mosetta",
   "type": "library",
   "libraries": [
-    "@distrojs/ui-kit-react",
-    "@distrojs/editor"
+    "@mosetta/ui-kit-react",
+    "@mosetta/editor"
   ]
 }

@@ -1,8 +1,8 @@
-# @distrojs/di
+# @mosetta/di
 
 ## 1.Introduction
 
-`@distrojs/di` is a small but strict dependency injection container for TypeScript:
+`@mosetta/di` is a small but strict dependency injection container for TypeScript:
 
 ### 1.1. Key characteristics
 
@@ -27,9 +27,9 @@
 2.1. Package installation
 
 ```bash
-npm install @distrojs/di
+npm install @mosetta/di
 # or
-yarn add @distrojs/di
+yarn add @mosetta/di
 ```
 
 ### 2.2. TypeScript configuration
@@ -51,7 +51,7 @@ Enable decorators
 * `SingleDiToken<T>` identifies a single implementation of type `T`.
 
 ```ts
-import { SingleDiToken } from '@distrojs/di';
+import { SingleDiToken } from '@mosetta/di';
 
 export const USER_SERVICE_TOKEN = new SingleDiToken<UserService>('USER_SERVICE');
 ```
@@ -59,7 +59,7 @@ export const USER_SERVICE_TOKEN = new SingleDiToken<UserService>('USER_SERVICE')
 *  `MultiDiToken<T>` identifies a collection (`T[]`) of implementations.
 
 ```ts
-import { MultiDiToken } from '@distrojs/di';
+import { MultiDiToken } from '@mosetta/di';
 
 export const USER_VALIDATORS_TOKEN = new MultiDiToken<UserValidator>('USER_VALIDATORS');
 ```
@@ -108,7 +108,7 @@ constructor(
   All scopes extend `GlobalScope`. It enforces an abstract getter `scopeName`:
 
 ```ts
-import { GlobalScope } from '@distrojs/di';
+import { GlobalScope } from '@mosetta/di';
 
 abstract class RequestScope extends GlobalScope {
   get scopeName() {

@@ -1,10 +1,10 @@
 // The SPECIMEN's environment (IEditorModule.previewServices): the real panels render against a
 // real session — seeded with a small workbench page — instead of forking their markup into mocks
 // (code-conventions §7a: a preview is the component, only its WORLD is arranged).
-import { DiService } from '@distrojs/di';
-import { EDITING_SESSION_TOKEN, EditingSession, IPageDoc } from '@distrojs/content';
+import { DiService } from '@mosetta/di';
+import { EDITING_SESSION_TOKEN, EditingSession, IPageDoc } from '@mosetta/content';
 
-const editorRef = (name: string) => `_ns_distrojs-editor_t_component_n_${name}_v_0_0_1`;
+const editorRef = (name: string) => `_ns_mosetta-editor_t_component_n_${name}_v_0_0_1`;
 
 // References are the editor's OWN modules: present in every workbench catalog, so the settings
 // panel's entry lookup resolves. A branch, a named slot and a selection — enough for every panel to have

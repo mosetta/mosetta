@@ -12,7 +12,7 @@ import { transformTs, minifyChunk } from './plugins/transform.mjs';
 const isBareExternal = (id) =>
   !id.startsWith('.') && !path.isAbsolute(id) && !id.startsWith('\0');
 
-const FACADE_ID = '\0distrojs-facade';
+const FACADE_ID = '\0mosetta-facade';
 
 /**
  * Build one external dependency (npm or framework package) into a System artifact.
@@ -46,7 +46,7 @@ export async function buildDependency(fileSystem, { resolver, specifier, resolve
     external: isBareExternal,
     plugins: [
       {
-        name: 'distrojs-facade',
+        name: 'mosetta-facade',
         resolveId(id) {
           return id === FACADE_ID ? id : null;
         },

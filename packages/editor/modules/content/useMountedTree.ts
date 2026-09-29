@@ -3,8 +3,8 @@
 // element, a failed flag, effects for the panel's lifetime. Shared by the two panels that host:
 // the palette's preview bubble and the settings panel's form.
 import { useEffect, useRef, useState } from 'react';
-import { useDi } from '@distrojs/react';
-import { DI_CONTAINER_TOKEN } from '@distrojs/di';
+import { useDi } from '@mosetta/react';
+import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { ensureTreeMounter } from './treeMounter';
 import type { IMountSpec } from './mountedTree';
 

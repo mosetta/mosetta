@@ -1,17 +1,17 @@
 {
-  "name": "@distrojs/i18n-kit",
+  "name": "@mosetta/i18n-kit",
   "version": "0.0.1",
   "license": "MIT",
-  "description": "distrojs-i18n distributive: the i18n block — a page's words in every language it serves. Other blocks' settings reference its values; it reads the request's language, ships visitors only theirs, and translates the missing ones through the host's translator.",
+  "description": "mosetta-i18n distributive: the i18n block — a page's words in every language it serves. Other blocks' settings reference its values; it reads the request's language, ships visitors only theirs, and translates the missing ones through the host's translator.",
   "exports": {
-    ".": "./distro.json"
+    ".": "./mosetta.json"
   },
   "dependencies": {
-    "@distrojs/content": "workspace:*",
-    "@distrojs/core": "workspace:*",
-    "@distrojs/react": "workspace:*",
-    "@distrojs/runtime": "workspace:*",
-    "@distrojs/ui": "workspace:*",
+    "@mosetta/content": "workspace:*",
+    "@mosetta/core": "workspace:*",
+    "@mosetta/react": "workspace:*",
+    "@mosetta/runtime": "workspace:*",
+    "@mosetta/ui": "workspace:*",
     "@types/react": "*",
     "react": "*",
     "typescript": "*"

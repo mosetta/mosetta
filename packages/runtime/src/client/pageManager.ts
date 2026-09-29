@@ -1,9 +1,9 @@
-import { DiService, SingleDiToken } from '@distrojs/di';
-import type { IPage } from '@distrojs/core';
+import { DiService, SingleDiToken } from '@mosetta/di';
+import type { IPage } from '@mosetta/core';
 
-// moved here from the legacy @distrojs/page package (its node-SSR remainder is deleted) —
+// moved here from the legacy @mosetta/page package (its node-SSR remainder is deleted) —
 // the page manager is a client-runtime concern; the react hook (usePage) lives in the binding
-// (@distrojs/react), the manager itself is framework-agnostic.
+// (@mosetta/react), the manager itself is framework-agnostic.
 //
 // The page is MUTABLE and observable. Not for navigation — a route change means a new document and
 // a new closure — but for LIVE COMPOSITION: the editor's preview swaps the tree under an already

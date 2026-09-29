@@ -3,16 +3,16 @@
 // itself and this service raises a modal over the workbench: FORK the local copy into a fresh
 // draft, or ROLL BACK to what the store holds. A service of the workbench like the autosave and
 // the notices — owned by no panel, plain DOM on the body, armed only in the real workbench.
-import { DiContainer, SingleDiToken } from '@distrojs/di';
-import { EditingSession, ILoadedDraft, IPageDoc } from '@distrojs/content';
-import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
-import { fullServerModuleId } from '@distrojs/server-action/core';
+import { DiContainer, SingleDiToken } from '@mosetta/di';
+import { EditingSession, ILoadedDraft, IPageDoc } from '@mosetta/content';
+import { PREVIEW_TYPE_TOKEN } from '@mosetta/runtime/client';
+import { fullServerModuleId } from '@mosetta/server-action/core';
 import {
   ensureServerActionClient,
   IServerDataHandle,
   SERVER_DATA_MANAGER,
-} from '@distrojs/server-action/client';
-import type { IModuleReference } from '@distrojs/core';
+} from '@mosetta/server-action/client';
+import type { IModuleReference } from '@mosetta/core';
 import { ContentActionResult, forkPageDraftToken, loadPageDraftToken } from './contentCommon';
 import { EditingNotices, noticesOf } from './editingNotices';
 
@@ -22,20 +22,20 @@ type TReloadInput = { name: string; draftId: string };
 type TReloadOutput = ContentActionResult<{ draft: ILoadedDraft<IPageDoc> }>;
 
 const STYLE = `
-.distrojs-conflict { position: fixed; inset: 0; z-index: 2147483090; display: flex; align-items: center;
+.mosetta-conflict { position: fixed; inset: 0; z-index: 2147483090; display: flex; align-items: center;
   justify-content: center; background: rgb(24 24 27 / 45%); }
-.distrojs-conflict__card { width: 380px; max-width: calc(100vw - 48px); padding: 20px; border-radius: 8px;
+.mosetta-conflict__card { width: 380px; max-width: calc(100vw - 48px); padding: 20px; border-radius: 8px;
   background: #ffffff; color: #18181b; font: 13px/1.55 ui-sans-serif, system-ui, sans-serif;
   box-shadow: 0 12px 32px rgb(0 0 0 / 25%); }
-.distrojs-conflict__title { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
-.distrojs-conflict__text { margin: 0 0 16px; color: #3f3f46; }
-.distrojs-conflict__actions { display: flex; gap: 8px; justify-content: flex-end; }
-.distrojs-conflict__button { padding: 6px 12px; border: 1px solid #d4d4d8; border-radius: 6px;
+.mosetta-conflict__title { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+.mosetta-conflict__text { margin: 0 0 16px; color: #3f3f46; }
+.mosetta-conflict__actions { display: flex; gap: 8px; justify-content: flex-end; }
+.mosetta-conflict__button { padding: 6px 12px; border: 1px solid #d4d4d8; border-radius: 6px;
   background: #ffffff; color: #18181b; font: inherit; cursor: pointer; }
-.distrojs-conflict__button:hover { background: #f4f4f5; }
-.distrojs-conflict__button--fork { border-color: #2563eb; background: #2563eb; color: #ffffff; }
-.distrojs-conflict__button--fork:hover { background: #1d4ed8; }
-.distrojs-conflict__error { margin: 12px 0 0; color: #dc2626; }
+.mosetta-conflict__button:hover { background: #f4f4f5; }
+.mosetta-conflict__button--fork { border-color: #2563eb; background: #2563eb; color: #ffffff; }
+.mosetta-conflict__button--fork:hover { background: #1d4ed8; }
+.mosetta-conflict__error { margin: 12px 0 0; color: #dc2626; }
 `;
 
 export class EditingConflicts {
@@ -139,37 +139,37 @@ export class EditingConflicts {
     document.head.appendChild(style);
 
     this.overlay = document.createElement('div');
-    this.overlay.className = 'distrojs-conflict';
+    this.overlay.className = 'mosetta-conflict';
     this.overlay.setAttribute('data-test-id', 'conflict-modal');
 
     const card = document.createElement('div');
-    card.className = 'distrojs-conflict__card';
+    card.className = 'mosetta-conflict__card';
     const title = document.createElement('p');
-    title.className = 'distrojs-conflict__title';
+    title.className = 'mosetta-conflict__title';
     title.textContent = 'This draft was saved by someone else';
     const text = document.createElement('p');
-    text.className = 'distrojs-conflict__text';
+    text.className = 'mosetta-conflict__text';
     text.textContent = 'Your copy and the stored draft have diverged. Fork to keep working on your own copy, '
       + 'or roll back to the stored draft — your unsaved changes will be lost.';
 
     const actions = document.createElement('div');
-    actions.className = 'distrojs-conflict__actions';
+    actions.className = 'mosetta-conflict__actions';
     const rollback = document.createElement('button');
     rollback.type = 'button';
-    rollback.className = 'distrojs-conflict__button';
+    rollback.className = 'mosetta-conflict__button';
     rollback.setAttribute('data-test-id', 'conflict-rollback-button');
     rollback.textContent = 'Roll back my changes';
     rollback.addEventListener('click', this.onRollback);
     const forkButton = document.createElement('button');
     forkButton.type = 'button';
-    forkButton.className = 'distrojs-conflict__button distrojs-conflict__button--fork';
+    forkButton.className = 'mosetta-conflict__button mosetta-conflict__button--fork';
     forkButton.setAttribute('data-test-id', 'conflict-fork-button');
     forkButton.textContent = 'Fork my copy';
     forkButton.addEventListener('click', this.onFork);
     actions.append(rollback, forkButton);
 
     this.errorLine = document.createElement('p');
-    this.errorLine.className = 'distrojs-conflict__error';
+    this.errorLine.className = 'mosetta-conflict__error';
     this.errorLine.setAttribute('data-test-id', 'conflict-error');
     this.errorLine.style.display = 'none';
 

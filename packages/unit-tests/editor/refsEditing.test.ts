@@ -3,11 +3,11 @@
 import { describe, expect, it } from 'vitest';
 import { RefsEditing } from '../../editor/modules/content/refsEditing';
 import { i18nRefs } from '../../i18n-kit/modules/i18n/i18nCommon';
-import type { IModulesHolder, IRefTreeNode } from '@distrojs/runtime/client';
+import type { IModulesHolder, IRefTreeNode } from '@mosetta/runtime/client';
 
-const I18N = '_ns_distrojs-i18n_t_component_n_i18n_v_0_0_1';
-const TEXT = '_ns_distrojs-ui_t_component_n_text_v_0_0_1';
-const BOX = '_ns_distrojs-ui_t_component_n_stack_v_0_0_1';
+const I18N = '_ns_mosetta-i18n_t_component_n_i18n_v_0_0_1';
+const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
+const BOX = '_ns_mosetta-ui_t_component_n_stack_v_0_0_1';
 
 const modules: Record<string, unknown> = {
   [I18N]: { provides: { name: 'i18n', refs: i18nRefs } },

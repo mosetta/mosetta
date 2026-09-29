@@ -1,10 +1,10 @@
 // Card node: title/description from settings; tree children fill the NAMED slots
 // 'default' (content) and 'footer' — the named-slots proof.
-import { defineComponentModule } from '@distrojs/react';
-import { useChildren, useSettings } from '@distrojs/react';
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@distrojs/ui';
-import '@distrojs/ui/base.css';
-import '@distrojs/ui/card.css';
+import { defineComponentModule } from '@mosetta/react';
+import { useChildren, useSettings } from '@mosetta/react';
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@mosetta/ui';
+import '@mosetta/ui/base.css';
+import '@mosetta/ui/card.css';
 import { ICardSettings } from './cardCommon';
 
 export default defineComponentModule<ICardSettings>({

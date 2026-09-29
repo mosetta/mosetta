@@ -3,7 +3,7 @@ import type { IProvider } from './model';
 /**
  * The "SINGLE ORIGIN" config sugar (mirror of storesFromSingleOrigin): dev and small installs
  * describe all stores with one address. The dev worker serves this same list as the
- * `/__distrojs__/providers` descriptor, while the runner builds it LOCALLY as its registry —
+ * `/__mosetta__/providers` descriptor, while the runner builds it LOCALLY as its registry —
  * a registry (with credentials in prod) must never be asked from the target; prod entries will
  * be explicit lists.
  *
@@ -14,7 +14,7 @@ import type { IProvider } from './model';
 export function providersFromSingleOrigin(origin: string): IProvider[] {
   if (!origin) return [];
   const base = origin.replace(/\/+$/, '');
-  const endpoint = `${base}/__distrojs_s3__/`;
+  const endpoint = `${base}/__mosetta_s3__/`;
   return [
     { name: 'dev', store: 'content', intent: 'read-write', connector: { transport: 's3', endpoint, bucket: 'content' } },
     { name: 'dev', store: 'public-code', intent: 'read', connector: { transport: 'web', url: `${base}/` } },

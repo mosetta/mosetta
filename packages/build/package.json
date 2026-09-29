@@ -1,5 +1,5 @@
 {
-  "name": "@distrojs/build",
+  "name": "@mosetta/build",
   "version": "0.0.1",
   "license": "MIT",
   "description": "Distribution build core: artifact graph, dependency closure, catalog. Environment-agnostic — the port and the bundling engine are supplied from outside.",
@@ -13,11 +13,11 @@
     "./archive": "./src/archive.mjs"
   },
   "dependencies": {
-    "@distrojs/router": "workspace:*",
-    "@distrojs/runtime": "workspace:*",
-    "@distrojs/server": "workspace:*",
-    "@distrojs/server-action": "workspace:*",
-    "@distrojs/tar": "workspace:*",
+    "@mosetta/router": "workspace:*",
+    "@mosetta/runtime": "workspace:*",
+    "@mosetta/server": "workspace:*",
+    "@mosetta/server-action": "workspace:*",
+    "@mosetta/tar": "workspace:*",
     "@pnpm/dependency-path": "^1000.0.9",
     "@rollup/plugin-commonjs": "^28.0.9",
     "@rollup/plugin-replace": "^6.0.3",

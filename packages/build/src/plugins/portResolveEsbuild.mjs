@@ -73,7 +73,7 @@ export function portResolveEsbuild(fileSystem, resolver, baseDir, conditions, wa
   const seen = (file) => (watched?.add(file), file);
 
   return {
-    name: 'distrojs-port-resolve-esbuild',
+    name: 'mosetta-port-resolve-esbuild',
     setup(build) {
       build.onResolve({ filter: /.*/ }, (args) => {
         const fromDir = args.resolveDir

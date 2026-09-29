@@ -11,8 +11,8 @@ import fs from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDev } from '../../../cli/src/dev.mjs';
-import { installResolver } from '@distrojs/runtime/resolver';
-import { createModuleLoader } from '@distrojs/runtime/module-loader';
+import { installResolver } from '@mosetta/runtime/resolver';
+import { createModuleLoader } from '@mosetta/runtime/module-loader';
 import { freePort } from '../harness/freePort.mjs';
 import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
@@ -58,13 +58,13 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     const WORKER_ORIGIN = `http://127.0.0.1:${PORT}`;
 
     // seed content: one page entity with a published version 1 and one DRAFT → the UI will publish the draft
-    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-editor-ui-'));
+    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-editor-ui-'));
     const seedDoc = (marker) => ({
       id: 'seed',
       reference: '_ns_online-store_t_component_n_main_v_0_0_1',
       pattern: '/seed',
       fallback: '_ns_online-store_t_component_n_fallback_v_0_0_1',
-      children: [{ id: marker, reference: '_ns_distrojs-editor_t_component_n_palette_v_0_0_1', children: [] }],
+      children: [{ id: marker, reference: '_ns_mosetta-editor_t_component_n_palette_v_0_0_1', children: [] }],
     });
     fs.mkdirSync(path.join(contentRoot, 'pages', 'seed', 'versions'), { recursive: true });
     fs.mkdirSync(path.join(contentRoot, 'pages', 'seed', 'drafts'), { recursive: true });
@@ -117,7 +117,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     const loader = createModuleLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
 
-    const HOLDER = '__distrojsModules__';
+    const HOLDER = '__mosettaModules__';
     globalThis[HOLDER] = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
     rootEl = globalThis.document.getElementById('root');
     rootEl.setAttribute('data-modules-holder', HOLDER);
@@ -133,11 +133,11 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
   it('palette: real catalog arrives through workerd (query path e2e)', async () => {
     // the palette is onDemand now — the first visit shows pages alone, the panel comes when asked
     await until('the dock mounted', () => rootEl.querySelectorAll('.dv-tab').length > 0);
-    dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot: 'palette' } }));
+    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'palette' } }));
     await until('palette shows the catalog', () => rootEl.querySelectorAll('[data-component]').length > 0);
     const shown = [...rootEl.querySelectorAll('[data-component]')].map((el) => el.getAttribute('data-component'));
-    expect(shown.includes('_ns_distrojs-editor_t_component_n_palette_v_0_0_1'), 'palette lists itself (real catalog)').toBe(true);
-    expect(shown.includes('_ns_distrojs-editor_t_component_n_pagesPanel_v_0_0_1'), 'palette lists pagesPanel').toBe(true);
+    expect(shown.includes('_ns_mosetta-editor_t_component_n_palette_v_0_0_1'), 'palette lists itself (real catalog)').toBe(true);
+    expect(shown.includes('_ns_mosetta-editor_t_component_n_pagesPanel_v_0_0_1'), 'palette lists pagesPanel').toBe(true);
     expect(shown.includes('_ns_online-store_t_component_n_fallback_v_0_0_1'), 'palette lists app components').toBe(true);
   });
 

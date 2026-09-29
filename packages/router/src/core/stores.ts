@@ -32,6 +32,6 @@ export function storesFromSingleOrigin(origin: string): IRouterStores {
   const base = withSlash(origin);
   return {
     providers: [{ publicBase: base, privateBase: `${base}private/` }],
-    content: { publicBase: `${base}__distrojs__/`, privateBase: `${base}__distrojs__/content/` },
+    content: { publicBase: `${base}__mosetta__/`, privateBase: `${base}__mosetta__/content/` },
   };
 }

@@ -1,4 +1,4 @@
-// @distrojs/content unit test: zod schema factories + the revision state machine over an
+// @mosetta/content unit test: zod schema factories + the revision state machine over an
 // in-memory transport. Pure node — no provider, no workerd; the e2e counterpart is editorContentE2E.
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CONTENT_ENTRY = path.resolve(here, '..', '..', 'content', 'src', 'content.ts');
 
-describe('@distrojs/content model', () => {
+describe('@mosetta/content model', () => {
   const APP = '_ns_demo_t_component_n_main_v_0_0_1';
   const CMP = '_ns_demo_t_component_n_hello_v_0_0_1';
   const page = {
@@ -84,7 +84,7 @@ describe('@distrojs/content model', () => {
       write: false,
       tsconfigRaw: { compilerOptions: { experimentalDecorators: true } },
     });
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-contentmodel-'));
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-contentmodel-'));
     const modFile = path.join(tmp, 'content.mjs');
     fs.writeFileSync(modFile, bundle.outputFiles[0].text);
     const content = await import(pathToFileURL(modFile).href);

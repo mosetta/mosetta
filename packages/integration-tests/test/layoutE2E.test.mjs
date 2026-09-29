@@ -1,4 +1,4 @@
-// The dock module of distrojs-ui — a
+// The dock module of mosetta-ui — a
 // unity-like dock — builds and
 // renders end-to-end:
 //   build:  dock module + the dockview-react → dockview → dockview-core dependency chain become
@@ -15,8 +15,8 @@ import os from 'node:os';
 import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
-import { installResolver } from '@distrojs/runtime/resolver';
-import { createModuleLoader } from '@distrojs/runtime/module-loader';
+import { installResolver } from '@mosetta/runtime/resolver';
+import { createModuleLoader } from '@mosetta/runtime/module-loader';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
@@ -24,14 +24,14 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
 const require = createRequire(import.meta.url);
 
-const DOCK = '_ns_distrojs-ui_t_component_n_dock_v_0_0_1';
+const DOCK = '_ns_mosetta-ui_t_component_n_dock_v_0_0_1';
 
-describe('distrojs-ui dock e2e', () => {
+describe('mosetta-ui dock e2e', () => {
   let distro = '';
   let dom = null;
 
   beforeAll(async () => {
-    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-dist-')); // own dist: tests run CONCURRENTLY
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-dist-')); // own dist: tests run CONCURRENTLY
     distro = path.join(outDir, 'public');
     await staticBuild(root, { ...nodeBinding, outDir, log: () => {} });
   }, 120_000);
@@ -105,10 +105,10 @@ describe('distrojs-ui dock e2e', () => {
 
     const loader = createModuleLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
-    globalThis.__distrojsModules__ = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
+    globalThis.__mosettaModules__ = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
 
     const rootEl = document.getElementById('root');
-    rootEl.setAttribute('data-modules-holder', '__distrojsModules__');
+    rootEl.setAttribute('data-modules-holder', '__mosettaModules__');
     await mountRoot({ loader, distro, rootEl, page });
     // the dock builds its layout AFTER the mount and fills the panels asynchronously — wait for
     // the content rather than for the clock: a fixed pause loses the race on a busy machine

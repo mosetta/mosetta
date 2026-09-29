@@ -6,17 +6,17 @@
 // The way onward is Pages: the authored pages panel when the dock declares one, or the pages
 // component OPENED BY REFERENCE (derived from this module's own) — which is what lets a page
 // holding nothing but a dock and this block wind itself up into the full workbench.
-import { defineComponentModule } from '@distrojs/react';
-import { useComponent, useDiOptional, useSettings } from '@distrojs/react';
-import { windowEvents } from '@distrojs/runtime/dom';
-import { DOCK_LAYOUT_TOKEN, DOCK_TAB_TOKEN } from '@distrojs/ui';
+import { defineComponentModule } from '@mosetta/react';
+import { useComponent, useDiOptional, useSettings } from '@mosetta/react';
+import { windowEvents } from '@mosetta/runtime/dom';
+import { DOCK_LAYOUT_TOKEN, DOCK_TAB_TOKEN } from '@mosetta/ui';
 import { siblingReference } from '../content/moduleSiblings';
 import '../content/workbenchScale.css';
 import './workbenchEmpty.css';
 
 // spelled out rather than imported: the dock is a block of another system — the event fallback
 // keeps this module functional even without the DI contract in the container
-const DOCK_FOCUS_EVENT = 'distrojs-ui:dock-focus';
+const DOCK_FOCUS_EVENT = 'mosetta-ui:dock-focus';
 const DEFAULT_PAGES_ID = 'pages';
 
 interface IWorkbenchEmptySettings {

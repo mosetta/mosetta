@@ -1,6 +1,6 @@
 {
-  "name": "@distrojs/core",
-  "description": "distrojs core models: module references, node trees, pages and the application error hierarchy. Framework-agnostic.",
+  "name": "@mosetta/core",
+  "description": "mosetta core models: module references, node trees, pages and the application error hierarchy. Framework-agnostic.",
   "version": "0.0.1",
   "license": "MIT",
   "type": "commonjs",

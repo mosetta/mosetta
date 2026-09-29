@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
-import { DI_CONTAINER_TOKEN } from '@distrojs/di';
+import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import {
   findRefProvider,
   isRefValue,
@@ -8,9 +8,9 @@ import {
   parseRef,
   REF_VIEWS_TOKEN,
   resolveRefs,
-} from '@distrojs/runtime/client';
-import type { IModulesHolder, IRefProviderDeclaration, IRefTreeNode, IRefValue } from '@distrojs/runtime/client';
-import type { IRouteMatch } from '@distrojs/core';
+} from '@mosetta/runtime/client';
+import type { IModulesHolder, IRefProviderDeclaration, IRefTreeNode, IRefValue } from '@mosetta/runtime/client';
+import type { IRouteMatch } from '@mosetta/core';
 import { useDi } from './di';
 
 const NO_VIEWS: Readonly<Record<string, unknown>> = Object.freeze({});

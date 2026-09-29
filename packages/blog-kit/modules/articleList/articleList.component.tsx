@@ -1,8 +1,8 @@
 // The list of articles. The block renders ONLY what the server put into its settings: the route
 // strategy fills `entries` from the route table and the pages' metadata before every render,
 // so a public page makes no request of its own (it may be served through a foreign proxy).
-import { defineComponentModule } from '@distrojs/react';
-import { useIsPreviewMode, useSettings } from '@distrojs/react';
+import { defineComponentModule } from '@mosetta/react';
+import { useIsPreviewMode, useSettings } from '@mosetta/react';
 import { IArticleListSettings } from './articleListCommon';
 import './articleList.styles.css';
 

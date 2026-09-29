@@ -10,7 +10,7 @@
 // boot.
 import { entityFilePath, artifactPath, resolveClosure, isCssEntityId, isPackageEntityId } from './router/closure';
 import type { TDependencyGraph } from './router/closure';
-import { versionedUrl } from '@distrojs/runtime/resolver';
+import { versionedUrl } from '@mosetta/runtime/resolver';
 
 export interface IScriptEntries {
   readonly loaderId: string;

@@ -1,5 +1,5 @@
 {
-  "name": "@distrojs/unit-tests",
+  "name": "@mosetta/unit-tests",
   "version": "0.0.1",
   "description": "Unit tests for packages (vitest). Layout: one folder per source package (di/, client/, ...).",
   "private": true,
@@ -10,10 +10,10 @@
   },
   "devDependencies": {
     "vitest": "^3.2.0",
-    "@distrojs/di": "workspace:*",
-    "@distrojs/core": "workspace:*"
+    "@mosetta/di": "workspace:*",
+    "@mosetta/core": "workspace:*"
   },
   "dependencies": {
-    "@distrojs/runtime": "workspace:*"
+    "@mosetta/runtime": "workspace:*"
   }
 }

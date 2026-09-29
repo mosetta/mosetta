@@ -2,13 +2,13 @@
 // react (hookClient.mjs), once with react aliased to preact/compat (hookPreact.mjs) — the dual-runtime
 // contract is not a claim, it's a matrix. Runs inside jsdom; a FAKE executor (DI-substituted) gives the
 // test full control over response timing.
-import { moduleScopeClass, nodeStatesOf, ProvideNode } from '@distrojs/react';
-import type { INodePointer } from '@distrojs/react';
-import { ProvideDi } from '@distrojs/react';
-import { useServerAction } from '@distrojs/react/server-action';
+import { moduleScopeClass, nodeStatesOf, ProvideNode } from '@mosetta/react';
+import type { INodePointer } from '@mosetta/react';
+import { ProvideDi } from '@mosetta/react';
+import { useServerAction } from '@mosetta/react/server-action';
 import { Suspense, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { DiContainer } from '@distrojs/di';
+import { DiContainer } from '@mosetta/di';
 import {
   EServerActionStart,
   EXECUTION_ENV_TOKEN,
@@ -16,8 +16,8 @@ import {
   IServerActionResult,
   SERVER_ACTION_EXECUTOR_TOKEN,
   ServerActionToken,
-} from '@distrojs/server-action/core';
-import { SERVER_DATA_MANAGER, SSR_ACTION_RECORDER_TOKEN, ServerDataManager } from '@distrojs/server-action/client';
+} from '@mosetta/server-action/core';
+import { SERVER_DATA_MANAGER, SSR_ACTION_RECORDER_TOKEN, ServerDataManager } from '@mosetta/server-action/client';
 
 // ---- fake transport: every call is recorded and resolved manually by the scenario ----
 // Abort semantics under test control: the fake only MARKS the signal (like a server that keeps

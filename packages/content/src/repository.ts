@@ -5,7 +5,7 @@
 // meta a shared write hotspot between concurrent editors). Every mutation here checks the meta
 // or the stored draft first, and the dev provider independently enforces the same rules on its
 // side of the trust boundary.
-import { DiInject, DiService, SingleDiToken } from '@distrojs/di';
+import { DiInject, DiService, SingleDiToken } from '@mosetta/di';
 import {
   ContentKind,
   IContentEntity,

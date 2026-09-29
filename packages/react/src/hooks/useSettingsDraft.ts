@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react';
-import { SingleDiToken } from '@distrojs/di';
-import { PARENT_DI_TOKEN } from '@distrojs/runtime/client';
+import { SingleDiToken } from '@mosetta/di';
+import { PARENT_DI_TOKEN } from '@mosetta/runtime/client';
 import { useDi } from './di';
 
 // The `.editor.tsx` facet contract: the HOST owns the draft of the edited node's settings, the

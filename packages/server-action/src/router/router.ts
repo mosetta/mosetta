@@ -1,5 +1,5 @@
-import { DiRouterStrategy, ISOLATE_ENTRY_MODULE, isolateVerdict, respondVerdict } from '@distrojs/router';
-import type { IRouterRequestContext, IRouterStrategy, TRouterVerdict } from '@distrojs/router';
+import { DiRouterStrategy, ISOLATE_ENTRY_MODULE, isolateVerdict, respondVerdict } from '@mosetta/router';
+import type { IRouterRequestContext, IRouterStrategy, TRouterVerdict } from '@mosetta/router';
 
 // ServerActionStrategy: the routing half of server actions — maps the RPC route to
 // an isolate-verdict naming the coder monolith. What used to be the runner's hardcoded branch

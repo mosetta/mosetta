@@ -7,12 +7,12 @@ import { createWasmEngine } from './wasmEngine.mjs';
 
 const require = createRequire(import.meta.url);
 
-// @distrojs/server holds the render runtime (TS, OOP). The CLI consumes it as SOURCE via esbuild (same
-// convention as the @distrojs/* libraries) — bundled for workerd (the worker) or imported in node
+// @mosetta/server holds the render runtime (TS, OOP). The CLI consumes it as SOURCE via esbuild (same
+// convention as the @mosetta/* libraries) — bundled for workerd (the worker) or imported in node
 // (SSG renderer / tests). No compiled dist is ever emitted: `.ts` is the canonical form.
 //
 // Resolution prefers node module resolution via the package's `exports` map (`./worker`, `./render`), so
-// it keeps working once @distrojs/server is a real dependency / published to npm (installed under
+// it keeps working once @mosetta/server is a real dependency / published to npm (installed under
 // node_modules by package NAME, not sibling-dir layout). It falls back to the monorepo sibling path for
 // now, because the package isn't yet symlinked into node_modules (nothing declares it as a dependency).
 const CLI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -20,7 +20,7 @@ const SIBLING_SERVER_DIR = path.resolve(CLI_ROOT, '..', 'server');
 
 function resolveServerEntry(subpath, siblingFile) {
   try {
-    return require.resolve(`@distrojs/server/${subpath}`);
+    return require.resolve(`@mosetta/server/${subpath}`);
   } catch {
     return path.join(SIBLING_SERVER_DIR, 'src', siblingFile);
   }
@@ -36,10 +36,10 @@ export const SERVER_RENDER_ENTRY = resolveServerEntry('render', 'renderNode.ts')
 // `cloudflare:workers` does not exist there. The host entrypoint only needs the base class to
 // exist; node has no ctx.exports, so the runner falls back to in-process capabilities.
 const WORKERS_SHIM = {
-  name: 'distrojs-cloudflare-workers-shim',
+  name: 'mosetta-cloudflare-workers-shim',
   setup(build) {
-    build.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare:workers', namespace: 'distrojs-cf-shim' }));
-    build.onLoad({ filter: /.*/, namespace: 'distrojs-cf-shim' }, () => ({
+    build.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare:workers', namespace: 'mosetta-cf-shim' }));
+    build.onLoad({ filter: /.*/, namespace: 'mosetta-cf-shim' }, () => ({
       contents: 'export class WorkerEntrypoint { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }',
       loader: 'js',
     }));
@@ -67,7 +67,7 @@ export async function bundleServer(entry, { platform = 'neutral', mode = 'develo
 // Bundle + import a server entry for in-process (node) use; returns { module, cleanup }.
 export async function importServer(entry, { platform = 'node' } = {}) {
   const code = await bundleServer(entry, { platform });
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-server-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-server-'));
   const file = path.join(dir, 'entry.mjs');
   fs.writeFileSync(file, code);
   const module = await import(pathToFileURL(file).href);

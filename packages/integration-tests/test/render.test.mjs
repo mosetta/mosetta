@@ -24,7 +24,7 @@ describe('render worker (node execution of the Workers handler)', () => {
     provider = await startStaticProvider({ ...nodeBinding, root, port: await freePort() });
     env = { DEFAULT_PROVIDER_ORIGIN: `${provider.origin}/`, LOADER: fakeWorkerLoader() };
 
-    // the same @distrojs/server worker bundled for workerd, here imported + driven in node (Web API)
+    // the same @mosetta/server worker bundled for workerd, here imported + driven in node (Web API)
     const imported = await importServer(SERVER_WORKER_ENTRY);
     cleanup = imported.cleanup;
     worker = imported.module.default;
@@ -61,9 +61,9 @@ describe('render worker (node execution of the Workers handler)', () => {
     ).toBe(true);
     expect(html.includes('id="pageContent"'), 'page content script present').toBe(true);
     expect(html.includes('_ns_renderfx_t_component_n_main_v_0_0_1'), 'page tree (app ref) embedded').toBe(true);
-    expect(html.includes('__distrojs__/reload'), 'shell carries NO livereload (the dev prolog listens to SSE itself)').toBe(false);
+    expect(html.includes('__mosetta__/reload'), 'shell carries NO livereload (the dev prolog listens to SSE itself)').toBe(false);
     const loaderJs = await (await fetch(`${provider.origin}/modules/${SCRIPT_MAIN}/system.js`)).text();
-    expect(loaderJs.includes('__distrojs__/reload'), 'dev loader prolog carries the SSE listener').toBe(true);
+    expect(loaderJs.includes('__mosetta__/reload'), 'dev loader prolog carries the SSE listener').toBe(true);
   });
 
   it('answers an unknown route with an honest 404 — no page is guessed for it', async () => {

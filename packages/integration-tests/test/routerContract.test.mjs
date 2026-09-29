@@ -1,4 +1,4 @@
-// The @distrojs/router contract. The runner's embedded UNIVERSAL GLUE composes
+// The @mosetta/router contract. The runner's embedded UNIVERSAL GLUE composes
 // with a coder's defineRouterModule({services}) monolith and answers EVERY request with a JSON
 // verdict ({v, isolate} | {v, respond}); the runner-side zod schema accepts exactly those and
 // nothing else. Run in plain node — everything is platform-neutral Web API, no workerd needed.
@@ -39,7 +39,7 @@ async function bundle(entry, aliasModuleJs, stdinContents) {
 const importCode = (code) =>
   import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 
-describe('@distrojs/router contract', () => {
+describe('@mosetta/router contract', () => {
   const ENV = { PROVIDER_ORIGIN: 'http://prov:4321/' };
 
   let parseWireVerdict = null;

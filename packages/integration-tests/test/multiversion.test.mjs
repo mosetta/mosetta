@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { installResolver } from '@distrojs/runtime/resolver';
+import { installResolver } from '@mosetta/runtime/resolver';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const base = pathToFileURL(path.join(here, 'fixtures', 'multiversion')).href.replace(/\/?$/, '/');

@@ -13,10 +13,10 @@ const ENTITY_NAME_RE = /^[a-z][A-Za-z0-9]*$/;
 // Module types that are NOT built for the client distributive.
 const NON_CLIENT_TYPES = new Set(['server', 'router']);
 
-// Distributive config: `distro.json` (the @distrojs/*
+// Distributive config: `mosetta.json` (the @mosetta/*
 // library packages still use the old name until the full rebrand).
 export function readConfig(fileSystem, root) {
-  return fileSystem.readJson(path.join(root, 'distro.json'));
+  return fileSystem.readJson(path.join(root, 'mosetta.json'));
 }
 function readPkg(fileSystem, root) {
   return fileSystem.readJson(path.join(root, 'package.json'));

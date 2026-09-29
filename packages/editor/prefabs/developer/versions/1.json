@@ -4,16 +4,16 @@
   },
   "root": {
     "id": "2cb8aea8-ca44-412a-a807-b6200a66ed6b",
-    "reference": "_ns_distrojs-editor_t_component_n_page_v_0_0_1",
+    "reference": "_ns_mosetta-editor_t_component_n_page_v_0_0_1",
     "children": [
       {
         "id": "acf651da-b7bb-44c6-9691-1042ee65daf4",
-        "reference": "_ns_distrojs-editor_t_component_n_palette_v_0_0_1",
+        "reference": "_ns_mosetta-editor_t_component_n_palette_v_0_0_1",
         "children": []
       },
       {
         "id": "a99a3604-00c4-4b7d-bd8e-cbe17424a4f5",
-        "reference": "_ns_distrojs-editor_t_component_n_pagesPanel_v_0_0_1",
+        "reference": "_ns_mosetta-editor_t_component_n_pagesPanel_v_0_0_1",
         "children": []
       }
     ]

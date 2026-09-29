@@ -1,4 +1,4 @@
-import { DiContainer, SingleDiToken } from '@distrojs/di';
+import { DiContainer, SingleDiToken } from '@mosetta/di';
 
 /**
  * Window-level custom events, built in the realm they are dispatched to.

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PAGE_NAME = 'map';
-const SHARED_SINGLETONS = ['react', 'react-dom', 'scheduler', '@distrojs/di', '@distrojs/runtime'];
+const SHARED_SINGLETONS = ['react', 'react-dom', 'scheduler', '@mosetta/di', '@mosetta/runtime'];
 
 function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -23,7 +23,7 @@ function fail(message) {
 }
 
 function moduleReference(name) {
-  const { namespace } = readJson(path.join(APP_ROOT, 'distro.json'));
+  const { namespace } = readJson(path.join(APP_ROOT, 'mosetta.json'));
   const { version } = readJson(path.join(APP_ROOT, 'package.json'));
   return `_ns_${namespace}_t_component_n_${name}_v_${version.replace(/\./g, '_')}`;
 }

@@ -1,8 +1,8 @@
 // An external script in the head — the site's analytics, placed once in the layout. It goes
 // through the head channel: on the server the tag ships inside <head>, in the browser the same
 // write upserts document.head by key. Only `src` scripts: no inline code travels through content.
-import { defineComponentModule } from '@distrojs/react';
-import { useAddToHead, useIsPreviewMode, useSettings } from '@distrojs/react';
+import { defineComponentModule } from '@mosetta/react';
+import { useAddToHead, useIsPreviewMode, useSettings } from '@mosetta/react';
 import { IScriptSettings, parseAttributes } from './scriptCommon';
 import './script.styles.css';
 

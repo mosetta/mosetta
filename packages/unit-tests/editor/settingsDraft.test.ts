@@ -8,7 +8,7 @@ import type { IPageDoc } from '../../content/src/model';
 import { ensureSettingsDraft } from '../../editor/modules/content/settingsDraft';
 import { SETTINGS_DRAFT_TOKEN } from '../../react/src/hooks/useSettingsDraft';
 
-const TEXT = '_ns_distrojs-ui_t_component_n_text_v_0_0_1';
+const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
 const page = (text: string): IPageDoc => ({
   id: 'home', reference: '_ns_app_t_component_n_main_v_1', pattern: '/',
   children: [{ id: 'note', reference: TEXT, settings: { text, tone: 'muted' }, children: [] }],

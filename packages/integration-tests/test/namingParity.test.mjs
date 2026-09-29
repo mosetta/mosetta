@@ -1,5 +1,5 @@
-// The canonical name encoder exists twice — @distrojs/runtime naming.js (build side,
-// plain JS bundled into bootstrap) and @distrojs/server-action/core (browser/isolate side, TS). This
+// The canonical name encoder exists twice — @mosetta/runtime naming.js (build side,
+// plain JS bundled into bootstrap) and @mosetta/server-action/core (browser/isolate side, TS). This
 // test PINS their agreement until the encoders unify (known tech debt).
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,7 +26,7 @@ describe('naming parity (core vs cli encoders)', () => {
       write: false,
       tsconfigRaw: { compilerOptions: { experimentalDecorators: true } },
     });
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-naming-'));
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-naming-'));
     const modFile = path.join(tmp, 'core.mjs');
     fs.writeFileSync(modFile, bundle.outputFiles[0].text);
     core = await import(pathToFileURL(modFile).href);
@@ -38,7 +38,7 @@ describe('naming parity (core vs cli encoders)', () => {
 
   it('core fullServerModuleId === cli fullModuleName(type=server)', () => {
     const cases = [
-      { namespace: 'distrojs-editor', name: 'content', version: '0.0.1' },
+      { namespace: 'mosetta-editor', name: 'content', version: '0.0.1' },
       { namespace: 'renderfx', name: 'store', version: '1.2.3-beta.4' },
       { namespace: 'a-b_c', name: 'x9', version: '2026.06.30+build.7' },
     ];

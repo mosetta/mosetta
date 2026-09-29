@@ -5,9 +5,9 @@
 // the modules loaded in this realm — the provider's adapter is the same code the page runs, loaded
 // here like the palette loads a specimen. ONE instance per workbench (ensureRefsEditing): every
 // host of settings — the canvas popover, a settings panel — shares what was loaded.
-import { SingleDiToken } from '@distrojs/di';
-import { unitOf } from '@distrojs/content/units';
-import type { DiContainer } from '@distrojs/di';
+import { SingleDiToken } from '@mosetta/di';
+import { unitOf } from '@mosetta/content/units';
+import type { DiContainer } from '@mosetta/di';
 import {
   findRefProvider,
   instanceRefProviders,
@@ -19,8 +19,8 @@ import {
   refValue,
   resolveRefs,
   treeNodes,
-} from '@distrojs/runtime/client';
-import type { IModulesHolder, IRefContext, IRefEntry, IRefProviderDeclaration, IRefTreeNode, IRefValue } from '@distrojs/runtime/client';
+} from '@mosetta/runtime/client';
+import type { IModulesHolder, IRefContext, IRefEntry, IRefProviderDeclaration, IRefTreeNode, IRefValue } from '@mosetta/runtime/client';
 
 /** what a component module may declare about references */
 interface IReferenceDeclarations {

@@ -1,10 +1,10 @@
 // The DOCK LAYOUT CONTRACT: how content cooperates with a dock that hosts it — entirely OPTIONAL
-// on both sides. The dock (a @distrojs/ui-kit-react block) registers a DockLayout in the page's
+// on both sides. The dock (a @mosetta/ui-kit-react block) registers a DockLayout in the page's
 // DI container and hands each panel a scoped DockTab; content pulls them with `useDiOptional` and
 // simply does nothing when they are absent (rendered outside any dock, or inside a dock that
 // predates the contract). The contract lives HERE — in the shared base library — because DI
 // tokens match by INSTANCE: both the dock and its guests must import the very same dependency
-// artifact, and @distrojs/ui is the one library both already build against.
+// artifact, and @mosetta/ui is the one library both already build against.
 //
 // A tab's CONTENT is a component reference, not a slot: the authored children of the dock are
 // only the offered first-visit layout, and any module may ask the dock to open any component —
@@ -14,7 +14,7 @@
 // The per-panel handles (DockTab, DockTabRow) travel through DI SCOPES: the dock registers each
 // handle in the panel's own scope, and content resolves it up the scope chain (useDiOptional) —
 // no wrapped containers anywhere on the way.
-import { SingleDiToken } from '@distrojs/di';
+import { SingleDiToken } from '@mosetta/di';
 
 export type TDockSide = 'left' | 'right' | 'bottom' | 'center';
 

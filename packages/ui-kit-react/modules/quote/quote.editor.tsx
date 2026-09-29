@@ -1,10 +1,10 @@
-import { defineEditorModule } from '@distrojs/react';
-import { useSettingsDraft } from '@distrojs/react';
-import { Input, Text } from '@distrojs/ui';
-import '@distrojs/ui/base.css';
-import '@distrojs/ui/input.css';
-import '@distrojs/ui/typography.css';
-import '@distrojs/ui/form.css';
+import { defineEditorModule } from '@mosetta/react';
+import { useSettingsDraft } from '@mosetta/react';
+import { Input, Text } from '@mosetta/ui';
+import '@mosetta/ui/base.css';
+import '@mosetta/ui/input.css';
+import '@mosetta/ui/typography.css';
+import '@mosetta/ui/form.css';
 import { IQuoteSettings } from './quoteCommon';
 
 export default defineEditorModule({
@@ -12,11 +12,11 @@ export default defineEditorModule({
   preview: {
     children: [{
       id: 'quote',
-      reference: '_ns_distrojs-ui_t_component_n_quote_v_0_0_1',
+      reference: '_ns_mosetta-ui_t_component_n_quote_v_0_0_1',
       settings: { cite: 'Someone' },
       children: [{
         id: 'quote-1',
-        reference: '_ns_distrojs-ui_t_component_n_text_v_0_0_1',
+        reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_1',
         settings: { text: 'A quotation is a container: the quoted words are blocks of their own.', tone: 'default', size: 'default' },
         children: [],
       }],

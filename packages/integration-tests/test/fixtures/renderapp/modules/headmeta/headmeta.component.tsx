@@ -1,5 +1,5 @@
-import { defineComponentModule } from '@distrojs/react';
-import { useAddToHead, useSettings, useShippedSettings } from '@distrojs/react';
+import { defineComponentModule } from '@mosetta/react';
+import { useAddToHead, useSettings, useShippedSettings } from '@mosetta/react';
 
 interface IHeadMetaSettings {
   readonly content?: string;
@@ -19,7 +19,7 @@ export default defineComponentModule<IHeadMetaSettings>({
     addToHead('headmeta-demo', 'meta', { name: 'headmeta-demo', content: content ?? 'none' });
     // a write under a RESERVED framework key must be ignored (+warn) — it would clobber the
     // shipped action cache (pinned by ssrRender/ssrHydrate: no 'evil-meta' ever appears)
-    addToHead('distro-action-cache', 'meta', { name: 'evil-meta', content: 'clobber' });
+    addToHead('mosetta-action-cache', 'meta', { name: 'evil-meta', content: 'clobber' });
     return <div className="headmeta-box">meta:{content ?? 'none'}</div>;
   },
   defaultSettings() {

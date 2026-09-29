@@ -1,4 +1,4 @@
-# distrojs
+# mosetta
 
 **An open protocol for building and shipping frontends out of very granular, integration-ready
 micro-frontends — modules.**
@@ -40,8 +40,8 @@ A module is a folder whose files are its *facets* — `<name>/<name>.<facet>.tsx
 A component facet reads its settings from a hook — the content manager fills them in the editor:
 
 ```tsx
-import { defineComponentModule } from '@distrojs/react';
-import { useChildren, useSettings } from '@distrojs/react/hooks';
+import { defineComponentModule } from '@mosetta/react';
+import { useChildren, useSettings } from '@mosetta/react/hooks';
 
 interface IGreetingSettings { text: string }
 
@@ -60,8 +60,8 @@ export default defineComponentModule<IGreetingSettings>({
 The editor facet edits the same settings as a draft:
 
 ```tsx
-import { defineEditorModule } from '@distrojs/react';
-import { useSettingsDraft } from '@distrojs/react/hooks';
+import { defineEditorModule } from '@mosetta/react';
+import { useSettingsDraft } from '@mosetta/react/hooks';
 
 export default defineEditorModule({
   Component() {
@@ -98,7 +98,7 @@ through `draft → published → archived`; published revisions are immutable, e
 }
 ```
 
-The bundled editor (`@distrojs/editor`) is itself an ordinary distributive built on the protocol:
+The bundled editor (`@mosetta/editor`) is itself an ordinary distributive built on the protocol:
 palette, page tree, inspector and an isolated preview of the draft.
 
 ## Server actions
@@ -134,7 +134,7 @@ in explicitly rather than assumed.
 
 ## Distribution
 
-`distrojs build` produces a deployable static distributive:
+`mosetta build` produces a deployable static distributive:
 
 - `dist/public/` — everything the browser may see: module artifacts with their descriptors, shared
   dependency artifacts, stylesheets, per-route HTML. Deploy it to a CDN or any static host.
@@ -160,23 +160,23 @@ pnpm start:online-store:dev      # demo application with the editor on http://12
 pnpm start:online-store:build    # static distributive into apps/online-store/dist
 ```
 
-An application is a folder with `distro.json` (namespace + the module libraries it uses),
+An application is a folder with `mosetta.json` (namespace + the module libraries it uses),
 `modules/` and `pages/`:
 
 ```jsonc
 {
   "namespace": "shop",
   "type": "library",
-  "libraries": ["@distrojs/ui-kit-react"],
-  "devLibraries": ["@distrojs/editor"]
+  "libraries": ["@mosetta/ui-kit-react"],
+  "devLibraries": ["@mosetta/editor"]
 }
 ```
 
 ### CLI
 
 ```
-distrojs dev   [--root <dir>] [--port <n>] [--write] [--no-typecheck]
-distrojs build [--root <dir>] [--out <dir>] [--no-typecheck]
+mosetta dev   [--root <dir>] [--port <n>] [--write] [--no-typecheck]
+mosetta build [--root <dir>] [--out <dir>] [--no-typecheck]
 ```
 
 `dev` builds in memory (`--write` mirrors the build to `dist/` for inspection) and type-checks in a
@@ -186,20 +186,20 @@ watch companion; `build` gates the production output on a clean type check.
 
 | Package | What it does |
 |---|---|
-| `@distrojs/core` | framework-agnostic models: references, trees, pages, error hierarchy |
-| `@distrojs/di` | dependency injection: contracts, tokens, scopes |
-| `@distrojs/runtime` | browser runtime: page start, version resolver, module loader |
-| `@distrojs/react` | react binding: definers, hooks, tree renderer, DI bridge, mount entry |
-| `@distrojs/build` | portable build core — runs in node, CI or inside an isolate on wasm engines |
-| `@distrojs/cli` | node environment around the build core: dev server, static publishing |
-| `@distrojs/server` | render runtime for workerd: runner, routing, server rendering, dev worker |
-| `@distrojs/router` | router-module contract: strategies and verdicts |
-| `@distrojs/server-action` | server actions: tokens, serialization, client hook, isolate side |
-| `@distrojs/provider` | provider model: stores, operations, web/s3 connectors, request signing |
-| `@distrojs/content` | content domain: revision model, schemas, editing session |
-| `@distrojs/editor` | the visual editor distributive |
-| `@distrojs/ui` | base css library (prefix-scoped tailwind primitives) |
-| `@distrojs/ui-kit-react` | stock blocks: stack, heading, text, button, card, image, dock |
+| `@mosetta/core` | framework-agnostic models: references, trees, pages, error hierarchy |
+| `@mosetta/di` | dependency injection: contracts, tokens, scopes |
+| `@mosetta/runtime` | browser runtime: page start, version resolver, module loader |
+| `@mosetta/react` | react binding: definers, hooks, tree renderer, DI bridge, mount entry |
+| `@mosetta/build` | portable build core — runs in node, CI or inside an isolate on wasm engines |
+| `@mosetta/cli` | node environment around the build core: dev server, static publishing |
+| `@mosetta/server` | render runtime for workerd: runner, routing, server rendering, dev worker |
+| `@mosetta/router` | router-module contract: strategies and verdicts |
+| `@mosetta/server-action` | server actions: tokens, serialization, client hook, isolate side |
+| `@mosetta/provider` | provider model: stores, operations, web/s3 connectors, request signing |
+| `@mosetta/content` | content domain: revision model, schemas, editing session |
+| `@mosetta/editor` | the visual editor distributive |
+| `@mosetta/ui` | base css library (prefix-scoped tailwind primitives) |
+| `@mosetta/ui-kit-react` | stock blocks: stack, heading, text, button, card, image, dock |
 
 `apps/` holds runnable applications built on the protocol.
 

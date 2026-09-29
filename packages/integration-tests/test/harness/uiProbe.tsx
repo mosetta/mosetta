@@ -1,4 +1,4 @@
-// Probe for uiLibrary.mjs: renders @distrojs/ui primitives (imported by RELATIVE path — the library
+// Probe for uiLibrary.mjs: renders @mosetta/ui primitives (imported by RELATIVE path — the library
 // is not symlinked into the cli; consumers get it via their own node_modules in stage 3).
 import { createRoot } from 'react-dom/client';
 import {

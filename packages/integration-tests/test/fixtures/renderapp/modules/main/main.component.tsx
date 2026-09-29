@@ -1,5 +1,5 @@
-import { defineRootComponentModule } from '@distrojs/react';
-import { defaultReactRoot } from '@distrojs/react/start';
+import { defineRootComponentModule } from '@mosetta/react';
+import { defaultReactRoot } from '@mosetta/react/start';
 
 // The ROOT component module: the page tree's root references this facet; the
 // framework DefaultRootComponent does DI birth + children render, and the pair carries the

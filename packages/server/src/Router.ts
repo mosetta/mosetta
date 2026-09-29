@@ -1,5 +1,5 @@
-import type { IRouteMatch } from '@distrojs/core';
-import type { IPublishedRoute } from '@distrojs/content/paths';
+import type { IRouteMatch } from '@mosetta/core';
+import type { IPublishedRoute } from '@mosetta/content/paths';
 
 // Route PATTERNS. A page's pattern is a path with parameters, optionally followed by query
 // requirements:

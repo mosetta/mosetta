@@ -1,24 +1,24 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { INERT_BUILD_CONFIG } from '@distrojs/build';
+import { INERT_BUILD_CONFIG } from '@mosetta/build';
 
-// distro.build.mjs: build extension hooks. `distro.json` is pure data, while build CODE lives in
+// mosetta.build.mjs: build extension hooks. `mosetta.json` is pure data, while build CODE lives in
 // this co-located file. Loading cache-busts by mtime (the ESM import cache is permanent, a
 // re-import needs a fresh URL) — config edits are picked up by the dev server without a restart.
 //
-// Lives in the CLI, not in @distrojs/build, BECAUSE this executes foreign code from a file —
+// Lives in the CLI, not in @mosetta/build, BECAUSE this executes foreign code from a file —
 // i.e. an environment capability. The build receives the result AS DATA and executes nothing
 // itself; that is what kept the host port read-only.
 
 const asFn = (v, name, file) => {
   if (v === undefined || v === null) return null;
-  if (typeof v !== 'function') throw new Error(`distro.build.mjs: \`${name}\` must be a function (${file})`);
+  if (typeof v !== 'function') throw new Error(`mosetta.build.mjs: \`${name}\` must be a function (${file})`);
   return v;
 };
 
 export async function loadBuildConfig(root) {
-  const file = path.join(root, 'distro.build.mjs');
+  const file = path.join(root, 'mosetta.build.mjs');
   let mtimeMs;
   try {
     mtimeMs = fs.statSync(file).mtimeMs;
@@ -27,7 +27,7 @@ export async function loadBuildConfig(root) {
   }
   const ns = await import(`${pathToFileURL(file).href}?v=${mtimeMs}`);
   const cfg = ns.default ?? {};
-  if (typeof cfg !== 'object') throw new Error(`distro.build.mjs must default-export an object of hooks (${file})`);
+  if (typeof cfg !== 'object') throw new Error(`mosetta.build.mjs must default-export an object of hooks (${file})`);
   return {
     file,
     stamp: String(mtimeMs),

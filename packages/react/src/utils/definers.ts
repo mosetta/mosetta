@@ -1,6 +1,6 @@
-import type { IModuleTreeNode } from '@distrojs/core';
-import type { IMountPreview, IRefProviderDeclaration, ISsrRenderChannel } from '@distrojs/runtime/client';
-import type { Constructable, DiContainer } from '@distrojs/di';
+import type { IModuleTreeNode } from '@mosetta/core';
+import type { IMountPreview, IRefProviderDeclaration, ISsrRenderChannel } from '@mosetta/runtime/client';
+import type { Constructable, DiContainer } from '@mosetta/di';
 import type { FC } from 'react';
 
 export interface IWithComponent<T = {}> {

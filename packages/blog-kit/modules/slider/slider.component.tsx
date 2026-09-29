@@ -1,7 +1,7 @@
 // A slider is a container: its child blocks (images, usually) sit in a horizontal strip that
 // snaps from one to the next. No script, no library — scroll-snap does the sliding.
-import { defineComponentModule } from '@distrojs/react';
-import { useChildren, useSettings } from '@distrojs/react';
+import { defineComponentModule } from '@mosetta/react';
+import { useChildren, useSettings } from '@mosetta/react';
 import { ISliderSettings } from './sliderCommon';
 import './slider.styles.css';
 

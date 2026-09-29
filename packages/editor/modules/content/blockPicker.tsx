@@ -11,12 +11,12 @@
 //   settings from defaultSettings() (copy-on-insert — the runtime never merges settings);
 // - holding a row shows the block in a preview bubble (componentPreview.tsx).
 import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
-import { useDi, useLocalStorageKey } from '@distrojs/react';
-import { useServerAction } from '@distrojs/react/server-action';
-import { EServerActionStart } from '@distrojs/server-action/client';
-import { DI_CONTAINER_TOKEN } from '@distrojs/di';
-import { EditingSession, ICatalogEntry, IInsertionPoint, unitReference } from '@distrojs/content';
+import { MODULES_HOLDER_TOKEN } from '@mosetta/runtime/client';
+import { useDi, useLocalStorageKey } from '@mosetta/react';
+import { useServerAction } from '@mosetta/react/server-action';
+import { EServerActionStart } from '@mosetta/server-action/client';
+import { DI_CONTAINER_TOKEN } from '@mosetta/di';
+import { EditingSession, ICatalogEntry, IInsertionPoint, unitReference } from '@mosetta/content';
 import { listComponentsToken, listPagesToken } from './contentCommon';
 import { publishVocabulary } from './blockVocabulary';
 import { ComponentPreview, IPreviewTarget } from './componentPreview';
@@ -30,7 +30,7 @@ interface IComponentModuleShape {
 }
 
 /** which branches the user folded away — an arrangement, like the dock's; never content */
-export const COLLAPSED_KEY = 'distrojs-editor:palette-collapsed';
+export const COLLAPSED_KEY = 'mosetta-editor:palette-collapsed';
 
 /** pages living here are LAYOUTS — frames other pages embed live */
 const LAYOUTS_PREFIX = '/_layouts/';

@@ -1,5 +1,5 @@
 // Deterministic serialization for cache keys: recursive key sort, so semantically equal
-// inputs always produce the same key. Replaces the legacy @distrojs/object-hash dependency.
+// inputs always produce the same key. Replaces the legacy @mosetta/object-hash dependency.
 export function stableStringify(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'undefined';
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;

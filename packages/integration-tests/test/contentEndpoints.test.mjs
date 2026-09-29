@@ -23,7 +23,7 @@ describe('content endpoints v2 (real dev worker)', () => {
   let contentRoot = '';
 
   function url(rel) {
-    return `${dev.origin}/__distrojs__/content/${rel}`;
+    return `${dev.origin}/__mosetta__/content/${rel}`;
   }
 
   // dev is closed by default: the content channel requires a signature — use the write key
@@ -40,7 +40,7 @@ describe('content endpoints v2 (real dev worker)', () => {
   }
 
   beforeAll(async () => {
-    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-endpoints-'));
+    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-endpoints-'));
     dev = await startDev({ ...nodeBinding, root, port: await freePort(), contentRoot, typecheck: false });
   }, 120_000);
 
@@ -118,7 +118,7 @@ describe('content endpoints v2 (real dev worker)', () => {
   });
 
   it('uploads a picture into the public store\'s media folder (write key), serves it at /media/…', async () => {
-    const s3 = (rel, init) => signedFetch(`${dev.origin}/__distrojs_s3__/public-code/${rel}`, init, dev.keys.write);
+    const s3 = (rel, init) => signedFetch(`${dev.origin}/__mosetta_s3__/public-code/${rel}`, init, dev.keys.write);
     const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
     const put = await s3('media/2026/09/x-photo.png', { method: 'PUT', body: png, headers: { 'content-type': 'image/png' } });
     expect(put.status, 'the media folder is the one writable corner of the public store').toBe(200);
@@ -129,14 +129,14 @@ describe('content endpoints v2 (real dev worker)', () => {
     expect(Buffer.from(await served.arrayBuffer()).equals(png)).toBe(true);
     // artifact zones stay read-only, and an UNSIGNED upload is refused (dev is closed)
     expect((await s3('modules/x.js', { method: 'PUT', body: 'x' })).status).toBe(405);
-    expect((await fetch(`${dev.origin}/__distrojs_s3__/public-code/media/y.png`, { method: 'PUT', body: png })).status).toBe(403);
+    expect((await fetch(`${dev.origin}/__mosetta_s3__/public-code/media/y.png`, { method: 'PUT', body: png })).status).toBe(403);
     expect((await s3('media/2026/09/x-photo.png', { method: 'DELETE' })).status).toBe(204);
     expect(fs.existsSync(path.join(contentRoot, 'media', '2026', '09', 'x-photo.png'))).toBe(false);
   });
 
   it('a video goes up through an address the host signed: exactly that type and size, then served', async () => {
     const clip = Buffer.alloc(4096, 7);
-    const ask = await fetch(`${dev.origin}/__distrojs__/media/upload`, {
+    const ask = await fetch(`${dev.origin}/__mosetta__/media/upload`, {
       method: 'POST', body: JSON.stringify({ name: 'Launch clip.mp4', type: 'video/mp4', size: clip.length }),
     });
     expect(ask.status).toBe(200);
@@ -150,7 +150,7 @@ describe('content endpoints v2 (real dev worker)', () => {
     expect(served.headers.get('content-type')).toBe('video/mp4');
     expect(Buffer.from(await served.arrayBuffer()).equals(clip)).toBe(true);
     // a type that may not go up gets no address at all
-    expect((await fetch(`${dev.origin}/__distrojs__/media/upload`, { method: 'POST', body: JSON.stringify({ name: 'x.html', type: 'text/html', size: 10 }) })).status).toBe(400);
+    expect((await fetch(`${dev.origin}/__mosetta__/media/upload`, { method: 'POST', body: JSON.stringify({ name: 'x.html', type: 'text/html', size: 10 }) })).status).toBe(400);
   });
 
   it('deletes a draft file and then the whole entity', async () => {

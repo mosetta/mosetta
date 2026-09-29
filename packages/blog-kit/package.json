@@ -1,15 +1,15 @@
 {
-  "name": "@distrojs/blog-kit",
+  "name": "@mosetta/blog-kit",
   "version": "0.0.1",
   "license": "MIT",
-  "description": "distrojs-blog distributive: the blocks a blog needs beyond the ui-kit — an article list fed by the server, a slider of images, an external script tag for the site's analytics.",
+  "description": "mosetta-blog distributive: the blocks a blog needs beyond the ui-kit — an article list fed by the server, a slider of images, an external script tag for the site's analytics.",
   "exports": {
-    ".": "./distro.json"
+    ".": "./mosetta.json"
   },
   "dependencies": {
-    "@distrojs/react": "workspace:*",
-    "@distrojs/runtime": "workspace:*",
-    "@distrojs/ui": "workspace:*",
+    "@mosetta/react": "workspace:*",
+    "@mosetta/runtime": "workspace:*",
+    "@mosetta/ui": "workspace:*",
     "@types/react": "*",
     "react": "*",
     "typescript": "*"

@@ -5,7 +5,7 @@
 // Entity names are dot-free ([a-z][A-Za-z0-9]*, same as the provider's content routes), draft ids
 // are dot-free too (lowercase alphanumeric/hyphen, 6+ chars) — so `r<digits>` can never collide
 // with a draft id. Signing — platform, later.
-import { draftPath, versionPath } from '@distrojs/content/paths';
+import { draftPath, versionPath } from '@mosetta/content/paths';
 
 const DRAFT_TOKEN_RE = /^([a-z][A-Za-z0-9]*)\.([a-z0-9][a-z0-9-]{5,63})$/;
 const REVISION_TOKEN_RE = /^([a-z][A-Za-z0-9]*)\.r([1-9]\d{0,8})$/;

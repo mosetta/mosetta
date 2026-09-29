@@ -1,0 +1,10 @@
+{
+  "namespace": "platform",
+  "type": "library",
+  "libraries": [
+    "@mosetta/ui-kit-react",
+    "@mosetta/editor",
+    "@mosetta/blog-kit",
+    "@mosetta/i18n-kit"
+  ]
+}

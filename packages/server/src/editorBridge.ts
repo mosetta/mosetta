@@ -28,7 +28,7 @@ const COMPONENT_FACET = '_t_component_n_';
  * Reserved id — outside the `node-<n>` space the editor allocates, so the attached node can never
  * collide with a real one, and the editor can tell it apart in the tree it gets back.
  */
-export const EDITOR_BRIDGE_NODE_ID = '__distrojsEditorBridge';
+export const EDITOR_BRIDGE_NODE_ID = '__mosettaEditorBridge';
 
 /**
  * The agent this request asks for, or null. Anything the provider's catalog does not offer as a

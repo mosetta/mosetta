@@ -60,7 +60,7 @@ export const echoTranslator: ITranslator = {
 };
 
 /** the host's translation endpoint — POST an ITranslateRequest, receive an ITranslateResponse */
-export const TRANSLATE_PATH = '/__distrojs__/translate';
+export const TRANSLATE_PATH = '/__mosetta__/translate';
 
 export interface ITranslateItem {
   readonly id: string;

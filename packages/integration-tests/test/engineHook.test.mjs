@@ -1,4 +1,4 @@
-// The framework ships a single engine (wasm), and `distro.engine.mjs` is an escape hatch
+// The framework ships a single engine (wasm), and `mosetta.engine.mjs` is an escape hatch
 // for a developer who values speed (native rollup+esbuild) or needs their own build stack. We test
 // exactly the hatch contract: the hook loads, its engine WORKS (a build on it yields the same
 // artifacts), and an invalid shape is rejected with a clear error instead of failing deep inside
@@ -17,22 +17,22 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.join(here, 'fixtures', 'renderapp');
 const wasmEnginePath = path.resolve(here, '..', '..', 'cli', 'src', 'wasmEngine.mjs');
 
-describe('engine hook (distro.engine.mjs escape hatch)', () => {
+describe('engine hook (mosetta.engine.mjs escape hatch)', () => {
   let hookRoot = '';
 
   function writeHook(body) {
-    fs.writeFileSync(path.join(hookRoot, 'distro.engine.mjs'), body);
+    fs.writeFileSync(path.join(hookRoot, 'mosetta.engine.mjs'), body);
   }
 
   beforeAll(() => {
-    hookRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-engine-hook-')));
+    hookRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-engine-hook-')));
   }, 120_000);
 
   afterAll(() => {
     if (hookRoot) fs.rmSync(hookRoot, { recursive: true, force: true });
   });
 
-  it('no distro.engine.mjs → the framework default (wasm)', async () => {
+  it('no mosetta.engine.mjs → the framework default (wasm)', async () => {
     // no file → the framework default (wasm), unconditionally
     const engine = await loadEngine(hookRoot);
     for (const k of ['rollup', 'transform', 'bundle']) {
@@ -62,7 +62,7 @@ export default async function engine({ mode }) {
 `);
     const messages = [];
     const engine = await loadEngine(hookRoot, { mode: 'production', log: (m) => messages.push(m) });
-    expect(messages.some((m) => m.includes('distro.engine.mjs')), 'hook load announced in the log').toBe(true);
+    expect(messages.some((m) => m.includes('mosetta.engine.mjs')), 'hook load announced in the log').toBe(true);
 
     const viaHook = await build(appRoot, { ...nodeBinding, engine, log: () => {} });
     const viaDefault = await build(appRoot, { ...nodeBinding, log: () => {} });
@@ -85,7 +85,7 @@ export default async function engine({ mode }) {
     // invalid shape: error AT LOAD, naming the file — not a failure deep inside the build
     writeHook('export default { rollup: 1 };\n');
     await assert.rejects(() => loadEngine(hookRoot),
-      (e) => e.message.includes('distro.engine.mjs') && e.message.includes('factory'),
+      (e) => e.message.includes('mosetta.engine.mjs') && e.message.includes('factory'),
       'a non-factory is rejected with the file named');
 
     writeHook('export default () => ({ rollup: () => {} });\n');

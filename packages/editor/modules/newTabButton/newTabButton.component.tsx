@@ -2,9 +2,9 @@
 // emptied-out dock shows (one content for both blanknesses: a message and the way to the pages).
 // The whole feature is COOPERATION with the hosting dock — the row handle is optional, and
 // without one the button simply is not there.
-import { defineComponentModule } from '@distrojs/react';
-import { useDiOptional } from '@distrojs/react';
-import { DOCK_TAB_ROW_TOKEN } from '@distrojs/ui';
+import { defineComponentModule } from '@mosetta/react';
+import { useDiOptional } from '@mosetta/react';
+import { DOCK_TAB_ROW_TOKEN } from '@mosetta/ui';
 import '../content/workbenchScale.css';
 import './newTabButton.css';
 import { TooltipHost } from '../content/tooltips';

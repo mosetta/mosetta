@@ -27,7 +27,7 @@ describe('devDependencies policy', () => {
   }
 
   beforeAll(() => {
-    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-devdep-')));
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-devdep-')));
     frameworkDir = root; // the framework layer does not participate in this test
 
     write('package.json', '{"name":"devdep-fixture","version":"1.0.0"}\n');

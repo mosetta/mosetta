@@ -16,7 +16,7 @@ export function fakeWorkerLoader(log = []) {
   const isolates = new Map();
   // every composed isolate's env, by name — what a test may assert about what an isolate was given
   const envs = new Map();
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-fake-isolates-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-fake-isolates-'));
   let seq = 0;
   return {
     log,

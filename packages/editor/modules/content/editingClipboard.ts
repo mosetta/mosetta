@@ -9,15 +9,15 @@
 //
 // A service of the workbench, brought into being the way the session, the autosave and the
 // hotkeys are — and armed only in the real workbench (a palette specimen shares the window).
-import { DiContainer, SingleDiToken } from '@distrojs/di';
-import { CANONICAL_REFERENCE_RE, EditingSession, IModuleTreeNodeDoc } from '@distrojs/content';
-import { PREVIEW_TYPE_TOKEN } from '@distrojs/runtime/client';
+import { DiContainer, SingleDiToken } from '@mosetta/di';
+import { CANONICAL_REFERENCE_RE, EditingSession, IModuleTreeNodeDoc } from '@mosetta/content';
+import { PREVIEW_TYPE_TOKEN } from '@mosetta/runtime/client';
 import { fieldOwnsEvent } from './editingHotkeys';
 import { blocksLabel, EditingNotices, noticesOf } from './editingNotices';
 import { vocabularyFromDoc, vocabularyOf } from './blockVocabulary';
 import { blocksFromText, hasText } from './pasteText';
 
-const CLIPBOARD_MARK = 'distrojs:blocks';
+const CLIPBOARD_MARK = 'mosetta:blocks';
 
 /** guards against depth bombs — ours AND every recursive walk downstream of a paste */
 const MAX_BLOCK_DEPTH = 64;
@@ -29,7 +29,7 @@ const MAX_BLOCK_NODES = 2000;
 const POISON_KEYS = ['__proto__', 'constructor', 'prototype'];
 
 export function serializeBlocks(blocks: readonly IModuleTreeNodeDoc[]): string {
-  return JSON.stringify({ distrojs: CLIPBOARD_MARK, version: 1, blocks });
+  return JSON.stringify({ mosetta: CLIPBOARD_MARK, version: 1, blocks });
 }
 
 /**
@@ -80,8 +80,8 @@ function sanitizeNode(node: unknown, depth: number, budget: { left: number }): I
  */
 export function parseBlocks(text: string): IModuleTreeNodeDoc[] | null {
   try {
-    const envelope = JSON.parse(text) as { distrojs?: unknown; blocks?: unknown };
-    if (envelope?.distrojs !== CLIPBOARD_MARK || !Array.isArray(envelope.blocks) || !envelope.blocks.length) {
+    const envelope = JSON.parse(text) as { mosetta?: unknown; blocks?: unknown };
+    if (envelope?.mosetta !== CLIPBOARD_MARK || !Array.isArray(envelope.blocks) || !envelope.blocks.length) {
       return null;
     }
     const budget = { left: MAX_BLOCK_NODES };

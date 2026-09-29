@@ -1,4 +1,4 @@
-import { CONTENT_TRANSPORT_TOKEN, IContentTransport } from '@distrojs/content';
+import { CONTENT_TRANSPORT_TOKEN, IContentTransport } from '@mosetta/content';
 import {
   DiInject,
   DiServerAction,
@@ -6,7 +6,7 @@ import {
   ICreateSchema,
   IServerActionPayload,
   ServerAction,
-} from '@distrojs/server-action/server';
+} from '@mosetta/server-action/server';
 import { rogueToken } from './rogueCommon';
 
 // A NON-trusted module that tries to grab the content transport WITHOUT opting in (note: no

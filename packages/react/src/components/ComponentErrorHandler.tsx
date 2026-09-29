@@ -4,9 +4,9 @@ import { INodePointer, IWithError, nodeStatesOf, ProvideNode } from '../hooks/No
 import { usePage } from '../hooks/usePage';
 import { IFallbackModule } from '../utils/definers';
 import { useDi } from '../hooks/di';
-import { DI_CONTAINER_TOKEN } from '@distrojs/di';
-import { MODULES_HOLDER_TOKEN } from '@distrojs/runtime/client';
-import type { IWithModuleTreeNode } from '@distrojs/core';
+import { DI_CONTAINER_TOKEN } from '@mosetta/di';
+import { MODULES_HOLDER_TOKEN } from '@mosetta/runtime/client';
+import type { IWithModuleTreeNode } from '@mosetta/core';
 
 type TBoundaryProps = PropsWithChildren & IWithModuleTreeNode & { ssrRendered: boolean };
 
@@ -31,7 +31,7 @@ function FallbackRenderer({ error, moduleTreeNode, ssrRendered }: IWithError & O
   const fallbackModule = fb && !fb.error ? (fb.module as IFallbackModule<unknown> | undefined) : undefined;
 
   if (!fallbackModule || !fallbackModule.Component) {
-    return <div data-distrojs-error="">{String((error && error.message) || error)}</div>;
+    return <div data-mosetta-error="">{String((error && error.message) || error)}</div>;
   }
 
   const Fallback = fallbackModule.Component;

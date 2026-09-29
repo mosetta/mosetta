@@ -38,7 +38,7 @@ const MODULE_SRC = ${JSON.stringify(MODULE_SRC)};
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
-    if (pathname === '/__distrojs_ping__') return new Response(null, { status: 204 });
+    if (pathname === '/__mosetta_ping__') return new Response(null, { status: 204 });
     const isolate = env.LOADER.get('siblings-spike', () => ({
       compatibilityDate: '2024-11-01',
       mainModule: 'index.js',

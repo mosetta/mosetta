@@ -41,31 +41,31 @@ importers:
 
   apps/cabinet:
     dependencies:
-      '@distrojs/content':
+      '@mosetta/content':
         specifier: workspace:*
         version: link:../../packages/content
-      '@distrojs/core':
+      '@mosetta/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@distrojs/di':
+      '@mosetta/di':
         specifier: workspace:*
         version: link:../../packages/di
-      '@distrojs/editor':
+      '@mosetta/editor':
         specifier: workspace:*
         version: link:../../packages/editor
-      '@distrojs/react':
+      '@mosetta/react':
         specifier: workspace:*
         version: link:../../packages/react
-      '@distrojs/runtime':
+      '@mosetta/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
-      '@distrojs/server-action':
+      '@mosetta/server-action':
         specifier: workspace:*
         version: link:../../packages/server-action
-      '@distrojs/ui':
+      '@mosetta/ui':
         specifier: workspace:*
         version: link:../../packages/ui
-      '@distrojs/ui-kit-react':
+      '@mosetta/ui-kit-react':
         specifier: workspace:*
         version: link:../../packages/ui-kit-react
       '@types/react':
@@ -89,7 +89,10 @@ importers:
 
   apps/feature-map:
     dependencies:
-      '@distrojs/react':
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@mosetta/react':
         specifier: workspace:*
         version: link:../../packages/react
       '@types/react':
@@ -104,34 +107,34 @@ importers:
 
   apps/fluencypal:
     dependencies:
-      '@distrojs/blog-kit':
+      '@mosetta/blog-kit':
         specifier: workspace:*
         version: link:../../packages/blog-kit
-      '@distrojs/content':
+      '@mosetta/content':
         specifier: workspace:*
         version: link:../../packages/content
-      '@distrojs/core':
+      '@mosetta/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@distrojs/di':
+      '@mosetta/di':
         specifier: workspace:*
         version: link:../../packages/di
-      '@distrojs/editor':
+      '@mosetta/editor':
         specifier: workspace:*
         version: link:../../packages/editor
-      '@distrojs/i18n-kit':
+      '@mosetta/i18n-kit':
         specifier: workspace:*
         version: link:../../packages/i18n-kit
-      '@distrojs/react':
+      '@mosetta/react':
         specifier: workspace:*
         version: link:../../packages/react
-      '@distrojs/runtime':
+      '@mosetta/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
-      '@distrojs/ui':
+      '@mosetta/ui':
         specifier: workspace:*
         version: link:../../packages/ui
-      '@distrojs/ui-kit-react':
+      '@mosetta/ui-kit-react':
         specifier: workspace:*
         version: link:../../packages/ui-kit-react
       '@types/react':
@@ -152,28 +155,28 @@ importers:
 
   apps/online-store:
     dependencies:
-      '@distrojs/content':
+      '@mosetta/content':
         specifier: workspace:*
         version: link:../../packages/content
-      '@distrojs/core':
+      '@mosetta/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@distrojs/di':
+      '@mosetta/di':
         specifier: workspace:*
         version: link:../../packages/di
-      '@distrojs/editor':
+      '@mosetta/editor':
         specifier: workspace:*
         version: link:../../packages/editor
-      '@distrojs/react':
+      '@mosetta/react':
         specifier: workspace:*
         version: link:../../packages/react
-      '@distrojs/runtime':
+      '@mosetta/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
-      '@distrojs/ui':
+      '@mosetta/ui':
         specifier: workspace:*
         version: link:../../packages/ui
-      '@distrojs/ui-kit-react':
+      '@mosetta/ui-kit-react':
         specifier: workspace:*
         version: link:../../packages/ui-kit-react
       '@types/react':
@@ -194,37 +197,37 @@ importers:
 
   apps/platform:
     dependencies:
-      '@distrojs/blog-kit':
+      '@mosetta/blog-kit':
         specifier: workspace:*
         version: link:../../packages/blog-kit
-      '@distrojs/cloudflare':
+      '@mosetta/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
-      '@distrojs/content':
+      '@mosetta/content':
         specifier: workspace:*
         version: link:../../packages/content
-      '@distrojs/core':
+      '@mosetta/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@distrojs/di':
+      '@mosetta/di':
         specifier: workspace:*
         version: link:../../packages/di
-      '@distrojs/editor':
+      '@mosetta/editor':
         specifier: workspace:*
         version: link:../../packages/editor
-      '@distrojs/i18n-kit':
+      '@mosetta/i18n-kit':
         specifier: workspace:*
         version: link:../../packages/i18n-kit
-      '@distrojs/react':
+      '@mosetta/react':
         specifier: workspace:*
         version: link:../../packages/react
-      '@distrojs/runtime':
+      '@mosetta/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
-      '@distrojs/ui':
+      '@mosetta/ui':
         specifier: workspace:*
         version: link:../../packages/ui
-      '@distrojs/ui-kit-react':
+      '@mosetta/ui-kit-react':
         specifier: workspace:*
         version: link:../../packages/ui-kit-react
       '@types/react':
@@ -245,13 +248,13 @@ importers:
 
   packages/blog-kit:
     dependencies:
-      '@distrojs/react':
+      '@mosetta/react':
         specifier: workspace:*
         version: link:../react
-      '@distrojs/runtime':
+      '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
-      '@distrojs/ui':
+      '@mosetta/ui':
         specifier: workspace:*
         version: link:../ui
       '@types/react':
@@ -266,19 +269,19 @@ importers:
 
   packages/build:
     dependencies:
-      '@distrojs/router':
+      '@mosetta/router':
         specifier: workspace:*
         version: link:../router
-      '@distrojs/runtime':
+      '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
-      '@distrojs/server':
+      '@mosetta/server':
         specifier: workspace:*
         version: link:../server
-      '@distrojs/server-action':
+      '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
-      '@distrojs/tar':
+      '@mosetta/tar':
         specifier: workspace:*
         version: link:../tar
       '@pnpm/dependency-path':
@@ -317,16 +320,16 @@ importers:
 
   packages/cli:
     dependencies:
-      '@distrojs/build':
+      '@mosetta/build':
         specifier: workspace:*
         version: link:../build
-      '@distrojs/provider':
+      '@mosetta/provider':
         specifier: workspace:*
         version: link:../provider
-      '@distrojs/runtime':
+      '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
-      '@distrojs/server':
+      '@mosetta/server':
         specifier: workspace:*
         version: link:../server
       '@rollup/browser':
@@ -347,31 +350,31 @@ importers:
 
   packages/cloudflare:
     dependencies:
-      '@distrojs/content':
+      '@mosetta/content':
         specifier: workspace:*
         version: link:../content
-      '@distrojs/provider':
+      '@mosetta/provider':
         specifier: workspace:*
         version: link:../provider
-      '@distrojs/server':
+      '@mosetta/server':
         specifier: workspace:*
         version: link:../server
-      '@distrojs/server-action':
+      '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
-      '@distrojs/tenancy':
+      '@mosetta/tenancy':
         specifier: workspace:*
         version: link:../tenancy
 
   packages/content:
     dependencies:
-      '@distrojs/di':
+      '@mosetta/di':
         specifier: workspace:*
         version: link:../di
-      '@distrojs/provider':
+      '@mosetta/provider':
         specifier: workspace:*
         version: link:../provider
-      '@distrojs/server-action':
+      '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
     devDependencies:
@@ -390,34 +393,34 @@ importers:
 
   packages/di:
     dependencies:
-      '@distrojs/core':
+      '@mosetta/core':
         specifier: workspace:*
         version: link:../core
 
   packages/editor:
     dependencies:
-      '@distrojs/content':
+      '@mosetta/content':
         specifier: workspace:*
         version: link:../content
-      '@distrojs/core':
+      '@mosetta/core':
         specifier: workspace:*
         version: link:../core
-      '@distrojs/di':
+      '@mosetta/di':
         specifier: workspace:*
         version: link:../di
-      '@distrojs/provider':
+      '@mosetta/provider':
         specifier: workspace:*
         version: link:../provider
-      '@distrojs/react':
+      '@mosetta/react':
         specifier: workspace:*
         version: link:../react
-      '@distrojs/runtime':
+      '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
-      '@distrojs/server-action':
+      '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
-      '@distrojs/ui':
+      '@mosetta/ui':
         specifier: workspace:*
         version: link:../ui
       '@types/react':
@@ -439,19 +442,19 @@ importers:
 
   packages/i18n-kit:
     dependencies:
-      '@distrojs/content':
+      '@mosetta/content':
         specifier: workspace:*
         version: link:../content
-      '@distrojs/core':
+      '@mosetta/core':
         specifier: workspace:*
         version: link:../core
-      '@distrojs/react':
+      '@mosetta/react':
         specifier: workspace:*
         version: link:../react
-      '@distrojs/runtime':
+      '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
-      '@distrojs/ui':
+      '@mosetta/ui':
         specifier: workspace:*
         version: link:../ui
       '@types/react':
@@ -466,43 +469,43 @@ importers:
 
   packages/integration-tests:
     dependencies:
-      '@distrojs/build':
+      '@mosetta/build':
         specifier: workspace:*
         version: link:../build
-      '@distrojs/content':
+      '@mosetta/content':
         specifier: workspace:*
         version: link:../content
-      '@distrojs/core':
+      '@mosetta/core':
         specifier: workspace:*
         version: link:../core
-      '@distrojs/di':
+      '@mosetta/di':
         specifier: workspace:*
         version: link:../di
-      '@distrojs/editor':
+      '@mosetta/editor':
         specifier: workspace:*
         version: link:../editor
-      '@distrojs/react':
+      '@mosetta/react':
         specifier: workspace:*
         version: link:../react
-      '@distrojs/router':
+      '@mosetta/router':
         specifier: workspace:*
         version: link:../router
-      '@distrojs/runtime':
+      '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
-      '@distrojs/server':
+      '@mosetta/server':
         specifier: workspace:*
         version: link:../server
-      '@distrojs/server-action':
+      '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
-      '@distrojs/tar':
+      '@mosetta/tar':
         specifier: workspace:*
         version: link:../tar
-      '@distrojs/ui':
+      '@mosetta/ui':
         specifier: workspace:*
         version: link:../ui
-      '@distrojs/ui-kit-react':
+      '@mosetta/ui-kit-react':
         specifier: workspace:*
         version: link:../ui-kit-react
       '@rollup/browser':
@@ -527,7 +530,7 @@ importers:
         specifier: 0.27.0
         version: 0.27.0
     devDependencies:
-      '@distrojs/cli':
+      '@mosetta/cli':
         specifier: workspace:*
         version: link:../cli
       '@types/react':
@@ -556,19 +559,19 @@ importers:
 
   packages/react:
     dependencies:
-      '@distrojs/core':
+      '@mosetta/core':
         specifier: workspace:*
         version: link:../core
-      '@distrojs/di':
+      '@mosetta/di':
         specifier: workspace:*
         version: link:../di
-      '@distrojs/runtime':
+      '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
-      '@distrojs/server':
+      '@mosetta/server':
         specifier: workspace:*
         version: link:../server
-      '@distrojs/server-action':
+      '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
       '@types/react':
@@ -589,10 +592,10 @@ importers:
 
   packages/router:
     dependencies:
-      '@distrojs/di':
+      '@mosetta/di':
         specifier: workspace:*
         version: link:../di
-      '@distrojs/provider':
+      '@mosetta/provider':
         specifier: workspace:*
         version: link:../provider
       zod:
@@ -601,46 +604,49 @@ importers:
 
   packages/runtime:
     dependencies:
-      '@distrojs/core':
+      '@mosetta/core':
         specifier: workspace:*
         version: link:../core
-      '@distrojs/di':
+      '@mosetta/di':
         specifier: workspace:*
         version: link:../di
 
   packages/server:
     dependencies:
-      '@distrojs/content':
+      '@mosetta/content':
         specifier: workspace:*
         version: link:../content
-      '@distrojs/provider':
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
+      '@mosetta/provider':
         specifier: workspace:*
         version: link:../provider
-      '@distrojs/router':
+      '@mosetta/router':
         specifier: workspace:*
         version: link:../router
-      '@distrojs/runtime':
+      '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
-      '@distrojs/server-action':
+      '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
-      '@distrojs/tar':
+      '@mosetta/tar':
         specifier: workspace:*
         version: link:../tar
 
   packages/server-action:
     dependencies:
-      '@distrojs/di':
+      '@mosetta/di':
         specifier: workspace:*
         version: link:../di
-      '@distrojs/provider':
+      '@mosetta/provider':
         specifier: workspace:*
         version: link:../provider
-      '@distrojs/router':
+      '@mosetta/router':
         specifier: workspace:*
         version: link:../router
-      '@distrojs/runtime':
+      '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
       react:
@@ -660,7 +666,7 @@ importers:
 
   packages/ui:
     dependencies:
-      '@distrojs/di':
+      '@mosetta/di':
         specifier: workspace:*
         version: link:../di
       '@types/react':
@@ -682,16 +688,16 @@ importers:
 
   packages/ui-kit-react:
     dependencies:
-      '@distrojs/di':
+      '@mosetta/di':
         specifier: workspace:*
         version: link:../di
-      '@distrojs/react':
+      '@mosetta/react':
         specifier: workspace:*
         version: link:../react
-      '@distrojs/runtime':
+      '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
-      '@distrojs/ui':
+      '@mosetta/ui':
         specifier: workspace:*
         version: link:../ui
       '@types/react':
@@ -709,14 +715,14 @@ importers:
 
   packages/unit-tests:
     dependencies:
-      '@distrojs/runtime':
+      '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
     devDependencies:
-      '@distrojs/core':
+      '@mosetta/core':
         specifier: workspace:*
         version: link:../core
-      '@distrojs/di':
+      '@mosetta/di':
         specifier: workspace:*
         version: link:../di
       vitest:

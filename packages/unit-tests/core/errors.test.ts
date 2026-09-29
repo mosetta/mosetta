@@ -1,7 +1,7 @@
 // Errors.toError is the single coercion point for unknown values caught in catch blocks:
 // Error passes through, everything else becomes an Error.
 import { describe, expect, it } from 'vitest';
-import { Errors } from '@distrojs/core';
+import { Errors } from '@mosetta/core';
 
 describe('Errors.toError', () => {
   it('returns Error instances as-is (subclasses included)', () => {

@@ -1,9 +1,9 @@
-// distrojs bootstrap — the browser start of a page. Deliberately
+// mosetta bootstrap — the browser start of a page. Deliberately
 // package-agnostic — it knows nothing about react/di/etc. It only: (1) installs the dependency
 // resolve hook from the app node's version settings — an IDEMPOTENT prolog, because
 // the loader artifact runs it too, (2) System.imports every module referenced by
 // the embedded page tree — each from ITS OWN provider (multi-provider), and (3) RETURNS
-// `{ rootEl, tree, holder }` — mounting is the caller's business (`@distrojs/react/start`
+// `{ rootEl, tree, holder }` — mounting is the caller's business (`@mosetta/react/start`
 // for the react default; a custom script facet brings its own).
 //
 // The HOST DISTRIBUTIVE ROOT is data: the shell stamps `hostBase` into the pageContent envelope
@@ -12,9 +12,9 @@
 import { installResolver, versionedUrl } from './resolver.js';
 import { createModuleLoader } from './moduleLoader.js';
 
-const HOLDER = '__distrojsModules__';
-const PAGE_BOOT = '__distrojsPageBoot__';
-const STARTED = '__distrojsStarted__';
+const HOLDER = '__mosettaModules__';
+const PAGE_BOOT = '__mosettaPageBoot__';
+const STARTED = '__mosettaStarted__';
 
 interface IPageNode {
   reference?: string;
@@ -73,7 +73,7 @@ export function installResolverFromPage(): { tree: IPageTree; base: string } {
   const g = globalThis as any;
   if (g[PAGE_BOOT]) return g[PAGE_BOOT];
   const el = document.getElementById('pageContent');
-  if (!el) throw new Error('[distrojs] #pageContent not found');
+  if (!el) throw new Error('[mosetta] #pageContent not found');
   const tree = JSON.parse(el.textContent ?? '') as IPageTree;
 
   // host distributive root: stamped by the shell (`hostBase`), or the page's own directory —
@@ -222,7 +222,7 @@ async function run(): Promise<IStartResult> {
   // isolated. Its SHAPE (the Component export) is the mounting caller's contract, not ours.
   const rootModule = tree.reference ? holder.getModule(tree.reference) : undefined;
   if (!rootModule || rootModule.error || !rootModule.module) {
-    throw new Error('[distrojs] root module failed: '
+    throw new Error('[mosetta] root module failed: '
       + (rootModule && rootModule.error ? rootModule.error.message : 'missing from the page tree'));
   }
 
@@ -233,7 +233,7 @@ async function run(): Promise<IStartResult> {
     await new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true }));
   }
   const rootEl = document.getElementById('root');
-  if (!rootEl) throw new Error('[distrojs] #root not found');
+  if (!rootEl) throw new Error('[mosetta] #root not found');
   rootEl.setAttribute('data-modules-holder', HOLDER);
 
   return { rootEl, tree, holder };
@@ -242,9 +242,9 @@ async function run(): Promise<IStartResult> {
 // Fatal errors are handled HERE (log + visible message) so callers stay one-liners; a custom
 // script facet wanting different handling wraps start() itself.
 function reportFatal(e: unknown): void {
-  console.error('[distrojs] runtime failed', e);
+  console.error('[mosetta] runtime failed', e);
   const root = document.getElementById('root');
-  if (root) root.textContent = '[distrojs] runtime failed: ' + String((e as Error)?.message ?? e);
+  if (root) root.textContent = '[mosetta] runtime failed: ' + String((e as Error)?.message ?? e);
 }
 
 /**

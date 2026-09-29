@@ -12,7 +12,7 @@ import { createWasmEngine } from './wasmEngine.mjs';
  * bytes. Wasm behaves identically on the developer's machine, in the CI pipeline and in the
  * isolate; everything else in the build is plain JS.
  *
- * `distro.engine.mjs` is an escape hatch for a developer who values speed more: a default export
+ * `mosetta.engine.mjs` is an escape hatch for a developer who values speed more: a default export
  * of a factory returning `{ rollup, transform, bundle }` (e.g. native rollup+esbuild). The rules
  * of the game transfer to it: artifacts must keep the protocol shape (checked by
  * `assertNamedRegister`), and parity with the isolate build is its responsibility.
@@ -20,7 +20,7 @@ import { createWasmEngine } from './wasmEngine.mjs';
  * egg; there the engine arrives as the declared wasm modules of the set.
  */
 
-const ENGINE_FILE = 'distro.engine.mjs';
+const ENGINE_FILE = 'mosetta.engine.mjs';
 const REQUIRED = ['rollup', 'transform', 'bundle'];
 
 export async function loadEngine(root, { mode = 'development', log = () => {} } = {}) {

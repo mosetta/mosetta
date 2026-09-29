@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { FileSystem } from '@distrojs/build/fileSystem';
+import { FileSystem } from '@mosetta/build/fileSystem';
 
 /**
  * Node implementation of the file port: the real FS, read-only.

@@ -1,18 +1,18 @@
 // Server-environment scenario: with EXECUTION_ENV_TOKEN = 'server' the hook must render
 // synchronous per-hook stubs (query → loading, manual → idle) and NEVER touch the transport. Rendered
 // to a string by the runtime-specific renderer the test injects (react-dom/server / preact-render-to-string).
-import { moduleScopeClass, nodeStatesOf, ProvideNode } from '@distrojs/react';
-import type { INodePointer } from '@distrojs/react';
-import { ProvideDi } from '@distrojs/react';
-import { useServerAction } from '@distrojs/react/server-action';
-import { DiContainer } from '@distrojs/di';
+import { moduleScopeClass, nodeStatesOf, ProvideNode } from '@mosetta/react';
+import type { INodePointer } from '@mosetta/react';
+import { ProvideDi } from '@mosetta/react';
+import { useServerAction } from '@mosetta/react/server-action';
+import { DiContainer } from '@mosetta/di';
 import {
   EServerActionStart,
   EXECUTION_ENV_TOKEN,
   SERVER_ACTION_EXECUTOR_TOKEN,
   ServerActionToken,
-} from '@distrojs/server-action/core';
-import { SERVER_DATA_MANAGER, SSR_ACTION_RECORDER_TOKEN, ServerDataManager } from '@distrojs/server-action/client';
+} from '@mosetta/server-action/core';
+import { SERVER_DATA_MANAGER, SSR_ACTION_RECORDER_TOKEN, ServerDataManager } from '@mosetta/server-action/client';
 import type { ReactElement } from 'react';
 
 const queryToken = new ServerActionToken<{ q: string }, { a: string }>({ actionName: 'q', serverModuleName: 'srv' });

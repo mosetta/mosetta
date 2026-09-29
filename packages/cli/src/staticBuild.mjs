@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { build } from '@distrojs/build';
-import { PackagesResolver } from '@distrojs/build/packagesResolver';
+import { build } from '@mosetta/build';
+import { PackagesResolver } from '@mosetta/build/packagesResolver';
 import { loadBuildConfig } from './buildConfigLoader.mjs';
-import { scanCatalog } from '@distrojs/build/scanner';
+import { scanCatalog } from '@mosetta/build/scanner';
 import { frameworkResolutions } from './scanner.mjs';
 import { importServer, SERVER_RENDER_ENTRY } from './serverPackage.mjs';
 import { sectionLog, silentLog, renderBuildReport } from './log.mjs';
@@ -54,7 +54,7 @@ export async function staticBuild(root, { outDir, log = sectionLog('cli'), quiet
   }
 
   // 2) pages → HTML (concrete routes, flat in public/) + pages.json (all non-devOnly pages, for SPA router).
-  // Render via @distrojs/server (the SAME renderer the dev worker uses), with relative refs.
+  // Render via @mosetta/server (the SAME renderer the dev worker uses), with relative refs.
   const { module: server, cleanup } = await importServer(SERVER_RENDER_ENTRY);
   const shipped = state.pages.filter((p) => !(p.json && p.json.devOnly));
   // the unified entity catalog: boot tags + preload + styles + the slice into the envelope
@@ -72,7 +72,7 @@ export async function staticBuild(root, { outDir, log = sectionLog('cli'), quiet
   }
   write('public/pages.json', JSON.stringify(shipped.map((p) => p.json)));
 
-  out(`distrojs build → ${path.relative(root, dist) || dist}: ${html} page HTML, ${shipped.length} page(s) in pages.json`
+  out(`mosetta build → ${path.relative(root, dist) || dist}: ${html} page HTML, ${shipped.length} page(s) in pages.json`
     + (skipped ? `, ${skipped} abstract route(s) skipped (need index.html — deferred)` : '')
     + `, ${state.pages.length - shipped.length} devOnly page(s) excluded`);
 

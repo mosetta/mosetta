@@ -13,20 +13,20 @@ import { MessageChannel } from 'node:worker_threads';
 import path from 'node:path';
 import { JSDOM } from 'jsdom';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { installResolver } from '@distrojs/runtime/resolver';
-import { createModuleLoader } from '@distrojs/runtime/module-loader';
-import { parseArrangement } from '@distrojs/ui';
+import { installResolver } from '@mosetta/runtime/resolver';
+import { createModuleLoader } from '@mosetta/runtime/module-loader';
+import { parseArrangement } from '@mosetta/ui';
 import { mountRoot } from '../harness/mountRoot.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..', '..', '..', '..', 'apps', 'online-store');
 const distro = path.join(root, 'dist', 'public');
 const require = createRequire(import.meta.url);
-const HOLDER = '__distrojsModules__';
+const HOLDER = '__mosettaModules__';
 
 const ROOT_REF = '_ns_online-store_t_component_n_main_v_0_0_1';
-const DOCK_REF = '_ns_distrojs-ui_t_component_n_dock_v_0_0_1';
-const TEXT_REF = '_ns_distrojs-ui_t_component_n_text_v_0_0_1';
+const DOCK_REF = '_ns_mosetta-ui_t_component_n_dock_v_0_0_1';
+const TEXT_REF = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
 const PARAM = 'arrange-e2e';
 
 describe('dock arrange (the offered left/center/right arrangement)', () => {
@@ -78,8 +78,8 @@ describe('dock arrange (the offered left/center/right arrangement)', () => {
   const isActiveTab = (title) => tabOf(title)?.classList.contains('dv-active-tab') === true;
   const isActiveGroup = (title) => tabOf(title)?.closest('.dv-groupview')?.classList.contains('dv-active-group') === true;
 
-  const arrange = (detail) => dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-arrange', { detail }));
-  const focus = (slot) => dom.window.dispatchEvent(new dom.window.CustomEvent('distrojs-ui:dock-focus', { detail: { slot } }));
+  const arrange = (detail) => dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-arrange', { detail }));
+  const focus = (slot) => dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot } }));
 
   // the ADDRESS-recorded layout is the honest structural witness (DOM pixels are all 0×0 in
   // jsdom, while dockview's serialized sizes — and so the recorded percents — stay honest);

@@ -32,7 +32,7 @@ export function writeWorkerdConfig({
   workerCode, port, providerOrigin, compatibilityDate = '2024-11-01',
   staticDir = null, appRoot = null, contentRoot = null, providersJson = null,
 }) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-workerd-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-workerd-'));
   fs.writeFileSync(path.join(dir, 'worker.js'), workerCode);
 
   // ONE PORT in dev: workerd serves static itself, so a single address is exposed outward
@@ -116,7 +116,7 @@ export function probePort(port, host = '127.0.0.1') {
 
 /**
  * Kill the workerd child for sure: politely first (SIGTERM), then SIGKILL, and wait for the
- * actual exit. Otherwise a surviving copy occupies the port and the next `distrojs dev` cannot
+ * actual exit. Otherwise a surviving copy occupies the port and the next `mosetta dev` cannot
  * start (workerd does not always die instantly on SIGTERM, and its inherited stdio pipes also
  * keep the parent alive).
  */
@@ -154,7 +154,7 @@ export async function spawnWorkerd({ binPath, configPath, port, timeoutMs = 1500
   child.on('exit', (code, signal) => { exited = { code, signal }; });
 
   const deadline = Date.now() + timeoutMs;
-  const url = `http://127.0.0.1:${port}/__distrojs_ping__`;
+  const url = `http://127.0.0.1:${port}/__mosetta_ping__`;
   while (Date.now() < deadline) {
     if (exited) throw new Error(`workerd exited early (code=${exited.code} signal=${exited.signal})`);
     try {

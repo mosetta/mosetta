@@ -1,5 +1,5 @@
 import { path } from './nodeApi.mjs';
-import { parseTar, gunzip } from '@distrojs/tar';
+import { parseTar, gunzip } from '@mosetta/tar';
 import { MemoryFileSystem } from './memoryFileSystem.mjs';
 import { PackagesResolver } from './packagesResolver.mjs';
 import { scanCatalog, scanToolingCatalog, BUILD_CONFIG_FILE } from './scanner.mjs';
@@ -24,13 +24,13 @@ export { BUILD_CONFIG_FILE } from './scanner.mjs';
  * name segments (a GitHub archive's `<repo>-<sha>/` folder, an npm package's `package/`).
  *
  * From there it is exactly the CLI pipeline: scan (lock + sources, already INSIDE the isolate) →
- * catalog-backed resolver → build(). `distro.build.mjs` is NOT executed here by construction
+ * catalog-backed resolver → build(). `mosetta.build.mjs` is NOT executed here by construction
  * (executing a foreign file is an environment capability): the config is always INERT, and a
  * distributive with node plugins is built the traditional way.
  */
 
 export { MemoryFileSystem } from './memoryFileSystem.mjs';
-export { parseTar, writeTar, gzip, gunzip } from '@distrojs/tar';
+export { parseTar, writeTar, gzip, gunzip } from '@mosetta/tar';
 
 export const SCAN_ENTRY = 'scan.json';
 
@@ -76,13 +76,13 @@ export async function prepareConfigRecompose({ manifest, fileSystem, engine }) {
   const code = await bundleBuildConfig(fileSystem, resolver, {
     engine, root: manifest.root, frameworkDir: manifest.frameworkDir,
   });
-  // the config's wasm is declared as DATA (`buildConfigWasm` in distro.json): phase 1 does not
+  // the config's wasm is declared as DATA (`buildConfigWasm` in mosetta.json): phase 1 does not
   // execute the config and has no other way to learn its needs
   const wasm = [];
   let cfg = null;
   try {
-    cfg = fileSystem.readJson(path.join(manifest.root, 'distro.json'));
-  } catch { /* no distro.json — no knob either */ }
+    cfg = fileSystem.readJson(path.join(manifest.root, 'mosetta.json'));
+  } catch { /* no mosetta.json — no knob either */ }
   for (const [name, specifier] of Object.entries(cfg?.buildConfigWasm ?? {})) {
     wasm.push({ name, bytes: fileSystem.readFile(resolver.resolve(specifier, manifest.root, null)) });
   }
@@ -101,7 +101,7 @@ export async function prepareConfigRecompose({ manifest, fileSystem, engine }) {
 export async function buildFromArchive(bytes, { engine, log = () => {}, buildConfig = null }) {
   const { manifest, fileSystem } = await unpackArchive(bytes);
   if (!buildConfig && fileSystem.exists(path.join(manifest.root, BUILD_CONFIG_FILE))) {
-    throw new Error('distributive uses distro.build.mjs (build hooks), but no executable hooks '
+    throw new Error('distributive uses mosetta.build.mjs (build hooks), but no executable hooks '
       + 'were passed: go through recomposition or build the traditional way (CLI)');
   }
   const mode = manifest.mode === 'production' ? 'production' : 'development';

@@ -1,4 +1,4 @@
-import { defineEditorModule } from '@distrojs/react';
+import { defineEditorModule } from '@mosetta/react';
 
 export default defineEditorModule({
   // standalone — with no error to report — it renders its message box as-is: an honest specimen

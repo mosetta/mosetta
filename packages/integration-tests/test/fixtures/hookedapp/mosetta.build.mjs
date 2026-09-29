@@ -3,7 +3,7 @@
 //  - node (local build): the package's `node` exports condition serves an entry that reads the
 //    wasm from disk itself and auto-initializes; `init()` is a no-op;
 //  - isolate (recomposition phase 2): the wasm arrives as a DECLARED set module — added by the
-//    runner via the `buildConfigWasm` data handle from distro.json — and `init` receives a ready
+//    runner via the `buildConfigWasm` data handle from mosetta.json — and `init` receives a ready
 //    WebAssembly.Module (runtime compilation is forbidden).
 import init, { transform } from 'lightningcss-wasm';
 

@@ -1,6 +1,6 @@
-# @distrojs/blog-kit
+# @mosetta/blog-kit
 
-The `distrojs-blog` distributive: the blocks a blog needs on top of the ui-kit.
+The `mosetta-blog` distributive: the blocks a blog needs on top of the ui-kit.
 
 - **articleList** — the list of articles under a route prefix. Its entries are supplied by the
   server before a render (title, description, cover and date from each page's own metadata), so
@@ -9,4 +9,4 @@ The `distrojs-blog` distributive: the blocks a blog needs on top of the ui-kit.
 - **script** — an external `<script>` tag in the head with any attributes: where a site's
   analytics snippet goes, once, in the layout every page embeds.
 
-Text, headings, lists, quotes and images come from `distrojs-ui`.
+Text, headings, lists, quotes and images come from `mosetta-ui`.

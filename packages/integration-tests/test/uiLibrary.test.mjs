@@ -1,4 +1,4 @@
-// @distrojs/ui library contract, pinned:
+// @mosetta/ui library contract, pinned:
 //   1) primitives render with `dui:`-prefixed utility classes (the shadcn-style variant system);
 //   2) ui.css (the OFFLINE tailwind build) actually contains those utilities + the .dui-root theme;
 //   3) isolation: ui.css has NO global selectors (html/body/:root/:host) — the editor shares a
@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const uiPkg = path.join(here, '..', '..', 'ui');
 
-describe('@distrojs/ui library contract', () => {
+describe('@mosetta/ui library contract', () => {
   let tmp = '';
   let css = '';
 
@@ -28,7 +28,7 @@ describe('@distrojs/ui library contract', () => {
   }
 
   beforeAll(async () => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-ui-'));
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-ui-'));
 
     const R = fs.realpathSync(path.join(here, '..', 'node_modules'));
     const REACT_ALIAS = {

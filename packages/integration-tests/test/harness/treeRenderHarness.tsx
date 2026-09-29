@@ -8,12 +8,12 @@
 //
 // Runs in jsdom, bundled with one pinned react copy (see the test that imports this).
 import { createRoot } from 'react-dom/client';
-import { DefaultRootComponent } from '@distrojs/react';
-import { useChildren } from '@distrojs/react';
-import { useSettings } from '@distrojs/react';
-import { useDi } from '@distrojs/react';
-import { MODULES_HOLDER_GLOBAL, PAGE_MANAGER_TOKEN, PageManager } from '@distrojs/runtime/client';
-import type { IModuleTreeNode, IPage } from '@distrojs/core';
+import { DefaultRootComponent } from '@mosetta/react';
+import { useChildren } from '@mosetta/react';
+import { useSettings } from '@mosetta/react';
+import { useDi } from '@mosetta/react';
+import { MODULES_HOLDER_GLOBAL, PAGE_MANAGER_TOKEN, PageManager } from '@mosetta/runtime/client';
+import type { IModuleTreeNode, IPage } from '@mosetta/core';
 
 const ref = (name: string) => `_ns_probe_t_component_n_${name}_v_0_0_1`;
 

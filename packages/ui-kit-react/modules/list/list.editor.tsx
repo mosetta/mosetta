@@ -1,12 +1,12 @@
-import { defineEditorModule } from '@distrojs/react';
-import { useSettingsDraft } from '@distrojs/react';
-import { editorForm, Text } from '@distrojs/ui';
-import '@distrojs/ui/base.css';
-import '@distrojs/ui/typography.css';
-import '@distrojs/ui/form.css';
+import { defineEditorModule } from '@mosetta/react';
+import { useSettingsDraft } from '@mosetta/react';
+import { editorForm, Text } from '@mosetta/ui';
+import '@mosetta/ui/base.css';
+import '@mosetta/ui/typography.css';
+import '@mosetta/ui/form.css';
 import { IListSettings } from './listCommon';
 
-const ITEM = '_ns_distrojs-ui_t_component_n_item_v_0_0_1';
+const ITEM = '_ns_mosetta-ui_t_component_n_item_v_0_0_1';
 const item = (id: string, text: string) => ({ id, reference: ITEM, settings: { text }, children: [] });
 
 export default defineEditorModule({
@@ -14,7 +14,7 @@ export default defineEditorModule({
   preview: {
     children: [{
       id: 'list',
-      reference: '_ns_distrojs-ui_t_component_n_list_v_0_0_1',
+      reference: '_ns_mosetta-ui_t_component_n_list_v_0_0_1',
       settings: { ordered: false },
       children: [
         item('list-1', 'A list is a block'),

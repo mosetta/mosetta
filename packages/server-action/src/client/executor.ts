@@ -2,7 +2,7 @@
 // every failure (HTTP or network) is folded into IServerActionResult.error so the ServerData model is
 // the single error channel. The ONE exception is an abort of options.signal: that re-throws, because
 // it is not a server outcome — the manager initiated it and discards the whole try.
-import { DiInject, DiService } from '@distrojs/di';
+import { DiInject, DiService } from '@mosetta/di';
 import {
   CLIENT_SERIALIZER_TOKEN,
   ClientSerializer,

@@ -11,8 +11,8 @@ import os from 'node:os';
 import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
-import { installResolver } from '@distrojs/runtime/resolver';
-import { createModuleLoader } from '@distrojs/runtime/module-loader';
+import { installResolver } from '@mosetta/runtime/resolver';
+import { createModuleLoader } from '@mosetta/runtime/module-loader';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
@@ -42,7 +42,7 @@ describe('lazy dynamic module loading', () => {
   beforeAll(async () => {
     // self-sufficient: build own dist into tmp (previously leaned on renderHeadless's dist — a
     // hidden inter-test dependency that breaks under concurrency and on a fresh clone)
-    outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-dist-'));
+    outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-dist-'));
     await staticBuild(root, { ...nodeBinding, outDir, log: () => {} });
     distro = path.join(outDir, 'public');
 
@@ -78,7 +78,7 @@ describe('lazy dynamic module loading', () => {
 
   it('lazy load: hello suspends, loads on render via the holder, then renders', async () => {
     const loadCalls = [];
-    const HOLDER = '__distrojsModules__';
+    const HOLDER = '__mosettaModules__';
     globalThis[HOLDER] = {
       getModule: (ref) => loader.get(ref),
       loadModule: (ref) => { loadCalls.push(ref); return loader.load(ref); },
@@ -89,12 +89,12 @@ describe('lazy dynamic module loading', () => {
     await mountRoot({ loader, distro, rootEl, page });
 
     // let the lazy load settle + the Suspense retry flush (headless: pump a few macrotasks)
-    for (let i = 0; i < 20 && !rootEl.innerHTML.includes('Hello from distrojs'); i++) {
+    for (let i = 0; i < 20 && !rootEl.innerHTML.includes('Hello from mosetta'); i++) {
       await new Promise((r) => setTimeout(r, 50));
     }
 
     const html = rootEl.innerHTML;
     expect(loadCalls.includes(HELLO), 'hello was lazy-loaded on demand via holder.loadModule (Suspense path)').toBe(true);
-    expect(html.includes('Hello from distrojs'), 'hello rendered after lazy load').toBe(true);
+    expect(html.includes('Hello from mosetta'), 'hello rendered after lazy load').toBe(true);
   });
 });

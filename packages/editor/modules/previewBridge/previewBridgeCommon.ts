@@ -3,7 +3,7 @@
 // iframe (modules/canvas).
 //
 // TRANSPORT — a MessageChannel, not bare window.postMessage in both directions. The agent
-// announces itself to whoever embeds it (a greeting carrying nothing but "a distrojs preview is
+// announces itself to whoever embeds it (a greeting carrying nothing but "a mosetta preview is
 // here"), and the editor answers by handing over one end of a fresh channel. From then on the
 // port IS the permission to talk: nothing to forge, no origin to re-check on every message, and
 // the same code works once previews move to a tenant's own subdomain.
@@ -11,7 +11,7 @@
 // COORDINATES — every box is viewport-relative, measured inside the iframe. The iframe element in
 // the editor spans exactly that viewport, so the overlay draws the numbers as they arrive: no
 // scroll arithmetic, and no way for the two sides to disagree about the origin of the axes.
-import type { IModuleReference, IPage } from '@distrojs/core';
+import type { IModuleReference, IPage } from '@mosetta/core';
 
 /** bumped when the shape below changes incompatibly — an older agent is ignored, not crashed */
 export const PREVIEW_PROTOCOL_VERSION = 1;
@@ -33,29 +33,29 @@ export function previewBridgeIdOf({ namespace, version }: IModuleReference): str
 }
 
 /** the agent's greeting (window-level, iframe → embedder) */
-export const PREVIEW_HELLO = 'distrojs:preview-hello';
+export const PREVIEW_HELLO = 'mosetta:preview-hello';
 
 /** the editor's answer (window-level, embedder → iframe), carrying the channel port */
-export const PREVIEW_PORT = 'distrojs:preview-port';
+export const PREVIEW_PORT = 'mosetta:preview-port';
 
 export interface IPreviewHello {
-  readonly distrojs: typeof PREVIEW_HELLO;
+  readonly mosetta: typeof PREVIEW_HELLO;
   readonly protocol: number;
 }
 
 export interface IPreviewPortOffer {
-  readonly distrojs: typeof PREVIEW_PORT;
+  readonly mosetta: typeof PREVIEW_PORT;
   readonly protocol: number;
 }
 
 export function isPreviewHello(data: unknown): data is IPreviewHello {
   const message = data as IPreviewHello | null;
-  return !!message && message.distrojs === PREVIEW_HELLO && message.protocol === PREVIEW_PROTOCOL_VERSION;
+  return !!message && message.mosetta === PREVIEW_HELLO && message.protocol === PREVIEW_PROTOCOL_VERSION;
 }
 
 export function isPreviewPortOffer(data: unknown): data is IPreviewPortOffer {
   const message = data as IPreviewPortOffer | null;
-  return !!message && message.distrojs === PREVIEW_PORT && message.protocol === PREVIEW_PROTOCOL_VERSION;
+  return !!message && message.mosetta === PREVIEW_PORT && message.protocol === PREVIEW_PROTOCOL_VERSION;
 }
 
 /** where a tree node landed on screen; `depth` breaks ties when boxes nest exactly */

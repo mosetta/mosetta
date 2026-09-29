@@ -7,12 +7,12 @@
 // shown as the provider hands it out in the author's current view, and an edit of it goes to the
 // provider's settings (refsEditing.ts) — one undoable step either way. A snapshot keeps its
 // identity while nothing it shows changed, as the store contract requires.
-import { DiContainer } from '@distrojs/di';
-import { editingSessionHubOf, EditingSession, findNodeDoc } from '@distrojs/content';
-import { isRefValue } from '@distrojs/runtime/client';
-import type { IRefTreeNode } from '@distrojs/runtime/client';
-import { EDITOR_VIEWS_TOKEN, SETTINGS_DRAFT_TOKEN } from '@distrojs/react';
-import type { IFieldBinding } from '@distrojs/react';
+import { DiContainer } from '@mosetta/di';
+import { editingSessionHubOf, EditingSession, findNodeDoc } from '@mosetta/content';
+import { isRefValue } from '@mosetta/runtime/client';
+import type { IRefTreeNode } from '@mosetta/runtime/client';
+import { EDITOR_VIEWS_TOKEN, SETTINGS_DRAFT_TOKEN } from '@mosetta/react';
+import type { IFieldBinding } from '@mosetta/react';
 import { ensureRefsEditing } from './refsEditing';
 
 /** the settings of a node that has none — one object, so a snapshot never changes identity */

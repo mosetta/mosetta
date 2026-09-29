@@ -1,5 +1,5 @@
-import { defineFallbackModule } from '@distrojs/react';
-import { useComponent, useError } from '@distrojs/react';
+import { defineFallbackModule } from '@mosetta/react';
+import { useComponent, useError } from '@mosetta/react';
 
 export default defineFallbackModule({
   Component() {

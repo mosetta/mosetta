@@ -9,15 +9,15 @@
 // Written against the DI surface of server actions rather than the react hook: a mutation handle
 // (`createManual`) is a plain subscribe/snapshot pair, and cache invalidation rides along exactly
 // as it does for a panel's own mutation.
-import { DiContainer, SingleDiToken } from '@distrojs/di';
-import { EditingSession, IPageDoc } from '@distrojs/content';
-import { fullServerModuleId } from '@distrojs/server-action/core';
+import { DiContainer, SingleDiToken } from '@mosetta/di';
+import { EditingSession, IPageDoc } from '@mosetta/content';
+import { fullServerModuleId } from '@mosetta/server-action/core';
 import {
   ensureServerActionClient,
   IServerDataHandle,
   SERVER_DATA_MANAGER,
-} from '@distrojs/server-action/client';
-import type { IModuleReference } from '@distrojs/core';
+} from '@mosetta/server-action/client';
+import type { IModuleReference } from '@mosetta/core';
 import { ContentActionResult, savePageDraftToken } from './contentCommon';
 
 /** how long the session has to stay still before the draft is worth writing */

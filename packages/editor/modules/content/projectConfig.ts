@@ -2,10 +2,10 @@
 // (EDITOR_PROJECT_CONFIG_TOKEN): a store the panels FEED from the server action they already
 // run — a provider's form or chrome (i18n: which languages the project serves) only reads it.
 import { useEffect } from 'react';
-import { DI_CONTAINER_TOKEN, DiContainer } from '@distrojs/di';
-import { EDITOR_PROJECT_CONFIG_TOKEN, useDi } from '@distrojs/react';
-import type { IProjectConfigContract } from '@distrojs/react';
-import { useServerAction } from '@distrojs/react/server-action';
+import { DI_CONTAINER_TOKEN, DiContainer } from '@mosetta/di';
+import { EDITOR_PROJECT_CONFIG_TOKEN, useDi } from '@mosetta/react';
+import type { IProjectConfigContract } from '@mosetta/react';
+import { useServerAction } from '@mosetta/react/server-action';
 import { projectConfigToken } from './contentCommon';
 
 class ProjectConfigStore implements IProjectConfigContract {

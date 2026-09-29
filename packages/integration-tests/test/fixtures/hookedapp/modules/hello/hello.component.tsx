@@ -1,4 +1,4 @@
-import { defineComponentModule } from '@distrojs/react';
+import { defineComponentModule } from '@mosetta/react';
 
 export default defineComponentModule({
   defaultSettings: () => ({}),

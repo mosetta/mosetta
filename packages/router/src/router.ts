@@ -1,9 +1,9 @@
-import { DiContainer, DiMultiService, MultiDiToken } from '@distrojs/di';
-import type { Constructable } from '@distrojs/di';
+import { DiContainer, DiMultiService, MultiDiToken } from '@mosetta/di';
+import type { Constructable } from '@mosetta/di';
 import { VERDICT_VERSION } from './core/verdictTypes';
 import type { TRouterVerdict } from './core/verdictTypes';
 
-// @distrojs/router — how a coder authors a ROUTER MODULE: the
+// @mosetta/router — how a coder authors a ROUTER MODULE: the
 // `modules/router/router.router.ts` facet in the app
 // declares ONE bag of DI services (same shape as defineServerActionsModule); strategies are just
 // services decorated with @DiRouterStrategy — walked by ascending `orderIndex`, first non-null
@@ -13,8 +13,8 @@ import type { TRouterVerdict } from './core/verdictTypes';
 // their own release cycle — the glue is pure transport. A router has NO privileges: it never
 // writes to the wire (verdicts only) and never spawns isolates itself.
 
-// re-export the DI essentials a strategy author needs (same convention as @distrojs/server-action)
-export { DiInject } from '@distrojs/di';
+// re-export the DI essentials a strategy author needs (same convention as @mosetta/server-action)
+export { DiInject } from '@mosetta/di';
 // verdict types + helper constructors (zod-free — safe inside router monoliths)
 export * from './core/verdictTypes';
 
@@ -23,8 +23,8 @@ export * from './core/verdictTypes';
 // the provider it needs by store and operations (`new ProviderManager(context.providers).pick(…)`)
 // and NAMES store-qualified refs in verdicts; resolution and private-store credentials belong
 // to the RUNNER.
-import { parseProviders, providersFromSingleOrigin, publicBaseOf } from '@distrojs/provider';
-import type { IProvider } from '@distrojs/provider';
+import { parseProviders, providersFromSingleOrigin, publicBaseOf } from '@mosetta/provider';
+import type { IProvider } from '@mosetta/provider';
 
 // context handed to every strategy alongside the request (the request arrives BODYLESS —
 // a strategy that needs the body must route it to a target isolate via an isolate-verdict)

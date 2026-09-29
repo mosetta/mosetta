@@ -1,6 +1,6 @@
-import { MEDIA_UPLOAD_PATH, mediaIssue, mediaObjectKey } from '@distrojs/content/media';
-import { ProviderManager, publicBaseOf } from '@distrojs/provider';
-import type { IProvider } from '@distrojs/provider';
+import { MEDIA_UPLOAD_PATH, mediaIssue, mediaObjectKey } from '@mosetta/content/media';
+import { ProviderManager, publicBaseOf } from '@mosetta/provider';
+import type { IProvider } from '@mosetta/provider';
 
 // AN UPLOAD, SIGNED BY THE HOST: the editor asks for a place to put one file (its name, type and
 // size); the host — the only one holding the store's key — answers with an address the browser
@@ -8,7 +8,7 @@ import type { IProvider } from '@distrojs/provider';
 // A video never travels through a server action or the Worker's memory. The host decides who
 // may ask (the editors of the project); this module only turns a valid request into an address.
 //
-//   POST /__distrojs__/media/upload {"name": "…", "type": "video/mp4", "size": 12345}
+//   POST /__mosetta__/media/upload {"name": "…", "type": "video/mp4", "size": 12345}
 //   → {"upload": {"method": "PUT", "url": "…", "headers": {…}}, "url": "<the file's public address>"}
 
 export { MEDIA_UPLOAD_PATH };

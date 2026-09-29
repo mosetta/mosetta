@@ -1,18 +1,19 @@
 {
-  "name": "@distrojs/feature-map",
+  "name": "@mosetta/feature-map",
   "version": "0.0.1",
   "private": true,
   "description": "Feature map app: renders a delivery plan (features, waves, statuses) that lives as page content",
   "exports": {
-    ".": "./distro.json"
+    ".": "./mosetta.json"
   },
   "scripts": {
-    "dev": "node ../../packages/cli/bin/distrojs.mjs dev --root . --write",
-    "build": "node ../../packages/cli/bin/distrojs.mjs build --root .",
+    "dev": "node ../../packages/cli/bin/mosetta.mjs dev --root . --write",
+    "build": "node ../../packages/cli/bin/mosetta.mjs build --root .",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@distrojs/react": "workspace:*",
+    "@mosetta/core": "workspace:*",
+    "@mosetta/react": "workspace:*",
     "@types/react": "*",
     "react": "*",
     "typescript": "*"

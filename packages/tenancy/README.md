@@ -1,6 +1,6 @@
-# @distrojs/tenancy
+# @mosetta/tenancy
 
-The distrojs platform's project registry: people, projects and who may do what in them.
+The mosetta platform's project registry: people, projects and who may do what in them.
 
 The platform talks to the registry through a port of **domain operations** — find a project by
 its subdomain, create a project with its owner, list a person's projects, manage members and a

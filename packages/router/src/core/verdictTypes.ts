@@ -71,11 +71,11 @@ export type TWireVerdict = TRouterVerdict & { v: typeof VERDICT_VERSION };
 // entries. The runner validates names/size, composes a NEW isolate (the static set + the
 // reported modules) and REPLAYS the original request. hop = 1: phase 2 cannot request a third
 // composition.
-export const RECOMPOSE_HEADER = 'x-distrojs-recompose';
+export const RECOMPOSE_HEADER = 'x-mosetta-recompose';
 export const RECOMPOSE_MANIFEST_ENTRY = 'recompose.json';
 // marker of a REPLAYED request: the phase-2 isolate must use the reported modules and fail
 // clearly if they are missing — a second recompose request is forbidden (hop = 1)
-export const RECOMPOSED_HEADER = 'x-distrojs-recomposed';
+export const RECOMPOSED_HEADER = 'x-mosetta-recomposed';
 
 export function isolateVerdict(isolate: IIsolateInstruction): IIsolateVerdict {
   return { isolate };

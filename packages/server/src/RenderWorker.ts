@@ -6,9 +6,9 @@ import {
   RECOMPOSED_HEADER,
   storesFromSingleOrigin,
   UNIVERSAL_GLUE_SOURCE,
-} from '@distrojs/router/core';
-import { parseTar } from '@distrojs/tar';
-import { SESSION_COOKIE } from '@distrojs/server-action/core';
+} from '@mosetta/router/core';
+import { parseTar } from '@mosetta/tar';
+import { SESSION_COOKIE } from '@mosetta/server-action/core';
 import {
   capabilityView,
   effectiveMode,
@@ -18,9 +18,9 @@ import {
   publicBaseOf,
   registryIndexOf,
   StoreCapabilityCore,
-} from '@distrojs/provider';
-import type { IProvider, ProviderIntent, TCapabilityGrant } from '@distrojs/provider';
-import type { IIsolateInstruction, IModuleRef, IRouterStores } from '@distrojs/router/core';
+} from '@mosetta/provider';
+import type { IProvider, ProviderIntent, TCapabilityGrant } from '@mosetta/provider';
+import type { IIsolateInstruction, IModuleRef, IRouterStores } from '@mosetta/router/core';
 import type { IRenderEnv, IResponseCache, IWasmModule, IWorkerLoader } from './types';
 
 // THE THIN RUNNER: a dumb fetch-compose-run shell with a FROZEN list of duties —
@@ -31,12 +31,12 @@ import type { IRenderEnv, IResponseCache, IWasmModule, IWorkerLoader } from './t
 // distribution code (strategies).
 
 const COMPAT_DATE = '2024-11-01';
-// isolates are composed with nodejs_compat: the build monolith (@distrojs/build inside an
+// isolates are composed with nodejs_compat: the build monolith (@mosetta/build inside an
 // isolate) uses node:path/node:crypto deliberately NOT behind a port — workerd provides them.
 // workerd's node:fs (a virtual /bundle, nothing from the host) hides behind a separate flag —
 // the CJS ecosystem (graceful-fs etc.) imports it at the top level
 const COMPAT_FLAGS = ['nodejs_compat', 'enable_nodejs_fs_module'];
-const PROVIDER_HEADER = 'x-distrojs-provider';
+const PROVIDER_HEADER = 'x-mosetta-provider';
 // sized for SSR closures (a page's verdict names dozens of siblings; entries are shared across
 // pages through the same URLs) — still a bound, not a duty change
 const ARTIFACT_LRU = 256;
@@ -48,7 +48,7 @@ const RECOMPOSE_MAX_BYTES = 32 * 1024 * 1024;
 // (actions, foreign cacheIds) pass through untouched.
 // …optionally followed by the layouts the render used, each with its revision (`+blog@3`)
 export const CACHEABLE_ID_RE = /^shell:[A-Za-z0-9_.-]+:\d+(\+[A-Za-z0-9_.-]+@\d+)*$/;
-const CACHE_KEY_PARAM = '__distrojs_rev';
+const CACHE_KEY_PARAM = '__mosetta_rev';
 // the stored copy is keyed by revision, so it may live long; the client copy keeps its own headers
 const CACHE_STORE_CONTROL = 'public, max-age=31536000';
 
@@ -95,7 +95,7 @@ const msg = (e: unknown) => String((e as Error)?.message ?? e);
 // from registered stores, never name a URL. Credentials NEVER travel in requests: they live in
 // the runner's registry (the PROVIDER LIST — dev: providersFromSingleOrigin, no keys;
 // prod: explicit entries with S3 credentials) and never enter any isolate — an isolate reaches a
-// store through a CAPABILITY the runner grants (an RPC stub, `@distrojs/provider` capability.ts).
+// store through a CAPABILITY the runner grants (an RPC stub, `@mosetta/provider` capability.ts).
 //
 // Verdict store names remain the isolates' contract: `provider-*` map to the registry's code
 // stores, `content-*` — to URL VIEWS of the content store (they have their own path grammar —
@@ -268,16 +268,16 @@ export class RenderWorker {
     const granting: TCapabilityGrant = grant ?? ((g) => new StoreCapabilityCore(g, this.fetchImpl));
     const { pathname } = new URL(request.url);
     // socket readiness — answered by the runner itself (the router may not even be fetchable yet)
-    if (pathname === '/__distrojs_ping__') return new Response(null, { status: 204 });
+    if (pathname === '/__mosetta_ping__') return new Response(null, { status: 204 });
 
     // map the request to the app's stores. The header is a SELECTOR only — the runner
     // serves exactly the buckets in its own registry (and holds their keys itself); an
     // unregistered URL is simply not served. v1 registry = the single configured origin.
     const headerOrigin = request.headers.get(PROVIDER_HEADER);
     const origin = headerOrigin ?? this.defaultOrigin;
-    if (!origin) return text(502, 'distrojs runner: no provider (header or DEFAULT_PROVIDER_ORIGIN)');
+    if (!origin) return text(502, 'mosetta runner: no provider (header or DEFAULT_PROVIDER_ORIGIN)');
     if (!this.registry.has(withSlash(origin))) {
-      return text(403, `distrojs runner: bucket not served here (${origin})`);
+      return text(403, `mosetta runner: bucket not served here (${origin})`);
     }
     const stores = storesFromSingleOrigin(origin);
     // the runner's registry: the explicit list from the installation env (with credentials) for
@@ -289,7 +289,7 @@ export class RenderWorker {
     const manager = new ProviderManager(registry, this.fetchImpl);
     const resolver = new StoreResolver(manager, stores, this.fetchImpl);
 
-    if (!this.loader) return text(501, 'distrojs runner: no Worker Loader binding (LOADER)');
+    if (!this.loader) return text(501, 'mosetta runner: no Worker Loader binding (LOADER)');
 
     // freshness epoch: dev probes the provider's version counter (bumps on every rebuild);
     // no probe (prod S3) → a 30s time bucket as the TTL
@@ -302,7 +302,7 @@ export class RenderWorker {
     try {
       router = await this.routerFor(selector, registry, resolver, manager, epoch, granting);
     } catch (e) {
-      return text(502, `distrojs runner: router unavailable (${msg(e)})`);
+      return text(502, `mosetta runner: router unavailable (${msg(e)})`);
     }
 
     // the router gets the request BODYLESS — the body flows only into the target isolate — and,
@@ -315,7 +315,7 @@ export class RenderWorker {
       }
       verdict = parseWireVerdict(await verdictRes.json());
     } catch (e) {
-      return text(502, `distrojs runner: bad verdict (${msg(e)})`);
+      return text(502, `mosetta runner: bad verdict (${msg(e)})`);
     }
 
     if ('respond' in verdict) {
@@ -359,11 +359,11 @@ export class RenderWorker {
     try {
       extra = this.parseRecompose(new Uint8Array(await first.arrayBuffer()));
     } catch (e) {
-      return text(502, `distrojs runner: bad recompose payload (${msg(e)})`);
+      return text(502, `mosetta runner: bad recompose payload (${msg(e)})`);
     }
     const second = await this.runIsolate(verdict.isolate, replay(true), resolver, selector, epoch, registry, granting, extra);
     if (second.headers.has(RECOMPOSE_HEADER)) {
-      return text(502, 'distrojs runner: recompose hop limit (1) exceeded');
+      return text(502, 'mosetta runner: recompose hop limit (1) exceeded');
     }
     return second;
   }
@@ -512,9 +512,9 @@ export class RenderWorker {
   ): Promise<Response> {
     const modules: Record<string, string | IWasmModule> = { 'index.js': UNIVERSAL_GLUE_SOURCE };
     for (const [name, ref] of Object.entries(iso.modules)) {
-      if (name === 'index.js') return text(502, 'distrojs runner: "index.js" is reserved for the glue');
+      if (name === 'index.js') return text(502, 'mosetta runner: "index.js" is reserved for the glue');
       const located = resolver.locate(ref);
-      if (!located) return text(502, `distrojs runner: unresolvable store ref for "${name}"`);
+      if (!located) return text(502, `mosetta runner: unresolvable store ref for "${name}"`);
       const code = await this.artifact(located, epoch);
       if (code === null) {
         return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name, store: ref.store, path: ref.path });
@@ -564,7 +564,7 @@ export class RenderWorker {
       return await isolate.getEntrypoint().fetch(request);
     } catch (e) {
       // e.g. the isolate failed to START (broken artifact) — "can't serve", never a runner crash
-      return text(502, `distrojs runner: isolate ${iso.cacheId} failed (${msg(e)})`);
+      return text(502, `mosetta runner: isolate ${iso.cacheId} failed (${msg(e)})`);
     }
   }
 

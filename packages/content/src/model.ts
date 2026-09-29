@@ -73,7 +73,7 @@ export function publishedFormOf<T extends object>(doc: T): Omit<T, 'history' | '
 export const DEFAULT_SLOT = 'default';
 
 // A tree node as persisted in content documents. Deliberately self-contained (not imported from the
-// legacy @distrojs/core): the JSON contract is owned by this package — includes the
+// legacy @mosetta/core): the JSON contract is owned by this package — includes the
 // node-settings target model (`settings`) the runtime types will converge to.
 export interface IModuleTreeNodeDoc {
   readonly id: string;

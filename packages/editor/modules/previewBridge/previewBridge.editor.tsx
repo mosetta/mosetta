@@ -1,4 +1,4 @@
-import { defineEditorModule } from '@distrojs/react';
+import { defineEditorModule } from '@mosetta/react';
 
 export default defineEditorModule({
   // a service module previews as a card that says what it is FOR (the component branches on the

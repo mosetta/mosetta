@@ -3,17 +3,17 @@
 // starts a query, complete on the RETRY render that consumed the settled data (both idempotent
 // per KEY, so deduped hooks over one cache entry count once) — and accumulates the results into
 // ONE head entry: the action-cache script the client reads before hydration (stage 4).
-import { SingleDiToken } from '@distrojs/di';
-import { ACTION_CACHE_HEAD_KEY, ISsrRenderChannel } from '@distrojs/runtime/client';
+import { SingleDiToken } from '@mosetta/di';
+import { ACTION_CACHE_HEAD_KEY, ISsrRenderChannel } from '@mosetta/runtime/client';
 import { IServerActionError } from '../core/core';
 import type { ServerDataManager } from './manager';
 import { ErrorServerData, ServerData, SuccessServerData } from './serverData';
 
-// the collector key is the WELL-KNOWN reserved name from @distrojs/runtime/client — module writes
+// the collector key is the WELL-KNOWN reserved name from @mosetta/runtime/client — module writes
 // under it are ignored by useAddToHead, only this recorder ships the cache
-export { ACTION_CACHE_HEAD_KEY } from '@distrojs/runtime/client';
+export { ACTION_CACHE_HEAD_KEY } from '@mosetta/runtime/client';
 /** DOM id of the cache script (one entry, rewritten as results accumulate) */
-export const ACTION_CACHE_ELEMENT_ID = 'distroActionCache';
+export const ACTION_CACHE_ELEMENT_ID = 'mosettaActionCache';
 
 /** cache payload: query key → settled result (errors ride too — first-render parity, stage 4) */
 export type TActionCacheEntry = { output?: unknown; error?: IServerActionError };

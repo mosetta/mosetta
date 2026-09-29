@@ -20,9 +20,9 @@ import type { IUnitRef } from '../../content/src/units';
 import type { IModuleTreeNodeDoc } from '../../content/src/model';
 
 const node = (id: string, reference: string, children: IModuleTreeNodeDoc[] = [], extra: Partial<IModuleTreeNodeDoc> = {}): IModuleTreeNodeDoc => ({ id, reference, children, ...extra });
-const TEXT = '_ns_distrojs-ui_t_component_n_text_v_0_0_1';
-const OUTLET = '_ns_distrojs-ui_t_component_n_outlet_v_0_0_1';
-const STACK = '_ns_distrojs-ui_t_component_n_stack_v_0_0_1';
+const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
+const OUTLET = '_ns_mosetta-ui_t_component_n_outlet_v_0_0_1';
+const STACK = '_ns_mosetta-ui_t_component_n_stack_v_0_0_1';
 
 const blogLayout = (): IModuleTreeNodeDoc => node('blogRoot', '_ns_app_t_component_n_main_v_1', [
   node('header', TEXT, [], { settings: { text: 'header' } }),

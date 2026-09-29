@@ -1,4 +1,4 @@
-// A server module authored against the REAL @distrojs/server-action/server
+// A server module authored against the REAL @mosetta/server-action/server
 // (DI + @DiServerAction decorator + Zod) must bundle into a clean, self-contained Web-API monolith —
 // NO node builtins. This is what unblocks building real server modules (the legacy framework couldn't:
 // json-server-serializer pulled node:stream).

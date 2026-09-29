@@ -1,5 +1,5 @@
-import { DiContainer } from '@distrojs/di';
-import type { IModuleTreeNode, IPage } from '@distrojs/core';
+import { DiContainer } from '@mosetta/di';
+import type { IModuleTreeNode, IPage } from '@mosetta/core';
 import { DefaultPageManager, PAGE_MANAGER_TOKEN } from './pageManager';
 import { MemoryRefViews, REF_VIEWS_TOKEN } from './refs';
 import {
@@ -14,10 +14,10 @@ import {
 import { DomHeadWriter, HEAD_WRITER_TOKEN, IHeadWriter, ISsrRenderChannel } from './headWriter';
 
 // The WELL-KNOWN global the modules holder lives under. The browser bootstrap
-// (@distrojs/runtime) publishes it, the server ssr module publishes its isolate twin — the app
+// (@mosetta/runtime) publishes it, the server ssr module publishes its isolate twin — the app
 // container reads it by name in both worlds (an app Component renders on the server too, so it
 // cannot go through DOM attributes; SSR epic).
-export const MODULES_HOLDER_GLOBAL = '__distrojsModules__';
+export const MODULES_HOLDER_GLOBAL = '__mosettaModules__';
 
 interface IBrowserModulesHolder extends Record<string, IModulesHolder> {
 }
@@ -69,7 +69,7 @@ export function createAppContainer({ moduleTreeNode, ssrChannel, headWriter, par
   // previewness is a container fact (PREVIEW_TYPE_TOKEN): the mount option wins — it speaks
   // about THIS mounted specimen — the realm mark covers a whole preview iframe, the rest is live
   const realmPreview = typeof window !== 'undefined'
-    && (window as { __distrojsPreview?: boolean }).__distrojsPreview === true;
+    && (window as { __mosettaPreview?: boolean }).__mosettaPreview === true;
   di.registerValueOfToken(PREVIEW_TYPE_TOKEN, preview?.type ?? (realmPreview ? FULL_APP_PREVIEW : null));
   // the facet-declared environment of a specimen: services that arrange the component's world
   if (preview?.services?.length) di.registerServices(...preview.services);

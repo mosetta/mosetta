@@ -1,6 +1,6 @@
-// @distrojs/ui — the shadcn-style base library. Bundled into consumers as a
+// @mosetta/ui — the shadcn-style base library. Bundled into consumers as a
 // dependency artifact; NO css import here (dependency artifacts carry no css) — a consuming
-// MODULE imports '@distrojs/ui/base.css' + per-component slices ('@distrojs/ui/button.css', ...)
+// MODULE imports '@mosetta/ui/base.css' + per-component slices ('@mosetta/ui/button.css', ...)
 // — those travel as SHARED dependency-css artifacts, not in the module's scoped css.
 // Styling contract: render inside a `dui-root`-classed element (theme vars + scoped preflight
 // attach there; the generated utilities are `dui:`-prefixed and var-driven).

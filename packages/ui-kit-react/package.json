@@ -1,16 +1,16 @@
 {
-  "name": "@distrojs/ui-kit-react",
+  "name": "@mosetta/ui-kit-react",
   "version": "0.0.1",
-  "description": "distrojs-ui distributive (react component kit): declarative protocol modules over @distrojs/ui + the dock layout module (dockview)",
+  "description": "mosetta-ui distributive (react component kit): declarative protocol modules over @mosetta/ui + the dock layout module (dockview)",
   "license": "MIT",
   "exports": {
-    ".": "./distro.json"
+    ".": "./mosetta.json"
   },
   "dependencies": {
-    "@distrojs/di": "workspace:*",
-    "@distrojs/react": "workspace:*",
-    "@distrojs/runtime": "workspace:*",
-    "@distrojs/ui": "workspace:*",
+    "@mosetta/di": "workspace:*",
+    "@mosetta/react": "workspace:*",
+    "@mosetta/runtime": "workspace:*",
+    "@mosetta/ui": "workspace:*",
     "@types/react": "*",
     "dockview-react": "^7.0.2",
     "react": "*",

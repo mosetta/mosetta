@@ -1,9 +1,9 @@
 import path from 'node:path';
 import chokidar from 'chokidar';
-import { build } from '@distrojs/build';
-import { PackagesResolver } from '@distrojs/build/packagesResolver';
-import { ArtifactCache } from '@distrojs/build/artifactCache';
-import { scanCatalog } from '@distrojs/build/scanner';
+import { build } from '@mosetta/build';
+import { PackagesResolver } from '@mosetta/build/packagesResolver';
+import { ArtifactCache } from '@mosetta/build/artifactCache';
+import { scanCatalog } from '@mosetta/build/scanner';
 import { loadBuildConfig, mirrorArtifacts } from './buildConfigLoader.mjs';
 import { frameworkResolutions } from './scanner.mjs';
 import { sectionLog, silentLog } from './log.mjs';
@@ -54,7 +54,7 @@ export async function startDevBuilder({
   let state = await runBuild();
 
   // The watch set follows the LAST SUCCESSFUL build, not the initial one: a branch checkout or
-  // a distro.json edit can add roots and pull sources from previously unknown places.
+  // a mosetta.json edit can add roots and pull sources from previously unknown places.
   let watched = new Set([...(state.watchDirs || []), ...state.watchFiles]);
   const watcher = chokidar.watch([...watched], { ignoreInitial: true });
   const resyncWatcher = () => {

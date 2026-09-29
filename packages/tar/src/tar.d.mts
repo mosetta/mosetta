@@ -1,6 +1,6 @@
 // Types for the tar module: this package ships plain JS on purpose (it runs untranspiled in
 // isolates and in node), so its types live beside it — a consumer must not have to declare
-// them again. They used to be an ambient shim inside @distrojs/server, invisible to everyone else.
+// them again. They used to be an ambient shim inside @mosetta/server, invisible to everyone else.
 
 export interface ITarEntry {
   name: string;

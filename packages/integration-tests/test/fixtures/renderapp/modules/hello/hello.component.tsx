@@ -1,5 +1,5 @@
-import { defineComponentModule } from '@distrojs/react';
-import { useComponent, useSettings } from '@distrojs/react';
+import { defineComponentModule } from '@mosetta/react';
+import { useComponent, useSettings } from '@mosetta/react';
 import icon from './icon.svg';
 import './hello.styles.css';
 
@@ -20,7 +20,7 @@ export default defineComponentModule<IHelloSettings>({
                width={32}
                height={32}
                alt=""
-               style={{ verticalAlign: 'middle' }} /> Hello from distrojs
+               style={{ verticalAlign: 'middle' }} /> Hello from mosetta
         </h1>
         <p>
           Rendered module: {reference.namespace}/{reference.name}@{reference.version}

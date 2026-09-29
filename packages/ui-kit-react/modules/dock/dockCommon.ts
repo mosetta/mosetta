@@ -1,4 +1,4 @@
-import type { TDockSide } from '@distrojs/ui';
+import type { TDockSide } from '@mosetta/ui';
 
 export type TDockPosition = TDockSide;
 
@@ -10,9 +10,9 @@ export type TDockPosition = TDockSide;
  * another package — and the dock must stay a generic layout block, with no idea who is asking or
  * what lives in the panel. A panel the user has closed is re-created, an inactive tab is
  * activated. (`slot` is the panel's ID — the field name predates the slot-free dock and stays
- * for wire compatibility; richer asks go through the DI contract, `@distrojs/ui` DockLayout.)
+ * for wire compatibility; richer asks go through the DI contract, `@mosetta/ui` DockLayout.)
  */
-export const DOCK_FOCUS_EVENT = 'distrojs-ui:dock-focus';
+export const DOCK_FOCUS_EVENT = 'mosetta-ui:dock-focus';
 
 export interface IDockFocusDetail {
   readonly slot: string;
@@ -24,7 +24,7 @@ export interface IDockFocusDetail {
  * would cover the primary — or created at their declared sides. Reference-carrying wants go
  * through the DI contract (DockLayout.arrange); the event stays for id-only askers.
  */
-export const DOCK_ARRANGE_EVENT = 'distrojs-ui:dock-arrange';
+export const DOCK_ARRANGE_EVENT = 'mosetta-ui:dock-arrange';
 
 export interface IDockArrangeDetail {
   readonly primary: string;
@@ -54,7 +54,7 @@ export interface IDockPanel {
 export interface IDockSettings {
   /**
    * The USER's arrangement (drag/resize/close/open-by-reference) rides the address bar as the
-   * QUERY PARAMETER of this name (compact grammar: @distrojs/ui dockArrangement) — layout is a
+   * QUERY PARAMETER of this name (compact grammar: @mosetta/ui dockArrangement) — layout is a
    * preference the URL carries, NOT content. The AUTHORED panel set comes from settings +
    * children; a stale tab naming an unknown authored panel dissolves on restore, while dynamic
    * tabs (blank ones and opened components) are legitimate at any time. Two docks of one page

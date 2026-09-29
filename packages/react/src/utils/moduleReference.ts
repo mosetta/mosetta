@@ -1,7 +1,7 @@
 // The canonical reference encoding, in one place: the parser (a full id string → its parts) and
 // the composer (parts → the css scope class, which IS the full id). Mirrors cli/runtime/naming —
 // the react binding only ever needs these two directions.
-import type { IModuleReference } from '@distrojs/core';
+import type { IModuleReference } from '@mosetta/core';
 
 enum EModuleNameTokens {
   NAMESPACE = '_ns_',

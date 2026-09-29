@@ -71,7 +71,7 @@ describe('SSR E2E through workerd (stage 5)', () => {
     ).toBe(true);
     const headSlice = html.slice(0, html.indexOf('</head>'));
     expect(
-      headSlice.includes('id="distroActionCache"') && headSlice.includes('greetings-ssr'),
+      headSlice.includes('id="mosettaActionCache"') && headSlice.includes('greetings-ssr'),
       'the action cache script rode the head channel to the browser',
     ).toBe(true);
   });

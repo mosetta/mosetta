@@ -1,10 +1,10 @@
 // Declarative button node: renders an ANCHOR styled via buttonVariants — the v0 behavior model is
 // navigation-from-settings only; event/action wiring is a future extension.
-import { defineComponentModule } from '@distrojs/react';
-import { useSettings } from '@distrojs/react';
-import { buttonVariants, cn } from '@distrojs/ui';
-import '@distrojs/ui/base.css';
-import '@distrojs/ui/button.css';
+import { defineComponentModule } from '@mosetta/react';
+import { useSettings } from '@mosetta/react';
+import { buttonVariants, cn } from '@mosetta/ui';
+import '@mosetta/ui/base.css';
+import '@mosetta/ui/button.css';
 import { IButtonSettings } from './buttonCommon';
 
 export default defineComponentModule<IButtonSettings>({

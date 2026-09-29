@@ -55,7 +55,7 @@ describe('published pages listing', () => {
     // with the same grammar
     ({ parsePublishedKey } = await importTs(path.resolve(here, '..', '..', 'content', 'src', 'paths.ts')));
 
-    contentRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'distrojs-published-')));
+    contentRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-published-')));
 
     // home: revision 1 archived, live is 2; drafty: draft only (does not enter the routes)
     writeEntity('home', { live: 2, versions: { 1: 'archived', 2: 'published' } },
@@ -65,7 +65,7 @@ describe('published pages listing', () => {
 
     // against the REAL content channel: the dev worker serves the published listing
     dev = await startDev({ ...nodeBinding, root, contentRoot, port: await freePort(), typecheck: false });
-    base = `${dev.origin}/__distrojs__/`;
+    base = `${dev.origin}/__mosetta__/`;
   }, 120_000);
 
   afterAll(async () => {
@@ -111,7 +111,7 @@ describe('published pages listing', () => {
     // S3 form — publication markers in the content bucket listing (the content store is
     // closed by default — read with the read key). A prod publication writes real
     // markers, dev synthesizes the same listing from the metas.
-    const markers = await (await signedFetch(`${dev.origin}/__distrojs_s3__/content/?prefix=pages/published/`, {}, dev.keys.read)).json();
+    const markers = await (await signedFetch(`${dev.origin}/__mosetta_s3__/content/?prefix=pages/published/`, {}, dev.keys.read)).json();
     expect(
       markers.Contents.map((o) => o.Key.slice('pages/published/'.length)).sort(),
       'the S3 marker list and the legacy listing are the same key set',

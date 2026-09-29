@@ -5,13 +5,13 @@
   flex-direction: column;
   min-height: 0;
   font-family: ui-sans-serif, system-ui, sans-serif;
-  font-size: var(--distrojs-wb-font);
+  font-size: var(--mosetta-wb-font);
 }
 
 .block-picker__search {
   flex: none;
   box-sizing: border-box;
-  height: calc(var(--distrojs-wb-icon-box) + 4px);
+  height: calc(var(--mosetta-wb-icon-box) + 4px);
   margin: 0 8px 6px;
   padding: 0 8px;
   border: 1px solid #d4d4d8;
@@ -20,7 +20,7 @@
   background: #ffffff;
   color: #27272a;
   font: inherit;
-  font-size: var(--distrojs-wb-font-sm);
+  font-size: var(--mosetta-wb-font-sm);
 }
 
 .block-picker__search:focus {
@@ -64,8 +64,8 @@
    chevron only reports it */
 .block-picker__chevron {
   display: flex;
-  width: calc(var(--distrojs-wb-icon-sm) - 2px);
-  height: calc(var(--distrojs-wb-icon-sm) - 2px);
+  width: calc(var(--mosetta-wb-icon-sm) - 2px);
+  height: calc(var(--mosetta-wb-icon-sm) - 2px);
   align-items: center;
   justify-content: center;
   color: #a1a1aa;
@@ -131,7 +131,7 @@
 .block-picker__branch-tag {
   flex: none;
   color: #a1a1aa;
-  font-size: var(--distrojs-wb-font-2xs);
+  font-size: var(--mosetta-wb-font-2xs);
 }
 
 .block-picker__note {

@@ -8,7 +8,7 @@ import fs from 'node:fs';
  * We deliberately have no native binaries: per-OS platform builds (and their differences),
  * optional dependencies in CI and differential "two engines produce the same bytes" checks are
  * a class of problems that simply never arises with a single wasm engine. Extra speed — the
- * `distro.engine.mjs` hook (engineLoader.mjs); the rules of the game then shift to the developer.
+ * `mosetta.engine.mjs` hook (engineLoader.mjs); the rules of the game then shift to the developer.
  *
  * IMPORTANT about the FS: a wasm build has no FS of ITS OWN, it takes the host's syscall shim —
  * in node that is the real `fs` (the engine reads the disk!), in workerd — nothing. So "wasm

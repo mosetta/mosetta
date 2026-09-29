@@ -1,4 +1,4 @@
-import { defineEditorModule } from '@distrojs/react';
+import { defineEditorModule } from '@mosetta/react';
 
 export default defineEditorModule({
   // standalone — with no error to report — the fallback shows its reporting box as-is: an honest
