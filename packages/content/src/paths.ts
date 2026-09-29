@@ -39,6 +39,25 @@ export const listPrefix = (kind: ContentKind) => `${kind}/`;
 
 export const PUBLISHED_PREFIX = 'pages/published/';
 
+/**
+ * GONE markers: `pages/gone/<encoded pattern>` — a route whose page was deleted while live. The
+ * router answers such an address 410 Gone (a search engine drops it at once, where a 404 is
+ * retried for weeks). Written when a live page is deleted, removed when a page is published at
+ * the route again; kept forever otherwise.
+ */
+export const GONE_PREFIX = 'pages/gone/';
+
+export const goneKey = (pattern: string): string => `${GONE_PREFIX}${encodeURIComponent(pattern)}`;
+
+export function parseGoneKey(key: string): string | null {
+  try {
+    const pattern = decodeURIComponent(key);
+    return pattern.startsWith('/') ? pattern : null;
+  } catch {
+    return null;
+  }
+}
+
 /** the project's content config: the active router, the languages */
 export const CONFIG_PATH = 'config.json';
 

@@ -33,6 +33,8 @@ import type { IBrowserBoot } from '../scriptEntries';
 import type { IPage } from '../types';
 import { HeadChannel } from './headChannel';
 import { withShippedSettings } from './shipped';
+import { publicOriginOf, seoHeadTags } from '../seo';
+import type { IHeadTag } from '../seo';
 import type { IHeadEntry } from './headChannel';
 import { MiniSystem } from './miniSystem';
 import { normalizeSpecifier } from '@distrojs/runtime/naming';
@@ -204,6 +206,8 @@ async function linkClosure(
 interface IShellOptions {
   envelope: TEnvelope;
   preview: boolean;
+  /** the head the protocol writes before any block does: canonical, alternates, the share card */
+  seo?: readonly IHeadTag[];
   // the declared browser closure: boot scripts (loader + systemjs-module
   // entries), preload hints for the transitive artifact closure, stylesheets of the styled
   // non-lazy tree — all resolved against hostBase. scriptEntries null → the root has no script
@@ -289,6 +293,8 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         // the head channel is PER RENDER — the isolate is cached and serves requests
         // concurrently, so no globals
         const channel = new HeadChannel(RENDER_TIMEOUT_MS);
+        // the page's SEO head goes in first: a block writing the same key refines it
+        for (const t of options.seo ?? []) channel.addToHead(t.key, t.tag, t.attributes);
         // the channel rides the ROOT's props (→ createAppContainer → HEAD_WRITER_TOKEN) so head
         // writes and action counting from anywhere in the tree reach this render. requestOrigin
         // lets server-executed actions target the SAME endpoint the browser uses (absolute).
@@ -351,10 +357,21 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       if (env?.PAGE && env.PREVIEW !== true) {
         const page = env.PAGE;
         const { boot, slice } = bootOf(page);
-        const route = routeOf(page.pattern, new URL(request.url), env.LANGUAGES ?? DEFAULT_LANGUAGES);
+        const languages = env.LANGUAGES ?? DEFAULT_LANGUAGES;
+        const url = new URL(request.url);
+        const route = routeOf(page.pattern, url, languages);
+        const seo = seoHeadTags({
+          publicOrigin: publicOriginOf(request),
+          pathname: languageOfPath(url.pathname, languages).pathname,
+          lang: route.lang ?? languages.defaultLanguage,
+          languages,
+          meta: (page as { meta?: Record<string, never> }).meta,
+          preview: false,
+        });
         const shellOf = (ssrRendered: boolean): IShellOptions => ({
           envelope: { ...page, route, hostBase: base, ssrRendered, catalog: slice },
           preview: false,
+          seo,
           boot,
           app: null,
         });
@@ -450,6 +467,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       const previewShell = (ssrRendered: boolean): IShellOptions => ({
         envelope: { ...doc, route, hostBase: base, ssrRendered, catalog: previewSlice },
         preview: true, boot: previewBoot, app: null,
+        seo: seoHeadTags({ publicOrigin: '', pathname: '/', lang: '', languages, meta: undefined, preview: true }),
       });
       // LINKING follows the composition doc: isolate contents = f(verdict data); nodes of the
       // fresh per-request doc outside the link degrade per-node (failure isolation)

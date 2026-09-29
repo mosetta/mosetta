@@ -15,6 +15,7 @@
     "./render": "./src/renderNode.ts",
     "./router": "./src/router/router.ts",
     "./routes": "./src/Router.ts",
+    "./seo": "./src/seo.ts",
     "./ssr": "./src/ssr/ssr.ts",
     "./storeCapability": "./src/storeCapability.ts"
   },

@@ -1,0 +1,109 @@
+import type { ILanguages } from '@distrojs/content/i18n';
+
+// WHAT A SEARCH ENGINE AND A SHARE CARD READ — derived from the page's own words (its meta), its
+// route and the project's languages, against the project's PUBLIC ORIGIN: the pages may be served
+// through a client's proxy (their domain rewrites /blog to us), so every absolute address a crawler
+// keeps — canonical, alternates, og:url, the sitemap — names that origin, never the host the
+// request reached us on.
+
+/**
+ * The project's public origin, as the trust boundary knows it (the Worker's config), handed to
+ * the render in a header nobody else may set. Absent (dev, tests) → the request's own origin.
+ */
+export const PUBLIC_ORIGIN_HEADER = 'x-distrojs-public-origin';
+
+export function publicOriginOf(request: Request): string {
+  const declared = (request.headers.get(PUBLIC_ORIGIN_HEADER) ?? '').replace(/\/+$/, '');
+  return /^https?:\/\/[^/]+$/.test(declared) ? declared : new URL(request.url).origin;
+}
+
+/** a path in a language: the default language has no prefix, the others lead with theirs */
+export function pathInLanguage(pathname: string, lang: string, languages: ILanguages): string {
+  if (lang === languages.defaultLanguage) return pathname;
+  return pathname === '/' ? `/${lang}` : `/${lang}${pathname}`;
+}
+
+export interface ISeoMeta {
+  readonly title?: string;
+  readonly description?: string;
+  readonly image?: string;
+  readonly date?: string;
+  readonly noindex?: boolean;
+}
+
+export interface ISeoInput {
+  readonly publicOrigin: string;
+  /** the request's path without its language prefix — what the route matched */
+  readonly pathname: string;
+  readonly lang: string;
+  readonly languages: ILanguages;
+  readonly meta: ISeoMeta | undefined;
+  /** a draft or revision preview: never indexed, nothing else said */
+  readonly preview: boolean;
+}
+
+export interface IHeadTag {
+  /** the head channel's key — a block writing the same key replaces the tag; attribute names
+   *  are the renderer's (`hrefLang` — react writes it as `hreflang`) */
+  readonly key: string;
+  readonly tag: 'link' | 'meta';
+  readonly attributes: Record<string, string>;
+}
+
+export function seoHeadTags(input: ISeoInput): IHeadTag[] {
+  if (input.preview) return [{ key: 'seo:robots', tag: 'meta', attributes: { name: 'robots', content: 'noindex, nofollow' } }];
+  const { publicOrigin, pathname, lang, languages } = input;
+  const meta = input.meta ?? {};
+  const url = (l: string) => `${publicOrigin}${pathInLanguage(pathname, l, languages)}`;
+  const canonical = url(lang);
+  const tags: IHeadTag[] = [{ key: 'seo:canonical', tag: 'link', attributes: { rel: 'canonical', href: canonical } }];
+  if (meta.noindex) tags.push({ key: 'seo:robots', tag: 'meta', attributes: { name: 'robots', content: 'noindex' } });
+  if (languages.languages.length > 1) {
+    for (const l of languages.languages) tags.push({ key: `seo:alternate:${l}`, tag: 'link', attributes: { rel: 'alternate', hrefLang: l, href: url(l) } });
+    tags.push({ key: 'seo:alternate:x-default', tag: 'link', attributes: { rel: 'alternate', hrefLang: 'x-default', href: url(languages.defaultLanguage) } });
+  }
+  const og = (property: string, content: string | undefined) => {
+    if (content) tags.push({ key: `seo:${property}`, tag: 'meta', attributes: { property, content } });
+  };
+  og('og:type', meta.date ? 'article' : 'website');
+  og('og:url', canonical);
+  og('og:title', meta.title);
+  og('og:description', meta.description);
+  og('og:image', meta.image);
+  og('og:locale', lang);
+  if (meta.date) og('article:published_time', meta.date);
+  tags.push({ key: 'seo:twitter:card', tag: 'meta', attributes: { name: 'twitter:card', content: meta.image ? 'summary_large_image' : 'summary' } });
+  return tags;
+}
+
+export interface ISitemapPage {
+  /** a concrete route (no parameters) */
+  readonly pattern: string;
+  readonly date?: string;
+}
+
+const xml = (value: string): string => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** every page in every language, each naming its siblings in the other languages */
+export function sitemapXml(publicOrigin: string, pages: readonly ISitemapPage[], languages: ILanguages): string {
+  const multi = languages.languages.length > 1;
+  const entries = pages.flatMap((page) => languages.languages.map((lang) => {
+    const loc = `${publicOrigin}${pathInLanguage(page.pattern, lang, languages)}`;
+    const alternates = multi
+      ? languages.languages.map((l) => `\n    <xhtml:link rel="alternate" hreflang="${xml(l)}" href="${xml(`${publicOrigin}${pathInLanguage(page.pattern, l, languages)}`)}"/>`).join('')
+      : '';
+    const lastmod = page.date ? `\n    <lastmod>${xml(page.date)}</lastmod>` : '';
+    return `  <url>\n    <loc>${xml(loc)}</loc>${lastmod}${alternates}\n  </url>`;
+  }));
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"${multi ? ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' : ''}>\n${entries.join('\n')}\n</urlset>\n`;
+}
+
+export function robotsTxt(publicOrigin: string): string {
+  return `User-agent: *\nAllow: /\n\nSitemap: ${publicOrigin}/sitemap.xml\n`;
+}
+
+/** a published page belongs in the sitemap: a concrete route, rendered on the server, not hidden, not a layout */
+export function isIndexable(pattern: string, doc: { ssr?: unknown; meta?: { noindex?: unknown } } | null): boolean {
+  if (!doc || doc.ssr !== true || doc.meta?.noindex === true) return false;
+  return !pattern.includes('{') && !pattern.includes('?') && !pattern.startsWith('/_');
+}

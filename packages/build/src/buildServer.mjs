@@ -101,9 +101,9 @@ export async function buildServerModule(fileSystem, { file, name, type, namespac
 // facet under the SAME canonical identity (the worker entry stays internal forever).
 const DEFAULT_ROUTER_SOURCE = `import { defineRouterModule } from '@distrojs/router';
 import { ServerActionStrategy } from '@distrojs/server-action/router';
-import { PageRenderStrategy } from '@distrojs/server/router';
+import { PageRenderStrategy, SeoStrategy } from '@distrojs/server/router';
 
-export default defineRouterModule({ services: [ServerActionStrategy, PageRenderStrategy] });
+export default defineRouterModule({ services: [ServerActionStrategy, PageRenderStrategy, SeoStrategy] });
 `;
 
 // Build a router FACET (or the generated default when `file` is absent) into a SELF-CONTAINED

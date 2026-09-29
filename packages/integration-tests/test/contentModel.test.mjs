@@ -165,6 +165,30 @@ describe('@distrojs/content model', () => {
     expect(transport.markers(), 'the frozen page still owns its route').toEqual(['pages/published/%2Fworkbench~workbench~1']);
   });
 
+  it('a page deleted while LIVE leaves its route gone; publishing there again brings it back', async () => {
+    const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
+    const repo = new ContentRepository(transport);
+    const gone = () => [...transport.files.keys()].filter((k) => k.startsWith('pages/gone/')).sort();
+    const post = { ...page, id: 'post', pattern: '/blog/post' };
+    await repo.publish('pages', 'post', await repo.create('pages', 'post', post));
+    await repo.delete('pages', 'post');
+    expect(gone()).toEqual(['pages/gone/%2Fblog%2Fpost']);
+
+    // a draft that never went live leaves nothing behind
+    await repo.create('pages', 'never', { ...page, id: 'never', pattern: '/never' });
+    await repo.delete('pages', 'never');
+    expect(gone()).toEqual(['pages/gone/%2Fblog%2Fpost']);
+
+    // a new page at the route lives again
+    await repo.publish('pages', 'post2', await repo.create('pages', 'post2', { ...post, id: 'post2' }));
+    expect(gone()).toEqual([]);
+
+    // two live pages at one route: deleting one leaves the route alive
+    await repo.publish('pages', 'twin', await repo.create('pages', 'twin', { ...post, id: 'twin' }));
+    await repo.delete('pages', 'twin');
+    expect(gone(), 'post2 still answers there').toEqual([]);
+  });
+
   it('runs the repository machine: create/list/loadDraft/saveDraft/publish/discard/delete on two axes', async () => {
     const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
     const repo = new ContentRepository(transport);

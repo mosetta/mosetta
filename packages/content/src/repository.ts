@@ -18,7 +18,7 @@ import {
   publishedFormOf,
   RevisionStatus,
 } from './model';
-import { draftPath, draftsPrefix, entityPath, listPrefix, metaPath, parsePublishedKey, PUBLISHED_PREFIX, publishedKey, versionPath } from './paths';
+import { draftPath, draftsPrefix, entityPath, goneKey, listPrefix, metaPath, parsePublishedKey, PUBLISHED_PREFIX, publishedKey, versionPath } from './paths';
 import { CONTENT_TRANSPORT_TOKEN, ContentTransportError } from './transport';
 import { draftRejection } from './policy';
 // import type: the name sits in a DECORATED signature — emitDecoratorMetadata under
@@ -170,7 +170,12 @@ export class ContentRepository {
     if (meta.live != null && meta.live !== rev) versions[String(meta.live)] = 'archived';
     await this.transport.write(metaPath(kind, name), { ...meta, live: rev, versions });
     await this.transport.delete(draftPath(kind, name, draftId));
-    if (kind === 'pages') await this.syncMarkers(name, { pattern: (doc as { pattern?: unknown }).pattern, rev });
+    if (kind === 'pages') {
+      const { pattern } = doc as { pattern?: unknown };
+      await this.syncMarkers(name, { pattern, rev });
+      // the route lives again: it is no longer gone
+      if (typeof pattern === 'string') await this.transport.delete(goneKey(pattern));
+    }
     return rev;
   }
 
@@ -195,9 +200,20 @@ export class ContentRepository {
 
   /** removes the entity with its whole history (the provider deletes the entity folder) */
   async delete(kind: ContentKind, name: string): Promise<void> {
-    await this.requireUnlocked(kind, name);
+    const meta = await this.requireUnlocked(kind, name);
+    // a LIVE page leaves its route GONE — unless another live page answers at it
+    let gone: string | null = null;
+    if (kind === 'pages' && meta.live != null) {
+      const live = (await this.transport.read(versionPath(kind, name, meta.live))) as { pattern?: unknown } | null;
+      if (typeof live?.pattern === 'string') gone = live.pattern;
+    }
     await this.transport.delete(entityPath(kind, name));
-    if (kind === 'pages') await this.syncMarkers(name, null);
+    if (kind !== 'pages') return;
+    await this.syncMarkers(name, null);
+    if (gone === null) return;
+    const heldElsewhere = (await this.transport.keys(PUBLISHED_PREFIX))
+      .some((key) => parsePublishedKey(key.slice(PUBLISHED_PREFIX.length))?.pattern === gone);
+    if (!heldElsewhere) await this.transport.write(goneKey(gone), {});
   }
 
   /** the meta of an entity the editors may change — a frozen one answers LOCKED */

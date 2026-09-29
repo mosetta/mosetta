@@ -225,11 +225,11 @@ function transformNode(
   return changed ? { ...node, children } : node;
 }
 
-/** the meta with the patch merged; an emptied field leaves the doc */
+/** the meta with the patch merged; an emptied field (or a flag turned off) leaves the doc */
 function mergeMeta(meta: IPageMeta, patch: Partial<IPageMeta>): IPageMeta {
-  const merged: Record<string, string> = {};
+  const merged: Record<string, string | true> = {};
   for (const [key, value] of Object.entries({ ...meta, ...patch })) {
-    if (typeof value === 'string' && value !== '') merged[key] = value;
+    if ((typeof value === 'string' && value !== '') || value === true) merged[key] = value;
   }
   return merged;
 }

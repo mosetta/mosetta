@@ -97,7 +97,9 @@ describe('router strategies (domain packages)', () => {
     children: [{ id: 't1', reference: HERO, settings: { text: { $ref: 'i18n/t1' } }, children: [] }],
   };
   const LANGUAGES = { languages: ['en', 'ru'], defaultLanguage: 'en' };
-  const state = { pages: [
+  // a page deleted while live: its route answers 410
+  const GONE = ['/old/post'];
+  const state = { gone: GONE, pages: [
     { name: 'home', rev: 1, doc: HOME }, { name: 'srv', rev: 1, doc: SSRPAGE },
     { name: 'layout', rev: 2, doc: LAYOUT }, { name: 'post', rev: 1, doc: POST }, { name: 'index', rev: 1, doc: INDEX },
     { name: 'loc', rev: 1, doc: LOC },
@@ -114,8 +116,7 @@ describe('router strategies (domain packages)', () => {
       const draftKey = /^\/__distrojs_s3__\/content\/pages\/([a-z][A-Za-z0-9]*)\/drafts\/([a-z0-9-]+)\.json$/.exec(p);
       if (p === '/__distrojs_s3__/content/' || (p.startsWith('/__distrojs_s3__/content/') && url.searchParams.has('prefix'))) {
         const prefix = url.searchParams.get('prefix') ?? '';
-        const contents = overrides.pages
-          .map((x) => `pages/published/${keyOf(x)}`)
+        const contents = [...overrides.pages.map((x) => `pages/published/${keyOf(x)}`), ...(overrides.gone ?? []).map((g) => `pages/gone/${encodeURIComponent(g)}`)]
           .filter((key) => key.startsWith(prefix))
           .map((key) => ({ Key: key, Size: 0, ETag: `"${key}"` }));
         res.writeHead(200, { 'content-type': 'application/json' })
@@ -321,6 +322,28 @@ describe('router strategies (domain packages)', () => {
     expect(verdict.isolate.data.PROVIDERS[0].publicBase,
       'shell srcs base is public-code from the explicit projection (content meanwhile matches from another host)')
       .toBe('http://cdn.example/');
+  });
+
+  it('a route deleted while live answers 410, in every language; any other stranger stays a 404', async () => {
+    for (const path of ['/old/post', '/ru/old/post']) {
+      const verdict = parseWireVerdict(await route(path));
+      expect(verdict.respond.status, path).toBe(410);
+      expect(verdict.respond.body).toContain('noindex');
+    }
+    expect(parseWireVerdict(await route('/old/other')).respond.status).toBe(404);
+  });
+
+  it('serves the sitemap: concrete server-rendered pages, every language, under the public origin', async () => {
+    const res = await glue.fetch(new Request('http://render:3000/sitemap.xml', { headers: { 'x-distrojs-public-origin': 'https://www.acme.com' } }), ENV);
+    const verdict = parseWireVerdict(await res.json());
+    expect(verdict.respond.headers['content-type']).toContain('application/xml');
+    const xml = verdict.respond.body;
+    expect(xml, 'the ssr page').toContain('<loc>https://www.acme.com/srv</loc>');
+    expect(xml, 'in russian too').toContain('<loc>https://www.acme.com/ru/srv</loc>');
+    expect(xml, 'a client-rendered page is no content').not.toContain('https://www.acme.com/post/first');
+    expect(xml, 'never a layout').not.toContain('_layouts');
+    const robots = parseWireVerdict(await route('/robots.txt'));
+    expect(robots.respond.body).toContain('Sitemap: http://render:3000/sitemap.xml');
   });
 
   it('answers with the router module\'s own 404 respond-verdict when no page matches', async () => {

@@ -14,6 +14,8 @@ import { artifactPath, closureHash, collectSsrRefs, isCssEntityId, isRuntimeSubs
 import type { TDependencyGraph } from './closure';
 import { catalogOf, graphOf } from '../scriptEntries';
 import type { ICatalogEntity, TCatalog } from '../scriptEntries';
+import { isIndexable, publicOriginOf, robotsTxt, sitemapXml } from '../seo';
+import type { ISitemapPage } from '../seo';
 
 // PageRenderStrategy: the routing half of page rendering — matches the path
 // against the pages collection and answers with an isolate-verdict on the page root's SSR MODULE
@@ -91,6 +93,9 @@ function unitLoader(repo: PublishedPagesRepository, publicBase: string): TUnitLo
   const fromDistribution = prefabs;
   return (unit) => (unit.source === 'pages' ? repo.unit(unit.name) : fromDistribution(unit.name));
 }
+
+const GONE_HTML = '<!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Gone</title></head>'
+  + '<body><h1>This page is gone</h1><p>It was removed and will not come back.</p></body></html>';
 
 @DiRouterStrategy()
 export class PageRenderStrategy implements IRouterStrategy {
@@ -177,7 +182,12 @@ export class PageRenderStrategy implements IRouterStrategy {
     routeUrl.pathname = pathname;
     // the most specific published pattern the URL fits; none → the router's own 404 (no guessing)
     const resolved = this.router.resolve(await repo.routes(), routeUrl);
-    if (!resolved) return null;
+    if (!resolved) {
+      // a page deleted while live answers 410 — search engines drop it now instead of retrying
+      const gone = await repo.gone();
+      const wasHere = gone.length > 0 && this.router.resolve(gone.map((pattern) => ({ pattern, name: 'gone', rev: 1 })), routeUrl);
+      return wasHere ? respondVerdict({ status: 410, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=300' }, body: GONE_HTML }) : null;
+    }
     const { route } = resolved;
     const stored = await repo.doc(route.name, route.rev);
     if (!stored) {
@@ -226,5 +236,36 @@ export class PageRenderStrategy implements IRouterStrategy {
         LANGUAGES: languages,
       },
     });
+  }
+}
+
+// SeoStrategy: what crawlers ask of a site besides its pages — `/sitemap.xml` (every published
+// page a search engine should know, in every language, under the project's public origin) and
+// `/robots.txt` (pointing at it). After the pages: a project that publishes its own page at
+// either path is answered by it.
+const SEO_CACHE_CONTROL = 'public, max-age=300';
+
+@DiRouterStrategy()
+export class SeoStrategy implements IRouterStrategy {
+  readonly orderIndex = 1100;
+
+  async handle(request: Request, context: IRouterRequestContext): Promise<TRouterVerdict | null> {
+    const { pathname } = new URL(request.url);
+    if (request.method !== 'GET' && request.method !== 'HEAD') return null;
+    const origin = publicOriginOf(request);
+    if (pathname === '/robots.txt') {
+      return respondVerdict({ status: 200, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': SEO_CACHE_CONTROL }, body: robotsTxt(origin) });
+    }
+    if (pathname !== '/sitemap.xml') return null;
+    const repo = repoFor(context.providers);
+    const [routes, languages] = await Promise.all([repo.routes(), repo.languages()]);
+    const pages: ISitemapPage[] = [];
+    // a revision document is immutable and cached by the repository: each is read once
+    for (const route of routes) {
+      const doc = await repo.doc(route.name, route.rev) as { ssr?: unknown; meta?: { noindex?: unknown; date?: unknown } } | null;
+      if (!isIndexable(route.pattern, doc)) continue;
+      pages.push({ pattern: route.pattern, ...(typeof doc?.meta?.date === 'string' ? { date: doc.meta.date } : {}) });
+    }
+    return respondVerdict({ status: 200, headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': SEO_CACHE_CONTROL }, body: sitemapXml(origin, pages, languages) });
   }
 }

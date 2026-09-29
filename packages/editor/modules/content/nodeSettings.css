@@ -35,6 +35,13 @@
   gap: 2px;
 }
 
+.settings__meta-flag {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
 .settings__meta-label {
   font-size: var(--distrojs-wb-font-xs);
   color: #71717a;

@@ -1,6 +1,6 @@
 // the narrow `@distrojs/content/paths` entry, not the package barrel: the router monolith should
 // receive the key grammar, not the content model/repository/schemas
-import { CONFIG_PATH, PUBLISHED_PREFIX, parsePublishedKey, sortRoutes, versionPath } from '@distrojs/content/paths';
+import { CONFIG_PATH, GONE_PREFIX, parseGoneKey, PUBLISHED_PREFIX, parsePublishedKey, sortRoutes, versionPath } from '@distrojs/content/paths';
 import { DEFAULT_LANGUAGES, parseLanguages } from '@distrojs/content/i18n';
 import type { ILanguages } from '@distrojs/content/i18n';
 import type { IPublishedRoute } from '@distrojs/content/paths';
@@ -36,6 +36,8 @@ export class PublishedPagesRepository {
 
   private langs: { at: number; languages: ILanguages } | null = null;
 
+  private goneListing: { at: number; patterns: readonly string[] } | null = null;
+
   constructor(opts: { providers: readonly IProvider[]; fetch?: typeof fetch; ttlMs?: number }) {
     this.manager = new ProviderManager(opts.providers, opts.fetch);
     this.ttlMs = opts.ttlMs ?? 0;
@@ -60,6 +62,24 @@ export class PublishedPagesRepository {
     );
     this.listing = { at: now, routes };
     return routes;
+  }
+
+  /** the routes of pages deleted while live (`pages/gone/…`), within the same TTL; unreadable → none */
+  async gone(now = Date.now()): Promise<readonly string[]> {
+    const cached = this.goneListing;
+    if (cached && this.ttlMs > 0 && now - cached.at < this.ttlMs) return cached.patterns;
+    const handle = this.manager.pick('content', 'list');
+    if (!handle) return [];
+    let patterns: string[];
+    try {
+      patterns = (await handle.list(GONE_PREFIX))
+        .map((o) => parseGoneKey(o.key.slice(GONE_PREFIX.length)))
+        .filter((p): p is string => p !== null);
+    } catch {
+      return cached?.patterns ?? [];
+    }
+    this.goneListing = { at: now, patterns };
+    return patterns;
   }
 
   /** the project's languages (content `config.json`); unreadable → the single default, within the same TTL */

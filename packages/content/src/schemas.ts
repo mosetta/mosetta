@@ -48,6 +48,7 @@ export function createContentSchemas(z: typeof Z) {
     description: z.string().max(1000).optional(),
     image: z.string().max(2000).optional(),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD').optional(),
+    noindex: z.boolean().optional(),
   });
 
   const pageBody = z.object({

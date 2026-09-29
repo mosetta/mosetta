@@ -36,7 +36,7 @@ import type { IRefOption } from './refsEditing';
  * The page's own words: title, description, cover and date. They ride in the document (versioned
  * with it), feed the head, the article lists and the share card. A field emptied leaves the doc.
  */
-function PageMetaForm({ session, meta }: { session: EditingSession; meta: Record<string, string> }) {
+function PageMetaForm({ session, meta }: { session: EditingSession; meta: Record<string, string | boolean> }) {
   const field = (key: 'title' | 'description' | 'image' | 'date', label: string, placeholder: string, type = 'text') => (
     <label className="settings__meta-field">
       <span className="settings__meta-label">{label}</span>
@@ -44,7 +44,7 @@ function PageMetaForm({ session, meta }: { session: EditingSession; meta: Record
              type={type}
              data-test-id={`settings-meta-${key}`}
              data-field={key}
-             value={meta[key] ?? ''}
+             value={typeof meta[key] === 'string' ? meta[key] : ''}
              placeholder={placeholder}
              onChange={(e) => session.setPageMeta({ [key]: e.target.value })} />
     </label>
@@ -57,6 +57,14 @@ function PageMetaForm({ session, meta }: { session: EditingSession; meta: Record
       {field('description', 'Description', 'one or two sentences')}
       {field('image', 'Cover image URL', 'https://…')}
       {field('date', 'Date', '', 'date')}
+      <label className="settings__meta-flag"
+             data-tooltip="Search engines will not show this page: it gets robots noindex and stays out of the sitemap">
+        <input type="checkbox"
+               data-test-id="settings-meta-noindex"
+               checked={meta.noindex === true}
+               onChange={(e) => session.setPageMeta({ noindex: e.target.checked })} />
+        <span className="settings__meta-label">Hide from search engines</span>
+      </label>
     </div>
   );
 }
@@ -385,7 +393,7 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
            data-settings-draft={anchorDraft}>
         {ssrToggle}
         <PageMetaForm session={session}
-                      meta={(state.doc as { meta?: Record<string, string> }).meta ?? {}} />
+                      meta={(state.doc as { meta?: Record<string, string | boolean> }).meta ?? {}} />
       </div>
     );
   }

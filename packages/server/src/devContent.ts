@@ -1,5 +1,5 @@
 import { parseContentPath, metaRejection, draftRejection, statusOf, publishedKeysFrom, IMMUTABLE } from '@distrojs/content/policy';
-import { PUBLISHED_PREFIX } from '@distrojs/content/paths';
+import { GONE_PREFIX, PUBLISHED_PREFIX } from '@distrojs/content/paths';
 import type { ContentKind, IContentMeta } from '@distrojs/content';
 
 /**
@@ -101,6 +101,11 @@ export async function contentObject(request: Request, rel: string, env: IContent
   if (rel.startsWith(PUBLISHED_PREFIX)) {
     if (request.method === 'PUT' || request.method === 'DELETE') return json({ derived: rel });
     return text(404, 'content: markers are derived from the metas here');
+  }
+  // gone markers are the prod store's: dev accepts and forgets them — a deleted page is a 404 here
+  if (rel.startsWith(GONE_PREFIX)) {
+    if (request.method === 'PUT' || request.method === 'DELETE') return json({ ignored: rel });
+    return text(404, 'content: gone markers are not kept in dev');
   }
 
   const target = parseContentPath(rel);
