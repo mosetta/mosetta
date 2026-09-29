@@ -36,6 +36,8 @@ export interface IProjectRegistry {
   create(input: ICreateProjectInput): Promise<TCreateProjectResult>;
   /** false — no such project */
   setStatus(id: string, status: TProjectStatus): Promise<boolean>;
+  /** the project's public origin (an https origin), or null for its own site; false — no such project or not an origin */
+  setPublicOrigin(id: string, origin: string | null): Promise<boolean>;
 
   /** the projects a person is a member of, with their role, newest first */
   listFor(user: IUserRef): Promise<IMembership[]>;

@@ -45,6 +45,9 @@ export interface IProjectRecord {
   readonly mode: TProjectMode;
   readonly storage: IProjectStorage;
   readonly createdAt: string;
+  /** where the pages are published when not at the project's own site (a client's domain
+   *  proxying them) — canonical addresses and the sitemap name it; absent: the site itself */
+  readonly publicOrigin?: string | null;
 }
 
 export type TRole = 'owner' | 'editor';
@@ -91,6 +94,11 @@ export function subdomainIssue(subdomain: string): string | null {
   if (subdomain.includes('--')) return 'no double hyphens';
   if (RESERVED_SUBDOMAINS.has(subdomain)) return 'reserved by the platform';
   return null;
+}
+
+/** an https origin (`https://www.acme.com`) — what a public origin must be — or null */
+export function asPublicOrigin(value: string): string | null {
+  return /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(value.trim()) ? value.trim().toLowerCase() : null;
 }
 
 /** the folder a shared-bucket project's content lives in — by id, so a rename moves nothing */

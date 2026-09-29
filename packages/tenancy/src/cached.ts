@@ -54,6 +54,12 @@ export class CachedRegistry implements IProjectRegistry {
     return result;
   }
 
+  async setPublicOrigin(id: string, origin: string | null): Promise<boolean> {
+    const result = await this.inner.setPublicOrigin(id, origin);
+    this.cache.clear();
+    return result;
+  }
+
   listFor(user: IUserRef): Promise<IMembership[]> {
     return this.inner.listFor(user);
   }

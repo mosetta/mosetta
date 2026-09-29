@@ -7,7 +7,7 @@
 // The SQL is the subset SQLite and Postgres share: `?` placeholders (a Postgres wrapper numbers
 // them), `INSERT … SELECT … WHERE`, `ON CONFLICT … DO UPDATE/NOTHING`, text timestamps, ids made
 // by the application. Nothing D1-specific. The schema is in ../migrations (plain SQL files).
-import { normalizeUser, projectPrefix, subdomainIssue } from './model';
+import { asPublicOrigin, normalizeUser, projectPrefix, subdomainIssue } from './model';
 import type {
   IMember,
   IMembership,
@@ -42,6 +42,7 @@ interface IProjectRow {
   storage_bucket: string | null;
   storage_prefix: string;
   created_at: string;
+  public_origin: string | null;
 }
 
 interface IUserRow {
@@ -51,7 +52,7 @@ interface IUserRow {
   created_at: string;
 }
 
-const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.mode, p.storage_bucket, p.storage_prefix, p.created_at';
+const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.mode, p.storage_bucket, p.storage_prefix, p.created_at, p.public_origin';
 
 const projectOf = (row: IProjectRow): IProjectRecord => ({
   id: row.id,
@@ -60,6 +61,7 @@ const projectOf = (row: IProjectRow): IProjectRecord => ({
   mode: row.mode as TProjectMode,
   storage: { bucket: row.storage_bucket, prefix: row.storage_prefix },
   createdAt: row.created_at,
+  publicOrigin: row.public_origin ?? null,
 });
 
 const userOf = (row: IUserRow): IUserRecord => ({
@@ -129,12 +131,18 @@ export class SqlRegistry implements IProjectRegistry {
     }
     return {
       ok: true,
-      project: { id, subdomain: input.subdomain, status: input.status ?? 'provisioning', mode: input.mode ?? 'shared', storage, createdAt },
+      project: { id, subdomain: input.subdomain, status: input.status ?? 'provisioning', mode: input.mode ?? 'shared', storage, createdAt, publicOrigin: null },
     };
   }
 
   async setStatus(id: string, status: TProjectStatus): Promise<boolean> {
     return changed(await this.db.prepare('UPDATE projects SET status = ? WHERE id = ?').bind(status, id).run()) > 0;
+  }
+
+  async setPublicOrigin(id: string, origin: string | null): Promise<boolean> {
+    const value = origin === null ? null : asPublicOrigin(origin);
+    if (origin !== null && value === null) return false;
+    return changed(await this.db.prepare('UPDATE projects SET public_origin = ? WHERE id = ?').bind(value, id).run()) > 0;
   }
 
   async listFor(user: IUserRef): Promise<IMembership[]> {

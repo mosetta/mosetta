@@ -126,6 +126,22 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
       expect(await registry.bySubdomain('nothing-here')).toBeNull();
     });
 
+    it('a public origin is an https origin or nothing; an unknown project says so', async () => {
+      const registry = await make();
+      await registry.setProjectLimit(alice, 1);
+      const result = await registry.create({ subdomain: 'acme', owner: alice });
+      if (!result.ok) throw new Error(result.message);
+      expect(result.project.publicOrigin ?? null, 'none at first: the site itself').toBeNull();
+      expect(await registry.setPublicOrigin(result.project.id, 'https://www.Acme.com')).toBe(true);
+      expect((await registry.bySubdomain('acme'))?.publicOrigin).toBe('https://www.acme.com');
+      expect(await registry.setPublicOrigin(result.project.id, 'javascript:alert(1)'), 'not an origin').toBe(false);
+      expect(await registry.setPublicOrigin(result.project.id, 'https://acme.com/blog'), 'a path is no origin').toBe(false);
+      expect((await registry.bySubdomain('acme'))?.publicOrigin).toBe('https://www.acme.com');
+      expect(await registry.setPublicOrigin(result.project.id, null)).toBe(true);
+      expect((await registry.bySubdomain('acme'))?.publicOrigin ?? null).toBeNull();
+      expect(await registry.setPublicOrigin('no-such-project', null)).toBe(false);
+    });
+
     it('a limit is never negative or fractional', async () => {
       const registry = await make();
       expect((await registry.setProjectLimit(alice, -3)).projectLimit).toBe(0);
