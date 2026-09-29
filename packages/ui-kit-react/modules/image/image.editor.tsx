@@ -20,7 +20,7 @@ export default defineEditorModule({
       if (!file || !uploader) return;
       setStatus('Uploading…');
       try {
-        const url = await uploader.upload(file);
+        const url = await uploader.upload(file, (fraction) => setStatus(`Uploading… ${Math.round(fraction * 100)}%`));
         update({ src: url, alt: draft.alt || file.name.replace(/\.[^.]*$/, '') });
         setStatus(null);
       } catch (e) {

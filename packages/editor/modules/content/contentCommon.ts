@@ -93,11 +93,6 @@ export const projectConfigToken = new ServerActionToken<
   ContentActionResult<{ config: Record<string, unknown> }>
 >({ actionName: 'projectConfig', serverModuleName: 'content', tags: ['config'] });
 
-/** a picture from the settings form → the public store's media folder → its URL */
-export const uploadMediaToken = new ServerActionToken<
-  { name: string; type: string; data: string },
-  ContentActionResult<{ url: string; key: string }>
->({ actionName: 'uploadMedia', serverModuleName: 'content' });
 
 export const deletePageToken = new ServerActionToken<
   { name: string },

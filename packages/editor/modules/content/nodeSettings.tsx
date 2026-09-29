@@ -333,8 +333,8 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
   ensureEditorViews(di, session);
   useFeedProjectConfig();
   const self = useComponent().reference;
-  // the picture uploader the hosted forms find through the parent chain
-  ensureMediaUpload(di, self);
+  // the media uploader the hosted forms find through the parent chain
+  ensureMediaUpload(di);
   // shares the palette's cache entry (same token+input) — no extra request
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
   const node = state.doc && state.selectedNodeId ? findNodeDoc(state.doc, state.selectedNodeId) : null;

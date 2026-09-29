@@ -134,6 +134,25 @@ describe('content endpoints v2 (real dev worker)', () => {
     expect(fs.existsSync(path.join(contentRoot, 'media', '2026', '09', 'x-photo.png'))).toBe(false);
   });
 
+  it('a video goes up through an address the host signed: exactly that type and size, then served', async () => {
+    const clip = Buffer.alloc(4096, 7);
+    const ask = await fetch(`${dev.origin}/__distrojs__/media/upload`, {
+      method: 'POST', body: JSON.stringify({ name: 'Launch clip.mp4', type: 'video/mp4', size: clip.length }),
+    });
+    expect(ask.status).toBe(200);
+    const { upload, url } = await ask.json();
+    // another type or another size than signed is refused by the store
+    expect((await fetch(upload.url, { method: 'PUT', headers: { ...upload.headers, 'content-type': 'text/html' }, body: clip })).status).toBe(403);
+    expect((await fetch(upload.url, { method: 'PUT', headers: upload.headers, body: Buffer.alloc(10) })).status).toBe(403);
+    expect((await fetch(upload.url, { method: 'PUT', headers: upload.headers, body: clip })).status).toBe(200);
+    const served = await fetch(url);
+    expect(served.status).toBe(200);
+    expect(served.headers.get('content-type')).toBe('video/mp4');
+    expect(Buffer.from(await served.arrayBuffer()).equals(clip)).toBe(true);
+    // a type that may not go up gets no address at all
+    expect((await fetch(`${dev.origin}/__distrojs__/media/upload`, { method: 'POST', body: JSON.stringify({ name: 'x.html', type: 'text/html', size: 10 }) })).status).toBe(400);
+  });
+
   it('deletes a draft file and then the whole entity', async () => {
     expect((await sfetch(`pages/home/drafts/${DRAFT}.json`, { method: 'DELETE' })).status, 'draft deletable').toBe(200);
     expect(fs.existsSync(path.join(contentRoot, 'pages', 'home', 'drafts', `${DRAFT}.json`))).toBe(false);

@@ -2,13 +2,14 @@ import { RenderWorker } from './RenderWorker';
 import { contentObject, handleContent, listContentKeys } from './devContent';
 import type { IContentEnv } from './devContent';
 import type { IRenderEnv } from './types';
-import { parseProviders, providersFromSingleOrigin, verifyRequest } from '@distrojs/provider';
+import { parseProviders, providersFromSingleOrigin, verifyPresigned, verifyRequest } from '@distrojs/provider';
 import { grantThrough, useCapabilityFetch } from './storeCapability';
 import type { IHostContext } from './storeCapability';
 import type { IProvider } from '@distrojs/provider';
 import { MEDIA_PREFIX } from '@distrojs/content/media';
 import { echoTranslator, handleTranslate, TRANSLATE_PATH } from '@distrojs/content/i18n';
 import { IDENTITY_HEADER } from '@distrojs/server-action/core';
+import { handleMediaUpload, MEDIA_UPLOAD_PATH } from './mediaUpload';
 
 /**
  * Workerd DEV entry: rendering AND static serving on ONE port.
@@ -169,7 +170,9 @@ async function authorize(request: Request, url: URL, env: IDevEnv): Promise<Resp
   if (!access) return null;
   const { keys } = registryOf(env);
   if (keys.size === 0) return null;
-  const verified = await verifyRequest(request, (id) => keys.get(id)?.secret ?? null);
+  const lookup = (id: string) => keys.get(id)?.secret ?? null;
+  // an address the host presigned (a media upload from the browser) carries its signature in the query
+  const verified = url.searchParams.has('X-Amz-Signature') ? await verifyPresigned(request, lookup) : await verifyRequest(request, lookup);
   const key = verified ? keys.get(verified.accessKeyId) : null;
   if (!key || (access === 'write' && !key.write)) {
     return new Response('signature required (dev is closed by default)', { status: 403, headers: CORS });
@@ -268,7 +271,7 @@ async function listKeys(env: IDevEnv, prefix: string): Promise<{ Key: string; Si
   return out.sort((a, b) => a.Key.localeCompare(b.Key));
 }
 
-const MEDIA_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif' };
+const MEDIA_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', mp4: 'video/mp4', webm: 'video/webm' };
 
 /** the public URL form of an upload: /media/<rel> — what an Image block's src points at in dev */
 async function serveMedia(env: IDevEnv, rel: string): Promise<Response | null> {
@@ -490,6 +493,13 @@ export default {
     // model is called (the platform's Worker answers the same path with a real one)
     if (url.pathname === TRANSLATE_PATH) {
       const answered = await handleTranslate(request, echoTranslator);
+      return new Response(answered.body, { status: answered.status, headers: { ...CORS, ...Object.fromEntries(answered.headers) } });
+    }
+
+    // a media upload, signed by the host: dev has no editors to check — the registry's own
+    // write key signs, and the browser puts the file into the media folder below
+    if (url.pathname === MEDIA_UPLOAD_PATH) {
+      const answered = await handleMediaUpload(request, registryOf(env).providers);
       return new Response(answered.body, { status: answered.status, headers: { ...CORS, ...Object.fromEntries(answered.headers) } });
     }
 

@@ -1,42 +1,55 @@
-// The workbench's uploader: a File from a settings form → base64 → the content module's
-// uploadMedia action → the picture's public URL. Registered ONCE in the workbench container under
-// MEDIA_UPLOAD_TOKEN; a hosted form (an Image block's facet) finds it through the parent chain.
+// The workbench's uploader: a File from a settings form → the host signs an upload for exactly
+// that file (MEDIA_UPLOAD_PATH: the store's key stays with the host) → the browser PUTs the file
+// straight to the store → the file's public URL. Registered ONCE in the workbench container under
+// MEDIA_UPLOAD_TOKEN; a hosted form (an Image or a Video block's facet) finds it through the
+// parent chain. A video of a hundred megabytes never passes through a server action.
 import { DiContainer } from '@distrojs/di';
 import { MEDIA_UPLOAD_TOKEN } from '@distrojs/react';
-import type { IModuleReference } from '@distrojs/core';
-import { ensureServerActionClient } from '@distrojs/server-action/client';
-import { fullServerModuleId, SERVER_ACTION_EXECUTOR_TOKEN } from '@distrojs/server-action/core';
-import { isAllowedMediaType, MAX_MEDIA_BYTES } from '@distrojs/content';
-import { uploadMediaToken } from './contentCommon';
+import { MEDIA_UPLOAD_PATH, mediaIssue } from '@distrojs/content/media';
 
-function base64Of(file: File): Promise<string> {
+interface ISignedUpload {
+  readonly upload?: { readonly method: string; readonly url: string; readonly headers: Readonly<Record<string, string>> };
+  readonly url?: string;
+  readonly error?: { readonly code?: string; readonly message?: string };
+}
+
+const refusal = (status: number, body: ISignedUpload | null): string => {
+  if (body?.error?.message) return body.error.message;
+  if (status === 401) return 'Your editing session has ended — reload the page to sign in again (nothing on the page is lost)';
+  if (status === 403) return 'You may not upload to this project';
+  return `The upload could not start (${status})`;
+};
+
+/** the PUT itself: XHR, not fetch — a large video needs its progress shown */
+function put(signed: NonNullable<ISignedUpload['upload']>, file: File, onProgress?: (fraction: number) => void): Promise<void> {
   return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('could not read the file'));
-    reader.onload = () => {
-      const url = reader.result as string; // readAsDataURL always yields a string
-      resolve(url.slice(url.indexOf(',') + 1)); // strip the data-url prefix
+    const xhr = new XMLHttpRequest();
+    xhr.open(signed.method, signed.url);
+    for (const [name, value] of Object.entries(signed.headers)) xhr.setRequestHeader(name, value);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress?.(e.loaded / e.total);
     };
-    reader.readAsDataURL(file);
+    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`The store refused the file (${xhr.status})`)));
+    xhr.onerror = () => reject(new Error('The upload was interrupted — check the connection and try again'));
+    xhr.send(file);
   });
 }
 
-export function ensureMediaUpload(di: DiContainer, reference: IModuleReference): void {
+export function ensureMediaUpload(di: DiContainer): void {
   if (typeof window === 'undefined' || di.hasByToken(MEDIA_UPLOAD_TOKEN)) return;
-  ensureServerActionClient(di);
-  const fullId = fullServerModuleId({ namespace: reference.namespace, name: uploadMediaToken.serverModuleName ?? 'content', version: reference.version });
   di.registerValueOfToken(MEDIA_UPLOAD_TOKEN, {
-    async upload(file: File): Promise<string> {
-      if (!isAllowedMediaType(file.type)) throw new Error(`${file.type || 'this file'} is not an image we take (png, jpeg, gif, webp, avif)`);
-      if (file.size > MAX_MEDIA_BYTES) throw new Error(`the picture is ${(file.size / 1024 / 1024).toFixed(1)} MB — the limit is ${MAX_MEDIA_BYTES / 1024 / 1024} MB`);
-      const input = { name: file.name, type: file.type, data: await base64Of(file) };
-      const result = await di.getByToken(SERVER_ACTION_EXECUTOR_TOKEN).executeServerAction<{ ok: boolean; url?: string; message?: string }>({
-        request: { fullId, actionName: uploadMediaToken.actionName, input },
-        requestHash: `${fullId}/${uploadMediaToken.actionName}#${file.name}#${file.size}`,
+    async upload(file: File, onProgress?: (fraction: number) => void): Promise<string> {
+      const issue = mediaIssue(file.type, file.size);
+      if (issue) throw new Error(issue);
+      const res = await fetch(MEDIA_UPLOAD_PATH, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: file.name, type: file.type, size: file.size }),
       });
-      if (!result.output) throw new Error(result.error?.message ?? 'upload failed');
-      if (!result.output.ok || !result.output.url) throw new Error(result.output.message ?? 'upload refused');
-      return result.output.url;
+      const body = (await res.json().catch(() => null)) as ISignedUpload | null;
+      if (!res.ok || !body?.upload || !body.url) throw new Error(refusal(res.status, body));
+      await put(body.upload, file, onProgress);
+      return body.url;
     },
   });
 }

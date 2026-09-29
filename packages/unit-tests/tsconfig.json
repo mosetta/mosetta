@@ -6,5 +6,5 @@
     // tests import TS sources of sibling packages directly (vitest transforms them)
     "rootDir": "../.."
   },
-  "include": ["**/*.test.ts", "*.d.ts", "vitest.config.ts"]
+  "include": ["**/*.test.ts", "*.d.ts", "vitest.config.ts", "cloudflareWorkersShim.ts"]
 }

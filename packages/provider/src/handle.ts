@@ -1,6 +1,6 @@
 import { parseListing } from './listing';
 import { opsOf, stubOf } from './model';
-import { encodeKey, signRequest } from './sigv4';
+import { encodeKey, presignUrl, signRequest } from './sigv4';
 import type { IStoreCapability } from './capability';
 import type { IListedObject, IProvider, IS3Credentials, ProviderOp } from './model';
 
@@ -104,6 +104,18 @@ export class ProviderHandle {
     // no address behind a capability — a stable name still serves as a cache key
     if (connector.transport === 'capability') return `capability:${connector.binding}/${key}`;
     return `${connector.endpoint}${connector.bucket}/${encodeKey(`${connector.prefix ?? ''}${key}`)}`;
+  }
+
+  /**
+   * A presigned address for ONE upload to `key`: the holder may PUT for `expiresSeconds`, with
+   * exactly the headers given (the content type, the size) — and nothing else. Only a credentialed
+   * s3 connector with the `put` op can sign one; the credentials never leave the handle.
+   */
+  presignPut(key: string, headers: Readonly<Record<string, string>>, expiresSeconds: number): Promise<string> {
+    this.require('put');
+    const credentials = this.credentials();
+    if (!credentials) throw new ProviderOpError(this.provider, 'put');
+    return presignUrl({ method: 'PUT', url: this.urlFor(key), credentials, headers, expiresSeconds });
   }
 
   private async send(
