@@ -6,6 +6,7 @@
 // here like the palette loads a specimen. ONE instance per workbench (ensureRefsEditing): every
 // host of settings — the canvas popover, a settings panel — shares what was loaded.
 import { SingleDiToken } from '@distrojs/di';
+import { unitOf } from '@distrojs/content/units';
 import type { DiContainer } from '@distrojs/di';
 import {
   findRefProvider,
@@ -47,8 +48,8 @@ export interface IRefOption {
 
 type TViews = Readonly<Record<string, unknown>>;
 
-// a layout embedded into a page is a reference to content, not a component module
-const UNIT_REFERENCE_RE = /^_ns_pages_t_unit_n_/;
+// a live unit (a layout, a distribution's prefab) is a reference to a tree, not a component module
+const isUnit = (reference: string): boolean => unitOf(reference) !== null;
 
 const ctxOf = (views: TViews, name: string): IRefContext => ({ view: views[name] ?? null, route: null });
 
@@ -76,7 +77,7 @@ export class RefsEditing {
    * starts loading and answers nothing until then (subscribers are told when to ask again).
    */
   declarations(reference: string): IReferenceDeclarations | null {
-    if (!this.holder || UNIT_REFERENCE_RE.test(reference) || this.failed.has(reference)) return null;
+    if (!this.holder || isUnit(reference) || this.failed.has(reference)) return null;
     let loaded: { module?: unknown; error?: unknown } | undefined;
     try {
       loaded = this.holder.getModule(reference);
@@ -110,7 +111,7 @@ export class RefsEditing {
   async loadAll(doc: IRefTreeNode): Promise<void> {
     const references = new Set<string>();
     for (const node of treeNodes(doc)) {
-      if (!UNIT_REFERENCE_RE.test(node.reference)) references.add(node.reference);
+      if (!isUnit(node.reference)) references.add(node.reference);
     }
     await Promise.all([...references].map(async (reference) => {
       if (this.declarations(reference) || !this.holder?.loadModule) return;

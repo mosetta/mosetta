@@ -19,6 +19,12 @@ describe('deploy upload phases', () => {
     ]);
   });
 
+  it('uploads the distribution\'s prefabs with the public catalog, after every artifact they name', () => {
+    const [artifacts, , catalog] = uploadPhases([f('modules.json'), f('modules/a/a.js'), f('prefabs/workbench.unit.json')], []);
+    expect(artifacts.files.map((x) => x.key)).toEqual(['modules/a/a.js']);
+    expect(catalog.files.map((x) => x.key)).toEqual(['modules.json', 'prefabs/workbench.unit.json']);
+  });
+
   it('keeps the short public life for artifacts and always revalidates the public catalog', () => {
     const [artifacts, , catalog] = uploadPhases([f('modules.json'), f('x.js')], []);
     expect(artifacts.cacheControl).toBe('public, max-age=300');

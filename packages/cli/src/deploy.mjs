@@ -46,6 +46,7 @@ const PUBLIC_CACHE_CONTROL = 'public, max-age=300';
 // no longer there, so they are always revalidated.
 const CATALOG_CACHE_CONTROL = 'no-cache';
 const CATALOG_KEY = 'modules.json';
+const PREFABS_PREFIX = 'prefabs/';
 
 function walk(dir, base = dir, out = []) {
   if (!fs.existsSync(dir)) return out;
@@ -61,14 +62,17 @@ function walk(dir, base = dir, out = []) {
  * The code upload, in phases: every artifact first, the catalogs last. A catalog names the
  * integrities of the artifacts — published before them, a page rendered in between pins bytes
  * that are not there yet (and a CDN caches the old bytes under the new content address). The
+ * distribution's PREFABS travel with the public catalog, uncached: a page embeds a prefab live, so
+ * a stale copy — or one naming modules not uploaded yet — would show in every such page. The
  * private aggregate goes very last: its new ETag tells the runner the new generation is complete.
  */
 export function uploadPhases(publicFiles, privateFiles) {
   const isCatalog = (f) => f.key === CATALOG_KEY;
+  const isPublicCatalog = (f) => isCatalog(f) || f.key.startsWith(PREFABS_PREFIX);
   return [
-    { label: 'public-code', store: 'public-code', files: publicFiles.filter((f) => !isCatalog(f)), cacheControl: PUBLIC_CACHE_CONTROL },
+    { label: 'public-code', store: 'public-code', files: publicFiles.filter((f) => !isPublicCatalog(f)), cacheControl: PUBLIC_CACHE_CONTROL },
     { label: 'private-code', store: 'private-code', files: privateFiles.filter((f) => !isCatalog(f)) },
-    { label: 'public-code catalog', store: 'public-code', files: publicFiles.filter(isCatalog), cacheControl: CATALOG_CACHE_CONTROL },
+    { label: 'public-code catalog', store: 'public-code', files: publicFiles.filter(isPublicCatalog), cacheControl: CATALOG_CACHE_CONTROL },
     { label: 'private-code catalog', store: 'private-code', files: privateFiles.filter(isCatalog) },
   ];
 }

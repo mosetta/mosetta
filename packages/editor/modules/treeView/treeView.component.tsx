@@ -9,7 +9,7 @@ import '../content/workbenchScale.css';
 import './treeView.css';
 import { CSSProperties, Fragment, useEffect } from 'react';
 import { DEFAULT_SLOT } from '@distrojs/react';
-import { EditingSession, findNodeDoc, IEditingState, IModuleTreeNodeDoc, unitNameOf } from '@distrojs/content';
+import { EditingSession, findNodeDoc, IEditingState, IModuleTreeNodeDoc, unitOf } from '@distrojs/content';
 import { useEditingSession } from '../content/useEditingSession';
 import { TooltipHost } from '../content/tooltips';
 import { useCtrlHeld } from '../content/useCtrlHeld';
@@ -19,8 +19,9 @@ import { DI_CONTAINER_TOKEN } from '@distrojs/di';
 import { DOCK_TAB_TOKEN } from '@distrojs/ui';
 
 const shortName = (reference: string) => {
-  const unit = unitNameOf(reference);
-  return unit !== null ? `layout · ${unit}` : /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
+  const unit = unitOf(reference);
+  if (unit !== null) return `${unit.source === 'pages' ? 'layout' : 'prefab'} · ${unit.name}`;
+  return /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
 };
 
 // A TOP-LEVEL component on purpose: defined inside TreeView it would be a NEW element type on

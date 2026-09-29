@@ -5,7 +5,8 @@ import type { IProvider } from '@distrojs/provider';
 import { PublishedPagesRepository } from '../PagesRepository';
 import { PatternRouter } from '../Router';
 import { languageOfPath } from '@distrojs/content/i18n';
-import { expandUnits, unitsCacheSuffix } from '@distrojs/content/units';
+import { expandUnits, prefabLoader, unitsCacheSuffix } from '@distrojs/content/units';
+import type { IUnitSource, TUnitLoader } from '@distrojs/content/units';
 import { enrichArticleLists } from '@distrojs/content/articleLists';
 import type { IModuleTreeNodeDoc } from '@distrojs/content/units';
 import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
@@ -77,6 +78,20 @@ async function catalogFor(publicBase: string): Promise<ICatalogSnapshot> {
   return snap;
 }
 
+// The LIVE UNITS a page embeds: layouts come from the project's own route table, prefabs from its
+// code distribution's public base. One prefab loader per base, kept with the router isolate (it
+// revalidates by ETag, so a deploy of the distribution is seen on the next request).
+const prefabLoaders = new Map<string, (name: string) => Promise<IUnitSource | null>>();
+function unitLoader(repo: PublishedPagesRepository, publicBase: string): TUnitLoader {
+  let prefabs = prefabLoaders.get(publicBase);
+  if (!prefabs) {
+    prefabs = prefabLoader(publicBase);
+    prefabLoaders.set(publicBase, prefabs);
+  }
+  const fromDistribution = prefabs;
+  return (unit) => (unit.source === 'pages' ? repo.unit(unit.name) : fromDistribution(unit.name));
+}
+
 @DiRouterStrategy()
 export class PageRenderStrategy implements IRouterStrategy {
   // the catch-all — walks after everything (framework strategies space their indices: 100, 1000)
@@ -119,7 +134,7 @@ export class PageRenderStrategy implements IRouterStrategy {
       // the layouts the draft embeds count for the CLOSURE (their blocks must be linkable); the
       // ssr isolate expands the per-request doc itself the same way at render time
       const repo = repoFor(context.providers);
-      const { doc } = await expandUnits(stored as unknown as IModuleTreeNodeDoc, (name) => repo.unit(name));
+      const { doc } = await expandUnits(stored as unknown as IModuleTreeNodeDoc, unitLoader(repo, publicBase));
       const siblings: Record<string, IModuleRef> = {};
       let closure: string[] = [];
       const snap = await catalogFor(publicBase);
@@ -170,7 +185,7 @@ export class PageRenderStrategy implements IRouterStrategy {
     }
     // LAYOUTS expand here, before the verdict: the isolate receives a plain tree, the cache key
     // names every layout revision the render used (publishing the layout re-keys every page)
-    const expanded = await expandUnits(stored as unknown as IModuleTreeNodeDoc, (name) => repo.unit(name));
+    const expanded = await expandUnits(stored as unknown as IModuleTreeNodeDoc, unitLoader(repo, publicBase));
     const { units } = expanded;
     // article lists receive their entries here — the block never fetches from the browser
     const page = await enrichArticleLists(expanded.doc, repo);

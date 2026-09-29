@@ -35,7 +35,7 @@ import { DiService, SingleDiToken } from '@distrojs/di';
 import type { ZodType } from 'zod';
 import { ProviderManager, publicBaseOf } from '@distrojs/provider';
 import type { IProvider } from '@distrojs/provider';
-import { decodeBase64, isAllowedMediaType, MAX_MEDIA_BYTES, mediaObjectKey, unitNameOf } from '@distrojs/content';
+import { decodeBase64, isAllowedMediaType, MAX_MEDIA_BYTES, mediaObjectKey, unitOf } from '@distrojs/content';
 import type { IContentTransport } from '@distrojs/content';
 import { CONFIG_PATH } from '@distrojs/content/paths';
 import {
@@ -125,12 +125,14 @@ function pageReferences(page: IPageDoc): string[] {
 /**
  * A page's references checked the way each kind exists: a module against the catalog, an
  * embedded LAYOUT (a unit reference) against the published pages — a layout is content, it is
- * never in the catalog.
+ * never in the catalog. A distribution's PREFAB is the code's business: a missing one renders the
+ * node's children without it, like an unpublished layout.
  */
 function referenceIssues(refs: readonly string[], known: ReadonlySet<string>, livePages: ReadonlySet<string>): string[] {
   return refs.flatMap((ref) => {
-    const layout = unitNameOf(ref);
-    if (layout !== null) return livePages.has(layout) ? [] : [`layout ${layout} is not published`];
+    const unit = unitOf(ref);
+    if (unit?.source === 'prefabs') return [];
+    if (unit !== null) return livePages.has(unit.name) ? [] : [`layout ${unit.name} is not published`];
     return known.has(ref) ? [] : [`unknown module reference: ${ref}`];
   });
 }

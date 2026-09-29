@@ -324,6 +324,27 @@ const DeleteIcon = (
   </svg>
 );
 
+// a padlock: the page is the platform's, frozen
+const LockIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <rect x="3.5"
+          y="7"
+          width="9"
+          height="6.5"
+          rx="1.2"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3" />
+    <path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3" />
+  </svg>
+);
+
+const LOCKED_TOOLTIP = 'The platform\'s page: it updates with the platform, so it cannot be edited, republished or deleted here';
+
 const PublishIcon = (
   <svg viewBox="0 0 16 16"
        aria-hidden="true">
@@ -390,9 +411,11 @@ function useFittingTags(labels: readonly string[]): { ref: (el: HTMLDivElement |
     if (!el) return;
     const widthOf = (selector: string) => [...el.querySelectorAll<HTMLElement>(selector)].map((tag) => tag.offsetWidth);
     const [live = 0] = widthOf('[data-tag-kind="live"]');
+    // the padlock of a frozen page sits before the live tag and takes its room from the drafts
+    const [lock = 0] = widthOf('[data-tag-kind="locked"]');
     const drafts = widthOf('[data-tag-kind="draft"]');
     const [more = 0] = widthOf('[data-tag-kind="more"]');
-    setShown(fittingTags({ room: el.clientWidth, gap: TAG_GAP, live, drafts, more }));
+    setShown(fittingTags({ room: el.clientWidth - (lock ? lock + TAG_GAP : 0), gap: TAG_GAP, live, drafts, more }));
   }, [el, width, key]);
   return { ref: setEl, shown };
 }
@@ -620,6 +643,8 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
 
   const { revisions, drafts } = versionsOf(entity);
   const live = entity.meta.live ?? null;
+  // a FROZEN page belongs to the platform (the workbench): it is opened and read, never changed
+  const locked = entity.meta.locked === true;
   // the folded row names the NEWEST drafts first — the ones most likely to be worked on
   const tagDrafts = [...drafts].reverse();
   const tags = useFittingTags(tagDrafts.map(draftLabel));
@@ -687,6 +712,13 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
           <div className="pages-panel__tags"
                ref={tags.ref}
                data-test-id="pages-route-tags">
+            {locked ? (
+              <span className="pages-panel__tag pages-panel__tag--locked"
+                    data-tag-kind="locked"
+                    data-tooltip={LOCKED_TOOLTIP}>
+                {LockIcon}
+              </span>
+            ) : null}
             {live !== null ? (
               <button type="button"
                       className="pages-panel__tag pages-panel__tag--published"
@@ -752,17 +784,19 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                 <span className={`pages-panel__tag pages-panel__tag--${status}`}>r{rev}</span>
                 <span className="pages-panel__row-note">{status}</span>
               </button>
-              <span className="pages-panel__row-actions"
-                    data-test-id="pages-row-actions">
-                <ActionIcon testId="pages-row-actions-duplicate"
-                            action="duplicate"
-                            label={`New draft from r${rev}`}
-                            tooltip={`New draft from r${rev} — it opens in a canvas for editing`}
-                            disabled={busy}
-                            onClick={() => createDraft.start!({ name: entity.name, fromRev: rev })}>
-                  {NewDraftIcon}
-                </ActionIcon>
-              </span>
+              {locked ? null : (
+                <span className="pages-panel__row-actions"
+                      data-test-id="pages-row-actions">
+                  <ActionIcon testId="pages-row-actions-duplicate"
+                              action="duplicate"
+                              label={`New draft from r${rev}`}
+                              tooltip={`New draft from r${rev} — it opens in a canvas for editing`}
+                              disabled={busy}
+                              onClick={() => createDraft.start!({ name: entity.name, fromRev: rev })}>
+                    {NewDraftIcon}
+                  </ActionIcon>
+                </span>
+              )}
             </div>
           ))}
           {drafts.map((draft) => (
@@ -838,19 +872,24 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
           <div className="pages-panel__row pages-panel__page-row"
                data-test-id="pages-page-row">
             <span className="pages-panel__row-label">
-              <span className="pages-panel__row-note">whole page</span>
+              {locked
+                ? <span className="pages-panel__row-note"
+                        data-tooltip={LOCKED_TOOLTIP}>the platform's page — updates with the platform</span>
+                : <span className="pages-panel__row-note">whole page</span>}
             </span>
-            <span className="pages-panel__row-actions"
-                  data-test-id="pages-row-actions">
-              <ActionIcon testId="pages-row-actions-delete-page"
-                          action="delete-page"
-                          label="Delete this page"
-                          tooltip="Delete the whole page with every revision and draft — asks to confirm first"
-                          disabled={busy}
-                          onClick={() => setConfirmingDelete(true)}>
-                {DeleteIcon}
-              </ActionIcon>
-            </span>
+            {locked ? null : (
+              <span className="pages-panel__row-actions"
+                    data-test-id="pages-row-actions">
+                <ActionIcon testId="pages-row-actions-delete-page"
+                            action="delete-page"
+                            label="Delete this page"
+                            tooltip="Delete the whole page with every revision and draft — asks to confirm first"
+                            disabled={busy}
+                            onClick={() => setConfirmingDelete(true)}>
+                  {DeleteIcon}
+                </ActionIcon>
+              </span>
+            )}
           </div>
           {publish.isError() && <div className="pages-panel__error">{publish.serverError.code}</div>}
           {publish.isSuccess() && !publish.serverData.ok && (

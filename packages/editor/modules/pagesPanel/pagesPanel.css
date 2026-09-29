@@ -190,6 +190,19 @@ button.pages-panel__tag:hover {
   background: #fdf3d0;
 }
 
+/* the platform's frozen page: a padlock, not a version */
+.pages-panel__tag--locked {
+  display: inline-flex;
+  align-items: center;
+  color: #52525b;
+  background: #ececee;
+}
+
+.pages-panel__tag--locked svg {
+  width: var(--distrojs-wb-icon-sm);
+  height: var(--distrojs-wb-icon-sm);
+}
+
 .pages-panel__tag--more {
   color: #52525b;
   background: #ececee;

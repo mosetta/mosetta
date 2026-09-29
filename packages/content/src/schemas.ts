@@ -89,6 +89,7 @@ export function createContentSchemas(z: typeof Z) {
     live: z.number().int().positive().nullable(),
     versions: z.record(z.string().regex(/^[1-9][0-9]*$/), revisionStatus),
     type: prefabType.optional(),
+    locked: z.boolean().optional(),
   });
 
   return { canonicalReference, entityName, revision, draftId, prefabType, revisionStatus, treeNode, pageDoc, prefabDoc, meta };

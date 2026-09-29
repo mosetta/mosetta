@@ -145,6 +145,26 @@ describe('@distrojs/content model', () => {
     expect(await repo.listDrafts('pages', 'home'), 'the published draft did not come back').toEqual([]);
   });
 
+  it('a FROZEN page is read, never changed: no draft, no publish, no delete — and nobody takes its route', async () => {
+    const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
+    const repo = new ContentRepository(transport);
+    const workbench = { ...page, id: 'workbench', pattern: '/workbench' };
+    await repo.publish('pages', 'workbench', await repo.create('pages', 'workbench', workbench));
+    const meta = await transport.read('pages/workbench/page.json');
+    await transport.write('pages/workbench/page.json', { ...meta, locked: true });
+
+    expect((await repo.load('pages', 'workbench')).doc.pattern, 'reading stays open').toBe('/workbench');
+    await rejects(() => repo.createDraft('pages', 'workbench'), 'LOCKED');
+    await rejects(() => repo.forkDraft('pages', 'workbench', workbench), 'LOCKED');
+    await rejects(() => repo.delete('pages', 'workbench'), 'LOCKED');
+    expect(transport.markers()).toEqual(['pages/published/%2Fworkbench~workbench~1']);
+
+    // another page may be drafted at the route, but not published there
+    const squatter = await repo.create('pages', 'squatter', { ...page, id: 'squatter', pattern: '/workbench' });
+    await rejects(() => repo.publish('pages', 'squatter', squatter), 'LOCKED');
+    expect(transport.markers(), 'the frozen page still owns its route').toEqual(['pages/published/%2Fworkbench~workbench~1']);
+  });
+
   it('runs the repository machine: create/list/loadDraft/saveDraft/publish/discard/delete on two axes', async () => {
     const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
     const repo = new ContentRepository(transport);

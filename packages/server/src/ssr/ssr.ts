@@ -22,10 +22,10 @@ import { DEFAULT_LANGUAGES, languageOfPath, parseLanguages } from '@distrojs/con
 import type { ILanguages } from '@distrojs/content/i18n';
 import { matchPattern, parsePattern } from '../Router';
 import type { IRouteMatch } from '@distrojs/core';
-import { expandUnits } from '@distrojs/content/units';
+import { expandUnits, prefabLoader } from '@distrojs/content/units';
 import { enrichArticleLists } from '@distrojs/content/articleLists';
 import { parsePublishedKey, PUBLISHED_PREFIX } from '@distrojs/content/paths';
-import type { IModuleTreeNodeDoc, IUnitSource } from '@distrojs/content/units';
+import type { IModuleTreeNodeDoc, IUnitRef, IUnitSource } from '@distrojs/content/units';
 import { collectBrowserBoot, catalogOf, catalogSlice, graphOf } from '../scriptEntries';
 import { collectSsrRefs, resolveClosure, isCssEntityId, isRuntimeSubstitutedId } from '../router/closure';
 import type { TCatalog } from '../scriptEntries';
@@ -404,7 +404,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       }
       // the draft embeds layouts LIVE: their published revision is read here, per request, the
       // same way the route strategy expands a live page (the preview shows what publish would)
-      const liveUnit = async (name: string): Promise<IUnitSource | null> => {
+      const livePage = async (name: string): Promise<IUnitSource | null> => {
         const metaRes = await content.get(metaPath('pages', name));
         if (!metaRes.ok) return null;
         const meta = (await metaRes.json()) as { live?: unknown };
@@ -434,6 +434,9 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       // the preview's address names a language like a live one does: the languages come from the
       // content config, read per request
       const languages = await content.get(CONFIG_PATH).then((r) => (r.ok ? r.json() : null)).then(parseLanguages).catch(() => DEFAULT_LANGUAGES);
+      // prefabs of the code distribution: read from its public base, as the route strategy does
+      const prefabs = prefabLoader(base);
+      const liveUnit = (unit: IUnitRef): Promise<IUnitSource | null> => (unit.source === 'pages' ? livePage(unit.name) : prefabs(unit.name));
       const expanded = (await expandUnits((await res.json()) as IModuleTreeNodeDoc, liveUnit)).doc;
       const stored = await enrichArticleLists(expanded, articles) as unknown as IPage;
       const route = routeOf(stored.pattern, previewUrl, languages);

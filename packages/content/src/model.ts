@@ -23,6 +23,12 @@ export interface IContentMeta {
   readonly versions: Record<string, RevisionStatus>;
   /** prefabs only: what the prefab is a template of (previously encoded in the file name) */
   readonly type?: PrefabType;
+  /**
+   * FROZEN by the platform (the workbench page of a platform project): no new draft, no publish,
+   * no delete — and no other page may publish under its route. Its content is a live reference, so
+   * it never needs editing; the platform's deploy changes what it becomes.
+   */
+  readonly locked?: boolean;
 }
 
 // ---- drafts ----------------------------------------------------------------------------------

@@ -25,7 +25,7 @@ import { draftRejection } from './policy';
 // isolatedModules refuses a value-import there (TS1272); di uses explicit tokens, no metadata
 import type { IContentTransport } from './transport';
 
-export type ContentErrorCode = 'NOT_FOUND' | 'ALREADY_EXISTS' | 'NO_REVISION' | 'NO_DRAFT' | 'CONFLICT' | 'MEDIA';
+export type ContentErrorCode = 'NOT_FOUND' | 'ALREADY_EXISTS' | 'NO_REVISION' | 'NO_DRAFT' | 'CONFLICT' | 'MEDIA' | 'LOCKED';
 
 export class ContentError extends Error {
   constructor(
@@ -114,7 +114,7 @@ export class ContentRepository {
    * with a conditional write, once a transport offers one.)
    */
   async saveDraft(kind: ContentKind, name: string, id: string, doc: unknown): Promise<void> {
-    await this.requireMeta(kind, name);
+    await this.requireUnlocked(kind, name);
     const stored = await this.transport.read(draftPath(kind, name, id));
     const rejection = stored == null
       ? `${kind}/${name} draft ${id} is gone (discarded or published)`
@@ -132,7 +132,7 @@ export class ContentRepository {
 
   /** copies a PUBLISHED version (default: live) into a fresh draft */
   async createDraft(kind: ContentKind, name: string, fromRev?: number): Promise<{ id: string; doc: unknown }> {
-    const meta = await this.requireMeta(kind, name);
+    const meta = await this.requireUnlocked(kind, name);
     const sourceRev = fromRev ?? meta.live;
     if (sourceRev == null || !meta.versions[String(sourceRev)]) {
       throw new ContentError('NO_REVISION', `${kind}/${name} has no published revision ${sourceRev ?? '(none)'}`);
@@ -149,7 +149,7 @@ export class ContentRepository {
    * button: the local working copy (undo stacks and lineage included) survives under its own id.
    */
   async forkDraft(kind: ContentKind, name: string, doc: unknown): Promise<{ id: string; doc: unknown }> {
-    await this.requireMeta(kind, name);
+    await this.requireUnlocked(kind, name);
     return this.putDraft(kind, name, doc as object);
   }
 
@@ -159,8 +159,9 @@ export class ContentRepository {
    * a published version is pure content.
    */
   async publish(kind: ContentKind, name: string, draftId: string): Promise<number> {
-    const meta = await this.requireMeta(kind, name);
+    const meta = await this.requireUnlocked(kind, name);
     const { doc } = await this.loadDraft(kind, name, draftId);
+    if (kind === 'pages') await this.refuseFrozenRoute(name, (doc as { pattern?: unknown }).pattern);
     const rev = (maxRevision(meta) ?? 0) + 1;
     // the version file first: the rev is unknown to the meta, so the store admits the write;
     // the meta write below is what makes it immutable
@@ -194,9 +195,28 @@ export class ContentRepository {
 
   /** removes the entity with its whole history (the provider deletes the entity folder) */
   async delete(kind: ContentKind, name: string): Promise<void> {
-    await this.requireMeta(kind, name);
+    await this.requireUnlocked(kind, name);
     await this.transport.delete(entityPath(kind, name));
     if (kind === 'pages') await this.syncMarkers(name, null);
+  }
+
+  /** the meta of an entity the editors may change — a frozen one answers LOCKED */
+  private async requireUnlocked(kind: ContentKind, name: string): Promise<IContentMeta> {
+    const meta = await this.requireMeta(kind, name);
+    if (meta.locked) throw new ContentError('LOCKED', `${kind}/${name} belongs to the platform and cannot be changed`);
+    return meta;
+  }
+
+  /** a frozen page's route is its own: another page publishing under it would take its place */
+  private async refuseFrozenRoute(name: string, pattern: unknown): Promise<void> {
+    if (typeof pattern !== 'string') return;
+    const holders = (await this.transport.keys(PUBLISHED_PREFIX))
+      .map((key) => parsePublishedKey(key.slice(PUBLISHED_PREFIX.length)))
+      .filter((route) => route !== null && route.pattern === pattern && route.name !== name);
+    for (const route of holders) {
+      const meta = (await this.transport.read(metaPath('pages', route!.name))) as IContentMeta | null;
+      if (meta?.locked) throw new ContentError('LOCKED', `${pattern} belongs to the platform's page ${route!.name}`);
+    }
   }
 
   private async requireMeta(kind: ContentKind, name: string): Promise<IContentMeta> {

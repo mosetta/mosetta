@@ -59,6 +59,11 @@ import {
   IDockSettings,
 } from './dockCommon';
 
+// A panel names its child by the id the dock's document gave it. Inside a live unit (the
+// platform's workbench is a prefab embedded in the project's page) every block id carries the
+// embedding node's prefix (`<node>/<id>`), so children are compared by their LOCAL id.
+const localIdOf = (id: string): string => id.slice(id.lastIndexOf('/') + 1);
+
 const DIRECTION = { left: 'left', right: 'right', bottom: 'below', center: 'within' } as const;
 // sane default proportions for side groups (the user's drag overrides persist anyway)
 const SIDE_SIZE: Partial<Record<keyof typeof DIRECTION, { initialWidth?: number; initialHeight?: number }>> = {
@@ -646,7 +651,7 @@ function usePanelContent(panelId: string, params: IPanelParams): ReactNode {
   const childId = params.child
     ?? (params.slot === 'empty' ? emptyChild : panels.find((p) => p.id === params.slot)?.child)
     ?? panels.find((p) => p.id === panelId)?.child;
-  return entries.find((entry) => entry.node.id === childId)?.child ?? null;
+  return entries.find((entry) => localIdOf(entry.node.id) === childId)?.child ?? null;
 }
 
 function PanelContent({ params, api }: IDockviewPanelProps<IPanelParams>) {
@@ -677,7 +682,7 @@ function PanelContent({ params, api }: IDockviewPanelProps<IPanelParams>) {
 function EmptyWatermark(_props: IWatermarkPanelProps) {
   const entries = useChildEntries();
   const { emptyChild } = useSettings<IDockSettings>();
-  const content = entries.find((entry) => entry.node.id === emptyChild)?.child ?? null;
+  const content = entries.find((entry) => localIdOf(entry.node.id) === emptyChild)?.child ?? null;
   return (
     <div className="dock-empty"
          data-test-id="dock-empty">
@@ -702,7 +707,7 @@ function TabRowActions({ group }: IDockviewHeaderActionsProps) {
     return rowScope;
   });
   useEffect(() => () => di.disposeScope(scope), [di, scope]);
-  const content = entries.find((entry) => entry.node.id === tabActionsChild)?.child ?? null;
+  const content = entries.find((entry) => localIdOf(entry.node.id) === tabActionsChild)?.child ?? null;
   return (
     <ProvideDiScope scope={scope}>
       <div className="dock-tab-actions">{content}</div>
@@ -745,7 +750,7 @@ export default defineComponentModule<IDockSettings>({
     useEffect(() => {
       const refs = new Map<string, string>();
       for (const p of panels) {
-        const entry = entries.find((e) => e.node.id === p.child);
+        const entry = entries.find((e) => localIdOf(e.node.id) === p.child);
         if (entry) refs.set(p.id, entry.node.reference);
       }
       manager.declareRefs(refs);
