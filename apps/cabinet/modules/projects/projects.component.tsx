@@ -167,11 +167,14 @@ function SiteCard({ site }: { site: IProject }) {
         <Mosaic seed={site.subdomain}
                 size={44} />
         <div className="cab-card__title">
-          <h2 className="cab-card__name">{site.subdomain}</h2>
+          <div className="cab-card__name-row">
+            <h2 className="cab-card__name">{site.subdomain}</h2>
+            <span className="cab-chip">{site.role}</span>
+          </div>
           <span className="cab-card__host">{site.host}</span>
         </div>
-        <span className={`cab-chip${live ? ' cab-chip--live' : ''}`}>{live ? site.role : STATUS_LABEL[site.status]}</span>
       </div>
+      {!live && <p className="cab-card__status">{STATUS_LABEL[site.status]}</p>}
       {published && (
         <p className="cab-card__note">Published at <span className="cab-mono">{published}</span></p>
       )}

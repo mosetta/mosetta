@@ -10,8 +10,8 @@
   --cab-bare: #e3e7f1;
   --cab-accent: #2f5bea;
   --cab-accent-ink: #ffffff;
-  --cab-live: #0d8a80;
-  --cab-live-soft: #dcf3f0;
+  --cab-pending: #9a6400;
+  --cab-pending-soft: #fdf1d6;
   --cab-danger: #c2382b;
   --cab-display: 'Bricolage Grotesque', ui-sans-serif, system-ui, sans-serif;
   --cab-body: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -291,7 +291,15 @@
   flex: 1;
 }
 
+.cab-card__name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .cab-card__name {
+  min-width: 0;
   margin: 0;
   overflow: hidden;
   font: 650 22px/1.15 var(--cab-display);
@@ -310,8 +318,7 @@
 
 .cab-chip {
   flex: none;
-  align-self: flex-start;
-  padding: 3px 9px;
+  padding: 2px 8px;
   border-radius: 999px;
   background: var(--cab-bare);
   color: var(--cab-muted);
@@ -319,9 +326,15 @@
   font-weight: 600;
 }
 
-.cab-chip--live {
-  background: var(--cab-live-soft);
-  color: var(--cab-live);
+.cab-card__status {
+  align-self: flex-start;
+  margin: -4px 0 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--cab-pending-soft);
+  color: var(--cab-pending);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .cab-card__note {
