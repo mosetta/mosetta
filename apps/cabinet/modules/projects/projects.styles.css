@@ -19,3 +19,12 @@
 .cab-signin { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
 .cab-rewrites summary { cursor: pointer; color: #3f3f46; }
 .cab-rewrites textarea { width: 100%; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px solid #e4e4e7; border-radius: 8px; padding: 8px; margin-top: 8px; box-sizing: border-box; }
+.cab-link { color: #3f3f46; font-size: 14px; }
+.cab-new { display: flex; flex-direction: column; gap: 6px; border: 1px dashed #d4d4d8; border-radius: 12px; padding: 16px 20px; }
+.cab-new__label { font-weight: 600; }
+.cab-new__row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cab-new p { margin: 0; }
+.cab-input { height: 36px; padding: 0 10px; border: 1px solid #d4d4d8; border-radius: 8px; font: inherit; min-width: 0; width: 200px; }
+.cab-input:disabled { background: #f4f4f5; }
+.cab-button { border: 0; cursor: pointer; font: inherit; }
+.cab-button:disabled { opacity: .5; cursor: default; }

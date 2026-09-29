@@ -1,6 +1,7 @@
 {
-  // The cabinet: the platform's own tenant, an ordinary project Worker on the platform's apex.
-  // No privilege — it reads the projects through their public description endpoint.
+  // The cabinet: the platform's own tenant, a project Worker on the platform's apex. Its one
+  // difference from any project: the Worker answers the signed-in person's projects and creates
+  // new ones (/__distrojs__/projects) — the registry and the store template below make it so.
   "name": "distro-cabinet",
   "main": "../../packages/cloudflare/src/worker.ts",
   "compatibility_date": "2026-09-15",
@@ -26,10 +27,16 @@
     "PUBLIC_ORIGIN": "https://mosetta.org",
     "EDIT_PAGES": "/workbench",
     "AUTH_ORIGIN": "https://auth.mosetta.org",
-    "EDITORS": "JohnSutray"
+    "EDITORS": "JohnSutray",
+    "PLATFORM_DOMAIN": "mosetta.org",
+    // new projects: their addresses go under this domain, their content is copied from this project
+    "PROJECTS_DOMAIN": "mosetta.app",
+    "TEMPLATE_PROJECT": "template"
   },
   // secrets (wrangler secret put): PROVIDERS (the registry — .distrojs/providers.json, folders of
-  // the platform buckets under cabinet/), SESSION_SECRET (the platform session key)
+  // the platform buckets under cabinet/), SESSION_SECRET (the platform session key),
+  // PLATFORM_PROVIDERS (the shared Worker's store template — apps/platform/.distrojs/platform-stores.json;
+  // new projects' content is written through it)
   "observability": {
     "enabled": true
   }
