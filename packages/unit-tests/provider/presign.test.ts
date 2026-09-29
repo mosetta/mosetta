@@ -11,7 +11,7 @@ const at = new Date('2026-09-29T10:00:00Z');
 const headers = { 'content-type': 'video/mp4', 'content-length': '1234', 'cache-control': 'public, max-age=31536000, immutable' };
 
 async function presigned() {
-  return presignUrl({ method: 'PUT', url: 'https://r2.example/distro-cdn/projects/p1/media/2026/09/a-clip.mp4', credentials, headers, expiresSeconds: 900, now: at });
+  return presignUrl({ method: 'PUT', url: 'https://r2.example/mosetta-cdn/projects/p1/media/2026/09/a-clip.mp4', credentials, headers, expiresSeconds: 900, now: at });
 }
 const put = (url: string, h: Record<string, string> = headers, method = 'PUT') => new Request(url, { method, headers: h });
 
@@ -35,10 +35,10 @@ describe('presigned addresses', () => {
   });
 
   it('a handle signs only for a credentialed store it may write', async () => {
-    const writable = new ProviderHandle({ name: 'm', store: 'media', intent: 'read-write', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'distro-cdn', prefix: 'projects/p1/', credentials } });
+    const writable = new ProviderHandle({ name: 'm', store: 'media', intent: 'read-write', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'mosetta-cdn', prefix: 'projects/p1/', credentials } });
     const url = new URL(await writable.presignPut('media/x.mp4', { 'content-type': 'video/mp4' }, 60));
-    expect(url.pathname).toBe('/distro-cdn/projects/p1/media/x.mp4');
-    const readOnly = new ProviderHandle({ name: 'm', store: 'media', intent: 'read', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'distro-cdn', credentials } });
+    expect(url.pathname).toBe('/mosetta-cdn/projects/p1/media/x.mp4');
+    const readOnly = new ProviderHandle({ name: 'm', store: 'media', intent: 'read', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'mosetta-cdn', credentials } });
     expect(() => readOnly.presignPut('media/x.mp4', {}, 60)).toThrow();
     await expect(presignUrl({ method: 'PUT', url: 'https://r2.example/b/k', credentials, expiresSeconds: 99_999 })).rejects.toThrow(/expiry/);
   });

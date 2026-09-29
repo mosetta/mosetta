@@ -6,7 +6,7 @@
     "connector": {
       "transport": "s3",
       "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
-      "bucket": "distro-projects",
+      "bucket": "mosetta-projects",
       "prefix": "{contentPrefix}",
       "credentials": {
         "accessKeyId": "<R2_ACCESS_KEY_ID>",
@@ -30,7 +30,7 @@
     "connector": {
       "transport": "s3",
       "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
-      "bucket": "distro-fluencypal-private",
+      "bucket": "mosetta-private",
       "prefix": "platform/",
       "credentials": {
         "accessKeyId": "<R2_ACCESS_KEY_ID>",
@@ -54,7 +54,7 @@
     "connector": {
       "transport": "s3",
       "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
-      "bucket": "distro-cdn",
+      "bucket": "mosetta-cdn",
       "prefix": "projects/{projectId}/",
       "credentials": {
         "accessKeyId": "<R2_ACCESS_KEY_ID>",

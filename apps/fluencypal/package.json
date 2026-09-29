@@ -2,15 +2,13 @@
   "name": "@mosetta/fluencypal",
   "version": "0.0.1",
   "private": true,
-  "description": "FluencyPal blog: the first hosted mosetta application (Cloudflare Workers + R2)",
+  "description": "FluencyPal blog: a project of the mosetta platform \u2014 the local copy its pages are developed in",
   "exports": {
     ".": "./mosetta.json"
   },
   "scripts": {
     "dev": "node ../../packages/cli/bin/mosetta.mjs dev --root . --write",
-    "build": "node ../../packages/cli/bin/mosetta.mjs build --root .",
-    "deploy": "node ../../packages/cli/bin/mosetta.mjs deploy --root .",
-    "typecheck": "tsc --noEmit"
+    "build": "node ../../packages/cli/bin/mosetta.mjs build --root ."
   },
   "dependencies": {
     "@mosetta/blog-kit": "workspace:*",

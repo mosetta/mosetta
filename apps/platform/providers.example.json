@@ -15,7 +15,7 @@
     "connector": {
       "transport": "s3",
       "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
-      "bucket": "distro-cdn",
+      "bucket": "mosetta-cdn",
       "prefix": "platform/",
       "credentials": {
         "accessKeyId": "<R2_ACCESS_KEY_ID>",
@@ -30,7 +30,7 @@
     "connector": {
       "transport": "s3",
       "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
-      "bucket": "distro-fluencypal-private",
+      "bucket": "mosetta-private",
       "prefix": "platform/",
       "credentials": {
         "accessKeyId": "<R2_ACCESS_KEY_ID>",

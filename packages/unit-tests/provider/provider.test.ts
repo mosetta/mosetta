@@ -139,7 +139,7 @@ describe('handle: connector URLs and refusal of unsupported operations', () => {
   it('a key prefix folds one bucket into per-project folders: keys go in prefixed, listings come back bare', async () => {
     const shared: IProvider = {
       name: 'cdn', store: 'public-code', intent: 'read-write',
-      connector: { transport: 's3', endpoint: 'https://acc.r2.cloudflarestorage.com/', bucket: 'distro-cdn', prefix: 'fluencypal/' },
+      connector: { transport: 's3', endpoint: 'https://acc.r2.cloudflarestorage.com/', bucket: 'mosetta-cdn', prefix: 'fluencypal/' },
     };
     const urls: string[] = [];
     const listing = '<?xml version="1.0"?><ListBucketResult><Contents><Key>fluencypal/modules/a.js</Key>'
@@ -149,7 +149,7 @@ describe('handle: connector URLs and refusal of unsupported operations', () => {
       return Promise.resolve(new Response(listing, { status: 200 }));
     }) as typeof fetch;
     const handle = new ProviderManager([shared], fetchImpl).pick('public-code', 'put', 'list')!;
-    expect(handle.urlFor('modules/a.js')).toBe('https://acc.r2.cloudflarestorage.com/distro-cdn/fluencypal/modules/a.js');
+    expect(handle.urlFor('modules/a.js')).toBe('https://acc.r2.cloudflarestorage.com/mosetta-cdn/fluencypal/modules/a.js');
     // put stores the type and the cache policy with the object — a CDN in front serves them back
     const seen: Record<string, string>[] = [];
     const putFetch = ((_: RequestInfo | URL, init?: RequestInit) => {
@@ -166,7 +166,7 @@ describe('handle: connector URLs and refusal of unsupported operations', () => {
     // the prefix is a folder: it must end with a slash, and an empty one is dropped
     expect(parseProviders([{ ...shared, connector: { ...shared.connector, prefix: 'nope' } }])).toEqual([]);
     expect(parseProviders([{ ...shared, connector: { ...shared.connector, prefix: '' } }])[0].connector)
-      .toEqual({ transport: 's3', endpoint: 'https://acc.r2.cloudflarestorage.com/', bucket: 'distro-cdn' });
+      .toEqual({ transport: 's3', endpoint: 'https://acc.r2.cloudflarestorage.com/', bucket: 'mosetta-cdn' });
   });
 });
 
