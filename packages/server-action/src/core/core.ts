@@ -18,6 +18,12 @@ export const EXECUTION_ENV_TOKEN = new SingleDiToken<ExecutionEnv>('EXECUTION_EN
 // an action that cares injects CALLER_TOKEN; most never do.
 export const IDENTITY_HEADER = 'x-distrojs-identity';
 
+// The boundary's own CREDENTIAL: the session cookie the platform's Worker signs and reads. Code
+// inside learns WHO through the identity header, never holds the key itself: the runner drops
+// this cookie from every request it hands an isolate, and any Set-Cookie of it from an isolate's
+// answer. Every other cookie is the project's own and passes both ways.
+export const SESSION_COOKIE = 'distrojs-session';
+
 export interface ICaller {
   /** the sign-in strategy that vouched (`github`) */
   readonly via: string;

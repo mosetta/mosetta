@@ -8,6 +8,7 @@ import {
   UNIVERSAL_GLUE_SOURCE,
 } from '@distrojs/router/core';
 import { parseTar } from '@distrojs/tar';
+import { SESSION_COOKIE } from '@distrojs/server-action/core';
 import {
   capabilityView,
   effectiveMode,
@@ -141,15 +142,34 @@ class StoreResolver {
 interface ICachedRouter { epoch: string; isolateName: string; code: string }
 
 /**
- * The headers an isolate sees: the request's, WITHOUT its cookies. Cookies are the browser's
- * credentials for the host — the platform session among them — and code that runs in an isolate
- * (a router, a render, a module's server action) has no business holding them: who the caller is
- * arrives verified in the identity header the trust boundary sets.
+ * The headers an isolate sees: the request's, WITHOUT the platform's session cookie. That cookie
+ * is a key — code that runs in an isolate (a router, a render, a module's server action) could
+ * carry it off and act as the visitor anywhere it is good; who the caller is arrives verified in
+ * the identity header the trust boundary sets. The project's own cookies pass: they are its
+ * business.
  */
 function inwardHeaders(from: Headers): Headers {
   const headers = new Headers(from);
-  headers.delete('cookie');
+  const kept = (from.get('cookie') ?? '').split(';').map((part) => part.trim())
+    .filter((part) => part && part.split('=', 1)[0].trim() !== SESSION_COOKIE);
+  if (kept.length) headers.set('cookie', kept.join('; '));
+  else headers.delete('cookie');
   return headers;
+}
+
+/**
+ * An isolate's answer as it leaves the runner: without any Set-Cookie of the platform's session
+ * cookie — only the trust boundary mints, clears or replaces it. Under a shared parent domain a
+ * project could otherwise overwrite the platform's session, or toss one onto its neighbours.
+ */
+function outward(response: Response): Response {
+  const cookies = response.headers.getSetCookie();
+  const ours = (line: string): boolean => line.split(';', 1)[0].split('=', 1)[0].trim() === SESSION_COOKIE;
+  if (!cookies.some(ours)) return response;
+  const headers = new Headers(response.headers);
+  headers.delete('set-cookie');
+  for (const line of cookies) if (!ours(line)) headers.append('set-cookie', line);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
 /**
@@ -241,6 +261,10 @@ export class RenderWorker {
    * real Worker Loader refuses to carry it, so a host that forgets fails loudly, never leaks.
    */
   async fetch(request: Request, _env?: IRenderEnv, grant?: TCapabilityGrant): Promise<Response> {
+    return outward(await this.serve(request, grant));
+  }
+
+  private async serve(request: Request, grant?: TCapabilityGrant): Promise<Response> {
     const granting: TCapabilityGrant = grant ?? ((g) => new StoreCapabilityCore(g, this.fetchImpl));
     const { pathname } = new URL(request.url);
     // socket readiness — answered by the runner itself (the router may not even be fetchable yet)
@@ -282,7 +306,7 @@ export class RenderWorker {
     }
 
     // the router gets the request BODYLESS — the body flows only into the target isolate — and,
-    // like every isolate, WITHOUT cookies (see inwardHeaders)
+    // like every isolate, without the session cookie (see inwardHeaders)
     const verdictRes = await router.fetch(new Request(request.url, { method: request.method, headers: inwardHeaders(request.headers) }));
     let verdict;
     try {

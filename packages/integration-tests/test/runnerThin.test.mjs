@@ -34,7 +34,7 @@ const state = {
       // the providers the router SEES go on into a target's data — an action writes, a render reads
       if (url.pathname === '/action') return json({ v: 1, isolate: { cacheId: 'sa:probe', modules: { 'module.js': { store: 'provider-private', path: 'probe.js' } }, data: { PROVIDERS: env.PROVIDERS } } });
       if (url.pathname === '/render') return json({ v: 1, isolate: { cacheId: 'shell:probe:1', modules: { 'module.js': { store: 'provider-private', path: 'probe.js' } }, data: { PROVIDERS: env.PROVIDERS } } });
-      if (url.pathname === '/headers') return json({ v: 1, isolate: { cacheId: 'headers', modules: { 'module.js': { store: 'provider-private', path: 'headers.js' } }, data: { ROUTER_SAW_COOKIE: request.headers.has('cookie') } } });
+      if (url.pathname === '/headers') return json({ v: 1, isolate: { cacheId: 'headers', modules: { 'module.js': { store: 'provider-private', path: 'headers.js' } }, data: { ROUTER_SAW_COOKIE: request.headers.get('cookie') } } });
       if (url.pathname === '/badv') return json({ nonsense: true });
       if (url.pathname === '/boom') throw new Error('router exploded');
       return json({ v: 1, respond: { status: 404, body: 'none' } });
@@ -56,7 +56,11 @@ const state = {
   // what a target isolate is handed of the request's headers
   headers: `export default {
     async fetch(request, env) {
-      return new Response(JSON.stringify({ routerSawCookie: env.ROUTER_SAW_COOKIE, cookie: request.headers.get('cookie'), identity: request.headers.get('x-test-identity') }));
+      // and an answer that tries to set the platform's session cookie beside one of its own
+      const headers = new Headers();
+      headers.append('set-cookie', 'distrojs-session=forged; Domain=mosetta.org; Path=/');
+      headers.append('set-cookie', 'theme=dark; Path=/');
+      return new Response(JSON.stringify({ routerSawCookie: env.ROUTER_SAW_COOKIE, cookie: request.headers.get('cookie'), identity: request.headers.get('x-test-identity') }), { headers });
     },
   };`,
   echo: `export default {
@@ -274,9 +278,16 @@ describe('thin runner', () => {
     expect(routerEnv.PROVIDERS[0].intent, 'and a read-only one').toBe('read');
   });
 
-  it('no cookie reaches an isolate — the router or the target — while other headers do', async () => {
-    const res = await call('/headers', { headers: { cookie: 'distrojs-session=platform-wide-token', 'x-test-identity': 'kept' } });
-    expect(await res.json()).toEqual({ routerSawCookie: false, cookie: null, identity: 'kept' });
+  it('the session cookie reaches no isolate — the router or the target — while the project\'s own cookies do', async () => {
+    const res = await call('/headers', { headers: { cookie: 'theme=dark; distrojs-session=platform-wide-token; cart=1', 'x-test-identity': 'kept' } });
+    expect(await res.json()).toEqual({ routerSawCookie: 'theme=dark; cart=1', cookie: 'theme=dark; cart=1', identity: 'kept' });
+    const alone = await call('/headers', { headers: { cookie: 'distrojs-session=platform-wide-token' } });
+    expect((await alone.json()).cookie, 'nothing left: no cookie header at all').toBeNull();
+  });
+
+  it('an isolate cannot set the session cookie; its own cookies go out', async () => {
+    const res = await call('/headers');
+    expect(res.headers.getSetCookie()).toEqual(['theme=dark; Path=/']);
   });
 
   it('two projects on one host never share an isolate: the scope is part of every isolate name', async () => {
