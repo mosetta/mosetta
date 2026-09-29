@@ -29,21 +29,18 @@ export interface ICaller {
   readonly via: string;
   readonly login: string;
   readonly email?: string;
-  /** the session token itself — for calling other platform hosts as this person */
-  readonly token?: string;
 }
 
 /** the header's JSON as a caller, or null: absent, malformed, or not naming a login */
 export function parseCaller(header: string | null | undefined): ICaller | null {
   if (!header) return null;
   try {
-    const raw = JSON.parse(header) as { via?: unknown; login?: unknown; email?: unknown; token?: unknown };
+    const raw = JSON.parse(header) as { via?: unknown; login?: unknown; email?: unknown };
     if (typeof raw?.login !== 'string' || !raw.login || typeof raw.via !== 'string' || !raw.via) return null;
     return {
       via: raw.via,
       login: raw.login,
       ...(typeof raw.email === 'string' ? { email: raw.email } : {}),
-      ...(typeof raw.token === 'string' ? { token: raw.token } : {}),
     };
   } catch {
     return null;
