@@ -19,6 +19,8 @@ export function createContentSchemas(z: typeof Z) {
   const revision = z.number().int().positive();
   const draftId = z.string().regex(DRAFT_ID_RE, 'expected a draft id (lowercase alphanumeric/hyphen)');
   const prefabType = z.enum(['page', 'unit']);
+  // what an editing action is about: a page, or a prefab (edited in a page's shape)
+  const contentKind = z.enum(['pages', 'prefabs']);
   const revisionStatus = z.enum(['published', 'archived']);
   const settings = z.record(z.string(), z.unknown());
 
@@ -52,6 +54,14 @@ export function createContentSchemas(z: typeof Z) {
     category: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,47}$/, 'category: lowercase letters, digits, - and _').optional(),
   });
 
+  // a prefab's open field: which block's which setting an instance sets, and what its form says
+  const prefabField = z.object({
+    node: z.string().min(1).max(200),
+    setting: z.string().regex(/^[A-Za-z][A-Za-z0-9]*$/, 'a setting name'),
+    label: z.string().min(1).max(100),
+  });
+  const prefabFields = z.array(prefabField).max(50);
+
   const pageBody = z.object({
     id: z.string().min(1),
     reference: canonicalReference,
@@ -62,6 +72,8 @@ export function createContentSchemas(z: typeof Z) {
     settings: settings.optional(),
     children: z.array(treeNode),
     ssr: z.boolean().optional(),
+    // a prefab opened in the editor travels in a page's shape, its open fields along
+    fields: prefabFields.optional(),
   });
 
   const pageAction = z.object({
@@ -82,9 +94,12 @@ export function createContentSchemas(z: typeof Z) {
 
   const prefabDoc = z.object({
     root: treeNode,
+    fields: prefabFields.optional(),
     attributes: z.record(z.string(), z.unknown()).optional(),
     devOnly: z.boolean().optional(),
     ...draftFields,
+    history: pageDoc.shape.history,
+    redo: pageDoc.shape.redo,
   });
 
   const meta = z.object({
@@ -94,7 +109,7 @@ export function createContentSchemas(z: typeof Z) {
     locked: z.boolean().optional(),
   });
 
-  return { canonicalReference, entityName, revision, draftId, prefabType, revisionStatus, treeNode, pageDoc, prefabDoc, meta };
+  return { canonicalReference, entityName, revision, draftId, prefabType, contentKind, revisionStatus, treeNode, pageDoc, prefabDoc, meta };
 }
 
 export type ContentSchemas = ReturnType<typeof createContentSchemas>;

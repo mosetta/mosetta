@@ -9,6 +9,8 @@ import {
   expandUnits,
   expandUnitsFrom,
   localIdOf,
+  pageAsPrefab,
+  prefabAsPage,
   prefabLoader,
   prefabReference,
   projectNamespaceOf,
@@ -113,6 +115,32 @@ describe('expandUnitsFrom: the preview realm re-expands a raw document from rend
     expect(re.children.map((c) => c.id)).toEqual(['node-1/header', 'node-1/wrap', 'node-1/footer']);
     expect(re.children[0].settings).toEqual({ text: 'typed' });
     expect(re.children[1].children[0].children.map((c) => c.id)).toEqual(['node-2', 'node-5']);
+  });
+});
+
+describe('a prefab in the editor: a page\'s shape and back', () => {
+  it('opens as a page whose root is its root, and is stored as the prefab it was', () => {
+    const draft = {
+      root: blogFrame(),
+      fields: [{ node: 'header', setting: 'text', label: 'Header' }],
+      seq: 4,
+      createdAt: '2026-09-30T10:00:00.000Z',
+      baseRev: 2,
+    };
+    const page = prefabAsPage(draft);
+    expect(page.id).toBe('frameRoot');
+    expect(page.pattern, 'previewed at the site\'s root').toBe('/');
+    expect(page.children.map((c) => c.id)).toEqual(['header', 'wrap', 'footer']);
+    expect(page.fields).toEqual(draft.fields);
+    expect(page.seq).toBe(4);
+    expect(pageAsPrefab(page), 'the round trip loses nothing and adds nothing').toEqual(draft);
+  });
+
+  it('what a page alone has — its route, its head — never reaches the prefab', () => {
+    const page = { ...prefabAsPage({ root: blogFrame() }), meta: { title: 'x' }, fallback: TEXT };
+    const back = pageAsPrefab(page);
+    expect(Object.keys(back)).toEqual(['root']);
+    expect(Object.keys(back.root).sort()).toEqual(['children', 'id', 'reference']);
   });
 });
 

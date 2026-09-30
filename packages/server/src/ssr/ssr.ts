@@ -22,10 +22,10 @@ import { DEFAULT_LANGUAGES, languageOfPath, parseLanguages } from '@mosetta/cont
 import type { ILanguages } from '@mosetta/content/i18n';
 import { matchPattern, parsePattern } from '../Router';
 import type { IRouteMatch } from '@mosetta/core';
-import { contentPrefabLoader, expandUnits, prefabLoader, projectNamespaceOf } from '@mosetta/content/units';
+import { contentPrefabLoader, expandUnits, prefabAsPage, prefabLoader, projectNamespaceOf } from '@mosetta/content/units';
 import { enrichArticleLists } from '@mosetta/content/articleLists';
 import { parsePublishedKey, PUBLISHED_PREFIX } from '@mosetta/content/paths';
-import type { IModuleTreeNodeDoc, IUnitRef, IUnitSource } from '@mosetta/content/units';
+import type { IModuleTreeNodeDoc, IPrefabDoc, IUnitRef, IUnitSource } from '@mosetta/content/units';
 import { collectBrowserBoot, catalogOf, catalogSlice, graphOf } from '../scriptEntries';
 import { collectSsrRefs, resolveClosure, isCssEntityId, isRuntimeSubstitutedId } from '../router/closure';
 import type { TCatalog } from '../scriptEntries';
@@ -458,7 +458,10 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       // a library's prefabs come from the code distribution's public base, as the route strategy reads them
       const prefabs = prefabLoader(base);
       const liveUnit = (unit: IUnitRef): Promise<IUnitSource | null> => (unit.namespace === namespace ? ownPrefab(unit.name) : prefabs(unit));
-      const expanded = (await expandUnits((await res.json()) as IModuleTreeNodeDoc, liveUnit)).doc;
+      // a prefab previews as a page whose root is its own
+      const read = (await res.json()) as unknown;
+      const draftDoc = (target.kind === 'prefabs' ? prefabAsPage(read as IPrefabDoc) : read) as IModuleTreeNodeDoc;
+      const expanded = (await expandUnits(draftDoc, liveUnit)).doc;
       const stored = await enrichArticleLists(expanded, articles) as unknown as IPage;
       const route = routeOf(stored.pattern, previewUrl, languages);
       // an EDITABLE preview (the canvas names the agent it wants) carries that agent as an extra

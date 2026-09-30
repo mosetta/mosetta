@@ -1,4 +1,5 @@
-// The address-bar codec for open canvases: `?canvas=<tabId>__<page>__<draftId>~…`. The address
+// The address-bar codec for open canvases: `?canvas=<tabId>__<page>__<draftId>~…` (a prefab's
+// entry names it `prefab.<name>`). The address
 // is USER-VISIBLE state — hand-mangled values must degrade to "that entry stays closed", never
 // to a broken workbench.
 import { describe, expect, it } from 'vitest';
@@ -12,6 +13,16 @@ describe('open-canvas address codec', () => {
     ];
     const wire = serializeOpenCanvases(entries);
     expect(wire).toBe('canvas__home__4a1b2c3d-0e5f-4a6b-8c7d-9e0f1a2b3c4d~component:1__sandbox__workbench-draft');
+    expect(parseOpenCanvases(wire)).toEqual(entries);
+  });
+
+  it('a prefab\'s canvas names the prefab, and comes back as one', () => {
+    const entries = [
+      { tabId: 'canvas', page: 'blogFrame', draftId: 'f00dbabe-1234', kind: 'prefabs' as const },
+      { tabId: 'component:1', page: 'home', draftId: 'd00dfeed-5678' },
+    ];
+    const wire = serializeOpenCanvases(entries);
+    expect(wire).toBe('canvas__prefab.blogFrame__f00dbabe-1234~component:1__home__d00dfeed-5678');
     expect(parseOpenCanvases(wire)).toEqual(entries);
   });
 

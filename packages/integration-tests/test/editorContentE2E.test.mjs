@@ -1,7 +1,8 @@
 // Editor content API e2e: the REAL @mosetta/editor content server module runs in a
 // workerd Worker Loader isolate and drives the full revision lifecycle against the dev provider:
 //   catalog → createPage → saveDraft (soft warnings) → publish (strict) → immutability → createDraft →
-//   re-publish/archive → pattern-conflict rejection → discard → delete → prefab cycle.
+//   re-publish/archive → pattern-conflict rejection → discard → delete → prefab cycle (the same
+//   actions with kind: 'prefabs').
 // Root = the editorapp fixture (the editor is its devLibrary), contentRoot = temp dir (empty content store).
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -175,16 +176,27 @@ describe('editor content API e2e (real workerd)', () => {
     expect(pages.pages[0].drafts, 'the listing carries the draft summaries (none left here)').toEqual([]);
   });
 
-  it('runs the prefab lifecycle with type in the meta', async () => {
-    // prefab lifecycle (same machine, type in the meta)
-    const prefab = { root: { id: 'p1', reference: CMP_REF, children: [] } };
-    const prefabDraftId = (await ok('createPrefab', { name: 'promo', type: 'unit', prefab })).draftId;
-    expect((await ok('publishPrefab', { name: 'promo', draftId: prefabDraftId })).live).toBe(1);
-    const loadedPrefab = await ok('loadPrefab', { name: 'promo' });
-    expect(loadedPrefab.prefab.doc, 'published prefab is pure content').toEqual(prefab);
-    expect(loadedPrefab.prefab.meta.type).toBe('unit');
+  it('runs the prefab lifecycle through the same actions: edited as a page, stored as a prefab', async () => {
+    // the editor edits a prefab in a page's shape (its root as the page's root); the store keeps a prefab
+    const asPage = { id: 'p1', reference: CMP_REF, pattern: '/', children: [], fields: [{ node: 'p1', setting: 'text', label: 'Text' }] };
+    const prefabDraftId = (await ok('createPage', { name: 'promo', page: asPage, kind: 'prefabs' })).draftId;
+    const draftOnDisk = readDisk('prefabs', 'promo', 'drafts', `${prefabDraftId}.json`);
+    expect(draftOnDisk.root, 'stored as a prefab: the root, no route').toEqual({ id: 'p1', reference: CMP_REF, children: [] });
+    expect(draftOnDisk.fields).toEqual(asPage.fields);
+    expect((await ok('publishPage', { name: 'promo', draftId: prefabDraftId, kind: 'prefabs' })).live).toBe(1);
+    expect(readDisk('prefabs', 'promo', 'versions', '1.json'), 'the published prefab is pure content')
+      .toEqual({ root: { id: 'p1', reference: CMP_REF, children: [] }, fields: asPage.fields });
     expect(readDisk('prefabs', 'promo', 'prefab.json')).toEqual({ live: 1, versions: { 1: 'published' }, type: 'unit' });
-    const prefabs = await ok('listPrefabs', {});
-    expect(prefabs.prefabs.map((p) => p.name)).toEqual(['promo']);
+    const loaded = await ok('loadPage', { name: 'promo', kind: 'prefabs' });
+    expect(loaded.page.doc, 'loaded back in a page\'s shape').toEqual(asPage);
+    const prefabs = await ok('listPages', { kind: 'prefabs' });
+    expect(prefabs.pages.map((p) => [p.name, p.livePattern])).toEqual([['promo', null]]);
+    expect((await ok('listPages', {})).pages.map((p) => p.name), 'the pages listing knows no prefab').not.toContain('promo');
+    // a prefab holds no prefab: one level only
+    const nested = { ...asPage, children: [{ id: 'n', reference: '_ns_app_t_prefab_n_other_v_live', children: [] }] };
+    const again = (await ok('createPageDraft', { name: 'promo', kind: 'prefabs' })).draftId;
+    await ok('savePageDraft', { name: 'promo', draftId: again, page: { ...nested, seq: 2 }, kind: 'prefabs' });
+    const refused = await domainFail('publishPage', { name: 'promo', draftId: again, kind: 'prefabs' }, 'PUBLISH_VALIDATION');
+    expect(refused.issues.join(' ')).toContain('a prefab cannot hold a prefab');
   });
 });

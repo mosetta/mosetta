@@ -10,7 +10,7 @@
 // (`createManual`) is a plain subscribe/snapshot pair, and cache invalidation rides along exactly
 // as it does for a panel's own mutation.
 import { DiContainer, SingleDiToken } from '@mosetta/di';
-import { EditingSession, IPageDoc } from '@mosetta/content';
+import { ContentKind, EditingSession, IPageDoc } from '@mosetta/content';
 import { fullServerModuleId } from '@mosetta/server-action/core';
 import {
   ensureServerActionClient,
@@ -23,7 +23,7 @@ import { ContentActionResult, savePageDraftToken } from './contentCommon';
 /** how long the session has to stay still before the draft is worth writing */
 const LULL_MS = 1000;
 
-type TSaveInput = { name: string; draftId: string; page: IPageDoc };
+type TSaveInput = { name: string; draftId: string; page: IPageDoc; kind?: ContentKind };
 type TSaveOutput = ContentActionResult<{ warnings: string[] }>;
 
 export class EditingAutosave {
@@ -68,7 +68,7 @@ export class EditingAutosave {
 
   private readonly save = (): void => {
     this.timer = null;
-    const { doc, pageName, draftId, seq, dirty } = this.session.snapshot();
+    const { doc, kind, pageName, draftId, seq, dirty } = this.session.snapshot();
     if (!dirty || !doc || pageName === null || draftId === null) return;
     this.sent = doc;
     // the wire copy carries the NEXT link of the draft's write chain; the working doc itself is
@@ -79,7 +79,7 @@ export class EditingAutosave {
       markSaved: this.session.markSaved.bind(this.session),
       markSaveFailed: this.session.markSaveFailed.bind(this.session),
     };
-    this.handle.snapshot().start!({ name: pageName, draftId, page: { ...doc, seq: this.sentSeq } });
+    this.handle.snapshot().start!({ name: pageName, draftId, page: { ...doc, seq: this.sentSeq }, kind });
   };
 
   private readonly onSaveSettled = (): void => {

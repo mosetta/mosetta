@@ -311,6 +311,15 @@ describe('router strategies (domain packages)', () => {
       .not.toBe(previewVerdict.isolate.cacheId);
   });
 
+  // a PREFAB previews as a page whose root is its own: the token names it behind `prefab.`
+  it('previews a prefab\'s revision as a page rooted at the prefab\'s root', async () => {
+    const verdict = parseWireVerdict(await route('/?previewToken=prefab.frame.r2'));
+    expect(verdict.isolate.data.PREVIEW).toBe(true);
+    expect(verdict.isolate.data.PAGE.id, 'the prefab\'s root is the page').toBe('frame');
+    expect(verdict.isolate.data.PAGE.children.map((c) => c.id)).toEqual(['hdr', 'out']);
+    expect(parseWireVerdict(await route('/?previewToken=prefab.frame.r9')).respond.status, 'no such revision').toBe(404);
+  });
+
   // an explicit PROVIDER PROJECTION overrides the single-origin derivation:
   // each store carries an independent connector — code from a CDN, content from another host
   it('lets an explicit provider projection override the single-origin derivation', async () => {

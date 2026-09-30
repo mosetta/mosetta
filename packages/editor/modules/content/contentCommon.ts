@@ -1,16 +1,16 @@
 // The editor↔server contract for the content API: tokens shared by the server facet
-// (content.server.ts) and — next step — the client facet via useServerAction. Symmetric pages/prefabs
-// groups (revisioned entities) + the provider catalog.
+// (content.server.ts) and the client facets via useServerAction. One set of editing actions for
+// both revisioned entities: a PAGE, or — with `kind: 'prefabs'` — a PREFAB, which travels in a
+// page's shape (its root as the page's root, prefabAsPage) and is stored as the prefab it is.
+// Plus the provider catalog.
 import {
+  ContentKind,
   ICatalogEntry,
-  IContentEntity,
   IContentMeta,
   IDraftSummary,
   ILoadedContent,
   ILoadedDraft,
   IPageDoc,
-  IPrefabDoc,
-  PrefabType,
 } from '@mosetta/content';
 import { ServerActionToken } from '@mosetta/server-action/core';
 
@@ -20,7 +20,12 @@ export type ContentActionResult<T>
   = | ({ readonly ok: true } & T)
   | { readonly ok: false; readonly code: string; readonly message: string; readonly issues?: string[] };
 
-// ---- pages ----
+// ---- pages and prefabs ----
+
+/** which entity an editing action is about; a page when absent */
+export interface IKindInput {
+  readonly kind?: ContentKind;
+}
 
 /** a draft in the pages listing: the summary plus the ROUTE its working copy currently carries
  * (patterns are versioned with the doc — a draft may be moving the page to another path) */
@@ -42,48 +47,48 @@ export interface IPageListEntry {
 }
 
 export const listPagesToken = new ServerActionToken<
-  {},
+  IKindInput,
   ContentActionResult<{ pages: IPageListEntry[] }>
 >({ actionName: 'listPages', serverModuleName: 'content', tags: ['pages'] });
 
 export const loadPageToken = new ServerActionToken<
-  { name: string; rev?: number },
+  { name: string; rev?: number } & IKindInput,
   ContentActionResult<{ page: ILoadedContent<IPageDoc> }>
 >({ actionName: 'loadPage', serverModuleName: 'content', tags: ['pages'] });
 
 export const loadPageDraftToken = new ServerActionToken<
-  { name: string; draftId: string },
+  { name: string; draftId: string } & IKindInput,
   ContentActionResult<{ draft: ILoadedDraft<IPageDoc> }>
 >({ actionName: 'loadPageDraft', serverModuleName: 'content', tags: ['pages'] });
 
 export const createPageToken = new ServerActionToken<
-  { name: string; page: IPageDoc },
+  { name: string; page: IPageDoc } & IKindInput,
   ContentActionResult<{ draftId: string }>
 >({ actionName: 'createPage', serverModuleName: 'content', invalidates: ['pages'] });
 
 export const savePageDraftToken = new ServerActionToken<
-  { name: string; draftId: string; page: IPageDoc },
+  { name: string; draftId: string; page: IPageDoc } & IKindInput,
   ContentActionResult<{ warnings: string[] }>
 >({ actionName: 'savePageDraft', serverModuleName: 'content', invalidates: ['pages'] });
 
 export const createPageDraftToken = new ServerActionToken<
-  { name: string; fromRev?: number },
+  { name: string; fromRev?: number } & IKindInput,
   ContentActionResult<{ draftId: string; page: IPageDoc }>
 >({ actionName: 'createPageDraft', serverModuleName: 'content', invalidates: ['pages'] });
 
 // the conflict modal's "fork": the LOCAL working copy survives under a fresh draft identity
 export const forkPageDraftToken = new ServerActionToken<
-  { name: string; page: IPageDoc },
+  { name: string; page: IPageDoc } & IKindInput,
   ContentActionResult<{ draftId: string; page: IPageDoc }>
 >({ actionName: 'forkPageDraft', serverModuleName: 'content', invalidates: ['pages'] });
 
 export const publishPageToken = new ServerActionToken<
-  { name: string; draftId: string },
+  { name: string; draftId: string } & IKindInput,
   ContentActionResult<{ live: number }>
 >({ actionName: 'publishPage', serverModuleName: 'content', invalidates: ['pages'] });
 
 export const discardPageDraftToken = new ServerActionToken<
-  { name: string; draftId: string },
+  { name: string; draftId: string } & IKindInput,
   ContentActionResult<{}>
 >({ actionName: 'discardPageDraft', serverModuleName: 'content', invalidates: ['pages'] });
 
@@ -95,60 +100,9 @@ export const projectConfigToken = new ServerActionToken<
 
 
 export const deletePageToken = new ServerActionToken<
-  { name: string },
+  { name: string } & IKindInput,
   ContentActionResult<{}>
 >({ actionName: 'deletePage', serverModuleName: 'content', invalidates: ['pages'] });
-
-// ---- prefabs ----
-export const listPrefabsToken = new ServerActionToken<
-  {},
-  ContentActionResult<{ prefabs: IContentEntity[] }>
->({ actionName: 'listPrefabs', serverModuleName: 'content', tags: ['prefabs'] });
-
-export const loadPrefabToken = new ServerActionToken<
-  { name: string; rev?: number },
-  ContentActionResult<{ prefab: ILoadedContent<IPrefabDoc> }>
->({ actionName: 'loadPrefab', serverModuleName: 'content', tags: ['prefabs'] });
-
-export const loadPrefabDraftToken = new ServerActionToken<
-  { name: string; draftId: string },
-  ContentActionResult<{ draft: ILoadedDraft<IPrefabDoc> }>
->({ actionName: 'loadPrefabDraft', serverModuleName: 'content', tags: ['prefabs'] });
-
-export const createPrefabToken = new ServerActionToken<
-  { name: string; type: PrefabType; prefab: IPrefabDoc },
-  ContentActionResult<{ draftId: string }>
->({ actionName: 'createPrefab', serverModuleName: 'content', invalidates: ['prefabs'] });
-
-export const savePrefabDraftToken = new ServerActionToken<
-  { name: string; draftId: string; prefab: IPrefabDoc },
-  ContentActionResult<{ warnings: string[] }>
->({ actionName: 'savePrefabDraft', serverModuleName: 'content', invalidates: ['prefabs'] });
-
-export const createPrefabDraftToken = new ServerActionToken<
-  { name: string; fromRev?: number },
-  ContentActionResult<{ draftId: string; prefab: IPrefabDoc }>
->({ actionName: 'createPrefabDraft', serverModuleName: 'content', invalidates: ['prefabs'] });
-
-export const forkPrefabDraftToken = new ServerActionToken<
-  { name: string; prefab: IPrefabDoc },
-  ContentActionResult<{ draftId: string; prefab: IPrefabDoc }>
->({ actionName: 'forkPrefabDraft', serverModuleName: 'content', invalidates: ['prefabs'] });
-
-export const publishPrefabToken = new ServerActionToken<
-  { name: string; draftId: string },
-  ContentActionResult<{ live: number }>
->({ actionName: 'publishPrefab', serverModuleName: 'content', invalidates: ['prefabs'] });
-
-export const discardPrefabDraftToken = new ServerActionToken<
-  { name: string; draftId: string },
-  ContentActionResult<{}>
->({ actionName: 'discardPrefabDraft', serverModuleName: 'content', invalidates: ['prefabs'] });
-
-export const deletePrefabToken = new ServerActionToken<
-  { name: string },
-  ContentActionResult<{}>
->({ actionName: 'deletePrefab', serverModuleName: 'content', invalidates: ['prefabs'] });
 
 // ---- catalog ----
 export const listComponentsToken = new ServerActionToken<

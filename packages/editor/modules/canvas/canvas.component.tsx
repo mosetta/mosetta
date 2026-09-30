@@ -739,9 +739,10 @@ function Canvas() {
   useEffect(() => {
     if (!dockTab) return;
     const revSuffix = state.revision != null ? ` · r${state.revision}` : '';
-    dockTab.rename(state.pageName ? `Canvas · ${state.pageName}${revSuffix}` : 'Canvas');
+    const named = state.kind === 'prefabs' ? `prefab ${state.pageName}` : state.pageName;
+    dockTab.rename(state.pageName ? `Canvas · ${named}${revSuffix}` : 'Canvas');
     dockTab.setMeta({ editingPage: state.pageName, editingDraftId: state.draftId, editingRevision: state.revision });
-  }, [dockTab, state.pageName, state.draftId, state.revision]);
+  }, [dockTab, state.kind, state.pageName, state.draftId, state.revision]);
   // a restart throws the frame away and builds a new one: the surest way to a preview that
   // remembers nothing of what was clicked in it
   const [restarts, setRestarts] = useState(0);
@@ -798,8 +799,10 @@ function Canvas() {
   // to attach — derived from this module's own reference, so the preview gets the agent of THIS
   // editor build. The URL shared with observers is the same address without that parameter.
   const bridgeId = previewBridgeIdOf(useComponent().reference);
-  // a draft token for editing, an `r<rev>` token for the read-only inspection of a published revision
-  const previewToken = state.revision != null ? `${state.pageName}.r${state.revision}` : `${state.pageName}.${state.draftId}`;
+  // a draft token for editing, an `r<rev>` token for the read-only inspection of a published
+  // revision; a prefab's behind `prefab.` (it previews as a page whose root is its own)
+  const tokenEntity = state.kind === 'prefabs' ? `prefab.${state.pageName}` : state.pageName;
+  const previewToken = state.revision != null ? `${tokenEntity}.r${state.revision}` : `${tokenEntity}.${state.draftId}`;
   const src = `${pattern}?previewToken=${previewToken}&editorBridge=${bridgeId}`;
   const frameKey = `${src}#${rebuilds}#${restarts}`;
   const { boxes, slots, viewport, hoveredId, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick, onHover);
@@ -1199,8 +1202,8 @@ function Canvas() {
                   ref={frameRef}
                   className="canvas-view__frame"
                   title={state.revision != null
-                    ? `preview: ${state.pageName} r${state.revision}`
-                    : `preview: ${state.pageName} draft ${state.draftId}`}
+                    ? `preview: ${tokenEntity} r${state.revision}`
+                    : `preview: ${tokenEntity} draft ${state.draftId}`}
                   data-preview-src={src}
                   /* which build of the frame this is: bumped only when the preview cannot be
                      updated in place, so a save that changes nothing structural leaves it alone */
@@ -1278,7 +1281,8 @@ function Canvas() {
                            point={point}
                            placement={insertPlacement} />
           ) : null}
-          {showSettings && selectedNode && selectedNode.id === state.doc?.id && !pageSettingsOpen ? (
+          {/* a prefab has no route and no head of its own: its root's settings go nowhere */}
+          {showSettings && selectedNode && selectedNode.id === state.doc?.id && !pageSettingsOpen && state.kind !== 'prefabs' ? (
             <button type="button"
                     className="canvas-view__page-settings"
                     data-test-id="canvas-page-settings"

@@ -5,8 +5,8 @@ import type { IProvider } from '@mosetta/provider';
 import { PublishedPagesRepository } from '../PagesRepository';
 import { PatternRouter } from '../Router';
 import { languageOfPath } from '@mosetta/content/i18n';
-import { expandUnits, prefabLoader, unitsCacheSuffix } from '@mosetta/content/units';
-import type { IUnitRef, IUnitSource, TUnitLoader } from '@mosetta/content/units';
+import { expandUnits, prefabAsPage, prefabLoader, unitsCacheSuffix } from '@mosetta/content/units';
+import type { IPrefabDoc, IUnitRef, IUnitSource, TUnitLoader } from '@mosetta/content/units';
 import { enrichArticleLists } from '@mosetta/content/articleLists';
 import type { IModuleTreeNodeDoc } from '@mosetta/content/units';
 import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
@@ -131,7 +131,9 @@ export class PageRenderStrategy implements IRouterStrategy {
       if (!res?.ok) {
         return respondVerdict({ status: 404, body: `preview: ${previewTargetLabel(target)} not found` });
       }
-      const stored = (await res.json()) as { reference?: unknown; settings?: { versions?: unknown } };
+      // a prefab previews as a page whose root is its own
+      const read = (await res.json()) as unknown;
+      const stored = (target.kind === 'prefabs' ? prefabAsPage(read as IPrefabDoc) : read) as { reference?: unknown; settings?: { versions?: unknown } };
       const fullId = ssrFullId(stored.reference);
       if (!fullId) {
         return respondVerdict({ status: 500, body: 'preview: draft root is not a component module' });

@@ -16,9 +16,9 @@
 // localIdOf). The prefab's structure and styles are its own; an instance may set only the OPEN
 // FIELDS the prefab declares — a button's text and address — kept in the node's `fields`. One
 // level only: a prefab inside a prefab is left as it is. Pure data in, pure data out.
-import type { IModuleTreeNodeDoc } from './model';
+import type { IModuleTreeNodeDoc, IPageDoc, IPrefabDoc, IPrefabField } from './model';
 
-export type { IModuleTreeNodeDoc } from './model';
+export type { IModuleTreeNodeDoc, IPageDoc, IPrefabDoc, IPrefabField } from './model';
 
 export const PREFAB_REFERENCE_RE = /^_ns_([a-z0-9][a-z0-9-]*)_t_prefab_n_([a-z][A-Za-z0-9]*)_v_live$/;
 /** kept for the callers that say "unit": a live prefab is the only kind */
@@ -63,15 +63,6 @@ export const unitOwnerOf = (id: string): string | null => {
  * resolving such a setting compares local ids: it works the same in a page and inside a prefab.
  */
 export const localIdOf = (id: string): string => id.slice(id.lastIndexOf(UNIT_ID_SEPARATOR) + 1);
-
-/** a setting of one of the prefab's blocks each instance sets for itself */
-export interface IPrefabField {
-  /** the block's id as the prefab authored it */
-  readonly node: string;
-  readonly setting: string;
-  /** what the instance's form calls it */
-  readonly label: string;
-}
 
 /** an instance's values of the open fields: block id → setting → value */
 export type TFieldValues = Readonly<Record<string, Readonly<Record<string, unknown>>>>;
@@ -307,5 +298,56 @@ export function contentPrefabLoader(get: (key: string) => Promise<Response>): (n
       rev: meta.live,
       ...(Array.isArray(doc.fields) ? { fields: doc.fields as IPrefabField[] } : {}),
     };
+  };
+}
+
+// ---- a prefab in the editor ----
+//
+// The editor edits every tree in a PAGE's shape — one session, one canvas, one tree panel for
+// both. A prefab opens as a page whose root is the prefab's root, its open fields and its draft's
+// working fields along; the pattern is the site's root, where the canvas previews it. What is
+// stored stays a prefab: the shape is converted back on every write.
+
+/** the path the canvas previews a prefab under */
+export const PREFAB_CANVAS_PATTERN = '/';
+
+/** a prefab (a draft or a revision) as the editor edits it */
+export function prefabAsPage(prefab: IPrefabDoc): IPageDoc {
+  const { root, fields, devOnly, history, redo, seq, createdAt, baseRev, title } = prefab;
+  return {
+    ...root,
+    pattern: PREFAB_CANVAS_PATTERN,
+    ...(fields ? { fields } : {}),
+    ...(devOnly ? { devOnly } : {}),
+    ...(seq !== undefined ? { seq } : {}),
+    ...(createdAt !== undefined ? { createdAt } : {}),
+    ...(baseRev !== undefined ? { baseRev } : {}),
+    ...(title !== undefined ? { title } : {}),
+    ...(history ? { history } : {}),
+    ...(redo ? { redo } : {}),
+  };
+}
+
+/** what the editor wrote, stored as the prefab it is: the page's own things (route, meta) dropped */
+export function pageAsPrefab(page: IPageDoc): IPrefabDoc {
+  const { id, reference, children, slot, settings, ssr, fields, devOnly, history, redo, seq, createdAt, baseRev, title } = page;
+  const root: IModuleTreeNodeDoc = {
+    id,
+    reference,
+    children,
+    ...(slot !== undefined ? { slot } : {}),
+    ...(settings !== undefined ? { settings } : {}),
+    ...(ssr !== undefined ? { ssr } : {}),
+  };
+  return {
+    root,
+    ...(fields ? { fields } : {}),
+    ...(devOnly ? { devOnly } : {}),
+    ...(seq !== undefined ? { seq } : {}),
+    ...(createdAt !== undefined ? { createdAt } : {}),
+    ...(baseRev !== undefined ? { baseRev } : {}),
+    ...(title !== undefined ? { title } : {}),
+    ...(history ? { history } : {}),
+    ...(redo ? { redo } : {}),
   };
 }

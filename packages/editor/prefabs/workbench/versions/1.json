@@ -43,6 +43,14 @@
             "children": []
           },
           {
+            "id": "wb-prefabs",
+            "reference": "_ns_mosetta-editor_t_component_n_pagesPanel_v_0_0_1",
+            "settings": {
+              "kind": "prefabs"
+            },
+            "children": []
+          },
+          {
             "id": "wb-empty",
             "reference": "_ns_mosetta-editor_t_component_n_workbenchEmpty_v_0_0_1",
             "settings": {
@@ -92,6 +100,12 @@
               "id": "pages",
               "child": "wb-pages",
               "title": "Pages",
+              "dock": "bottom"
+            },
+            {
+              "id": "prefabs",
+              "child": "wb-prefabs",
+              "title": "Prefabs",
               "dock": "bottom"
             }
           ],

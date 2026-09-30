@@ -137,9 +137,23 @@ export interface IPageMeta {
   readonly noindex?: boolean;
 }
 
+/** a setting of one of a prefab's blocks each instance sets for itself */
+export interface IPrefabField {
+  /** the block's id as the prefab authored it */
+  readonly node: string;
+  readonly setting: string;
+  /** what the instance's form calls it */
+  readonly label: string;
+}
+
 export interface IPageDoc extends IModuleTreeNodeDoc, Partial<IDraftFields> {
   /** route pattern; versioned WITH the doc so publishing changes the route atomically */
   readonly pattern: string;
+  /**
+   * A PREFAB's open fields — carried only by a prefab opened in the editor, which edits every tree
+   * in a page's shape (see prefabAsPage); a page has none
+   */
+  readonly fields?: readonly IPrefabField[];
   readonly meta?: IPageMeta;
   readonly fallback?: string;
   readonly devOnly?: boolean;
@@ -153,8 +167,13 @@ export interface IPageDoc extends IModuleTreeNodeDoc, Partial<IDraftFields> {
 // A prefab document. `type` lives in the meta, not here; drafts carry the working fields too.
 export interface IPrefabDoc extends Partial<IDraftFields> {
   readonly root: IModuleTreeNodeDoc;
+  /** the settings each instance sets for itself */
+  readonly fields?: readonly IPrefabField[];
   readonly attributes?: Record<string, unknown>;
   readonly devOnly?: boolean;
+  /** a draft's undo memory, in the page shape the editor edits it in */
+  readonly history?: readonly IPageHistoryEntry[];
+  readonly redo?: readonly IPageRedoEntry[];
 }
 
 export interface IContentEntity {

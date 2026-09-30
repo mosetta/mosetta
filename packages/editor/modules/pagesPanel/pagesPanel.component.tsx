@@ -8,10 +8,10 @@ import { DockLayout, IDockWant, DOCK_LAYOUT_TOKEN, DOCK_TAB_TOKEN } from '@moset
 import { siblingReference } from '../content/moduleSiblings';
 import '../content/workbenchScale.css';
 import './pagesPanel.css';
-import { ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { EServerActionStart } from '@mosetta/server-action/client';
-import { EditingSession, EditingSessionHub, editingSessionHubOf, IPageDoc } from '@mosetta/content';
+import { ContentKind, EditingSession, EditingSessionHub, editingSessionHubOf, ENTITY_NAME_RE, IPageDoc, PREFAB_CANVAS_PATTERN } from '@mosetta/content';
 import type { IModuleReference } from '@mosetta/core';
 import {
   createPageDraftToken,
@@ -42,6 +42,23 @@ const DEFAULT_EDITING_SLOTS = ['tree'];
 /** the search term rides the address like the dock arrangement and the open canvases do */
 export const PAGES_SEARCH_PARAM = 'pagesSearch';
 
+/**
+ * What the panel lists — the site's PAGES, or its PREFABS — and the words it uses for them. One
+ * panel for both: the same versions, drafts, publishing and canvases; a prefab is named, not
+ * routed, and opens in a canvas as a page whose root is its own.
+ */
+interface IEntityWords {
+  readonly kind: ContentKind;
+  readonly noun: string;
+  readonly title: string;
+  readonly searchParam: string;
+}
+
+const PAGE_WORDS: IEntityWords = { kind: 'pages', noun: 'page', title: 'Pages', searchParam: PAGES_SEARCH_PARAM };
+const PREFAB_WORDS: IEntityWords = { kind: 'prefabs', noun: 'prefab', title: 'Prefabs', searchParam: 'prefabsSearch' };
+
+const EntityWords = createContext<IEntityWords>(PAGE_WORDS);
+
 // what each editing panel IS when the workbench has to be wound up from nothing: the sibling
 // module to open by reference, its tab title and its side of the canvas. An authored panel with
 // the same id always wins the resolution — this is the bootstrap, not the override.
@@ -60,6 +77,8 @@ function wantOf(own: IModuleReference, id: string): IDockWant {
 }
 
 interface IPagesPanelSettings {
+  /** what the panel lists: the pages (the default), or the prefabs */
+  readonly kind?: ContentKind;
   /**
    * Dock panel that holds the preview — opening a draft for editing arranges the workbench
    * around it. Optional with a default: settings are copied into a node when it is INSERTED and
@@ -77,7 +96,9 @@ interface IRouteVm {
   readonly pattern: string;
 }
 
-function routeVmOf(entity: IPageListEntry): IRouteVm {
+function routeVmOf(entity: IPageListEntry, kind: ContentKind): IRouteVm {
+  // a prefab has no route: its name is what the row shows
+  if (kind === 'prefabs') return { entity, pattern: entity.name };
   const draftPattern = entity.drafts.find((draft) => draft.pattern !== null)?.pattern ?? null;
   return { entity, pattern: entity.livePattern ?? draftPattern ?? `/${entity.name}` };
 }
@@ -132,6 +153,7 @@ interface IOpenerConfig {
 function useDocOpener({ canvasSlot, editingSlots, layout, own }: IOpenerConfig) {
   const load = useServerAction({ token: loadPageDraftToken, start: EServerActionStart.START_MANUAL });
   const loadRev = useServerAction({ token: loadPageToken, start: EServerActionStart.START_MANUAL });
+  const { kind } = useContext(EntityWords);
   const { session } = useEditingSession();
   const hub = editingSessionHubOf(useDi(DI_CONTAINER_TOKEN));
   /** the session an in-flight load should open into — captured when the placement was decided */
@@ -158,7 +180,7 @@ function useDocOpener({ canvasSlot, editingSlots, layout, own }: IOpenerConfig) 
   const openWithDoc = (name: string, draftId: string, doc: IPageDoc): void => {
     if (activateExisting((s) => s.draftId === draftId)) return;
     const placed = placeForDoc(layout, hub, own, canvasSlot);
-    (placed.target ?? session).openPage(name, draftId, doc);
+    (placed.target ?? session).openPage(name, draftId, doc, kind);
     arrangeAround(placed.primary);
   };
 
@@ -170,10 +192,10 @@ function useDocOpener({ canvasSlot, editingSlots, layout, own }: IOpenerConfig) 
     if (into.snapshot().draftId !== draftId) {
       // a cached answer will not re-run the effect below — open it here instead of waiting
       if (loaded && loaded.name === name && loaded.id === draftId) {
-        into.openPage(loaded.name, loaded.id, loaded.doc);
+        into.openPage(loaded.name, loaded.id, loaded.doc, kind);
       } else {
         openTargetRef.current = placed.target;
-        load.start!({ name, draftId });
+        load.start!({ name, draftId, kind });
       }
     }
     arrangeAround(placed.primary);
@@ -186,12 +208,12 @@ function useDocOpener({ canvasSlot, editingSlots, layout, own }: IOpenerConfig) 
    */
   const closeDocsOf = (name: string): void => {
     if (!hub) {
-      if (session.snapshot().pageName === name) session.closePage();
+      if (session.snapshot().kind === kind && session.snapshot().pageName === name) session.closePage();
       return;
     }
     for (const key of hub.keys()) {
-      const held = hub.peek(key);
-      if (held?.snapshot().pageName === name) held.closePage();
+      const held = hub.peek(key)?.snapshot();
+      if (held?.kind === kind && held.pageName === name) hub.peek(key)!.closePage();
     }
   };
 
@@ -205,24 +227,25 @@ function useDocOpener({ canvasSlot, editingSlots, layout, own }: IOpenerConfig) 
     const held = hub ? hub.keys().map((key) => hub.peek(key)).filter((s): s is EditingSession => s !== null) : [session];
     for (const s of held) {
       const state = s.snapshot();
-      if (state.pageName !== name || state.draftId !== draftId) continue;
-      if (live !== undefined && state.doc) s.openRevision(name, live, state.doc);
+      if (state.kind !== kind || state.pageName !== name || state.draftId !== draftId) continue;
+      if (live !== undefined && state.doc) s.openRevision(name, live, state.doc, kind);
       else s.closePage();
     }
   };
 
   /** a published revision, read-only: same placement, the session opens in the inspect mode */
   const openRevision = (name: string, rev: number): void => {
-    if (activateExisting((s) => s.pageName === name && s.revision === rev)) return;
+    if (activateExisting((s) => s.kind === kind && s.pageName === name && s.revision === rev)) return;
     const placed = placeForDoc(layout, hub, own, canvasSlot);
     const into = placed.target ?? session;
     const loaded = loadRev.isSuccess() && loadRev.serverData.ok ? loadRev.serverData.page : null;
-    if (into.snapshot().pageName !== name || into.snapshot().revision !== rev) {
+    const held = into.snapshot();
+    if (held.kind !== kind || held.pageName !== name || held.revision !== rev) {
       if (loaded && loaded.name === name && loaded.rev === rev) {
-        into.openRevision(loaded.name, loaded.rev, loaded.doc);
+        into.openRevision(loaded.name, loaded.rev, loaded.doc, kind);
       } else {
         openTargetRef.current = placed.target;
-        loadRev.start!({ name, rev });
+        loadRev.start!({ name, rev, kind });
       }
     }
     arrangeAround(placed.primary);
@@ -233,7 +256,7 @@ function useDocOpener({ canvasSlot, editingSlots, layout, own }: IOpenerConfig) 
       const { draft } = load.serverData;
       const into = openTargetRef.current ?? session;
       openTargetRef.current = null;
-      into.openPage(draft.name, draft.id, draft.doc);
+      into.openPage(draft.name, draft.id, draft.doc, kind);
     }
   }, [load, session]);
   useEffect(() => {
@@ -241,7 +264,7 @@ function useDocOpener({ canvasSlot, editingSlots, layout, own }: IOpenerConfig) 
       const { page } = loadRev.serverData;
       const into = openTargetRef.current ?? session;
       openTargetRef.current = null;
-      into.openRevision(page.name, page.rev, page.doc);
+      into.openRevision(page.name, page.rev, page.doc, kind);
     }
   }, [loadRev, session]);
 
@@ -465,6 +488,7 @@ function DeletePageModal({ host, route, deleting, error, onCancel, onConfirm }: 
   onConfirm: () => void;
 }) {
   const { revisions, drafts } = versionsOf(route.entity);
+  const { noun } = useContext(EntityWords);
   const self = useComponent().reference;
   const confirmRef = useRef<HTMLButtonElement>(null);
   useEffect(() => confirmRef.current?.focus(), []);
@@ -483,12 +507,13 @@ function DeletePageModal({ host, route, deleting, error, onCancel, onConfirm }: 
            }}>
         <div className="pages-panel__modal pages-panel__delete"
              role="alertdialog"
-             aria-label="Delete this page"
+             aria-label={`Delete this ${noun}`}
              onClick={(e) => e.stopPropagation()}>
-          <div className="pages-panel__delete-title">Delete this page?</div>
+          <div className="pages-panel__delete-title">Delete this {noun}?</div>
           <div className="pages-panel__delete-text">
-            Do you really want to delete this page? It goes with every version below, and this
+            Do you really want to delete this {noun}? It goes with every version below, and this
             cannot be undone.
+            {noun === 'prefab' ? ' Pages that show it keep their own blocks and lose its.' : ''}
           </div>
           <div className="pages-panel__delete-page"
                data-test-id="pages-delete-summary">
@@ -531,7 +556,7 @@ function DeletePageModal({ host, route, deleting, error, onCancel, onConfirm }: 
                     data-test-id="pages-delete-confirm"
                     disabled={deleting}
                     onClick={onConfirm}>
-              {deleting ? 'Deleting…' : 'Delete page'}
+              {deleting ? 'Deleting…' : `Delete ${noun}`}
             </button>
           </div>
         </div>
@@ -563,6 +588,7 @@ interface IRouteItemProps {
  */
 function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, onExpand, opener, registerEl }: IRouteItemProps) {
   const { entity, pattern } = route;
+  const { kind, noun } = useContext(EntityWords);
   const createDraft = useServerAction({ token: createPageDraftToken, start: EServerActionStart.START_MANUAL });
   const publish = useServerAction({ token: publishPageToken, start: EServerActionStart.START_MANUAL });
   const discard = useServerAction({ token: discardPageDraftToken, start: EServerActionStart.START_MANUAL });
@@ -616,7 +642,7 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
       const { draft } = loadForFork.serverData;
       if (draft.id === forkingRef.current) {
         forkingRef.current = null;
-        fork.start!({ name: entity.name, page: draft.doc });
+        fork.start!({ name: entity.name, page: draft.doc, kind });
       }
     }
   }, [loadForFork]);
@@ -696,8 +722,8 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                 aria-expanded={expanded}
                 aria-label={expanded ? 'Hide versions' : 'Show versions'}
                 data-tooltip={expanded
-                  ? 'Hide the versions of this page'
-                  : 'Show every version of this page — its revisions and drafts'}
+                  ? `Hide the versions of this ${noun}`
+                  : `Show every version of this ${noun} — its revisions and drafts`}
                 onClick={(e) => {
                   e.stopPropagation();
                   onToggle();
@@ -792,7 +818,7 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                               label={`New draft from r${rev}`}
                               tooltip={`New draft from r${rev} — it opens in a canvas for editing`}
                               disabled={busy}
-                              onClick={() => createDraft.start!({ name: entity.name, fromRev: rev })}>
+                              onClick={() => createDraft.start!({ name: entity.name, fromRev: rev, kind })}>
                     {NewDraftIcon}
                   </ActionIcon>
                 </span>
@@ -828,7 +854,7 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                             disabled={busy}
                             onClick={() => {
                               forkingRef.current = draft.id;
-                              loadForFork.start!({ name: entity.name, draftId: draft.id });
+                              loadForFork.start!({ name: entity.name, draftId: draft.id, kind });
                             }}>
                   {NewDraftIcon}
                 </ActionIcon>
@@ -841,7 +867,7 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                             disabled={busy}
                             onClick={() => {
                               retiringRef.current = draft.id;
-                              publish.start!({ name: entity.name, draftId: draft.id });
+                              publish.start!({ name: entity.name, draftId: draft.id, kind });
                             }}>
                   {PublishIcon}
                 </ActionIcon>
@@ -856,7 +882,7 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                               if (deleteArmed === draft.id) {
                                 setDeleteArmed(null);
                                 retiringRef.current = draft.id;
-                                discard.start!({ name: entity.name, draftId: draft.id });
+                                discard.start!({ name: entity.name, draftId: draft.id, kind });
                               } else {
                                 setDeleteArmed(draft.id);
                               }
@@ -875,15 +901,15 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
               {locked
                 ? <span className="pages-panel__row-note"
                         data-tooltip={LOCKED_TOOLTIP}>the platform's page — updates with the platform</span>
-                : <span className="pages-panel__row-note">whole page</span>}
+                : <span className="pages-panel__row-note">whole {noun}</span>}
             </span>
             {locked ? null : (
               <span className="pages-panel__row-actions"
                     data-test-id="pages-row-actions">
                 <ActionIcon testId="pages-row-actions-delete-page"
                             action="delete-page"
-                            label="Delete this page"
-                            tooltip="Delete the whole page with every revision and draft — asks to confirm first"
+                            label={`Delete this ${noun}`}
+                            tooltip={`Delete the whole ${noun} with every revision and draft — asks to confirm first`}
                             disabled={busy}
                             onClick={() => setConfirmingDelete(true)}>
                   {DeleteIcon}
@@ -906,7 +932,7 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                          deleting={remove.isLoading()}
                          error={removeError}
                          onCancel={() => setConfirmingDelete(false)}
-                         onConfirm={() => remove.start!({ name: entity.name })} />
+                         onConfirm={() => remove.start!({ name: entity.name, kind })} />
       ) : null}
     </li>
   );
@@ -928,7 +954,10 @@ interface ICreateModalProps {
 const CREATABLE_PATTERN_RE = /^\/\S*$/;
 
 function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalProps) {
-  const [value, setValue] = useState('/');
+  const { kind, noun } = useContext(EntityWords);
+  // a page is created at a PATH (its name derived from it); a prefab by its NAME
+  const byName = kind === 'prefabs';
+  const [value, setValue] = useState(byName ? '' : '/');
   const components = useServerAction({ token: listComponentsToken, input: {} });
   const create = useServerAction({ token: createPageToken, start: EServerActionStart.START_MANUAL });
   const inputRef = useRef<HTMLInputElement>(null);
@@ -938,7 +967,7 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
   const trimmed = value.trim();
   const existing = useMemo(() => rankPaths(routes, trimmed, (route) => route.pattern), [routes, trimmed]);
   const exact = routes.find((route) => route.pattern === trimmed) ?? null;
-  const creatable = !exact && CREATABLE_PATTERN_RE.test(trimmed);
+  const creatable = !exact && (byName ? ENTITY_NAME_RE.test(trimmed) : CREATABLE_PATTERN_RE.test(trimmed));
 
   // ROOT candidates: component modules stamped as page roots by the build; the editor's own
   // generic page root is always offered last (it is what the settings preview mounts forms with)
@@ -960,9 +989,9 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
 
   const submit = (rootId: string): void => {
     const taken = new Set(routes.map((route) => route.entity.name));
-    const name = nameFromPattern(trimmed, taken);
+    const name = byName ? trimmed : nameFromPattern(trimmed, taken);
     createdRef.current = name;
-    create.start!({ name, page: { id: name, reference: rootId, pattern: trimmed, children: [] } });
+    create.start!({ name, page: { id: name, reference: rootId, pattern: byName ? PREFAB_CANVAS_PATTERN : trimmed, children: [] }, kind });
   };
 
   return (
@@ -971,13 +1000,13 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
          onClick={onClose}>
       <div className="pages-panel__modal"
            role="dialog"
-           aria-label="Create a page"
+           aria-label={`Create a ${noun}`}
            onClick={(e) => e.stopPropagation()}>
         <input ref={inputRef}
                className="pages-panel__modal-input"
                data-test-id="pages-create-input"
                type="text"
-               placeholder="/path/of/the/new/page"
+               placeholder={byName ? 'nameOfTheNewPrefab' : '/path/of/the/new/page'}
                value={value}
                spellCheck={false}
                onChange={(e) => setValue(e.target.value)}
@@ -1011,7 +1040,11 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
         {creatable ? (
           <div className="pages-panel__modal-roots"
                data-test-id="pages-create-roots">
-            <div className="pages-panel__modal-caption">create {trimmed} — pick its root component:</div>
+            <div className="pages-panel__modal-caption">
+              {byName
+                ? `create the prefab ${trimmed} — pick its frame (its blocks go where the prefab is placed):`
+                : `create ${trimmed} — pick its root component:`}
+            </div>
             <ul className="pages-panel__modal-list">
               {roots.map((root) => (
                 <li key={root.id}>
@@ -1028,6 +1061,12 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
             </ul>
           </div>
         ) : null}
+        {byName && trimmed && !exact && !creatable ? (
+          <div className="pages-panel__modal-hint"
+               data-test-id="pages-create-name-hint">
+            A prefab's name: a lowercase letter first, then letters and digits — blogFrame, buyButton
+          </div>
+        ) : null}
         {create.isError() && <div className="pages-panel__error">create failed: {create.serverError.code}</div>}
         {create.isSuccess() && !create.serverData.ok && (
           <div className="pages-panel__error">create failed: {create.serverData.code}</div>
@@ -1039,22 +1078,22 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
 
 // ---- the panel ---------------------------------------------------------------------------------
 
-// a function DECLARATION, not an arrow in the module literal: the component carries its own name
-function PagesPanel() {
-  const pages = useServerAction({ token: listPagesToken, input: {} });
-  const { canvasSlot = DEFAULT_CANVAS_SLOT, editingSlots = DEFAULT_EDITING_SLOTS } = useSettings<IPagesPanelSettings>();
+/** the panel's body: the listing of whichever entities the words name */
+function EntityPanel({ canvasSlot, editingSlots }: { canvasSlot: string; editingSlots: string[] }) {
+  const words = useContext(EntityWords);
+  const pages = useServerAction({ token: listPagesToken, input: { kind: words.kind } });
   const layout = useDiOptional(DOCK_LAYOUT_TOKEN);
   const own = useComponent().reference;
   const tab = useDiOptional(DOCK_TAB_TOKEN);
   const di = useDi(DI_CONTAINER_TOKEN);
   const query = useMemo(() => ensureQueryParams(di), [di]);
   // an address-restored reference-tab carries a placeholder title — content names its own tab
-  useEffect(() => tab?.rename('Pages'), [tab]);
+  useEffect(() => tab?.rename(words.title), [tab, words.title]);
 
-  const [term, setTerm] = useState<string>(() => query?.get(PAGES_SEARCH_PARAM) ?? '');
+  const [term, setTerm] = useState<string>(() => query?.get(words.searchParam) ?? '');
   useEffect(() => {
-    query?.set(PAGES_SEARCH_PARAM, term.trim() ? term : null);
-  }, [query, term]);
+    query?.set(words.searchParam, term.trim() ? term : null);
+  }, [query, term, words.searchParam]);
 
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [flash, setFlash] = useState<{ name: string; stamp: number } | null>(null);
@@ -1103,8 +1142,8 @@ function PagesPanel() {
   };
 
   const routes = useMemo((): IRouteVm[] => (
-    pages.isSuccess() && pages.serverData.ok ? pages.serverData.pages.map(routeVmOf) : []
-  ), [pages]);
+    pages.isSuccess() && pages.serverData.ok ? pages.serverData.pages.map((entity) => routeVmOf(entity, words.kind)) : []
+  ), [pages, words.kind]);
 
   // ranked (the empty term ranks everything equal → alphabetical), then grouped by the first
   // path segment; groups keep the rank order of their best entry, so a search re-orders groups too
@@ -1112,33 +1151,36 @@ function PagesPanel() {
     const ranked = rankPaths(routes, term, (route) => route.pattern);
     const byKey = new Map<string, Array<{ item: IRouteVm; match: IPathMatch }>>();
     for (const entry of ranked) {
-      const key = groupKeyOf(entry.item.pattern);
+      // prefabs are named, not routed: one group
+      const key = words.kind === 'prefabs' ? '' : groupKeyOf(entry.item.pattern);
       const bucket = byKey.get(key);
       if (bucket) bucket.push(entry);
       else byKey.set(key, [entry]);
     }
     return [...byKey.entries()];
-  }, [routes, term]);
+  }, [routes, term, words.kind]);
 
-  if (pages.isLoading()) return <div className="pages-panel pages-panel__loading">Loading pages…</div>;
+  const listed = words.title.toLowerCase();
+  if (pages.isLoading()) return <div className="pages-panel pages-panel__loading">Loading {listed}…</div>;
   if (pages.isError()) {
-    return <div className="pages-panel pages-panel__error">pages failed: {pages.serverError.code}</div>;
+    return <div className="pages-panel pages-panel__error">{listed} failed: {pages.serverError.code}</div>;
   }
   if (!pages.isSuccess()) return null;
   const result = pages.serverData;
-  if (!result.ok) return <div className="pages-panel pages-panel__error">pages failed: {result.code}</div>;
+  if (!result.ok) return <div className="pages-panel pages-panel__error">{listed} failed: {result.code}</div>;
 
   return (
     <TooltipHost>
       <div className={`pages-panel${frozen ? ' pages-panel--frozen' : ''}`}
            data-test-id="pages-panel"
+           data-kind={words.kind}
            data-frozen={frozen || undefined}
            aria-busy={frozen || undefined}>
         <div className="pages-panel__bar">
           <input className="pages-panel__search"
                  data-test-id="pages-search-bar"
                  type="search"
-                 placeholder="Search routes — /path, initials (ags), anything"
+                 placeholder={words.kind === 'prefabs' ? 'Search prefabs by name' : 'Search routes — /path, initials (ags), anything'}
                  value={term}
                  spellCheck={false}
                  onChange={(e) => setTerm(e.target.value)} />
@@ -1148,8 +1190,8 @@ function PagesPanel() {
                   className="pages-panel__create"
                   data-test-id="pages-panel-create"
                   disabled={frozen}
-                  data-tooltip="Create a page at a new path"
-                  aria-label="Create a page"
+                  data-tooltip={words.kind === 'prefabs' ? 'Create a prefab: blocks to place on many pages, kept in one place' : 'Create a page at a new path'}
+                  aria-label={`Create a ${words.noun}`}
                   onClick={() => setCreating(true)}>
             <svg viewBox="0 0 16 16"
                  aria-hidden="true">
@@ -1161,7 +1203,7 @@ function PagesPanel() {
           </button>
         </div>
         {groups.length === 0 ? (
-          <div className="pages-panel__empty">{term.trim() ? 'Nothing matches' : 'No pages yet'}</div>
+          <div className="pages-panel__empty">{term.trim() ? 'Nothing matches' : `No ${listed} yet`}</div>
         ) : (
           <div className="pages-panel__groups">
             {groups.map(([key, entries]) => (
@@ -1203,9 +1245,21 @@ function PagesPanel() {
   );
 }
 
+// a function DECLARATION, not an arrow in the module literal: the component carries its own name
+function PagesPanel() {
+  const { canvasSlot = DEFAULT_CANVAS_SLOT, editingSlots = DEFAULT_EDITING_SLOTS, kind = 'pages' } = useSettings<IPagesPanelSettings>();
+  const words = kind === 'prefabs' ? PREFAB_WORDS : PAGE_WORDS;
+  return (
+    <EntityWords.Provider value={words}>
+      <EntityPanel canvasSlot={canvasSlot}
+                   editingSlots={editingSlots} />
+    </EntityWords.Provider>
+  );
+}
+
 export default defineComponentModule<IPagesPanelSettings>({
   Component: PagesPanel,
   defaultSettings() {
-    return { canvasSlot: DEFAULT_CANVAS_SLOT, editingSlots: DEFAULT_EDITING_SLOTS };
+    return { canvasSlot: DEFAULT_CANVAS_SLOT, editingSlots: DEFAULT_EDITING_SLOTS, kind: 'pages' };
   },
 });

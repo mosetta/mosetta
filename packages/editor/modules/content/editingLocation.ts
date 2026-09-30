@@ -1,4 +1,5 @@
-// The OPEN CANVASES in the address bar: `?canvas=<tabId>__<page>__<draftId>~…` — so a reload
+// The OPEN CANVASES in the address bar: `?canvas=<tabId>__<page>__<draftId>~…` (a prefab's entry
+// names it `prefab.<name>`) — so a reload
 // brings the same drafts back into the same canvas tabs. The dock's own arrangement parameter
 // restores the TABS (ordinals included — the ids here key on them); this restores their CONTENT:
 // each entry's session is keyed by the tab id before any canvas mounts, the draft is loaded into
@@ -6,6 +7,7 @@
 // first, owned by no panel, real workbench only.
 import { DiContainer, SingleDiToken } from '@mosetta/di';
 import {
+  ContentKind,
   DEFAULT_EDITING_SESSION_KEY,
   EditingSessionHub,
   editingSessionHubOf,
@@ -29,28 +31,37 @@ export const CANVAS_QUERY_PARAM = 'canvas';
 const ENTRY_SEPARATOR = '~';
 const FIELD_SEPARATOR = '__';
 
+const PREFAB_ENTRY_PREFIX = 'prefab.';
+
 export interface IOpenCanvas {
   readonly tabId: string;
+  /** a page's name, or a prefab's with `kind: 'prefabs'` */
   readonly page: string;
   readonly draftId: string;
+  readonly kind?: ContentKind;
 }
 
 /** `tab__page__draft~…`, or null when nothing is open (the parameter leaves the address) */
 export function serializeOpenCanvases(entries: readonly IOpenCanvas[]): string | null {
   if (entries.length === 0) return null;
-  return entries.map((entry) => [entry.tabId, entry.page, entry.draftId].join(FIELD_SEPARATOR)).join(ENTRY_SEPARATOR);
+  return entries
+    .map((entry) => [entry.tabId, entry.kind === 'prefabs' ? `${PREFAB_ENTRY_PREFIX}${entry.page}` : entry.page, entry.draftId].join(FIELD_SEPARATOR))
+    .join(ENTRY_SEPARATOR);
 }
 
 /** tolerant of hand-mangled addresses: a malformed entry is dropped, the rest survive */
 export function parseOpenCanvases(value: string | null): IOpenCanvas[] {
   if (!value) return [];
-  return value.split(ENTRY_SEPARATOR).flatMap((entry) => {
-    const [tabId, page, draftId, ...rest] = entry.split(FIELD_SEPARATOR);
-    return tabId && page && draftId && rest.length === 0 ? [{ tabId, page, draftId }] : [];
+  return value.split(ENTRY_SEPARATOR).flatMap((entry): IOpenCanvas[] => {
+    const [tabId, named, draftId, ...rest] = entry.split(FIELD_SEPARATOR);
+    if (!tabId || !named || !draftId || rest.length !== 0) return [];
+    return named.startsWith(PREFAB_ENTRY_PREFIX)
+      ? [{ tabId, page: named.slice(PREFAB_ENTRY_PREFIX.length), draftId, kind: 'prefabs' }]
+      : [{ tabId, page: named, draftId }];
   });
 }
 
-type TLoadInput = { name: string; draftId: string };
+type TLoadInput = { name: string; draftId: string; kind?: ContentKind };
 type TLoadOutput = ContentActionResult<{ draft: ILoadedDraft<IPageDoc> }>;
 
 export class EditingLocation {
@@ -103,7 +114,7 @@ export class EditingLocation {
     const entries = tabs.flatMap<IOpenCanvas>((tab) => {
       const state = this.hub.peek(tab.id)?.snapshot();
       return state?.pageName != null && state.draftId != null
-        ? [{ tabId: tab.id, page: state.pageName, draftId: state.draftId }]
+        ? [{ tabId: tab.id, page: state.pageName, draftId: state.draftId, ...(state.kind === 'prefabs' ? { kind: state.kind } : {}) }]
         : [];
     });
     this.query.set(CANVAS_QUERY_PARAM, serializeOpenCanvases(entries));
@@ -138,7 +149,7 @@ export class EditingLocation {
       firstTab ??= tabId;
       // an INACTIVE restored tab never mounts its canvas, so nothing would name it — the entry
       // knows what the tab holds; the mounting canvas refines the title to the same words
-      layout.rename(tabId, `Canvas · ${entry.page}`);
+      layout.rename(tabId, `Canvas · ${entry.kind === 'prefabs' ? `prefab ${entry.page}` : entry.page}`);
       const session = this.hub.sessionFor(tabId);
       if (session.snapshot().draftId === entry.draftId) continue;
       const handle: IServerDataHandle<TLoadOutput, TLoadInput> = manager.createManual<TLoadInput, TLoadOutput>({
@@ -158,12 +169,12 @@ export class EditingLocation {
         settled = true;
         if (data.isSuccess() && data.serverData.ok) {
           const { draft } = data.serverData;
-          session.openPage(draft.name, draft.id, draft.doc);
+          session.openPage(draft.name, draft.id, draft.doc, entry.kind);
         }
         this.restoring -= 1;
         this.recordSoon();
       });
-      handle.snapshot().start!({ name: entry.page, draftId: entry.draftId });
+      handle.snapshot().start!({ name: entry.page, draftId: entry.draftId, kind: entry.kind });
     }
     if (firstTab) {
       layout.activate(firstTab);

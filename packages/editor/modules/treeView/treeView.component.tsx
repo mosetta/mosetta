@@ -220,8 +220,9 @@ function TreeView() {
   // no tab to name)
   const dockTab = useDiOptional(DOCK_TAB_TOKEN);
   useEffect(() => {
-    dockTab?.rename(state.pageName ? `Tree · ${state.pageName}` : 'Tree');
-  }, [dockTab, state.pageName]);
+    const named = state.kind === 'prefabs' ? `prefab ${state.pageName}` : state.pageName;
+    dockTab?.rename(state.pageName ? `Tree · ${named}` : 'Tree');
+  }, [dockTab, state.kind, state.pageName]);
 
   if (!state.doc) {
     return <div className="tree-view tree-view__empty"
@@ -259,8 +260,9 @@ function TreeView() {
         {/* no save button: the draft saves itself after a lull, and a button that is disabled
             whenever there is nothing to save only ever says what the dot already says */}
         <div className="tree-view__header">
-          <span data-edited-page={state.pageName}>
-            {state.pageName} · {readOnly ? `r${state.revision}` : state.draftId?.slice(0, 8)}
+          <span data-edited-page={state.pageName}
+                data-edited-kind={state.kind}>
+            {state.kind === 'prefabs' ? 'prefab ' : ''}{state.pageName} · {readOnly ? `r${state.revision}` : state.draftId?.slice(0, 8)}
           </span>
           {state.dirty && <span className="tree-view__dirty"
                                 data-dirty
