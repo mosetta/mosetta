@@ -666,6 +666,9 @@ importers:
 
   packages/ui:
     dependencies:
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
       '@mosetta/di':
         specifier: workspace:*
         version: link:../di
@@ -688,6 +691,9 @@ importers:
 
   packages/ui-kit-react:
     dependencies:
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
       '@mosetta/di':
         specifier: workspace:*
         version: link:../di

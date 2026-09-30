@@ -2,12 +2,13 @@
 // useSettingsDraft — never touches the content API itself.
 import { defineEditorModule } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { editorForm, InlineField, Text } from '@mosetta/ui';
+import { editorForm, InlineField, Text, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
+import '@mosetta/ui/styler.css';
 import '@mosetta/ui/inline-field.css';
-import { IHeadingSettings } from './headingCommon';
+import { IHeadingSettings, HEADING_PARTS } from './headingCommon';
 
 const LEVELS = [1, 2, 3, 4] as const;
 
@@ -31,6 +32,10 @@ export default defineEditorModule({
           {LEVELS.map((l) => <option key={l}
                                      value={l}>H{l}</option>)}
         </select>
+        <Text size="sm">Styles</Text>
+        <StylerForm parts={HEADING_PARTS}
+                    value={draft.styles}
+                    onChange={(styles) => update({ styles })} />
       </div>
     );
   },

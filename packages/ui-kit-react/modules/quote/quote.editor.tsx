@@ -1,11 +1,12 @@
 import { defineEditorModule } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { Input, Text } from '@mosetta/ui';
+import { Input, Text, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/input.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
-import { IQuoteSettings } from './quoteCommon';
+import '@mosetta/ui/styler.css';
+import { IQuoteSettings, QUOTE_PARTS } from './quoteCommon';
 
 export default defineEditorModule({
   // an empty quote renders as an empty bar — the specimen quotes a line
@@ -31,6 +32,10 @@ export default defineEditorModule({
                data-field="cite"
                placeholder="who said it (optional)"
                onChange={(e) => update({ cite: e.target.value })} />
+        <Text size="sm">Styles</Text>
+        <StylerForm parts={QUOTE_PARTS}
+                    value={draft.styles}
+                    onChange={(styles) => update({ styles })} />
       </div>
     );
   },

@@ -1,5 +1,5 @@
 // Declarative ui node: content comes from node.settings, no events/bindings.
-import { defineComponentModule } from '@mosetta/react';
+import { defineComponentModule, useStyler } from '@mosetta/react';
 import { useSettings } from '@mosetta/react';
 import { Heading, Inline } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
@@ -9,8 +9,10 @@ import { IHeadingSettings } from './headingCommon';
 
 export default defineComponentModule<IHeadingSettings>({
   Component() {
+    const styler = useStyler();
     const { text, level } = useSettings<IHeadingSettings>();
-    return <Heading className="dui-root"
+    return <Heading {...styler.part('root')}
+                    className="dui-root"
                     level={level}><Inline text={text} /></Heading>;
   },
   // may be linked to a provider (i18n) instead of holding the text itself

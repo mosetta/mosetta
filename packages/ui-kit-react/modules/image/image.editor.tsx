@@ -1,12 +1,13 @@
 import { defineEditorModule } from '@mosetta/react';
 import { useMediaUpload, useSettingsDraft } from '@mosetta/react';
 import { useRef, useState } from 'react';
-import { editorForm, Input, Text } from '@mosetta/ui';
+import { editorForm, Input, Text, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/input.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
-import { IImageSettings } from './imageCommon';
+import '@mosetta/ui/styler.css';
+import { IImageSettings, IMAGE_PARTS } from './imageCommon';
 
 export default defineEditorModule({
   // stands on its own with its default settings — the common preview says everything
@@ -63,6 +64,10 @@ export default defineEditorModule({
                  onChange={(e) => update({ rounded: e.target.checked })} />
           Rounded corners
         </label>
+        <Text size="sm">Styles</Text>
+        <StylerForm parts={IMAGE_PARTS}
+                    value={draft.styles}
+                    onChange={(styles) => update({ styles })} />
       </div>
     );
   },

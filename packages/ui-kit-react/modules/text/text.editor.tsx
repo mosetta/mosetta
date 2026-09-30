@@ -1,11 +1,12 @@
 import { defineEditorModule } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { editorForm, InlineField, Text } from '@mosetta/ui';
+import { editorForm, InlineField, Text, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
+import '@mosetta/ui/styler.css';
 import '@mosetta/ui/inline-field.css';
-import { ITextSettings } from './textCommon';
+import { ITextSettings, TEXT_PARTS } from './textCommon';
 
 export default defineEditorModule({
   // stands on its own with its default settings — the common preview says everything
@@ -35,6 +36,10 @@ export default defineEditorModule({
           {(['sm', 'default', 'lg'] as const).map((s) => <option key={s}
                                                                  value={s}>{s}</option>)}
         </select>
+        <Text size="sm">Styles</Text>
+        <StylerForm parts={TEXT_PARTS}
+                    value={draft.styles}
+                    onChange={(styles) => update({ styles })} />
       </div>
     );
   },

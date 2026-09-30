@@ -1,5 +1,5 @@
 // Composition node: lays out its tree children (default slot) via the library Stack.
-import { defineComponentModule } from '@mosetta/react';
+import { defineComponentModule, useStyler } from '@mosetta/react';
 import { useChildren, useSettings } from '@mosetta/react';
 import { Stack } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
@@ -8,10 +8,12 @@ import { IStackSettings } from './stackCommon';
 
 export default defineComponentModule<IStackSettings>({
   Component() {
+    const styler = useStyler();
     const { direction, gap, align } = useSettings<IStackSettings>();
     const children = useChildren({ max: 'many' });
     return (
-      <Stack className="dui-root"
+      <Stack {...styler.part('root')}
+             className="dui-root"
              direction={direction}
              gap={gap}
              align={align}>

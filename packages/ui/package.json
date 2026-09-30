@@ -14,13 +14,15 @@
     "./stack.css": "./css/stack.css",
     "./typography.css": "./css/typography.css",
     "./inline.css": "./css/inline.css",
-    "./inline-field.css": "./css/inline-field.css"
+    "./inline-field.css": "./css/inline-field.css",
+    "./styler.css": "./css/styler.css"
   },
   "scripts": {
     "css": "node scripts/buildCss.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@mosetta/core": "workspace:*",
     "@mosetta/di": "workspace:*",
     "@types/react": "*",
     "react": "*",

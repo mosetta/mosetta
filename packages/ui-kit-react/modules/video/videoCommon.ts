@@ -1,4 +1,8 @@
+import type { TStyles } from '@mosetta/core';
+import type { IStylerPart } from '@mosetta/ui';
 export interface IVideoSettings {
+  /** per-part overrides — the styler (StylerForm edits them, useStyler renders them) */
+  readonly styles?: TStyles;
   readonly src: string;
   /** the picture shown before playing */
   readonly poster: string;
@@ -9,3 +13,8 @@ export interface IVideoSettings {
   readonly muted: boolean;
   readonly rounded: boolean;
 }
+
+/** the elements of the block its users may restyle */
+export const VIDEO_PARTS: readonly IStylerPart[] = [
+  { name: 'root', label: 'Video' },
+];

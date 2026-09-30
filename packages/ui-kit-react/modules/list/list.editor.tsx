@@ -1,10 +1,11 @@
 import { defineEditorModule } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { editorForm, Text } from '@mosetta/ui';
+import { editorForm, Text, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
-import { IListSettings } from './listCommon';
+import '@mosetta/ui/styler.css';
+import { IListSettings, LIST_PARTS } from './listCommon';
 
 const ITEM = '_ns_mosetta-ui_t_component_n_item_v_0_0_1';
 const item = (id: string, text: string) => ({ id, reference: ITEM, settings: { text }, children: [] });
@@ -35,6 +36,10 @@ export default defineEditorModule({
           <option value="bulleted">bulleted</option>
           <option value="ordered">numbered</option>
         </select>
+        <Text size="sm">Styles</Text>
+        <StylerForm parts={LIST_PARTS}
+                    value={draft.styles}
+                    onChange={(styles) => update({ styles })} />
       </div>
     );
   },

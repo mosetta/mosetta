@@ -1,11 +1,12 @@
 import { defineEditorModule } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { InlineField, Text } from '@mosetta/ui';
+import { InlineField, Text, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
+import '@mosetta/ui/styler.css';
 import '@mosetta/ui/inline-field.css';
-import { IItemSettings } from './itemCommon';
+import { IItemSettings, ITEM_PARTS } from './itemCommon';
 
 export default defineEditorModule({
   // an item on its own is a bullet without a list — the specimen wraps it in one
@@ -26,6 +27,10 @@ export default defineEditorModule({
                      data-field="text"
                      focusOnMount
                      onValueChange={(text) => update({ text })} />
+        <Text size="sm">Styles</Text>
+        <StylerForm parts={ITEM_PARTS}
+                    value={draft.styles}
+                    onChange={(styles) => update({ styles })} />
       </div>
     );
   },

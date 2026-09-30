@@ -1,11 +1,12 @@
 import { defineEditorModule } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { editorForm, Input, Text } from '@mosetta/ui';
+import { editorForm, Input, Text, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/input.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
-import { IButtonSettings } from './buttonCommon';
+import '@mosetta/ui/styler.css';
+import { IButtonSettings, BUTTON_PARTS } from './buttonCommon';
 
 export default defineEditorModule({
   // stands on its own with its default settings — the common preview says everything
@@ -39,6 +40,10 @@ export default defineEditorModule({
           {(['default', 'sm', 'lg'] as const).map((s) => <option key={s}
                                                                  value={s}>{s}</option>)}
         </select>
+        <Text size="sm">Styles</Text>
+        <StylerForm parts={BUTTON_PARTS}
+                    value={draft.styles}
+                    onChange={(styles) => update({ styles })} />
       </div>
     );
   },

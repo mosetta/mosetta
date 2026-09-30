@@ -1,15 +1,17 @@
 // Image node. Its looks live in image.styles.css (plain css, scoped by the pipeline) — the
 // consumer-side styling path when the library's utility set isn't needed.
-import { defineComponentModule } from '@mosetta/react';
+import { defineComponentModule, useStyler } from '@mosetta/react';
 import { useSettings } from '@mosetta/react';
 import { IImageSettings } from './imageCommon';
 import './image.styles.css';
 
 export default defineComponentModule<IImageSettings>({
   Component() {
+    const styler = useStyler();
     const { src, alt, rounded } = useSettings<IImageSettings>();
     if (!src) return <div className="ui-image-placeholder">no image set</div>;
-    return <img className={rounded ? 'ui-image ui-image-rounded' : 'ui-image'}
+    return <img {...styler.part('root')}
+                className={rounded ? 'ui-image ui-image-rounded' : 'ui-image'}
                 src={src}
                 alt={alt} />;
   },

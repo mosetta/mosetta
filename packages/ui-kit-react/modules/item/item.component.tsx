@@ -1,5 +1,5 @@
 // One list item: a line with inline markup. Lives inside a List block.
-import { defineComponentModule } from '@mosetta/react';
+import { defineComponentModule, useStyler } from '@mosetta/react';
 import { useSettings } from '@mosetta/react';
 import { Inline, ListItem } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
@@ -9,8 +9,10 @@ import { IItemSettings } from './itemCommon';
 
 export default defineComponentModule<IItemSettings>({
   Component() {
+    const styler = useStyler();
     const { text } = useSettings<IItemSettings>();
-    return <ListItem className="dui-root"><Inline text={text} /></ListItem>;
+    return <ListItem {...styler.part('root')}
+                     className="dui-root"><Inline text={text} /></ListItem>;
   },
   // may be linked to a provider (i18n) instead of holding the text itself
   bindable: ['text'],

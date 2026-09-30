@@ -7,6 +7,7 @@
     ".": "./mosetta.json"
   },
   "dependencies": {
+    "@mosetta/core": "workspace:*",
     "@mosetta/di": "workspace:*",
     "@mosetta/react": "workspace:*",
     "@mosetta/runtime": "workspace:*",

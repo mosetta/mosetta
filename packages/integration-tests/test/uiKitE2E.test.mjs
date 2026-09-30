@@ -1,5 +1,5 @@
 // The mosetta-ui DISTRIBUTIVE builds and renders end-to-end.
-//   build:  renderapp fixture + @mosetta/ui-kit library root → 12 component + 12 editor modules
+//   build:  renderapp fixture + @mosetta/ui-kit library root → 13 component + 13 editor modules
 //           in modules.json (the catalog's hasEditor pairing base), scoped css artifacts with
 //           the dui theme inside;
 //   render: the /ui page (a tree of ui nodes with node.settings) renders headless — settings
@@ -26,7 +26,7 @@ const require = createRequire(import.meta.url);
 function UI(type, name) {
   return `_ns_mosetta-ui_t_${type}_n_${name}_v_0_0_1`;
 }
-const NAMES = ['stack', 'heading', 'text', 'button', 'card', 'image', 'video', 'dock', 'list', 'item', 'quote', 'outlet'];
+const NAMES = ['stack', 'heading', 'text', 'button', 'card', 'image', 'video', 'theme', 'dock', 'list', 'item', 'quote', 'outlet'];
 
 describe('mosetta-ui distributive e2e', () => {
   let distro = '';
@@ -50,7 +50,7 @@ describe('mosetta-ui distributive e2e', () => {
     dom?.window.close();
   });
 
-  it('builds 12 component + 12 editor mosetta-ui modules into modules.json', () => {
+  it('builds 13 component + 13 editor mosetta-ui modules into modules.json', () => {
     // modules.json: component + editor facets for every ui module (the hasEditor pairing base)
     const fulls = new Set(modulesIndex.map((m) => m.id));
     for (const n of NAMES) {

@@ -1,4 +1,4 @@
-import { defineComponentModule } from '@mosetta/react';
+import { defineComponentModule, useStyler } from '@mosetta/react';
 import { useSettings } from '@mosetta/react';
 import { Inline, Text } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
@@ -10,8 +10,10 @@ import { ITextSettings } from './textCommon';
 // — the one place writing lives inside composition.
 export default defineComponentModule<ITextSettings>({
   Component() {
+    const styler = useStyler();
     const { text, tone, size } = useSettings<ITextSettings>();
-    return <Text className="dui-root"
+    return <Text {...styler.part('root')}
+                 className="dui-root"
                  tone={tone}
                  size={size}><Inline text={text} /></Text>;
   },

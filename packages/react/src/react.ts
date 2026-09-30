@@ -21,6 +21,7 @@ export * from './hooks/useMediaUpload';
 export * from './hooks/useModule';
 export * from './hooks/useAddToHead';
 export * from './hooks/useShippedSettings';
+export * from './hooks/useStyler';
 export * from './hooks/useResolvedSettings';
 export * from './hooks/useLocalStorageKey';
 export { ModuleTreeRoot, ModuleTreeNodeRenderer, NODE_ID_ATTRIBUTE } from './components/ModuleTreeNodeRenderer';

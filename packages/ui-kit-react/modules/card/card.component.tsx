@@ -1,6 +1,6 @@
 // Card node: title/description from settings; tree children fill the NAMED slots
 // 'default' (content) and 'footer' — the named-slots proof.
-import { defineComponentModule } from '@mosetta/react';
+import { defineComponentModule, useStyler } from '@mosetta/react';
 import { useChildren, useSettings } from '@mosetta/react';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
@@ -9,19 +9,21 @@ import { ICardSettings } from './cardCommon';
 
 export default defineComponentModule<ICardSettings>({
   Component() {
+    const styler = useStyler();
     const { title, description } = useSettings<ICardSettings>();
     const content = useChildren({ max: 'many' });
     const footer = useChildren({ slot: 'footer', max: 'many' });
     return (
-      <Card className="dui-root">
+      <Card {...styler.part('root')}
+            className="dui-root">
         {(title || description) ? (
-          <CardHeader>
-            {title ? <CardTitle>{title}</CardTitle> : null}
-            {description ? <CardDescription>{description}</CardDescription> : null}
+          <CardHeader {...styler.part('header')}>
+            {title ? <CardTitle {...styler.part('title')}>{title}</CardTitle> : null}
+            {description ? <CardDescription {...styler.part('description')}>{description}</CardDescription> : null}
           </CardHeader>
         ) : null}
-        <CardContent>{content}</CardContent>
-        {footer.length ? <CardFooter>{footer}</CardFooter> : null}
+        <CardContent {...styler.part('content')}>{content}</CardContent>
+        {footer.length ? <CardFooter {...styler.part('footer')}>{footer}</CardFooter> : null}
       </Card>
     );
   },

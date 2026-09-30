@@ -1,0 +1,26 @@
+.ui-theme {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px dashed #d4d4d8;
+  border-radius: 8px;
+  color: #71717a;
+  font: 12px/1 ui-sans-serif, system-ui, sans-serif;
+}
+
+.ui-theme-label {
+  margin-right: 2px;
+}
+
+.ui-theme-swatch {
+  width: 14px;
+  height: 14px;
+  border: 1px solid rgb(0 0 0 / 10%);
+  border-radius: 4px;
+}
+
+.ui-theme-font {
+  color: #27272a;
+  font-size: 14px;
+}

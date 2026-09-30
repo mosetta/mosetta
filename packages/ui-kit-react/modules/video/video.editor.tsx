@@ -1,12 +1,13 @@
 import { defineEditorModule } from '@mosetta/react';
 import { useMediaUpload, useSettingsDraft } from '@mosetta/react';
 import { useRef, useState } from 'react';
-import { editorForm, Input, Text } from '@mosetta/ui';
+import { editorForm, Input, Text, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/input.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
-import { IVideoSettings } from './videoCommon';
+import '@mosetta/ui/styler.css';
+import { IVideoSettings, VIDEO_PARTS } from './videoCommon';
 
 const VIDEO_TYPES = 'video/mp4,video/webm';
 const IMAGE_TYPES = 'image/png,image/jpeg,image/gif,image/webp,image/avif';
@@ -88,6 +89,10 @@ export default defineEditorModule({
         {flag('loop', 'Play in a loop')}
         {flag('muted', 'Muted')}
         {flag('rounded', 'Rounded corners')}
+        <Text size="sm">Styles</Text>
+        <StylerForm parts={VIDEO_PARTS}
+                    value={draft.styles}
+                    onChange={(styles) => update({ styles })} />
       </div>
     );
   },

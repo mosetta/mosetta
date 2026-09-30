@@ -1,10 +1,11 @@
 import { defineEditorModule } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { editorForm, Text } from '@mosetta/ui';
+import { editorForm, Text, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
-import { IStackSettings } from './stackCommon';
+import '@mosetta/ui/styler.css';
+import { IStackSettings, STACK_PARTS } from './stackCommon';
 
 function Select<T extends string>({ field, value, options, onPick }: {
   field: string;
@@ -66,6 +67,10 @@ export default defineEditorModule({
                 value={draft.align}
                 options={['start', 'center', 'end', 'stretch'] as const}
                 onPick={(align) => update({ align })} />
+        <Text size="sm">Styles</Text>
+        <StylerForm parts={STACK_PARTS}
+                    value={draft.styles}
+                    onChange={(styles) => update({ styles })} />
       </div>
     );
   },
