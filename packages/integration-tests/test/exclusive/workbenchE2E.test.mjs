@@ -25,7 +25,7 @@ import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(here, '..', '..', '..', '..', 'apps', 'online-store');
+const root = path.join(here, '..', 'fixtures', 'editorapp');
 const distro = path.join(root, 'dist', 'public');
 const require = createRequire(import.meta.url);
 const HEADING = '_ns_mosetta-ui_t_component_n_heading_v_0_0_1';
@@ -131,9 +131,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     );
     fs.writeFileSync(path.join(contentRoot, 'pages', 'sandbox', 'versions', '1.json'), JSON.stringify({
       id: 'sandbox',
-      reference: '_ns_online-store_t_component_n_main_v_0_0_1',
+      reference: '_ns_editorapp_t_component_n_main_v_0_0_1',
       pattern: '/sandbox',
-      fallback: '_ns_online-store_t_component_n_fallback_v_0_0_1',
+      fallback: '_ns_editorapp_t_component_n_fallback_v_0_0_1',
       // a card with a child in its NAMED slot: the outline must show that child under a titled
       // section, not inline with the default-slot ones
       children: [{
@@ -157,9 +157,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     );
     fs.writeFileSync(path.join(contentRoot, 'pages', 'meta', 'versions', '1.json'), JSON.stringify({
       id: 'meta',
-      reference: '_ns_online-store_t_component_n_main_v_0_0_1',
+      reference: '_ns_editorapp_t_component_n_main_v_0_0_1',
       pattern: '/meta',
-      fallback: '_ns_online-store_t_component_n_fallback_v_0_0_1',
+      fallback: '_ns_editorapp_t_component_n_fallback_v_0_0_1',
       children: [{
         id: 'meta-dock',
         reference: '_ns_mosetta-ui_t_component_n_dock_v_0_0_1',
@@ -432,9 +432,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await openPicker();
     // the build marks the facet that imported defineRootComponentModule; a root takes the page's
     // tree as a prop and can never be someone's child, so the list leaves it out
-    expect(inPicker('[data-component="_ns_online-store_t_component_n_main_v_0_0_1"]'),
+    expect(inPicker('[data-component="_ns_editorapp_t_component_n_main_v_0_0_1"]'),
       'the demo app\'s root module is not offered').toBeNull();
-    expect(inPicker('[data-component="_ns_online-store_t_component_n_fallback_v_0_0_1"]'),
+    expect(inPicker('[data-component="_ns_editorapp_t_component_n_fallback_v_0_0_1"]'),
       'a fallback IS ui like any other, and stays').toBeTruthy();
     await closePicker();
   });

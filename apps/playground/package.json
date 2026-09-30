@@ -1,0 +1,30 @@
+{
+  "name": "@mosetta/playground",
+  "version": "0.0.1",
+  "private": true,
+  "description": "The playground: a local app on the platform's kits to develop and try blocks, pages and the editor",
+  "exports": {
+    ".": "./mosetta.json"
+  },
+  "scripts": {
+    "dev": "node ../../packages/cli/bin/mosetta.mjs dev --root . --write",
+    "build": "node ../../packages/cli/bin/mosetta.mjs build --root ."
+  },
+  "dependencies": {
+    "@mosetta/blog-kit": "workspace:*",
+    "@mosetta/content": "workspace:*",
+    "@mosetta/core": "workspace:*",
+    "@mosetta/di": "workspace:*",
+    "@mosetta/editor": "workspace:*",
+    "@mosetta/i18n-kit": "workspace:*",
+    "@mosetta/react": "workspace:*",
+    "@mosetta/runtime": "workspace:*",
+    "@mosetta/ui": "workspace:*",
+    "@mosetta/ui-kit-react": "workspace:*",
+    "@types/react": "*",
+    "@types/react-dom": "*",
+    "react": "*",
+    "react-dom": "*",
+    "typescript": "*"
+  }
+}

@@ -156,8 +156,7 @@ Requirements: Node 22+ and pnpm 9 (pinned through `packageManager`).
 
 ```sh
 pnpm install
-pnpm start:online-store:dev      # demo application with the editor on http://127.0.0.1:3000
-pnpm start:online-store:build    # static distributive into apps/online-store/dist
+pnpm start:playground:dev        # the playground with the editor on http://127.0.0.1:3000
 ```
 
 An application is a folder with `mosetta.json` (namespace + the module libraries it uses),

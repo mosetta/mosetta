@@ -2,7 +2,7 @@
 // workerd Worker Loader isolate and drives the full revision lifecycle against the dev provider:
 //   catalog → createPage → saveDraft (soft warnings) → publish (strict) → immutability → createDraft →
 //   re-publish/archive → pattern-conflict rejection → discard → delete → prefab cycle.
-// Root = apps/online-store (the editor is its devLibrary), contentRoot = temp dir (empty content store).
+// Root = the editorapp fixture (the editor is its devLibrary), contentRoot = temp dir (empty content store).
 import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,7 +14,7 @@ import { startDev } from '../../cli/src/dev.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(here, '..', '..', '..', 'apps', 'online-store');
+const root = path.join(here, 'fixtures', 'editorapp');
 const FULL = '_ns_mosetta-editor_t_server_n_content_v_0_0_1';
 
 const APP_REF = '_ns_mosetta-editor_t_component_n_page_v_0_0_1';
@@ -70,7 +70,7 @@ describe('editor content API e2e (real workerd)', () => {
     const catalog = await ok('listComponents', {});
     const fulls = catalog.components.map((c) => c.id);
     expect(fulls.includes(CMP_REF), 'editor components are in the catalog').toBe(true);
-    expect(fulls.includes('_ns_online-store_t_component_n_fallback_v_0_0_1'), 'app components too').toBe(true);
+    expect(fulls.includes('_ns_editorapp_t_component_n_fallback_v_0_0_1'), 'app components too').toBe(true);
     expect(catalog.components.every((c) => c.reference.type === 'component'), 'default filter = components').toBe(true);
     // facet pairing BOTH ways: mosetta-ui modules ship real `.editor.tsx` forms →
     // hasEditor=true; modules without a facet (the canvas — the preview-recursion breaker,

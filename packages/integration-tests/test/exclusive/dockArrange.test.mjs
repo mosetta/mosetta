@@ -19,12 +19,12 @@ import { parseArrangement } from '@mosetta/ui';
 import { mountRoot } from '../harness/mountRoot.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(here, '..', '..', '..', '..', 'apps', 'online-store');
+const root = path.join(here, '..', 'fixtures', 'editorapp');
 const distro = path.join(root, 'dist', 'public');
 const require = createRequire(import.meta.url);
 const HOLDER = '__mosettaModules__';
 
-const ROOT_REF = '_ns_online-store_t_component_n_main_v_0_0_1';
+const ROOT_REF = '_ns_editorapp_t_component_n_main_v_0_0_1';
 const DOCK_REF = '_ns_mosetta-ui_t_component_n_dock_v_0_0_1';
 const TEXT_REF = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
 const PARAM = 'arrange-e2e';

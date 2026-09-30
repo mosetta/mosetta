@@ -21,7 +21,7 @@ import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(here, '..', '..', '..', '..', 'apps', 'online-store');
+const root = path.join(here, '..', 'fixtures', 'editorapp');
 const distro = path.join(root, 'dist', 'public');
 const require = createRequire(import.meta.url);
 const HOLDER = '__mosettaModules__';
@@ -78,9 +78,9 @@ describe('workbench reload (open canvases survive it)', () => {
     fs.mkdirSync(path.join(contentRoot, 'pages', 'sandbox', 'drafts'), { recursive: true });
     const doc = {
       id: 'sandbox',
-      reference: '_ns_online-store_t_component_n_main_v_0_0_1',
+      reference: '_ns_editorapp_t_component_n_main_v_0_0_1',
       pattern: '/sandbox',
-      fallback: '_ns_online-store_t_component_n_fallback_v_0_0_1',
+      fallback: '_ns_editorapp_t_component_n_fallback_v_0_0_1',
       children: [],
     };
     fs.writeFileSync(path.join(contentRoot, 'pages', 'sandbox', 'page.json'), JSON.stringify({ live: 1, versions: { 1: 'published' } }));

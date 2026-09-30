@@ -1,1 +1,0 @@
-{"id":"home","reference":"_ns_online-store_t_component_n_main_v_0_0_1","pattern":"/","fallback":"_ns_online-store_t_component_n_fallback_v_0_0_1","settings":{"versions":{"shared":{"react":{"singleton":true},"react-dom":{"singleton":true},"scheduler":{"singleton":true},"@mosetta/di":{"singleton":true},"@mosetta/runtime":{"singleton":true}}}},"children":[]}

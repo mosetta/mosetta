@@ -18,7 +18,7 @@ import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(here, '..', '..', '..', '..', 'apps', 'online-store');
+const root = path.join(here, '..', 'fixtures', 'editorapp');
 const distro = path.join(root, 'dist', 'public');
 const require = createRequire(import.meta.url);
 
@@ -61,9 +61,9 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-editor-ui-'));
     const seedDoc = (marker) => ({
       id: 'seed',
-      reference: '_ns_online-store_t_component_n_main_v_0_0_1',
+      reference: '_ns_editorapp_t_component_n_main_v_0_0_1',
       pattern: '/seed',
-      fallback: '_ns_online-store_t_component_n_fallback_v_0_0_1',
+      fallback: '_ns_editorapp_t_component_n_fallback_v_0_0_1',
       children: [{ id: marker, reference: '_ns_mosetta-editor_t_component_n_palette_v_0_0_1', children: [] }],
     });
     fs.mkdirSync(path.join(contentRoot, 'pages', 'seed', 'versions'), { recursive: true });
@@ -138,7 +138,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     const shown = [...rootEl.querySelectorAll('[data-component]')].map((el) => el.getAttribute('data-component'));
     expect(shown.includes('_ns_mosetta-editor_t_component_n_palette_v_0_0_1'), 'palette lists itself (real catalog)').toBe(true);
     expect(shown.includes('_ns_mosetta-editor_t_component_n_pagesPanel_v_0_0_1'), 'palette lists pagesPanel').toBe(true);
-    expect(shown.includes('_ns_online-store_t_component_n_fallback_v_0_0_1'), 'palette lists app components').toBe(true);
+    expect(shown.includes('_ns_editorapp_t_component_n_fallback_v_0_0_1'), 'palette lists app components').toBe(true);
   });
 
   it('pagesPanel: two-axis entity rendered from the provider', async () => {
