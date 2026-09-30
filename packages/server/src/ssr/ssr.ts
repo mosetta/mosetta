@@ -242,7 +242,7 @@ function routeOf(pattern: unknown, url: URL, languages: ILanguages): IRouteMatch
   return {
     ...(match ?? { pattern: typeof pattern === 'string' ? pattern : '', params: {}, query: {} }),
     lang,
-    languages: { languages: [...languages.languages], defaultLanguage: languages.defaultLanguage },
+    addressing: { scheme: 'prefix', languages: [...languages.languages], defaultLanguage: languages.defaultLanguage },
     path: pathname,
     search,
   };

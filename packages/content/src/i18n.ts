@@ -33,16 +33,14 @@ export interface ILanguageOfPath {
   readonly prefixed: boolean;
 }
 
+import { languageScheme } from '@mosetta/core';
+
 export { isRightToLeft, pathInLanguage } from '@mosetta/core';
 
 /** `/ru/blog/x` → ru + `/blog/x`; `/blog/x` → the default; an unknown first segment is not a language */
 export function languageOfPath(pathname: string, languages: ILanguages): ILanguageOfPath {
-  const m = /^\/([A-Za-z]{2}(?:-[A-Za-z]{2})?)(?=\/|$)/.exec(pathname);
-  const code = m?.[1].toLowerCase();
-  if (code && languages.languages.includes(code)) {
-    return { lang: code, pathname: pathname.slice(m![0].length) || '/', prefixed: true };
-  }
-  return { lang: languages.defaultLanguage, pathname, prefixed: false };
+  const { lang, path, named } = languageScheme('prefix').read(pathname, languages);
+  return { lang, pathname: path, prefixed: named };
 }
 
 // ---- translation: the port, the wire protocol, the shared handler ----

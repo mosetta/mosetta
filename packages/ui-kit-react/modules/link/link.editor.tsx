@@ -23,13 +23,11 @@ export default defineEditorModule({
                data-field="href"
                placeholder="/blog or https://…"
                onChange={(e) => update({ href: e.target.value })} />
-        <label className="dui:flex dui:items-center dui:gap-2 dui:text-sm">
-          <input type="checkbox"
-                 data-field="keepLanguage"
-                 checked={draft.keepLanguage !== false}
-                 onChange={(e) => update({ keepLanguage: e.target.checked })} />
-          Keep the reader's language (/blog → /ru/blog)
-        </label>
+        <Text size="sm">Language of the page it leads to</Text>
+        <Input value={draft.language ?? ''}
+               data-field="language"
+               placeholder="empty: the reader's language"
+               onChange={(e) => update({ language: e.target.value.trim().toLowerCase() })} />
         <label className="dui:flex dui:items-center dui:gap-2 dui:text-sm">
           <input type="checkbox"
                  data-field="newTab"

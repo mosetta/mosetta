@@ -3,8 +3,7 @@
 // so a public page makes no request of its own (it may be served through a foreign proxy). At
 // render it narrows them to the category the reader chose (`?category=`), caps them, and leads
 // each to its article in the reader's language.
-import { defineComponentModule, useIsPreviewMode, useRoute, useSettings, useStyler } from '@mosetta/react';
-import { pathInLanguage } from '@mosetta/core';
+import { defineComponentModule, useHrefBuilder, useIsPreviewMode, useLanguages, useRoute, useSettings, useStyler } from '@mosetta/react';
 import { IArticleListSettings } from './articleListCommon';
 import './articleList.styles.css';
 
@@ -27,12 +26,12 @@ export default defineComponentModule<IArticleListSettings>({
     const { entries = [], prefix, limit, readMore, showDate, coverBackdrop, filterByCategory } = useSettings<IArticleListSettings>();
     const route = useRoute();
     const preview = useIsPreviewMode();
-    const lang = route?.lang ?? 'en';
+    const lang = useLanguages().current;
+    const hrefOf = useHrefBuilder();
     const category = filterByCategory !== false ? route?.search?.category ?? '' : '';
     const shown = entries
       .filter((e) => !category || e.category === category)
       .slice(0, limit > 0 ? limit : entries.length);
-    const hrefOf = (pattern: string): string => (route?.languages ? pathInLanguage(pattern, lang, route.languages) : pattern);
     if (!shown.length) {
       // nothing to show: the author sees a hint in the preview, a visitor sees nothing
       return preview ? <div className="blog-list blog-list--empty">No published articles under {prefix}{category ? ` in “${category}”` : ''} yet</div> : null;

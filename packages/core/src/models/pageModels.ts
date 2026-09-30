@@ -1,3 +1,4 @@
+import type { IAddressing } from '../languages';
 import { IModuleTreeNode } from './commonModels';
 
 /**
@@ -11,9 +12,10 @@ export interface IRouteMatch {
   readonly query: Readonly<Record<string, string>>;
   /** the language the address names (ISO 639-1); the project's default when the URL names none */
   readonly lang?: string;
-  /** the project's languages, the default first — what a language switcher or a localized link needs */
-  readonly languages?: { readonly languages: readonly string[]; readonly defaultLanguage: string };
-  /** the request's path without its language prefix (`/blog/x` for `/ru/blog/x`) */
+  /** how addresses name the language, and the project's languages — read by the routing hooks
+   *  (`useHref`, `useLanguages`); a block has no business with it */
+  readonly addressing?: IAddressing;
+  /** the request's path without its language (`/blog/x` for `/ru/blog/x`) */
   readonly path?: string;
   /** every value of the request's query string (`query` holds only those the pattern captures) */
   readonly search?: Readonly<Record<string, string>>;
