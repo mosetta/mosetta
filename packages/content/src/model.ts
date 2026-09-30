@@ -131,6 +131,8 @@ export interface IPageMeta {
   readonly image?: string;
   /** ISO date (YYYY-MM-DD) — what an article list sorts by */
   readonly date?: string;
+  /** the category an article list filters by (`?category=<key>`) */
+  readonly category?: string;
   /** kept out of search engines: `robots: noindex` in the head, left out of the sitemap */
   readonly noindex?: boolean;
 }

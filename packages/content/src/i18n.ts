@@ -33,6 +33,8 @@ export interface ILanguageOfPath {
   readonly prefixed: boolean;
 }
 
+export { isRightToLeft, pathInLanguage } from '@mosetta/core';
+
 /** `/ru/blog/x` → ru + `/blog/x`; `/blog/x` → the default; an unknown first segment is not a language */
 export function languageOfPath(pathname: string, languages: ILanguages): ILanguageOfPath {
   const m = /^\/([A-Za-z]{2}(?:-[A-Za-z]{2})?)(?=\/|$)/.exec(pathname);

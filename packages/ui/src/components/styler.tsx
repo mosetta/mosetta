@@ -28,6 +28,7 @@ export interface IStylerFormProps {
 const STATES: readonly { state: TStyleState; label: string; hint: string }[] = [
   { state: 'base', label: 'Always', hint: 'How the part looks' },
   { state: 'hover', label: 'Hover', hint: 'Under the pointer' },
+  { state: 'current', label: 'Current', hint: 'The link to where the reader is: this page, the chosen category or language' },
   { state: 'mobile', label: 'Mobile', hint: 'On screens up to 640px wide' },
 ];
 

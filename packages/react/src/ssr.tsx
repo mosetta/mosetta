@@ -20,6 +20,7 @@ import { renderToReadableStream } from 'react-dom/server.edge';
 import { createSsrModule } from '@mosetta/server/ssr';
 import { FULL_APP_PREVIEW } from '@mosetta/runtime/client';
 import type { IShellRequest, ISsrModule } from '@mosetta/server/ssr';
+import { isRightToLeft } from '@mosetta/core';
 
 const raw = (html: string) => ({ dangerouslySetInnerHTML: { __html: html } });
 
@@ -70,9 +71,10 @@ function shellElement(request: IShellRequest) {
     ? createElement(Root, { moduleTreeNode: envelope, ssrChannel: request.channel, ...(preview ? { preview: { type: FULL_APP_PREVIEW } } : {}) })
     : null;
   const lang = (envelope as { route?: { lang?: unknown } }).route?.lang;
+  // a right-to-left language lays the whole page out mirrored
   return createElement(
     'html',
-    typeof lang === 'string' && lang ? { lang } : null,
+    typeof lang === 'string' && lang ? { lang, ...(isRightToLeft(lang) ? { dir: 'rtl' } : {}) } : null,
     createElement(
       'head',
       null,

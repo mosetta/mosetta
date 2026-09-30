@@ -1,0 +1,14 @@
+.i18n-languages {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 0;
+}
+
+.i18n-languages__link {
+  color: inherit;
+}
+
+.i18n-languages__separator {
+  white-space: pre;
+}

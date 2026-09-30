@@ -1,0 +1,12 @@
+.ui-section {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 48px 0;
+}
+
+.ui-section__inner {
+  box-sizing: border-box;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 24px;
+}

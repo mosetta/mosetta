@@ -49,6 +49,7 @@ export function createContentSchemas(z: typeof Z) {
     image: z.string().max(2000).optional(),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD').optional(),
     noindex: z.boolean().optional(),
+    category: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,47}$/, 'category: lowercase letters, digits, - and _').optional(),
   });
 
   const pageBody = z.object({

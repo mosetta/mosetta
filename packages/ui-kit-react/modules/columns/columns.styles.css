@@ -1,0 +1,11 @@
+.ui-columns {
+  display: grid;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+@media (max-width: 640px) {
+  .ui-columns[data-stack-on-mobile] {
+    grid-template-columns: 1fr !important;
+  }
+}

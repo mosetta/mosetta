@@ -21,6 +21,7 @@ export interface IArticleEntry {
   readonly description: string;
   readonly image: string;
   readonly date: string;
+  readonly category: string;
 }
 
 export interface IArticleSource {
@@ -28,14 +29,15 @@ export interface IArticleSource {
   meta(name: string, rev: number): Promise<IPageMeta | null>;
 }
 
-const DEFAULT_LIMIT = 50;
+// the block filters by the reader's category and caps at render; the server hands it everything
+// under the prefix up to this bound
+const MAX_ENTRIES = 500;
 
-/** the entries a list with these settings shows: under the prefix, newest first, capped */
+/** the entries a list with these settings may show: under the prefix, newest first */
 export async function articleEntries(settings: Record<string, unknown> | undefined, source: IArticleSource): Promise<IArticleEntry[]> {
   // the prefix is a FOLDER: `/blog/` holds the articles, `/blog` itself is the index and is not one
   const raw = typeof settings?.prefix === 'string' && settings.prefix.startsWith('/') ? settings.prefix : '/';
   const prefix = raw.endsWith('/') ? raw : `${raw}/`;
-  const limit = typeof settings?.limit === 'number' && settings.limit > 0 ? Math.floor(settings.limit) : DEFAULT_LIMIT;
   const routes = (await source.routes())
     .filter((r) => r.pattern.startsWith(prefix) && !r.pattern.startsWith(LAYOUTS_PREFIX));
   const entries: IArticleEntry[] = [];
@@ -48,10 +50,11 @@ export async function articleEntries(settings: Record<string, unknown> | undefin
       description: meta.description ?? '',
       image: meta.image ?? '',
       date: meta.date ?? '',
+      category: meta.category ?? '',
     });
   }
   entries.sort((a, b) => (a.date === b.date ? a.title.localeCompare(b.title) : b.date.localeCompare(a.date)));
-  return entries.slice(0, limit);
+  return entries.slice(0, MAX_ENTRIES);
 }
 
 /** every article-list block in the tree gets its entries — the page's own blocks and a layout's chrome alike */

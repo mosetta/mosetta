@@ -1,46 +1,89 @@
 // The list of articles. The block renders ONLY what the server put into its settings: the route
 // strategy fills `entries` from the route table and the pages' metadata before every render,
-// so a public page makes no request of its own (it may be served through a foreign proxy).
-import { defineComponentModule } from '@mosetta/react';
-import { useIsPreviewMode, useSettings } from '@mosetta/react';
+// so a public page makes no request of its own (it may be served through a foreign proxy). At
+// render it narrows them to the category the reader chose (`?category=`), caps them, and leads
+// each to its article in the reader's language.
+import { defineComponentModule, useIsPreviewMode, useRoute, useSettings, useStyler } from '@mosetta/react';
+import { pathInLanguage } from '@mosetta/core';
 import { IArticleListSettings } from './articleListCommon';
 import './articleList.styles.css';
 
-const formatDate = (iso: string): string => {
+const formatDate = (iso: string, lang: string): string => {
   const d = new Date(`${iso}T00:00:00Z`);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+  if (Number.isNaN(d.getTime())) return iso;
+  try {
+    return d.toLocaleDateString(lang, { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+  } catch {
+    return iso;
+  }
 };
+
+// a cover address as a css url — only an https (or site) address, quotes escaped
+const cssUrl = (src: string): string | undefined => (/^(https:\/\/|\/)[^\s"'()\\]+$/.test(src) ? `url("${src}")` : undefined);
 
 export default defineComponentModule<IArticleListSettings>({
   Component() {
-    const { entries = [], prefix } = useSettings<IArticleListSettings>();
+    const styler = useStyler();
+    const { entries = [], prefix, limit, readMore, showDate, coverBackdrop, filterByCategory } = useSettings<IArticleListSettings>();
+    const route = useRoute();
     const preview = useIsPreviewMode();
-    if (!entries.length) {
-      // nothing published yet: the author sees a hint in the preview, a visitor sees nothing
-      return preview ? <div className="blog-list blog-list--empty">No published articles under {prefix} yet</div> : null;
+    const lang = route?.lang ?? 'en';
+    const category = filterByCategory !== false ? route?.search?.category ?? '' : '';
+    const shown = entries
+      .filter((e) => !category || e.category === category)
+      .slice(0, limit > 0 ? limit : entries.length);
+    const hrefOf = (pattern: string): string => (route?.languages ? pathInLanguage(pattern, lang, route.languages) : pattern);
+    if (!shown.length) {
+      // nothing to show: the author sees a hint in the preview, a visitor sees nothing
+      return preview ? <div className="blog-list blog-list--empty">No published articles under {prefix}{category ? ` in “${category}”` : ''} yet</div> : null;
     }
     return (
-      <ul className="blog-list">
-        {entries.map((e) => (
-          <li key={e.name}
-              className="blog-list__item">
-            {e.image ? <a href={e.pattern}
-                          className="blog-list__cover"><img src={e.image}
-                                                            alt=""
-                                                            loading="lazy" /></a> : null}
-            <div className="blog-list__body">
-              <a href={e.pattern}
-                 className="blog-list__title">{e.title}</a>
-              {e.date ? <time className="blog-list__date"
-                              dateTime={e.date}>{formatDate(e.date)}</time> : null}
-              {e.description ? <p className="blog-list__description">{e.description}</p> : null}
-            </div>
-          </li>
-        ))}
+      <ul {...styler.part('root')}
+          className="blog-list">
+        {shown.map((e) => {
+          const href = hrefOf(e.pattern);
+          const backdrop = coverBackdrop !== false ? cssUrl(e.image) : undefined;
+          return (
+            <li key={e.name}
+                {...styler.part('card')}
+                className="blog-card">
+              {e.image ? (
+                <a {...styler.part('cover')}
+                   href={href}
+                   tabIndex={-1}
+                   className="blog-card__cover"
+                   data-backdrop={backdrop ? '' : undefined}
+                   style={backdrop ? { ['--blog-cover' as string]: backdrop } : undefined}>
+                  <img {...styler.part('image')}
+                       className="blog-card__image"
+                       src={e.image}
+                       alt=""
+                       loading="lazy" />
+                </a>
+              ) : null}
+              <div {...styler.part('body')}
+                   className="blog-card__body">
+                <a {...styler.part('title')}
+                   href={href}
+                   className="blog-card__title">{e.title}</a>
+                {showDate !== false && e.date ? <time {...styler.part('date')}
+                                                      className="blog-card__date"
+                                                      dateTime={e.date}>{formatDate(e.date, lang)}</time> : null}
+                {e.description ? <p {...styler.part('description')}
+                                    className="blog-card__description">{e.description}</p> : null}
+                {readMore ? <a {...styler.part('more')}
+                               href={href}
+                               className="blog-card__more">{readMore}</a> : null}
+              </div>
+            </li>
+          );
+        })}
       </ul>
     );
   },
+  // may be linked to a provider (i18n) instead of holding the text itself
+  bindable: ['readMore'],
   defaultSettings() {
-    return { prefix: '/blog/', limit: 50 };
+    return { prefix: '/blog/', limit: 50, readMore: 'Read more →', showDate: true, coverBackdrop: true, filterByCategory: true };
   },
 });

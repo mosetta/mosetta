@@ -188,6 +188,9 @@ importers:
 
   packages/blog-kit:
     dependencies:
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
       '@mosetta/react':
         specifier: workspace:*
         version: link:../react
@@ -308,6 +311,9 @@ importers:
 
   packages/content:
     dependencies:
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
       '@mosetta/di':
         specifier: workspace:*
         version: link:../di

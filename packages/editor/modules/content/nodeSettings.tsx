@@ -37,7 +37,7 @@ import type { IRefOption } from './refsEditing';
  * with it), feed the head, the article lists and the share card. A field emptied leaves the doc.
  */
 function PageMetaForm({ session, meta }: { session: EditingSession; meta: Record<string, string | boolean> }) {
-  const field = (key: 'title' | 'description' | 'image' | 'date', label: string, placeholder: string, type = 'text') => (
+  const field = (key: 'title' | 'description' | 'image' | 'date' | 'category', label: string, placeholder: string, type = 'text') => (
     <label className="settings__meta-field">
       <span className="settings__meta-label">{label}</span>
       <input className="settings__meta-input"
@@ -57,6 +57,7 @@ function PageMetaForm({ session, meta }: { session: EditingSession; meta: Record
       {field('description', 'Description', 'one or two sentences')}
       {field('image', 'Cover image URL', 'https://…')}
       {field('date', 'Date', '', 'date')}
+      {field('category', 'Category', 'a key: english_grammar')}
       <label className="settings__meta-flag"
              data-tooltip="Search engines will not show this page: it gets robots noindex and stays out of the sitemap">
         <input type="checkbox"

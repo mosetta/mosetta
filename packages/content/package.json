@@ -17,6 +17,7 @@
     "./i18n": "./src/i18n.ts"
   },
   "dependencies": {
+    "@mosetta/core": "workspace:*",
     "@mosetta/di": "workspace:*",
     "@mosetta/provider": "workspace:*",
     "@mosetta/server-action": "workspace:*"

@@ -52,3 +52,9 @@ describe('theme', () => {
     expect(googleFontsHref({ fonts: [{ name: 'b', family: 'Georgia' }] })).toBeNull();
   });
 });
+
+describe('the current state', () => {
+  it('styles the link to where the reader is — the element marked aria-current', () => {
+    expect(stylerCss('n', { root: { current: { background: '#eee' } } })).toBe('[data-mosetta-style="n.root"]:not(#\\#)[aria-current]{background:#eee}');
+  });
+});

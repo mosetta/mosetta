@@ -1,0 +1,28 @@
+import type { TStyles } from '@mosetta/core';
+import type { IStylerPart } from '@mosetta/ui';
+
+export interface ILanguagesSettings {
+  /** how each language is named: in English, in itself, or in the reader's language */
+  readonly names: 'english' | 'native' | 'reader';
+  /** what stands between two names */
+  readonly separator: string;
+  /** per-part overrides — the styler (StylerForm edits them, useStyler renders them) */
+  readonly styles?: TStyles;
+}
+
+export const LANGUAGES_PARTS: readonly IStylerPart[] = [
+  { name: 'root', label: 'List' },
+  { name: 'link', label: 'Language' },
+  { name: 'separator', label: 'Separator' },
+];
+
+/** a language's name as the chosen convention says, capitalised; the code when the runtime cannot tell */
+export function languageName(code: string, names: ILanguagesSettings['names'], readerLang: string): string {
+  const inLang = names === 'native' ? code : names === 'reader' ? readerLang : 'en';
+  try {
+    const name = new Intl.DisplayNames([inLang], { type: 'language' }).of(code);
+    return name ? name.charAt(0).toLocaleUpperCase(inLang) + name.slice(1) : code;
+  } catch {
+    return code;
+  }
+}

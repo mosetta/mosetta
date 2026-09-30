@@ -223,7 +223,7 @@ describe('router strategies (domain packages)', () => {
     const verdict = parseWireVerdict(await route('/post'));
     const list = verdict.isolate.data.PAGE.children[0];
     expect(list.settings.entries, 'entries from the route table + meta, never from the browser').toEqual([
-      { pattern: '/post/first', name: 'post', title: 'The post', description: 'about posts', image: '', date: '2026-09-01' },
+      { pattern: '/post/first', name: 'post', title: 'The post', description: 'about posts', image: '', date: '2026-09-01', category: '' },
     ]);
   });
 

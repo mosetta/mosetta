@@ -235,7 +235,17 @@ function routeOf(pattern: unknown, url: URL, languages: ILanguages): IRouteMatch
   try {
     match = typeof pattern === 'string' ? matchPattern(parsePattern(pattern), target) : null;
   } catch { /* a malformed pattern matches nothing */ }
-  return { ...(match ?? { pattern: typeof pattern === 'string' ? pattern : '', params: {}, query: {} }), lang };
+  const search: Record<string, string> = {};
+  url.searchParams.forEach((value, key) => {
+    if (key !== 'previewToken' && key !== 'editorBridge') search[key] = value;
+  });
+  return {
+    ...(match ?? { pattern: typeof pattern === 'string' ? pattern : '', params: {}, query: {} }),
+    lang,
+    languages: { languages: [...languages.languages], defaultLanguage: languages.defaultLanguage },
+    path: pathname,
+    search,
+  };
 }
 
 // embed JSON safely inside <script> (prevent </script> / <!-- breakout)

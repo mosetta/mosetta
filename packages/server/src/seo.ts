@@ -1,4 +1,7 @@
+import { pathInLanguage } from '@mosetta/content/i18n';
 import type { ILanguages } from '@mosetta/content/i18n';
+
+export { pathInLanguage };
 
 // WHAT A SEARCH ENGINE AND A SHARE CARD READ — derived from the page's own words (its meta), its
 // route and the project's languages, against the project's PUBLIC ORIGIN: the pages may be served
@@ -17,11 +20,6 @@ export function publicOriginOf(request: Request): string {
   return /^https?:\/\/[^/]+$/.test(declared) ? declared : new URL(request.url).origin;
 }
 
-/** a path in a language: the default language has no prefix, the others lead with theirs */
-export function pathInLanguage(pathname: string, lang: string, languages: ILanguages): string {
-  if (lang === languages.defaultLanguage) return pathname;
-  return pathname === '/' ? `/${lang}` : `/${lang}${pathname}`;
-}
 
 export interface ISeoMeta {
   readonly title?: string;

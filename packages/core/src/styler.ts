@@ -11,9 +11,10 @@ export const STYLES_SETTING = 'styles';
 /** the attribute a part carries: `<node id>.<part>` — unique on the page, whatever nests inside */
 export const STYLE_ATTRIBUTE = 'data-mosetta-style';
 
-/** where a declaration applies: always, under the pointer, or on a narrow screen */
-export type TStyleState = 'base' | 'hover' | 'mobile';
-export const STYLE_STATES: readonly TStyleState[] = ['base', 'hover', 'mobile'];
+/** where a declaration applies: always, under the pointer, on a narrow screen, or on the link to
+ *  where the reader is (`aria-current`: the current category, the current language, this page) */
+export type TStyleState = 'base' | 'hover' | 'mobile' | 'current';
+export const STYLE_STATES: readonly TStyleState[] = ['base', 'hover', 'current', 'mobile'];
 
 /** the width at and below which `mobile` applies */
 export const MOBILE_MAX_WIDTH = 640;
@@ -131,6 +132,7 @@ export function stylerCss(nodeId: string, styles: unknown): string {
     const selector = `[${STYLE_ATTRIBUTE}="${cssString(stylePartKey(nodeId, part))}"]:not(#\\#)`;
     if (states.base) rules.push(`${selector}{${block(states.base)}}`);
     if (states.hover) rules.push(`${selector}:hover{${block(states.hover)}}`);
+    if (states.current) rules.push(`${selector}[aria-current]{${block(states.current)}}`);
     if (states.mobile) rules.push(`@media (max-width:${MOBILE_MAX_WIDTH}px){${selector}{${block(states.mobile)}}}`);
   }
   return rules.join('\n');

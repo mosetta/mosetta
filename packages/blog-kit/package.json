@@ -2,11 +2,12 @@
   "name": "@mosetta/blog-kit",
   "version": "0.0.1",
   "license": "MIT",
-  "description": "mosetta-blog distributive: the blocks a blog needs beyond the ui-kit — an article list fed by the server, a slider of images, an external script tag for the site's analytics.",
+  "description": "mosetta-blog distributive: the blocks a blog needs beyond the ui-kit \u2014 an article list fed by the server, a slider of images, an external script tag for the site's analytics.",
   "exports": {
     ".": "./mosetta.json"
   },
   "dependencies": {
+    "@mosetta/core": "workspace:*",
     "@mosetta/react": "workspace:*",
     "@mosetta/runtime": "workspace:*",
     "@mosetta/ui": "workspace:*",

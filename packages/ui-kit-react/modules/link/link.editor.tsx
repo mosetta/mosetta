@@ -1,0 +1,56 @@
+import { defineEditorModule } from '@mosetta/react';
+import { useSettingsDraft } from '@mosetta/react';
+import { editorForm, Input, StylerForm, Text } from '@mosetta/ui';
+import '@mosetta/ui/base.css';
+import '@mosetta/ui/input.css';
+import '@mosetta/ui/typography.css';
+import '@mosetta/ui/form.css';
+import '@mosetta/ui/styler.css';
+import { ILinkSettings, LINK_PARTS } from './linkCommon';
+
+export default defineEditorModule({
+  preview: 'self',
+  Component() {
+    const { draft, update } = useSettingsDraft<ILinkSettings>();
+    return (
+      <div className="dui-root">
+        <Text size="sm">Text</Text>
+        <Input value={draft.text}
+               data-field="text"
+               onChange={(e) => update({ text: e.target.value })} />
+        <Text size="sm">Address</Text>
+        <Input value={draft.href}
+               data-field="href"
+               placeholder="/blog or https://…"
+               onChange={(e) => update({ href: e.target.value })} />
+        <label className="dui:flex dui:items-center dui:gap-2 dui:text-sm">
+          <input type="checkbox"
+                 data-field="keepLanguage"
+                 checked={draft.keepLanguage !== false}
+                 onChange={(e) => update({ keepLanguage: e.target.checked })} />
+          Keep the reader's language (/blog → /ru/blog)
+        </label>
+        <label className="dui:flex dui:items-center dui:gap-2 dui:text-sm">
+          <input type="checkbox"
+                 data-field="newTab"
+                 checked={draft.newTab === true}
+                 onChange={(e) => update({ newTab: e.target.checked })} />
+          Open in a new tab
+        </label>
+        <Text size="sm">Current when the reader is on</Text>
+        <select className={editorForm.select}
+                data-field="currentWhen"
+                value={draft.currentWhen ?? 'exact'}
+                onChange={(e) => update({ currentWhen: e.target.value as ILinkSettings['currentWhen'] })}>
+          <option value="exact">exactly this address</option>
+          <option value="prefix">this address or anything under it</option>
+          <option value="never">never mark it current</option>
+        </select>
+        <Text size="sm">Styles</Text>
+        <StylerForm parts={LINK_PARTS}
+                    value={draft.styles}
+                    onChange={(styles) => update({ styles })} />
+      </div>
+    );
+  },
+});
