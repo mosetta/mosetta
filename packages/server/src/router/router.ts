@@ -6,7 +6,7 @@ import { PublishedPagesRepository } from '../PagesRepository';
 import { PatternRouter } from '../Router';
 import { languageOfPath } from '@mosetta/content/i18n';
 import { expandUnits, prefabLoader, unitsCacheSuffix } from '@mosetta/content/units';
-import type { IUnitSource, TUnitLoader } from '@mosetta/content/units';
+import type { IUnitRef, IUnitSource, TUnitLoader } from '@mosetta/content/units';
 import { enrichArticleLists } from '@mosetta/content/articleLists';
 import type { IModuleTreeNodeDoc } from '@mosetta/content/units';
 import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
@@ -80,10 +80,10 @@ async function catalogFor(publicBase: string): Promise<ICatalogSnapshot> {
   return snap;
 }
 
-// The LIVE UNITS a page embeds: layouts come from the project's own route table, prefabs from its
-// code distribution's public base. One prefab loader per base, kept with the router isolate (it
-// revalidates by ETag, so a deploy of the distribution is seen on the next request).
-const prefabLoaders = new Map<string, (name: string) => Promise<IUnitSource | null>>();
+// The PREFABS a page embeds live: one in the project's own namespace comes from its content, one of
+// a library from its code distribution's public base. One distribution loader per base, kept with
+// the router isolate (it revalidates by ETag, so a deploy of the distribution is seen next request).
+const prefabLoaders = new Map<string, (unit: IUnitRef) => Promise<IUnitSource | null>>();
 function unitLoader(repo: PublishedPagesRepository, publicBase: string): TUnitLoader {
   let prefabs = prefabLoaders.get(publicBase);
   if (!prefabs) {
@@ -91,7 +91,7 @@ function unitLoader(repo: PublishedPagesRepository, publicBase: string): TUnitLo
     prefabLoaders.set(publicBase, prefabs);
   }
   const fromDistribution = prefabs;
-  return (unit) => (unit.source === 'pages' ? repo.unit(unit.name) : fromDistribution(unit.name));
+  return async (unit) => (unit.namespace === await repo.namespace() ? repo.prefab(unit.name) : fromDistribution(unit));
 }
 
 const GONE_HTML = '<!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Gone</title></head>'

@@ -39,6 +39,9 @@ export interface IProjectStorage {
 
 export interface IProjectRecord {
   readonly id: string;
+  /** the author name of the project's own prefabs (and modules): given from the subdomain at
+   *  creation, kept through a rename */
+  readonly namespace: string;
   /** `<subdomain>.<platform domain>` — unique, the project's address */
   readonly subdomain: string;
   readonly status: TProjectStatus;
@@ -92,7 +95,7 @@ export function subdomainIssue(subdomain: string): string | null {
     return '3–32 characters: lowercase letters, digits and hyphens, not starting or ending with a hyphen';
   }
   if (subdomain.includes('--')) return 'no double hyphens';
-  if (RESERVED_SUBDOMAINS.has(subdomain)) return 'reserved by the platform';
+  if (RESERVED_SUBDOMAINS.has(subdomain) || subdomain.startsWith('mosetta')) return 'reserved by the platform';
   return null;
 }
 

@@ -6,6 +6,8 @@ import type { IMember, IMembership, IProjectRecord, IUserRecord, IUserRef, TProj
 
 export interface ICreateProjectInput {
   readonly subdomain: string;
+  /** default: the subdomain */
+  readonly namespace?: string;
   readonly owner: IUserRef;
   /** default: shared */
   readonly mode?: TProjectMode;

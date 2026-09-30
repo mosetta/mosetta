@@ -124,11 +124,10 @@ function pageReferences(page: IPageDoc): string[] {
  * never in the catalog. A distribution's PREFAB is the code's business: a missing one renders the
  * node's children without it, like an unpublished layout.
  */
-function referenceIssues(refs: readonly string[], known: ReadonlySet<string>, livePages: ReadonlySet<string>): string[] {
+function referenceIssues(refs: readonly string[], known: ReadonlySet<string>): string[] {
   return refs.flatMap((ref) => {
-    const unit = unitOf(ref);
-    if (unit?.source === 'prefabs') return [];
-    if (unit !== null) return livePages.has(unit.name) ? [] : [`layout ${unit.name} is not published`];
+    // a live prefab is content (the project's) or the distribution's: it is never in the catalog
+    if (unitOf(ref) !== null) return [];
     return known.has(ref) ? [] : [`unknown module reference: ${ref}`];
   });
 }
@@ -295,8 +294,7 @@ class SavePageDraftAction extends ContentAction<{ name: string; draftId: string;
   // NOT soft: a page whose seq does not follow the stored draft's comes back as CONFLICT.
   protected async run({ name, draftId, page }: { name: string; draftId: string; page: IPageDoc }) {
     const known = await this.catalog.knownReferences();
-    const livePages = new Set((await this.content.list('pages')).filter((p) => p.meta.live != null).map((p) => p.name));
-    const warnings = referenceIssues(pageReferences(page), known, livePages);
+    const warnings = referenceIssues(pageReferences(page), known);
     await this.content.saveDraft('pages', name, draftId, page);
     return { warnings };
   }
@@ -361,7 +359,7 @@ class PublishPageAction extends ContentAction<{ name: string; draftId: string },
 
     const known = await this.catalog.knownReferences();
     const pages = await this.content.list('pages');
-    issues.push(...referenceIssues(pageReferences(doc), known, new Set(pages.filter((p) => p.meta.live != null).map((p) => p.name))));
+    issues.push(...referenceIssues(pageReferences(doc), known));
 
     for (const other of pages) {
       if (other.name === name || other.meta.live == null) continue;

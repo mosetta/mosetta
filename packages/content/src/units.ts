@@ -1,55 +1,57 @@
-// A LIVE UNIT is a tree embedded in a page by reference and always taken at its CURRENT
-// published form — the reference names no version. Two sources:
+// A LIVE PREFAB is a tree embedded in a page by reference and always taken at its CURRENT
+// published form. The reference names its AUTHOR, like a module's does, and no version:
 //
-//   _ns_pages_t_unit_n_<pageName>_v_live     a LAYOUT: a page of the project itself — the blog's
-//                                            frame (header, footer, analytics), composed once from
-//                                            blocks and referenced by every article
-//   _ns_prefabs_t_unit_n_<prefabName>_v_live a PREFAB of the project's code distribution — the
-//                                            platform's workbench: the project holds one frozen
-//                                            node, the platform's deploy updates what it becomes
+//   _ns_<namespace>_t_prefab_n_<name>_v_live
+//
+// A prefab of the project itself (its namespace — a header, a styled button, the blog's frame)
+// comes from the project's content; a prefab of a library in the project's code distribution (the
+// editor's workbench — `mosetta-editor`) comes from the distribution. Which is which is the
+// caller's business (it knows the project's namespace); this module only expands.
 //
 // Expansion happens on the server before a render (the live route and the draft preview alike):
-// the node is replaced by the unit's blocks, and the node's own children — the article — land
-// inside the unit's OUTLET block. Ids of the unit's blocks are prefixed with the node's id
-// (`<node>/<inner>`), which is how the editor tells the frame's chrome from the page's own blocks;
-// a setting that names a sibling block by id names it as authored (see localIdOf). One level
-// only: a unit inside a unit is left as it is. Pure data in, pure data out — the caller brings the
-// loader (a content provider, the distribution's public base, or a fake in a test).
+// the node is replaced by the prefab's blocks, and the node's own children — an article — land
+// inside the prefab's OUTLET block (a frame is a prefab with an outlet). Ids of the prefab's blocks
+// are prefixed with the node's id (`<node>/<inner>`), which is how the editor tells a prefab's
+// blocks from the page's own; a setting that names a sibling block by id names it as authored (see
+// localIdOf). The prefab's structure and styles are its own; an instance may set only the OPEN
+// FIELDS the prefab declares — a button's text and address — kept in the node's `fields`. One
+// level only: a prefab inside a prefab is left as it is. Pure data in, pure data out.
 import type { IModuleTreeNodeDoc } from './model';
 
 export type { IModuleTreeNodeDoc } from './model';
 
-export const UNIT_REFERENCE_RE = /^_ns_(pages|prefabs)_t_unit_n_([a-z][A-Za-z0-9]*)_v_live$/;
-
-/** where a live unit comes from: a page of the project, or a prefab of its code distribution */
-export type TUnitSource = 'pages' | 'prefabs';
+export const PREFAB_REFERENCE_RE = /^_ns_([a-z0-9][a-z0-9-]*)_t_prefab_n_([a-z][A-Za-z0-9]*)_v_live$/;
+/** kept for the callers that say "unit": a live prefab is the only kind */
+export const UNIT_REFERENCE_RE = PREFAB_REFERENCE_RE;
 
 export interface IUnitRef {
-  readonly source: TUnitSource;
+  /** the author: the project's namespace, or a library's */
+  readonly namespace: string;
   readonly name: string;
 }
 
-/** the reference a page tree uses to embed the layout page `name` live */
-export const unitReference = (name: string, source: TUnitSource = 'pages'): string => `_ns_${source}_t_unit_n_${name}_v_live`;
+/** the reference a page tree uses to embed a prefab live */
+export const prefabReference = (namespace: string, name: string): string => `_ns_${namespace}_t_prefab_n_${name}_v_live`;
+export const unitReference = prefabReference;
 
 export const unitOf = (reference: string): IUnitRef | null => {
-  const match = UNIT_REFERENCE_RE.exec(reference);
-  return match ? { source: match[1] as TUnitSource, name: match[2] } : null;
+  const match = PREFAB_REFERENCE_RE.exec(reference);
+  return match ? { namespace: match[1], name: match[2] } : null;
 };
 
-/** the unit's name, whatever its source — null for a module reference */
+/** the prefab's name — null for a module reference */
 export const unitNameOf = (reference: string): string | null => unitOf(reference)?.name ?? null;
 
-/** the path of a distribution's prefab in its public code store (what the build writes) */
-export const prefabPath = (name: string): string => `prefabs/${name}.unit.json`;
+/** where a distribution keeps a library's prefab in its public code store (what the build writes) */
+export const prefabPath = (namespace: string, name: string): string => `prefabs/${namespace}/${name}.json`;
 
 /** the outlet block: whatever module is named `outlet` (the ui-kit ships one) — its children are the page */
 export const isOutletReference = (reference: string): boolean => /_t_component_n_outlet_v_/.test(reference);
 
-/** the separator between a layout node's id and the ids of the blocks it expands into */
+/** the separator between a prefab node's id and the ids of the blocks it expands into */
 export const UNIT_ID_SEPARATOR = '/';
 
-/** the layout node an expanded block belongs to, or null for a page's own block */
+/** the prefab node an expanded block belongs to, or null for a page's own block */
 export const unitOwnerOf = (id: string): string | null => {
   const at = id.indexOf(UNIT_ID_SEPARATOR);
   return at > 0 ? id.slice(0, at) : null;
@@ -58,9 +60,24 @@ export const unitOwnerOf = (id: string): string | null => {
 /**
  * A block's id as its document authored it — the expansion prefix dropped. A setting that names a
  * sibling block (a dock's panel naming its child) was written against these ids, so a block
- * resolving such a setting compares local ids: it works the same in a page and inside a unit.
+ * resolving such a setting compares local ids: it works the same in a page and inside a prefab.
  */
 export const localIdOf = (id: string): string => id.slice(id.lastIndexOf(UNIT_ID_SEPARATOR) + 1);
+
+/** a setting of one of the prefab's blocks each instance sets for itself */
+export interface IPrefabField {
+  /** the block's id as the prefab authored it */
+  readonly node: string;
+  readonly setting: string;
+  /** what the instance's form calls it */
+  readonly label: string;
+}
+
+/** an instance's values of the open fields: block id → setting → value */
+export type TFieldValues = Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+
+/** the settings key an instance keeps its open fields' values under */
+export const FIELDS_SETTING = 'fields';
 
 export interface IExpandedUnit extends IUnitRef {
   readonly rev: number;
@@ -68,15 +85,37 @@ export interface IExpandedUnit extends IUnitRef {
 
 export interface IUnitSource {
   readonly root: IModuleTreeNodeDoc;
-  /** the unit's revision: a layout's live revision, a prefab's content digest — keys the render cache */
+  /** the prefab's revision (a content prefab) or content digest (a distribution's) — keys the render cache */
   readonly rev: number;
+  readonly fields?: readonly IPrefabField[];
 }
 
 export type TUnitLoader = (unit: IUnitRef) => Promise<IUnitSource | null>;
 
-function prefixIds(node: IModuleTreeNodeDoc, prefix: string): IModuleTreeNodeDoc {
-  return { ...node, id: `${prefix}${UNIT_ID_SEPARATOR}${node.id}`, children: (node.children ?? []).map((c) => prefixIds(c, prefix)) };
+const fieldValuesOf = (node: IModuleTreeNodeDoc): TFieldValues => {
+  const raw: unknown = node.settings?.[FIELDS_SETTING];
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as TFieldValues : {};
+};
+
+/** the prefab's blocks, ids prefixed, the instance's values in the open fields — no other setting */
+function instantiate(node: IModuleTreeNodeDoc, prefix: string, open: ReadonlyMap<string, readonly string[]>, values: TFieldValues): IModuleTreeNodeDoc {
+  const settable = open.get(node.id) ?? [];
+  const own = values[node.id] ?? {};
+  const given = settable.filter((s) => own[s] !== undefined);
+  const settings = given.length ? { ...(node.settings ?? {}), ...Object.fromEntries(given.map((s) => [s, own[s]])) } : node.settings;
+  return {
+    ...node,
+    ...(settings ? { settings } : {}),
+    id: `${prefix}${UNIT_ID_SEPARATOR}${node.id}`,
+    children: (node.children ?? []).map((c) => instantiate(c, prefix, open, values)),
+  };
 }
+
+const openFields = (fields: readonly IPrefabField[] | undefined): Map<string, string[]> => {
+  const open = new Map<string, string[]>();
+  for (const f of fields ?? []) open.set(f.node, [...(open.get(f.node) ?? []), f.setting]);
+  return open;
+};
 
 /** the outlet's children become the page's blocks; the first outlet in document order wins */
 export function fillOutlet(nodes: IModuleTreeNodeDoc[], body: IModuleTreeNodeDoc[]): { nodes: IModuleTreeNodeDoc[]; filled: boolean } {
@@ -92,7 +131,7 @@ export function fillOutlet(nodes: IModuleTreeNodeDoc[], body: IModuleTreeNodeDoc
   return { nodes: nodes.map(walk), filled };
 }
 
-/** the node's slot travels to what replaces it: a layout in a `footer` slot stays in the footer */
+/** the node's slot travels to what replaces it: a frame in a `footer` slot stays in the footer */
 function withSlot(nodes: IModuleTreeNodeDoc[], slot: string | undefined): IModuleTreeNodeDoc[] {
   return nodes.map((node) => {
     const { slot: own, ...rest } = node;
@@ -101,17 +140,24 @@ function withSlot(nodes: IModuleTreeNodeDoc[], slot: string | undefined): IModul
   });
 }
 
-/** chrome as rendered holds the PREVIOUS body inside its outlet — emptied before refilling */
+/** blocks as rendered hold the PREVIOUS body inside their outlet — emptied before refilling */
 function stripBody(node: IModuleTreeNodeDoc): IModuleTreeNodeDoc {
   if (isOutletReference(node.reference)) return { ...node, children: [] };
   return { ...node, children: (node.children ?? []).map(stripBody) };
 }
 
+/** the instance's current field values put onto blocks already expanded (ids carry the prefix) */
+function refill(node: IModuleTreeNodeDoc, values: TFieldValues): IModuleTreeNodeDoc {
+  const own = values[localIdOf(node.id)];
+  const settings = own ? { ...(node.settings ?? {}), ...own } : node.settings;
+  return { ...node, ...(settings ? { settings } : {}), children: (node.children ?? []).map((c) => refill(c, values)) };
+}
+
 /**
- * A layout node expanded from chrome ALREADY RENDERED: the editor's live tree updates carry the
+ * A prefab node expanded from blocks ALREADY RENDERED: the editor's live tree updates carry the
  * raw document, and the preview realm re-expands it from what it shows right now — no server
- * round trip while the author types. Unknown chrome (a layout inserted a moment ago) stays a
- * raw node until the next server render.
+ * round trip while the author types (an instance's field included). Unknown blocks (a prefab
+ * inserted a moment ago) stay a raw node until the next server render.
  */
 export function expandUnitsFrom(current: IModuleTreeNodeDoc, next: IModuleTreeNodeDoc): IModuleTreeNodeDoc {
   const chrome = new Map<string, IModuleTreeNodeDoc[]>();
@@ -131,27 +177,28 @@ export function expandUnitsFrom(current: IModuleTreeNodeDoc, next: IModuleTreeNo
     if (unitOf(node.reference) === null) return [{ ...node, children: body }];
     const known = chrome.get(node.id);
     if (!known) return [{ ...node, children: body }];
-    // the outlet is refilled with the body as it is now; chrome ids already carry the prefix
-    const { nodes: filled, filled: ok } = fillOutlet(known.map((n) => stripBody(n)), body);
+    // the outlet is refilled with the body as it is now; the fields with the instance's values
+    const values = fieldValuesOf(node);
+    const { nodes: filled, filled: ok } = fillOutlet(known.map((n) => refill(stripBody(n), values)), body);
     return withSlot(ok ? filled : [...filled, ...body], node.slot);
   });
   return { ...next, children: expand(next.children ?? []) };
 }
 
-// a layout keeps its bare name in the key (`+blog@3`), a prefab is told apart by its source
-const cacheName = (u: IUnitRef): string => (u.source === 'pages' ? u.name : `${u.source}.${u.name}`);
+const cacheName = (u: IUnitRef): string => `${u.namespace}.${u.name}`;
 
 /**
- * Every layout node in the page replaced by its layout's blocks, the node's children inside the
- * outlet. A layout that cannot be loaded (unpublished, deleted) leaves the node's children in
- * place — the article still renders, only the frame is missing. Returns the expanded document and
- * the layouts it used with their revisions: they belong in the render's cache key.
+ * Every prefab node in the page replaced by its prefab's blocks, the node's children inside the
+ * outlet, the instance's open fields filled. A prefab that cannot be loaded (unpublished,
+ * deleted) leaves the node's children in place — the article still renders, only the frame is
+ * missing. Returns the expanded document and the prefabs it used with their revisions: they
+ * belong in the render's cache key.
  */
 export async function expandUnits(doc: IModuleTreeNodeDoc, load: TUnitLoader): Promise<{ doc: IModuleTreeNodeDoc; units: IExpandedUnit[] }> {
   const units: IExpandedUnit[] = [];
   const loaded = new Map<string, Promise<IUnitSource | null>>();
   const source = (unit: IUnitRef) => {
-    const key = `${unit.source}:${unit.name}`;
+    const key = `${unit.namespace}:${unit.name}`;
     let pending = loaded.get(key);
     if (!pending) {
       pending = load(unit);
@@ -173,8 +220,10 @@ export async function expandUnits(doc: IModuleTreeNodeDoc, load: TUnitLoader): P
         out.push(...withSlot(body, child.slot));
         continue;
       }
-      if (!units.some((u) => u.source === ref.source && u.name === ref.name)) units.push({ ...ref, rev: unit.rev });
-      const chrome = (unit.root.children ?? []).map((n) => prefixIds(n, child.id));
+      if (!units.some((u) => u.namespace === ref.namespace && u.name === ref.name)) units.push({ ...ref, rev: unit.rev });
+      const open = openFields(unit.fields);
+      const values = fieldValuesOf(child);
+      const chrome = (unit.root.children ?? []).map((n) => instantiate(n, child.id, open, values));
       const { nodes, filled } = fillOutlet(chrome, body);
       out.push(...withSlot(filled ? nodes : [...nodes, ...body], child.slot));
     }
@@ -183,10 +232,10 @@ export async function expandUnits(doc: IModuleTreeNodeDoc, load: TUnitLoader): P
   return { doc: { ...doc, children: await expandChildren(doc.children ?? []) }, units: units.sort((a, b) => cacheName(a).localeCompare(cacheName(b))) };
 }
 
-/** the cache-key suffix naming the units a render depends on: `+blog@3+prefabs.workbench@2711` */
+/** the cache-key suffix naming the prefabs a render depends on: `+acme.header@3+mosetta-editor.workbench@2711` */
 export const unitsCacheSuffix = (units: readonly IExpandedUnit[]): string => units.map((u) => `+${cacheName(u)}@${u.rev}`).join('');
 
-/** a small, stable number for a text — a prefab has no revision counter, its digest is its revision */
+/** a small, stable number for a text — a distribution's prefab has no revision counter, its digest is its revision */
 export function textDigest(text: string): number {
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
@@ -197,32 +246,66 @@ export function textDigest(text: string): number {
 }
 
 /**
- * The loader of a distribution's prefabs: `<publicBase>prefabs/<name>.unit.json`, revalidated by
- * ETag on every call (the deploy uploads prefabs uncached, with the catalog), its revision the
- * digest of what was read. Unreachable or absent → null, and the node renders without it.
+ * The loader of a distribution's prefabs: `<publicBase>prefabs/<namespace>/<name>.json`,
+ * revalidated by ETag on every call (the deploy uploads prefabs uncached, with the catalog), its
+ * revision the digest of what was read. Unreachable or absent → null, and the node renders
+ * without it.
  */
-export function prefabLoader(publicBase: string, fetchImpl: typeof fetch = fetch): (name: string) => Promise<IUnitSource | null> {
+export function prefabLoader(publicBase: string, fetchImpl: typeof fetch = fetch): (unit: IUnitRef) => Promise<IUnitSource | null> {
   const known = new Map<string, { etag: string | null; unit: IUnitSource }>();
-  return async (name) => {
-    const cached = known.get(name);
+  return async (ref) => {
+    const path = prefabPath(ref.namespace, ref.name);
+    const cached = known.get(path);
     let res: Response;
     try {
-      res = await fetchImpl(`${publicBase}${prefabPath(name)}`, { headers: cached?.etag ? { 'If-None-Match': cached.etag } : {} });
+      res = await fetchImpl(`${publicBase}${path}`, { headers: cached?.etag ? { 'If-None-Match': cached.etag } : {} });
     } catch {
       return cached?.unit ?? null;
     }
     if (cached && res.status === 304) return cached.unit;
     if (!res.ok) return null;
     const text = await res.text();
-    let root: unknown;
+    let parsed: { root?: unknown; fields?: unknown };
     try {
-      root = (JSON.parse(text) as { root?: unknown }).root;
+      parsed = JSON.parse(text) as { root?: unknown; fields?: unknown };
     } catch {
       return null;
     }
-    if (!root || typeof root !== 'object') return null;
-    const unit = { root: root as IModuleTreeNodeDoc, rev: textDigest(text) };
-    known.set(name, { etag: res.headers.get('ETag'), unit });
+    if (!parsed.root || typeof parsed.root !== 'object') return null;
+    const unit: IUnitSource = {
+      root: parsed.root as IModuleTreeNodeDoc,
+      rev: textDigest(text),
+      ...(Array.isArray(parsed.fields) ? { fields: parsed.fields as IPrefabField[] } : {}),
+    };
+    known.set(path, { etag: res.headers.get('ETag'), unit });
     return unit;
+  };
+}
+
+/** the project's own namespace, as its content config names it (`config.json`: `namespace`) — or null */
+export function projectNamespaceOf(config: unknown): string | null {
+  const ns = (config as { namespace?: unknown } | null)?.namespace;
+  return typeof ns === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(ns) ? ns : null;
+}
+
+/**
+ * The loader of the project's own prefabs, over a content store's read: the prefab's live
+ * revision (`prefabs/<name>/prefab.json` → `versions/<live>.json`). A prefab document is a tree like
+ * a page's — its root's children are what an instance expands into — with its open fields beside.
+ */
+export function contentPrefabLoader(get: (key: string) => Promise<Response>): (name: string) => Promise<IUnitSource | null> {
+  return async (name) => {
+    const metaRes = await get(`prefabs/${name}/prefab.json`);
+    if (!metaRes.ok) return null;
+    const meta = (await metaRes.json()) as { live?: unknown };
+    if (typeof meta.live !== 'number') return null;
+    const docRes = await get(`prefabs/${name}/versions/${meta.live}.json`);
+    if (!docRes.ok) return null;
+    const doc = (await docRes.json()) as IModuleTreeNodeDoc & { root?: IModuleTreeNodeDoc; fields?: unknown };
+    return {
+      root: doc.root ?? doc,
+      rev: meta.live,
+      ...(Array.isArray(doc.fields) ? { fields: doc.fields as IPrefabField[] } : {}),
+    };
   };
 }

@@ -17,12 +17,12 @@
 // Any server-render failure degrades to the shell too — SSR is an optimization, never a 500.
 import { requestedEditorBridge, withEditorBridge } from '../editorBridge';
 import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
-import { CONFIG_PATH, metaPath, versionPath } from '@mosetta/content/paths';
+import { CONFIG_PATH, versionPath } from '@mosetta/content/paths';
 import { DEFAULT_LANGUAGES, languageOfPath, parseLanguages } from '@mosetta/content/i18n';
 import type { ILanguages } from '@mosetta/content/i18n';
 import { matchPattern, parsePattern } from '../Router';
 import type { IRouteMatch } from '@mosetta/core';
-import { expandUnits, prefabLoader } from '@mosetta/content/units';
+import { contentPrefabLoader, expandUnits, prefabLoader, projectNamespaceOf } from '@mosetta/content/units';
 import { enrichArticleLists } from '@mosetta/content/articleLists';
 import { parsePublishedKey, PUBLISHED_PREFIX } from '@mosetta/content/paths';
 import type { IModuleTreeNodeDoc, IUnitRef, IUnitSource } from '@mosetta/content/units';
@@ -429,17 +429,9 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       if (!res.ok) {
         return new Response(`preview: ${previewTargetLabel(target)} not found`, { status: 404 });
       }
-      // the draft embeds layouts LIVE: their published revision is read here, per request, the
+      // the draft embeds prefabs LIVE: their published revision is read here, per request, the
       // same way the route strategy expands a live page (the preview shows what publish would)
-      const livePage = async (name: string): Promise<IUnitSource | null> => {
-        const metaRes = await content.get(metaPath('pages', name));
-        if (!metaRes.ok) return null;
-        const meta = (await metaRes.json()) as { live?: unknown };
-        if (typeof meta.live !== 'number') return null;
-        const docRes = await content.get(versionPath('pages', name, meta.live));
-        if (!docRes.ok) return null;
-        return { root: (await docRes.json()) as IModuleTreeNodeDoc, rev: meta.live };
-      };
+      const ownPrefab = contentPrefabLoader((key) => content.get(key));
       // article lists in a preview read the same route table and metas the live render does
       const articles = {
         routes: async () => {
@@ -460,10 +452,12 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       };
       // the preview's address names a language like a live one does: the languages come from the
       // content config, read per request
-      const languages = await content.get(CONFIG_PATH).then((r) => (r.ok ? r.json() : null)).then(parseLanguages).catch(() => DEFAULT_LANGUAGES);
-      // prefabs of the code distribution: read from its public base, as the route strategy does
+      const config: unknown = await content.get(CONFIG_PATH).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      const languages = config ? parseLanguages(config) : DEFAULT_LANGUAGES;
+      const namespace = projectNamespaceOf(config);
+      // a library's prefabs come from the code distribution's public base, as the route strategy reads them
       const prefabs = prefabLoader(base);
-      const liveUnit = (unit: IUnitRef): Promise<IUnitSource | null> => (unit.source === 'pages' ? livePage(unit.name) : prefabs(unit.name));
+      const liveUnit = (unit: IUnitRef): Promise<IUnitSource | null> => (unit.namespace === namespace ? ownPrefab(unit.name) : prefabs(unit));
       const expanded = (await expandUnits((await res.json()) as IModuleTreeNodeDoc, liveUnit)).doc;
       const stored = await enrichArticleLists(expanded, articles) as unknown as IPage;
       const route = routeOf(stored.pattern, previewUrl, languages);

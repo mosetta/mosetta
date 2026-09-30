@@ -120,7 +120,7 @@ describe('static publish (stage 4, SSG)', () => {
   it('excludes pages/ collection, devOnly page and prefab; ships the normal prefab', () => {
     expect(exists('public/pages'), 'per-file pages/ collection NOT shipped').toBe(false);
     expect(exists('public/draft.html'), 'devOnly page has no HTML').toBe(false);
-    expect(exists('public/prefabs/card.unit.json'), 'non-devOnly prefab shipped as JSON').toBeTruthy();
-    expect(exists('public/prefabs/sandbox.unit.json'), 'devOnly prefab excluded').toBe(false);
+    expect(exists('public/prefabs/renderfx/card.json'), 'non-devOnly prefab shipped as JSON under its author').toBeTruthy();
+    expect(exists('public/prefabs/renderfx/sandbox.json'), 'devOnly prefab excluded').toBe(false);
   });
 });

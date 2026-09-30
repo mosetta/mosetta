@@ -77,15 +77,14 @@ describe('router strategies (domain packages)', () => {
   const GRAPH = { [APP]: [REACT], [HERO]: [JSXR, DEP], [JSXR]: [REACT], [REACT]: [], [DEP]: [] };
   // The provider serves a LISTING of published entries (the key carries the route) and
   // revision documents under immutable keys — the collection aggregate and version counter are gone
-  // a LAYOUT page (published like any other) and a post that embeds it live through a unit node
+  // a FRAME: a prefab of the project (namespace `app`) with an outlet, and a post that embeds it live
   const OUTLET = '_ns_mosetta-ui_t_component_n_outlet_v_0_0_1';
-  const LAYOUT = {
-    id: 'layout', reference: APP, pattern: '/_layouts/blog',
-    children: [{ id: 'hdr', reference: HERO, children: [] }, { id: 'out', reference: OUTLET, children: [] }],
+  const FRAME = {
+    root: { id: 'frame', reference: APP, children: [{ id: 'hdr', reference: HERO, children: [] }, { id: 'out', reference: OUTLET, children: [] }] },
   };
   const POST = {
     id: 'post', reference: APP, pattern: '/post/first', meta: { title: 'The post', date: '2026-09-01', description: 'about posts' },
-    children: [{ id: 'n1', reference: '_ns_pages_t_unit_n_layout_v_live', children: [{ id: 'n2', reference: HERO, children: [] }] }],
+    children: [{ id: 'n1', reference: '_ns_app_t_prefab_n_frame_v_live', children: [{ id: 'n2', reference: HERO, children: [] }] }],
   };
   // an article list: its entries are filled by the strategy from the route table and the metas
   const LIST = '_ns_mosetta-blog_t_component_n_articleList_v_0_0_1';
@@ -101,7 +100,7 @@ describe('router strategies (domain packages)', () => {
   const GONE = ['/old/post'];
   const state = { gone: GONE, pages: [
     { name: 'home', rev: 1, doc: HOME }, { name: 'srv', rev: 1, doc: SSRPAGE },
-    { name: 'layout', rev: 2, doc: LAYOUT }, { name: 'post', rev: 1, doc: POST }, { name: 'index', rev: 1, doc: INDEX },
+    { name: 'post', rev: 1, doc: POST }, { name: 'index', rev: 1, doc: INDEX },
     { name: 'loc', rev: 1, doc: LOC },
   ] };
   const keyOf = (p) => `${encodeURIComponent(p.doc.pattern)}~${p.name}~${p.rev}`;
@@ -122,7 +121,11 @@ describe('router strategies (domain packages)', () => {
         res.writeHead(200, { 'content-type': 'application/json' })
           .end(JSON.stringify({ Name: 'content', Prefix: prefix, IsTruncated: false, Contents: contents }));
       } else if (p === '/__mosetta_s3__/content/config.json') {
-        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(LANGUAGES));
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ namespace: 'app', ...LANGUAGES }));
+      } else if (p === '/__mosetta_s3__/content/prefabs/frame/prefab.json') {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ live: 2, versions: { 1: 'archived', 2: 'published' } }));
+      } else if (p === '/__mosetta_s3__/content/prefabs/frame/versions/2.json') {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(FRAME));
       } else if (version) {
         const hit = overrides.pages.find((x) => x.name === version[1] && String(x.rev) === version[2])?.doc;
         if (!hit) return res.writeHead(404).end('NoSuchKey');
@@ -209,14 +212,12 @@ describe('router strategies (domain packages)', () => {
     expect(Array.isArray(verdict.isolate.data.PROVIDERS[0].modules), 'the catalog snapshot ships in the verdict').toBeTruthy();
   });
 
-  it('expands a live LAYOUT before the verdict: chrome around the body, the layout revision in the cacheId', async () => {
+  it('expands a live PREFAB of the project before the verdict: its blocks around the body, its revision in the cacheId', async () => {
     const verdict = parseWireVerdict(await route('/post/first'));
-    expect(verdict.isolate.cacheId, 'the cache key names the layout and its revision').toBe('shell:post:1+layout@2');
+    expect(verdict.isolate.cacheId, 'the cache key names the prefab by its author and its revision').toBe('shell:post:1+app.frame@2');
     const page = verdict.isolate.data.PAGE;
-    expect(page.children.map((c) => c.id), 'the chrome carries prefixed ids, the unit node is gone').toEqual(['n1/hdr', 'n1/out']);
+    expect(page.children.map((c) => c.id), 'the prefab\'s blocks carry prefixed ids, the prefab node is gone').toEqual(['n1/hdr', 'n1/out']);
     expect(page.children[1].children.map((c) => c.id), 'the body sits in the outlet with its own ids').toEqual(['n2']);
-    // the layout page itself still answers on its own route, unexpanded
-    expect(parseWireVerdict(await route('/_layouts/blog')).isolate.cacheId).toBe('shell:layout:2');
   });
 
   it('fills an article list with the pages under its prefix and their metas before the verdict', async () => {

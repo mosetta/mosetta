@@ -281,8 +281,10 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
 
   // prefabs = reusable templates (all roots); pages = routed/servable trees (app root only — they are
   // the application's pages, not a library's). Both stored per-file; the render path reads PAGES.
-  const prefabs = roots.flatMap((r) => discoverPrefabsIn(fileSystem, r.dir, log));
-  for (const p of prefabs) out.set(`${PUB}/prefabs/${p.name}.${p.type}.json`, JSON.stringify(p.json, null, 2));
+  // a prefab is filed under its AUTHOR — the root's namespace — so two libraries may name theirs
+  // alike; a page embeds one as `_ns_<namespace>_t_prefab_n_<name>_v_live`
+  const prefabs = roots.flatMap((r) => discoverPrefabsIn(fileSystem, r.dir, log).map((p) => ({ ...p, namespace: r.namespace })));
+  for (const p of prefabs) out.set(`${PUB}/prefabs/${p.namespace}/${p.name}.json`, JSON.stringify(p.json, null, 2));
   const pages = discoverPagesIn(fileSystem, root, log);
   for (const pg of pages) out.set(`${PUB}/pages/${pg.name}.json`, JSON.stringify(pg.json, null, 2));
 

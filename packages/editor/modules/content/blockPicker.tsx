@@ -16,8 +16,8 @@ import { useDi, useLocalStorageKey } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/client';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
-import { EditingSession, ICatalogEntry, IInsertionPoint, unitReference } from '@mosetta/content';
-import { listComponentsToken, listPagesToken } from './contentCommon';
+import { EditingSession, ICatalogEntry, IInsertionPoint } from '@mosetta/content';
+import { listComponentsToken } from './contentCommon';
 import { publishVocabulary } from './blockVocabulary';
 import { ComponentPreview, IPreviewTarget } from './componentPreview';
 import { rankFuzzy } from './fuzzySearch';
@@ -31,9 +31,6 @@ interface IComponentModuleShape {
 
 /** which branches the user folded away — an arrangement, like the dock's; never content */
 export const COLLAPSED_KEY = 'mosetta-editor:palette-collapsed';
-
-/** pages living here are LAYOUTS — frames other pages embed live */
-const LAYOUTS_PREFIX = '/_layouts/';
 
 /**
  * How long a row must be held before its preview appears. Sweeping the list would otherwise mount
@@ -91,7 +88,6 @@ export interface IBlockPickerProps {
 
 export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: IBlockPickerProps) {
   const catalog = useServerAction({ token: listComponentsToken, input: {}, ...(specimen ? { start: EServerActionStart.START_MANUAL } : {}) });
-  const pages = useServerAction({ token: listPagesToken, input: {}, ...(specimen ? { start: EServerActionStart.START_MANUAL } : {}) });
   const holder = useDi(MODULES_HOLDER_TOKEN);
   const di = useDi(DI_CONTAINER_TOKEN);
   const collapsed = useLocalStorageKey<string[]>(COLLAPSED_KEY, []);
@@ -115,14 +111,8 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
 
   const components: readonly ICatalogEntry[] = specimen
     ?? (catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.components : []);
-  const layouts = !specimen && pages.isSuccess() && pages.serverData.ok
-    ? pages.serverData.pages.filter((p) => p.livePattern?.startsWith(LAYOUTS_PREFIX))
-    : [];
 
   const items = useMemo((): IPickItem[] => [
-    ...layouts.map((p): IPickItem => ({
-      key: `layout:${p.name}`, kind: 'layout', label: `layout · ${p.name}`, text: `layout ${p.name}`, branch: 'layouts', layout: p.name,
-    })),
     // a page ROOT is not a block: it is what a page names as its own root, it takes the tree as a
     // prop and can never be someone's child. The build marks it; the picker skips it.
     ...components.filter((c) => !c.isRoot).map((c): IPickItem => ({
@@ -133,7 +123,7 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
       branch: `${c.reference.namespace}@${c.reference.version}`,
       component: c,
     })),
-  ], [layouts, components]);
+  ], [components]);
 
   const searching = term.trim() !== '';
   const ranked = useMemo(() => (searching ? rankFuzzy(items, term, (item) => item.text) : []), [items, term, searching]);
@@ -181,11 +171,6 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
   const pick = async (item: IPickItem | undefined) => {
     if (!item || !point || !session.snapshot().doc) return;
     dropPreview();
-    if (item.kind === 'layout') {
-      // a layout node carries no settings and no module of its own — it expands on the server
-      session.insertNode(unitReference(item.layout!), {});
-      return;
-    }
     const loaded: { module?: unknown } | undefined = holder.loadModule
       ? await holder.loadModule(item.key)
       : holder.getModule(item.key);

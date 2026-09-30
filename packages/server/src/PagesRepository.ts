@@ -4,7 +4,8 @@ import { CONFIG_PATH, GONE_PREFIX, parseGoneKey, PUBLISHED_PREFIX, parsePublishe
 import { DEFAULT_LANGUAGES, parseLanguages } from '@mosetta/content/i18n';
 import type { ILanguages } from '@mosetta/content/i18n';
 import type { IPublishedRoute } from '@mosetta/content/paths';
-import type { IModuleTreeNodeDoc } from '@mosetta/content/units';
+import { contentPrefabLoader, projectNamespaceOf } from '@mosetta/content/units';
+import type { IUnitSource } from '@mosetta/content/units';
 import type { IPageMeta } from '@mosetta/content/articleLists';
 import { ProviderManager } from '@mosetta/provider';
 import type { IProvider } from '@mosetta/provider';
@@ -34,7 +35,7 @@ export class PublishedPagesRepository {
 
   private readonly docs = new Map<string, IPage>();
 
-  private langs: { at: number; languages: ILanguages } | null = null;
+  private langs: { at: number; languages: ILanguages; namespace: string | null } | null = null;
 
   private goneListing: { at: number; patterns: readonly string[] } | null = null;
 
@@ -84,29 +85,35 @@ export class PublishedPagesRepository {
 
   /** the project's languages (content `config.json`); unreadable → the single default, within the same TTL */
   async languages(now = Date.now()): Promise<ILanguages> {
-    const cached = this.langs;
-    if (cached && this.ttlMs > 0 && now - cached.at < this.ttlMs) return cached.languages;
-    const handle = this.manager.pick('content', 'get');
-    if (!handle) return DEFAULT_LANGUAGES;
-    let languages = cached?.languages ?? DEFAULT_LANGUAGES;
-    try {
-      const res = await handle.get(CONFIG_PATH);
-      languages = res.ok ? parseLanguages(await res.json()) : DEFAULT_LANGUAGES;
-    } catch { /* store unreachable — the previous answer, same as routes() */ }
-    this.langs = { at: now, languages };
-    return languages;
+    return (await this.config(now)).languages;
   }
 
-  /**
-   * A LAYOUT: the live revision of the page `name`, found in the same route table (a layout is
-   * a published page like any other). Unpublished or unknown → null, and the embedding page
-   * renders without its frame.
-   */
-  async unit(name: string): Promise<{ root: IModuleTreeNodeDoc; rev: number } | null> {
-    const route = (await this.routes()).find((r) => r.name === name);
-    if (!route) return null;
-    const doc = await this.doc(name, route.rev);
-    return doc ? { root: doc as unknown as IModuleTreeNodeDoc, rev: route.rev } : null;
+  /** the project's own namespace (content `config.json`) — its prefabs come from its content; null — none */
+  async namespace(now = Date.now()): Promise<string | null> {
+    return (await this.config(now)).namespace;
+  }
+
+  private async config(now: number): Promise<{ languages: ILanguages; namespace: string | null }> {
+    const cached = this.langs;
+    if (cached && this.ttlMs > 0 && now - cached.at < this.ttlMs) return cached;
+    const handle = this.manager.pick('content', 'get');
+    if (!handle) return { languages: DEFAULT_LANGUAGES, namespace: null };
+    let languages = cached?.languages ?? DEFAULT_LANGUAGES;
+    let namespace = cached?.namespace ?? null;
+    try {
+      const res = await handle.get(CONFIG_PATH);
+      const config: unknown = res.ok ? await res.json() : null;
+      languages = parseLanguages(config);
+      namespace = projectNamespaceOf(config);
+    } catch { /* store unreachable — the previous answer, same as routes() */ }
+    this.langs = { at: now, languages, namespace };
+    return this.langs;
+  }
+
+  /** a prefab of the project's own, at its live revision; unpublished or unknown → null */
+  async prefab(name: string): Promise<IUnitSource | null> {
+    const handle = this.manager.pick('content', 'get');
+    return handle ? contentPrefabLoader((key) => handle.get(key))(name) : null;
   }
 
   /** a published page's own words (title, description, cover, date) — what an article list shows */

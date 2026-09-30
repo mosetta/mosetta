@@ -43,6 +43,7 @@ interface IProjectRow {
   storage_prefix: string;
   created_at: string;
   public_origin: string | null;
+  namespace: string | null;
 }
 
 interface IUserRow {
@@ -52,10 +53,11 @@ interface IUserRow {
   created_at: string;
 }
 
-const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.mode, p.storage_bucket, p.storage_prefix, p.created_at, p.public_origin';
+const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.mode, p.storage_bucket, p.storage_prefix, p.created_at, p.public_origin, p.namespace';
 
 const projectOf = (row: IProjectRow): IProjectRecord => ({
   id: row.id,
+  namespace: row.namespace ?? row.subdomain,
   subdomain: row.subdomain,
   status: row.status as TProjectStatus,
   mode: row.mode as TProjectMode,
@@ -110,12 +112,12 @@ export class SqlRegistry implements IProjectRegistry {
     try {
       results = await this.db.batch([
         this.db.prepare(
-          'INSERT INTO projects (id, subdomain, status, mode, storage_bucket, storage_prefix, created_at) '
-          + 'SELECT ?, ?, ?, ?, ?, ?, ? '
+          'INSERT INTO projects (id, subdomain, namespace, status, mode, storage_bucket, storage_prefix, created_at) '
+          + 'SELECT ?, ?, ?, ?, ?, ?, ?, ? '
           + 'WHERE (SELECT COUNT(*) FROM members WHERE via = ? AND login = ? AND role = \'owner\') '
           + '< COALESCE((SELECT project_limit FROM users WHERE via = ? AND login = ?), 0)',
         ).bind(
-          id, input.subdomain, input.status ?? 'provisioning', input.mode ?? 'shared', storage.bucket, storage.prefix, createdAt,
+          id, input.subdomain, input.namespace ?? input.subdomain, input.status ?? 'provisioning', input.mode ?? 'shared', storage.bucket, storage.prefix, createdAt,
           owner.via, owner.login, owner.via, owner.login,
         ),
         this.db.prepare('INSERT INTO members (project_id, via, login, role) SELECT id, ?, ?, \'owner\' FROM projects WHERE id = ?')
@@ -131,7 +133,7 @@ export class SqlRegistry implements IProjectRegistry {
     }
     return {
       ok: true,
-      project: { id, subdomain: input.subdomain, status: input.status ?? 'provisioning', mode: input.mode ?? 'shared', storage, createdAt, publicOrigin: null },
+      project: { id, subdomain: input.subdomain, namespace: input.namespace ?? input.subdomain, status: input.status ?? 'provisioning', mode: input.mode ?? 'shared', storage, createdAt, publicOrigin: null },
     };
   }
 

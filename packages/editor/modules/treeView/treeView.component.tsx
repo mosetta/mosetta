@@ -20,7 +20,7 @@ import { DOCK_TAB_TOKEN } from '@mosetta/ui';
 
 const shortName = (reference: string) => {
   const unit = unitOf(reference);
-  if (unit !== null) return `${unit.source === 'pages' ? 'layout' : 'prefab'} · ${unit.name}`;
+  if (unit !== null) return `prefab · ${unit.name}`;
   return /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
 };
 

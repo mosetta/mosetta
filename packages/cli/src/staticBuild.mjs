@@ -45,7 +45,7 @@ export async function staticBuild(root, { outDir, log = sectionLog('cli'), quiet
   // 1) copy build artifacts as-is (FS keys already carry the public/ | private/ split), EXCEPT the
   // per-file public/pages/ collection and devOnly prefabs. system.js is a public/ artifact → shipped here.
   const devOnlyPrefabFiles = new Set(
-    state.prefabs.filter((p) => p.json && p.json.devOnly).map((p) => `public/prefabs/${p.name}.${p.type}.json`),
+    state.prefabs.filter((p) => p.json && p.json.devOnly).map((p) => `public/prefabs/${p.namespace}/${p.name}.json`),
   );
   for (const [rel, content] of state.fs.files) {
     if (rel.startsWith('public/pages/')) continue; // pages collection is not shipped (HTML + pages.json instead)

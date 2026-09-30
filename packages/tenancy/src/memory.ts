@@ -45,13 +45,15 @@ export class MemoryRegistry implements IProjectRegistry {
     if (!user || owned >= user.projectLimit) {
       return Promise.resolve({ ok: false, code: 'LIMIT_REACHED', message: `${owner.login} may own ${user?.projectLimit ?? 0} project(s)` });
     }
-    if ([...this.projects.values()].some((p) => p.subdomain === input.subdomain)) {
+    const namespace = input.namespace ?? input.subdomain;
+    if ([...this.projects.values()].some((p) => p.subdomain === input.subdomain || p.namespace === namespace)) {
       return Promise.resolve({ ok: false, code: 'SUBDOMAIN_TAKEN', message: `${input.subdomain} is taken` });
     }
     const id = this.newId();
     const project: IProjectRecord = {
       id,
       subdomain: input.subdomain,
+      namespace,
       status: input.status ?? 'provisioning',
       mode: input.mode ?? 'shared',
       storage: input.storage ?? { bucket: null, prefix: projectPrefix(id) },
