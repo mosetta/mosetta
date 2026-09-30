@@ -15,6 +15,11 @@
   margin: 0;
 }
 
+.workbench-empty__doors {
+  display: flex;
+  gap: 8px;
+}
+
 .workbench-empty__pages {
   padding: 6px 16px;
   border: 1px solid #2563eb;

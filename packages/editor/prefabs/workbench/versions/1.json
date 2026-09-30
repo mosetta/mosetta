@@ -54,7 +54,8 @@
             "id": "wb-empty",
             "reference": "_ns_mosetta-editor_t_component_n_workbenchEmpty_v_0_0_1",
             "settings": {
-              "pagesSlot": "pages"
+              "pagesSlot": "pages",
+              "prefabsSlot": "prefabs"
             },
             "children": []
           },
@@ -106,7 +107,8 @@
               "id": "prefabs",
               "child": "wb-prefabs",
               "title": "Prefabs",
-              "dock": "bottom"
+              "dock": "bottom",
+              "tabWith": "pages"
             }
           ],
           "emptyChild": "wb-empty",

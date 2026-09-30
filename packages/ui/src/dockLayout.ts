@@ -26,6 +26,8 @@ export interface IDockTabInfo {
   readonly reference?: string;
   /** whatever the tab's content whispered about itself (setMeta) — e.g. the open draft id */
   readonly meta: Readonly<Record<string, unknown>>;
+  /** the tab is the one its group shows */
+  readonly front?: boolean;
 }
 
 /** a panel of the AUTHORED first-visit set — what `open(id)` and the arrangement resolve first */

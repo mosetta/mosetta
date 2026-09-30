@@ -1099,6 +1099,21 @@ describe('EditingSessionHub: hover BORROWS the focus, the release returns it to 
     expect(hub.activeKey(), 'deliberate focus survives the pointer leaving').toBe('two');
   });
 
+  it('hovering the canvas that already has the focus borrows nothing — its leave keeps it', () => {
+    const hub = hubWithAnchorOnOne();
+    hub.activate('two'); // its tab picked: the anchor's canvas is now hidden behind it
+    hub.borrow('two');
+    hub.release('two');
+    expect(hub.activeKey(), 'the leave does not pull the tree to the hidden canvas').toBe('two');
+    expect(hub.anchorKey(), 'and the settings keep their subject').toBe('one');
+  });
+
+  it('focus: the active session and the anchor at once (the canvas in front after a reload)', () => {
+    const hub = hubWithAnchorOnOne();
+    hub.focus('two');
+    expect([hub.activeKey(), hub.anchorKey()]).toEqual(['two', 'two']);
+  });
+
   it('releasing an unborrowed focus is a no-op', () => {
     const hub = hubWithAnchorOnOne();
     hub.activate('two');

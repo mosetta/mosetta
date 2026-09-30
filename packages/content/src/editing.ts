@@ -1020,12 +1020,27 @@ export class EditingSessionHub {
   }
 
   /**
+   * Make `key` the active session AND the selection anchor — the canvas in front after a reload:
+   * the documents restored behind it were opened too, and the last of them to arrive must not
+   * keep the anchor (the settings would show a canvas nobody sees).
+   */
+  focus(key: string): void {
+    this.activate(key);
+    if (this.selectionKey === key) return;
+    this.selectionKey = key;
+    this.notifySelection();
+  }
+
+  /**
    * Hover BORROWS the focus rather than taking it: the session activates like any other, but
    * the activation is marked a LOAN — when the pointer leaves the canvas without a deliberate
    * act having happened (release), the focus goes home to the selection anchor. The invariant
    * this buys: at rest, the tree shows the canvas of the selected node.
    */
   borrow(key: string): void {
+    // the pointer over the canvas that already HAS the focus (its tab picked, a click inside)
+    // borrows nothing: its leave must keep it — the anchor may live in a canvas hidden behind it
+    if (key === this.currentKey && this.borrowedKey === null) return;
     this.activate(key);
     this.borrowedKey = key;
   }

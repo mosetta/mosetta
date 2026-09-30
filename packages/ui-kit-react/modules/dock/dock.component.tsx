@@ -98,6 +98,11 @@ function buildDefaultLayout(api: DockviewApi, panels: IDockPanel[]): void {
   const sideAnchor: Partial<Record<IDockPanel['dock'], string>> = {};
   for (const p of visible) {
     if (p === anchor) continue;
+    // a tab of another panel's group: it joins it, behind it
+    if (p.tabWith && api.getPanel(p.tabWith)) {
+      api.addPanel({ id: p.id, component: 'content', title: p.title, params: { child: p.child }, inactive: true, position: { referencePanel: p.tabWith, direction: 'within' } });
+      continue;
+    }
     const existing = p.dock === 'center' ? anchor.id : sideAnchor[p.dock];
     api.addPanel({
       id: p.id,
@@ -357,6 +362,7 @@ class DefaultDockLayout extends DockLayout {
         title: p.title ?? '',
         ...(reference ? { reference } : {}),
         meta: this.tabMeta.get(p.id) ?? {},
+        front: p.group.activePanel?.id === p.id,
       };
     });
   }
@@ -434,6 +440,11 @@ class DefaultDockLayout extends DockLayout {
     }
     const wanted = this.panelSet.find((p) => p.id === id);
     if (!wanted) return;
+    // a tab of another panel's group goes back into it, in front
+    if (wanted.tabWith && api.getPanel(wanted.tabWith)) {
+      api.addPanel({ id: wanted.id, component: 'content', title: wanted.title, params: { child: wanted.child }, position: { referencePanel: wanted.tabWith, direction: 'within' } });
+      return;
+    }
     const reference = api.panels[0]?.id;
     api.addPanel({
       id: wanted.id,

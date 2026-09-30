@@ -49,6 +49,12 @@ export interface IDockPanel {
    * The first visit shows the minimal set; the working set arrives with the work.
    */
   readonly onDemand?: boolean;
+  /**
+   * A TAB of that panel's group instead of a split of its own (Prefabs beside Pages): whenever
+   * this panel is created — the first visit or brought back — and that panel is open, it joins
+   * that panel's group, behind it.
+   */
+  readonly tabWith?: string;
 }
 
 export interface IDockSettings {

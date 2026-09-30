@@ -97,8 +97,11 @@ export async function startDevBuilder({
     }
   };
 
-  // Content json (page/prefab revisions) is written by the editor itself — its edits rebuild SILENTLY.
-  const isContentPath = (file) => !!file && /(^|[/\\])(pages|prefabs)[/\\].+\.json$/.test(file);
+  // Content (page/prefab revisions and drafts) is written by the editor itself — its edits rebuild
+  // SILENTLY. The folders count too: the first draft of an entity creates its `drafts/` folder,
+  // and a reload for that would throw the author's workbench away mid-edit.
+  const isContentPath = (file) => !!file && /(^|[/\\])(pages|prefabs)([/\\]|$)/.test(file)
+    && !/\.(?:[cm]?[jt]sx?|css)$/.test(file);
   watcher.on('all', (event, file) => rebuild(!isContentPath(file)));
   // a warning, not a summary — loud even under quiet
   watcher.on('error', (e) => sectionLog('provider')(`watcher error: ${e.message}`));

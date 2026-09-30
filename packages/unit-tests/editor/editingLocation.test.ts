@@ -26,6 +26,17 @@ describe('open-canvas address codec', () => {
     expect(parseOpenCanvases(wire)).toEqual(entries);
   });
 
+  it('a published revision open read-only comes back as that revision', () => {
+    const entries = [
+      { tabId: 'canvas', page: 'home', revision: 3 },
+      { tabId: 'component:1', page: 'blogFrame', revision: 2, kind: 'prefabs' as const },
+    ];
+    const wire = serializeOpenCanvases(entries);
+    expect(wire).toBe('canvas__home__r.3~component:1__prefab.blogFrame__r.2');
+    expect(parseOpenCanvases(wire)).toEqual(entries);
+    expect(parseOpenCanvases('canvas__home__r.0~canvas__home__r.x'), 'no revision 0, no letters — and no draft either').toEqual([]);
+  });
+
   it('nothing open → null: the parameter leaves the address entirely', () => {
     expect(serializeOpenCanvases([])).toBeNull();
     expect(parseOpenCanvases(null)).toEqual([]);
