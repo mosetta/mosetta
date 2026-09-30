@@ -198,5 +198,25 @@ describe('editor content API e2e (real workerd)', () => {
     await ok('savePageDraft', { name: 'promo', draftId: again, page: { ...nested, seq: 2 }, kind: 'prefabs' });
     const refused = await domainFail('publishPage', { name: 'promo', draftId: again, kind: 'prefabs' }, 'PUBLISH_VALIDATION');
     expect(refused.issues.join(' ')).toContain('a prefab cannot hold a prefab');
+    await ok('discardPageDraft', { name: 'promo', draftId: again, kind: 'prefabs' });
+  });
+
+  it('a page places the project\'s prefab only once it is published; the trees name the published ones', async () => {
+    // the project's namespace is what its content config names (the fixture's: editorapp)
+    const draftOnly = (await ok('createPage', { name: 'banner', page: { id: 'b', reference: CMP_REF, pattern: '/', children: [] }, kind: 'prefabs' })).draftId;
+    const placing = { id: 'withBanner', reference: CMP_REF, pattern: '/with-banner', children: [
+      { id: 'n1', reference: '_ns_editorapp_t_prefab_n_banner_v_live', children: [] },
+      { id: 'n2', reference: '_ns_other_t_prefab_n_elsewhere_v_live', children: [] },
+    ] };
+    const pageDraft = (await ok('createPage', { name: 'withBanner', page: placing })).draftId;
+    const refused = await domainFail('publishPage', { name: 'withBanner', draftId: pageDraft }, 'PUBLISH_VALIDATION');
+    expect(refused.issues, 'the project\'s own prefab must be live; a library\'s is its own business')
+      .toEqual(['the prefab banner is not published']);
+    expect((await ok('prefabTrees', { names: ['banner', 'promo'] })).prefabs.map((p) => p.name), 'a draft-only prefab has no tree yet')
+      .toEqual(['promo']);
+    await ok('publishPage', { name: 'banner', draftId: draftOnly, kind: 'prefabs' });
+    const trees = (await ok('prefabTrees', { names: ['banner'] })).prefabs;
+    expect(trees.map((p) => [p.name, p.rev, p.doc.id, p.doc.pattern])).toEqual([['banner', 1, 'b', '/']]);
+    expect((await ok('publishPage', { name: 'withBanner', draftId: pageDraft })).live).toBe(1);
   });
 });

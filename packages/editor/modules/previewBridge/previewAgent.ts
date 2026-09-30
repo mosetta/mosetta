@@ -37,8 +37,8 @@ const SUPPRESSED_EVENTS = ['click', 'auxclick', 'dblclick', 'mousedown', 'mouseu
 /** how long after the last scroll event the page is considered still, and worth measuring again */
 const SCROLL_SETTLE_MS = 150;
 
-// a block of an expanded LAYOUT carries `<layoutNode>/<inner>` as its id: to the editor it IS the
-// layout node — hovering or picking the frame's chrome addresses the layout, never its insides
+// a block of an expanded PREFAB carries `<prefabNode>/<inner>` as its id: to the editor it IS the
+// prefab node — hovering or picking the prefab's blocks addresses the prefab, never its insides
 const ownerOf = (id: string): string => unitOwnerOf(id) ?? id;
 
 function nodeIdOf(target: EventTarget | null): string | null {
@@ -91,8 +91,8 @@ export function withAgentNode(current: IPage, next: IPage, agentReference: strin
     (child) => child.reference === agentReference && !arriving.has(child.id),
   );
   const children: IModuleTreeNode[] = mine.length ? [...(next.children ?? []), ...mine] : (next.children ?? []);
-  // layouts the realm already shows expand from their rendered chrome — the editor's document
-  // names them raw, and a raw layout node has no module to render
+  // prefabs the realm already shows expand from their rendered blocks — the editor's document
+  // names them raw, and a raw prefab node has no module to render
   const merged = { ...current, ...next, children } as unknown as IModuleTreeNodeDoc;
   return expandUnitsFrom(current, merged) as unknown as IPage;
 }
@@ -308,7 +308,7 @@ export class PreviewAgent {
     // what a hidden or mid-relayout iframe looks like — the editor re-asks once it is on screen.
     if (!window.innerWidth || !window.innerHeight) return;
     const boxes: INodeBox[] = [];
-    // a layout's chrome reports ONE box — the union of its blocks — under the layout node's id
+    // a prefab's blocks report ONE box — their union — under the prefab node's id
     const unions = new Map<string, INodeBox>();
     for (const element of document.querySelectorAll(NODE_SELECTOR)) {
       const box = boxOf(element, this.range);
@@ -320,7 +320,7 @@ export class PreviewAgent {
       }
       const known = unions.get(owner);
       if (!known) {
-        unions.set(owner, { ...box, id: owner, reference: 'layout' });
+        unions.set(owner, { ...box, id: owner, reference: 'prefab' });
       } else {
         const right = Math.max(known.x + known.width, box.x + box.width);
         const bottom = Math.max(known.y + known.height, box.y + box.height);

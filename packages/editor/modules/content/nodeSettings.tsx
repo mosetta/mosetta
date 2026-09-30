@@ -16,7 +16,7 @@ import { DI_CONTAINER_TOKEN, SingleDiToken } from '@mosetta/di';
 import type { DiContainer } from '@mosetta/di';
 import { useComponent, useDi } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
-import { EditingSession, findNodeDoc } from '@mosetta/content';
+import { EditingSession, findNodeDoc, unitOf } from '@mosetta/content';
 import type { ICatalogEntry, IEditingState } from '@mosetta/content';
 import { isRefValue, parseRef } from '@mosetta/runtime/client';
 import type { IRefTreeNode } from '@mosetta/runtime/client';
@@ -31,6 +31,8 @@ import { hostedPage } from './mountedTree';
 import { useMountedTree } from './useMountedTree';
 import { ensureRefsEditing } from './refsEditing';
 import type { IRefOption } from './refsEditing';
+import { OpenFieldsForm, PrefabInstanceForm } from './prefabFields';
+import { useProjectPrefabs } from './projectPrefabs';
 
 /**
  * The page's own words: title, description, cover and date. They ride in the document (versioned
@@ -338,6 +340,7 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
   ensureMediaUpload(di);
   // shares the palette's cache entry (same token+input) — no extra request
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
+  const project = useProjectPrefabs();
   const node = state.doc && state.selectedNodeId ? findNodeDoc(state.doc, state.selectedNodeId) : null;
   const components: readonly ICatalogEntry[] = catalog.isSuccess() && catalog.serverData.ok
     ? catalog.serverData.components
@@ -398,6 +401,25 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
       </div>
     );
   }
+  // a PREFAB placed on the page: its blocks are the prefab's — only the fields it opens are set here
+  if (unitOf(node.reference)) {
+    return (
+      <div className="settings"
+           data-test-id="settings"
+           data-settings-prefab={node.id}
+           data-settings-draft={anchorDraft}>
+        <PrefabInstanceForm session={session}
+                            node={node}
+                            prefab={project.treeOf(node.reference)} />
+      </div>
+    );
+  }
+  // in a prefab, a block's settings can be opened to the pages that place it
+  const openFields = state.kind === 'prefabs'
+    ? <OpenFieldsForm session={session}
+                      doc={state.doc}
+                      node={node} />
+    : null;
   if (!entry) return <div className="settings settings__hint">Loading the catalog…</div>;
   if (!entry.hasEditor) {
     return (
@@ -406,6 +428,7 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
            data-settings-draft={anchorDraft}>
         {ssrToggle}
         <div className="settings__hint">The module has no settings form</div>
+        {openFields}
       </div>
     );
   }
@@ -420,6 +443,7 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
                   node={node}
                   spec={spec}
                   header={ssrToggle} />
+      {openFields}
     </div>
   );
 }

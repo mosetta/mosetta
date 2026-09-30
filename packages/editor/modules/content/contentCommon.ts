@@ -92,6 +92,20 @@ export const discardPageDraftToken = new ServerActionToken<
   ContentActionResult<{}>
 >({ actionName: 'discardPageDraft', serverModuleName: 'content', invalidates: ['pages'] });
 
+/** a published prefab of the project as the editor shows it: its live tree, in a page's shape */
+export interface IPrefabTree {
+  readonly name: string;
+  readonly rev: number;
+  readonly doc: IPageDoc;
+}
+
+/** the live trees of the project's prefabs named — the palette's previews, the tree's read-only rows,
+ *  an instance's open fields; a prefab not published is left out */
+export const prefabTreesToken = new ServerActionToken<
+  { names: string[] },
+  ContentActionResult<{ prefabs: IPrefabTree[] }>
+>({ actionName: 'prefabTrees', serverModuleName: 'content', tags: ['pages'] });
+
 /** the project's content config (config.json) — which languages its addresses serve, and more */
 export const projectConfigToken = new ServerActionToken<
   {},

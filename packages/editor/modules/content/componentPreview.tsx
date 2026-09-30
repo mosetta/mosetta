@@ -21,6 +21,7 @@ import { createPortal } from 'react-dom';
 import { useEffect, useState } from 'react';
 import { MODULES_HOLDER_TOKEN } from '@mosetta/runtime/client';
 import type { IMountPreview } from '@mosetta/runtime/client';
+import type { IModuleTreeNode } from '@mosetta/core';
 import { PALETTE_PREVIEW, useComponent } from '@mosetta/react';
 import { useDi } from '@mosetta/react';
 import { moduleScopeClass } from '@mosetta/react';
@@ -51,6 +52,8 @@ export interface IPreviewTarget {
   readonly libraryRoot?: string;
   /** the hovered row, in window coordinates */
   readonly anchor: { readonly top: number; readonly left: number; readonly right: number };
+  /** a PREFAB's own tree — shown as it is, under its own root, no declaration asked for */
+  readonly tree?: { readonly rootReference: string; readonly children: readonly IModuleTreeNode[] };
 }
 
 const editorReferenceOf = (reference: string) => reference.replace('_t_component_', '_t_editor_');
@@ -106,6 +109,10 @@ function usePreviewPlan(target: IPreviewTarget | null, self: { namespace: string
   useEffect(() => {
     let alive = true;
     if (!target) return undefined;
+    if (target.tree) {
+      setPlan({ status: 'ready', spec: { rootReference: target.tree.rootReference, tree: hostedPage(target.tree.rootReference, target.tree.children), preview: PALETTE_MOUNT } });
+      return undefined;
+    }
     if (!target.hasEditor) {
       setPlan({ status: 'none' });
       return undefined;

@@ -13,6 +13,7 @@ import {
   IPageDoc,
   PAGE_HISTORY_LIMIT,
   IPageMeta,
+  IPrefabField,
 } from './model';
 
 /**
@@ -639,6 +640,17 @@ export class EditingSession {
     const { doc } = this.state;
     if (!doc) return;
     this.mutate({ type: 'settings', nodeId: doc.id }, withMeta(doc, mergeMeta(doc.meta ?? {}, patch)));
+  }
+
+  /**
+   * A PREFAB's open fields — the settings each page placing it sets for itself. One undoable step;
+   * an empty list leaves the document. Meaningful only while a prefab is open.
+   */
+  setPrefabFields(fields: readonly IPrefabField[]): void {
+    const { doc } = this.state;
+    if (!doc) return;
+    const { fields: _old, ...rest } = doc;
+    this.mutate({ type: 'settings', nodeId: doc.id }, fields.length ? { ...rest, fields } : rest);
   }
 
   /** the author's view of a reference provider (i18n: the language being edited); null clears it */

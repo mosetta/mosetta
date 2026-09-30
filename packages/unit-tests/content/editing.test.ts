@@ -1219,3 +1219,21 @@ describe('EditingSessionHub: the facade survives render-time capture', () => {
     expect(capturedBeforeSwitch().pageName, 'the captured function follows the switch').toBe('other');
   });
 });
+
+describe('EditingSession: a prefab is open', () => {
+  it('knows what is open, and its open fields change in one undoable step each', () => {
+    const session = new EditingSession();
+    session.openPage('frame', 'd00dfeed-1234', page([node('a')]), 'prefabs');
+    expect(session.snapshot().kind).toBe('prefabs');
+    session.setPrefabFields([{ node: 'a', setting: 'text', label: 'Text' }]);
+    expect(session.snapshot().doc!.fields).toEqual([{ node: 'a', setting: 'text', label: 'Text' }]);
+    expect(session.snapshot().dirty).toBe(true);
+    session.setPrefabFields([]);
+    expect('fields' in session.snapshot().doc!, 'no open field leaves no list behind').toBe(false);
+    session.undo();
+    expect(session.snapshot().doc!.fields).toHaveLength(1);
+    // a page opened after it is a page again
+    session.openPage('home', 'd00dfeed-5678', page([]));
+    expect(session.snapshot().kind).toBe('pages');
+  });
+});

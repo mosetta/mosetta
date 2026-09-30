@@ -225,3 +225,14 @@
   color: #dc2626;
   padding: 4px 8px;
 }
+
+/* a PREFAB's own blocks under its node: seen, not changed — quieter than the page's, and a click
+   on one selects the prefab node */
+.tree-view__node--prefab {
+  color: #a1a1aa;
+  font-style: italic;
+}
+
+.tree-view__node--prefab:hover {
+  background: transparent;
+}

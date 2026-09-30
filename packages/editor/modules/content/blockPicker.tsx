@@ -2,8 +2,9 @@
 // that offer blocks — the canvas's insert popover (opened by a "+" in the preview) and the docked
 // palette panel.
 //
-// - the REAL provider catalog (the `content` server module) plus the published LAYOUTS
-//   (pages under /_layouts/, embedded live by a unit node);
+// - the site's own published PREFABS first — placed LIVE (a node referencing the prefab: a change
+//   published to it reaches every page), first in a search too — then the REAL provider catalog
+//   (the `content` server module). A prefab being edited is offered no prefab: one level only;
 // - a SEARCH field on top: empty, the list is grouped by provider in folding branches; typed, it
 //   is one flat list ranked by fuzzySearch (typos and the other keyboard layout forgiven), the
 //   matched letters lit. Arrows walk the list, Enter inserts, Escape gives up;
@@ -16,10 +17,13 @@ import { useDi, useLocalStorageKey } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/client';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
-import { EditingSession, ICatalogEntry, IInsertionPoint } from '@mosetta/content';
+import { EditingSession, ICatalogEntry, IInsertionPoint, prefabReference } from '@mosetta/content';
+import type { IModuleTreeNode } from '@mosetta/core';
 import { listComponentsToken } from './contentCommon';
 import { publishVocabulary } from './blockVocabulary';
 import { ComponentPreview, IPreviewTarget } from './componentPreview';
+import { useProjectPrefabs } from './projectPrefabs';
+import type { IPrefabTree } from './contentCommon';
 import { rankFuzzy } from './fuzzySearch';
 import type { IPathMatch } from '../pagesPanel/pagesSearch';
 import './workbenchScale.css';
@@ -38,10 +42,13 @@ export const COLLAPSED_KEY = 'mosetta-editor:palette-collapsed';
  */
 const PREVIEW_DELAY_MS = 200;
 
+/** the branch the site's own prefabs fold under — first of all */
+const PREFABS_BRANCH = 'prefabs of this site';
+
 /** one thing the picker offers */
 interface IPickItem {
   readonly key: string;
-  readonly kind: 'layout' | 'component';
+  readonly kind: 'prefab' | 'component';
   /** what the row says */
   readonly label: string;
   /** what the search matches against */
@@ -49,7 +56,7 @@ interface IPickItem {
   /** the branch it folds under (the provider, or "layouts") */
   readonly branch: string;
   readonly component?: ICatalogEntry;
-  readonly layout?: string;
+  readonly prefab?: IPrefabTree;
 }
 
 /** the label with the matched letters lit */
@@ -90,6 +97,8 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
   const catalog = useServerAction({ token: listComponentsToken, input: {}, ...(specimen ? { start: EServerActionStart.START_MANUAL } : {}) });
   const holder = useDi(MODULES_HOLDER_TOKEN);
   const di = useDi(DI_CONTAINER_TOKEN);
+  const project = useProjectPrefabs(!specimen);
+  const editingPrefab = session.snapshot().kind === 'prefabs';
   const collapsed = useLocalStorageKey<string[]>(COLLAPSED_KEY, []);
   const [term, setTerm] = useState('');
   const [active, setActive] = useState(0);
@@ -113,6 +122,14 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
     ?? (catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.components : []);
 
   const items = useMemo((): IPickItem[] => [
+    ...(specimen || editingPrefab || !project.namespace ? [] : project.prefabs.map((prefab): IPickItem => ({
+      key: prefabReference(project.namespace!, prefab.name),
+      kind: 'prefab',
+      label: prefab.name,
+      text: prefab.name,
+      branch: PREFABS_BRANCH,
+      prefab,
+    }))),
     // a page ROOT is not a block: it is what a page names as its own root, it takes the tree as a
     // prop and can never be someone's child. The build marks it; the picker skips it.
     ...components.filter((c) => !c.isRoot).map((c): IPickItem => ({
@@ -123,10 +140,15 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
       branch: `${c.reference.namespace}@${c.reference.version}`,
       component: c,
     })),
-  ], [components]);
+  ], [components, project, specimen, editingPrefab]);
 
   const searching = term.trim() !== '';
-  const ranked = useMemo(() => (searching ? rankFuzzy(items, term, (item) => item.text) : []), [items, term, searching]);
+  // the site's own prefabs lead a search too: they are what this site is made of
+  const ranked = useMemo(() => {
+    if (!searching) return [];
+    const found = rankFuzzy(items, term, (item) => item.text);
+    return [...found.filter((r) => r.item.kind === 'prefab'), ...found.filter((r) => r.item.kind !== 'prefab')];
+  }, [items, term, searching]);
 
   // a specimen shows every branch open and remembers nothing: the fold is the REAL workbench's
   const isCollapsed = (branch: string) => !specimen && collapsed.value.includes(branch);
@@ -153,6 +175,18 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
 
   const armPreview = (item: IPickItem, row: HTMLElement) => {
     if (previewTimer.current !== null) clearTimeout(previewTimer.current);
+    // a prefab is shown as it is: its own blocks under its own root
+    if (item.prefab) {
+      const { top, left, right } = row.getBoundingClientRect();
+      const { doc } = item.prefab;
+      previewTimer.current = setTimeout(() => setPreview({
+        reference: item.key,
+        hasEditor: true,
+        anchor: { top, left, right },
+        tree: { rootReference: doc.reference, children: doc.children as unknown as IModuleTreeNode[] },
+      }), PREVIEW_DELAY_MS);
+      return;
+    }
     // a preview is DECLARED on the editor facet; without one there is nothing to show
     const component = item.component;
     if (!component?.hasEditor) {
@@ -171,6 +205,11 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
   const pick = async (item: IPickItem | undefined) => {
     if (!item || !point || !session.snapshot().doc) return;
     dropPreview();
+    // placed LIVE: the node names the prefab; its blocks come from its published revision
+    if (item.kind === 'prefab') {
+      session.insertNode(item.key, {});
+      return;
+    }
     const loaded: { module?: unknown } | undefined = holder.loadModule
       ? await holder.loadModule(item.key)
       : holder.getModule(item.key);
@@ -197,8 +236,8 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
       <li key={item.key}
           className={`block-picker__item${index === activeIndex ? ' block-picker__item--active' : ''}${point ? '' : ' block-picker__item--inert'}`}
           data-active={index === activeIndex || undefined}
-          {...(item.kind === 'layout'
-            ? { 'data-test-id': 'palette-layout-row', 'data-layout': item.layout }
+          {...(item.kind === 'prefab'
+            ? { 'data-test-id': 'palette-prefab-row', 'data-prefab': item.label }
             : { 'data-test-id': 'palette-item-row', 'data-component': item.key, 'data-has-editor': item.component!.hasEditor })}
           onMouseEnter={(e) => {
             setActive(index);

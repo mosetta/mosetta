@@ -34,7 +34,7 @@ import {
 } from '@mosetta/server-action/server';
 import { DiService, SingleDiToken } from '@mosetta/di';
 import type { ZodType } from 'zod';
-import { unitOf } from '@mosetta/content';
+import { projectNamespaceOf, unitOf } from '@mosetta/content';
 import type { IContentTransport } from '@mosetta/content';
 import { CONFIG_PATH } from '@mosetta/content/paths';
 import {
@@ -47,10 +47,12 @@ import {
   IKindInput,
   IPageDraftListItem,
   IPageListEntry,
+  IPrefabTree,
   listComponentsToken,
   listPagesToken,
   loadPageDraftToken,
   loadPageToken,
+  prefabTreesToken,
   projectConfigToken,
   publishPageToken,
   savePageDraftToken,
@@ -345,8 +347,18 @@ class PublishPageAction extends ContentAction<TDraftInput, { live: number }> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
+    @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport,
   ) {
     super();
+  }
+
+  /** a prefab of the project the page places must be published — a draft-only one would show nothing */
+  private async unpublishedPrefabs(refs: readonly string[]): Promise<string[]> {
+    const namespace = projectNamespaceOf(await this.transport.read(CONFIG_PATH).catch(() => null));
+    const own = refs.map(unitOf).filter((unit) => unit !== null && unit.namespace === namespace);
+    if (!own.length) return [];
+    const live = new Set((await this.content.list('prefabs')).filter((e) => e.meta.live != null).map((e) => e.name));
+    return own.filter((unit) => !live.has(unit!.name)).map((unit) => `the prefab ${unit!.name} is not published`);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -366,9 +378,11 @@ class PublishPageAction extends ContentAction<TDraftInput, { live: number }> {
     if (!shape.success) issues.push(...shape.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`));
 
     const known = await this.catalog.knownReferences();
-    issues.push(...referenceIssues(pageReferences(editedFormOf(kind, doc)), known, kind));
+    const refs = pageReferences(editedFormOf(kind, doc));
+    issues.push(...referenceIssues(refs, known, kind));
 
     if (kind === 'pages') {
+      issues.push(...await this.unpublishedPrefabs(refs));
       const pattern = (doc as IPageDoc).pattern;
       for (const other of await this.content.list('pages')) {
         if (other.name === name || other.meta.live == null) continue;
@@ -379,6 +393,30 @@ class PublishPageAction extends ContentAction<TDraftInput, { live: number }> {
 
     if (issues.length) throw new PublishValidationError(issues);
     return { live: await this.content.publish(kind, name, draftId) };
+  }
+}
+
+@DiServerAction(prefabTreesToken)
+class PrefabTreesAction extends ContentAction<{ names: string[] }, { prefabs: IPrefabTree[] }> {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
+    super();
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
+    return builder.object({ names: builder.array(s.entityName).max(100) });
+  }
+
+  protected async run({ names }: { names: string[] }) {
+    const prefabs: IPrefabTree[] = [];
+    for (const name of new Set(names)) {
+      try {
+        const { rev, doc } = await this.content.load<IPrefabDoc>('prefabs', name);
+        prefabs.push({ name, rev, doc: prefabAsPage(doc) });
+      } catch {
+        // not there, or never published: nothing to show for it
+      }
+    }
+    return { prefabs };
   }
 }
 
@@ -466,6 +504,7 @@ export default defineServerActionsModule({
     ForkPageDraftAction,
     PublishPageAction,
     ProjectConfigAction,
+    PrefabTreesAction,
     DiscardPageDraftAction,
     DeletePageAction,
     ListComponentsAction,

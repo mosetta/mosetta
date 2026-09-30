@@ -7,16 +7,18 @@
 import { defineComponentModule } from '@mosetta/react';
 import '../content/workbenchScale.css';
 import './treeView.css';
-import { CSSProperties, Fragment, useEffect } from 'react';
+import { CSSProperties, Fragment, ReactNode, useEffect } from 'react';
 import { DEFAULT_SLOT } from '@mosetta/react';
-import { EditingSession, findNodeDoc, IEditingState, IModuleTreeNodeDoc, unitOf } from '@mosetta/content';
+import { EditingSession, findNodeDoc, IEditingState, IModuleTreeNodeDoc, isOutletReference, unitOf } from '@mosetta/content';
 import { useEditingSession } from '../content/useEditingSession';
 import { TooltipHost } from '../content/tooltips';
 import { useCtrlHeld } from '../content/useCtrlHeld';
 import { blocksLabel, EditingNotices, noticesOf } from '../content/editingNotices';
-import { useDi, useDiOptional } from '@mosetta/react';
+import { useDi, useDiOptional, useIsPreviewMode } from '@mosetta/react';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { DOCK_TAB_TOKEN } from '@mosetta/ui';
+import { useProjectPrefabs } from '../content/projectPrefabs';
+import type { IPrefabTree } from '../content/contentCommon';
 
 const shortName = (reference: string) => {
   const unit = unitOf(reference);
@@ -38,12 +40,58 @@ interface INodeRowProps {
   readonly movingFamily: ReadonlySet<string>;
   /** a published revision is inspected: rows select, nothing offers to change the tree */
   readonly readOnly: boolean;
+  /** the live tree a prefab node embeds, when it is the project's own */
+  readonly prefabTreeOf: (reference: string) => IPrefabTree | null;
 }
+
+/**
+ * The blocks a PREFAB brings, under its node — to be seen, not changed: they are the prefab's, and
+ * change in the prefab itself. A click on one selects the prefab node. The node's own blocks (the
+ * page's) sit where the prefab's OUTLET is, editable as ever.
+ */
+function PrefabRows({ nodes, depth, owner, session, body }: {
+  nodes: readonly IModuleTreeNodeDoc[];
+  depth: number;
+  owner: string;
+  session: EditingSession;
+  body: (depth: number) => ReactNode;
+}) {
+  return (
+    <>
+      {nodes.map((n) => (
+        <Fragment key={n.id}>
+          <div className="tree-view__node tree-view__node--prefab"
+               data-test-id="tree-prefab-row"
+               data-prefab-block={n.id}
+               data-tooltip={isOutletReference(n.reference)
+                 ? 'Where the page\'s own blocks go inside the prefab'
+                 : 'A block of the prefab — change it in the prefab itself (the Prefabs panel)'}
+               style={{ paddingLeft: `${8 + depth * 14}px` }}
+               onClick={(e) => {
+                 e.stopPropagation();
+                 session.selectNode(owner);
+               }}>
+            <span className="tree-view__label">{shortName(n.reference)}</span>
+          </div>
+          {isOutletReference(n.reference)
+            ? body(depth)
+            : <PrefabRows nodes={n.children ?? []}
+                          depth={depth + 1}
+                          owner={owner}
+                          session={session}
+                          body={body} />}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+const hasOutlet = (nodes: readonly IModuleTreeNodeDoc[]): boolean => nodes.some((n) => isOutletReference(n.reference) || hasOutlet(n.children ?? []));
 
 // EVERY slot with children gets its own titled section — the default one included: the outline
 // shows WHERE a node sits, always. A slot row is not a node; it is a DOOR to its children —
 // a Ctrl-click on it picks (or releases) all of them, the row lights when every one is in.
-function NodeRow({ node, depth, doc, state, session, notices, movingFamily, readOnly }: INodeRowProps) {
+function NodeRow({ node, depth, doc, state, session, notices, movingFamily, readOnly, prefabTreeOf }: INodeRowProps) {
   const movingId = state.movingNodeId;
   const children = node.children ?? [];
   const inDefaultSlot = (child: IModuleTreeNodeDoc) => !child.slot || child.slot === DEFAULT_SLOT;
@@ -69,7 +117,7 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily, read
   // …and the inspector's hover echoes here as a PALE wash — pointing at a block in any canvas
   // marks its row, quieter than a selection (the selection keeps the louder colour)
   const isHovered = state.hoveredNodeId === node.id && state.selectedNodeId !== node.id;
-  const slotRow = (slotName: string, kids: IModuleTreeNodeDoc[]) => {
+  const slotRow = (slotName: string, kids: IModuleTreeNodeDoc[], base: number) => {
     const allPicked = kids.length > 0 && kids.every((kid) => state.multiSelectedIds.includes(kid.id));
     const isSelected = selSlot?.parentId === node.id && selSlot.slot === slotName;
     return (
@@ -80,7 +128,7 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily, read
            data-slot-of={node.id}
            data-selected={isSelected || undefined}
            data-multi-selected={allPicked || undefined}
-           style={{ paddingLeft: `${8 + (depth + 1) * 14}px` }}
+           style={{ paddingLeft: `${8 + (base + 1) * 14}px` }}
            onClick={(e) => {
              e.stopPropagation();
              // in the move mode a click anywhere but a tip means "never mind"
@@ -133,6 +181,28 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily, read
       </div>
     );
   };
+  // the node's own blocks, slot by slot — under the node, or where a prefab's outlet puts them
+  const body = (base: number) => [...sections].map(([slot, slotChildren]) => (
+    <Fragment key={slot}>
+      {slotRow(slot, slotChildren, base)}
+      {slotChildren.map((c, index) => (
+        <Fragment key={c.id}>
+          {moveZone(slot, index, base + 2)}
+          <NodeRow node={c}
+                   depth={base + 2}
+                   doc={doc}
+                   state={state}
+                   session={session}
+                   notices={notices}
+                   movingFamily={movingFamily}
+                   readOnly={readOnly}
+                   prefabTreeOf={prefabTreeOf} />
+        </Fragment>
+      ))}
+      {moveZone(slot, slotChildren.length, base + 2)}
+    </Fragment>
+  ));
+  const prefab = prefabTreeOf(node.reference);
   return (
     <>
       <div className={`tree-view__node${state.selectedNodeId === node.id ? ' tree-view__node--selected' : ''}${inMulti ? ' tree-view__node--multi' : ''}${isHovered ? ' tree-view__node--hovered' : ''}${movingFamily.has(node.id) ? ' tree-view__node--moving' : ''}`}
@@ -186,25 +256,17 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily, read
           </span>
         )}
       </div>
-      {[...sections].map(([slot, slotChildren]) => (
-        <Fragment key={slot}>
-          {slotRow(slot, slotChildren)}
-          {slotChildren.map((c, index) => (
-            <Fragment key={c.id}>
-              {moveZone(slot, index, depth + 2)}
-              <NodeRow node={c}
-                       depth={depth + 2}
-                       doc={doc}
-                       state={state}
-                       session={session}
-                       notices={notices}
-                       movingFamily={movingFamily}
-                       readOnly={readOnly} />
-            </Fragment>
-          ))}
-          {moveZone(slot, slotChildren.length, depth + 2)}
-        </Fragment>
-      ))}
+      {prefab ? (
+        <>
+          <PrefabRows nodes={prefab.doc.children}
+                      depth={depth + 1}
+                      owner={node.id}
+                      session={session}
+                      body={body} />
+          {/* no outlet: the prefab's blocks, then the node's own */}
+          {hasOutlet(prefab.doc.children) ? null : body(depth)}
+        </>
+      ) : body(depth)}
     </>
   );
 }
@@ -223,6 +285,8 @@ function TreeView() {
     const named = state.kind === 'prefabs' ? `prefab ${state.pageName}` : state.pageName;
     dockTab?.rename(state.pageName ? `Tree · ${named}` : 'Tree');
   }, [dockTab, state.kind, state.pageName]);
+  // the project's prefabs, to show what a prefab node brings (a specimen asks no server)
+  const project = useProjectPrefabs(!useIsPreviewMode());
 
   if (!state.doc) {
     return <div className="tree-view tree-view__empty"
@@ -279,7 +343,8 @@ function TreeView() {
                  session={session}
                  notices={notices}
                  movingFamily={movingFamily}
-                 readOnly={readOnly} />
+                 readOnly={readOnly}
+                 prefabTreeOf={project.treeOf} />
       </div>
     </TooltipHost>
   );
