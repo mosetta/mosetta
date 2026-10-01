@@ -15,7 +15,7 @@
 // reports back over a MessageChannel. Boxes arrive in the iframe's viewport coordinates, which is
 // exactly this layer's coordinate space.
 import { defineComponentModule } from '@mosetta/react';
-import { useComponent, useIsPreviewMode } from '@mosetta/react';
+import { useComponent, useIsPreviewMode, useLocalStorageKey } from '@mosetta/react';
 import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@mosetta/content';
 import '../content/workbenchScale.css';
@@ -26,7 +26,7 @@ import { parseBlocks, serializeBlocks } from '../content/editingClipboard';
 import { blocksLabel, noticesOf } from '../content/editingNotices';
 import { ensureEditorViews } from '../content/settingsDraft';
 import { useFeedProjectConfig } from '../content/projectConfig';
-import { CanvasTools } from './providerChrome';
+import { CanvasTools, CogIcon, TOOLS_OPEN_KEY } from './providerChrome';
 import { SettingsPopover } from './settingsPopover';
 import { InsertPopover } from './insertPopover';
 import { TooltipHost } from '../content/tooltips';
@@ -514,8 +514,10 @@ function InsertionOffer({ offer, chosen, onPick, onHover }: {
  * height is the room the topmost outline's label needs — hanging off the very top of the frame,
  * that label used to be cut off by the panel's edge.
  */
-function ActionBar({ inspecting, readonlyLabel, canCut, canCopy, canPaste, canUndo, canRedo, onRestart, onFullscreen, onInspecting, onCut, onCopy, onPaste, onUndo, onRedo }: {
+function ActionBar({ inspecting, toolsOpen, readonlyLabel, canCut, canCopy, canPaste, canUndo, canRedo, onRestart, onFullscreen, onInspecting, onTools, onCut, onCopy, onPaste, onUndo, onRedo }: {
   inspecting: boolean;
+  /** the canvas tools are unfolded over the stage */
+  toolsOpen: boolean;
   /** non-null puts the bar in the read-only mood: the badge says WHY nothing can be edited */
   readonlyLabel: string | null;
   canCut: boolean;
@@ -526,6 +528,7 @@ function ActionBar({ inspecting, readonlyLabel, canCut, canCopy, canPaste, canUn
   onRestart: () => void;
   onFullscreen: () => void;
   onInspecting: (on: boolean) => void;
+  onTools: () => void;
   onCut: () => void;
   onCopy: () => void;
   onPaste: () => void;
@@ -590,6 +593,18 @@ function ActionBar({ inspecting, readonlyLabel, canCut, canCopy, canPaste, canUn
           <path d="M8.2 8.2l6.2 2.4-2.6.8-.8 2.6z"
                 fill="currentColor" />
         </svg>
+      </button>
+      <button type="button"
+              className={`canvas-view__action${toolsOpen ? ' canvas-view__action--on' : ''}`}
+              data-test-id="canvas-tools-toggle"
+              data-action="tools"
+              data-tooltip={toolsOpen
+                ? 'Hide the canvas tools'
+                : 'Canvas tools: the page’s settings and what its blocks offer here — the language being edited, the theme shown'}
+              aria-label="Canvas tools"
+              aria-expanded={toolsOpen}
+              onClick={onTools}>
+        {CogIcon}
       </button>
       {readonlyLabel ? (
         <span className="canvas-view__readonly"
@@ -905,6 +920,9 @@ function Canvas() {
   // root, and a popover docked over the page would hide the very controls one opens a draft to
   // use. Open for ONE document while its root stays selected — picking anything else closes them
   const docKey = `${state.kind}:${state.pageName}:${state.draftId ?? `r${state.revision}`}`;
+  // the cog of the bar: whether the tools are unfolded (remembered), and where their panel ends
+  const tools = useLocalStorageKey<boolean>(TOOLS_OPEN_KEY, false);
+  const [toolsBottom, setToolsBottom] = useState(0);
   const [pageSettingsFor, setPageSettingsFor] = useState<string | null>(null);
   const pageSettingsOpen = pageSettingsFor === docKey && selectedId === state.doc?.id;
   useEffect(() => {
@@ -917,13 +935,25 @@ function Canvas() {
       setPageSettingsFor(docKey);
     }
     : null;
+  // folded, the tools leave the page's settings with them
+  useEffect(() => {
+    if (!tools.value) setPageSettingsFor(null);
+  }, [tools.value]);
   const selectedNode = state.doc && selectedId ? findNodeDoc(state.doc, selectedId) : null;
   // …and naming a place for a block is its own mode: the insert popover takes the floor
   const showSettings = !preview && panelCount === 0 && selectedNode !== null && inspecting && !state.insertionPoint
     && state.multiSelectedIds.length === 0 && !state.movingNodeId;
   const stageSize = viewport ?? { width: stageRef.current?.clientWidth ?? 800, height: stageRef.current?.clientHeight ?? 600 };
   // a block the preview has not measured (hidden, not yet rendered) still has settings: docked
-  const settingsPlacement = placePopover(selectedBox ?? null, stageSize, { top: 44, width: popoverSize.width });
+  // the page's settings open BELOW the tools' panel, right-aligned with it — never over the button
+  // that opened them; any other block's beside the block, clear of the panel when it is out
+  const settingsPlacement = pageSettingsOpen
+    ? (() => {
+      const width = Math.min(popoverSize.width, stageSize.width - 16);
+      const y = toolsBottom + 6;
+      return { x: Math.max(8, stageSize.width - width - 8), y, width, maxHeight: Math.max(160, stageSize.height - y - 8), fromBottom: false, side: 'below' as const };
+    })()
+    : placePopover(selectedBox ?? null, stageSize, { top: tools.value ? toolsBottom + 6 : 8, width: popoverSize.width });
   const startsRegion = (id: string): boolean => {
     const parent = state.doc ? parentOfNode(state.doc, id) : null;
     return !parent || !state.multiSelectedIds.includes(parent.id);
@@ -1151,6 +1181,8 @@ function Canvas() {
         {/* the BUTTON shows the toggle's own state, not the full-screen override — leaving full
             screen puts the editor back exactly as it was found */}
         <ActionBar inspecting={state.inspecting}
+                   toolsOpen={tools.value}
+                   onTools={() => tools.setValue(!tools.value)}
                    readonlyLabel={state.revision != null
                      ? `published r${state.revision} — read-only`
                      : null}
@@ -1287,8 +1319,9 @@ function Canvas() {
               ) : null}
             </div>
           </div>
-          {!preview && !fullscreen && state.doc ? <CanvasTools doc={state.doc}
-                                                               onPageSettings={openPageSettings} /> : null}
+          {!preview && !fullscreen && state.doc && tools.value ? <CanvasTools doc={state.doc}
+                                                                              onPageSettings={openPageSettings}
+                                                                              onLayout={setToolsBottom} /> : null}
           {point && insertPlacement && inspecting && !fullscreen ? (
             <InsertPopover session={session}
                            point={point}

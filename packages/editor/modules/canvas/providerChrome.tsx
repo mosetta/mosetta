@@ -1,14 +1,15 @@
-// The CANVAS TOOLS: a cog in the corner of the stage that opens what the author may want at hand
-// over the page — the page's own settings, and the STANDING CONTROLS blocks bring (i18n's language
-// being edited, a theme's pick for the canvas). Folded by default: the overlay belongs to the page.
+// The CANVAS TOOLS: what the author may want at hand over the page — the page's own settings, and
+// the STANDING CONTROLS blocks bring (i18n's language being edited, a theme's pick for the canvas)
+// — in a panel the cog of the canvas bar unfolds in the stage's corner. Folded by default: the
+// overlay belongs to the page.
 //
 // A block brings a control when its module says so (`editorChrome`, implied by `provides`) and its
 // editor facet exists: the facet is mounted here with `placement: chrome` and the node's settings
 // as `subject`, through the same mount the settings use for forms. The blocks of the project's
 // prefabs count too — the site's theme lives in its theme prefab. The canvas knows no provider.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
-import { useComponent, useDi, useLocalStorageKey } from '@mosetta/react';
+import { useComponent, useDi } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
 import type { ICatalogEntry, IModuleTreeNodeDoc } from '@mosetta/content';
 import { listComponentsToken } from '../content/contentCommon';
@@ -19,7 +20,7 @@ import { ensureRefsEditing } from '../content/refsEditing';
 import { useProjectPrefabs } from '../content/projectPrefabs';
 
 /** whether the tools are unfolded — an arrangement of the author's, like the palette's folds */
-const TOOLS_OPEN_KEY = 'mosetta-editor:canvas-tools-open';
+export const TOOLS_OPEN_KEY = 'mosetta-editor:canvas-tools-open';
 
 interface IChromeNode {
   readonly id: string;
@@ -59,7 +60,7 @@ function nodesWithPrefabs(doc: IModuleTreeNodeDoc, treeOf: (reference: string) =
   return out;
 }
 
-const CogIcon = (
+export const CogIcon = (
   <svg viewBox="0 0 16 16"
        aria-hidden="true">
     <circle cx="8"
@@ -81,10 +82,12 @@ const CogIcon = (
   </svg>
 );
 
-export function CanvasTools({ doc, onPageSettings }: {
+export function CanvasTools({ doc, onPageSettings, onLayout }: {
   doc: IModuleTreeNodeDoc;
   /** opens the page's own settings; null where there are none (a prefab) */
   onPageSettings: (() => void) | null;
+  /** the panel's bottom edge in stage pixels — what opens below it (the page's settings) starts there */
+  onLayout: (bottom: number) => void;
 }) {
   const di = useDi(DI_CONTAINER_TOKEN);
   const self = useComponent().reference;
@@ -92,7 +95,6 @@ export function CanvasTools({ doc, onPageSettings }: {
   const refs = ensureRefsEditing(di);
   // a module the realm was loading arrived — a control may have appeared
   useEffect(() => refs.subscribe(() => setLoads((n) => n + 1)), [refs]);
-  const open = useLocalStorageKey<boolean>(TOOLS_OPEN_KEY, false);
   const project = useProjectPrefabs();
   // shares the palette's and the settings panel's cache entry — no extra request
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
@@ -101,39 +103,39 @@ export function CanvasTools({ doc, onPageSettings }: {
     const declared = refs.declarations(node.reference);
     return (declared?.provides || declared?.editorChrome) && components.find((c) => c.id === node.reference)?.hasEditor;
   });
-  if (!onPageSettings && !chromes.length) return null;
+  // the panel grows as its controls mount: whatever opens below it follows its edge
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = panel.current;
+    if (!element) return undefined;
+    const report = () => onLayout(element.offsetTop + element.offsetHeight);
+    report();
+    const Observer = element.ownerDocument.defaultView?.ResizeObserver;
+    if (!Observer) return undefined;
+    const observer = new Observer(report);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [onLayout]);
   return (
-    <div className="canvas-view__tools"
-         data-test-id="canvas-tools">
-      <button type="button"
-              className="canvas-view__tools-toggle"
-              data-test-id="canvas-tools-toggle"
-              aria-expanded={open.value}
-              aria-label="Canvas tools"
-              data-tooltip={open.value
-                ? 'Hide the canvas tools'
-                : 'Canvas tools: the page’s settings and what its blocks offer here — the language being edited, the theme shown'}
-              onClick={() => open.setValue(!open.value)}>
-        {CogIcon}
-      </button>
-      {open.value ? (
-        <div className="canvas-view__chrome"
-             data-test-id="canvas-provider-chrome">
-          {onPageSettings ? (
-            <button type="button"
-                    className="canvas-view__chrome-item canvas-view__chrome-button"
-                    data-test-id="canvas-page-settings"
-                    data-tooltip="The page’s own settings: its title, description, cover, server rendering"
-                    onClick={onPageSettings}>
-              Page settings
-            </button>
-          ) : null}
-          {chromes.map((node) => (
-            <ProviderChrome key={node.id}
-                            node={node}
-                            rootReference={formRootOf(components, node.reference, self)} />
-          ))}
-        </div>
+    <div ref={panel}
+         className="canvas-view__chrome"
+         data-test-id="canvas-provider-chrome">
+      {onPageSettings ? (
+        <button type="button"
+                className="canvas-view__chrome-item canvas-view__chrome-button"
+                data-test-id="canvas-page-settings"
+                data-tooltip="The page’s own settings: its title, description, cover, server rendering"
+                onClick={onPageSettings}>
+          Page settings
+        </button>
+      ) : null}
+      {chromes.map((node) => (
+        <ProviderChrome key={node.id}
+                        node={node}
+                        rootReference={formRootOf(components, node.reference, self)} />
+      ))}
+      {!onPageSettings && !chromes.length ? (
+        <span className="canvas-view__chrome-item canvas-view__chrome-empty">Nothing to set for this canvas</span>
       ) : null}
     </div>
   );

@@ -3,7 +3,7 @@
 // The variables every block may count on (the theme roles) are marked: they can be removed, but
 // the kit then falls back to its own look for them.
 import { useState } from 'react';
-import { defineEditorModule, useEditorPlacement, useEditorSubject, useEditorView, useSettingsDraft } from '@mosetta/react';
+import { BlockInspector, defineEditorModule, PageInspector, useEditorSubject, useEditorView, useSettingsDraft } from '@mosetta/react';
 import { editorForm, Input, Text } from '@mosetta/ui';
 import { cleanThemeSettings, defaultThemeSettings, THEME_ROLES, themeVariable } from '@mosetta/core';
 import type { IThemeVariable, TThemeVariableKind } from '@mosetta/core';
@@ -252,6 +252,11 @@ export default defineEditorModule({
     }],
   },
   Component() {
-    return useEditorPlacement() === 'chrome' ? <ThemeChrome /> : <ThemeForm />;
+    return (
+      <>
+        <BlockInspector><ThemeForm /></BlockInspector>
+        <PageInspector><ThemeChrome /></PageInspector>
+      </>
+    );
   },
 });

@@ -1,4 +1,5 @@
-import { useCallback, useRef, useSyncExternalStore } from 'react';
+import { createElement, Fragment, useCallback, useRef, useSyncExternalStore } from 'react';
+import type { ReactNode } from 'react';
 import { SingleDiToken } from '@mosetta/di';
 import type { IStyleVariable } from '@mosetta/core';
 import { PARENT_DI_TOKEN } from '@mosetta/runtime/client';
@@ -144,4 +145,26 @@ export type TEditorPlacement = 'settings' | 'chrome';
 
 export function useEditorPlacement(): TEditorPlacement {
   return useSettings<{ placement?: TEditorPlacement }>().placement ?? 'settings';
+}
+
+/**
+ * WHERE an editor facet's parts go, said by wrapping them — the facet renders all of them, the
+ * host shows each where it belongs:
+ *
+ *   return <>
+ *     <BlockInspector><I18nForm /></BlockInspector>          // the selected block's settings
+ *     <PageInspector><LanguageSwitch /></PageInspector>      // the canvas tools, over the page
+ *   </>;
+ *
+ * Unwrapped content is the block's settings, as it always was. The host mounts the facet in each
+ * place on its own — a block's form exists while the block is selected, the page's controls for as
+ * long as the canvas tools are out — and asks for the page's part only of a module that declares
+ * `editorChrome`.
+ */
+export function BlockInspector({ children }: { children?: ReactNode }) {
+  return useEditorPlacement() === 'settings' ? createElement(Fragment, null, children) : null;
+}
+
+export function PageInspector({ children }: { children?: ReactNode }) {
+  return useEditorPlacement() === 'chrome' ? createElement(Fragment, null, children) : null;
 }

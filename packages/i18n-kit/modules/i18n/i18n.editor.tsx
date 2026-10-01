@@ -7,8 +7,9 @@
 //   this block, and the missing languages are filled by the host's translator.
 import { useState } from 'react';
 import {
+  BlockInspector,
   defineEditorModule,
-  useEditorPlacement,
+  PageInspector,
   useEditorView,
   useProjectConfig,
   useProviderScope,
@@ -158,6 +159,11 @@ function I18nForm() {
 export default defineEditorModule({
   preview: 'self',
   Component() {
-    return useEditorPlacement() === 'chrome' ? <LanguageSwitch /> : <I18nForm />;
+    return (
+      <>
+        <BlockInspector><I18nForm /></BlockInspector>
+        <PageInspector><LanguageSwitch /></PageInspector>
+      </>
+    );
   },
 });

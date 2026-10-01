@@ -60,6 +60,12 @@
   color: #2563eb;
 }
 
+/* the canvas tools are unfolded */
+.canvas-view__action--on {
+  background: #e4e4e7;
+  color: #18181b;
+}
+
 /* the inspector is off — the one state of this bar worth shouting about */
 .canvas-view__action--off {
   color: #dc2626;
@@ -436,10 +442,10 @@
   background: #10b981;
 }
 
-/* The CANVAS TOOLS (providerChrome.tsx): a cog in the top-right corner of the stage, over the
-   overlay, and — unfolded — a column of the author's tools below it: the page's settings and the
-   blocks' standing controls (i18n's language, a theme's pick). The author's tools, not the page. */
-.canvas-view__tools {
+/* The CANVAS TOOLS (providerChrome.tsx), unfolded by the cog of the bar: a column in the top-right
+   corner of the stage, over the overlay — the page's settings and the blocks' standing controls
+   (i18n's language, a theme's pick). The author's tools, not the page. */
+.canvas-view__chrome {
   position: absolute;
   top: 8px;
   right: 8px;
@@ -449,39 +455,6 @@
   gap: 6px;
   align-items: flex-end;
   pointer-events: auto;
-}
-
-.canvas-view__tools-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border: 1px solid #e4e4e7;
-  border-radius: 6px;
-  background: #ffffffee;
-  box-shadow: 0 1px 2px #0000000f;
-  color: #52525b;
-  cursor: pointer;
-}
-
-.canvas-view__tools-toggle:hover,
-.canvas-view__tools-toggle[aria-expanded='true'] {
-  border-color: #a1a1aa;
-  color: #18181b;
-}
-
-.canvas-view__tools-toggle svg {
-  width: 16px;
-  height: 16px;
-}
-
-.canvas-view__chrome {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  align-items: flex-end;
 }
 
 .canvas-view__chrome-item {
@@ -501,6 +474,10 @@
 
 .canvas-view__chrome-button:hover {
   border-color: #a1a1aa;
+}
+
+.canvas-view__chrome-empty {
+  color: #71717a;
 }
 
 /* The selected block's settings, beside the block (see popoverPlacement.ts) — or, expanded, the
