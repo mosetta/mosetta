@@ -1,7 +1,7 @@
 // The i18n block's reference adapter: which language a reference reads in, what a write in the
 // original does to translations, and the slice a visitor's envelope carries.
 import { describe, expect, it } from 'vitest';
-import { freshKey, i18nRefs, missingIn, valuesFor } from '../../i18n-kit/modules/i18n/i18nCommon';
+import { freshKey, i18nRefs, missingIn, pooled, valuesFor } from '../../i18n-kit/modules/i18n/i18nCommon';
 import type { II18nSettings } from '../../i18n-kit/modules/i18n/i18nCommon';
 
 const settings: II18nSettings = {
@@ -44,5 +44,25 @@ describe('i18n references', () => {
   it('missingIn: keys with an original and no text in the language', () => {
     expect(missingIn(settings, ['t1', 't2'], 'ru')).toEqual(['t2']);
     expect(missingIn(settings, ['t1', 't2'], 'de')).toEqual(['t1', 't2']);
+  });
+});
+
+describe('translation requests side by side', () => {
+  it('runs every job, never more than the limit at once, and a failed one stops nothing', async () => {
+    let running = 0;
+    let most = 0;
+    const done: number[] = [];
+    const failures = await pooled([1, 2, 3, 4, 5, 6, 7], 3, async (n) => {
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((r) => setTimeout(r, 5 + (n % 3) * 3));
+      running -= 1;
+      if (n === 4) throw new Error('model busy');
+      done.push(n);
+    });
+    expect(most, 'three at a time').toBe(3);
+    expect(done.sort()).toEqual([1, 2, 3, 5, 6, 7]);
+    expect(failures.map((e) => (e as Error).message)).toEqual(['model busy']);
+    expect(await pooled([], 8, () => Promise.resolve()), 'nothing to do').toEqual([]);
   });
 });

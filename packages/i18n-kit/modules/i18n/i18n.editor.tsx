@@ -23,11 +23,16 @@ import type { ITranslateContext, ITranslateItem, ITranslateResponse } from '@mos
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
-import { I18N_PROVIDER, missingIn } from './i18nCommon';
+import { I18N_PROVIDER, missingIn, pooled } from './i18nCommon';
 import type { II18nSettings, II18nView, TByLanguage } from './i18nCommon';
 
-/** how many texts go to the translator in one request — a chat model's comfortable batch */
-const BATCH = 40;
+/**
+ * How many texts go to the translator in one request, and how many requests run at once. A chat
+ * model's time is what it writes: a request of 40 texts took ~30 s, so a page in eight languages
+ * one request after another took minutes. Shorter requests side by side take about one's time.
+ */
+const BATCH = 20;
+const AT_ONCE = 8;
 
 function useLanguages() {
   return parseLanguages(useProjectConfig());
@@ -101,6 +106,7 @@ function I18nForm() {
   const scope = useProviderScope();
   const { languages } = useLanguages();
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; of: number } | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const keys = scope?.usedKeys() ?? [];
   const page = scope?.page() ?? null;
@@ -123,13 +129,20 @@ function I18nForm() {
       const filled: Record<string, Record<string, string>> = {};
       const words: Record<string, Partial<Record<TMetaWord, string>>> = {};
       let done = 0;
+      // every language's missing texts, in the page's order, cut into requests — all of them run
+      // side by side (AT_ONCE at a time); what came back is written even if some failed
+      const jobs: { lang: string; batch: IWork[] }[] = [];
       for (const lang of targets) {
         const work: IWork[] = [
           ...metaMissingIn(pageNow, lang).map((word) => ({ target: { word }, text: pageNow!.meta[word]!, role: META_WORDS.find((m) => m.word === word)!.role })),
           ...missingIn(settings, ordered.map((e) => e.key), lang).map((key) => ({ target: { key }, text: settings.values[key][settings.defaultLanguage], role: roleOf.get(key) || undefined })),
         ];
-        for (let at = 0; at < work.length; at += BATCH) {
-          const batch = work.slice(at, at + BATCH);
+        for (let at = 0; at < work.length; at += BATCH) jobs.push({ lang, batch: work.slice(at, at + BATCH) });
+      }
+      let finished = 0;
+      setProgress({ done: 0, of: jobs.length });
+      const failures = await pooled(jobs, AT_ONCE, async ({ lang, batch }) => {
+        try {
           const texts = await translateBatch(settings.defaultLanguage, lang, batch, context);
           batch.forEach(({ target }, i) => {
             if (!texts[i].trim()) return;
@@ -137,8 +150,11 @@ function I18nForm() {
             else words[lang] = { ...words[lang], [target.word]: texts[i] };
             done += 1;
           });
+        } finally {
+          finished += 1;
+          setProgress({ done: finished, of: jobs.length });
         }
-      }
+      });
       // the author may have picked another block meanwhile — the draft then speaks for it
       if (scope.node() !== node) throw new Error('the selection moved while translating — nothing was written');
       // merged into the values as they are NOW: a text typed meanwhile is not overwritten
@@ -161,11 +177,15 @@ function I18nForm() {
         }
         if (Object.keys(additions).length) pageLatest.setWords(additions);
       }
-      setStatus(`${linked ? `${linked} linked, ` : ''}${done} translated`);
+      const failed = failures.length
+        ? `; ${failures.length} of ${jobs.length} requests failed (${String((failures[0] as Error)?.message ?? failures[0])}) — Translate again fills the rest`
+        : '';
+      setStatus(`${linked ? `${linked} linked, ` : ''}${done} translated${failed}`);
     } catch (e) {
       setStatus(String((e as Error)?.message ?? e));
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   };
 
@@ -207,7 +227,7 @@ function I18nForm() {
               data-test-id="i18n-translate"
               disabled={busy || !scope || !targets.length}
               onClick={() => void translate()}>
-        {busy ? 'Translating…' : 'Translate'}
+        {busy ? `Translating…${progress?.of ? ` ${progress.done}/${progress.of}` : ''}` : 'Translate'}
       </button>
       {status ? <Text size="sm"
                       tone="muted"

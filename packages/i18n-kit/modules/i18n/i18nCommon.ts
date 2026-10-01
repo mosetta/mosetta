@@ -97,3 +97,22 @@ export function missingIn(settings: II18nSettings, keys: readonly string[], lang
   const values = valuesOf(settings);
   return keys.filter((key) => values[key]?.[settings.defaultLanguage]?.trim() && !values[key]?.[lang]?.trim());
 }
+
+/** runs `job` on every item, at most `limit` at a time; a failed job does not stop the others */
+export async function pooled<T>(items: readonly T[], limit: number, job: (item: T) => Promise<void>): Promise<unknown[]> {
+  const failures: unknown[] = [];
+  let next = 0;
+  const lane = async () => {
+    while (next < items.length) {
+      const item = items[next];
+      next += 1;
+      try {
+        await job(item);
+      } catch (e) {
+        failures.push(e);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
+  return failures;
+}
