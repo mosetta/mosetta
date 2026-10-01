@@ -16,7 +16,7 @@ function renderNodes(nodes: readonly TInlineNode[], keyBase: string): ReactNode[
       case 'link':
         return isSafeHref(node.href)
           ? <a key={key}
-               className="dui:underline dui:underline-offset-2"
+               className="dui-inline-link dui:underline dui:underline-offset-2"
                href={node.href}>{renderNodes(node.children, `${key}.`)}</a>
           : <Fragment key={key}>{renderNodes(node.children, `${key}.`)}</Fragment>;
       default: return null;

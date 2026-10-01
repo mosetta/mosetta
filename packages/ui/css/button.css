@@ -103,6 +103,9 @@
 .dui\:text-secondary-foreground {
   color: var(--dui-secondary-foreground);
 }
+.dui\:no-underline {
+  text-decoration-line: none;
+}
 .dui\:underline-offset-4 {
   text-underline-offset: 4px;
 }

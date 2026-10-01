@@ -8,7 +8,9 @@ export const buttonVariants = variants({
     'dui:inline-flex dui:items-center dui:justify-center dui:gap-2 dui:whitespace-nowrap '
     + 'dui:rounded-md dui:text-sm dui:font-medium dui:transition-colors dui:outline-none '
     + 'dui:focus-visible:ring-2 dui:focus-visible:ring-ring '
-    + 'dui:disabled:pointer-events-none dui:disabled:opacity-50 dui:shrink-0 dui:cursor-pointer',
+    + 'dui:disabled:pointer-events-none dui:disabled:opacity-50 dui:shrink-0 dui:cursor-pointer '
+    // a button is often an anchor (a block's button leads somewhere): no browser underline on it
+    + 'dui:no-underline',
   variants: {
     variant: {
       default: 'dui:bg-primary dui:text-primary-foreground dui:hover:bg-primary/90',

@@ -50,6 +50,11 @@
   font-family: var(--theme-font-heading, inherit);
 }
 
+/* a link inside text takes the theme's accent; with no theme around, the colour of its text */
+:where(.dui-root) :where(a.dui-inline-link) {
+  color: var(--theme-accent, currentColor);
+}
+
 /* The mini-preflight: the subset of tailwind's reset our primitives rely on, and the SAME rule as
  * above applies to it — a reset is a default, and a default must never outweigh a utility. Written
  * with an ancestor class it would carry MORE weight than the utilities it is meant to yield to:

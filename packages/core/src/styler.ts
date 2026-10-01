@@ -37,6 +37,7 @@ export const STYLE_PROPERTIES: readonly IStyleProperty[] = [
   { name: 'fontFamily', label: 'Font', group: 'text', input: 'text', placeholder: 'var(--theme-font-body)' },
   { name: 'fontSize', label: 'Size', group: 'text', input: 'text', placeholder: '16px' },
   { name: 'fontWeight', label: 'Weight', group: 'text', input: 'choice', choices: ['300', '400', '500', '600', '700', '800'] },
+  { name: 'fontStyle', label: 'Slant', group: 'text', input: 'choice', choices: ['normal', 'italic'] },
   { name: 'lineHeight', label: 'Line height', group: 'text', input: 'text', placeholder: '1.5' },
   { name: 'letterSpacing', label: 'Letter spacing', group: 'text', input: 'text', placeholder: '-0.02em' },
   { name: 'color', label: 'Colour', group: 'text', input: 'color' },
