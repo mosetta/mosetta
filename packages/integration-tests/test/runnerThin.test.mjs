@@ -26,6 +26,7 @@ const state = {
       const url = new URL(request.url);
       const json = (v) => new Response(JSON.stringify(v), { status: 200, headers: { 'content-type': 'application/json' } });
       if (url.pathname === '/r') return json({ v: 1, respond: { status: 418, headers: { 'x-router': 'yes' }, body: 'teapot-v1' } });
+      if (url.pathname === '/forever') return json({ v: 1, respond: { status: 200, headers: { 'cache-control': 'public, max-age=31536000, immutable' }, body: 'kept' } });
       if (url.pathname === '/veil') return json({ v: 1, respond: { status: 200, body: 'router-saw-body:' + (await request.text()) } });
       if (url.pathname === '/iso') return json({ v: 1, isolate: { cacheId: 'echo', modules: { 'module.js': { store: 'provider-private', path: 'echo.js' } }, data: { TAG: 'hello' } } });
       // a LIVE page render: the shell strategy's cacheId shape — the runner may cache it by revision
@@ -279,6 +280,12 @@ describe('thin runner', () => {
     const timing = (await kept.fetch(new Request('http://render:3000/page?rev=7'))).headers.get('server-timing');
     expect(timing, 'the answer names the versions it was made of').toMatch(/versions;dur=0;desc="code=\S+ content=g-b"/);
     state.generation = null;
+  });
+
+  it('no answer leaves keepable by a browser for longer than two days, whatever the module said', async () => {
+    const res = await call('/forever');
+    expect(await res.text(), 'bounded, not refused').toBe('kept');
+    expect(res.headers.get('cache-control')).toBe('public, max-age=172800, immutable');
   });
 
   it('answers can-not-serve: no provider → 502; no Worker Loader → 501', async () => {

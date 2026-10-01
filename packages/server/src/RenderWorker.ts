@@ -23,6 +23,7 @@ import type { IProvider, ProviderIntent, TCapabilityGrant } from '@mosetta/provi
 import type { IIsolateInstruction, IModuleRef, IRouterStores } from '@mosetta/router/core';
 import type { IRenderEnv, IResponseCache, IWasmModule, IWorkerLoader } from './types';
 import { ServerTiming, withServerTiming } from './serverTiming';
+import { withBoundedBrowserCaching } from './browserCaching';
 import { GENERATION_PATH } from '@mosetta/content/paths';
 
 // THE THIN RUNNER: a dumb fetch-compose-run shell with a FROZEN list of duties —
@@ -322,7 +323,13 @@ export class RenderWorker {
    */
   async fetch(request: Request, _env?: IRenderEnv, grant?: TCapabilityGrant, waitUntil?: (work: Promise<unknown>) => void): Promise<Response> {
     const timing = new ServerTiming();
-    return withServerTiming(outward(await this.serve(request, grant, timing, waitUntil ?? ((work) => void work))), timing);
+    const answer = outward(await this.serve(request, grant, timing, waitUntil ?? ((work) => void work)));
+    // no answer may be kept by a browser longer than the bound — whatever the isolate said
+    const bounded = withBoundedBrowserCaching(answer);
+    if (bounded !== answer) {
+      console.warn(`[mosetta runner] browser caching bounded for ${new URL(request.url).pathname}: ${answer.headers.get('cache-control') ?? answer.headers.get('expires') ?? `${answer.status} without Cache-Control`}`);
+    }
+    return withServerTiming(bounded, timing);
   }
 
   private async serve(request: Request, grant: TCapabilityGrant | undefined, timing: ServerTiming, waitUntil: (work: Promise<unknown>) => void): Promise<Response> {

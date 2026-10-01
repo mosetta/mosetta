@@ -19,7 +19,8 @@
     "./mediaUpload": "./src/mediaUpload.ts",
     "./ssr": "./src/ssr/ssr.ts",
     "./storeCapability": "./src/storeCapability.ts",
-    "./serverTiming": "./src/serverTiming.ts"
+    "./serverTiming": "./src/serverTiming.ts",
+    "./browserCaching": "./src/browserCaching.ts"
   },
   "dependencies": {
     "@mosetta/content": "workspace:*",
