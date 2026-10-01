@@ -226,7 +226,9 @@ describe('thin runner', () => {
 
     // the isolate's env is compose-time: a changed TAG proves the answer came from the cache
     state.echo = state.echo.replace("'echo:'", "'fresh:'");
-    expect(await (await hit('/page?rev=1')).text(), 'second request: served from the cache').toBe('echo:r1:');
+    const served = await hit('/page?rev=1');
+    expect(await served.text(), 'second request: served from the cache').toBe('echo:r1:');
+    expect(served.headers.get('cache-control'), 'a reader never gets the edge\'s own freshness — the render set none').toBeNull();
     expect(await (await hit('/page?rev=2')).text(), 'a new revision is a new key → renders').toMatch(/^(echo|fresh):r2:$/);
     // a DEPLOY of the code (the provider's generation moves) under the same revision: the page
     // cached before it pins the old artifacts by integrity — it must not be served again

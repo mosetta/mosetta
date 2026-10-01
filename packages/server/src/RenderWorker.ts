@@ -58,6 +58,25 @@ const CACHE_KEY_PARAM = '__mosetta_rev';
 const CACHE_STORE_CONTROL = 'public, max-age=600';
 // module code is immutable within the code's generation (its key): it may live long
 const ARTIFACT_STORE_CONTROL = 'public, max-age=31536000';
+// the stored render's own Cache-Control, as the render chose it for the reader — the stored copy
+// carries the edge's instead, and must not hand that to a browser
+const RENDER_CONTROL_HEADER = 'x-mosetta-render-cache-control';
+
+/**
+ * A render kept at the edge, as a reader gets it: with the Cache-Control the render chose (none,
+ * for a live page — the reader asks again next time), never the edge's own, and without the
+ * cache's `age` and `last-modified`, from which a browser would guess a freshness of its own.
+ */
+function asServed(kept: Response): Response {
+  const headers = new Headers(kept.headers);
+  const own = headers.get(RENDER_CONTROL_HEADER);
+  headers.delete(RENDER_CONTROL_HEADER);
+  headers.delete('age');
+  headers.delete('last-modified');
+  if (own) headers.set('cache-control', own);
+  else headers.delete('cache-control');
+  return new Response(kept.body, { status: kept.status, statusText: kept.statusText, headers });
+}
 
 // Private catalog descriptor: lives next to the monolith at the formula path; for the router's
 // well-known alias it is the private/modules.json aggregate entry with a wellKnown pointer.
@@ -399,7 +418,7 @@ export class RenderWorker {
     const cacheKey = this.cacheKeyFor(request, verdict.isolate, epoch, content);
     if (cacheKey) {
       const hit = await timing.measure('cache', () => this.htmlCache!.match(cacheKey).catch(() => undefined));
-      if (hit) return hit;
+      if (hit) return asServed(hit);
     }
 
     const first = await this.runIsolate(verdict.isolate, replay(), resolver, selector, epoch, registry, granting, null, timing, content);
@@ -408,6 +427,7 @@ export class RenderWorker {
       // chose. put() reads the whole body — it must not hold the streamed answer back, so the
       // host finishes it after the answer left
       const stored = new Response(first.clone().body, first);
+      stored.headers.set(RENDER_CONTROL_HEADER, first.headers.get('cache-control') ?? '');
       stored.headers.set('Cache-Control', CACHE_STORE_CONTROL);
       waitUntil(this.htmlCache!.put(cacheKey, stored).catch(() => undefined));
     }
