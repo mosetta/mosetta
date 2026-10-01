@@ -1166,10 +1166,17 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await expandRoute('sandbox');
     await until('the (forked) draft row is listed', () =>
       q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="publish"]`) !== null);
-    click(q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="publish"]`));
     // the panel is FROZEN from the click until the refetched listing is back — no second action
-    // on a row that is about to change
-    await until('the pages panel froze', () => q('[data-test-id="pages-panel"][data-frozen]') !== null);
+    // on a row that is about to change. Watched, not polled: a fast store thaws it within a poll
+    let froze = false;
+    const panel = q('[data-test-id="pages-panel"]');
+    const watch = new dom.window.MutationObserver(() => {
+      if (panel.hasAttribute('data-frozen')) froze = true;
+    });
+    watch.observe(panel, { attributes: true, attributeFilter: ['data-frozen'] });
+    click(q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="publish"]`));
+    await until('the pages panel froze', () => froze || panel.hasAttribute('data-frozen'));
+    watch.disconnect();
     await until('version 2 published in the UI', () =>
       q('[data-page="sandbox"] [data-rev="2"]')?.getAttribute('data-status') === 'published');
     await until('and it thawed with the refetched listing', () => q('[data-test-id="pages-panel"][data-frozen]') === null);

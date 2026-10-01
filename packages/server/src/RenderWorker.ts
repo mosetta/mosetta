@@ -23,6 +23,7 @@ import type { IProvider, ProviderIntent, TCapabilityGrant } from '@mosetta/provi
 import type { IIsolateInstruction, IModuleRef, IRouterStores } from '@mosetta/router/core';
 import type { IRenderEnv, IResponseCache, IWasmModule, IWorkerLoader } from './types';
 import { ServerTiming, withServerTiming } from './serverTiming';
+import { GENERATION_PATH } from '@mosetta/content/paths';
 
 // THE THIN RUNNER: a dumb fetch-compose-run shell with a FROZEN list of duties —
 // socket (ping), mapping the request to the app's stores, fetching+caching artifacts,
@@ -174,6 +175,19 @@ function outward(response: Response): Response {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
+type TWireVerdict = ReturnType<typeof parseWireVerdict>;
+
+/**
+ * The verdicts that depend on nothing but the request's address and the generations of code and
+ * content: a live page (its revision is in the cacheId) and a server action (its module is in the
+ * path). A preview, a respond verdict (a sitemap names the request's public origin) — never kept.
+ */
+function keepableVerdict(verdict: TWireVerdict): boolean {
+  if (!('isolate' in verdict)) return false;
+  const { cacheId } = verdict.isolate;
+  return CACHEABLE_ID_RE.test(cacheId) || cacheId.startsWith('sa:');
+}
+
 /**
  * What a target isolate may do with the stores its verdict names: a server action writes (where
  * the store allows it), everything else — an SSR render, a preview — reads.
@@ -228,6 +242,9 @@ export class RenderWorker {
 
   // the generation as last asked, and when — reused within `epochTtlMs` (0: asked every request)
   private lastEpoch: { at: number; epoch: string } | null = null;
+
+  // the content generation marker's ETag as last seen, per selector (see generationFor)
+  private readonly generations = new Map<string, string>();
 
   // the isolates this runner composed, by name: a warm one is reached without fetching its code
   // again (the loader holds it; if it dropped it, the loader asks the factory, which composes)
@@ -305,30 +322,41 @@ export class RenderWorker {
     if (!this.loader) return text(501, 'mosetta runner: no Worker Loader binding (LOADER)');
 
     // freshness epoch: dev probes the provider's version counter (bumps on every rebuild);
-    // no probe (prod S3) → a 30s time bucket as the TTL
-    const epoch = await timing.measure('epoch', () => this.epochFor(manager));
-
-    // caches/isolates are scoped by the registry SELECTOR (what the request picked) — the store
-    // model itself carries no identity of its own
+    // no probe (prod S3) → a 30s time bucket as the TTL. Beside it, where verdicts are kept (an
+    // edge cache), the content's generation — what a kept verdict of a live page is valid for
     const selector = withSlash(origin);
-    let router: { fetch(request: Request): Promise<Response> };
-    try {
-      router = await timing.measure('router', () => this.routerFor(selector, registry, resolver, manager, epoch, granting));
-    } catch (e) {
-      return text(502, `mosetta runner: router unavailable (${msg(e)})`);
-    }
+    const [epoch, generation] = await Promise.all([
+      timing.measure('epoch', () => this.epochFor(manager)),
+      this.htmlCache ? timing.measure('generation', () => this.generationFor(manager, selector)) : Promise.resolve(null),
+    ]);
 
-    // the router gets the request BODYLESS — the body flows only into the target isolate — and,
-    // like every isolate, without the session cookie (see inwardHeaders)
-    const verdictRes = await timing.measure('route', () => router.fetch(new Request(request.url, { method: request.method, headers: inwardHeaders(request.headers) })));
-    let verdict;
-    try {
-      if (verdictRes.status !== 200) {
-        throw new Error(`router answered ${verdictRes.status}: ${(await verdictRes.text()).slice(0, 200)}`);
+    // a verdict kept at the edge spares the router — its start and every read it makes
+    const verdictKey = this.verdictKeyFor(request, selector, epoch, generation);
+    let verdict = verdictKey ? await timing.measure('verdict', () => this.keptVerdict(verdictKey)) : null;
+    if (!verdict) {
+      // caches/isolates are scoped by the registry SELECTOR (what the request picked) — the store
+      // model itself carries no identity of its own
+      let router: { fetch(request: Request): Promise<Response> };
+      try {
+        router = await timing.measure('router', () => this.routerFor(selector, registry, resolver, manager, epoch, granting));
+      } catch (e) {
+        return text(502, `mosetta runner: router unavailable (${msg(e)})`);
       }
-      verdict = parseWireVerdict(await verdictRes.json());
-    } catch (e) {
-      return text(502, `mosetta runner: bad verdict (${msg(e)})`);
+
+      // the router gets the request BODYLESS — the body flows only into the target isolate — and,
+      // like every isolate, without the session cookie (see inwardHeaders)
+      const verdictRes = await timing.measure('route', () => router.fetch(new Request(request.url, { method: request.method, headers: inwardHeaders(request.headers) })));
+      let wire: string;
+      try {
+        if (verdictRes.status !== 200) {
+          throw new Error(`router answered ${verdictRes.status}: ${(await verdictRes.text()).slice(0, 200)}`);
+        }
+        wire = await verdictRes.text();
+        verdict = parseWireVerdict(JSON.parse(wire));
+      } catch (e) {
+        return text(502, `mosetta runner: bad verdict (${msg(e)})`);
+      }
+      if (verdictKey && keepableVerdict(verdict)) this.keepVerdict(verdictKey, wire);
     }
 
     if ('respond' in verdict) {
@@ -379,6 +407,57 @@ export class RenderWorker {
       return text(502, 'mosetta runner: recompose hop limit (1) exceeded');
     }
     return second;
+  }
+
+  /**
+   * The content's GENERATION MARKER (`generation.json`, rewritten by every publish and deletion),
+   * conditionally: its ETag, or null when the store keeps none (dev) or cannot be read — then no
+   * verdict is kept or reused.
+   */
+  private async generationFor(manager: ProviderManager, selector: string): Promise<string | null> {
+    const handle = manager.pick('content', 'conditionalGet');
+    if (!handle) return null;
+    const known = this.generations.get(selector) ?? null;
+    try {
+      const res = await handle.conditionalGet(GENERATION_PATH, known);
+      const tag = res.status === 304 && known ? known : res.ok ? res.headers.get('ETag') : null;
+      await res.body?.cancel();
+      if (tag) this.generations.set(selector, tag);
+      else this.generations.delete(selector);
+      return tag;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Where a verdict is kept: the request's address under the project, the code's generation and
+   * the content's — a verdict is a pure function of the three for the verdicts kept (a live page,
+   * an action). No generation known → none.
+   */
+  private verdictKeyFor(request: Request, selector: string, epoch: string, generation: string | null): Request | null {
+    if (!this.htmlCache || !generation) return null;
+    const url = new URL(request.url);
+    const key = new URL(`https://verdicts.mosetta.invalid/${encodeURIComponent(this.scope)}/${encodeURIComponent(url.host)}${url.pathname}`);
+    url.searchParams.forEach((value, name) => key.searchParams.append(`q.${name}`, value));
+    key.searchParams.set('selector', selector);
+    key.searchParams.set('epoch', epoch);
+    key.searchParams.set('generation', generation);
+    return new Request(key.toString(), { method: 'GET' });
+  }
+
+  private async keptVerdict(key: Request): Promise<TWireVerdict | null> {
+    try {
+      const hit = await this.htmlCache!.match(key);
+      return hit ? parseWireVerdict(JSON.parse(await hit.text())) : null;
+    } catch {
+      return null; // an unreadable copy — the router answers again
+    }
+  }
+
+  private keepVerdict(key: Request, wire: string): void {
+    const stored = new Response(wire, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': CACHE_STORE_CONTROL } });
+    void this.htmlCache!.put(key, stored).catch(() => undefined);
   }
 
   // GET + a cache + a live-page cacheId → the key is the request URL plus the revision and the
@@ -491,9 +570,8 @@ export class RenderWorker {
       }
       const ref = { store: 'provider-private' as const, path };
       // the code and its descriptor travel at once — two requests, one wait
-      const [res, described] = await Promise.all([resolver.locate(ref)!.read(), this.describe(ref, resolver, epoch)]);
-      if (!res.ok) throw new Error(`${path} fetch ${res.status}`);
-      const code = await res.text();
+      const [code, described] = await Promise.all([this.artifact(resolver.locate(ref)!, epoch), this.describe(ref, resolver, epoch)]);
+      if (code === null) throw new Error(`${path} could not be fetched`);
       // private catalog: a known descriptor means delivery MUST match its SRI
       if (described?.integrity && (await sriOf(code)) !== described.integrity) {
         throw new Error(`integrity mismatch: ${described.id} does not match the catalog descriptor`);
@@ -693,9 +771,19 @@ export class RenderWorker {
       this.artifacts.set(key, hit);
       return hit;
     }
-    const res = await located.read();
-    if (!res.ok) return null;
-    const code = await res.text();
+    // the edge cache next: an artifact is immutable within its epoch, and a cold instance of the
+    // Worker finds there what a neighbour fetched
+    const edgeKey = this.htmlCache ? new Request(`https://artifacts.mosetta.invalid/?key=${encodeURIComponent(`${this.scope}|${key}`)}`) : null;
+    const kept = edgeKey ? await this.htmlCache!.match(edgeKey).catch(() => undefined) : undefined;
+    let code: string;
+    if (kept) {
+      code = await kept.text();
+    } else {
+      const res = await located.read();
+      if (!res.ok) return null;
+      code = await res.text();
+      if (edgeKey) void this.htmlCache!.put(edgeKey, new Response(code, { headers: { 'cache-control': CACHE_STORE_CONTROL } })).catch(() => undefined);
+    }
     this.artifacts.set(key, code);
     if (this.artifacts.size > ARTIFACT_LRU) this.artifacts.delete(this.artifacts.keys().next().value!);
     return code;

@@ -20,6 +20,7 @@ const state = {
   version: '1',
   catalog: '1', // the public catalog's generation — browser-only modules live only there
   config: null, // content-private/config.json — runtime data; null → 404 → default policy
+  generation: null, // content's generation marker; null → 404 → no verdict is kept
   router: `export default {
     async fetch(request, env) {
       const url = new URL(request.url);
@@ -93,6 +94,12 @@ describe('thin runner', () => {
       if (p === '/__mosetta_s3__/content/config.json') {
         if (state.config) return res.writeHead(200).end(JSON.stringify(state.config));
         return res.writeHead(404).end('no app config');
+      }
+      if (p === '/__mosetta_s3__/content/generation.json') {
+        if (!state.generation) return res.writeHead(404).end('no marker');
+        const etag = `"g-${state.generation}"`;
+        if (req.headers['if-none-match'] === etag) return res.writeHead(304, { ETag: etag }).end();
+        return res.writeHead(200, { ETag: etag }).end('{}');
       }
       if (p === '/private/modules.json') {
         // the private aggregate = the provider GENERATION: its ETag is the runner's
@@ -213,7 +220,7 @@ describe('thin runner', () => {
 
     expect(await (await hit('/page?rev=1')).text(), 'first request renders').toBe('echo:r1:');
     await new Promise((r) => setTimeout(r, 10)); // put() is fire-and-forget
-    const [key] = [...store.keys()];
+    const key = [...store.keys()].find((k) => k.includes('__mosetta_rev='));
     expect(key, 'the key carries the revision, not just the URL').toContain('__mosetta_rev=shell%3Ahome%3A1');
     expect(store.get(key).headers.get('cache-control'), 'the stored copy carries its own long freshness').toContain('max-age=31536000');
 
@@ -239,6 +246,33 @@ describe('thin runner', () => {
     expect([...store.keys()].some((k) => k.includes('preview')), 'no preview entry in the store').toBe(false);
     expect(await (await hit('/iso', { method: 'POST', body: 'B' })).text(), 'a foreign cacheId passes through').toMatch(/^(echo|fresh|client):hello:B$/);
     state.echo = state.echo.replace("'client:'", "'echo:'");
+  });
+
+  it('keeps a live page\'s verdict for the content\'s generation: the router is not woken while it stays', async () => {
+    const store = new Map();
+    const cache = {
+      async match(req) { return store.get(new URL(req.url).toString())?.clone(); },
+      async put(req, res) { store.set(new URL(req.url).toString(), res); },
+    };
+    const kept = new RenderWorker(loader, origin, undefined, null, cache);
+    const steps = async (p) => {
+      const res = await kept.fetch(new Request(`http://render:3000${p}`));
+      await res.text();
+      await new Promise((r) => setTimeout(r, 10)); // put() is fire-and-forget
+      return (res.headers.get('server-timing') ?? '').split(', ').map((e) => e.split(';')[0]);
+    };
+    expect(await steps('/page?rev=7'), 'no marker: the router answers').toContain('route');
+    expect(await steps('/page?rev=7'), 'no marker: no verdict is kept').toContain('route');
+    state.generation = 'a';
+    expect(await steps('/page?rev=7'), 'the first request with a marker asks the router').toContain('route');
+    const again = await steps('/page?rev=7');
+    expect(again, 'the same generation: the kept verdict').toContain('verdict');
+    expect(again, 'and no router').not.toContain('route');
+    state.generation = 'b';
+    expect(await steps('/page?rev=7'), 'a publish (a new marker): the router again').toContain('route');
+    expect(await steps('/preview'), 'a preview is never kept').toContain('route');
+    expect(await steps('/preview'), 'a preview is never kept').toContain('route');
+    state.generation = null;
   });
 
   it('answers can-not-serve: no provider → 502; no Worker Loader → 501', async () => {
