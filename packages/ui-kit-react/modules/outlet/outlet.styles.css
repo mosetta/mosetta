@@ -1,13 +1,16 @@
-.ui-outlet[data-outlet-empty] {
-  min-height: 48px;
-  border: 1px dashed #a1a1aa;
-  border-radius: 6px;
+/* no box: the page's blocks are the children of whatever holds the outlet */
+.ui-outlet {
+  display: contents;
+}
+
+/* the empty place in the prefab's own preview — the one box the outlet ever draws */
+.ui-outlet__hint {
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.ui-outlet__hint {
-  font-size: 12px;
+  min-height: 48px;
+  border: 1px dashed #a1a1aa;
+  border-radius: 6px;
   color: #71717a;
+  font: 12px/1.4 ui-sans-serif, system-ui, sans-serif;
 }

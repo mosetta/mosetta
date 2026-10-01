@@ -9,7 +9,7 @@ export default defineEditorModule({
     return (
       <div className="dui-root">
         <Text size="sm"
-              tone="muted">The outlet has no settings: put it where the page body belongs in a layout.</Text>
+              tone="muted">The outlet has no settings: put it where the page’s own blocks belong in a prefab.</Text>
       </div>
     );
   },
