@@ -7,7 +7,7 @@ import { PatternRouter } from '../Router';
 import { languageOfPath } from '@mosetta/content/i18n';
 import { expandUnits, prefabAsPage, prefabLoader, unitsCacheSuffix } from '@mosetta/content/units';
 import type { IPrefabDoc, IUnitRef, IUnitSource, TUnitLoader } from '@mosetta/content/units';
-import { enrichArticleLists } from '@mosetta/content/articleLists';
+import { articleListsCacheSuffix, enrichArticleLists } from '@mosetta/content/articleLists';
 import type { IModuleTreeNodeDoc } from '@mosetta/content/units';
 import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
 import { artifactPath, closureHash, collectSsrRefs, isCssEntityId, isRuntimeSubstitutedId, resolveClosure } from './closure';
@@ -37,15 +37,17 @@ const ssrRef = (fullId: string): IModuleRef => ({ store: 'provider-private', pat
 // (same pattern as bootstrap's per-provider style cache). Content is addressed by the `content`
 // provider of the context projection: every store carries its own independent connector, so
 // "content on another host" is just another list entry, not different code.
-// ttl 0 = a fresh listing on every request (determinism beats economy in dev).
+// What it keeps is vouched for by the content's generation marker, asked once per request
+// (`refresh`); a store without one (dev) is read anew every request.
 const repos = new Map<string, PublishedPagesRepository>();
-function repoFor(providers: readonly IProvider[]): PublishedPagesRepository {
+async function repoFor(providers: readonly IProvider[]): Promise<PublishedPagesRepository> {
   const key = JSON.stringify(providers);
   let repo = repos.get(key);
   if (!repo) {
     repo = new PublishedPagesRepository({ providers });
     repos.set(key, repo);
   }
+  await repo.refresh();
   return repo;
 }
 
@@ -140,11 +142,10 @@ export class PageRenderStrategy implements IRouterStrategy {
       }
       // the layouts the draft embeds count for the CLOSURE (their blocks must be linkable); the
       // ssr isolate expands the per-request doc itself the same way at render time
-      const repo = repoFor(context.providers);
+      const [repo, snap] = await Promise.all([repoFor(context.providers), catalogFor(publicBase)]);
       const { doc } = await expandUnits(stored as unknown as IModuleTreeNodeDoc, unitLoader(repo, publicBase));
       const siblings: Record<string, IModuleRef> = {};
       let closure: string[] = [];
-      const snap = await catalogFor(publicBase);
       const ssrRefs = collectSsrRefs(doc);
       if (ssrRefs.length) {
         closure = resolveClosure(ssrRefs, snap.graph)
@@ -174,16 +175,18 @@ export class PageRenderStrategy implements IRouterStrategy {
 
     // routes come from listing the content store's publish markers: the pattern lives in the
     // key, so exactly one document is downloaded — for the matched page
-    const repo = repoFor(context.providers);
+    // the catalog is asked meanwhile — it does not depend on the page
+    const catalog = catalogFor(publicBase);
+    const repo = await repoFor(context.providers);
     // the language is the first path segment when the project knows it (`/ru/blog/x`); the route
     // table is matched against the rest — one published page serves every language, and which
     // words a language gets is the page's own business (a provider block reads route.lang)
-    const languages = await repo.languages();
+    const [languages, routes] = await Promise.all([repo.languages(), repo.routes()]);
     const { pathname } = languageOfPath(url.pathname, languages);
     const routeUrl = new URL(url);
     routeUrl.pathname = pathname;
     // the most specific published pattern the URL fits; none → the router's own 404 (no guessing)
-    const resolved = this.router.resolve(await repo.routes(), routeUrl);
+    const resolved = this.router.resolve(routes, routeUrl);
     if (!resolved) {
       // a page deleted while live answers 410 — search engines drop it now instead of retrying
       const gone = await repo.gone();
@@ -215,7 +218,7 @@ export class PageRenderStrategy implements IRouterStrategy {
     // referenced version); the canonical one is picked at link time by the ssr module's
     // mini-System with the same policy the client uses. Non-ssr pages keep the single-entry map.
     const siblings: Record<string, IModuleRef> = {};
-    const snap = await catalogFor(publicBase);
+    const snap = await catalog;
     const ssrRefs = collectSsrRefs(page);
     if (ssrRefs.length) {
       const closure = resolveClosure(ssrRefs, snap.graph)
@@ -225,7 +228,9 @@ export class PageRenderStrategy implements IRouterStrategy {
       }
     }
     return isolateVerdict({
-      cacheId: `shell:${route.name}:${route.rev}${unitsCacheSuffix(units)}`,
+      // what the page's article lists were given is part of what the render shows: a new article
+      // published elsewhere changes it, while the page's own revision stays
+      cacheId: `shell:${route.name}:${route.rev}${unitsCacheSuffix(units)}${articleListsCacheSuffix(page)}`,
       modules: { [ISOLATE_ENTRY_MODULE]: ssrRef(fullId), ...siblings },
       // composition inputs instead of derivatives — catalog snapshot + doc; the isolate computes
       // the closure/boot itself with the same pure function (agreement with the map is by
@@ -259,15 +264,16 @@ export class SeoStrategy implements IRouterStrategy {
       return respondVerdict({ status: 200, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': SEO_CACHE_CONTROL }, body: robotsTxt(origin) });
     }
     if (pathname !== '/sitemap.xml') return null;
-    const repo = repoFor(context.providers);
+    const repo = await repoFor(context.providers);
     const [routes, languages] = await Promise.all([repo.routes(), repo.languages()]);
+    // a revision document is immutable and cached by the repository: each is read once, all at once
+    const docs = await Promise.all(routes.map((route) => repo.doc(route.name, route.rev) as Promise<{ ssr?: unknown; meta?: { noindex?: unknown; date?: unknown } } | null>));
     const pages: ISitemapPage[] = [];
-    // a revision document is immutable and cached by the repository: each is read once
-    for (const route of routes) {
-      const doc = await repo.doc(route.name, route.rev) as { ssr?: unknown; meta?: { noindex?: unknown; date?: unknown } } | null;
-      if (!isIndexable(route.pattern, doc)) continue;
+    routes.forEach((route, i) => {
+      const doc = docs[i];
+      if (!isIndexable(route.pattern, doc)) return;
       pages.push({ pattern: route.pattern, ...(typeof doc?.meta?.date === 'string' ? { date: doc.meta.date } : {}) });
-    }
+    });
     return respondVerdict({ status: 200, headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': SEO_CACHE_CONTROL }, body: sitemapXml(origin, pages, languages) });
   }
 }

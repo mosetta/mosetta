@@ -60,4 +60,36 @@ describe('CachedRegistry', () => {
     await cached.create({ subdomain: 'acme', owner: { via: 'github', login: 'alice' } });
     expect((await cached.bySubdomain('acme'))?.subdomain).toBe('acme');
   });
+
+  it('keeps who may edit for its own short TTL; a membership change through it is seen at once', async () => {
+    const memory = new MemoryRegistry(steppingClock());
+    const alice = { via: 'github', login: 'alice' } as const;
+    await memory.setProjectLimit(alice, 1);
+    const created = await memory.create({ subdomain: 'acme', owner: alice });
+    const id = created.ok ? created.project.id : '';
+    let asked = 0;
+    const wrapped = new Proxy(memory, {
+      get(target, key) {
+        if (key === 'members') {
+          return (projectId: string) => {
+            asked += 1;
+            return target.members(projectId);
+          };
+        }
+        const value = Reflect.get(target, key) as unknown;
+        return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    let t = 0;
+    const cached = new CachedRegistry(wrapped, { membersTtlMs: 10_000, now: () => t });
+    await Promise.all([cached.members(id), cached.members(id)]);
+    t = 9_000;
+    await cached.members(id);
+    expect(asked, 'requests together and within the TTL ask once').toBe(1);
+    await cached.setMember(id, { via: 'github', login: 'bob' }, 'editor');
+    expect((await cached.members(id)).map((m) => m.user.login).sort()).toEqual(['alice', 'bob']);
+    t = 30_000;
+    await cached.members(id);
+    expect(asked).toBe(3);
+  });
 });

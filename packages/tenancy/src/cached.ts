@@ -2,21 +2,27 @@
 // host) must not wait on a database. It is a WRAPPER over the port, not part of an adapter: swap
 // the database, keep the cache.
 //
-// Only `bySubdomain` is cached: a found project for `ttlMs`, an unknown subdomain for the much
-// shorter `missTtlMs` — a project created a moment ago must not answer 404 for long. A mutation
-// through this wrapper drops what it cached; a mutation elsewhere (another isolate) shows after
-// the TTL at the latest.
+// `bySubdomain` is cached: a found project for `ttlMs`, an unknown subdomain for the much
+// shorter `missTtlMs` — a project created a moment ago must not answer 404 for long. So are a
+// project's `members` (who may edit — asked by every editor request) for `membersTtlMs`: a member
+// removed elsewhere loses the editor that much later. A mutation through this wrapper drops what
+// it cached; a mutation elsewhere (another isolate) shows after the TTL at the latest.
 import type { IMember, IMembership, IProjectRecord, IUserRecord, IUserRef, TProjectStatus, TRole } from './model';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
 
 export interface ICacheOptions {
   readonly ttlMs?: number;
   readonly missTtlMs?: number;
+  readonly membersTtlMs?: number;
   readonly now?: () => number;
 }
 
 export class CachedRegistry implements IProjectRegistry {
   private readonly cache = new Map<string, { at: number; value: IProjectRecord | null }>();
+
+  private readonly memberLists = new Map<string, { at: number; value: Promise<IMember[]> }>();
+
+  private readonly membersTtlMs: number;
 
   private readonly ttlMs: number;
 
@@ -24,8 +30,9 @@ export class CachedRegistry implements IProjectRegistry {
 
   private readonly now: () => number;
 
-  constructor(private readonly inner: IProjectRegistry, { ttlMs = 30_000, missTtlMs = 2_000, now = Date.now }: ICacheOptions = {}) {
+  constructor(private readonly inner: IProjectRegistry, { ttlMs = 30_000, missTtlMs = 2_000, membersTtlMs = 10_000, now = Date.now }: ICacheOptions = {}) {
     this.ttlMs = ttlMs;
+    this.membersTtlMs = membersTtlMs;
     this.missTtlMs = missTtlMs;
     this.now = now;
   }
@@ -65,15 +72,26 @@ export class CachedRegistry implements IProjectRegistry {
   }
 
   members(projectId: string): Promise<IMember[]> {
-    return this.inner.members(projectId);
+    const hit = this.memberLists.get(projectId);
+    if (hit && this.now() - hit.at < this.membersTtlMs) return hit.value;
+    // the promise is kept, so requests arriving together ask once; a failure is not kept
+    const value = this.inner.members(projectId);
+    this.memberLists.set(projectId, { at: this.now(), value });
+    value.catch(() => this.memberLists.delete(projectId));
+    if (this.memberLists.size > 256) this.memberLists.delete(this.memberLists.keys().next().value!);
+    return value;
   }
 
-  setMember(projectId: string, user: IUserRef, role: TRole): Promise<boolean> {
-    return this.inner.setMember(projectId, user, role);
+  async setMember(projectId: string, user: IUserRef, role: TRole): Promise<boolean> {
+    const result = await this.inner.setMember(projectId, user, role);
+    this.memberLists.delete(projectId);
+    return result;
   }
 
-  removeMember(projectId: string, user: IUserRef): Promise<boolean> {
-    return this.inner.removeMember(projectId, user);
+  async removeMember(projectId: string, user: IUserRef): Promise<boolean> {
+    const result = await this.inner.removeMember(projectId, user);
+    this.memberLists.delete(projectId);
+    return result;
   }
 
   ensureUser(user: IUserRef): Promise<IUserRecord> {

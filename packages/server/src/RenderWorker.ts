@@ -22,6 +22,7 @@ import {
 import type { IProvider, ProviderIntent, TCapabilityGrant } from '@mosetta/provider';
 import type { IIsolateInstruction, IModuleRef, IRouterStores } from '@mosetta/router/core';
 import type { IRenderEnv, IResponseCache, IWasmModule, IWorkerLoader } from './types';
+import { ServerTiming, withServerTiming } from './serverTiming';
 
 // THE THIN RUNNER: a dumb fetch-compose-run shell with a FROZEN list of duties —
 // socket (ping), mapping the request to the app's stores, fetching+caching artifacts,
@@ -46,8 +47,9 @@ const RECOMPOSE_MAX_BYTES = 32 * 1024 * 1024;
 // Only a LIVE page render is cacheable: the shell strategy names it `shell:<page>:<rev>` and a
 // revision is immutable by construction. Previews (`shell:preview`) and everything else
 // (actions, foreign cacheIds) pass through untouched.
-// …optionally followed by the layouts the render used, each with its revision (`+blog@3`)
-export const CACHEABLE_ID_RE = /^shell:[A-Za-z0-9_.-]+:\d+(\+[A-Za-z0-9_.-]+@\d+)*$/;
+// …optionally followed by the layouts the render used, each with its revision (`+blog@3`), and by
+// a digest of what its article lists were given (`~l1x2y3z`)
+export const CACHEABLE_ID_RE = /^shell:[A-Za-z0-9_.-]+:\d+(\+[A-Za-z0-9_.-]+@\d+)*(~l[a-z0-9]+)?$/;
 const CACHE_KEY_PARAM = '__mosetta_rev';
 // the stored copy is keyed by revision, so it may live long; the client copy keeps its own headers
 const CACHE_STORE_CONTROL = 'public, max-age=31536000';
@@ -224,6 +226,13 @@ export class RenderWorker {
   // ETags of the two catalogs, per store — together the provider's generation (see epochFor)
   private readonly catalogTags = new Map<string, string>();
 
+  // the generation as last asked, and when — reused within `epochTtlMs` (0: asked every request)
+  private lastEpoch: { at: number; epoch: string } | null = null;
+
+  // the isolates this runner composed, by name: a warm one is reached without fetching its code
+  // again (the loader holds it; if it dropped it, the loader asks the factory, which composes)
+  private readonly composed = new Set<string>();
+
   constructor(
     private readonly loader: IWorkerLoader | null,
     private readonly defaultOrigin: string,
@@ -237,6 +246,9 @@ export class RenderWorker {
     // an isolate's env carries its project's store grants — two projects served by one host (the
     // platform's shared worker) must never share a name. '' for a host that serves one project.
     private readonly scope: string = '',
+    // how long the provider's generation, once asked, is taken as known: two catalog requests
+    // saved on every request, a deploy seen that much later. 0 — asked on every request (dev, tests)
+    private readonly epochTtlMs: number = 0,
   ) {
     // bind to globalThis — workerd is strict about method-call invocation of the global fetch
     this.fetchImpl = (fetchImpl ?? fetch).bind(globalThis);
@@ -261,10 +273,11 @@ export class RenderWorker {
    * real Worker Loader refuses to carry it, so a host that forgets fails loudly, never leaks.
    */
   async fetch(request: Request, _env?: IRenderEnv, grant?: TCapabilityGrant): Promise<Response> {
-    return outward(await this.serve(request, grant));
+    const timing = new ServerTiming();
+    return withServerTiming(outward(await this.serve(request, grant, timing)), timing);
   }
 
-  private async serve(request: Request, grant?: TCapabilityGrant): Promise<Response> {
+  private async serve(request: Request, grant: TCapabilityGrant | undefined, timing: ServerTiming): Promise<Response> {
     const granting: TCapabilityGrant = grant ?? ((g) => new StoreCapabilityCore(g, this.fetchImpl));
     const { pathname } = new URL(request.url);
     // socket readiness — answered by the runner itself (the router may not even be fetchable yet)
@@ -293,21 +306,21 @@ export class RenderWorker {
 
     // freshness epoch: dev probes the provider's version counter (bumps on every rebuild);
     // no probe (prod S3) → a 30s time bucket as the TTL
-    const epoch = await this.epochFor(manager);
+    const epoch = await timing.measure('epoch', () => this.epochFor(manager));
 
     // caches/isolates are scoped by the registry SELECTOR (what the request picked) — the store
     // model itself carries no identity of its own
     const selector = withSlash(origin);
     let router: { fetch(request: Request): Promise<Response> };
     try {
-      router = await this.routerFor(selector, registry, resolver, manager, epoch, granting);
+      router = await timing.measure('router', () => this.routerFor(selector, registry, resolver, manager, epoch, granting));
     } catch (e) {
       return text(502, `mosetta runner: router unavailable (${msg(e)})`);
     }
 
     // the router gets the request BODYLESS — the body flows only into the target isolate — and,
     // like every isolate, without the session cookie (see inwardHeaders)
-    const verdictRes = await router.fetch(new Request(request.url, { method: request.method, headers: inwardHeaders(request.headers) }));
+    const verdictRes = await timing.measure('route', () => router.fetch(new Request(request.url, { method: request.method, headers: inwardHeaders(request.headers) })));
     let verdict;
     try {
       if (verdictRes.status !== 200) {
@@ -339,11 +352,11 @@ export class RenderWorker {
     // would be refused by the browser against a page cached before the deploy.
     const cacheKey = this.cacheKeyFor(request, verdict.isolate, epoch);
     if (cacheKey) {
-      const hit = await this.htmlCache!.match(cacheKey).catch(() => undefined);
+      const hit = await timing.measure('cache', () => this.htmlCache!.match(cacheKey).catch(() => undefined));
       if (hit) return hit;
     }
 
-    const first = await this.runIsolate(verdict.isolate, replay(), resolver, selector, epoch, registry, granting);
+    const first = await this.runIsolate(verdict.isolate, replay(), resolver, selector, epoch, registry, granting, null, timing);
     if (cacheKey && first.status === 200 && !first.headers.has(RECOMPOSE_HEADER)) {
       // the stored copy carries its own freshness (the key is the revision); the client's copy
       // keeps the headers the render chose. put() must not hold the response back.
@@ -361,7 +374,7 @@ export class RenderWorker {
     } catch (e) {
       return text(502, `mosetta runner: bad recompose payload (${msg(e)})`);
     }
-    const second = await this.runIsolate(verdict.isolate, replay(true), resolver, selector, epoch, registry, granting, extra);
+    const second = await this.runIsolate(verdict.isolate, replay(true), resolver, selector, epoch, registry, granting, extra, timing);
     if (second.headers.has(RECOMPOSE_HEADER)) {
       return text(502, 'mosetta runner: recompose hop limit (1) exceeded');
     }
@@ -419,6 +432,14 @@ export class RenderWorker {
    * No ETag at all (the provider does not serve one) — the old fallback: a TTL bucket.
    */
   private async epochFor(manager: ProviderManager): Promise<string> {
+    const now = Date.now();
+    if (this.epochTtlMs > 0 && this.lastEpoch && now - this.lastEpoch.at < this.epochTtlMs) return this.lastEpoch.epoch;
+    const epoch = await this.askEpoch(manager);
+    this.lastEpoch = { at: now, epoch };
+    return epoch;
+  }
+
+  private async askEpoch(manager: ProviderManager): Promise<string> {
     const [priv, pub] = await Promise.all([
       this.catalogTag(manager, 'private-code'),
       this.catalogTag(manager, 'public-code'),
@@ -469,11 +490,11 @@ export class RenderWorker {
         }
       }
       const ref = { store: 'provider-private' as const, path };
-      const res = await resolver.locate(ref)!.read();
+      // the code and its descriptor travel at once — two requests, one wait
+      const [res, described] = await Promise.all([resolver.locate(ref)!.read(), this.describe(ref, resolver, epoch)]);
       if (!res.ok) throw new Error(`${path} fetch ${res.status}`);
       const code = await res.text();
       // private catalog: a known descriptor means delivery MUST match its SRI
-      const described = await this.describe(ref, resolver, epoch);
       if (described?.integrity && (await sriOf(code)) !== described.integrity) {
         throw new Error(`integrity mismatch: ${described.id} does not match the catalog descriptor`);
       }
@@ -509,35 +530,13 @@ export class RenderWorker {
     registry: readonly IProvider[],
     grant: TCapabilityGrant,
     extraModules: Record<string, string | IWasmModule> | null = null,
+    timing: ServerTiming | null = null,
   ): Promise<Response> {
-    const modules: Record<string, string | IWasmModule> = { 'index.js': UNIVERSAL_GLUE_SOURCE };
-    for (const [name, ref] of Object.entries(iso.modules)) {
-      if (name === 'index.js') return text(502, 'mosetta runner: "index.js" is reserved for the glue');
-      const located = resolver.locate(ref);
-      if (!located) return text(502, `mosetta runner: unresolvable store ref for "${name}"`);
-      const code = await this.artifact(located, epoch);
-      if (code === null) {
-        return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name, store: ref.store, path: ref.path });
-      }
-      modules[name] = code;
-      // private catalog: the descriptor next to the monolith — delivery integrity check
-      // plus the set's assets (wasm as declared modules)
-      const described = await this.describe(ref, resolver, epoch);
-      if (described) {
-        if (described.integrity && (await sriOf(code)) !== described.integrity) {
-          return errorJson(502, { code: 'INTEGRITY_MISMATCH', name, id: described.id });
-        }
-        const missing = await this.composeAssets(modules, described, resolver, epoch);
-        if (missing) return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name: missing, store: ref.store });
-      }
-    }
+    if (Object.prototype.hasOwnProperty.call(iso.modules, 'index.js')) return text(502, 'mosetta runner: "index.js" is reserved for the glue');
     // modules reported by recomposition override neither the glue nor the verdict's explicit
     // names; composition identity includes their hash — same config → warm isolate
     let suffix = '';
     if (extraModules) {
-      for (const [name, mod] of Object.entries(extraModules)) {
-        if (modules[name] === undefined) modules[name] = mod;
-      }
       const te = new TextEncoder();
       const parts: Uint8Array[] = [];
       for (const [name, mod] of Object.entries(extraModules).sort(([a], [b]) => a.localeCompare(b))) {
@@ -552,20 +551,76 @@ export class RenderWorker {
       const digest = await crypto.subtle.digest('SHA-256', total.slice().buffer);
       suffix = `+rc:${toBase64(new Uint8Array(digest)).slice(0, 16)}`;
     }
-    const isolate = this.loader!.get(`iso:${this.scope}|${selector}:${epoch}:${iso.cacheId}${suffix}`, () => ({
+    const name = `iso:${this.scope}|${selector}:${epoch}:${iso.cacheId}${suffix}`;
+    const withExtra = (modules: Record<string, string | IWasmModule>) => {
+      for (const [extra, mod] of Object.entries(extraModules ?? {})) {
+        if (modules[extra] === undefined) modules[extra] = mod;
+      }
+      return modules;
+    };
+    let ready: Record<string, string | IWasmModule> | null = null;
+    if (!this.composed.has(name)) {
+      // a first composition: its failures are answered as such (a missing artifact, a mismatch)
+      const compose = () => this.compose(iso, resolver, epoch);
+      const composed = await (timing ? timing.measure('compose', compose) : compose());
+      if (composed instanceof Response) return composed;
+      ready = withExtra(composed);
+      this.composed.add(name);
+      if (this.composed.size > ARTIFACT_LRU) this.composed.delete(this.composed.values().next().value!);
+    }
+    // a warm isolate's code is not fetched again: the loader holds it. Should it have dropped it,
+    // it asks this factory, which composes as above — a failure then surfaces as the isolate's
+    const modules = async (): Promise<Record<string, string | IWasmModule>> => {
+      if (ready) return ready;
+      const composed = await this.compose(iso, resolver, epoch);
+      if (composed instanceof Response) throw new Error(`composition failed (${composed.status})`);
+      return withExtra(composed);
+    };
+    const isolate = this.loader!.get(name, async () => ({
       compatibilityDate: COMPAT_DATE,
       compatibilityFlags: COMPAT_FLAGS,
       mainModule: 'index.js',
-      modules,
+      modules: await modules(),
       env: grantedEnv(iso, registry, grant),
     }));
     try {
       // the ORIGINAL request — with its body — goes to the target; the response streams through
-      return await isolate.getEntrypoint().fetch(request);
+      const run = () => isolate.getEntrypoint().fetch(request);
+      return await (timing ? timing.measure('render', run) : run());
     } catch (e) {
       // e.g. the isolate failed to START (broken artifact) — "can't serve", never a runner crash
       return text(502, `mosetta runner: isolate ${iso.cacheId} failed (${msg(e)})`);
     }
+  }
+
+  /**
+   * The verdict's modules with the glue, fetched AT ONCE — every module's code and its descriptor
+   * in parallel (an SSR closure names dozens): the delivery integrity check, then the set's assets.
+   * A failure is the answer for the request — the first one in the verdict's order.
+   */
+  private async compose(iso: IIsolateInstruction, resolver: StoreResolver, epoch: string): Promise<Record<string, string | IWasmModule> | Response> {
+    const fetched = await Promise.all(Object.entries(iso.modules).map(async ([name, ref]) => {
+      const located = resolver.locate(ref);
+      if (!located) return { name, ref, located: false as const, code: null, described: null };
+      const [code, described] = await Promise.all([this.artifact(located, epoch), this.describe(ref, resolver, epoch)]);
+      return { name, ref, located: true as const, code, described };
+    }));
+    const modules: Record<string, string | IWasmModule> = { 'index.js': UNIVERSAL_GLUE_SOURCE };
+    for (const { name, ref, located, code, described } of fetched) {
+      if (!located) return text(502, `mosetta runner: unresolvable store ref for "${name}"`);
+      if (code === null) return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name, store: ref.store, path: ref.path });
+      modules[name] = code;
+      // private catalog: the descriptor next to the monolith — delivery integrity check
+      // plus the set's assets (wasm as declared modules)
+      if (described) {
+        if (described.integrity && (await sriOf(code)) !== described.integrity) {
+          return errorJson(502, { code: 'INTEGRITY_MISMATCH', name, id: described.id });
+        }
+        const missing = await this.composeAssets(modules, described, resolver, epoch);
+        if (missing) return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name: missing, store: ref.store });
+      }
+    }
+    return modules;
   }
 
   // Descriptor for a formula-shaped ref modules/<id>/<id>.js (co-located json) or for the

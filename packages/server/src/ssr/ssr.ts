@@ -429,6 +429,8 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         return new Response('preview: CONTENT_PROVIDER is not configured', { status: 500 });
       }
       const content = new ProviderHandle(contentProvider);
+      // the config is read alongside the draft — the address's languages and the project's namespace
+      const configRead: Promise<unknown> = content.get(CONFIG_PATH).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       const res = await content.get(previewDocPath(target));
       if (!res.ok) {
         return new Response(`preview: ${previewTargetLabel(target)} not found`, { status: 404 });
@@ -456,7 +458,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       };
       // the preview's address names a language like a live one does: the languages come from the
       // content config, read per request
-      const config: unknown = await content.get(CONFIG_PATH).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      const config = await configRead;
       const languages = config ? parseLanguages(config) : DEFAULT_LANGUAGES;
       const namespace = projectNamespaceOf(config);
       // a library's prefabs come from the code distribution's public base, as the route strategy reads them

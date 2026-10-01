@@ -91,6 +91,7 @@ describe('cacheable render ids', () => {
     const { CACHEABLE_ID_RE } = await import('../../server/src/RenderWorker');
     expect(CACHEABLE_ID_RE.test('shell:blog:3')).toBe(true);
     expect(CACHEABLE_ID_RE.test('shell:blog:3+blogLayout@2')).toBe(true);
+    expect(CACHEABLE_ID_RE.test('shell:blog:3+blogLayout@2~l1x2y3z'), 'with what its article lists were given').toBe(true);
     expect(CACHEABLE_ID_RE.test('shell:preview:x:abc')).toBe(false);
   });
 });

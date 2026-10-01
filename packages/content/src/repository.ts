@@ -18,7 +18,7 @@ import {
   publishedFormOf,
   RevisionStatus,
 } from './model';
-import { draftPath, draftsPrefix, entityPath, goneKey, listPrefix, metaPath, parsePublishedKey, PUBLISHED_PREFIX, publishedKey, versionPath } from './paths';
+import { draftPath, draftsPrefix, entityPath, GENERATION_PATH, goneKey, listPrefix, metaPath, parsePublishedKey, PUBLISHED_PREFIX, publishedKey, versionPath } from './paths';
 import { CONTENT_TRANSPORT_TOKEN, ContentTransportError } from './transport';
 import { draftRejection } from './policy';
 // import type: the name sits in a DECORATED signature — emitDecoratorMetadata under
@@ -45,32 +45,45 @@ export class ContentRepository {
     private readonly transport: IContentTransport,
   ) {}
 
+  /** every entity with its meta and drafts — the entities read side by side, not one after another */
   async list(kind: ContentKind): Promise<IContentEntity[]> {
     const names = await this.transport.list(listPrefix(kind));
-    const entities: IContentEntity[] = [];
-    for (const name of names) {
-      const meta = (await this.transport.read(metaPath(kind, name))) as IContentMeta | null;
-      if (meta) entities.push({ name, meta, drafts: await this.listDrafts(kind, name) });
-    }
-    return entities;
+    const entities = await Promise.all(names.map(async (name): Promise<IContentEntity | null> => {
+      const [meta, drafts] = await Promise.all([
+        this.transport.read(metaPath(kind, name)) as Promise<IContentMeta | null>,
+        this.listDrafts(kind, name),
+      ]);
+      return meta ? { name, meta, drafts } : null;
+    }));
+    return entities.filter((e): e is IContentEntity => e !== null);
   }
 
-  /** the entity's drafts: id + working fields, content never downloaded past the summary read */
+  /** the entity's drafts: id + working fields (and a page's route), read side by side */
   async listDrafts(kind: ContentKind, name: string): Promise<IDraftSummary[]> {
     const ids = await this.transport.list(draftsPrefix(kind, name));
-    const drafts: IDraftSummary[] = [];
-    for (const id of ids) {
-      const doc = (await this.transport.read(draftPath(kind, name, id))) as Partial<IDraftSummary> | null;
-      if (!doc) continue;
-      drafts.push({
+    const drafts = await Promise.all(ids.map(async (id): Promise<IDraftSummary | null> => {
+      const doc = (await this.transport.read(draftPath(kind, name, id))) as (Partial<IDraftSummary> & { pattern?: unknown }) | null;
+      if (!doc) return null;
+      return {
         id,
         seq: Number.isInteger(doc.seq) ? doc.seq! : 1,
         createdAt: typeof doc.createdAt === 'string' ? doc.createdAt : '',
         ...(Number.isInteger(doc.baseRev) ? { baseRev: doc.baseRev } : {}),
         ...(typeof doc.title === 'string' ? { title: doc.title } : {}),
-      });
+        ...(typeof doc.pattern === 'string' ? { pattern: doc.pattern } : {}),
+      };
+    }));
+    return drafts.filter((d): d is IDraftSummary => d !== null);
+  }
+
+  /** the routes of the live pages, by page name — read off the publish markers, no document opened */
+  async livePatterns(): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    for (const key of await this.transport.keys(PUBLISHED_PREFIX)) {
+      const route = parsePublishedKey(key.slice(PUBLISHED_PREFIX.length));
+      if (route) out.set(route.name, route.pattern);
     }
-    return drafts;
+    return out;
   }
 
   /** rev omitted → live; only published/archived versions live on this axis */
@@ -176,7 +189,18 @@ export class ContentRepository {
       // the route lives again: it is no longer gone
       if (typeof pattern === 'string') await this.transport.delete(goneKey(pattern));
     }
+    await this.markGeneration();
     return rev;
+  }
+
+  /**
+   * The live site changed: a new generation marker (GENERATION_PATH), so readers drop what they
+   * kept. A store that keeps none (dev, which reads everything anew anyway) refuses it — no matter.
+   */
+  private async markGeneration(): Promise<void> {
+    try {
+      await this.transport.write(GENERATION_PATH, { at: new Date().toISOString(), id: crypto.randomUUID() });
+    } catch { /* no marker kept — readers read anew on every request */ }
   }
 
   /**
@@ -208,12 +232,15 @@ export class ContentRepository {
       if (typeof live?.pattern === 'string') gone = live.pattern;
     }
     await this.transport.delete(entityPath(kind, name));
-    if (kind !== 'pages') return;
-    await this.syncMarkers(name, null);
-    if (gone === null) return;
-    const heldElsewhere = (await this.transport.keys(PUBLISHED_PREFIX))
-      .some((key) => parsePublishedKey(key.slice(PUBLISHED_PREFIX.length))?.pattern === gone);
-    if (!heldElsewhere) await this.transport.write(goneKey(gone), {});
+    if (kind === 'pages') {
+      await this.syncMarkers(name, null);
+      if (gone !== null) {
+        const heldElsewhere = (await this.transport.keys(PUBLISHED_PREFIX))
+          .some((key) => parsePublishedKey(key.slice(PUBLISHED_PREFIX.length))?.pattern === gone);
+        if (!heldElsewhere) await this.transport.write(goneKey(gone), {});
+      }
+    }
+    await this.markGeneration();
   }
 
   /** the meta of an entity the editors may change — a frozen one answers LOCKED */

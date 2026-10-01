@@ -47,6 +47,14 @@ export const PUBLISHED_PREFIX = 'pages/published/';
  */
 export const GONE_PREFIX = 'pages/gone/';
 
+/**
+ * The GENERATION MARKER: rewritten by every publish and deletion — whatever changes what the live
+ * site shows. A reader keeps what it read of the live site (the route table, the config, the
+ * prefabs) while the marker stays the same: one conditional request instead of re-reading it all.
+ * A store that keeps none (dev) is read anew on every request.
+ */
+export const GENERATION_PATH = 'generation.json';
+
 export const goneKey = (pattern: string): string => `${GONE_PREFIX}${encodeURIComponent(pattern)}`;
 
 export function parseGoneKey(key: string): string | null {

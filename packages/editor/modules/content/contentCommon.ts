@@ -29,7 +29,7 @@ export interface IKindInput {
 
 /** a draft in the pages listing: the summary plus the ROUTE its working copy currently carries
  * (patterns are versioned with the doc — a draft may be moving the page to another path) */
-export interface IPageDraftListItem extends IDraftSummary {
+export interface IPageDraftListItem extends Omit<IDraftSummary, 'pattern'> {
   readonly pattern: string | null;
 }
 

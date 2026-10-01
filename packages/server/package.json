@@ -18,7 +18,8 @@
     "./seo": "./src/seo.ts",
     "./mediaUpload": "./src/mediaUpload.ts",
     "./ssr": "./src/ssr/ssr.ts",
-    "./storeCapability": "./src/storeCapability.ts"
+    "./storeCapability": "./src/storeCapability.ts",
+    "./serverTiming": "./src/serverTiming.ts"
   },
   "dependencies": {
     "@mosetta/content": "workspace:*",

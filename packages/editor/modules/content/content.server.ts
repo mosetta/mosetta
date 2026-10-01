@@ -181,46 +181,21 @@ class ListPagesAction extends ContentAction<IKindInput, { pages: IPageListEntry[
     return builder.object({ kind: s.contentKind.optional() });
   }
 
-  // The listing carries ROUTES: patterns are versioned with the documents, so the live revision
-  // and every draft are opened for theirs. A doc that fails to load degrades to a null pattern —
-  // the panel still lists the entity instead of the whole listing failing. A prefab has no route.
+  // The listing carries ROUTES: patterns are versioned with the documents. The live one is read
+  // off the publish markers (the route table itself), a draft's comes with its summary — one
+  // listing and the entities side by side, no document opened twice. A prefab has no route.
   protected async run({ kind = 'pages' }: IKindInput) {
-    const entities = await this.content.list(kind);
-    const pages: IPageListEntry[] = [];
-    for (const entity of entities) {
-      if (kind === 'prefabs') {
-        pages.push({ name: entity.name, meta: entity.meta, drafts: entity.drafts.map((d) => ({ ...d, pattern: null })), livePattern: null });
-        continue;
-      }
-      let livePattern: string | null = null;
-      if (entity.meta.live != null) {
-        livePattern = await this.patternOfRevision(entity.name);
-      }
-      const drafts: IPageDraftListItem[] = [];
-      for (const draft of entity.drafts) {
-        drafts.push({ ...draft, pattern: await this.patternOfDraft(entity.name, draft.id) });
-      }
-      pages.push({ name: entity.name, meta: entity.meta, drafts, livePattern });
-    }
+    const [entities, live] = await Promise.all([
+      this.content.list(kind),
+      kind === 'pages' ? this.content.livePatterns().catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>()),
+    ]);
+    const pages: IPageListEntry[] = entities.map((entity) => ({
+      name: entity.name,
+      meta: entity.meta,
+      drafts: entity.drafts.map(({ pattern, ...draft }): IPageDraftListItem => ({ ...draft, pattern: kind === 'pages' ? pattern ?? null : null })),
+      livePattern: kind === 'pages' && entity.meta.live != null ? live.get(entity.name) ?? null : null,
+    }));
     return { pages };
-  }
-
-  private async patternOfRevision(name: string): Promise<string | null> {
-    try {
-      const { doc } = await this.content.load<IPageDoc>('pages', name);
-      return typeof doc.pattern === 'string' ? doc.pattern : null;
-    } catch {
-      return null;
-    }
-  }
-
-  private async patternOfDraft(name: string, draftId: string): Promise<string | null> {
-    try {
-      const { doc } = await this.content.loadDraft<IPageDoc>('pages', name, draftId);
-      return typeof doc.pattern === 'string' ? doc.pattern : null;
-    } catch {
-      return null;
-    }
   }
 }
 
@@ -382,12 +357,12 @@ class PublishPageAction extends ContentAction<TDraftInput, { live: number }> {
     issues.push(...referenceIssues(refs, known, kind));
 
     if (kind === 'pages') {
-      issues.push(...await this.unpublishedPrefabs(refs));
+      // the live routes are the publish markers — read side by side with the prefab check
       const pattern = (doc as IPageDoc).pattern;
-      for (const other of await this.content.list('pages')) {
-        if (other.name === name || other.meta.live == null) continue;
-        const live = await this.content.load<IPageDoc>('pages', other.name, other.meta.live);
-        if (live.doc.pattern === pattern) issues.push(`pattern ${pattern} is already live on page ${other.name}`);
+      const [prefabIssues, live] = await Promise.all([this.unpublishedPrefabs(refs), this.content.livePatterns()]);
+      issues.push(...prefabIssues);
+      for (const [other, otherPattern] of live) {
+        if (other !== name && otherPattern === pattern) issues.push(`pattern ${pattern} is already live on page ${other}`);
       }
     }
 
@@ -407,16 +382,15 @@ class PrefabTreesAction extends ContentAction<{ names: string[] }, { prefabs: IP
   }
 
   protected async run({ names }: { names: string[] }) {
-    const prefabs: IPrefabTree[] = [];
-    for (const name of new Set(names)) {
+    const loaded = await Promise.all([...new Set(names)].map(async (name): Promise<IPrefabTree | null> => {
       try {
         const { rev, doc } = await this.content.load<IPrefabDoc>('prefabs', name);
-        prefabs.push({ name, rev, doc: prefabAsPage(doc) });
+        return { name, rev, doc: prefabAsPage(doc) };
       } catch {
-        // not there, or never published: nothing to show for it
+        return null; // not there, or never published: nothing to show for it
       }
-    }
-    return { prefabs };
+    }));
+    return { prefabs: loaded.filter((p): p is IPrefabTree => p !== null) };
   }
 }
 

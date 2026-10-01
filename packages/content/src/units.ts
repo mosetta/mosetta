@@ -200,6 +200,14 @@ export async function expandUnits(doc: IModuleTreeNodeDoc, load: TUnitLoader): P
     }
     return pending;
   };
+  // every prefab the tree places is asked for at once — a prefab inside another one's place would
+  // otherwise wait for the outer one's read
+  const prefetch = (node: IModuleTreeNodeDoc) => {
+    const ref = unitOf(node.reference);
+    if (ref) void source(ref).catch(() => null);
+    for (const child of node.children ?? []) prefetch(child);
+  };
+  prefetch(doc);
   const expandChildren = async (children: readonly IModuleTreeNodeDoc[]): Promise<IModuleTreeNodeDoc[]> => {
     const out: IModuleTreeNodeDoc[] = [];
     for (const child of children) {

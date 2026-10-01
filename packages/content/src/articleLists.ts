@@ -6,7 +6,7 @@
 import type { IModuleTreeNodeDoc, IPageMeta } from './model';
 
 export type { IPageMeta } from './model';
-import { UNIT_ID_SEPARATOR } from './units';
+import { textDigest, UNIT_ID_SEPARATOR } from './units';
 
 /** the block any distribution ships under this name receives entries */
 export const isArticleListReference = (reference: string): boolean => /_t_component_n_articleList_v_/.test(reference);
@@ -42,9 +42,11 @@ export async function articleEntries(settings: Record<string, unknown> | undefin
   const prefix = raw.endsWith('/') ? raw : `${raw}/`;
   const routes = (await source.routes())
     .filter((r) => r.pattern.startsWith(prefix) && !r.pattern.startsWith(LAYOUTS_PREFIX));
+  // the metas are read side by side — a revision's is immutable, a source may keep it
+  const metas = await Promise.all(routes.map((route) => source.meta(route.name, route.rev)));
   const entries: IArticleEntry[] = [];
-  for (const route of routes) {
-    const meta = (await source.meta(route.name, route.rev)) ?? {};
+  for (const [i, route] of routes.entries()) {
+    const meta = metas[i] ?? {};
     entries.push({
       pattern: route.pattern,
       name: route.name,
@@ -68,6 +70,20 @@ export async function enrichArticleLists(doc: IModuleTreeNodeDoc, source: IArtic
     return { ...node, children, settings: { ...(node.settings ?? {}), entries: await articleEntries(node.settings, source) } };
   };
   return walk(doc);
+}
+
+/**
+ * What the tree's article lists were given, as a cache-key suffix (`~l<digest>`), '' without a
+ * list: a render keyed by its page's revision alone would keep showing yesterday's articles.
+ */
+export function articleListsCacheSuffix(doc: IModuleTreeNodeDoc): string {
+  const given: unknown[] = [];
+  const walk = (node: IModuleTreeNodeDoc) => {
+    if (isArticleListReference(node.reference)) given.push(node.settings?.entries ?? []);
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(doc);
+  return given.length ? `~l${textDigest(JSON.stringify(given)).toString(36)}` : '';
 }
 
 // keeps the separator import honest: entries never carry chrome ids, but a list inside a layout

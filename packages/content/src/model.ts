@@ -56,6 +56,8 @@ export interface IDraftFields {
 /** what a draft listing returns per draft — the fields, never the content */
 export interface IDraftSummary extends IDraftFields {
   readonly id: string;
+  /** the route the draft would publish under — a page's; read with the summary, the doc is at hand */
+  readonly pattern?: string;
 }
 
 /** draft ids are random (no coordination on create); dot-free so a preview token can carry one */

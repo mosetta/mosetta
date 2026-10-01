@@ -1,6 +1,6 @@
 // the narrow `@mosetta/content/paths` entry, not the package barrel: the router monolith should
 // receive the key grammar, not the content model/repository/schemas
-import { CONFIG_PATH, GONE_PREFIX, parseGoneKey, PUBLISHED_PREFIX, parsePublishedKey, sortRoutes, versionPath } from '@mosetta/content/paths';
+import { CONFIG_PATH, GENERATION_PATH, GONE_PREFIX, parseGoneKey, PUBLISHED_PREFIX, parsePublishedKey, sortRoutes, versionPath } from '@mosetta/content/paths';
 import { DEFAULT_LANGUAGES, parseLanguages } from '@mosetta/content/i18n';
 import type { ILanguages } from '@mosetta/content/i18n';
 import type { IPublishedRoute } from '@mosetta/content/paths';
@@ -20,12 +20,18 @@ import type { IPage } from './types';
  * concurrent-publish race handling.
  *
  * Transport is the `content` provider from the context PROJECTION: in prod, publishing puts real
- * markers into the bucket; dev synthesizes the same listing from metas. Freshness is a short TTL
- * (`ttlMs`, 0 = a fresh listing per request); an S3 listing has no ETag revalidation.
+ * markers into the bucket; dev synthesizes the same listing from metas. FRESHNESS is the content's
+ * generation marker (`refresh`, once per request): while it stays the same, the route table, the
+ * config and the project's prefabs are kept — one conditional request instead of a listing, a
+ * config read and two reads per prefab; a store without a marker (dev) is read anew every request.
+ * Kept no longer than `PIN_MAX_MS` whatever the marker says — a writer that forgot it is seen then.
  * No provider with `list` — the repository honestly returns an empty table (the fallback branch
  * is chosen upstream — same mechanics as the SPA router's pages.json). A revision document is
  * immutable (published/archived), so it is cached forever — keyed `<name>@<rev>`.
  */
+/** how long what was read is kept on the marker's word alone */
+const PIN_MAX_MS = 60_000;
+
 export class PublishedPagesRepository {
   private readonly manager: ProviderManager;
 
@@ -39,15 +45,54 @@ export class PublishedPagesRepository {
 
   private goneListing: { at: number; patterns: readonly string[] } | null = null;
 
+  private readonly prefabs = new Map<string, Promise<IUnitSource | null>>();
+
+  /** the generation marker as last seen; null — none (everything is read anew) */
+  private generation: { tag: string; at: number } | null = null;
+
   constructor(opts: { providers: readonly IProvider[]; fetch?: typeof fetch; ttlMs?: number }) {
     this.manager = new ProviderManager(opts.providers, opts.fetch);
     this.ttlMs = opts.ttlMs ?? 0;
   }
 
-  /** the route table; within the TTL the already-parsed one is returned */
+  /**
+   * Asks whether the live site changed since the last request: the generation marker, conditionally.
+   * Changed, unreadable or absent → what was kept is dropped and read anew when asked.
+   */
+  async refresh(now = Date.now()): Promise<void> {
+    const handle = this.manager.pick('content', 'conditionalGet');
+    let tag: string | null = null;
+    if (handle) {
+      try {
+        const known = this.generation?.tag ?? null;
+        const res = await handle.conditionalGet(GENERATION_PATH, known);
+        const etag = res.headers.get('ETag');
+        if (res.status === 304 && known) tag = known;
+        else if (res.ok && !etag) tag = `body:${await res.text()}`;
+        else if (res.ok) tag = etag;
+        if (!res.bodyUsed) await res.body?.cancel();
+      } catch {
+        tag = null;
+      }
+    }
+    const kept = tag !== null && this.generation?.tag === tag && now - this.generation.at < PIN_MAX_MS;
+    if (kept) return;
+    this.listing = null;
+    this.goneListing = null;
+    this.langs = null;
+    this.prefabs.clear();
+    this.generation = tag === null ? null : { tag, at: now };
+  }
+
+  /** what was read is kept: the generation marker vouches for it, or the TTL does */
+  private fresh(cached: { at: number } | null, now: number): boolean {
+    return cached !== null && (this.generation !== null || (this.ttlMs > 0 && now - cached.at < this.ttlMs));
+  }
+
+  /** the route table; while fresh the already-parsed one is returned */
   async routes(now = Date.now()): Promise<readonly IPublishedRoute[]> {
     const cached = this.listing;
-    if (cached && this.ttlMs > 0 && now - cached.at < this.ttlMs) return cached.routes;
+    if (this.fresh(cached, now)) return cached!.routes;
     const handle = this.manager.pick('content', 'list');
     if (!handle) return cached?.routes ?? [];
     let objects;
@@ -68,7 +113,7 @@ export class PublishedPagesRepository {
   /** the routes of pages deleted while live (`pages/gone/…`), within the same TTL; unreadable → none */
   async gone(now = Date.now()): Promise<readonly string[]> {
     const cached = this.goneListing;
-    if (cached && this.ttlMs > 0 && now - cached.at < this.ttlMs) return cached.patterns;
+    if (this.fresh(cached, now)) return cached!.patterns;
     const handle = this.manager.pick('content', 'list');
     if (!handle) return [];
     let patterns: string[];
@@ -95,7 +140,7 @@ export class PublishedPagesRepository {
 
   private async config(now: number): Promise<{ languages: ILanguages; namespace: string | null }> {
     const cached = this.langs;
-    if (cached && this.ttlMs > 0 && now - cached.at < this.ttlMs) return cached;
+    if (this.fresh(cached, now)) return cached!;
     const handle = this.manager.pick('content', 'get');
     if (!handle) return { languages: DEFAULT_LANGUAGES, namespace: null };
     let languages = cached?.languages ?? DEFAULT_LANGUAGES;
@@ -113,7 +158,15 @@ export class PublishedPagesRepository {
   /** a prefab of the project's own, at its live revision; unpublished or unknown → null */
   async prefab(name: string): Promise<IUnitSource | null> {
     const handle = this.manager.pick('content', 'get');
-    return handle ? contentPrefabLoader((key) => handle.get(key))(name) : null;
+    if (!handle) return null;
+    let pending = this.generation ? this.prefabs.get(name) : undefined;
+    if (!pending) {
+      pending = contentPrefabLoader((key) => handle.get(key))(name);
+      this.prefabs.set(name, pending);
+      // a failed read is not kept
+      pending.catch(() => this.prefabs.delete(name));
+    }
+    return pending;
   }
 
   /** a published page's own words (title, description, cover, date) — what an article list shows */
