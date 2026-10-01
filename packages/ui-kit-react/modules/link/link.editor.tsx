@@ -1,4 +1,4 @@
-import { defineEditorModule } from '@mosetta/react';
+import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
 import { editorForm, Input, StylerForm, Text } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
@@ -12,6 +12,7 @@ export default defineEditorModule({
   preview: 'self',
   Component() {
     const { draft, update } = useSettingsDraft<ILinkSettings>();
+    const themeVariables = useThemeVariables();
     return (
       <div className="dui-root">
         <Text size="sm">Text</Text>
@@ -45,7 +46,8 @@ export default defineEditorModule({
           <option value="never">never mark it current</option>
         </select>
         <Text size="sm">Styles</Text>
-        <StylerForm parts={LINK_PARTS}
+        <StylerForm variables={themeVariables}
+                    parts={LINK_PARTS}
                     value={draft.styles}
                     onChange={(styles) => update({ styles })} />
       </div>

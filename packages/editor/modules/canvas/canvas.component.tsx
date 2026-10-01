@@ -26,7 +26,7 @@ import { parseBlocks, serializeBlocks } from '../content/editingClipboard';
 import { blocksLabel, noticesOf } from '../content/editingNotices';
 import { ensureEditorViews } from '../content/settingsDraft';
 import { useFeedProjectConfig } from '../content/projectConfig';
-import { ProviderChromes } from './providerChrome';
+import { CanvasTools } from './providerChrome';
 import { SettingsPopover } from './settingsPopover';
 import { InsertPopover } from './insertPopover';
 import { TooltipHost } from '../content/tooltips';
@@ -901,10 +901,22 @@ function Canvas() {
     setPopoverSize(size);
     writePopoverSize(localStorageOrNull(), size);
   }, []);
-  // the PAGE's settings wait behind a button: opening a draft selects its root, and a popover
-  // docked over the page would hide the very controls one opens a draft to use
-  const [pageSettingsOpen, setPageSettingsOpen] = useState(false);
-  useEffect(() => setPageSettingsOpen(false), [selectedId, state.draftId]);
+  // the PAGE's settings wait behind a button among the canvas tools: opening a draft selects its
+  // root, and a popover docked over the page would hide the very controls one opens a draft to
+  // use. Open for ONE document while its root stays selected — picking anything else closes them
+  const docKey = `${state.kind}:${state.pageName}:${state.draftId ?? `r${state.revision}`}`;
+  const [pageSettingsFor, setPageSettingsFor] = useState<string | null>(null);
+  const pageSettingsOpen = pageSettingsFor === docKey && selectedId === state.doc?.id;
+  useEffect(() => {
+    if (selectedId !== state.doc?.id) setPageSettingsFor(null);
+  }, [selectedId, state.doc?.id]);
+  // a prefab has no route and no head of its own: its root's settings go nowhere
+  const openPageSettings = state.doc && state.kind !== 'prefabs'
+    ? () => {
+      session.selectNode(state.doc!.id);
+      setPageSettingsFor(docKey);
+    }
+    : null;
   const selectedNode = state.doc && selectedId ? findNodeDoc(state.doc, selectedId) : null;
   // …and naming a place for a block is its own mode: the insert popover takes the floor
   const showSettings = !preview && panelCount === 0 && selectedNode !== null && inspecting && !state.insertionPoint
@@ -1275,20 +1287,12 @@ function Canvas() {
               ) : null}
             </div>
           </div>
-          {!preview && state.doc ? <ProviderChromes doc={state.doc} /> : null}
+          {!preview && !fullscreen && state.doc ? <CanvasTools doc={state.doc}
+                                                               onPageSettings={openPageSettings} /> : null}
           {point && insertPlacement && inspecting && !fullscreen ? (
             <InsertPopover session={session}
                            point={point}
                            placement={insertPlacement} />
-          ) : null}
-          {/* a prefab has no route and no head of its own: its root's settings go nowhere */}
-          {showSettings && selectedNode && selectedNode.id === state.doc?.id && !pageSettingsOpen && state.kind !== 'prefabs' ? (
-            <button type="button"
-                    className="canvas-view__page-settings"
-                    data-test-id="canvas-page-settings"
-                    onClick={() => setPageSettingsOpen(true)}>
-              Page settings
-            </button>
           ) : null}
           {showSettings && selectedNode && (selectedNode.id !== state.doc?.id || pageSettingsOpen) ? (
             <SettingsPopover session={session}

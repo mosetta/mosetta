@@ -1,4 +1,4 @@
-import { defineEditorModule } from '@mosetta/react';
+import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
 import { editorForm, Text, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
@@ -50,6 +50,7 @@ export default defineEditorModule({
   },
   Component() {
     const { draft, update } = useSettingsDraft<IStackSettings>();
+    const themeVariables = useThemeVariables();
     return (
       <div className="dui-root">
         <Text size="sm">Direction</Text>
@@ -68,7 +69,8 @@ export default defineEditorModule({
                 options={['start', 'center', 'end', 'stretch'] as const}
                 onPick={(align) => update({ align })} />
         <Text size="sm">Styles</Text>
-        <StylerForm parts={STACK_PARTS}
+        <StylerForm variables={themeVariables}
+                    parts={STACK_PARTS}
                     value={draft.styles}
                     onChange={(styles) => update({ styles })} />
       </div>

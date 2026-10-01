@@ -1,4 +1,4 @@
-import { defineEditorModule } from '@mosetta/react';
+import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
 import { editorForm, Input, StylerForm, Text } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
@@ -12,6 +12,7 @@ export default defineEditorModule({
   preview: 'self',
   Component() {
     const { draft, update } = useSettingsDraft<ILanguagesSettings>();
+    const themeVariables = useThemeVariables();
     return (
       <div className="dui-root">
         <Text size="sm"
@@ -30,7 +31,8 @@ export default defineEditorModule({
                data-field="separator"
                onChange={(e) => update({ separator: e.target.value })} />
         <Text size="sm">Styles</Text>
-        <StylerForm parts={LANGUAGES_PARTS}
+        <StylerForm variables={themeVariables}
+                    parts={LANGUAGES_PARTS}
                     value={draft.styles}
                     onChange={(styles) => update({ styles })} />
       </div>

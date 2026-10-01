@@ -1,4 +1,4 @@
-import { defineEditorModule, useSettingsDraft } from '@mosetta/react';
+import { defineEditorModule, useSettingsDraft, useThemeVariables } from '@mosetta/react';
 import { defaultThemeSettings } from '@mosetta/core';
 import { editorForm, Input, StylerForm, Text } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
@@ -23,6 +23,7 @@ export default defineEditorModule({
   },
   Component() {
     const { draft, update } = useSettingsDraft<IThemeSwitchSettings>();
+    const themeVariables = useThemeVariables();
     return (
       <div className="dui-root">
         <Text size="sm">Looks like</Text>
@@ -46,7 +47,8 @@ export default defineEditorModule({
                placeholder="System"
                onChange={(e) => update({ systemLabel: e.target.value })} />
         <Text size="sm">Styles</Text>
-        <StylerForm parts={THEME_SWITCH_PARTS}
+        <StylerForm variables={themeVariables}
+                    parts={THEME_SWITCH_PARTS}
                     value={draft.styles}
                     onChange={(styles) => update({ styles })} />
       </div>

@@ -1,4 +1,4 @@
-import { defineEditorModule } from '@mosetta/react';
+import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
 import { Input, StylerForm, Text } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
@@ -12,6 +12,7 @@ export default defineEditorModule({
   preview: 'self',
   Component() {
     const { draft, update } = useSettingsDraft<IArticleListSettings>();
+    const themeVariables = useThemeVariables();
     const flag = (key: 'showDate' | 'coverBackdrop' | 'filterByCategory', label: string) => (
       <label className="dui:flex dui:items-center dui:gap-2 dui:text-sm">
         <input type="checkbox"
@@ -45,7 +46,8 @@ export default defineEditorModule({
         <Text size="sm"
               tone="muted">Entries come from the published pages' own title, description, cover, date and category.</Text>
         <Text size="sm">Styles</Text>
-        <StylerForm parts={ARTICLE_LIST_PARTS}
+        <StylerForm variables={themeVariables}
+                    parts={ARTICLE_LIST_PARTS}
                     value={draft.styles}
                     onChange={(styles) => update({ styles })} />
       </div>

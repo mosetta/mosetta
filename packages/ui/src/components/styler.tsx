@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { STYLE_PROPERTIES } from '@mosetta/core';
-import type { IStyleProperty, TStyles, TStyleState } from '@mosetta/core';
+import type { IStyleProperty, IStyleVariable, TStyles, TStyleState } from '@mosetta/core';
 import { cn } from '../cn';
 
 // The form half of the STYLER (the runtime half is `useStyler` in @mosetta/react): a block's
@@ -10,7 +10,11 @@ import { cn } from '../cn';
 //
 //   <StylerForm parts={[{ name: 'root', label: 'Button' }]}
 //               value={draft.styles}
+//               variables={useThemeVariables()}
 //               onChange={(styles) => update({ styles })} />
+//
+// `variables` — the theme variables around the block (the editor knows them): a colour, a font or
+// a size may name one (`var(--theme-accent)`) instead of a literal, and follows the theme then.
 
 export interface IStylerPart {
   /** the name the block's runtime marks the element with (`styler.part('root')`) */
@@ -23,6 +27,8 @@ export interface IStylerFormProps {
   readonly parts: readonly IStylerPart[];
   readonly value: TStyles | undefined;
   readonly onChange: (styles: TStyles) => void;
+  /** the theme variables a value may name; none — literals only */
+  readonly variables?: readonly IStyleVariable[];
 }
 
 const STATES: readonly { state: TStyleState; label: string; hint: string }[] = [
@@ -46,9 +52,45 @@ const tab = (active: boolean) => cn(
 );
 
 const HEX = /^#[0-9a-f]{6}$/i;
+const VAR_RE = /^var\((--[a-z0-9-]+)\)$/;
 
-function PropertyInput({ property, value, onChange }: { property: IStyleProperty; value: string; onChange: (value: string) => void }) {
+/** which theme variables suit a property: colours for a colour, fonts for a font, the rest for sizes */
+function kindOf(property: IStyleProperty): IStyleVariable['kind'] | null {
+  if (property.input === 'choice') return null;
+  if (property.input === 'color') return 'color';
+  return property.name === 'fontFamily' ? 'font' : 'value';
+}
+
+function PropertyInput({ property, value, onChange, variables }: {
+  property: IStyleProperty;
+  value: string;
+  onChange: (value: string) => void;
+  variables: readonly IStyleVariable[];
+}) {
   const field = 'dui:h-8 dui:w-full dui:min-w-0 dui:rounded-md dui:border dui:border-input dui:bg-transparent dui:px-2 dui:text-sm';
+  const kind = kindOf(property);
+  const suitable = kind ? variables.filter((v) => v.kind === kind) : [];
+  const named = VAR_RE.exec(value.trim())?.[1] ?? null;
+  const variable = named ? variables.find((v) => v.name === named) ?? null : null;
+  // a value naming a variable shows that variable's colour in the swatch
+  const swatch = variable?.value ?? value;
+  // naming a variable, the list IS the value (the text field steps aside); a literal keeps the
+  // field and a narrow list beside it
+  const themed = suitable.length ? (
+    <select className={variable
+      ? 'dui:h-8 dui:w-full dui:min-w-0 dui:rounded-md dui:border dui:border-input dui:bg-transparent dui:px-2 dui:text-sm'
+      : 'dui:h-8 dui:w-9 dui:shrink-0 dui:rounded-md dui:border dui:border-input dui:bg-transparent dui:px-1 dui:text-sm'}
+            aria-label={`${property.label} from the theme`}
+            data-style-variable={property.name}
+            data-tooltip="Take it from the theme: it changes with the theme"
+            value={variable ? variable.name : ''}
+            onChange={(e) => onChange(e.target.value ? `var(${e.target.value})` : (variable?.value ?? ''))}>
+      {/* closed, a literal's list is a glyph wide — the field keeps the room */}
+      <option value="">{variable ? 'a value of its own' : '◐'}</option>
+      {suitable.map((v) => <option key={v.name}
+                                   value={v.name}>{v.label}{v.value ? ` · ${v.value}` : ''}</option>)}
+    </select>
+  ) : null;
   if (property.input === 'choice') {
     return (
       <select className={field}
@@ -67,20 +109,25 @@ function PropertyInput({ property, value, onChange }: { property: IStyleProperty
         <input type="color"
                aria-label={`${property.label} colour`}
                className="dui:h-8 dui:w-8 dui:shrink-0 dui:cursor-pointer dui:rounded-md dui:border dui:border-input dui:bg-transparent dui:p-0.5"
-               value={HEX.test(value) ? value : '#000000'}
+               value={HEX.test(swatch) ? swatch : '#000000'}
                onChange={(e) => onChange(e.target.value)} />
       )}
-      <input className={field}
-             value={value}
-             placeholder={property.placeholder ?? (property.input === 'color' ? '#1b1f33 or var(--theme-accent)' : '')}
-             spellCheck={false}
-             data-style-field={property.name}
-             onChange={(e) => onChange(e.target.value)} />
+      {variable ? null : (
+        <input className={field}
+               value={value}
+               placeholder={property.placeholder ?? (property.input === 'color' ? '#1b1f33 or var(--theme-accent)' : '')}
+               spellCheck={false}
+               data-style-field={property.name}
+               onChange={(e) => onChange(e.target.value)} />
+      )}
+      {themed}
     </div>
   );
 }
 
-export function StylerForm({ parts, value, onChange }: IStylerFormProps) {
+const NO_VARIABLES: readonly IStyleVariable[] = [];
+
+export function StylerForm({ parts, value, onChange, variables = NO_VARIABLES }: IStylerFormProps) {
   const [part, setPart] = useState(parts[0]?.name ?? 'root');
   const [state, setState] = useState<TStyleState>('base');
   const styles = value ?? {};
@@ -144,6 +191,7 @@ export function StylerForm({ parts, value, onChange }: IStylerFormProps) {
             <span className="dui:truncate dui:text-xs dui:text-muted-foreground">{property.label}</span>
             <PropertyInput property={property}
                            value={declarations[name] ?? ''}
+                           variables={variables}
                            onChange={(v) => write({ ...declarations, [name]: v })} />
             <button type="button"
                     className="dui:h-8 dui:w-8 dui:rounded-md dui:text-muted-foreground dui:hover:bg-accent"

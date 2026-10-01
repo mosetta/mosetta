@@ -1,4 +1,4 @@
-import { defineEditorModule } from '@mosetta/react';
+import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useMediaUpload, useSettingsDraft } from '@mosetta/react';
 import { useRef, useState } from 'react';
 import { editorForm, Input, Text, StylerForm } from '@mosetta/ui';
@@ -57,6 +57,7 @@ export default defineEditorModule({
   preview: 'self',
   Component() {
     const { draft, update } = useSettingsDraft<IVideoSettings>();
+    const themeVariables = useThemeVariables();
     const flag = (key: 'controls' | 'autoplay' | 'loop' | 'muted' | 'rounded', label: string) => (
       <label className="dui:flex dui:items-center dui:gap-2 dui:text-sm">
         <input type="checkbox"
@@ -90,7 +91,8 @@ export default defineEditorModule({
         {flag('muted', 'Muted')}
         {flag('rounded', 'Rounded corners')}
         <Text size="sm">Styles</Text>
-        <StylerForm parts={VIDEO_PARTS}
+        <StylerForm variables={themeVariables}
+                    parts={VIDEO_PARTS}
                     value={draft.styles}
                     onChange={(styles) => update({ styles })} />
       </div>

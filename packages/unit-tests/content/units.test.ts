@@ -118,6 +118,21 @@ describe('expandUnitsFrom: the preview realm re-expands a raw document from rend
   });
 });
 
+describe('expandUnitsFrom: prefabs nested through an outlet', () => {
+  it('a frame placed in another prefab\'s outlet is re-expanded too', async () => {
+    const THEME = prefabReference('acme', 'theme');
+    const theme = () => node('t', '_ns_app_t_component_n_main_v_1', [node('wrap', STACK, [node('out', OUTLET)])]);
+    const loadBoth = (unit: IUnitRef) => (unit.name === 'theme' ? Promise.resolve({ root: theme(), rev: 1 }) : load(unit));
+    const page = node('home', '_ns_app_t_component_n_main_v_1', [node('site', THEME, [node('frame', FRAME, [node('body', TEXT)])])]);
+    const { doc: current } = await expandUnits(page, loadBoth);
+    const next = node('home', '_ns_app_t_component_n_main_v_1', [node('site', THEME, [node('frame', FRAME, [node('body', TEXT), node('more', TEXT)])])]);
+    const re = expandUnitsFrom(current, next);
+    const ids = (n: IModuleTreeNodeDoc): string[] => [n.id, ...(n.children ?? []).flatMap(ids)];
+    expect(ids(re), 'no raw prefab node is left').not.toContain('frame');
+    expect(ids(re)).toEqual(expect.arrayContaining(['site/wrap', 'site/out', 'frame/header', 'frame/slot', 'body', 'more']));
+  });
+});
+
 describe('a prefab in the editor: a page\'s shape and back', () => {
   it('opens as a page whose root is its root, and is stored as the prefab it was', () => {
     const draft = {

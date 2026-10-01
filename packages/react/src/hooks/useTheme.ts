@@ -48,6 +48,9 @@ const DARK_QUERY = '(prefers-color-scheme: dark)';
 export class ThemeControl implements IThemeControl {
   private chosen: string | null = null;
 
+  /** the theme the EDITOR shows this page in (its canvas control) — never kept, never the reader's */
+  private previewed: string | null = null;
+
   private system: TColorScheme | null = null;
 
   private view: Window | null = null;
@@ -131,6 +134,25 @@ export class ThemeControl implements IThemeControl {
     this.refresh();
   }
 
+  /**
+   * Show the page in this theme for the editor's canvas, or stop (null): the document root gets
+   * the theme as if the reader had picked it, but nothing is kept — the reader's own pick, if
+   * any, comes back when the preview stops.
+   */
+  preview(id: string | null): void {
+    const known = id !== null && this.settings.themes.some((t) => t.id === id) ? id : null;
+    if (known === this.previewed) return;
+    this.previewed = known;
+    const view = this.view;
+    if (view) {
+      const attribute = themeChoiceAttribute(this.settings.storageKey);
+      const shown = known ?? this.chosen;
+      if (shown) view.document.documentElement.setAttribute(attribute, shown);
+      else view.document.documentElement.removeAttribute(attribute);
+    }
+    this.refresh();
+  }
+
   /** stops watching the system; subscribers leave by their own unsubscribe */
   dispose(): void {
     this.stopWatching?.();
@@ -141,7 +163,7 @@ export class ThemeControl implements IThemeControl {
     const chosen = this.chosen && this.settings.themes.some((t) => t.id === this.chosen) ? this.chosen : null;
     return {
       themes: this.settings.themes.map(({ id, label, scheme }) => ({ id, label, scheme })),
-      active: activeThemeId(this.settings, chosen, this.system),
+      active: this.previewed ?? activeThemeId(this.settings, chosen, this.system),
       chosen,
       followSystem: this.settings.followSystem,
     };

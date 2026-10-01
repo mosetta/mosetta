@@ -1,4 +1,4 @@
-import { defineEditorModule } from '@mosetta/react';
+import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
 import { Input, Text, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
@@ -25,6 +25,7 @@ export default defineEditorModule({
   },
   Component() {
     const { draft, update } = useSettingsDraft<IQuoteSettings>();
+    const themeVariables = useThemeVariables();
     return (
       <div className="dui-root">
         <Text size="sm">Attribution</Text>
@@ -33,7 +34,8 @@ export default defineEditorModule({
                placeholder="who said it (optional)"
                onChange={(e) => update({ cite: e.target.value })} />
         <Text size="sm">Styles</Text>
-        <StylerForm parts={QUOTE_PARTS}
+        <StylerForm variables={themeVariables}
+                    parts={QUOTE_PARTS}
                     value={draft.styles}
                     onChange={(styles) => update({ styles })} />
       </div>

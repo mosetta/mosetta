@@ -26,6 +26,8 @@ import type { IModulesHolder, IRefContext, IRefEntry, IRefProviderDeclaration, I
 interface IReferenceDeclarations {
   readonly provides?: IRefProviderDeclaration;
   readonly bindable?: readonly string[];
+  /** its editor facet has a standing control for the canvas (see IComponentModule.editorChrome) */
+  readonly editorChrome?: boolean;
 }
 
 /** one node's settings change — what EditingSession.updateNodesSettings applies as one step */

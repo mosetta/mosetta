@@ -1,5 +1,6 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react';
 import { SingleDiToken } from '@mosetta/di';
+import type { IStyleVariable } from '@mosetta/core';
 import { PARENT_DI_TOKEN } from '@mosetta/runtime/client';
 import { useDi } from './di';
 import { useSettings } from './NodeContext';
@@ -106,6 +107,32 @@ export function useProjectConfig(): Readonly<Record<string, unknown>> | null {
   const contract = parent?.hasByToken(EDITOR_PROJECT_CONFIG_TOKEN) ? parent.getByToken(EDITOR_PROJECT_CONFIG_TOKEN) : null;
   const snapshot = useCallback(() => contract?.snapshot() ?? null, [contract]);
   return useSyncExternalStore(contract?.subscribe ?? NO_SUBSCRIPTION, snapshot, snapshot);
+}
+
+/**
+ * The variables of the themes AROUND the edited node — what its styles may name instead of a
+ * literal (`var(--theme-accent)`). Inner themes override outer ones key by key. Empty where no
+ * theme is around, or when the host offers none.
+ */
+export interface IThemeVariablesContract {
+  snapshot(): readonly IStyleVariable[];
+  subscribe(listener: () => void): () => void;
+}
+
+export const EDITOR_THEME_VARIABLES_TOKEN = new SingleDiToken<IThemeVariablesContract>('EDITOR_THEME_VARIABLES_TOKEN');
+
+const NO_VARIABLES: readonly IStyleVariable[] = Object.freeze([]);
+
+export function useThemeVariables(): readonly IStyleVariable[] {
+  const parent = useDi(PARENT_DI_TOKEN);
+  const contract = parent?.hasByToken(EDITOR_THEME_VARIABLES_TOKEN) ? parent.getByToken(EDITOR_THEME_VARIABLES_TOKEN) : null;
+  const snapshot = useCallback(() => contract?.snapshot() ?? NO_VARIABLES, [contract]);
+  return useSyncExternalStore(contract?.subscribe ?? NO_SUBSCRIPTION, snapshot, snapshot);
+}
+
+/** what a `chrome` mount is about: the settings of the node whose control it is */
+export function useEditorSubject<TSettings>(): TSettings | null {
+  return useSettings<{ subject?: TSettings }>().subject ?? null;
 }
 
 /**

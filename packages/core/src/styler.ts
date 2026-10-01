@@ -111,6 +111,18 @@ export function cleanStyles(styles: unknown): TStyles {
   return out;
 }
 
+/**
+ * A variable a style value may name — `var(--theme-accent)`: what the themes around a block
+ * declare, as the styler's form offers them. The value is the one in the theme the author sees.
+ */
+export interface IStyleVariable {
+  /** the custom property: `--theme-accent` */
+  readonly name: string;
+  readonly label: string;
+  readonly kind: 'color' | 'font' | 'value';
+  readonly value?: string;
+}
+
 /** the value of a part's attribute */
 export const stylePartKey = (nodeId: string, part: string): string => `${nodeId}.${part}`;
 

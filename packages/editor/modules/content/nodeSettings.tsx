@@ -33,6 +33,7 @@ import { ensureRefsEditing } from './refsEditing';
 import type { IRefOption } from './refsEditing';
 import { OpenFieldsForm, PrefabInstanceForm } from './prefabFields';
 import { useProjectPrefabs } from './projectPrefabs';
+import { useFeedThemeVariables } from './themeVariables';
 
 /**
  * The page's own words: title, description, cover and date. They ride in the document (versioned
@@ -335,6 +336,8 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
   // what a provider's form reads beside its draft: the author's views, the project's config
   ensureEditorViews(di, session);
   useFeedProjectConfig();
+  // the styler's theme variables: the themes around the node the form is about
+  useFeedThemeVariables(state);
   const self = useComponent().reference;
   // the media uploader the hosted forms find through the parent chain
   ensureMediaUpload(di);

@@ -20,6 +20,12 @@ export interface IComponentModule<TSettings> extends IWithComponent {
    * contract a provider's editor relies on when it binds a page's fields (i18n binds the texts).
    */
   readonly bindable?: readonly (keyof TSettings & string)[];
+  /**
+   * This block's editor facet has a STANDING CONTROL for the canvas (i18n's language, a theme's
+   * pick): the editor mounts it among its tools, with `placement: 'chrome'` and the node's
+   * settings as `subject`. A block that `provides` references has one implied.
+   */
+  readonly editorChrome?: boolean;
 }
 
 /**

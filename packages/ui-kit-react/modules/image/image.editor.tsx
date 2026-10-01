@@ -1,4 +1,4 @@
-import { defineEditorModule } from '@mosetta/react';
+import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useMediaUpload, useSettingsDraft } from '@mosetta/react';
 import { useRef, useState } from 'react';
 import { editorForm, Input, Text, StylerForm } from '@mosetta/ui';
@@ -14,6 +14,7 @@ export default defineEditorModule({
   preview: 'self',
   Component() {
     const { draft, update } = useSettingsDraft<IImageSettings>();
+    const themeVariables = useThemeVariables();
     const uploader = useMediaUpload();
     const fileInput = useRef<HTMLInputElement>(null);
     const [status, setStatus] = useState<string | null>(null);
@@ -65,7 +66,8 @@ export default defineEditorModule({
           Rounded corners
         </label>
         <Text size="sm">Styles</Text>
-        <StylerForm parts={IMAGE_PARTS}
+        <StylerForm variables={themeVariables}
+                    parts={IMAGE_PARTS}
                     value={draft.styles}
                     onChange={(styles) => update({ styles })} />
       </div>

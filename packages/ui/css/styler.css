@@ -25,6 +25,9 @@
 .dui\:w-8 {
   width: calc(var(--dui-spacing) * 8);
 }
+.dui\:w-9 {
+  width: calc(var(--dui-spacing) * 9);
+}
 .dui\:w-full {
   width: 100%;
 }
@@ -82,6 +85,9 @@
 }
 .dui\:p-0\.5 {
   padding: calc(var(--dui-spacing) * 0.5);
+}
+.dui\:px-1 {
+  padding-inline: var(--dui-spacing);
 }
 .dui\:px-2 {
   padding-inline: calc(var(--dui-spacing) * 2);

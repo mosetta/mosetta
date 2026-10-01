@@ -4,7 +4,7 @@
 // system-following and the reader's pick are CSS rendered on the server (@mosetta/core theme.ts);
 // the blocks inside get the THEME CONTROL through DI (`useTheme` in @mosetta/react) to list the
 // themes and switch. Declared once: a project keeps it in a prefab and wraps its pages in it.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   defineComponentModule,
   PALETTE_PREVIEW,
@@ -14,12 +14,14 @@ import {
   useAddToHead,
   useChildren,
   useDi,
+  useDiOptional,
   useDiScope,
   useNode,
   usePreviewType,
   useSettings,
 } from '@mosetta/react';
 import { BlockScope, DI_CONTAINER_TOKEN } from '@mosetta/di';
+import { REF_VIEWS_TOKEN } from '@mosetta/runtime/client';
 import {
   cleanThemeSettings,
   defaultThemeSettings,
@@ -30,6 +32,10 @@ import {
 } from '@mosetta/core';
 import { IThemeSettings } from './themeCommon';
 import './theme.styles.css';
+
+const NO_SUBSCRIPTION = () => () => {};
+const EMPTY: Readonly<Record<string, unknown>> = Object.freeze({});
+const NO_VIEWS = () => EMPTY;
 
 export default defineComponentModule<IThemeSettings>({
   Component() {
@@ -71,6 +77,12 @@ export default defineComponentModule<IThemeSettings>({
       const view = element.current?.ownerDocument.defaultView;
       if (view && !inEditor) control.start(view);
     }, [control, inEditor]);
+    // the editor's canvas shows the page in the theme its control picked (`theme:<storage name>`
+    // among the author's views — a live page has none)
+    const views = useDiOptional(REF_VIEWS_TOKEN);
+    const viewsSnapshot = useSyncExternalStore(views?.subscribe ?? NO_SUBSCRIPTION, views?.snapshot ?? NO_VIEWS, views?.snapshot ?? NO_VIEWS);
+    const previewed = (viewsSnapshot[`theme:${settings.storageKey}`] as { id?: unknown } | null | undefined)?.id;
+    useEffect(() => control.preview(typeof previewed === 'string' ? previewed : null), [control, previewed]);
 
     return (
       <div ref={element}
@@ -80,6 +92,8 @@ export default defineComponentModule<IThemeSettings>({
       </div>
     );
   },
+  // the canvas offers the author a pick of theme among its tools (the editor facet's `chrome`)
+  editorChrome: true,
   defaultSettings() {
     return defaultThemeSettings();
   },

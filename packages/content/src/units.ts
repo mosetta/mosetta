@@ -152,17 +152,20 @@ function refill(node: IModuleTreeNodeDoc, values: TFieldValues): IModuleTreeNode
  */
 export function expandUnitsFrom(current: IModuleTreeNodeDoc, next: IModuleTreeNodeDoc): IModuleTreeNodeDoc {
   const chrome = new Map<string, IModuleTreeNodeDoc[]>();
-  const collect = (nodes: readonly IModuleTreeNodeDoc[]) => {
+  // a prefab's top blocks are kept under its node's id; the descent goes on below them — another
+  // prefab's blocks may sit in its outlet (a page's frame inside the site's theme)
+  const collect = (nodes: readonly IModuleTreeNodeDoc[], within: string | null) => {
     for (const node of nodes) {
       const owner = unitOwnerOf(node.id);
-      if (owner !== null) {
+      if (owner !== null && owner !== within) {
         chrome.set(owner, [...(chrome.get(owner) ?? []), node]);
-        continue; // the chrome's own children are part of it — no descent
+        collect(node.children ?? [], owner);
+        continue;
       }
-      collect(node.children ?? []);
+      collect(node.children ?? [], within);
     }
   };
-  collect(current.children ?? []);
+  collect(current.children ?? [], null);
   const expand = (nodes: readonly IModuleTreeNodeDoc[]): IModuleTreeNodeDoc[] => nodes.flatMap((node) => {
     const body = expand(node.children ?? []);
     if (unitOf(node.reference) === null) return [{ ...node, children: body }];

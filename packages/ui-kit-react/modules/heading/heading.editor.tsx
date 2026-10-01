@@ -1,6 +1,6 @@
 // Settings form facet (node-settings model): reads/writes the inspector host's draft via
 // useSettingsDraft — never touches the content API itself.
-import { defineEditorModule } from '@mosetta/react';
+import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
 import { editorForm, InlineField, Text, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
@@ -17,6 +17,7 @@ export default defineEditorModule({
   preview: 'self',
   Component() {
     const { draft, update } = useSettingsDraft<IHeadingSettings>();
+    const themeVariables = useThemeVariables();
     return (
       <div className="dui-root">
         <Text size="sm">Text</Text>
@@ -33,7 +34,8 @@ export default defineEditorModule({
                                      value={l}>H{l}</option>)}
         </select>
         <Text size="sm">Styles</Text>
-        <StylerForm parts={HEADING_PARTS}
+        <StylerForm variables={themeVariables}
+                    parts={HEADING_PARTS}
                     value={draft.styles}
                     onChange={(styles) => update({ styles })} />
       </div>

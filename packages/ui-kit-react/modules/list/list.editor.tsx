@@ -1,4 +1,4 @@
-import { defineEditorModule } from '@mosetta/react';
+import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
 import { editorForm, Text, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
@@ -26,6 +26,7 @@ export default defineEditorModule({
   },
   Component() {
     const { draft, update } = useSettingsDraft<IListSettings>();
+    const themeVariables = useThemeVariables();
     return (
       <div className="dui-root">
         <Text size="sm">Kind</Text>
@@ -37,7 +38,8 @@ export default defineEditorModule({
           <option value="ordered">numbered</option>
         </select>
         <Text size="sm">Styles</Text>
-        <StylerForm parts={LIST_PARTS}
+        <StylerForm variables={themeVariables}
+                    parts={LIST_PARTS}
                     value={draft.styles}
                     onChange={(styles) => update({ styles })} />
       </div>

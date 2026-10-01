@@ -436,17 +436,52 @@
   background: #10b981;
 }
 
-/* Reference providers' standing controls (i18n's language switch): the top-right corner of the
-   stage, over the overlay — they are the author's tools, not part of the page. */
-.canvas-view__chrome {
+/* The CANVAS TOOLS (providerChrome.tsx): a cog in the top-right corner of the stage, over the
+   overlay, and — unfolded — a column of the author's tools below it: the page's settings and the
+   blocks' standing controls (i18n's language, a theme's pick). The author's tools, not the page. */
+.canvas-view__tools {
   position: absolute;
   top: 8px;
   right: 8px;
   z-index: 3;
   display: flex;
+  flex-direction: column;
   gap: 6px;
-  align-items: center;
+  align-items: flex-end;
   pointer-events: auto;
+}
+
+.canvas-view__tools-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+  background: #ffffffee;
+  box-shadow: 0 1px 2px #0000000f;
+  color: #52525b;
+  cursor: pointer;
+}
+
+.canvas-view__tools-toggle:hover,
+.canvas-view__tools-toggle[aria-expanded='true'] {
+  border-color: #a1a1aa;
+  color: #18181b;
+}
+
+.canvas-view__tools-toggle svg {
+  width: 16px;
+  height: 16px;
+}
+
+.canvas-view__chrome {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-end;
 }
 
 .canvas-view__chrome-item {
@@ -456,6 +491,16 @@
   background: #ffffffee;
   box-shadow: 0 1px 2px #0000000f;
   font: var(--mosetta-wb-font-sm)/1.4 ui-sans-serif, system-ui, sans-serif;
+}
+
+.canvas-view__chrome-button {
+  padding: 4px 10px;
+  color: #3f3f46;
+  cursor: pointer;
+}
+
+.canvas-view__chrome-button:hover {
+  border-color: #a1a1aa;
 }
 
 /* The selected block's settings, beside the block (see popoverPlacement.ts) — or, expanded, the
@@ -590,25 +635,6 @@
 }
 
 /* the page's own settings, folded: a button in the corner until asked for */
-.canvas-view__page-settings {
-  position: absolute;
-  top: 44px;
-  right: 8px;
-  z-index: 4;
-  padding: 4px 10px;
-  border: 1px solid #e4e4e7;
-  border-radius: 6px;
-  background: #ffffffee;
-  font: var(--mosetta-wb-font-sm)/1.4 ui-sans-serif, system-ui, sans-serif;
-  color: #3f3f46;
-  cursor: pointer;
-  pointer-events: auto;
-}
-
-.canvas-view__page-settings:hover {
-  border-color: #a1a1aa;
-}
-
 /* the insert popover (insertPopover.tsx) wears the settings popover's frame; its body is the
    block picker — the search stays put, the list scrolls */
 .canvas-view__insert-body {
