@@ -26,6 +26,7 @@ import {
   loadPageDraftToken,
   loadPageToken,
   publishPageToken,
+  refreshLiveSiteToken,
 } from '../content/contentCommon';
 import { useEditingSession } from '../content/useEditingSession';
 import { TooltipHost } from '../content/tooltips';
@@ -1078,6 +1079,46 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
 
 // ---- the panel ---------------------------------------------------------------------------------
 
+/**
+ * Everything the live site kept — a page's render, a router's verdict, the route table — is read
+ * anew: the remedy for a change made to the store by hand, which no publish announced. Says what
+ * happened for a moment; a store that keeps nothing (dev) says so.
+ */
+function RefreshSiteButton() {
+  const refresh = useServerAction({ token: refreshLiveSiteToken, start: EServerActionStart.START_MANUAL });
+  const [said, setSaid] = useState<string | null>(null);
+  useEffect(() => {
+    if (!refresh.isSuccess() && !refresh.isError()) return undefined;
+    const ok = refresh.isSuccess() && refresh.serverData.ok;
+    setSaid(!ok ? 'Could not refresh' : refresh.serverData.refreshed ? 'The live site reads anew' : 'Nothing is kept here');
+    const timer = setTimeout(() => setSaid(null), 2500);
+    return () => clearTimeout(timer);
+  }, [refresh]);
+  return (
+    <>
+      {said ? <span className="pages-panel__working"
+                    data-test-id="pages-panel-refreshed">{said}</span> : null}
+      <button type="button"
+              className="pages-panel__create"
+              data-test-id="pages-panel-refresh-site"
+              disabled={refresh.isLoading()}
+              data-tooltip="Refresh the live site: what readers get is read anew from what is stored — after a change made to the store by hand"
+              aria-label="Refresh the live site"
+              onClick={() => refresh.start!({})}>
+        <svg viewBox="0 0 16 16"
+             aria-hidden="true">
+          <path d="M12.6 6.2A5 5 0 1 0 13 9.4M12.8 2.8v3.6H9.2"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round" />
+        </svg>
+      </button>
+    </>
+  );
+}
+
 /** the panel's body: the listing of whichever entities the words name */
 function EntityPanel({ canvasSlot, editingSlots }: { canvasSlot: string; editingSlots: string[] }) {
   const words = useContext(EntityWords);
@@ -1186,6 +1227,7 @@ function EntityPanel({ canvasSlot, editingSlots }: { canvasSlot: string; editing
                  onChange={(e) => setTerm(e.target.value)} />
           {frozen ? <span className="pages-panel__working"
                           data-test-id="pages-panel-working">Working…</span> : null}
+          {words.kind === 'pages' ? <RefreshSiteButton /> : null}
           <button type="button"
                   className="pages-panel__create"
                   data-test-id="pages-panel-create"

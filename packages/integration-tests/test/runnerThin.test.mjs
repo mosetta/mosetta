@@ -222,7 +222,7 @@ describe('thin runner', () => {
     await new Promise((r) => setTimeout(r, 10)); // put() is fire-and-forget
     const key = [...store.keys()].find((k) => k.includes('__mosetta_rev='));
     expect(key, 'the key carries the revision, not just the URL').toContain('__mosetta_rev=shell%3Ahome%3A1');
-    expect(store.get(key).headers.get('cache-control'), 'the stored copy carries its own long freshness').toContain('max-age=31536000');
+    expect(store.get(key).headers.get('cache-control'), 'the stored copy carries its own freshness: ten minutes, a safety net').toContain('max-age=600');
 
     // the isolate's env is compose-time: a changed TAG proves the answer came from the cache
     state.echo = state.echo.replace("'echo:'", "'fresh:'");
@@ -272,6 +272,10 @@ describe('thin runner', () => {
     expect(await steps('/page?rev=7'), 'a publish (a new marker): the router again').toContain('route');
     expect(await steps('/preview'), 'a preview is never kept').toContain('route');
     expect(await steps('/preview'), 'a preview is never kept').toContain('route');
+    // the render is kept per content generation too: without a marker, under a, under b
+    expect([...store.keys()].filter((k) => k.includes('__mosetta_rev=shell%3Ahome%3A7')).length).toBe(3);
+    const timing = (await kept.fetch(new Request('http://render:3000/page?rev=7'))).headers.get('server-timing');
+    expect(timing, 'the answer names the versions it was made of').toMatch(/versions;dur=0;desc="code=\S+ content=g-b"/);
     state.generation = null;
   });
 

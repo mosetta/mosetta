@@ -197,10 +197,22 @@ export class ContentRepository {
    * The live site changed: a new generation marker (GENERATION_PATH), so readers drop what they
    * kept. A store that keeps none (dev, which reads everything anew anyway) refuses it — no matter.
    */
-  private async markGeneration(): Promise<void> {
+  private async markGeneration(): Promise<boolean> {
     try {
       await this.transport.write(GENERATION_PATH, { at: new Date().toISOString(), id: crypto.randomUUID() });
-    } catch { /* no marker kept — readers read anew on every request */ }
+      return true;
+    } catch {
+      return false; // no marker kept — readers read anew on every request
+    }
+  }
+
+  /**
+   * A new generation marker without a publish: whatever readers kept of the live site — a page's
+   * render, a router's verdict, the route table — is read anew. The remedy for a change made to
+   * the store by hand. False — the store keeps no marker (dev): nothing is kept there anyway.
+   */
+  refreshLiveSite(): Promise<boolean> {
+    return this.markGeneration();
   }
 
   /**

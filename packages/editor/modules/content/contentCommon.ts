@@ -113,6 +113,12 @@ export const projectConfigToken = new ServerActionToken<
 >({ actionName: 'projectConfig', serverModuleName: 'content', tags: ['config'] });
 
 
+/** everything readers kept of the live site is read anew — for a change made to the store by hand */
+export const refreshLiveSiteToken = new ServerActionToken<
+  {},
+  ContentActionResult<{ refreshed: boolean }>
+>({ actionName: 'refreshLiveSite', serverModuleName: 'content' });
+
 export const deletePageToken = new ServerActionToken<
   { name: string } & IKindInput,
   ContentActionResult<{}>

@@ -55,6 +55,7 @@ import {
   prefabTreesToken,
   projectConfigToken,
   publishPageToken,
+  refreshLiveSiteToken,
   savePageDraftToken,
 } from './contentCommon';
 
@@ -411,6 +412,21 @@ class ProjectConfigAction extends ContentAction<{}, { config: Record<string, unk
   }
 }
 
+@DiServerAction(refreshLiveSiteToken)
+class RefreshLiveSiteAction extends ContentAction<{}, { refreshed: boolean }> {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
+    super();
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder']) {
+    return builder.object({});
+  }
+
+  protected async run() {
+    return { refreshed: await this.content.refreshLiveSite() };
+  }
+}
+
 @DiServerAction(discardPageDraftToken)
 class DiscardPageDraftAction extends ContentAction<TDraftInput, {}> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
@@ -478,6 +494,7 @@ export default defineServerActionsModule({
     ForkPageDraftAction,
     PublishPageAction,
     ProjectConfigAction,
+    RefreshLiveSiteAction,
     PrefabTreesAction,
     DiscardPageDraftAction,
     DeletePageAction,

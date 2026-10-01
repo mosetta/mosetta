@@ -49,6 +49,8 @@ export class StoreCapability extends WorkerEntrypoint<unknown, ICapabilityGrant>
 /** the per-request execution context a host's fetch handler receives — only `exports` is used */
 export interface IHostContext {
   readonly exports?: Record<string, unknown>;
+  /** finishes work after the answer left (keeping a streamed render at the edge) */
+  waitUntil?(work: Promise<unknown>): void;
 }
 
 /**

@@ -52,8 +52,12 @@ const RECOMPOSE_MAX_BYTES = 32 * 1024 * 1024;
 // a digest of what its article lists were given (`~l1x2y3z`)
 export const CACHEABLE_ID_RE = /^shell:[A-Za-z0-9_.-]+:\d+(\+[A-Za-z0-9_.-]+@\d+)*(~l[a-z0-9]+)?$/;
 const CACHE_KEY_PARAM = '__mosetta_rev';
-// the stored copy is keyed by revision, so it may live long; the client copy keeps its own headers
-const CACHE_STORE_CONTROL = 'public, max-age=31536000';
+// what is kept at the edge for a live page — its render, its verdict — is keyed by every version it
+// depends on, so nothing is ever purged; ten minutes is the safety net for a write that bypassed
+// the content's generation marker (a hand edit of the store). The client copy keeps its own headers
+const CACHE_STORE_CONTROL = 'public, max-age=600';
+// module code is immutable within the code's generation (its key): it may live long
+const ARTIFACT_STORE_CONTROL = 'public, max-age=31536000';
 
 // Private catalog descriptor: lives next to the monolith at the formula path; for the router's
 // well-known alias it is the private/modules.json aggregate entry with a wellKnown pointer.
@@ -177,6 +181,9 @@ function outward(response: Response): Response {
 
 type TWireVerdict = ReturnType<typeof parseWireVerdict>;
 
+/** a version tag as Server-Timing shows it: quotes and weak marks off, short */
+const shortTag = (tag: string): string => tag.replace(/W\/|"/g, '').split('+').map((part) => part.slice(0, 10)).join('+');
+
 /**
  * The verdicts that depend on nothing but the request's address and the generations of code and
  * content: a live page (its revision is in the cacheId) and a server action (its module is in the
@@ -289,12 +296,17 @@ export class RenderWorker {
    * fake loaders) the grant is the capability object itself: the same checks, no RPC hop — and a
    * real Worker Loader refuses to carry it, so a host that forgets fails loudly, never leaks.
    */
-  async fetch(request: Request, _env?: IRenderEnv, grant?: TCapabilityGrant): Promise<Response> {
+  /**
+   * `waitUntil` — the host's way to finish work after the answer left (a Worker's
+   * `ctx.waitUntil`): keeping a render at the edge reads its whole body, which the answer streams.
+   * Without it (node, tests) the work just runs on.
+   */
+  async fetch(request: Request, _env?: IRenderEnv, grant?: TCapabilityGrant, waitUntil?: (work: Promise<unknown>) => void): Promise<Response> {
     const timing = new ServerTiming();
-    return withServerTiming(outward(await this.serve(request, grant, timing)), timing);
+    return withServerTiming(outward(await this.serve(request, grant, timing, waitUntil ?? ((work) => void work))), timing);
   }
 
-  private async serve(request: Request, grant: TCapabilityGrant | undefined, timing: ServerTiming): Promise<Response> {
+  private async serve(request: Request, grant: TCapabilityGrant | undefined, timing: ServerTiming, waitUntil: (work: Promise<unknown>) => void): Promise<Response> {
     const granting: TCapabilityGrant = grant ?? ((g) => new StoreCapabilityCore(g, this.fetchImpl));
     const { pathname } = new URL(request.url);
     // socket readiness — answered by the runner itself (the router may not even be fetchable yet)
@@ -329,6 +341,8 @@ export class RenderWorker {
       timing.measure('epoch', () => this.epochFor(manager)),
       this.htmlCache ? timing.measure('generation', () => this.generationFor(manager, selector)) : Promise.resolve(null),
     ]);
+    // which versions answered — what to compare with the store when an answer looks stale
+    timing.add('versions', 0, `code=${shortTag(epoch)} content=${generation ? shortTag(generation) : 'none'}`);
 
     // a verdict kept at the edge spares the router — its start and every read it makes
     const verdictKey = this.verdictKeyFor(request, selector, epoch, generation);
@@ -356,7 +370,7 @@ export class RenderWorker {
       } catch (e) {
         return text(502, `mosetta runner: bad verdict (${msg(e)})`);
       }
-      if (verdictKey && keepableVerdict(verdict)) this.keepVerdict(verdictKey, wire);
+      if (verdictKey && keepableVerdict(verdict)) await this.keepVerdict(verdictKey, wire);
     }
 
     if ('respond' in verdict) {
@@ -378,19 +392,24 @@ export class RenderWorker {
     // revision, a deploy of the code changes the generation. The generation matters because the
     // html pins every artifact by integrity: artifacts rebuilt under the same versioned address
     // would be refused by the browser against a page cached before the deploy.
-    const cacheKey = this.cacheKeyFor(request, verdict.isolate, epoch);
+    // a live page's render — its key and its isolate — answers to the content's generation too:
+    // what its data says beyond its revision (the project's languages, an article list) changes
+    // with any publish, and a new marker is the one way to have everything read anew
+    const content = generation && CACHEABLE_ID_RE.test(verdict.isolate.cacheId) ? generation : null;
+    const cacheKey = this.cacheKeyFor(request, verdict.isolate, epoch, content);
     if (cacheKey) {
       const hit = await timing.measure('cache', () => this.htmlCache!.match(cacheKey).catch(() => undefined));
       if (hit) return hit;
     }
 
-    const first = await this.runIsolate(verdict.isolate, replay(), resolver, selector, epoch, registry, granting, null, timing);
+    const first = await this.runIsolate(verdict.isolate, replay(), resolver, selector, epoch, registry, granting, null, timing, content);
     if (cacheKey && first.status === 200 && !first.headers.has(RECOMPOSE_HEADER)) {
-      // the stored copy carries its own freshness (the key is the revision); the client's copy
-      // keeps the headers the render chose. put() must not hold the response back.
+      // the stored copy carries its own freshness; the client's copy keeps the headers the render
+      // chose. put() reads the whole body — it must not hold the streamed answer back, so the
+      // host finishes it after the answer left
       const stored = new Response(first.clone().body, first);
       stored.headers.set('Cache-Control', CACHE_STORE_CONTROL);
-      void this.htmlCache!.put(cacheKey, stored).catch(() => undefined);
+      waitUntil(this.htmlCache!.put(cacheKey, stored).catch(() => undefined));
     }
     if (!first.headers.has(RECOMPOSE_HEADER)) return first;
 
@@ -402,7 +421,7 @@ export class RenderWorker {
     } catch (e) {
       return text(502, `mosetta runner: bad recompose payload (${msg(e)})`);
     }
-    const second = await this.runIsolate(verdict.isolate, replay(true), resolver, selector, epoch, registry, granting, extra, timing);
+    const second = await this.runIsolate(verdict.isolate, replay(true), resolver, selector, epoch, registry, granting, extra, timing, content);
     if (second.headers.has(RECOMPOSE_HEADER)) {
       return text(502, 'mosetta runner: recompose hop limit (1) exceeded');
     }
@@ -455,17 +474,18 @@ export class RenderWorker {
     }
   }
 
-  private keepVerdict(key: Request, wire: string): void {
+  // awaited: a small body, and a put left running after the answer may be cut off with it
+  private async keepVerdict(key: Request, wire: string): Promise<void> {
     const stored = new Response(wire, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': CACHE_STORE_CONTROL } });
-    void this.htmlCache!.put(key, stored).catch(() => undefined);
+    await this.htmlCache!.put(key, stored).catch(() => undefined);
   }
 
   // GET + a cache + a live-page cacheId → the key is the request URL plus the revision and the
   // provider's generation. A key carrying both needs no purge; the Cache API demands a GET request.
-  private cacheKeyFor(request: Request, iso: IIsolateInstruction, epoch: string): Request | null {
+  private cacheKeyFor(request: Request, iso: IIsolateInstruction, epoch: string, content: string | null): Request | null {
     if (!this.htmlCache || request.method !== 'GET' || !CACHEABLE_ID_RE.test(iso.cacheId)) return null;
     const url = new URL(request.url);
-    url.searchParams.set(CACHE_KEY_PARAM, `${iso.cacheId}@${epoch}`);
+    url.searchParams.set(CACHE_KEY_PARAM, `${iso.cacheId}@${epoch}${content ? `@${content}` : ''}`);
     return new Request(url.toString(), { method: 'GET' });
   }
 
@@ -609,6 +629,8 @@ export class RenderWorker {
     grant: TCapabilityGrant,
     extraModules: Record<string, string | IWasmModule> | null = null,
     timing: ServerTiming | null = null,
+    // the content's generation a live page's isolate is valid for (its env carries the page)
+    content: string | null = null,
   ): Promise<Response> {
     if (Object.prototype.hasOwnProperty.call(iso.modules, 'index.js')) return text(502, 'mosetta runner: "index.js" is reserved for the glue');
     // modules reported by recomposition override neither the glue nor the verdict's explicit
@@ -629,7 +651,7 @@ export class RenderWorker {
       const digest = await crypto.subtle.digest('SHA-256', total.slice().buffer);
       suffix = `+rc:${toBase64(new Uint8Array(digest)).slice(0, 16)}`;
     }
-    const name = `iso:${this.scope}|${selector}:${epoch}:${iso.cacheId}${suffix}`;
+    const name = `iso:${this.scope}|${selector}:${epoch}:${iso.cacheId}${suffix}${content ? `@${content}` : ''}`;
     const withExtra = (modules: Record<string, string | IWasmModule>) => {
       for (const [extra, mod] of Object.entries(extraModules ?? {})) {
         if (modules[extra] === undefined) modules[extra] = mod;
@@ -782,7 +804,8 @@ export class RenderWorker {
       const res = await located.read();
       if (!res.ok) return null;
       code = await res.text();
-      if (edgeKey) void this.htmlCache!.put(edgeKey, new Response(code, { headers: { 'cache-control': CACHE_STORE_CONTROL } })).catch(() => undefined);
+      // awaited: a put left running after the answer may be cut off with it
+      if (edgeKey) await this.htmlCache!.put(edgeKey, new Response(code, { headers: { 'cache-control': ARTIFACT_STORE_CONTROL } })).catch(() => undefined);
     }
     this.artifacts.set(key, code);
     if (this.artifacts.size > ARTIFACT_LRU) this.artifacts.delete(this.artifacts.keys().next().value!);

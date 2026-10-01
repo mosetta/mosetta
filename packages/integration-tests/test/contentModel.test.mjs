@@ -189,6 +189,34 @@ describe('@mosetta/content model', () => {
     expect(gone(), 'post2 still answers there').toEqual([]);
   });
 
+  it('every change of the live site rewrites the generation marker; a store that keeps none still publishes', async () => {
+    const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
+    const repo = new ContentRepository(transport);
+    const marker = () => JSON.stringify(transport.files.get('generation.json') ?? null);
+    const id = await repo.create('pages', 'home', page);
+    expect(marker(), 'a draft changes nothing live').toBe('null');
+    await repo.publish('pages', 'home', id);
+    const published = marker();
+    expect(published, 'a publish writes the marker').not.toBe('null');
+    expect(await repo.refreshLiveSite(), 'the refresh writes it too').toBe(true);
+    const refreshed = marker();
+    expect(refreshed).not.toBe(published);
+    await repo.delete('pages', 'home');
+    expect(marker(), 'a deletion rewrites it').not.toBe(refreshed);
+
+    // the dev store refuses the marker: nothing is kept there, and nothing breaks
+    const devLike = new MemTransport((msg) => new ContentTransportError(412, msg));
+    const write = devLike.write.bind(devLike);
+    devLike.write = async (p, json) => {
+      if (p === 'generation.json') throw new ContentTransportError(400, 'not a content path');
+      return write(p, json);
+    };
+    const dev = new ContentRepository(devLike);
+    const draft = await dev.create('pages', 'home', page);
+    expect(await dev.publish('pages', 'home', draft), 'the publish went through').toBe(1);
+    expect(await dev.refreshLiveSite(), 'nothing to refresh').toBe(false);
+  });
+
   it('runs the repository machine: create/list/loadDraft/saveDraft/publish/discard/delete on two axes', async () => {
     const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
     const repo = new ContentRepository(transport);
