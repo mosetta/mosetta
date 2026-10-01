@@ -3,8 +3,8 @@
 // so a public page makes no request of its own (it may be served through a foreign proxy). At
 // render it narrows them to the category the reader chose (`?category=`), caps them, and leads
 // each to its article in the reader's language.
-import { defineComponentModule, useHrefBuilder, useIsPreviewMode, useLanguages, useRoute, useSettings, useStyler } from '@mosetta/react';
-import { IArticleListSettings } from './articleListCommon';
+import { defineComponentModule, useHrefBuilder, useIsPreviewMode, useLanguages, useRoute, useSettings, useShippedSettings, useStyler } from '@mosetta/react';
+import { entryIn, IArticleListSettings } from './articleListCommon';
 import './articleList.styles.css';
 
 const formatDate = (iso: string, lang: string): string => {
@@ -28,8 +28,11 @@ export default defineComponentModule<IArticleListSettings>({
     const preview = useIsPreviewMode();
     const lang = useLanguages().current;
     const hrefOf = useHrefBuilder();
+    // a reader gets the words of their language only; the editor's preview switches languages live
+    useShippedSettings<IArticleListSettings>((settings) => (preview ? settings : { ...settings, entries: (settings.entries ?? []).map((e) => entryIn(e, lang)) }));
     const category = filterByCategory !== false ? route?.search?.category ?? '' : '';
     const shown = entries
+      .map((e) => entryIn(e, lang))
       .filter((e) => !category || e.category === category)
       .slice(0, limit > 0 ? limit : entries.length);
     if (!shown.length) {

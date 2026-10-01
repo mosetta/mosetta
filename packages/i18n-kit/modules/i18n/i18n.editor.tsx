@@ -3,8 +3,10 @@
 //   editor's view of this provider; every text bound to i18n shows and writes that language, in
 //   the forms and in the preview.
 // - `settings` — the block's own form: the original language, what is still untranslated per
-//   language, and "Translate": every text a block on the page declares translatable is linked to
-//   this block, and the missing languages are filled by the host's translator.
+//   language, the author's notes for the translator, and "Translate": every text a block on the
+//   page declares translatable is linked to this block, and the missing languages — the page's
+//   own title and description among them — are filled by the host's translator. The translator
+//   gets the strings in the page's order, each with what shows it, and what the page is about.
 import { useState } from 'react';
 import {
   BlockInspector,
@@ -17,7 +19,7 @@ import {
 } from '@mosetta/react';
 import { editorForm, Text } from '@mosetta/ui';
 import { parseLanguages, TRANSLATE_PATH } from '@mosetta/content/i18n';
-import type { ITranslateResponse } from '@mosetta/content/i18n';
+import type { ITranslateContext, ITranslateItem, ITranslateResponse } from '@mosetta/content/i18n';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
@@ -48,21 +50,50 @@ function LanguageSwitch() {
   );
 }
 
-async function translateBatch(from: string, to: string, texts: readonly string[]): Promise<string[]> {
+/** the page's own words a translation fills, with what they are to a reader */
+const META_WORDS = [
+  { word: 'title', role: 'page title (the browser tab, search results, article lists)' },
+  { word: 'description', role: 'page description (search results, article lists, share cards)' },
+] as const;
+
+type TMetaWord = (typeof META_WORDS)[number]['word'];
+
+/** one string of a language's translation: a value of this block, or a word of the page's meta */
+interface IWork {
+  readonly target: { readonly key: string } | { readonly word: TMetaWord };
+  readonly text: string;
+  readonly role?: string;
+}
+
+async function translateBatch(from: string, to: string, work: readonly IWork[], context: ITranslateContext): Promise<string[]> {
+  const items: ITranslateItem[] = work.map(({ text, role }, i) => ({ id: String(i), text, ...(role ? { role } : {}) }));
   const res = await fetch(TRANSLATE_PATH, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ from, to, items: texts.map((text, i) => ({ id: String(i), text })) }),
+    body: JSON.stringify({ from, to, items, context }),
   });
   const body = (await res.json().catch(() => null)) as (ITranslateResponse & { error?: { code?: string; message?: string } }) | null;
   if (!res.ok || !body || !Array.isArray(body.items)) throw new Error(body?.error?.message ?? body?.error?.code ?? `translate: ${res.status}`);
-  const out: string[] = new Array<string>(texts.length).fill('');
+  const out: string[] = new Array<string>(work.length).fill('');
   for (const item of body.items as readonly { id: unknown; text: unknown }[]) {
     const at = Number(item.id);
     if (Number.isInteger(at) && typeof item.text === 'string') out[at] = item.text;
   }
   return out;
+}
+
+type TPage = NonNullable<ReturnType<NonNullable<ReturnType<typeof useProviderScope>>['page']>>;
+
+/** the page's words with an original but nothing in `lang` */
+const metaMissingIn = (page: TPage | null, lang: string): TMetaWord[] => (page
+  ? META_WORDS.map((m) => m.word).filter((word) => page.meta[word]?.trim() && !page.meta.i18n?.[lang]?.[word]?.trim())
+  : []);
+
+/** what the translator is told about the page as a whole */
+function contextOf(page: TPage | null, instructions: string | undefined): ITranslateContext {
+  const about = page ? [page.meta.title ? `Title: ${page.meta.title}` : '', page.meta.description ? `Description: ${page.meta.description}` : ''].filter(Boolean).join('\n') : '';
+  return { ...(about ? { page: about } : {}), ...(instructions?.trim() ? { instructions: instructions.trim() } : {}) };
 }
 
 function I18nForm() {
@@ -72,6 +103,7 @@ function I18nForm() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const keys = scope?.usedKeys() ?? [];
+  const page = scope?.page() ?? null;
   const targets = languages.filter((l) => l !== draft.defaultLanguage);
 
   const translate = async () => {
@@ -82,17 +114,27 @@ function I18nForm() {
       const node = scope.node();
       const linked = await scope.bindScope();
       const settings = scope.settings() as unknown as II18nSettings;
-      const used = scope.usedKeys();
+      // the page's order, each key with what shows it; a host that tells no order still lists the keys
+      const outline = scope.outline();
+      const ordered = outline.length ? outline : scope.usedKeys().map((key) => ({ key, role: '' }));
+      const roleOf = new Map(ordered.map((e) => [e.key, e.role]));
+      const pageNow = scope.page();
+      const context = contextOf(pageNow, settings.instructions);
       const filled: Record<string, Record<string, string>> = {};
+      const words: Record<string, Partial<Record<TMetaWord, string>>> = {};
       let done = 0;
       for (const lang of targets) {
-        const todo = missingIn(settings, used, lang);
-        for (let at = 0; at < todo.length; at += BATCH) {
-          const batch = todo.slice(at, at + BATCH);
-          const texts = await translateBatch(settings.defaultLanguage, lang, batch.map((key) => settings.values[key][settings.defaultLanguage]));
-          batch.forEach((key, i) => {
+        const work: IWork[] = [
+          ...metaMissingIn(pageNow, lang).map((word) => ({ target: { word }, text: pageNow!.meta[word]!, role: META_WORDS.find((m) => m.word === word)!.role })),
+          ...missingIn(settings, ordered.map((e) => e.key), lang).map((key) => ({ target: { key }, text: settings.values[key][settings.defaultLanguage], role: roleOf.get(key) || undefined })),
+        ];
+        for (let at = 0; at < work.length; at += BATCH) {
+          const batch = work.slice(at, at + BATCH);
+          const texts = await translateBatch(settings.defaultLanguage, lang, batch, context);
+          batch.forEach(({ target }, i) => {
             if (!texts[i].trim()) return;
-            filled[key] = { ...filled[key], [lang]: texts[i] };
+            if ('key' in target) filled[target.key] = { ...filled[target.key], [lang]: texts[i] };
+            else words[lang] = { ...words[lang], [target.word]: texts[i] };
             done += 1;
           });
         }
@@ -108,7 +150,17 @@ function I18nForm() {
         const additions = Object.fromEntries(Object.entries(byLang).filter(([lang]) => !current[lang]?.trim()));
         values[key] = { ...current, ...additions };
       }
-      if (done) update({ values });
+      if (Object.keys(filled).length) update({ values });
+      // the page's words likewise: only those still empty
+      const pageLatest = scope.page();
+      if (pageLatest) {
+        const additions: Record<string, Partial<Record<TMetaWord, string>>> = {};
+        for (const [lang, byWord] of Object.entries(words)) {
+          const fresh = Object.fromEntries(Object.entries(byWord).filter(([word]) => !pageLatest.meta.i18n?.[lang]?.[word as TMetaWord]?.trim()));
+          if (Object.keys(fresh).length) additions[lang] = fresh;
+        }
+        if (Object.keys(additions).length) pageLatest.setWords(additions);
+      }
       setStatus(`${linked ? `${linked} linked, ` : ''}${done} translated`);
     } catch (e) {
       setStatus(String((e as Error)?.message ?? e));
@@ -130,7 +182,7 @@ function I18nForm() {
       </select>
       <Text size="sm">{keys.length} linked texts</Text>
       {targets.map((lang) => {
-        const missing = missingIn(draft, keys, lang).length;
+        const missing = missingIn(draft, keys, lang).length + metaMissingIn(page, lang).length;
         return (
           <div key={lang}
                className={editorForm.row}
@@ -142,6 +194,14 @@ function I18nForm() {
           </div>
         );
       })}
+      <Text size="sm">Notes for the translator</Text>
+      <textarea value={draft.instructions ?? ''}
+                rows={3}
+                data-field="instructions"
+                aria-label="Notes for the translator"
+                placeholder="What to keep in the original, the tone, the terms: “Keep the English example sentences in English.”"
+                style={{ font: 'inherit', fontSize: '13px', width: '100%', boxSizing: 'border-box', padding: '6px 10px', border: '1px solid #e4e4e7', borderRadius: '6px', background: 'transparent', resize: 'vertical' }}
+                onChange={(e) => update({ instructions: e.target.value || undefined })} />
       <button type="button"
               className={editorForm.button}
               data-test-id="i18n-translate"

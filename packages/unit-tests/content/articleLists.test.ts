@@ -14,8 +14,8 @@ const routes = [
   { pattern: '/about', name: 'about', rev: 1 },
   { pattern: '/blog/nometa', name: 'nometa', rev: 1 },
 ];
-const metas: Record<string, { title?: string; date?: string; description?: string; category?: string }> = {
-  old: { title: 'Old post', date: '2026-01-01', description: 'first' },
+const metas: Record<string, { title?: string; date?: string; description?: string; category?: string; i18n?: Record<string, { title?: string }> }> = {
+  old: { title: 'Old post', date: '2026-01-01', description: 'first', i18n: { ru: { title: 'Старый пост' } } },
   newer: { title: 'New post', date: '2026-09-01', category: 'grammar' },
 };
 const source = {
@@ -30,6 +30,12 @@ describe('articleEntries', () => {
     expect(entries[0]).toEqual({ pattern: '/blog/new', name: 'newer', title: 'New post', description: '', image: '', date: '2026-09-01', category: 'grammar' });
     expect(entries[1].category, 'no category → empty').toBe('');
     expect(entries[2].title, 'no meta → the name stands in').toBe('nometa');
+  });
+
+  it('carries the words of other languages along — the block picks the reader\'s', async () => {
+    const entries = await articleEntries({ prefix: '/blog/' }, source);
+    expect(entries[1].i18n).toEqual({ ru: { title: 'Старый пост' } });
+    expect('i18n' in entries[0], 'nothing translated → no field').toBe(false);
   });
 
   it('hands over everything under the prefix whatever the limit (the block caps after filtering); the prefix is a folder; a non-path falls back to everything but layouts', async () => {

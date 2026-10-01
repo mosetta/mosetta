@@ -3,7 +3,9 @@
 // `languages`, `defaultLanguage`); the language of a request is the first path segment when it
 // names one (`/ru/blog/x`), the default otherwise. The WORDS in each language are not here: they
 // belong to a block (a reference provider) the page places like any other, which reads the
-// request's language off the route. The translator is a host service behind a port.
+// request's language off the route — all but the page's words ABOUT itself (its meta's title and
+// description), which the head and the article lists need before any block renders: the meta
+// carries them per language. The translator is a host service behind a port.
 
 export interface ILanguages {
   /** ISO 639-1 codes, the default first */
@@ -43,20 +45,62 @@ export function languageOfPath(pathname: string, languages: ILanguages): ILangua
   return { lang, pathname: path, prefixed: named };
 }
 
-// ---- translation: the port, the wire protocol, the shared handler ----
+// ---- the page's words about itself, in a language ----
+
+interface IMetaWithWords {
+  readonly title?: string;
+  readonly description?: string;
+  readonly i18n?: Readonly<Record<string, { readonly title?: string; readonly description?: string }>>;
+}
 
 /**
- * The TRANSLATOR PORT: text in, text out, in the same order. Where the words come from is the
- * host's business (a Workers AI model, a paid API, an echo in dev) — the editor and the content
- * model never learn. Nothing of the page's structure reaches it: the strings only.
+ * The meta a reader of `lang` gets: the title and description in their language where the page
+ * has them, the original otherwise. The other languages are left out — a reader never needs them.
+ */
+export function metaInLanguage<TMeta extends IMetaWithWords>(meta: TMeta | undefined, lang: string): Omit<TMeta, 'i18n'> | undefined {
+  if (!meta) return meta;
+  const { i18n, ...own } = meta;
+  const words = i18n && typeof i18n === 'object' ? i18n[lang] : undefined;
+  if (!words || typeof words !== 'object') return own;
+  const out: Record<string, unknown> = { ...own };
+  for (const key of ['title', 'description'] as const) {
+    const word = words[key];
+    if (typeof word === 'string' && word.trim()) out[key] = word;
+  }
+  return out as Omit<TMeta, 'i18n'>;
+}
+
+// ---- translation: the port, the wire protocol, the shared handler ----
+
+/** one string to translate, and what it is on the page */
+export interface ITranslateSegment {
+  readonly text: string;
+  /** what reads it — the block and its setting (`heading · text`, `button · text`), or `page title` */
+  readonly role?: string;
+}
+
+/** what a translator is told about the page as a whole */
+export interface ITranslateContext {
+  /** what the page is: its title and description in the original */
+  readonly page?: string;
+  /** the author's notes: what to leave untranslated, the tone, the terms */
+  readonly instructions?: string;
+}
+
+/**
+ * The TRANSLATOR PORT: the strings of one page in, the same strings translated out, in the same
+ * order. The strings come in the page's order, each with what it is on the page, together with
+ * what the page is about and the author's notes — a heading, a button and a table cell are
+ * translated differently, and an English lesson keeps its English examples. Where the words come
+ * from is the host's business (a Workers AI model, a paid API, an echo in dev).
  */
 export interface ITranslator {
-  translate(texts: readonly string[], from: string, to: string): Promise<readonly string[]>;
+  translate(segments: readonly ITranslateSegment[], from: string, to: string, context: ITranslateContext): Promise<readonly string[]>;
 }
 
 /** dev's translator: marks the string with the target language, so a "translation" is visibly one */
 export const echoTranslator: ITranslator = {
-  translate: (texts, _from, to) => Promise.resolve(texts.map((text) => `[${to}] ${text}`)),
+  translate: (segments, _from, to) => Promise.resolve(segments.map(({ text }) => `[${to}] ${text}`)),
 };
 
 /** the host's translation endpoint — POST an ITranslateRequest, receive an ITranslateResponse */
@@ -65,20 +109,26 @@ export const TRANSLATE_PATH = '/__mosetta__/translate';
 export interface ITranslateItem {
   readonly id: string;
   readonly text: string;
+  readonly role?: string;
 }
 
 export interface ITranslateRequest {
   readonly from: string;
   readonly to: string;
+  /** in the page's order */
   readonly items: readonly ITranslateItem[];
+  readonly context?: ITranslateContext;
 }
 
 export interface ITranslateResponse {
-  readonly items: readonly ITranslateItem[];
+  readonly items: readonly { readonly id: string; readonly text: string }[];
 }
 
 export const MAX_TRANSLATE_ITEMS = 200;
 export const MAX_TRANSLATE_CHARS = 40_000;
+/** the longest role, page summary and notes the endpoint accepts */
+export const MAX_TRANSLATE_ROLE = 200;
+export const MAX_TRANSLATE_CONTEXT = 4000;
 
 const jsonResponse = (body: unknown, status: number): Response => new Response(JSON.stringify(body), {
   status,
@@ -106,11 +156,18 @@ export async function handleTranslate(request: Request, translator: ITranslator 
   const items: readonly ITranslateItem[] = Array.isArray(body.items) ? (body.items as ITranslateItem[]) : [];
   if (!items.length || items.length > MAX_TRANSLATE_ITEMS
     || items.some((i) => !i || typeof i.id !== 'string' || typeof i.text !== 'string' || !i.text.trim())
+    || items.some((i) => i.role !== undefined && (typeof i.role !== 'string' || i.role.length > MAX_TRANSLATE_ROLE))
     || items.reduce((n, i) => n + i.text.length, 0) > MAX_TRANSLATE_CHARS) {
     return jsonResponse({ error: { code: 'BAD_ITEMS' } }, 400);
   }
+  const raw = (body.context ?? {}) as Record<string, unknown>;
+  const contextText = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
+  const context: ITranslateContext = { page: contextText(raw.page), instructions: contextText(raw.instructions) };
+  if ((context.page?.length ?? 0) > MAX_TRANSLATE_CONTEXT || (context.instructions?.length ?? 0) > MAX_TRANSLATE_CONTEXT) {
+    return jsonResponse({ error: { code: 'BAD_CONTEXT' } }, 400);
+  }
   try {
-    const texts = await translator.translate(items.map((i) => i.text), from, to);
+    const texts = await translator.translate(items.map((i) => ({ text: i.text, ...(i.role ? { role: i.role } : {}) })), from, to, context);
     if (texts.length !== items.length) throw new Error(`translator answered ${texts.length} of ${items.length}`);
     const answer: ITranslateResponse = { items: items.map((item, i) => ({ id: item.id, text: texts[i] })) };
     return jsonResponse(answer, 200);

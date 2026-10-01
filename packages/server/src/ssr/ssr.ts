@@ -18,12 +18,13 @@
 import { requestedEditorBridge, withEditorBridge } from '../editorBridge';
 import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
 import { CONFIG_PATH, versionPath } from '@mosetta/content/paths';
-import { DEFAULT_LANGUAGES, languageOfPath, parseLanguages } from '@mosetta/content/i18n';
+import { DEFAULT_LANGUAGES, languageOfPath, metaInLanguage, parseLanguages } from '@mosetta/content/i18n';
 import type { ILanguages } from '@mosetta/content/i18n';
 import { matchPattern, parsePattern } from '../Router';
 import type { IRouteMatch } from '@mosetta/core';
 import { contentPrefabLoader, expandUnits, prefabAsPage, prefabLoader, projectNamespaceOf } from '@mosetta/content/units';
 import { enrichArticleLists } from '@mosetta/content/articleLists';
+import type { IPageMeta } from '@mosetta/content/articleLists';
 import { parsePublishedKey, PUBLISHED_PREFIX } from '@mosetta/content/paths';
 import type { IModuleTreeNodeDoc, IPrefabDoc, IUnitRef, IUnitSource } from '@mosetta/content/units';
 import { collectBrowserBoot, catalogOf, catalogSlice, graphOf } from '../scriptEntries';
@@ -370,16 +371,19 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         const languages = env.LANGUAGES ?? DEFAULT_LANGUAGES;
         const url = new URL(request.url);
         const route = routeOf(page.pattern, url, languages);
+        const lang = route.lang ?? languages.defaultLanguage;
+        // the page's words about itself in the reader's language — the head and the shipped envelope alike
+        const meta = metaInLanguage((page as { meta?: IPageMeta }).meta, lang);
         const seo = seoHeadTags({
           publicOrigin: publicOriginOf(request),
           pathname: languageOfPath(url.pathname, languages).pathname,
-          lang: route.lang ?? languages.defaultLanguage,
+          lang,
           languages,
-          meta: (page as { meta?: Record<string, never> }).meta,
+          meta,
           preview: false,
         });
         const shellOf = (ssrRendered: boolean): IShellOptions => ({
-          envelope: { ...page, route, hostBase: base, ssrRendered, catalog: slice },
+          envelope: { ...page, meta, route, hostBase: base, ssrRendered, catalog: slice },
           preview: false,
           seo,
           boot,
@@ -472,7 +476,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       const doc = bridgeId ? withEditorBridge(stored, bridgeId) : stored;
       const { boot: previewBoot, slice: previewSlice } = bootOf(doc); // the DOC is per-request
       const previewShell = (ssrRendered: boolean): IShellOptions => ({
-        envelope: { ...doc, route, hostBase: base, ssrRendered, catalog: previewSlice },
+        envelope: { ...doc, meta: metaInLanguage((doc as { meta?: IPageMeta }).meta, route.lang ?? languages.defaultLanguage), route, hostBase: base, ssrRendered, catalog: previewSlice },
         preview: true, boot: previewBoot, app: null,
         seo: seoHeadTags({ publicOrigin: '', pathname: '/', lang: '', languages, meta: undefined, preview: true }),
       });

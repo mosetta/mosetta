@@ -45,13 +45,17 @@ export function createContentSchemas(z: typeof Z) {
   }));
 
   // what a page says about itself (head tags, list entries): declared so a save keeps it
-  const pageMeta = z.object({
+  const metaWords = {
     title: z.string().max(300).optional(),
     description: z.string().max(1000).optional(),
+  };
+  const pageMeta = z.object({
+    ...metaWords,
     image: z.string().max(2000).optional(),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD').optional(),
     noindex: z.boolean().optional(),
     category: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,47}$/, 'category: lowercase letters, digits, - and _').optional(),
+    i18n: z.record(z.string().regex(/^[a-z]{2}(-[a-z]{2})?$/, 'a language code'), z.object(metaWords)).optional(),
   });
 
   // a prefab's open field: which block's which setting an instance sets, and what its form says

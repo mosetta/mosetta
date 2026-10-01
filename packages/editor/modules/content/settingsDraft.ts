@@ -9,6 +9,7 @@
 // identity while nothing it shows changed, as the store contract requires.
 import { DiContainer } from '@mosetta/di';
 import { editingSessionHubOf, EditingSession, findNodeDoc } from '@mosetta/content';
+import type { IPageMetaWords } from '@mosetta/content';
 import { isRefValue } from '@mosetta/runtime/client';
 import type { IRefTreeNode } from '@mosetta/runtime/client';
 import { EDITOR_VIEWS_TOKEN, SETTINGS_DRAFT_TOKEN } from '@mosetta/react';
@@ -115,6 +116,18 @@ export function ensureSettingsDraft(di: DiContainer, asking: EditingSession): vo
     usedKeys: () => {
       const { node, doc } = current();
       return node && doc ? refs.usedKeys(doc, node.id) : [];
+    },
+    outline: () => {
+      const { node, doc } = current();
+      return node && doc ? refs.outline(doc, node.id) : [];
+    },
+    pageMeta: () => {
+      const { now } = current();
+      // a prefab says nothing about itself — it has no meta to translate
+      return now.kind === 'pages' ? now.doc?.meta ?? {} : null;
+    },
+    setPageMetaWords: (byLang: Readonly<Record<string, IPageMetaWords>>) => {
+      if (current().now.kind === 'pages') session.setPageMetaWords(byLang);
     },
     node: () => current().node?.id ?? null,
   });

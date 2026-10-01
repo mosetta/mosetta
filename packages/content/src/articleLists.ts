@@ -22,6 +22,8 @@ export interface IArticleEntry {
   readonly image: string;
   readonly date: string;
   readonly category: string;
+  /** the title and description in the project's other languages — the block shows the reader's */
+  readonly i18n?: IPageMeta['i18n'];
 }
 
 export interface IArticleSource {
@@ -51,6 +53,7 @@ export async function articleEntries(settings: Record<string, unknown> | undefin
       image: meta.image ?? '',
       date: meta.date ?? '',
       category: meta.category ?? '',
+      ...(meta.i18n && typeof meta.i18n === 'object' && Object.keys(meta.i18n).length ? { i18n: meta.i18n } : {}),
     });
   }
   entries.sort((a, b) => (a.date === b.date ? a.title.localeCompare(b.title) : b.date.localeCompare(a.date)));

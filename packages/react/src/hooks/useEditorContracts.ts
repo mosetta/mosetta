@@ -6,7 +6,7 @@ import { PARENT_DI_TOKEN } from '@mosetta/runtime/client';
 import { useDi } from './di';
 import { useSettings } from './NodeContext';
 import { SETTINGS_DRAFT_TOKEN } from './useSettingsDraft';
-import type { IFieldBinding, ISettingsDraftContract } from './useSettingsDraft';
+import type { IFieldBinding, IPageMetaShape, IPageMetaWordsShape, IScopeEntry, ISettingsDraftContract } from './useSettingsDraft';
 
 // What a workbench exposes to the editor facets it mounts, beside the settings draft — each a
 // named token in the workbench's own container, read through the parent door, each optional:
@@ -58,12 +58,27 @@ export interface IProviderScope {
   settings(): Record<string, unknown>;
   /** the node the draft is about now; a long operation stops when the author picked another */
   node(): string | null;
+  /** the referenced keys in the page's order, each with what reads it; empty when the host tells nothing */
+  outline(): readonly IScopeEntry[];
+  /** the PAGE around the provider: its meta and the way to write its words in other languages; null — no page (a prefab) */
+  page(): { meta: IPageMetaShape; setWords(byLang: Readonly<Record<string, IPageMetaWordsShape>>): void } | null;
 }
 
 export function useProviderScope(): IProviderScope | null {
   const contract = useDraftContract();
   if (!contract?.bindScope || !contract.usedKeys || !contract.node) return null;
-  return { bindScope: contract.bindScope, usedKeys: contract.usedKeys, settings: contract.snapshot, node: contract.node };
+  const { pageMeta, setPageMetaWords } = contract;
+  return {
+    bindScope: contract.bindScope,
+    usedKeys: contract.usedKeys,
+    settings: contract.snapshot,
+    node: contract.node,
+    outline: () => contract.outline?.() ?? [],
+    page: () => {
+      const meta = pageMeta?.() ?? null;
+      return meta && setPageMetaWords ? { meta, setWords: setPageMetaWords } : null;
+    },
+  };
 }
 
 /**

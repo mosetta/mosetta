@@ -10,6 +10,19 @@ export interface IArticleListEntry {
   readonly date: string;
   /** the category the article names in its meta — '' when none */
   readonly category?: string;
+  /** the title and description in other languages, by language code */
+  readonly i18n?: Readonly<Record<string, { readonly title?: string; readonly description?: string }>>;
+}
+
+/** the entry as a reader of `lang` sees it: their language's words where the article has them */
+export function entryIn(entry: IArticleListEntry, lang: string): IArticleListEntry {
+  const { i18n, ...own } = entry;
+  const words = i18n?.[lang];
+  return {
+    ...own,
+    ...(words?.title?.trim() ? { title: words.title } : {}),
+    ...(words?.description?.trim() ? { description: words.description } : {}),
+  };
 }
 
 export interface IArticleListSettings {

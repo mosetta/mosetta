@@ -13,6 +13,7 @@ import {
   IPageDoc,
   PAGE_HISTORY_LIMIT,
   IPageMeta,
+  IPageMetaWords,
   IPrefabField,
 } from './model';
 
@@ -232,11 +233,27 @@ function transformNode(
 
 /** the meta with the patch merged; an emptied field (or a flag turned off) leaves the doc */
 function mergeMeta(meta: IPageMeta, patch: Partial<IPageMeta>): IPageMeta {
-  const merged: Record<string, string | true> = {};
+  const merged: Record<string, unknown> = {};
   for (const [key, value] of Object.entries({ ...meta, ...patch })) {
-    if ((typeof value === 'string' && value !== '') || value === true) merged[key] = value;
+    if (key === 'i18n') {
+      if (value && typeof value === 'object' && Object.keys(value).length) merged[key] = value;
+    } else if ((typeof value === 'string' && value !== '') || value === true) merged[key] = value;
   }
   return merged;
+}
+
+/** the meta with `lang`'s words merged in; an emptied word, then an empty language, leaves the doc */
+function mergeMetaWords(meta: IPageMeta, byLang: Readonly<Record<string, IPageMetaWords>>): IPageMeta {
+  const i18n: Record<string, IPageMetaWords> = { ...meta.i18n };
+  for (const [lang, patch] of Object.entries(byLang)) {
+    const words: Record<string, string> = {};
+    for (const [key, value] of Object.entries({ ...i18n[lang], ...patch })) {
+      if ((key === 'title' || key === 'description') && typeof value === 'string' && value !== '') words[key] = value;
+    }
+    if (Object.keys(words).length) i18n[lang] = words;
+    else delete i18n[lang];
+  }
+  return mergeMeta(meta, { i18n });
 }
 
 /** the doc with this meta; an empty meta leaves the doc */
@@ -640,6 +657,16 @@ export class EditingSession {
     const { doc } = this.state;
     if (!doc) return;
     this.mutate({ type: 'settings', nodeId: doc.id }, withMeta(doc, mergeMeta(doc.meta ?? {}, patch)));
+  }
+
+  /**
+   * The page's title and description in other languages, by language code — one undoable step for
+   * all of them (a translation fills several at once). An emptied word reads the original again.
+   */
+  setPageMetaWords(byLang: Readonly<Record<string, IPageMetaWords>>): void {
+    const { doc } = this.state;
+    if (!doc || !Object.keys(byLang).length) return;
+    this.mutate({ type: 'settings', nodeId: doc.id }, withMeta(doc, mergeMetaWords(doc.meta ?? {}, byLang)));
   }
 
   /**

@@ -280,6 +280,29 @@ export class RefsEditing {
     return { patches, bound };
   }
 
+  /**
+   * The keys of `providerId`'s values its scope references, in the page's order, each with WHAT
+   * reads it — the block and its setting (`heading · text`, `button · text`): what a translator
+   * needs to know about a string besides the string.
+   */
+  outline(doc: IRefTreeNode, providerId: string): { key: string; role: string }[] {
+    const provider = this.providerAt(doc, providerId);
+    if (!provider) return [];
+    const roles = new Map<string, string[]>();
+    for (const node of this.scopeOf(doc, provider.node, provider.name)) {
+      const block = /_n_(.+?)_v_/.exec(node.reference)?.[1] ?? 'block';
+      for (const [field, value] of Object.entries(node.settings ?? {})) {
+        const parsed = isRefValue(value) ? parseRef(value.$ref) : null;
+        if (parsed?.name !== provider.name) continue;
+        const role = `${block} · ${field}`;
+        const known = roles.get(parsed.key);
+        if (!known) roles.set(parsed.key, [role]);
+        else if (!known.includes(role)) known.push(role);
+      }
+    }
+    return [...roles].map(([key, list]) => ({ key, role: list.join(', ') }));
+  }
+
   /** the keys of `providerId`'s values that some node in its scope references */
   usedKeys(doc: IRefTreeNode, providerId: string): string[] {
     const provider = this.providerAt(doc, providerId);

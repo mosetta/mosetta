@@ -28,6 +28,24 @@ export interface IFieldBinding {
  * provider writes through to the provider — a form edits values, never references. The optional
  * members are the reference-aware part; a host that knows no references leaves them out.
  */
+/** a key a provider's scope references, and what reads it */
+export interface IScopeEntry {
+  readonly key: string;
+  /** the block and its setting: `heading · text` */
+  readonly role: string;
+}
+
+/** a page's words about itself, in one language */
+export interface IPageMetaWordsShape {
+  readonly title?: string;
+  readonly description?: string;
+}
+
+/** what a provider's form may read of the page's meta */
+export interface IPageMetaShape extends IPageMetaWordsShape {
+  readonly i18n?: Readonly<Record<string, IPageMetaWordsShape>>;
+}
+
 export interface ISettingsDraftContract<TSettings = Record<string, unknown>> {
   snapshot(): TSettings;
   subscribe(listener: () => void): () => void;
@@ -47,6 +65,15 @@ export interface ISettingsDraftContract<TSettings = Record<string, unknown>> {
   bindScope?(): Promise<number>;
   /** for a PROVIDER's own form: the keys of its values that some block in its scope references */
   usedKeys?(): readonly string[];
+  /**
+   * For a PROVIDER's own form: the keys its scope references, in the page's order, each with what
+   * reads it (`heading · text`) — what a translator is told about each string
+   */
+  outline?(): readonly IScopeEntry[];
+  /** the meta of the page being edited — null when the document is no page (a prefab) */
+  pageMeta?(): IPageMetaShape | null;
+  /** the page's title and description in other languages, by language code — one undoable step */
+  setPageMetaWords?(byLang: Readonly<Record<string, IPageMetaWordsShape>>): void;
   /** the id of the node the draft is about right now — a long operation checks it did not move */
   node?(): string | null;
 }

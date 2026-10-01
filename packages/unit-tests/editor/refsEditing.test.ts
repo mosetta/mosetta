@@ -65,6 +65,19 @@ describe('RefsEditing', () => {
     expect(patches[1]).toEqual({ nodeId: 'text', patch: { text: { $ref: 'i18n/t1' } } });
     expect(refs.usedKeys(doc({ text: { $ref: 'i18n/t1' } }, { t1: { en: 'Hello' }, t9: { en: 'gone' } }), 'i18n')).toEqual(['t1']);
   });
+
+  it('the outline lists the referenced keys in the page\'s order, each with the block and setting that read it', () => {
+    const tree: IRefTreeNode = {
+      id: 'root',
+      reference: BOX,
+      children: [
+        { id: 'i18n', reference: I18N, settings: { defaultLanguage: 'en', values: {} }, children: [] },
+        { id: 'a', reference: TEXT, settings: { text: { $ref: 'i18n/t2' } }, children: [] },
+        { id: 'box', reference: BOX, settings: { label: { $ref: 'i18n/t1' } }, children: [{ id: 'b', reference: TEXT, settings: { text: { $ref: 'i18n/t2' } }, children: [] }] },
+      ],
+    };
+    expect(refs.outline(tree, 'i18n')).toEqual([{ key: 't2', role: 'text · text' }, { key: 't1', role: 'stack · label' }]);
+  });
 });
 
 describe('the reference picker', () => {

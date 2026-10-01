@@ -11,6 +11,8 @@ export interface II18nSettings {
   readonly defaultLanguage: string;
   /** key → language → text */
   readonly values: Readonly<Record<string, TByLanguage>>;
+  /** the author's notes for the translator: what to keep in the original, the tone, the terms */
+  readonly instructions?: string;
 }
 
 /** the editor's view of this provider: which language the author is editing (absent — the original) */

@@ -135,6 +135,17 @@ export interface IPageMeta {
   readonly category?: string;
   /** kept out of search engines: `robots: noindex` in the head, left out of the sitemap */
   readonly noindex?: boolean;
+  /**
+   * The words in the project's other languages, by language code: a reader of `/ru/…` gets the
+   * Russian title and description, a field left out reads the original
+   */
+  readonly i18n?: Readonly<Record<string, IPageMetaWords>>;
+}
+
+/** the part of a page's meta that is words — what a translation gives in another language */
+export interface IPageMetaWords {
+  readonly title?: string;
+  readonly description?: string;
 }
 
 /** a setting of one of a prefab's blocks each instance sets for itself */

@@ -17,12 +17,13 @@ import type { DiContainer } from '@mosetta/di';
 import { useComponent, useDi } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EditingSession, findNodeDoc, unitOf } from '@mosetta/content';
-import type { ICatalogEntry, IEditingState } from '@mosetta/content';
+import type { ICatalogEntry, IEditingState, IPageMeta } from '@mosetta/content';
+import { parseLanguages } from '@mosetta/content/i18n';
 import { isRefValue, parseRef } from '@mosetta/runtime/client';
 import type { IRefTreeNode } from '@mosetta/runtime/client';
 import './workbenchScale.css';
 import './nodeSettings.css';
-import { listComponentsToken } from './contentCommon';
+import { listComponentsToken, projectConfigToken } from './contentCommon';
 import { ensureEditorViews, ensureSettingsDraft } from './settingsDraft';
 import { useFeedProjectConfig } from './projectConfig';
 import { formRootOf } from './formRoot';
@@ -38,37 +39,74 @@ import { useFeedThemeVariables } from './themeVariables';
 /**
  * The page's own words: title, description, cover and date. They ride in the document (versioned
  * with it), feed the head, the article lists and the share card. A field emptied leaves the doc.
+ * A project of several languages gets a language picker: in another language only the WORDS are
+ * edited (the title and description a reader of that language gets — the original shows through
+ * where one is empty); the cover, the date and the rest are the page's in every language.
  */
-function PageMetaForm({ session, meta }: { session: EditingSession; meta: Record<string, string | boolean> }) {
-  const field = (key: 'title' | 'description' | 'image' | 'date' | 'category', label: string, placeholder: string, type = 'text') => (
-    <label className="settings__meta-field">
-      <span className="settings__meta-label">{label}</span>
-      <input className="settings__meta-input"
-             type={type}
-             data-test-id={`settings-meta-${key}`}
-             data-field={key}
-             value={typeof meta[key] === 'string' ? meta[key] : ''}
-             placeholder={placeholder}
-             onChange={(e) => session.setPageMeta({ [key]: e.target.value })} />
-    </label>
-  );
+function PageMetaForm({ session, meta }: { session: EditingSession; meta: IPageMeta }) {
+  const config = useServerAction({ token: projectConfigToken, input: {} });
+  const { languages, defaultLanguage } = parseLanguages(config.isSuccess() && config.serverData.ok ? config.serverData.config : null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const lang = picked && picked !== defaultLanguage && languages.includes(picked) ? picked : null;
+  const words = lang ? meta.i18n?.[lang] ?? {} : null;
+  const field = (key: 'title' | 'description' | 'image' | 'date' | 'category', label: string, placeholder: string, type = 'text') => {
+    const own = meta[key];
+    const value = words ? words[key as 'title' | 'description'] : own;
+    return (
+      <label className="settings__meta-field">
+        <span className="settings__meta-label">{label}</span>
+        <input className="settings__meta-input"
+               type={type}
+               data-test-id={`settings-meta-${key}`}
+               data-field={key}
+               value={typeof value === 'string' ? value : ''}
+               // in a translation the original shows through — what the reader gets while it is empty
+               placeholder={words && typeof own === 'string' && own ? own : placeholder}
+               onChange={(e) => (lang
+                 ? session.setPageMetaWords({ [lang]: { [key]: e.target.value } })
+                 : session.setPageMeta({ [key]: e.target.value }))} />
+      </label>
+    );
+  };
   return (
     <div className="settings__meta"
-         data-test-id="settings-meta">
+         data-test-id="settings-meta"
+         data-meta-lang={lang ?? defaultLanguage}>
       <div className="settings__target">Page</div>
+      {languages.length > 1 ? (
+        <div className="settings__lang">
+          <select className="settings__lang-select"
+                  aria-label="Language of the page's words"
+                  data-test-id="settings-meta-lang"
+                  value={lang ?? ''}
+                  onChange={(e) => setPicked(e.target.value || null)}>
+            <option value="">{`${defaultLanguage} · original`}</option>
+            {languages.filter((l) => l !== defaultLanguage).map((l) => (
+              <option key={l}
+                      value={l}>{`${l}${meta.i18n?.[l] ? '' : ' · not translated'}`}</option>
+            ))}
+          </select>
+        </div>
+      ) : null}
       {field('title', 'Title', 'what the tab and the list show')}
       {field('description', 'Description', 'one or two sentences')}
-      {field('image', 'Cover image URL', 'https://…')}
-      {field('date', 'Date', '', 'date')}
-      {field('category', 'Category', 'a key: english_grammar')}
-      <label className="settings__meta-flag"
-             data-tooltip="Search engines will not show this page: it gets robots noindex and stays out of the sitemap">
-        <input type="checkbox"
-               data-test-id="settings-meta-noindex"
-               checked={meta.noindex === true}
-               onChange={(e) => session.setPageMeta({ noindex: e.target.checked })} />
-        <span className="settings__meta-label">Hide from search engines</span>
-      </label>
+      {lang ? (
+        <span className="settings__meta-label">The cover, the date and the category are the same in every language</span>
+      ) : (
+        <>
+          {field('image', 'Cover image URL', 'https://…')}
+          {field('date', 'Date', '', 'date')}
+          {field('category', 'Category', 'a key: english_grammar')}
+          <label className="settings__meta-flag"
+                 data-tooltip="Search engines will not show this page: it gets robots noindex and stays out of the sitemap">
+            <input type="checkbox"
+                   data-test-id="settings-meta-noindex"
+                   checked={meta.noindex === true}
+                   onChange={(e) => session.setPageMeta({ noindex: e.target.checked })} />
+            <span className="settings__meta-label">Hide from search engines</span>
+          </label>
+        </>
+      )}
     </div>
   );
 }
@@ -400,7 +438,7 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
            data-settings-draft={anchorDraft}>
         {ssrToggle}
         <PageMetaForm session={session}
-                      meta={(state.doc as { meta?: Record<string, string | boolean> }).meta ?? {}} />
+                      meta={state.doc.meta ?? {}} />
       </div>
     );
   }

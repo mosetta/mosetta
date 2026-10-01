@@ -1252,3 +1252,22 @@ describe('EditingSession: a prefab is open', () => {
     expect(session.snapshot().kind).toBe('pages');
   });
 });
+
+describe('EditingSession: the page\'s words in other languages', () => {
+  it('merges per language, keeps the original meta, and an emptied word — then language — leaves the doc', () => {
+    const session = new EditingSession();
+    session.openPage('home', 'draft-abcdef', { ...page([]), meta: { title: 'Tenses', date: '2026-01-01' } });
+    session.setPageMetaWords({ ru: { title: 'Времена', description: 'Урок' }, es: { title: 'Tiempos' } });
+    expect(session.snapshot().doc?.meta).toEqual({
+      title: 'Tenses',
+      date: '2026-01-01',
+      i18n: { ru: { title: 'Времена', description: 'Урок' }, es: { title: 'Tiempos' } },
+    });
+    session.setPageMeta({ title: 'Tenses!' });
+    expect(session.snapshot().doc?.meta?.i18n?.ru?.title, 'an edit of the original keeps the translations').toBe('Времена');
+    session.setPageMetaWords({ es: { title: '' }, ru: { description: '' } });
+    expect(session.snapshot().doc?.meta?.i18n).toEqual({ ru: { title: 'Времена' } });
+    session.setPageMetaWords({ ru: { title: '' } });
+    expect('i18n' in (session.snapshot().doc?.meta ?? {})).toBe(false);
+  });
+});
