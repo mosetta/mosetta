@@ -9,7 +9,6 @@
   --dui-text-sm: 0.875rem;
   --dui-text-sm--line-height: calc(1.25 / 0.875);
   --dui-font-weight-medium: 500;
-  --dui-radius-md: 0.375rem;
   --dui-default-transition-duration: 150ms;
   --dui-default-transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
@@ -44,7 +43,7 @@
   gap: calc(var(--dui-spacing) * 2);
 }
 .dui\:rounded-md {
-  border-radius: var(--dui-radius-md);
+  border-radius: calc(var(--dui-radius) - 2px);
 }
 .dui\:border {
   border-style: var(--tw-border-style);

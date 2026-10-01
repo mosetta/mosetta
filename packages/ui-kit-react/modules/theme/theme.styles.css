@@ -1,26 +1,79 @@
+/* the theme's element renders no box: its children lay out as if it were not there, and inherit
+   the variables (and the text colour and font) it carries */
 .ui-theme {
-  display: inline-flex;
+  display: contents;
+}
+
+/* the form: a row of theme tabs, the theme's own fields, the variables with this theme's values */
+.ui-theme-editor__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ui-theme-editor__tab {
+  padding: 4px 10px;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ui-theme-editor__tab[aria-selected='true'] {
+  border-color: #18181b;
+  background: #18181b;
+  color: #fafafa;
+}
+
+.ui-theme-editor__variable {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
-  border: 1px dashed #d4d4d8;
-  border-radius: 8px;
+  padding: 6px 0;
+  border-top: 1px solid #f4f4f5;
+}
+
+.ui-theme-editor__name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ui-theme-editor__key {
+  overflow: hidden;
   color: #71717a;
-  font: 12px/1 ui-sans-serif, system-ui, sans-serif;
+  font: 11px/1.4 ui-monospace, monospace;
+  text-overflow: ellipsis;
 }
 
-.ui-theme-label {
-  margin-right: 2px;
+.ui-theme-editor__value {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
 }
 
-.ui-theme-swatch {
-  width: 14px;
-  height: 14px;
-  border: 1px solid rgb(0 0 0 / 10%);
-  border-radius: 4px;
+.ui-theme-editor__swatch {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+  cursor: pointer;
 }
 
-.ui-theme-font {
-  color: #27272a;
-  font-size: 14px;
+.ui-theme-editor__flag {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.ui-theme-editor__hint {
+  color: #71717a;
+  font-size: 12px;
 }

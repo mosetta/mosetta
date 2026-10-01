@@ -72,7 +72,7 @@ function PropertyInput({ property, value, onChange }: { property: IStyleProperty
       )}
       <input className={field}
              value={value}
-             placeholder={property.placeholder ?? (property.input === 'color' ? '#1b1f33 or var(--theme-color-ink)' : '')}
+             placeholder={property.placeholder ?? (property.input === 'color' ? '#1b1f33 or var(--theme-accent)' : '')}
              spellCheck={false}
              data-style-field={property.name}
              onChange={(e) => onChange(e.target.value)} />

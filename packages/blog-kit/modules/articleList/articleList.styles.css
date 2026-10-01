@@ -19,7 +19,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid #e4e4e7;
+  border: 1px solid var(--theme-border, #e4e4e7);
   border-radius: 12px;
 }
 
@@ -73,13 +73,13 @@
 }
 
 .blog-card__date {
-  color: #71717a;
+  color: var(--theme-muted-text, #71717a);
   font-size: 13px;
 }
 
 .blog-card__description {
   margin: 0;
-  color: #52525b;
+  color: var(--theme-muted-text, #52525b);
   font-size: 15px;
   line-height: 1.5;
 }

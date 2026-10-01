@@ -1,0 +1,38 @@
+/* plain controls that read the theme: they belong to whatever page they are on */
+.ui-theme-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--theme-border, #e4e4e7);
+  border-radius: var(--theme-radius, 0.5rem);
+}
+
+.ui-theme-switch__option,
+.ui-theme-switch__toggle {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: calc(var(--theme-radius, 0.5rem) - 2px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.ui-theme-switch__toggle {
+  border: 1px solid var(--theme-border, #e4e4e7);
+}
+
+.ui-theme-switch__option[aria-pressed='true'] {
+  background: var(--theme-primary, #18181b);
+  color: var(--theme-primary-text, #fafafa);
+}
+
+.ui-theme-switch__hint {
+  display: inline-block;
+  padding: 4px 8px;
+  border: 1px dashed #d4d4d8;
+  border-radius: 8px;
+  color: #71717a;
+  font: 12px/1.4 ui-sans-serif, system-ui, sans-serif;
+}

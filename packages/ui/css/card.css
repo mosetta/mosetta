@@ -8,7 +8,6 @@
   --dui-text-sm--line-height: calc(1.25 / 0.875);
   --dui-font-weight-semibold: 600;
   --dui-tracking-tight: -0.025em;
-  --dui-radius-xl: 0.75rem;
 }
 .dui\:flex {
   display: flex;
@@ -23,7 +22,7 @@
   gap: calc(var(--dui-spacing) * 1.5);
 }
 .dui\:rounded-xl {
-  border-radius: var(--dui-radius-xl);
+  border-radius: calc(var(--dui-radius) + 4px);
 }
 .dui\:border {
   border-style: var(--tw-border-style);

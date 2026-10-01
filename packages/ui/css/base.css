@@ -5,26 +5,28 @@
  * reset would pollute foreign protocol space. Components must render inside a .dui-root element. */
 
 .dui-root {
-  /* shadcn-style palette (light), dui-prefixed vars — the tailwind theme maps color utilities here */
-  --dui-background: #ffffff;
-  --dui-foreground: #09090b;
-  --dui-card: #ffffff;
-  --dui-card-foreground: #09090b;
-  --dui-primary: #18181b;
-  --dui-primary-foreground: #fafafa;
-  --dui-secondary: #f4f4f5;
-  --dui-secondary-foreground: #18181b;
-  --dui-muted: #f4f4f5;
-  --dui-muted-foreground: #71717a;
-  --dui-accent: #f4f4f5;
-  --dui-accent-foreground: #18181b;
+  /* shadcn-style palette (light), dui-prefixed vars — the tailwind theme maps color utilities here.
+     Every value comes from the THEME ROLE around the block when there is one (@mosetta/core
+     theme.ts: `--theme-<role>`), and is the kit's own look where there is none — the editor's own
+     UI wears no theme, so it never changes with the page being edited. */
+  --dui-background: var(--theme-background, #ffffff);
+  --dui-foreground: var(--theme-text, #09090b);
+  --dui-card: var(--theme-background, #ffffff);
+  --dui-card-foreground: var(--theme-text, #09090b);
+  --dui-primary: var(--theme-primary, #18181b);
+  --dui-primary-foreground: var(--theme-primary-text, #fafafa);
+  --dui-secondary: var(--theme-muted, #f4f4f5);
+  --dui-secondary-foreground: var(--theme-text, #18181b);
+  --dui-muted: var(--theme-muted, #f4f4f5);
+  --dui-muted-foreground: var(--theme-muted-text, #71717a);
+  --dui-accent: var(--theme-muted, #f4f4f5);
+  --dui-accent-foreground: var(--theme-text, #18181b);
   --dui-destructive: #dc2626;
   --dui-destructive-foreground: #fafafa;
-  --dui-border: #e4e4e7;
-  --dui-input: #e4e4e7;
-  --dui-ring: #18181b;
-  --dui-radius: 0.5rem;
-
+  --dui-border: var(--theme-border, #e4e4e7);
+  --dui-input: var(--theme-border, #e4e4e7);
+  --dui-ring: var(--theme-primary, #18181b);
+  --dui-radius: var(--theme-radius, 0.5rem);
 }
 
 /* The INHERITED defaults, at zero specificity on purpose. A protocol module has no shared
@@ -35,10 +37,17 @@
  * says otherwise, which is all a default should ever be. */
 :where(.dui-root) {
   color: var(--dui-foreground);
-  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: var(--theme-font-body, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif);
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+}
+
+/* headings take the theme's heading font — on a block that IS a heading and on one inside a block;
+ * zero weight like every default here */
+:where(.dui-root):where(h1, h2, h3, h4, h5, h6),
+:where(.dui-root) :where(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--theme-font-heading, inherit);
 }
 
 /* The mini-preflight: the subset of tailwind's reset our primitives rely on, and the SAME rule as

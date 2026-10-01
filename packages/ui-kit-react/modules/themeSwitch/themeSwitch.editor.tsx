@@ -1,0 +1,55 @@
+import { defineEditorModule, useSettingsDraft } from '@mosetta/react';
+import { defaultThemeSettings } from '@mosetta/core';
+import { editorForm, Input, StylerForm, Text } from '@mosetta/ui';
+import '@mosetta/ui/base.css';
+import '@mosetta/ui/input.css';
+import '@mosetta/ui/typography.css';
+import '@mosetta/ui/form.css';
+import '@mosetta/ui/styler.css';
+import { IThemeSwitchSettings, THEME_SWITCH_PARTS } from './themeSwitchCommon';
+
+/** siblings of the SAME distribution at the SAME version — a preview tree names full references */
+const UI = (name: string) => `_ns_mosetta-ui_t_component_n_${name}_v_0_0_1`;
+
+export default defineEditorModule({
+  // a switch outside a theme switches nothing: the specimen sits inside one
+  preview: {
+    children: [{
+      id: 'switch-theme',
+      reference: UI('theme'),
+      settings: { ...defaultThemeSettings(), followSystem: false, storageKey: 'preview' },
+      children: [{ id: 'switch', reference: UI('themeSwitch'), settings: { look: 'buttons', showSystem: true, systemLabel: 'System' }, children: [] }],
+    }],
+  },
+  Component() {
+    const { draft, update } = useSettingsDraft<IThemeSwitchSettings>();
+    return (
+      <div className="dui-root">
+        <Text size="sm">Looks like</Text>
+        <select className={editorForm.select}
+                data-field="look"
+                value={draft.look ?? 'buttons'}
+                onChange={(e) => update({ look: e.target.value === 'toggle' ? 'toggle' : 'buttons' })}>
+          <option value="buttons">a button per theme</option>
+          <option value="toggle">one button: the next theme</option>
+        </select>
+        <label className="dui:flex dui:items-center dui:gap-2 dui:text-sm">
+          <input type="checkbox"
+                 data-field="showSystem"
+                 checked={draft.showSystem !== false}
+                 onChange={(e) => update({ showSystem: e.target.checked })} />
+          Offer “as the system” (where the theme follows the system)
+        </label>
+        <Text size="sm">Its label</Text>
+        <Input value={draft.systemLabel ?? ''}
+               data-field="systemLabel"
+               placeholder="System"
+               onChange={(e) => update({ systemLabel: e.target.value })} />
+        <Text size="sm">Styles</Text>
+        <StylerForm parts={THEME_SWITCH_PARTS}
+                    value={draft.styles}
+                    onChange={(styles) => update({ styles })} />
+      </div>
+    );
+  },
+});

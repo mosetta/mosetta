@@ -22,6 +22,7 @@ export * from './hooks/useModule';
 export * from './hooks/useAddToHead';
 export * from './hooks/useShippedSettings';
 export * from './hooks/useStyler';
+export * from './hooks/useTheme';
 export * from './hooks/useHref';
 export * from './hooks/useResolvedSettings';
 export * from './hooks/useLocalStorageKey';

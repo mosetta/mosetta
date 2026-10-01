@@ -28,4 +28,9 @@
   --color-border: var(--dui-border);
   --color-input: var(--dui-input);
   --color-ring: var(--dui-ring);
+  /* corners follow the theme's radius: the defaults below are tailwind's own sizes for 0.5rem */
+  --radius-sm: calc(var(--dui-radius) - 4px);
+  --radius-md: calc(var(--dui-radius) - 2px);
+  --radius-lg: var(--dui-radius);
+  --radius-xl: calc(var(--dui-radius) + 4px);
 }

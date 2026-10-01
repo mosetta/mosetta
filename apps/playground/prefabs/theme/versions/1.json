@@ -1,0 +1,143 @@
+{
+  "root": {
+    "id": "site-theme-frame",
+    "reference": "_ns_mosetta-editor_t_component_n_page_v_0_0_1",
+    "settings": {
+      "versions": {
+        "shared": {
+          "react": {
+            "singleton": true
+          },
+          "react-dom": {
+            "singleton": true
+          },
+          "scheduler": {
+            "singleton": true
+          },
+          "@mosetta/di": {
+            "singleton": true
+          },
+          "@mosetta/runtime": {
+            "singleton": true
+          }
+        }
+      }
+    },
+    "children": [
+      {
+        "id": "site-theme",
+        "reference": "_ns_mosetta-ui_t_component_n_theme_v_0_0_1",
+        "settings": {
+          "variables": [
+            {
+              "key": "background",
+              "label": "Background",
+              "kind": "color"
+            },
+            {
+              "key": "text",
+              "label": "Text",
+              "kind": "color"
+            },
+            {
+              "key": "muted",
+              "label": "Muted surface",
+              "kind": "color"
+            },
+            {
+              "key": "muted-text",
+              "label": "Secondary text",
+              "kind": "color"
+            },
+            {
+              "key": "primary",
+              "label": "Primary",
+              "kind": "color"
+            },
+            {
+              "key": "primary-text",
+              "label": "Text on primary",
+              "kind": "color"
+            },
+            {
+              "key": "accent",
+              "label": "Accent",
+              "kind": "color"
+            },
+            {
+              "key": "border",
+              "label": "Borders",
+              "kind": "color"
+            },
+            {
+              "key": "radius",
+              "label": "Corner radius",
+              "kind": "value"
+            },
+            {
+              "key": "font-body",
+              "label": "Body font",
+              "kind": "font",
+              "google": true
+            },
+            {
+              "key": "font-heading",
+              "label": "Heading font",
+              "kind": "font",
+              "google": true
+            }
+          ],
+          "themes": [
+            {
+              "id": "light",
+              "label": "Light",
+              "scheme": "light",
+              "values": {
+                "background": "#ffffff",
+                "text": "#09090b",
+                "muted": "#f4f4f5",
+                "muted-text": "#71717a",
+                "primary": "#3730a3",
+                "primary-text": "#ffffff",
+                "accent": "#4f46e5",
+                "border": "#e4e4e7",
+                "radius": "0.75rem",
+                "font-body": "Inter",
+                "font-heading": "Bricolage Grotesque"
+              }
+            },
+            {
+              "id": "dark",
+              "label": "Dark",
+              "scheme": "dark",
+              "values": {
+                "background": "#0f0f14",
+                "text": "#f4f4f5",
+                "muted": "#1d1d24",
+                "muted-text": "#a1a1aa",
+                "primary": "#a5b4fc",
+                "primary-text": "#0f0f14",
+                "accent": "#818cf8",
+                "border": "#2e2e38",
+                "radius": "0.75rem",
+                "font-body": "Inter",
+                "font-heading": "Bricolage Grotesque"
+              }
+            }
+          ],
+          "defaultTheme": "light",
+          "followSystem": true,
+          "storageKey": "site",
+          "paintPage": true
+        },
+        "children": [
+          {
+            "id": "site-theme-body",
+            "reference": "_ns_mosetta-ui_t_component_n_outlet_v_0_0_1",
+            "children": []
+          }
+        ]
+      }
+    ]
+  }
+}

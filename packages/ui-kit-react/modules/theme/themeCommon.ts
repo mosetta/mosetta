@@ -1,3 +1,3 @@
-import type { IThemeSettings } from '@mosetta/core';
+import type { IThemeSettings, IThemeVariable, IThemeVariant } from '@mosetta/core';
 
-export type { IThemeSettings };
+export type { IThemeSettings, IThemeVariable, IThemeVariant };

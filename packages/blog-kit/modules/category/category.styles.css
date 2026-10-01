@@ -7,5 +7,5 @@
 }
 
 .blog-category[aria-current] {
-  background: rgb(0 0 0 / 6%);
+  background: var(--theme-muted, rgb(0 0 0 / 6%));
 }
