@@ -7,6 +7,7 @@
 // editor facet exists: the facet is mounted here with `placement: chrome` and the node's settings
 // as `subject`, through the same mount the settings use for forms. The blocks of the project's
 // prefabs count too — the site's theme lives in its theme prefab. The canvas knows no provider.
+// A provider brings one control per address, not per node (chromeNodes.ts).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { useComponent, useDi } from '@mosetta/react';
@@ -17,16 +18,12 @@ import { hostedPage } from '../content/mountedTree';
 import { useMountedTree } from '../content/useMountedTree';
 import { formRootOf } from '../content/formRoot';
 import { ensureRefsEditing } from '../content/refsEditing';
+import { chromeNodes } from './chromeNodes';
+import type { IChromeNode } from './chromeNodes';
 import { useProjectPrefabs } from '../content/projectPrefabs';
 
 /** whether the tools are unfolded — an arrangement of the author's, like the palette's folds */
 export const TOOLS_OPEN_KEY = 'mosetta-editor:canvas-tools-open';
-
-interface IChromeNode {
-  readonly id: string;
-  readonly reference: string;
-  readonly settings: Record<string, unknown>;
-}
 
 function ProviderChrome({ node, rootReference }: { node: IChromeNode; rootReference: string }) {
   // the node is rebuilt on every render of the tools: the mount follows what it IS
@@ -99,10 +96,11 @@ export function CanvasTools({ doc, onPageSettings, onLayout }: {
   // shares the palette's and the settings panel's cache entry — no extra request
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
   const components: readonly ICatalogEntry[] = catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.components : [];
-  const chromes = nodesWithPrefabs(doc, (reference) => project.treeOf(reference)?.doc ?? null).filter((node) => {
-    const declared = refs.declarations(node.reference);
-    return (declared?.provides || declared?.editorChrome) && components.find((c) => c.id === node.reference)?.hasEditor;
-  });
+  const chromes = chromeNodes(
+    nodesWithPrefabs(doc, (reference) => project.treeOf(reference)?.doc ?? null),
+    (reference) => refs.declarations(reference),
+    (reference) => components.find((c) => c.id === reference)?.hasEditor === true,
+  );
   // the panel grows as its controls mount: whatever opens below it follows its edge
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
