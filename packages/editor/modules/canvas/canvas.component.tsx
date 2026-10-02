@@ -32,6 +32,7 @@ import type { IPopoverContent } from './settingsPopover';
 import { InsertPopover } from './insertPopover';
 import { TooltipHost } from '../content/tooltips';
 import { placePopover } from './popoverPlacement';
+import { outOfSight, scrollWatch } from './scrollWatch';
 import { readPopoverSize, writePopoverSize, type IPopoverSize } from './popoverSize';
 import { ensureSettingsPanels } from '../content/nodeSettings';
 import { useDi, useDiOptional } from '@mosetta/react';
@@ -97,6 +98,12 @@ interface ICanvasSettings {
 }
 
 interface IPreviewLink {
+  /**
+   * The page is being scrolled: from its first move until a fresh measurement arrives (the agent
+   * measures once the page settles). Meanwhile what sits OUTSIDE the sliding layer — the settings
+   * card — stands where the page no longer is.
+   */
+  readonly scrolling: boolean;
   readonly boxes: readonly INodeBox[];
   readonly slots: readonly ISlotBox[];
   /** the previewed page's own viewport — what "the right side of the page" means */
@@ -153,6 +160,9 @@ function useRemeasureOnResize(
   }, [stage, connected, command]);
 }
 
+/** no measurement after a scroll (a cross-origin preview, a stalled agent): the scroll ends after this lull */
+const SCROLL_LULL_MS = 600;
+
 /** a slot with room takes another block; a full one offers nothing */
 const hasRoom = (slot: ISlotBox): boolean => slot.max === 'many' || slot.filled < slot.max;
 
@@ -171,6 +181,7 @@ function usePreviewLink(
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
   const [hovered, setHovered] = useState<{ id: string | null; ctrl: boolean }>({ id: null, ctrl: false });
   const [connected, setConnected] = useState(false);
+  const [scrolling, setScrolling] = useState(false);
   const portRef = useRef<MessagePort | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
@@ -189,11 +200,15 @@ function usePreviewLink(
     setViewport(null);
     setHovered({ id: null, ctrl: false });
     setConnected(false);
+    setScrolling(false);
+
+    // the page moved: scrolling until the measurement that follows it (scrollWatch.ts)
+    const scroll = scrollWatch(setScrolling, SCROLL_LULL_MS);
 
     let slid = { x: 0, y: 0 };
-    const slide = (x: number, y: number): void => {
+    const slide = (x: number, y: number): boolean => {
       const layer = overlayRef.current;
-      if (!layer || (slid.x === x && slid.y === y)) return; // nothing moved: no style to invalidate
+      if (!layer || (slid.x === x && slid.y === y)) return false; // nothing moved: no style to invalidate
       slid = { x, y };
       const { x: baseX, y: baseY } = scrollBase.current;
       // written straight to the node: a react state update per scroll event would re-render every
@@ -201,6 +216,7 @@ function usePreviewLink(
       layer.style.transform = x === baseX && y === baseY
         ? ''
         : `translate(${baseX - x}px, ${baseY - y}px)`;
+      return true;
     };
 
     /**
@@ -222,7 +238,7 @@ function usePreviewLink(
       const view = frameRef.current?.contentWindow;
       if (!view) return;
       try {
-        slide(view.scrollX, view.scrollY);
+        if (slide(view.scrollX, view.scrollY)) scroll.moved();
       } catch {
         window.cancelAnimationFrame(frameLoop); // cross-origin: the messages take over
         frameLoop = 0;
@@ -237,8 +253,10 @@ function usePreviewLink(
         setBoxes(event.boxes);
         setSlots(event.slots);
         setViewport(event.viewport);
-      } else if (event.t === 'scroll') slide(event.x, event.y);
-      else if (event.t === 'hover') {
+        scroll.settled();
+      } else if (event.t === 'scroll') {
+        if (slide(event.x, event.y)) scroll.moved();
+      } else if (event.t === 'hover') {
         setHovered({ id: event.nodeId, ctrl: event.ctrl ?? false });
         hoverRef.current(event.nodeId);
       } else pickRef.current(event.nodeId, event.ctrl ?? false);
@@ -273,6 +291,7 @@ function usePreviewLink(
     return () => {
       window.removeEventListener('message', onGreeting);
       if (frameLoop) window.cancelAnimationFrame(frameLoop);
+      scroll.dispose();
       portRef.current?.close();
       portRef.current = null;
     };
@@ -281,6 +300,7 @@ function usePreviewLink(
   const command = useCallback((message: TPreviewCommand) => portRef.current?.postMessage(message), []);
   useRemeasureOnResize(stageRef, connected, command);
   return {
+    scrolling,
     boxes,
     slots,
     viewport,
@@ -801,9 +821,13 @@ function Canvas() {
       if (nodeId && findNodeDoc(doc, nodeId)) session.toggleMultiSelect(nodeId);
       return;
     }
-    // a click that landed on no block at all means "never mind" — the page background is how one
-    // steps back out of a selection
-    if (!nodeId) {
+    // a click that landed on no block — or on the page itself, its root, which has no card of its
+    // own here — means "never mind": the page background is how one steps back out of a selection.
+    // So does ANY click away from the block that is selected: the first click on the page closes
+    // its card (as a click away closes any popover), the next one picks — the author clicking
+    // away from a form must not land in another block's
+    const selected = session.snapshot().selectedNodeId;
+    if (!nodeId || nodeId === doc.id || (selected !== null && nodeId !== selected)) {
       pickedRef.current = null;
       session.selectNode(null);
       return;
@@ -834,7 +858,7 @@ function Canvas() {
   const previewToken = state.revision != null ? `${tokenEntity}.r${state.revision}` : `${tokenEntity}.${state.draftId}`;
   const src = `${pattern}?previewToken=${previewToken}&editorBridge=${bridgeId}`;
   const frameKey = `${src}#${rebuilds}#${restarts}`;
-  const { boxes, slots, viewport, hoveredId, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick, onHover);
+  const { scrolling, boxes, slots, viewport, hoveredId, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick, onHover);
   // the modifier is watched on BOTH sides of the boundary: the preview realm stamps it on its
   // events, and these listeners catch a press that never generates one (keyboard focus stays on
   // the editor side — the agent suppresses the mousedowns that would move it)
@@ -975,6 +999,10 @@ function Canvas() {
       width: popoverContent.wide ? Math.max(popoverSize.width, wideFieldWidth(stageRef.current, stageSize.width)) : popoverSize.width,
       contentHeight: popoverContent.height,
     });
+  // the card steps out of the way while the page scrolls (it stands where the block no longer is)
+  // and while its block is out of sight — it comes back where the block is once both are over.
+  // Hidden, not closed: the form keeps its focus, its open picker, what is being typed
+  const settingsAway = scrolling || (!pageSettingsOpen && selectedBox !== undefined && outOfSight(selectedBox, stageSize));
   const startsRegion = (id: string): boolean => {
     const parent = state.doc ? parentOfNode(state.doc, id) : null;
     return !parent || !state.multiSelectedIds.includes(parent.id);
@@ -1351,6 +1379,7 @@ function Canvas() {
           {showSettings && selectedNode && (selectedNode.id !== state.doc?.id || pageSettingsOpen) ? (
             <SettingsPopover session={session}
                              state={state}
+                             hidden={settingsAway}
                              placement={settingsPlacement}
                              size={popoverSize}
                              onResize={resizePopover}

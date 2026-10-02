@@ -32,9 +32,11 @@ export interface IPopoverContent {
   readonly wide: boolean;
 }
 
-export function SettingsPopover({ session, state, placement, size, onResize, onContent, stage, reference }: {
+export function SettingsPopover({ session, state, hidden, placement, size, onResize, onContent, stage, reference }: {
   session: EditingSession;
   state: IEditingState;
+  /** out of the way for a moment (the page scrolls, the block is out of sight) — kept, not closed */
+  hidden: boolean;
   placement: IPopoverPlacement;
   /** the author's wished size; the placement already fitted its width */
   size: IPopoverSize;
@@ -110,9 +112,10 @@ export function SettingsPopover({ session, state, placement, size, onResize, onC
 
   return (
     <div ref={rootRef}
-         className={`canvas-view__settings${drag ? ' canvas-view__settings--resizing' : ''}${corner.vertical === 'top' ? ' canvas-view__settings--grip-top' : ''}`}
+         className={`canvas-view__settings${drag ? ' canvas-view__settings--resizing' : ''}${corner.vertical === 'top' ? ' canvas-view__settings--grip-top' : ''}${hidden ? ' canvas-view__settings--hidden' : ''}`}
          style={style}
          data-test-id="canvas-settings"
+         data-settings-hidden={hidden || undefined}
          data-settings-side={placement.side}
          // the canvas's own pointer and key handling is for the page, not for the form
          onMouseDown={(e) => e.stopPropagation()}>

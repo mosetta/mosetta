@@ -632,3 +632,14 @@
 .canvas-view__settings .settings__form .dui-root > :not(:has([data-wide-field])) {
   max-width: calc(var(--settings-wish-width, 340px) - 64px);
 }
+
+/* out of the way for a moment — the page scrolls, or the block is out of sight: invisible and
+   not in the pointer's way, yet still there (its focus, its open picker, what is being typed) */
+.canvas-view__settings--hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.canvas-view__settings {
+  transition: opacity 0.12s ease;
+}

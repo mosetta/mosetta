@@ -7,7 +7,7 @@
 import { defineComponentModule } from '@mosetta/react';
 import '../content/workbenchScale.css';
 import './treeView.css';
-import { CSSProperties, Fragment, ReactNode, useEffect } from 'react';
+import { CSSProperties, Fragment, ReactNode, useEffect, useRef } from 'react';
 import { DEFAULT_SLOT } from '@mosetta/react';
 import { EditingSession, findNodeDoc, IEditingState, IModuleTreeNodeDoc, isOutletReference, unitOf } from '@mosetta/content';
 import { useEditingSession } from '../content/useEditingSession';
@@ -287,6 +287,18 @@ function TreeView() {
   }, [dockTab, state.kind, state.pageName]);
   // the project's prefabs, to show what a prefab node brings (a specimen asks no server)
   const project = useProjectPrefabs(!useIsPreviewMode());
+  // the tree FOLLOWS the selection wherever it was made (a block picked in the canvas): its row is
+  // scrolled into view. Scrolling only — the tree never selects in answer, so a pick here and the
+  // canvas following it cannot chase each other
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const id = state.selectedNodeId;
+    const root = rootRef.current;
+    if (!id || !root) return;
+    const row = [...root.querySelectorAll('[data-node-id]')].find((el) => el.getAttribute('data-node-id') === id);
+    // not every DOM scrolls (a test's) — the tree then just does not move
+    row?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [state.selectedNodeId]);
 
   if (!state.doc) {
     return <div className="tree-view tree-view__empty"
@@ -316,7 +328,8 @@ function TreeView() {
     <TooltipHost>
       {/* the container knows the modifier so a plain :hover can wear the mode's colour — with Ctrl
         down, pointing at a row promises the yellow pick, exactly like hovering in the canvas */}
-      <div className={`tree-view${ctrlHeld ? ' tree-view--ctrl' : ''}${movingId ? ' tree-view--move' : ''}`}
+      <div ref={rootRef}
+           className={`tree-view${ctrlHeld ? ' tree-view--ctrl' : ''}${movingId ? ' tree-view--move' : ''}`}
            data-test-id="tree"
            data-tree
            data-tree-moving={movingId ?? undefined}

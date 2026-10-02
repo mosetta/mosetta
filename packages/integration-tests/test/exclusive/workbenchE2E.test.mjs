@@ -563,9 +563,20 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       { id: 'card', reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_1', depth: 0, x: 10, y: 10, width: 300, height: 200 },
       { id: 'node-1', reference: '_ns_mosetta-ui_t_component_n_heading_v_0_0_1', depth: 1, x: 20, y: 40, width: 100, height: 40 },
     ]);
-    // the owner's example starts from an ordinary blue selection…
+    // the owner's example starts from an ordinary blue selection — the page background first
+    // steps out of whatever the previous step left selected…
+    agentPort.postMessage({ t: 'pick', nodeId: null });
     agentPort.postMessage({ t: 'pick', nodeId: 'card' });
     await until('the ordinary selection is blue', () => q('[data-test-id="inspector-select-box"][data-outline-node="card"]') !== null);
+    // …a click away from the selected block closes its card instead of opening another block's:
+    // the next click picks
+    agentPort.postMessage({ t: 'pick', nodeId: 'node-1' });
+    await until('a click away steps out of the selection', () => q('[data-test-id="inspector-select-box"]') === null);
+    agentPort.postMessage({ t: 'pick', nodeId: 'card' });
+    await until('the next click picks', () => q('[data-test-id="inspector-select-box"][data-outline-node="card"]') !== null);
+    agentPort.postMessage({ t: 'pick', nodeId: 'card' });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(q('[data-test-id="inspector-select-box"][data-outline-node="card"]'), 'a click on the selected block keeps it').not.toBeNull();
 
     // …a ctrl-hover is the usual hover in the mode's colour…
     agentPort.postMessage({ t: 'hover', nodeId: 'node-1', ctrl: true });
