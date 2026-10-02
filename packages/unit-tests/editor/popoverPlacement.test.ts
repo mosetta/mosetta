@@ -29,3 +29,17 @@ describe('placePopover', () => {
     expect(beside.y + beside.maxHeight).toBeLessThanOrEqual(800);
   });
 });
+
+describe('placePopover: a tall form', () => {
+  const stage = { width: 1200, height: 800 };
+
+  it('beside a block low on the stage, moves up as far as its content needs — and no further than the top', () => {
+    const low = { x: 100, y: 600, width: 300, height: 100 };
+    expect(placePopover(low, stage).y, 'without a known height: at least the least height above the bottom').toBe(800 - 8 - 220);
+    const tall = placePopover(low, stage, { contentHeight: 500 });
+    expect(tall.y).toBe(800 - 8 - 500);
+    expect(tall.y + tall.maxHeight).toBe(792);
+    expect(placePopover(low, stage, { contentHeight: 5000, top: 44 }).y, 'taller than the stage: from the top').toBe(44);
+    expect(placePopover({ x: 100, y: 100, width: 300, height: 100 }, stage, { contentHeight: 300 }).y, 'room enough: level with the block').toBe(100);
+  });
+});

@@ -1,7 +1,7 @@
 // The i18n block's reference adapter: which language a reference reads in, what a write in the
 // original does to translations, and the slice a visitor's envelope carries.
 import { describe, expect, it } from 'vitest';
-import { freshKey, i18nRefs, missingIn, pooled, valuesFor } from '../../i18n-kit/modules/i18n/i18nCommon';
+import { freshKey, i18nRefs, keyFor, missingIn, pooled, valuesFor } from '../../i18n-kit/modules/i18n/i18nCommon';
 import type { II18nSettings } from '../../i18n-kit/modules/i18n/i18nCommon';
 
 const settings: II18nSettings = {
@@ -64,5 +64,15 @@ describe('translation requests side by side', () => {
     expect(done.sort()).toEqual([1, 2, 3, 5, 6, 7]);
     expect(failures.map((e) => (e as Error).message)).toEqual(['model busy']);
     expect(await pooled([], 8, () => Promise.resolve()), 'nothing to do').toEqual([]);
+  });
+});
+
+describe('a new value\'s key', () => {
+  it('is named after the node it comes from — and its setting, when that is not its text', () => {
+    expect(keyFor({}, { node: 'hero-title', setting: 'text' })).toBe('hero-title');
+    expect(keyFor({}, { node: 'hero-image', setting: 'alt' })).toBe('hero-image.alt');
+    expect(keyFor({ 'hero-title': {}, 'hero-title-2': {} }, { node: 'hero-title', setting: 'text' }), 'a taken name gets a number').toBe('hero-title-3');
+    expect(keyFor({ t1: {} }), 'without an origin: the next number').toBe('t2');
+    expect(i18nRefs.create!({ defaultLanguage: 'en', values: {} }, 'Hi', { view: null, route: null }, { node: 'cta', setting: 'text' }).key).toBe('cta');
   });
 });

@@ -1,7 +1,7 @@
 // The i18n block's data and its reference adapter — the same pure functions the page runs while
 // rendering and the editor runs on the document. A value is one text in several languages; a
 // block's setting references it as `{ "$ref": "i18n/<key>" }`.
-import type { IRefAdapter, IRefContext } from '@mosetta/runtime/client';
+import type { IRefAdapter, IRefContext, IRefOrigin } from '@mosetta/runtime/client';
 
 /** one text, by language */
 export type TByLanguage = Readonly<Record<string, string>>;
@@ -43,6 +43,20 @@ export function freshKey(values: Readonly<Record<string, unknown>>): string {
   return `t${max + 1}`;
 }
 
+/**
+ * A key no value holds yet, named after where the text comes from — the node, and the setting
+ * when it is not the node's text (`hero-title`, `hero-image.alt`) — so a person recognizes it in
+ * a list. Without an origin (or a free name): t1, t2, …
+ */
+export function keyFor(values: Readonly<Record<string, unknown>>, origin?: IRefOrigin): string {
+  const base = origin
+    ? `${origin.node}${origin.setting === 'text' ? '' : `.${origin.setting}`}`.replace(/[^A-Za-z0-9_.-]+/g, '-').slice(0, 64)
+    : '';
+  if (!base) return freshKey(values);
+  if (!(base in values)) return base;
+  for (let n = 2; ; n += 1) if (!(`${base}-${n}` in values)) return `${base}-${n}`;
+}
+
 export const i18nRefs: IRefAdapter<II18nSettings> = {
   read(settings, key, ctx) {
     const byLang = valuesOf(settings)[key];
@@ -65,18 +79,15 @@ export const i18nRefs: IRefAdapter<II18nSettings> = {
     return { ...settings, values: { ...valuesOf(settings), [key]: next } };
   },
   list(settings, ctx) {
-    // a key means nothing to a person — the original text is what they recognize it by
+    // the key names the value (after the node it was made for); the text is shown once, whole —
+    // in the language being edited, the original where that one has none
     return Object.entries(valuesOf(settings)).map(([key, byLang]) => {
       const original = byLang[settings.defaultLanguage] ?? '';
-      return {
-        key,
-        label: original.length > 60 ? `${original.slice(0, 57)}…` : original || key,
-        value: byLang[languageOf(settings, ctx)] || original,
-      };
+      return { key, label: key, value: byLang[languageOf(settings, ctx)] || original };
     });
   },
-  create(settings, value) {
-    const key = freshKey(valuesOf(settings));
+  create(settings, value, _ctx, origin) {
+    const key = keyFor(valuesOf(settings), origin);
     const text = textOf(value);
     return { key, settings: { ...settings, values: { ...valuesOf(settings), [key]: { [settings.defaultLanguage]: text } } } };
   },

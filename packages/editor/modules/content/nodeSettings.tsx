@@ -10,7 +10,7 @@
 // the settings the block declares `bindable` — the Unity object-picker circle: grey for a value
 // written here, blue for a value taken from a provider; a click lists what the reachable providers
 // hand out. The form knows nothing of them.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { DI_CONTAINER_TOKEN, SingleDiToken } from '@mosetta/di';
 import type { DiContainer } from '@mosetta/di';
@@ -120,7 +120,7 @@ interface IFieldBox {
 }
 
 /** the picker's greatest height (nodeSettings.css: .settings__picker max-height) plus its shadow */
-const PICKER_HEIGHT = 330;
+const PICKER_HEIGHT = 430;
 
 /** where the marked fields of a mounted form sit, relative to `container` — re-measured as the form changes */
 function useFieldBoxes(container: RefObject<HTMLElement | null>, fields: readonly string[]): IFieldBox[] {
@@ -194,8 +194,15 @@ function RefPicker({ top, field, current, options, shown, onPick, onCreate, onUn
       document.removeEventListener('keydown', escape, true);
     };
   }, [onClose]);
+  // the value in use is where the list opens — not somewhere the author has to scroll to
+  useLayoutEffect(() => {
+    const picker = ref.current;
+    const row = picker?.querySelector<HTMLElement>('.settings__picker-row--current');
+    if (picker && row) picker.scrollTop = Math.max(0, row.offsetTop - (picker.clientHeight - row.offsetHeight) / 2);
+  }, []);
   const needle = query.trim().toLowerCase();
-  const matches = (label: string, value: unknown) => !needle || label.toLowerCase().includes(needle) || text(value).toLowerCase().includes(needle);
+  const matches = (label: string, value: unknown, where: readonly string[]) => !needle
+    || [label, text(value), ...where].some((part) => part.toLowerCase().includes(needle));
   return (
     <div ref={ref}
          className="settings__picker"
@@ -215,15 +222,20 @@ function RefPicker({ top, field, current, options, shown, onPick, onCreate, onUn
             <span>{option.name}</span>
             <span className="settings__picker-where">{option.where}</span>
           </div>
-          {option.entries.filter((entry) => matches(entry.label, entry.value)).map((entry) => {
+          {option.entries.filter((entry) => matches(entry.label, entry.value, option.usedBy[entry.key] ?? [])).map((entry) => {
             const isCurrent = current?.name === option.name && current.key === entry.key;
+            // who reads it, unless the name already says so (a key made after its node)
+            const readers = (option.usedBy[entry.key] ?? []).filter((where) => !entry.label.startsWith(where));
             return (
               <button key={entry.key}
                       type="button"
                       className={`settings__picker-row${isCurrent ? ' settings__picker-row--current' : ''}`}
                       data-ref-entry={entry.key}
                       onClick={() => onPick(option.name, entry.key)}>
-                <span>{entry.label}</span>
+                <span className="settings__picker-key">
+                  {entry.label}
+                  {readers.length ? <span className="settings__picker-where">{` · ${readers.join(', ')}`}</span> : null}
+                </span>
                 <span className="settings__picker-value">{text(entry.value)}</span>
               </button>
             );
@@ -282,8 +294,33 @@ function FieldRefs({ container, session, state, node }: {
   // an open picker hangs below its field; the area grows to hold it (the popover scrolls, never clips)
   const reserve = opened ? Math.max(0, opened.top + opened.height + 4 + PICKER_HEIGHT - formHeight) : 0;
   const doc = state.doc as unknown as IRefTreeNode | null;
-  if (!doc || !boxes.length) return null;
   const settings = node.settings ?? {};
+  // a bound field wears the editor's colour on its OWN border (nodeSettings.css) — its own shape,
+  // whatever the form drew; kept on the field when the form renders it anew
+  const boundFields = fields.filter((field) => isRefValue(settings[field])).join('|');
+  useLayoutEffect(() => {
+    const root = container.current;
+    if (!root) return undefined;
+    const bound = new Set(boundFields ? boundFields.split('|') : []);
+    const mark = () => {
+      for (const el of root.querySelectorAll('[data-field]')) {
+        const on = bound.has(el.getAttribute('data-field') ?? '');
+        if (on !== el.hasAttribute('data-mosetta-bound')) {
+          if (on) el.setAttribute('data-mosetta-bound', '');
+          else el.removeAttribute('data-mosetta-bound');
+        }
+      }
+    };
+    mark();
+    const view = root.ownerDocument.defaultView;
+    const watch = view?.MutationObserver ? new view.MutationObserver(mark) : null;
+    watch?.observe(root, { subtree: true, childList: true });
+    return () => {
+      watch?.disconnect();
+      for (const el of root.querySelectorAll('[data-mosetta-bound]')) el.removeAttribute('data-mosetta-bound');
+    };
+  }, [container, boundFields]);
+  if (!doc || !boxes.length) return null;
   const views = state.views;
   const apply = (patches: ReturnType<typeof refs.bindPatches>) => {
     session.updateNodesSettings(patches);
@@ -297,11 +334,10 @@ function FieldRefs({ container, session, state, node }: {
         const bound = isRefValue(value) ? parseRef(value.$ref) : null;
         return (
           <div key={box.field}>
-            {bound ? <div className="settings__ref-ring"
-                          style={{ top: box.top - 2, left: box.left - 2, width: box.width + 4, height: box.height + 4 }} /> : null}
             <button type="button"
                     className={`settings__ref${bound ? ' settings__ref--bound' : ''}`}
-                    style={{ top: box.top + box.height / 2 }} // centred on the field by its own css
+                    // beside its field, centred on it by its own css — a narrow field keeps it close
+                    style={{ top: box.top + box.height / 2, left: box.left + box.width + 6 }}
                     data-tooltip={bound
                       ? `The value comes from ${bound.name} · ${bound.key} — click to pick another or unlink it`
                       : 'Take the value from another block — click to pick one'}

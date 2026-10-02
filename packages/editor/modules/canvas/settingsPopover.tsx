@@ -3,7 +3,12 @@
 // settles on is their wish for every popover after (popoverSize.ts), fitted to the room each
 // one gets. The same NodeSettings a settings panel would show — the canvas only decides where
 // it goes and how big it may be.
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+//
+// The wish is a LEAST size: a form with more in it grows taller, up to the room there is, and a
+// form with a wide field (a paragraph's text, `data-wide-field`) widens the card for it — the
+// popover tells the canvas what its content asks for (`onContent`), the canvas places it. The
+// rest of the form keeps the wished width (canvas.css), so a wide text does not stretch a select.
+import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import type { EditingSession, IEditingState } from '@mosetta/content';
 import { NodeSettings } from '../content/nodeSettings';
 import type { IPopoverPlacement } from './popoverPlacement';
@@ -21,29 +26,65 @@ interface IDrag {
   readonly box: IResizedBox;
 }
 
-export function SettingsPopover({ session, state, placement, size, onResize, stage, reference }: {
+/** what the form inside asks for: its height with room enough, and whether it holds a wide field */
+export interface IPopoverContent {
+  readonly height: number;
+  readonly wide: boolean;
+}
+
+export function SettingsPopover({ session, state, placement, size, onResize, onContent, stage, reference }: {
   session: EditingSession;
   state: IEditingState;
   placement: IPopoverPlacement;
   /** the author's wished size; the placement already fitted its width */
   size: IPopoverSize;
   onResize(size: IPopoverSize): void;
+  onContent(content: IPopoverContent): void;
   stage: { width: number; height: number };
   reference: string;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<IDrag | null>(null);
   const place = drag?.placement ?? placement;
   const corner = gripCornerOf(place);
-  const height = drag ? drag.box.height : size.height !== null ? Math.min(size.height, placement.maxHeight) : undefined;
-  const style = {
+  // the wished height is the least one; more content grows the card, up to the room there is
+  const least = size.height !== null ? Math.min(size.height, placement.maxHeight) : undefined;
+  const style: CSSProperties & Record<'--settings-wish-width', string> = {
     left: `${drag ? drag.box.x : placement.x}px`,
     width: `${drag ? drag.box.width : placement.width}px`,
     maxHeight: `${place.maxHeight}px`,
-    ...(height !== undefined ? { height: `${height}px` } : {}),
+    ...(drag ? { height: `${drag.box.height}px` } : least !== undefined ? { minHeight: `${least}px` } : {}),
     top: `${place.y}px`,
     ...(place.fromBottom ? { transform: 'translateY(-100%)' } : {}),
+    // the width the author wished for: what the form's ordinary controls keep (canvas.css)
+    '--settings-wish-width': `${size.width}px`,
   };
+
+  // what the content asks for, told whenever it changes: the height it would take with room (the
+  // card's own chrome plus the whole scrolled body) and whether a wide field is in it
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const body = bodyRef.current;
+    if (!root || !body) return undefined;
+    let told: IPopoverContent | null = null;
+    const tell = () => {
+      const next = { height: root.offsetHeight - body.clientHeight + body.scrollHeight, wide: body.querySelector('[data-wide-field]') !== null };
+      if (told && told.wide === next.wide && Math.abs(told.height - next.height) < 2) return;
+      told = next;
+      onContent(next);
+    };
+    tell();
+    const view = root.ownerDocument.defaultView;
+    const resize = view?.ResizeObserver ? new view.ResizeObserver(tell) : null;
+    if (body.firstElementChild) resize?.observe(body.firstElementChild);
+    const mutations = view?.MutationObserver ? new view.MutationObserver(tell) : null;
+    mutations?.observe(body, { subtree: true, childList: true });
+    return () => {
+      resize?.disconnect();
+      mutations?.disconnect();
+    };
+  }, [onContent]);
 
   const grab = (e: ReactPointerEvent<HTMLDivElement>) => {
     const root = rootRef.current;
@@ -87,7 +128,8 @@ export function SettingsPopover({ session, state, placement, size, onResize, sta
           ×
         </button>
       </div>
-      <div className="canvas-view__settings-body">
+      <div ref={bodyRef}
+           className="canvas-view__settings-body">
         <NodeSettings session={session}
                       state={state} />
       </div>

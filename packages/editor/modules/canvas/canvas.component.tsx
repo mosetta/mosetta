@@ -28,6 +28,7 @@ import { ensureEditorViews } from '../content/settingsDraft';
 import { useFeedProjectConfig } from '../content/projectConfig';
 import { CanvasTools, CogIcon, TOOLS_OPEN_KEY } from './providerChrome';
 import { SettingsPopover } from './settingsPopover';
+import type { IPopoverContent } from './settingsPopover';
 import { InsertPopover } from './insertPopover';
 import { TooltipHost } from '../content/tooltips';
 import { placePopover } from './popoverPlacement';
@@ -737,6 +738,19 @@ function ActionBar({ inspecting, toolsOpen, readonlyLabel, canCut, canCopy, canP
 }
 
 // a function DECLARATION, not an arrow in the module literal: the component carries its own name
+/**
+ * The width of a settings card holding a wide field (a paragraph's text): the field gets at least
+ * half the screen — in stage pixels (an emulated viewport scales the stage) — plus the card's own
+ * padding and the reference gutter beside its fields; never wider than the stage.
+ */
+function wideFieldWidth(stage: HTMLElement | null, stageWidth: number): number {
+  const view = stage?.ownerDocument.defaultView;
+  const shown = stage?.getBoundingClientRect().width ?? 0;
+  const scale = shown > 0 && stageWidth > 0 ? shown / stageWidth : 1;
+  const half = (view?.innerWidth ?? stageWidth * 2) / 2 / scale;
+  return Math.min(stageWidth - 16, Math.round(half + 64));
+}
+
 function Canvas() {
   // the canvas's OWN session, scoped to its dock tab — the rest of the workbench follows the
   // ACTIVE one through the hub's facade
@@ -916,6 +930,9 @@ function Canvas() {
     setPopoverSize(size);
     writePopoverSize(localStorageOrNull(), size);
   }, []);
+  // what the open form asks for — its height with room enough, a wide field in it
+  const [popoverContent, setPopoverContent] = useState<IPopoverContent>({ height: 0, wide: false });
+  const tellPopoverContent = useCallback((content: IPopoverContent) => setPopoverContent(content), []);
   // the PAGE's settings wait behind a button among the canvas tools: opening a draft selects its
   // root, and a popover docked over the page would hide the very controls one opens a draft to
   // use. Open for ONE document while its root stays selected — picking anything else closes them
@@ -953,7 +970,11 @@ function Canvas() {
       const y = toolsBottom + 6;
       return { x: Math.max(8, stageSize.width - width - 8), y, width, maxHeight: Math.max(160, stageSize.height - y - 8), fromBottom: false, side: 'below' as const };
     })()
-    : placePopover(selectedBox ?? null, stageSize, { top: tools.value ? toolsBottom + 6 : 8, width: popoverSize.width });
+    : placePopover(selectedBox ?? null, stageSize, {
+      top: tools.value ? toolsBottom + 6 : 8,
+      width: popoverContent.wide ? Math.max(popoverSize.width, wideFieldWidth(stageRef.current, stageSize.width)) : popoverSize.width,
+      contentHeight: popoverContent.height,
+    });
   const startsRegion = (id: string): boolean => {
     const parent = state.doc ? parentOfNode(state.doc, id) : null;
     return !parent || !state.multiSelectedIds.includes(parent.id);
@@ -1333,6 +1354,7 @@ function Canvas() {
                              placement={settingsPlacement}
                              size={popoverSize}
                              onResize={resizePopover}
+                             onContent={tellPopoverContent}
                              stage={stageSize}
                              reference={selectedNode.reference} />
           ) : null}

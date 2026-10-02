@@ -2,7 +2,8 @@
 // that wrap the selection in the grammar's marks — **bold**, *italic*, [text](url). No
 // contentEditable, no preview inside the field: the canvas beside the form IS the preview. The
 // field asks for focus on mount when told to, so picking a block in the tree lands the cursor
-// where the writing happens.
+// where the writing happens. It is at least `minRows` tall and grows with its text, and it is a
+// WIDE field (`data-wide-field`): a host with room — the canvas's settings card — widens for it.
 import { useEffect, useRef, type TextareaHTMLAttributes } from 'react';
 import { cn } from '../cn';
 
@@ -13,6 +14,8 @@ export interface IInlineFieldProps extends Omit<TextareaHTMLAttributes<HTMLTextA
   readonly focusOnMount?: boolean;
   /** how a link's target is asked for; default: window.prompt */
   readonly askHref?: () => string | null;
+  /** the least height, in rows of text — writing needs room to see a paragraph (default 5) */
+  readonly minRows?: number;
 }
 
 type TMark = { readonly kind: 'bold' | 'italic' | 'link'; readonly label: string; readonly title: string };
@@ -40,7 +43,7 @@ function fitHeight(el: HTMLTextAreaElement): void {
 
 const MARK_CLASS = 'dui:inline-flex dui:h-7 dui:min-w-7 dui:items-center dui:justify-center dui:rounded-md dui:border dui:border-input dui:px-2 dui:text-xs dui:font-semibold dui:hover:bg-accent';
 
-export function InlineField({ value, onValueChange, focusOnMount, askHref, className, ...props }: IInlineFieldProps) {
+export function InlineField({ value, onValueChange, focusOnMount, askHref, minRows = 5, className, ...props }: IInlineFieldProps) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (focusOnMount) ref.current?.focus();
@@ -105,7 +108,8 @@ export function InlineField({ value, onValueChange, focusOnMount, askHref, class
                   'dui:px-3 dui:py-1.5 dui:text-sm dui:shadow-sm dui:outline-none dui:focus-visible:ring-2 dui:focus-visible:ring-ring',
                   className,
                 )}
-                rows={1}
+                rows={minRows}
+                data-wide-field=""
                 value={value ?? ''}
                 onChange={(e) => onValueChange(e.target.value)}
                 {...props} />

@@ -47,15 +47,22 @@ export interface IRefEntry {
  * A provider's values, as pure functions over its OWN settings. Pure on purpose: the page runs
  * them while rendering, the editor runs them on the document it holds — one code, two realms.
  */
+/** where a value a provider is asked to keep comes from: a node's setting */
+export interface IRefOrigin {
+  readonly node: string;
+  readonly setting: string;
+}
+
 export interface IRefAdapter<TSettings = Record<string, unknown>> {
   read(settings: TSettings, key: string, ctx: IRefContext): unknown;
   /** the provider's settings with `key` holding `value` */
   write(settings: TSettings, key: string, value: unknown, ctx: IRefContext): TSettings;
   /**
    * A fresh key holding `value` — how a literal setting becomes a reference to a value the
-   * provider will now keep (i18n). Absent: the provider only hands out values it already has.
+   * provider will now keep (i18n). `origin` — the node and setting the value comes from, for a
+   * key a person recognizes (`hero-title`). Absent: the provider only hands out values it has.
    */
-  create?(settings: TSettings, value: unknown, ctx: IRefContext): { readonly settings: TSettings; readonly key: string };
+  create?(settings: TSettings, value: unknown, ctx: IRefContext, origin?: IRefOrigin): { readonly settings: TSettings; readonly key: string };
   /** the values a person may pick from (the editor's reference picker) */
   list?(settings: TSettings, ctx: IRefContext): readonly IRefEntry[];
 }

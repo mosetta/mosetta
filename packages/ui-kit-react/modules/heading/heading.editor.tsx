@@ -22,6 +22,7 @@ export default defineEditorModule({
       <div className="dui-root">
         <Text size="sm">Text</Text>
         <InlineField value={draft.text}
+                     minRows={2}
                      data-field="text"
                      focusOnMount
                      onValueChange={(text) => update({ text })} />

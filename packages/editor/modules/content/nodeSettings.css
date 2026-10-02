@@ -106,8 +106,7 @@
 
 .settings__ref {
   position: absolute;
-  right: 2px;
-  /* `top` is the field's middle — the circle centres on it whatever its size */
+  /* `top` is the field's middle, `left` just past its right edge — the circle centres on it */
   transform: translateY(-50%);
   width: var(--mosetta-wb-icon-box);
   height: var(--mosetta-wb-icon-box);
@@ -141,12 +140,15 @@
   color: #2563eb;
 }
 
-/* a bound field wears a ring the form never drew — the editor's, over the form */
-.settings__ref-ring {
-  position: absolute;
-  border: 1px solid #2563eb;
-  border-radius: 6px;
-  pointer-events: none;
+/* a bound field wears the editor's colour on its own border — its own shape and radius, whatever
+   the form drew (FieldRefs marks it); two pixels, so it reads at a glance */
+.settings__form [data-mosetta-bound] {
+  border-color: #2563eb !important;
+  box-shadow: 0 0 0 1px #2563eb !important;
+}
+
+.settings__form [data-mosetta-bound]:focus-visible {
+  box-shadow: 0 0 0 2px #2563eb !important;
 }
 
 .settings__picker {
@@ -154,7 +156,7 @@
   left: 0;
   right: 0;
   z-index: 5;
-  max-height: 320px;
+  max-height: 420px;
   overflow: auto;
   border: 1px solid #d4d4d8;
   border-radius: 8px;
@@ -187,9 +189,11 @@
 
 .settings__picker-row {
   display: flex;
-  gap: 8px;
+  flex-direction: column;
+  gap: 2px;
   width: 100%;
-  padding: 4px 8px 4px 20px;
+  box-sizing: border-box;
+  padding: 6px 10px 6px 20px;
   border: 0;
   background: transparent;
   font: inherit;
@@ -203,16 +207,24 @@
 
 .settings__picker-row--current {
   background: #eff6ff;
+  box-shadow: inset 2px 0 0 #2563eb;
+}
+
+/* what names the value — its key, and who reads it when the key does not say */
+.settings__picker-key {
+  font-size: var(--mosetta-wb-font-xs);
+  color: #71717a;
+}
+
+.settings__picker-row--current .settings__picker-key {
   color: #1d4ed8;
 }
 
+/* the value itself, whole: the author recognizes a text by reading it */
 .settings__picker-value {
-  margin-left: auto;
-  color: #71717a;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 55%;
+  color: #18181b;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .settings__picker-action {

@@ -36,6 +36,9 @@ export interface ISettingsPatch {
   readonly patch: Record<string, unknown>;
 }
 
+/** a node's id within its own document — an expanded prefab's nodes carry their place's id in front */
+const localId = (id: string): string => id.slice(id.lastIndexOf('/') + 1);
+
 /** a provider as a field's picker shows it */
 export interface IRefOption {
   /** how the reference addresses it: the role (`i18n`), or the instance (`#prices`) */
@@ -46,6 +49,8 @@ export interface IRefOption {
   readonly entries: readonly IRefEntry[];
   /** it can keep a NEW value — the field's current text becomes one of its keys */
   readonly canCreate: boolean;
+  /** key → the nodes in its scope that read it (`hero-title`, `hero-image.alt`) */
+  readonly usedBy: Readonly<Record<string, readonly string[]>>;
 }
 
 type TViews = Readonly<Record<string, unknown>>;
@@ -194,12 +199,22 @@ export class RefsEditing {
       } catch {
         entries = [];
       }
+      const usedBy: Record<string, string[]> = {};
+      for (const reader of this.scopeOf(doc, found.node, found.name)) {
+        for (const [setting, value] of Object.entries(reader.settings ?? {})) {
+          const parsed = isRefValue(value) ? parseRef(value.$ref) : null;
+          if (parsed?.name !== found.name) continue;
+          const where = `${localId(reader.id)}${setting === 'text' ? '' : `.${setting}`}`;
+          usedBy[parsed.key] = [...(usedBy[parsed.key] ?? []), where];
+        }
+      }
       return {
         name: found.name,
         nodeId: found.node.id,
         where: this.whereOf(doc, found.node.id),
         entries,
         canCreate: typeof found.provides.refs.create === 'function',
+        usedBy,
       };
     });
   }
@@ -216,7 +231,7 @@ export class RefsEditing {
     if (!create) return [];
     // re-binding a field that already points somewhere starts from the text it SHOWS
     const current = isRefValue(settings[field]) ? this.read(doc, nodeId, settings[field], {}) : settings[field];
-    const created = create(found.node.settings ?? {}, current, ctxOf(views, name));
+    const created = create(found.node.settings ?? {}, current, ctxOf(views, name), { node: localId(nodeId), setting: field });
     return [
       { nodeId: found.node.id, patch: created.settings },
       { nodeId, patch: { [field]: refValue(name, created.key) } },
@@ -269,7 +284,7 @@ export class RefsEditing {
       for (const field of this.bindable(node.reference)) {
         const value = node.settings?.[field];
         if (typeof value !== 'string' || !value.trim()) continue;
-        const created = create(providerSettings, value, ctxOf(views, provider.name));
+        const created = create(providerSettings, value, ctxOf(views, provider.name), { node: localId(node.id), setting: field });
         providerSettings = created.settings;
         patch[field] = refValue(provider.name, created.key);
         bound += 1;

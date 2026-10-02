@@ -1,7 +1,9 @@
 // Where the settings popover goes: beside the selected block, on the side with the most room,
 // never over the block itself — the author types and watches the block change. When no side
 // fits (the page root, a block as wide as the page and as tall as the screen), it docks in the
-// top-right corner of the stage and covers what it must. Plain geometry, in stage pixels.
+// top-right corner of the stage and covers what it must. Beside a block it grows to what its
+// content needs: a form taller than the room below the block's top moves up to fit, as far as
+// the stage allows. Plain geometry, in stage pixels.
 
 export interface IRect {
   readonly x: number;
@@ -28,12 +30,14 @@ export interface IPlacementOptions {
   readonly minHeight?: number;
   /** stage pixels reserved at the top (the providers' chrome) */
   readonly top?: number;
+  /** how tall the content would be with room enough — beside a block, it moves up to fit */
+  readonly contentHeight?: number;
 }
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 
 export function placePopover(box: IRect | null, stage: { width: number; height: number }, options: IPlacementOptions = {}): IPopoverPlacement {
-  const { gap = 8, margin = 8, minHeight = 220, top = margin } = options;
+  const { gap = 8, margin = 8, minHeight = 220, top = margin, contentHeight = 0 } = options;
   const width = Math.max(200, Math.min(options.width ?? 340, stage.width - 2 * margin));
   const bottomEdge = stage.height - margin;
   const dock: IPopoverPlacement = {
@@ -45,8 +49,8 @@ export function placePopover(box: IRect | null, stage: { width: number; height: 
   const roomLeft = box.x - gap - margin;
   const roomBelow = bottomEdge - (box.y + box.height + gap);
   const roomAbove = box.y - gap - top;
-  // beside: level with the block's top, kept inside the stage
-  const besideTop = clamp(box.y, top, Math.max(top, bottomEdge - minHeight));
+  // beside: level with the block's top — or higher, as far as the content needs — inside the stage
+  const besideTop = clamp(Math.min(box.y, bottomEdge - contentHeight), top, Math.max(top, bottomEdge - minHeight));
   if (roomRight >= width || roomLeft >= width) {
     const right = roomRight >= roomLeft;
     return {
