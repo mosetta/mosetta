@@ -24,7 +24,7 @@ export { Inline } from './components/inline';
 export { InlineField, type IInlineFieldProps } from './components/inlineField';
 export { parseInline, plainTextOf, isSafeHref, type TInlineNode } from './inline';
 export { Stack, stackVariants, type IStackProps } from './components/stack';
-export { editorForm } from './components/form';
+export { editorForm, FormLabel } from './components/form';
 export { StylerForm, type IStylerFormProps, type IStylerPart } from './components/styler';
 export {
   serializeArrangement,

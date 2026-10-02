@@ -1,6 +1,6 @@
 import { defineEditorModule } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { Input, Text } from '@mosetta/ui';
+import { FormLabel, Input, Text } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/input.css';
 import '@mosetta/ui/typography.css';
@@ -45,7 +45,7 @@ export default defineEditorModule({
     const { draft, update } = useSettingsDraft<IDockSettings>();
     return (
       <div className="dui-root">
-        <Text size="sm">Arrangement query parameter</Text>
+        <FormLabel>Arrangement query parameter</FormLabel>
         <Input value={draft.storageKey}
                data-field="storageKey"
                onChange={(e) => update({ storageKey: e.target.value })} />

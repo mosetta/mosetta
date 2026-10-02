@@ -1,6 +1,6 @@
 import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { InlineField, Text, StylerForm } from '@mosetta/ui';
+import { FormLabel, InlineField, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
@@ -23,13 +23,13 @@ export default defineEditorModule({
     const themeVariables = useThemeVariables();
     return (
       <div className="dui-root">
-        <Text size="sm">Text</Text>
+        <FormLabel>Text</FormLabel>
         <InlineField value={draft.text}
                      minRows={3}
                      data-field="text"
                      focusOnMount
                      onValueChange={(text) => update({ text })} />
-        <Text size="sm">Styles</Text>
+        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={ITEM_PARTS}
                     value={draft.styles}

@@ -1,8 +1,9 @@
 import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { StylerForm, Text } from '@mosetta/ui';
+import { FormLabel, StylerForm, Text } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';
+import '@mosetta/ui/form.css';
 import '@mosetta/ui/styler.css';
 import { ISectionSettings, SECTION_PARTS } from './sectionCommon';
 
@@ -15,7 +16,7 @@ export default defineEditorModule({
       <div className="dui-root">
         <Text size="sm"
               tone="muted">A band across the page with the content in a column; put blocks inside it.</Text>
-        <Text size="sm">Styles</Text>
+        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={SECTION_PARTS}
                     value={draft.styles}

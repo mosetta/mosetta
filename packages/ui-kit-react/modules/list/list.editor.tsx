@@ -1,6 +1,6 @@
 import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { editorForm, Text, StylerForm } from '@mosetta/ui';
+import { editorForm, FormLabel, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
@@ -29,7 +29,7 @@ export default defineEditorModule({
     const themeVariables = useThemeVariables();
     return (
       <div className="dui-root">
-        <Text size="sm">Kind</Text>
+        <FormLabel>Kind</FormLabel>
         <select className={editorForm.select}
                 data-field="ordered"
                 value={draft.ordered ? 'ordered' : 'bulleted'}
@@ -37,7 +37,7 @@ export default defineEditorModule({
           <option value="bulleted">bulleted</option>
           <option value="ordered">numbered</option>
         </select>
-        <Text size="sm">Styles</Text>
+        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={LIST_PARTS}
                     value={draft.styles}

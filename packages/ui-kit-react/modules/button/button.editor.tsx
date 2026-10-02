@@ -1,6 +1,6 @@
 import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { editorForm, Input, Text, StylerForm } from '@mosetta/ui';
+import { editorForm, FormLabel, Input, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/input.css';
 import '@mosetta/ui/typography.css';
@@ -16,15 +16,15 @@ export default defineEditorModule({
     const themeVariables = useThemeVariables();
     return (
       <div className="dui-root">
-        <Text size="sm">Text</Text>
+        <FormLabel>Text</FormLabel>
         <Input value={draft.text}
                data-field="text"
                onChange={(e) => update({ text: e.target.value })} />
-        <Text size="sm">Link (href)</Text>
+        <FormLabel>Link (href)</FormLabel>
         <Input value={draft.href}
                data-field="href"
                onChange={(e) => update({ href: e.target.value })} />
-        <Text size="sm">Variant</Text>
+        <FormLabel>Variant</FormLabel>
         <select className={editorForm.select}
                 data-field="variant"
                 value={draft.variant}
@@ -33,7 +33,7 @@ export default defineEditorModule({
             .map((v) => <option key={v}
                                 value={v}>{v}</option>)}
         </select>
-        <Text size="sm">Size</Text>
+        <FormLabel>Size</FormLabel>
         <select className={editorForm.select}
                 data-field="size"
                 value={draft.size}
@@ -41,7 +41,7 @@ export default defineEditorModule({
           {(['default', 'sm', 'lg'] as const).map((s) => <option key={s}
                                                                  value={s}>{s}</option>)}
         </select>
-        <Text size="sm">Styles</Text>
+        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={BUTTON_PARTS}
                     value={draft.styles}

@@ -1,6 +1,6 @@
 import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { Input, Text, StylerForm } from '@mosetta/ui';
+import { FormLabel, Input, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/input.css';
 import '@mosetta/ui/typography.css';
@@ -28,12 +28,12 @@ export default defineEditorModule({
     const themeVariables = useThemeVariables();
     return (
       <div className="dui-root">
-        <Text size="sm">Attribution</Text>
+        <FormLabel>Attribution</FormLabel>
         <Input value={draft.cite}
                data-field="cite"
                placeholder="who said it (optional)"
                onChange={(e) => update({ cite: e.target.value })} />
-        <Text size="sm">Styles</Text>
+        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={QUOTE_PARTS}
                     value={draft.styles}

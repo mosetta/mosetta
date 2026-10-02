@@ -1,6 +1,6 @@
 import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { Input, Text, StylerForm } from '@mosetta/ui';
+import { FormLabel, Input, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/input.css';
 import '@mosetta/ui/typography.css';
@@ -45,15 +45,15 @@ export default defineEditorModule({
     const themeVariables = useThemeVariables();
     return (
       <div className="dui-root">
-        <Text size="sm">Title</Text>
+        <FormLabel>Title</FormLabel>
         <Input value={draft.title}
                data-field="title"
                onChange={(e) => update({ title: e.target.value })} />
-        <Text size="sm">Description</Text>
+        <FormLabel>Description</FormLabel>
         <Input value={draft.description}
                data-field="description"
                onChange={(e) => update({ description: e.target.value })} />
-        <Text size="sm">Styles</Text>
+        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={CARD_PARTS}
                     value={draft.styles}

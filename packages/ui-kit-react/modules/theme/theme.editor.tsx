@@ -4,7 +4,7 @@
 // the kit then falls back to its own look for them.
 import { useState } from 'react';
 import { BlockInspector, defineEditorModule, PageInspector, useEditorSubject, useEditorView, useSettingsDraft } from '@mosetta/react';
-import { editorForm, Input, Text } from '@mosetta/ui';
+import { editorForm, FormLabel, Input } from '@mosetta/ui';
 import { cleanThemeSettings, defaultThemeSettings, THEME_ROLES, themeVariable } from '@mosetta/core';
 import type { IThemeVariable, TThemeVariableKind } from '@mosetta/core';
 import '@mosetta/ui/base.css';
@@ -103,7 +103,7 @@ function ThemeForm() {
 
   return (
     <div className="dui-root">
-      <Text size="sm">Themes</Text>
+      <FormLabel>Themes</FormLabel>
       <div className="ui-theme-editor__tabs"
            role="tablist">
         {themes.map((t) => (
@@ -174,7 +174,7 @@ function ThemeForm() {
         shares one pick.
       </span>
 
-      <Text size="sm">Variables — values in «{theme.label}»</Text>
+      <FormLabel>Variables — values in «{theme.label}»</FormLabel>
       {variables.map((v) => (
         <div key={v.key}
              className="ui-theme-editor__variable"

@@ -1,7 +1,7 @@
 import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useMediaUpload, useSettingsDraft } from '@mosetta/react';
 import { useRef, useState } from 'react';
-import { editorForm, Input, Text, StylerForm } from '@mosetta/ui';
+import { editorForm, FormLabel, Input, StylerForm, Text } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/input.css';
 import '@mosetta/ui/typography.css';
@@ -73,7 +73,7 @@ export default defineEditorModule({
                       label="Upload a video (mp4, webm — up to 100 MB)"
                       action="upload-video"
                       onUploaded={(url) => update({ src: url })} />
-        <Text size="sm">Video URL</Text>
+        <FormLabel>Video URL</FormLabel>
         <Input value={draft.src}
                data-field="src"
                onChange={(e) => update({ src: e.target.value })} />
@@ -81,7 +81,7 @@ export default defineEditorModule({
                       label="Upload a poster picture"
                       action="upload-poster"
                       onUploaded={(url) => update({ poster: url })} />
-        <Text size="sm">Poster URL (shown before it plays)</Text>
+        <FormLabel>Poster URL (shown before it plays)</FormLabel>
         <Input value={draft.poster}
                data-field="poster"
                onChange={(e) => update({ poster: e.target.value })} />
@@ -90,7 +90,7 @@ export default defineEditorModule({
         {flag('loop', 'Play in a loop')}
         {flag('muted', 'Muted')}
         {flag('rounded', 'Rounded corners')}
-        <Text size="sm">Styles</Text>
+        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={VIDEO_PARTS}
                     value={draft.styles}

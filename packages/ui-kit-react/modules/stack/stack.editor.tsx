@@ -1,6 +1,6 @@
 import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { editorForm, Text, StylerForm } from '@mosetta/ui';
+import { editorForm, FormLabel, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
@@ -53,22 +53,22 @@ export default defineEditorModule({
     const themeVariables = useThemeVariables();
     return (
       <div className="dui-root">
-        <Text size="sm">Direction</Text>
+        <FormLabel>Direction</FormLabel>
         <Select field="direction"
                 value={draft.direction}
                 options={['vertical', 'horizontal'] as const}
                 onPick={(direction) => update({ direction })} />
-        <Text size="sm">Gap</Text>
+        <FormLabel>Gap</FormLabel>
         <Select field="gap"
                 value={draft.gap}
                 options={['none', 'sm', 'md', 'lg'] as const}
                 onPick={(gap) => update({ gap })} />
-        <Text size="sm">Alignment</Text>
+        <FormLabel>Alignment</FormLabel>
         <Select field="align"
                 value={draft.align}
                 options={['start', 'center', 'end', 'stretch'] as const}
                 onPick={(align) => update({ align })} />
-        <Text size="sm">Styles</Text>
+        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={STACK_PARTS}
                     value={draft.styles}

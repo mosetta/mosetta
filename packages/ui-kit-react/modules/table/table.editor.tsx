@@ -1,5 +1,5 @@
 import { defineEditorModule, useSettingsDraft, useThemeVariables } from '@mosetta/react';
-import { StylerForm, Text } from '@mosetta/ui';
+import { FormLabel, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
@@ -14,7 +14,7 @@ export default defineEditorModule({
     const themeVariables = useThemeVariables();
     return (
       <div className="dui-root">
-        <Text size="sm">Rows — one per line, cells split by |</Text>
+        <FormLabel>Rows — one per line, cells split by |</FormLabel>
         <textarea className="ui-table-editor__text"
                   data-field="text"
                   spellCheck={false}
@@ -27,7 +27,7 @@ export default defineEditorModule({
                  onChange={(e) => update({ header: e.target.checked })} />
           The first row names the columns
         </label>
-        <Text size="sm">Styles</Text>
+        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={TABLE_PARTS}
                     value={draft.styles}

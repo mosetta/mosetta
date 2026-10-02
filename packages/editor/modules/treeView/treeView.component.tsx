@@ -287,17 +287,21 @@ function TreeView() {
   }, [dockTab, state.kind, state.pageName]);
   // the project's prefabs, to show what a prefab node brings (a specimen asks no server)
   const project = useProjectPrefabs(!useIsPreviewMode());
-  // the tree FOLLOWS the selection wherever it was made (a block picked in the canvas): its row is
-  // scrolled into view. Scrolling only — the tree never selects in answer, so a pick here and the
-  // canvas following it cannot chase each other
+  // the tree FOLLOWS a selection made elsewhere (a block picked in the canvas): its row comes to
+  // the middle of the panel, as far as the panel scrolls. Scrolling only — the tree never selects
+  // in answer, so a pick here and the canvas following it cannot chase each other. A row clicked
+  // HERE stays where it is: it would slide out from under the pointer
   const rootRef = useRef<HTMLDivElement>(null);
+  const clickedHere = useRef<string | null>(null);
   useEffect(() => {
     const id = state.selectedNodeId;
     const root = rootRef.current;
-    if (!id || !root) return;
+    const here = clickedHere.current === id;
+    clickedHere.current = null;
+    if (!id || !root || here) return;
     const row = [...root.querySelectorAll('[data-node-id]')].find((el) => el.getAttribute('data-node-id') === id);
     // not every DOM scrolls (a test's) — the tree then just does not move
-    row?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    row?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
   }, [state.selectedNodeId]);
 
   if (!state.doc) {
@@ -329,6 +333,10 @@ function TreeView() {
       {/* the container knows the modifier so a plain :hover can wear the mode's colour — with Ctrl
         down, pointing at a row promises the yellow pick, exactly like hovering in the canvas */}
       <div ref={rootRef}
+           // which row a click here lands on — that selection is the tree's own, nothing to follow
+           onMouseDownCapture={(e) => {
+             clickedHere.current = (e.target as Element).closest?.('[data-node-id]')?.getAttribute('data-node-id') ?? null;
+           }}
            className={`tree-view${ctrlHeld ? ' tree-view--ctrl' : ''}${movingId ? ' tree-view--move' : ''}`}
            data-test-id="tree"
            data-tree

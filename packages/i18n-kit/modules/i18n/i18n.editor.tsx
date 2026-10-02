@@ -17,7 +17,7 @@ import {
   useProviderScope,
   useSettingsDraft,
 } from '@mosetta/react';
-import { editorForm, Text } from '@mosetta/ui';
+import { editorForm, FormLabel, Text } from '@mosetta/ui';
 import { parseLanguages, TRANSLATE_PATH } from '@mosetta/content/i18n';
 import type { ITranslateContext, ITranslateItem, ITranslateResponse } from '@mosetta/content/i18n';
 import '@mosetta/ui/base.css';
@@ -192,7 +192,7 @@ function I18nForm() {
   return (
     <div className="dui-root"
          data-test-id="i18n-form">
-      <Text size="sm">Original language</Text>
+      <FormLabel>Original language</FormLabel>
       <select className={editorForm.select}
               data-field="defaultLanguage"
               value={draft.defaultLanguage}
@@ -214,7 +214,7 @@ function I18nForm() {
           </div>
         );
       })}
-      <Text size="sm">Notes for the translator</Text>
+      <FormLabel>Notes for the translator</FormLabel>
       <textarea value={draft.instructions ?? ''}
                 rows={3}
                 data-field="instructions"

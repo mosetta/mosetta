@@ -1,6 +1,6 @@
 import { defineEditorModule } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { editorForm, Input, Text } from '@mosetta/ui';
+import { editorForm, FormLabel, Input } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/input.css';
 import '@mosetta/ui/typography.css';
@@ -13,12 +13,12 @@ export default defineEditorModule({
     const { draft, update } = useSettingsDraft<IScriptSettings>();
     return (
       <div className="dui-root">
-        <Text size="sm">Script address (https)</Text>
+        <FormLabel>Script address (https)</FormLabel>
         <Input value={draft.src}
                data-field="src"
                placeholder="https://datafa.st/js/script.js"
                onChange={(e) => update({ src: e.target.value })} />
-        <Text size="sm">Attributes, one per line</Text>
+        <FormLabel>Attributes, one per line</FormLabel>
         <textarea className={editorForm.field}
                   data-field="attributes"
                   rows={3}

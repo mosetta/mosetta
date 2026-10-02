@@ -1,7 +1,7 @@
 import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useMediaUpload, useSettingsDraft } from '@mosetta/react';
 import { useRef, useState } from 'react';
-import { editorForm, Input, Text, StylerForm } from '@mosetta/ui';
+import { editorForm, FormLabel, Input, StylerForm, Text } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/input.css';
 import '@mosetta/ui/typography.css';
@@ -50,11 +50,11 @@ export default defineEditorModule({
                              data-upload-status>{status}</Text>}
           </div>
         )}
-        <Text size="sm">Image URL</Text>
+        <FormLabel>Image URL</FormLabel>
         <Input value={draft.src}
                data-field="src"
                onChange={(e) => update({ src: e.target.value })} />
-        <Text size="sm">Alt text</Text>
+        <FormLabel>Alt text</FormLabel>
         <Input value={draft.alt}
                data-field="alt"
                onChange={(e) => update({ alt: e.target.value })} />
@@ -65,7 +65,7 @@ export default defineEditorModule({
                  onChange={(e) => update({ rounded: e.target.checked })} />
           Rounded corners
         </label>
-        <Text size="sm">Styles</Text>
+        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={IMAGE_PARTS}
                     value={draft.styles}

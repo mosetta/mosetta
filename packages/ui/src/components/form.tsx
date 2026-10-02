@@ -3,6 +3,9 @@
 // editor goes here first, otherwise the utility misses the slice and the look silently breaks
 // (the invariant is held by uiKitE2E: every dui:* class in ui-kit sources must be covered by css).
 // Leftover: migrate editor facets from hand-written class strings to these presets.
+import type { HTMLAttributes } from 'react';
+import { cn } from '../cn';
+
 export const editorForm = {
   /** a horizontal form row: label + control */
   row: 'dui:flex dui:items-center dui:gap-2',
@@ -14,4 +17,15 @@ export const editorForm = {
   button: 'dui:inline-flex dui:h-8 dui:items-center dui:rounded-md dui:border dui:border-input dui:px-3 dui:text-sm dui:hover:bg-accent',
   /** a control that exists for the script, not the eye (a hidden file input) */
   hidden: 'dui:hidden',
+  /**
+   * a field's label: small and grey, so it reads apart from the values the author types — and
+   * set off from the field above it, which is what spaces a form's fields out
+   */
+  label: 'dui:block dui:mt-3 dui:mb-1 dui:first:mt-0 dui:text-xs dui:font-medium dui:text-muted-foreground',
 } as const;
+
+/** a field's label in a settings form (editorForm.label) */
+export function FormLabel({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+  return <div className={cn(editorForm.label, className)}
+              {...props} />;
+}

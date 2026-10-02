@@ -1,6 +1,6 @@
 import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { editorForm, InlineField, Text, StylerForm } from '@mosetta/ui';
+import { editorForm, FormLabel, InlineField, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
@@ -16,12 +16,12 @@ export default defineEditorModule({
     const themeVariables = useThemeVariables();
     return (
       <div className="dui-root">
-        <Text size="sm">Text</Text>
+        <FormLabel>Text</FormLabel>
         <InlineField value={draft.text}
                      data-field="text"
                      focusOnMount
                      onValueChange={(text) => update({ text })} />
-        <Text size="sm">Tone</Text>
+        <FormLabel>Tone</FormLabel>
         <select className={editorForm.select}
                 data-field="tone"
                 value={draft.tone}
@@ -29,7 +29,7 @@ export default defineEditorModule({
           {(['default', 'muted', 'destructive'] as const).map((t) => <option key={t}
                                                                              value={t}>{t}</option>)}
         </select>
-        <Text size="sm">Size</Text>
+        <FormLabel>Size</FormLabel>
         <select className={editorForm.select}
                 data-field="size"
                 value={draft.size}
@@ -37,7 +37,7 @@ export default defineEditorModule({
           {(['sm', 'default', 'lg'] as const).map((s) => <option key={s}
                                                                  value={s}>{s}</option>)}
         </select>
-        <Text size="sm">Styles</Text>
+        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={TEXT_PARTS}
                     value={draft.styles}

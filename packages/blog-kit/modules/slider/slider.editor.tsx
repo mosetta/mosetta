@@ -1,6 +1,6 @@
 import { defineEditorModule } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { Input, Text } from '@mosetta/ui';
+import { FormLabel, Input, Text } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/input.css';
 import '@mosetta/ui/typography.css';
@@ -25,7 +25,7 @@ export default defineEditorModule({
     const { draft, update } = useSettingsDraft<ISliderSettings>();
     return (
       <div className="dui-root">
-        <Text size="sm">Height, px</Text>
+        <FormLabel>Height, px</FormLabel>
         <Input type="number"
                value={draft.height}
                data-field="height"

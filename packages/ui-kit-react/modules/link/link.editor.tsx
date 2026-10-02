@@ -1,6 +1,6 @@
 import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { editorForm, Input, StylerForm, Text } from '@mosetta/ui';
+import { editorForm, FormLabel, Input, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/input.css';
 import '@mosetta/ui/typography.css';
@@ -15,16 +15,16 @@ export default defineEditorModule({
     const themeVariables = useThemeVariables();
     return (
       <div className="dui-root">
-        <Text size="sm">Text</Text>
+        <FormLabel>Text</FormLabel>
         <Input value={draft.text}
                data-field="text"
                onChange={(e) => update({ text: e.target.value })} />
-        <Text size="sm">Address</Text>
+        <FormLabel>Address</FormLabel>
         <Input value={draft.href}
                data-field="href"
                placeholder="/blog or https://…"
                onChange={(e) => update({ href: e.target.value })} />
-        <Text size="sm">Language of the page it leads to</Text>
+        <FormLabel>Language of the page it leads to</FormLabel>
         <Input value={draft.language ?? ''}
                data-field="language"
                placeholder="empty: the reader's language"
@@ -36,7 +36,7 @@ export default defineEditorModule({
                  onChange={(e) => update({ newTab: e.target.checked })} />
           Open in a new tab
         </label>
-        <Text size="sm">Current when the reader is on</Text>
+        <FormLabel>Current when the reader is on</FormLabel>
         <select className={editorForm.select}
                 data-field="currentWhen"
                 value={draft.currentWhen ?? 'exact'}
@@ -45,7 +45,7 @@ export default defineEditorModule({
           <option value="prefix">this address or anything under it</option>
           <option value="never">never mark it current</option>
         </select>
-        <Text size="sm">Styles</Text>
+        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={LINK_PARTS}
                     value={draft.styles}

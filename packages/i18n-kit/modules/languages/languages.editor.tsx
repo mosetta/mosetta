@@ -1,6 +1,6 @@
 import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { editorForm, Input, StylerForm, Text } from '@mosetta/ui';
+import { editorForm, FormLabel, Input, StylerForm, Text } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/input.css';
 import '@mosetta/ui/typography.css';
@@ -17,7 +17,7 @@ export default defineEditorModule({
       <div className="dui-root">
         <Text size="sm"
               tone="muted">Every language of the project, each a link to this page in it. The languages come from the project's settings.</Text>
-        <Text size="sm">Name each language</Text>
+        <FormLabel>Name each language</FormLabel>
         <select className={editorForm.select}
                 data-field="names"
                 value={draft.names}
@@ -26,11 +26,11 @@ export default defineEditorModule({
           <option value="native">in itself — Español, Deutsch</option>
           <option value="reader">in the reader's language</option>
         </select>
-        <Text size="sm">Between the names</Text>
+        <FormLabel>Between the names</FormLabel>
         <Input value={draft.separator}
                data-field="separator"
                onChange={(e) => update({ separator: e.target.value })} />
-        <Text size="sm">Styles</Text>
+        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={LANGUAGES_PARTS}
                     value={draft.styles}

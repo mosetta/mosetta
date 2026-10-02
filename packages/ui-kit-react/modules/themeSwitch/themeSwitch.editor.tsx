@@ -1,6 +1,6 @@
 import { defineEditorModule, useSettingsDraft, useThemeVariables } from '@mosetta/react';
 import { defaultThemeSettings } from '@mosetta/core';
-import { editorForm, Input, StylerForm, Text } from '@mosetta/ui';
+import { editorForm, FormLabel, Input, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/input.css';
 import '@mosetta/ui/typography.css';
@@ -26,7 +26,7 @@ export default defineEditorModule({
     const themeVariables = useThemeVariables();
     return (
       <div className="dui-root">
-        <Text size="sm">Looks like</Text>
+        <FormLabel>Looks like</FormLabel>
         <select className={editorForm.select}
                 data-field="look"
                 value={draft.look ?? 'buttons'}
@@ -41,12 +41,12 @@ export default defineEditorModule({
                  onChange={(e) => update({ showSystem: e.target.checked })} />
           Offer “as the system” (where the theme follows the system)
         </label>
-        <Text size="sm">Its label</Text>
+        <FormLabel>Its label</FormLabel>
         <Input value={draft.systemLabel ?? ''}
                data-field="systemLabel"
                placeholder="System"
                onChange={(e) => update({ systemLabel: e.target.value })} />
-        <Text size="sm">Styles</Text>
+        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={THEME_SWITCH_PARTS}
                     value={draft.styles}

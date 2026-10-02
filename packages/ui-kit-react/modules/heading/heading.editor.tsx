@@ -2,7 +2,7 @@
 // useSettingsDraft — never touches the content API itself.
 import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { editorForm, InlineField, Text, StylerForm } from '@mosetta/ui';
+import { editorForm, FormLabel, InlineField, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
@@ -20,13 +20,13 @@ export default defineEditorModule({
     const themeVariables = useThemeVariables();
     return (
       <div className="dui-root">
-        <Text size="sm">Text</Text>
+        <FormLabel>Text</FormLabel>
         <InlineField value={draft.text}
                      minRows={2}
                      data-field="text"
                      focusOnMount
                      onValueChange={(text) => update({ text })} />
-        <Text size="sm">Level</Text>
+        <FormLabel>Level</FormLabel>
         <select className={editorForm.select}
                 data-field="level"
                 value={draft.level}
@@ -34,7 +34,7 @@ export default defineEditorModule({
           {LEVELS.map((l) => <option key={l}
                                      value={l}>H{l}</option>)}
         </select>
-        <Text size="sm">Styles</Text>
+        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={HEADING_PARTS}
                     value={draft.styles}
