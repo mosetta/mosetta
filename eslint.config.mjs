@@ -47,6 +47,8 @@ export default [
     ignores: [
       '**/node_modules/**',
       '**/dist/**',
+      // a Next.js app's build output (tools/fluencypal-next-demo) — generated types included
+      '**/.next/**',
       // the ROOT build dir specifically (like `/build` in .gitignore), not any `build/`:
       // a broad `**/build/**` silently excluded the whole @mosetta/build package from linting
       '/build/**',
