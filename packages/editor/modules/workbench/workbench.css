@@ -208,7 +208,12 @@
   min-height: 0;
 }
 
-.workbench__list > * {
+/* An opened module sits behind the renderer's scope wrappers (`display: contents`), so the flex
+   item is the module's own root a couple of levels down: the rules below reach every level —
+   a contents-wrapper ignores flex properties, the module's root takes them. */
+.workbench__list > *,
+.workbench__list > * > *,
+.workbench__list > * > * > * {
   flex: 1;
   min-height: 0;
 }
@@ -437,7 +442,9 @@
   overflow: hidden;
 }
 
-.workbench__picker-list > * {
+.workbench__picker-list > *,
+.workbench__picker-list > * > *,
+.workbench__picker-list > * > * > * {
   flex: 1;
   min-height: 0;
 }
@@ -471,7 +478,9 @@
   min-height: 0;
 }
 
-.workbench__canvas > * {
+.workbench__canvas > *,
+.workbench__canvas > * > *,
+.workbench__canvas > * > * > * {
   flex: 1;
   min-width: 0;
   min-height: 0;
