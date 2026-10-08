@@ -390,7 +390,14 @@
   min-height: 0;
 }
 
-/* the quick picker: a card under the tab row, over the desk's left edge, the compact list inside */
+/* the quick picker: a card under the tab row, over the desk's left edge, the compact list inside;
+   a clear backdrop over the whole desk takes the click that closes it */
+.workbench__picker-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 29;
+}
+
 .workbench__picker {
   position: absolute;
   top: 8px;

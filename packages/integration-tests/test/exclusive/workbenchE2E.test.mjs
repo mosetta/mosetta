@@ -1169,7 +1169,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('Back returns to the editor', () => view() === 'editor' && dom.window.location.pathname === '/draft/pages/sandbox');
   });
 
-  it('"+" opens the quick picker beside the editor: the compact pages, a pick opens the page and closes it', async () => {
+  it('"+" opens the quick picker beside the editor: the compact pages, a pick, the backdrop and Escape close it', async () => {
     click(q('[data-test-id="workbench-tab-new"]'));
     await until('the picker opened with the compact list', () =>
       q('[data-test-id="workbench-picker"] [data-test-id="pages-panel"][data-layout="compact"]') !== null);
@@ -1183,9 +1183,13 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q('[data-test-id="workbench-picker"] [data-page="meta"] [data-action="open-page"]'));
     await until('the page opened in a second tab', () => tabs().length === 2);
     await until('and the picker closed', () => q('[data-test-id="workbench-picker"]') === null);
-    // the canvas bar offers the same picker
-    click(frontCanvas().querySelector('[data-test-id="canvas-open-page"]'));
-    await until('the picker opened from the bar', () => q('[data-test-id="workbench-picker"]') !== null);
+    // a click on the desk (its backdrop — the preview is an iframe, which swallows clicks) closes it
+    click(q('[data-test-id="workbench-tab-new"]'));
+    await until('the picker opened again', () => q('[data-test-id="workbench-picker"]') !== null);
+    q('[data-test-id="workbench-picker-backdrop"]').dispatchEvent(new dom.window.PointerEvent('pointerdown', { bubbles: true }));
+    await until('the backdrop closed it', () => q('[data-test-id="workbench-picker"]') === null);
+    click(q('[data-test-id="workbench-tab-new"]'));
+    await until('the picker opened once more', () => q('[data-test-id="workbench-picker"]') !== null);
     dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await until('Escape closed it', () => q('[data-test-id="workbench-picker"]') === null);
     // tidy

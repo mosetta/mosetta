@@ -244,8 +244,8 @@ function Picker({ workspace, kind, own }: { workspace: Workspace; kind: ContentK
     const doc = el.ownerDocument;
     const onPointerDown = (e: PointerEvent): void => {
       const target = e.target as Element | null;
-      // the buttons that toggle the picker handle themselves; a click anywhere else outside closes
-      if (target && (el.contains(target) || target.closest('[data-test-id="workbench-tab-new"], [data-test-id="canvas-open-page"]'))) return;
+      // the "+" that toggles the picker handles itself; a click anywhere else outside closes
+      if (target && (el.contains(target) || target.closest('[data-test-id="workbench-tab-new"]'))) return;
       workspace.closePicker();
     };
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -259,35 +259,42 @@ function Picker({ workspace, kind, own }: { workspace: Workspace; kind: ContentK
     };
   }, [el, workspace]);
   return (
-    <div ref={setEl}
-         className="workbench__picker"
-         role="dialog"
-         aria-label={kind === 'prefabs' ? 'Open a prefab' : 'Open a page'}
-         data-test-id="workbench-picker"
-         data-kind={kind}>
-      <div className="workbench__picker-switch"
-           role="tablist">
-        {(['pages', 'prefabs'] as const).map((choice) => (
-          <button key={choice}
-                  type="button"
-                  role="tab"
-                  className={`workbench__picker-choice${kind === choice ? ' workbench__picker-choice--on' : ''}`}
-                  aria-selected={kind === choice}
-                  data-test-id={`workbench-picker-${choice}`}
-                  onClick={() => {
-                    if (kind !== choice) workspace.togglePicker(choice);
-                  }}>
-            {choice === 'pages' ? 'Pages' : 'Prefabs'}
-          </button>
-        ))}
+    <>
+      {/* the backdrop: the desk under the picker is mostly an iframe, where a click never reaches
+          this document — so a layer of our own takes it and closes the picker */}
+      <div className="workbench__picker-backdrop"
+           data-test-id="workbench-picker-backdrop"
+           onPointerDown={() => workspace.closePicker()} />
+      <div ref={setEl}
+           className="workbench__picker"
+           role="dialog"
+           aria-label={kind === 'prefabs' ? 'Open a prefab' : 'Open a page'}
+           data-test-id="workbench-picker"
+           data-kind={kind}>
+        <div className="workbench__picker-switch"
+             role="tablist">
+          {(['pages', 'prefabs'] as const).map((choice) => (
+            <button key={choice}
+                    type="button"
+                    role="tab"
+                    className={`workbench__picker-choice${kind === choice ? ' workbench__picker-choice--on' : ''}`}
+                    aria-selected={kind === choice}
+                    data-test-id={`workbench-picker-${choice}`}
+                    onClick={() => {
+                      if (kind !== choice) workspace.togglePicker(choice);
+                    }}>
+              {choice === 'pages' ? 'Pages' : 'Prefabs'}
+            </button>
+          ))}
+        </div>
+        <div className="workbench__picker-list">
+          <Opened own={own}
+                  name="pagesPanel"
+                  id={`wb-picker-${kind}`}
+                  settings={{ kind, compact: true }} />
+        </div>
       </div>
-      <div className="workbench__picker-list">
-        <Opened own={own}
-                name="pagesPanel"
-                id={`wb-picker-${kind}`}
-                settings={{ kind, compact: true }} />
-      </div>
-    </div>
+    </>
   );
 }
 

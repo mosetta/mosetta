@@ -170,6 +170,11 @@
   font-style: italic;
 }
 
+/* the compact list has no chevron column: the path gets its room from the row's padding */
+.pages-panel--compact .pages-panel__route {
+  padding-left: 10px;
+}
+
 /* the tree reads at the content's width: rows breathe a little more than the compact list's */
 .pages-panel--tree .pages-panel__groups {
   padding: 6px 8px 12px;

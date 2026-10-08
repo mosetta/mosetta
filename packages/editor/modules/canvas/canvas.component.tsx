@@ -567,22 +567,6 @@ const TreeIcon = (
   </svg>
 );
 
-/** a page to open — the quick picker the workbench shows beside this bar */
-const OpenPageIcon = (
-  <svg viewBox="0 0 16 16"
-       aria-hidden="true">
-    <path d="M4 2.5h5.5L12.5 5.5V13.5H4z"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          strokeLinejoin="round" />
-    <path d="M9.5 2.5v3h3M6.2 9.5h4M8.2 7.5v4"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.3" />
-  </svg>
-);
-
 function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen, onPageSettings, readonlyLabel, canCut, canCopy, canPaste, canUndo, canRedo, onRestart, onFullscreen, onInspecting, onCut, onCopy, onPaste, onUndo, onRedo }: {
   inspecting: boolean;
   /** the standing controls the page's blocks bring — a button each, the open one's card in the corner */
@@ -608,8 +592,8 @@ function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen
   onUndo: () => void;
   onRedo: () => void;
 }) {
-  // hosted by the workbench's desk? its tree column and its page picker are a click away from
-  // here — the bar is where the hands are. Optional, like every host cooperation
+  // hosted by the workbench's desk? its tree column is a click away from here — the bar is where
+  // the hands are. Optional, like every host cooperation
   const workspace = useDiOptional(WORKSPACE_TOKEN);
   const desk = useSyncExternalStore(workspace?.subscribe ?? noSubscription, workspace?.snapshot ?? noState, noState);
   return (
@@ -625,16 +609,6 @@ function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen
                   aria-pressed={desk.treeShown}
                   onClick={() => workspace.setTreeShown(!desk.treeShown)}>
             {TreeIcon}
-          </button>
-          <button type="button"
-                  className={`canvas-view__action${desk.picker ? ' canvas-view__action--on' : ''}`}
-                  data-test-id="canvas-open-page"
-                  data-action="open-page"
-                  data-tooltip="Open another page or prefab — the pages, right here"
-                  aria-label="Open a page or a prefab"
-                  aria-expanded={desk.picker !== null}
-                  onClick={() => workspace.togglePicker(desk.picker ?? 'pages')}>
-            {OpenPageIcon}
           </button>
           <span className="canvas-view__divider"
                 aria-hidden="true" />
