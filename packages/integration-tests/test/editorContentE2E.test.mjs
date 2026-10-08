@@ -19,7 +19,7 @@ const root = path.join(here, 'fixtures', 'editorapp');
 const FULL = '_ns_mosetta-editor_t_server_n_content_v_0_0_1';
 
 const APP_REF = '_ns_mosetta-editor_t_component_n_page_v_0_0_1';
-const CMP_REF = '_ns_mosetta-editor_t_component_n_palette_v_0_0_1';
+const CMP_REF = '_ns_mosetta-editor_t_component_n_treeView_v_0_0_1';
 const UNKNOWN_REF = '_ns_nowhere_t_component_n_ghost_v_9_9_9';
 
 describe('editor content API e2e (real workerd)', () => {

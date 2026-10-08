@@ -15,7 +15,7 @@
 // reports back over a MessageChannel. Boxes arrive in the iframe's viewport coordinates, which is
 // exactly this layer's coordinate space.
 import { defineComponentModule } from '@mosetta/react';
-import { useComponent, useIsPreviewMode, useLocalStorageKey } from '@mosetta/react';
+import { useComponent, useIsPreviewMode } from '@mosetta/react';
 import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@mosetta/content';
 import '../content/workbenchScale.css';
@@ -26,7 +26,8 @@ import { parseBlocks, serializeBlocks } from '../content/editingClipboard';
 import { blocksLabel, noticesOf } from '../content/editingNotices';
 import { ensureEditorViews } from '../content/settingsDraft';
 import { useFeedProjectConfig } from '../content/projectConfig';
-import { CanvasTools, CogIcon, TOOLS_OPEN_KEY } from './providerChrome';
+import { ChromeCard, chromeFaceOf, PageSettingsIcon, useChromeNodes } from './providerChrome';
+import type { IChromeNode } from './chromeNodes';
 import { SettingsPopover } from './settingsPopover';
 import type { IPopoverContent } from './settingsPopover';
 import { InsertPopover } from './insertPopover';
@@ -38,6 +39,7 @@ import { ensureSettingsPanels } from '../content/nodeSettings';
 import { useDi, useDiOptional } from '@mosetta/react';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { DOCK_TAB_TOKEN } from '@mosetta/ui';
+import { WORKSPACE_TOKEN } from '../workbench/workspace';
 import {
   INodeBox,
   isPreviewHello,
@@ -50,6 +52,9 @@ import {
 } from '../previewBridge/previewBridgeCommon';
 
 const shortName = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
+
+const noSubscription = (): (() => void) => () => undefined;
+const noState = (): null => null;
 
 /** how a place is named on screen — the block that opened it and the slot, default one included */
 const slotLabel = (owner: string, slot: string) => `${owner}#${slot}`;
@@ -535,10 +540,50 @@ function InsertionOffer({ offer, chosen, onPick, onHover }: {
  * height is the room the topmost outline's label needs — hanging off the very top of the frame,
  * that label used to be cut off by the panel's edge.
  */
-function ActionBar({ inspecting, toolsOpen, readonlyLabel, canCut, canCopy, canPaste, canUndo, canRedo, onRestart, onFullscreen, onInspecting, onTools, onCut, onCopy, onPaste, onUndo, onRedo }: {
+/** the tree column, drawn as a sidebar — the toggle the workbench's desk offers in this bar */
+const TreeIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <rect x="1.8"
+          y="2.8"
+          width="12.4"
+          height="10.4"
+          rx="1.6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5" />
+    <path d="M6 2.8v10.4"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5" />
+  </svg>
+);
+
+/** a page to open — the quick picker the workbench shows beside this bar */
+const OpenPageIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M4 2.5h5.5L12.5 5.5V13.5H4z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinejoin="round" />
+    <path d="M9.5 2.5v3h3M6.2 9.5h4M8.2 7.5v4"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3" />
+  </svg>
+);
+
+function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen, onPageSettings, readonlyLabel, canCut, canCopy, canPaste, canUndo, canRedo, onRestart, onFullscreen, onInspecting, onCut, onCopy, onPaste, onUndo, onRedo }: {
   inspecting: boolean;
-  /** the canvas tools are unfolded over the stage */
-  toolsOpen: boolean;
+  /** the standing controls the page's blocks bring — a button each, the open one's card in the corner */
+  chromes: readonly IChromeNode[];
+  openChrome: string | null;
+  onChrome: (id: string) => void;
+  pageSettingsOpen: boolean;
+  /** toggles the page's own settings; null where there are none (a prefab) */
+  onPageSettings: (() => void) | null;
   /** non-null puts the bar in the read-only mood: the badge says WHY nothing can be edited */
   readonlyLabel: string | null;
   canCut: boolean;
@@ -549,15 +594,44 @@ function ActionBar({ inspecting, toolsOpen, readonlyLabel, canCut, canCopy, canP
   onRestart: () => void;
   onFullscreen: () => void;
   onInspecting: (on: boolean) => void;
-  onTools: () => void;
   onCut: () => void;
   onCopy: () => void;
   onPaste: () => void;
   onUndo: () => void;
   onRedo: () => void;
 }) {
+  // hosted by the workbench's desk? its tree column and its page picker are a click away from
+  // here — the bar is where the hands are. Optional, like every host cooperation
+  const workspace = useDiOptional(WORKSPACE_TOKEN);
+  const desk = useSyncExternalStore(workspace?.subscribe ?? noSubscription, workspace?.snapshot ?? noState, noState);
   return (
     <div className="canvas-view__bar">
+      {workspace && desk ? (
+        <>
+          <button type="button"
+                  className={`canvas-view__action${desk.treeShown ? ' canvas-view__action--on' : ''}`}
+                  data-test-id="canvas-tree-toggle"
+                  data-action="tree"
+                  data-tooltip={desk.treeShown ? 'Hide the tree' : 'Show the tree — the outline of the page beside the canvas'}
+                  aria-label={desk.treeShown ? 'Hide the tree' : 'Show the tree'}
+                  aria-pressed={desk.treeShown}
+                  onClick={() => workspace.setTreeShown(!desk.treeShown)}>
+            {TreeIcon}
+          </button>
+          <button type="button"
+                  className={`canvas-view__action${desk.picker ? ' canvas-view__action--on' : ''}`}
+                  data-test-id="canvas-open-page"
+                  data-action="open-page"
+                  data-tooltip="Open another page or prefab — the pages, right here"
+                  aria-label="Open a page or a prefab"
+                  aria-expanded={desk.picker !== null}
+                  onClick={() => workspace.togglePicker(desk.picker ?? 'pages')}>
+            {OpenPageIcon}
+          </button>
+          <span className="canvas-view__divider"
+                aria-hidden="true" />
+        </>
+      ) : null}
       <button type="button"
               className="canvas-view__action"
               data-test-id="canvas-restart-button"
@@ -615,18 +689,38 @@ function ActionBar({ inspecting, toolsOpen, readonlyLabel, canCut, canCopy, canP
                 fill="currentColor" />
         </svg>
       </button>
-      <button type="button"
-              className={`canvas-view__action${toolsOpen ? ' canvas-view__action--on' : ''}`}
-              data-test-id="canvas-tools-toggle"
-              data-action="tools"
-              data-tooltip={toolsOpen
-                ? 'Hide the canvas tools'
-                : 'Canvas tools: the page’s settings and what its blocks offer here — the language being edited, the theme shown'}
-              aria-label="Canvas tools"
-              aria-expanded={toolsOpen}
-              onClick={onTools}>
-        {CogIcon}
-      </button>
+      {onPageSettings || chromes.length ? <span className="canvas-view__divider"
+                                                aria-hidden="true" /> : null}
+      {onPageSettings ? (
+        <button type="button"
+                className={`canvas-view__action${pageSettingsOpen ? ' canvas-view__action--on' : ''}`}
+                data-test-id="canvas-page-settings"
+                data-action="page-settings"
+                data-tooltip={pageSettingsOpen ? 'Close the page’s settings' : 'The page’s own settings: its title, description, cover, server rendering'}
+                aria-label="Page settings"
+                aria-expanded={pageSettingsOpen}
+                onClick={onPageSettings}>
+          {PageSettingsIcon}
+        </button>
+      ) : null}
+      {chromes.map((node) => {
+        const face = chromeFaceOf(node);
+        const open = openChrome === node.id;
+        return (
+          <button key={node.id}
+                  type="button"
+                  className={`canvas-view__action${open ? ' canvas-view__action--on' : ''}`}
+                  data-test-id="canvas-chrome-toggle"
+                  data-action="chrome"
+                  data-chrome={node.id}
+                  data-tooltip={open ? `Hide: ${face.label.toLowerCase()}` : face.label}
+                  aria-label={face.label}
+                  aria-expanded={open}
+                  onClick={() => onChrome(node.id)}>
+            {face.icon}
+          </button>
+        );
+      })}
       {readonlyLabel ? (
         <span className="canvas-view__readonly"
               data-test-id="canvas-readonly-badge"
@@ -961,41 +1055,43 @@ function Canvas() {
   // root, and a popover docked over the page would hide the very controls one opens a draft to
   // use. Open for ONE document while its root stays selected — picking anything else closes them
   const docKey = `${state.kind}:${state.pageName}:${state.draftId ?? `r${state.revision}`}`;
-  // the cog of the bar: whether the tools are unfolded (remembered), and where their panel ends
-  const tools = useLocalStorageKey<boolean>(TOOLS_OPEN_KEY, false);
-  const [toolsBottom, setToolsBottom] = useState(0);
+  // the standing controls of the page's blocks, a button each in the bar; one card open at a time
+  const { chromes, rootOf } = useChromeNodes(state.doc);
+  const [openChrome, setOpenChrome] = useState<string | null>(null);
+  const openChromeNode = chromes.find((node) => node.id === openChrome) ?? null;
   const [pageSettingsFor, setPageSettingsFor] = useState<string | null>(null);
   const pageSettingsOpen = pageSettingsFor === docKey && selectedId === state.doc?.id;
   useEffect(() => {
     if (selectedId !== state.doc?.id) setPageSettingsFor(null);
   }, [selectedId, state.doc?.id]);
-  // a prefab has no route and no head of its own: its root's settings go nowhere
+  // a prefab has no route and no head of its own: its root's settings go nowhere. The button
+  // toggles: open settings fold on a second press, and fold with any click away (the selection
+  // leaves the root), like every card of the inspector
   const openPageSettings = state.doc && state.kind !== 'prefabs'
     ? () => {
+      if (pageSettingsOpen) {
+        setPageSettingsFor(null);
+        return;
+      }
       session.selectNode(state.doc!.id);
       setPageSettingsFor(docKey);
     }
     : null;
-  // folded, the tools leave the page's settings with them
-  useEffect(() => {
-    if (!tools.value) setPageSettingsFor(null);
-  }, [tools.value]);
   const selectedNode = state.doc && selectedId ? findNodeDoc(state.doc, selectedId) : null;
   // …and naming a place for a block is its own mode: the insert popover takes the floor
   const showSettings = !preview && panelCount === 0 && selectedNode !== null && inspecting && !state.insertionPoint
     && state.multiSelectedIds.length === 0 && !state.movingNodeId;
   const stageSize = viewport ?? { width: stageRef.current?.clientWidth ?? 800, height: stageRef.current?.clientHeight ?? 600 };
   // a block the preview has not measured (hidden, not yet rendered) still has settings: docked
-  // the page's settings open BELOW the tools' panel, right-aligned with it — never over the button
-  // that opened them; any other block's beside the block, clear of the panel when it is out
+  // the page's settings open in the stage's top-right corner; any other block's beside the block
   const settingsPlacement = pageSettingsOpen
     ? (() => {
       const width = Math.min(popoverSize.width, stageSize.width - 16);
-      const y = toolsBottom + 6;
+      const y = 8;
       return { x: Math.max(8, stageSize.width - width - 8), y, width, maxHeight: Math.max(160, stageSize.height - y - 8), fromBottom: false, side: 'below' as const };
     })()
     : placePopover(selectedBox ?? null, stageSize, {
-      top: tools.value ? toolsBottom + 6 : 8,
+      top: 8,
       width: popoverContent.wide ? Math.max(popoverSize.width, wideFieldWidth(stageRef.current, stageSize.width)) : popoverSize.width,
       contentHeight: popoverContent.height,
     });
@@ -1230,8 +1326,11 @@ function Canvas() {
         {/* the BUTTON shows the toggle's own state, not the full-screen override — leaving full
             screen puts the editor back exactly as it was found */}
         <ActionBar inspecting={state.inspecting}
-                   toolsOpen={tools.value}
-                   onTools={() => tools.setValue(!tools.value)}
+                   chromes={chromes}
+                   openChrome={openChrome}
+                   onChrome={(id) => setOpenChrome((open) => (open === id ? null : id))}
+                   pageSettingsOpen={pageSettingsOpen}
+                   onPageSettings={openPageSettings}
                    readonlyLabel={state.revision != null
                      ? `published r${state.revision} — read-only`
                      : null}
@@ -1368,9 +1467,8 @@ function Canvas() {
               ) : null}
             </div>
           </div>
-          {!preview && !fullscreen && state.doc && tools.value ? <CanvasTools doc={state.doc}
-                                                                              onPageSettings={openPageSettings}
-                                                                              onLayout={setToolsBottom} /> : null}
+          {!preview && !fullscreen && openChromeNode ? <ChromeCard node={openChromeNode}
+                                                                   rootReference={rootOf(openChromeNode)} /> : null}
           {point && insertPlacement && inspecting && !fullscreen ? (
             <InsertPopover session={session}
                            point={point}

@@ -52,6 +52,15 @@
   background: #e4e4e7;
 }
 
+/* a hairline between the desk's buttons (tree, open) and the frame's own */
+.canvas-view__divider {
+  flex: none;
+  width: 1px;
+  height: calc(var(--mosetta-wb-icon-box) - 8px);
+  margin: 0 4px;
+  background: #d4d4d8;
+}
+
 .canvas-view__action--play {
   color: #16a34a;
 }

@@ -1,7 +1,8 @@
 {
-  "live": 1,
+  "live": 2,
   "versions": {
-    "1": "published"
+    "1": "archived",
+    "2": "published"
   },
   "type": "unit"
 }

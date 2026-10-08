@@ -1,17 +1,14 @@
 import { defineComponentModule } from '@mosetta/react';
-import { windowEvents } from '@mosetta/runtime/dom';
 import { ensureQueryParams } from '@mosetta/runtime/dom';
 import { useServerAction } from '@mosetta/react/server-action';
 import { moduleScopeClass, useComponent, useDi, useDiOptional, useSettings } from '@mosetta/react';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
-import { DockLayout, IDockWant, DOCK_LAYOUT_TOKEN, DOCK_TAB_TOKEN } from '@mosetta/ui';
-import { siblingReference } from '../content/moduleSiblings';
 import '../content/workbenchScale.css';
 import './pagesPanel.css';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { EServerActionStart } from '@mosetta/server-action/client';
-import { ContentKind, EditingSession, EditingSessionHub, editingSessionHubOf, ENTITY_NAME_RE, IPageDoc, PREFAB_CANVAS_PATTERN } from '@mosetta/content';
+import { ContentKind, EditingSession, editingSessionHubOf, ENTITY_NAME_RE, IPageDoc, PREFAB_CANVAS_PATTERN } from '@mosetta/content';
 import type { IModuleReference } from '@mosetta/core';
 import {
   createPageDraftToken,
@@ -30,17 +27,11 @@ import {
 } from '../content/contentCommon';
 import { useEditingSession } from '../content/useEditingSession';
 import { TooltipHost } from '../content/tooltips';
+import { WORKSPACE_TOKEN } from '../workbench/workspace';
 import { fittingTags, groupKeyOf, IPathMatch, nameFromPattern, rankPaths } from './pagesSearch';
+import { buildRouteTree, IRouteTreeNode } from './routeTree';
 
-// The dock's "arrange this working set" event — the fallback when the DI contract is absent:
-// the dock is a block of another system (@mosetta/ui-kit-react).
-const DOCK_ARRANGE_EVENT = 'mosetta-ui:dock-arrange';
-const DEFAULT_CANVAS_SLOT = 'canvas';
-// the selected block's settings and the blocks to insert both open beside the canvas's own
-// controls (popovers) — no settings or palette panel is arranged
-const DEFAULT_EDITING_SLOTS = ['tree'];
-
-/** the search term rides the address like the dock arrangement and the open canvases do */
+/** the search term rides the address like the open tabs do */
 export const PAGES_SEARCH_PARAM = 'pagesSearch';
 
 /**
@@ -60,34 +51,16 @@ const PREFAB_WORDS: IEntityWords = { kind: 'prefabs', noun: 'prefab', title: 'Pr
 
 const EntityWords = createContext<IEntityWords>(PAGE_WORDS);
 
-// what each editing panel IS when the workbench has to be wound up from nothing: the sibling
-// module to open by reference, its tab title and its side of the canvas. An authored panel with
-// the same id always wins the resolution — this is the bootstrap, not the override.
-const EDITING_ROLES: Record<string, { module: string; title: string; dock: 'left' | 'right' | 'center' }> = {
-  canvas: { module: 'canvas', title: 'Canvas', dock: 'center' },
-  tree: { module: 'treeView', title: 'Tree', dock: 'left' },
-  palette: { module: 'palette', title: 'Palette', dock: 'left' },
-  settings: { module: 'settings', title: 'Settings', dock: 'right' },
-};
-
-function wantOf(own: IModuleReference, id: string): IDockWant {
-  const role = EDITING_ROLES[id];
-  return role
-    ? { id, reference: siblingReference(own, role.module), title: role.title, dock: role.dock }
-    : { id };
-}
-
 interface IPagesPanelSettings {
   /** what the panel lists: the pages (the default), or the prefabs */
   readonly kind?: ContentKind;
   /**
-   * Dock panel that holds the preview — opening a draft for editing arranges the workbench
-   * around it. Optional with a default: settings are copied into a node when it is INSERTED and
-   * never merged at runtime, so a page composed before this setting existed carries no value for it.
+   * The COMPACT list: routes grouped by their first segment, one row each — the quick picker a
+   * popover shows beside the editor. Without it, the pages stand as a TREE of their routes, the
+   * way the Pages view of the workbench shows them (a prefab has no route: its list is flat
+   * either way).
    */
-  readonly canvasSlot?: string;
-  /** the editing companions the arrangement asks for beside the canvas */
-  readonly editingSlots?: string[];
+  readonly compact?: boolean;
 }
 
 /** a page as the panel presents it: the ROUTE is the identity on screen, the name stays the key */
@@ -105,124 +78,67 @@ function routeVmOf(entity: IPageListEntry, kind: ContentKind): IRouteVm {
 }
 
 /**
- * WHERE a document that is not open anywhere should live — the browser-tab logic:
- * a VACANT canvas is occupied; every canvas busy → a FRESH canvas tab beside them; no canvas at
- * all → the authored arrangement (the mounting canvas adopts the default session). What a canvas
- * holds is read from the HUB (the session keyed by its tab id), never from tab metas: dockview
- * unmounts inactive tabs, and an unmounted canvas reports no meta while its session knows its
- * document regardless. The target SESSION is keyed by the tab id BEFORE the canvas mounts, so the
- * opened document cannot race the mount into the wrong canvas.
+ * The one way ANY document reaches a canvas from this panel: the WORKSPACE opens it — the tab
+ * already showing it comes forward, or a fresh tab loads it. Drafts open for editing; published
+ * revisions open read-only. Without a workspace (the panel standing alone, a specimen), the
+ * document opens into the shared session the way it always could.
  */
-function placeForDoc(
-  layout: DockLayout | null,
-  hub: EditingSessionHub | null,
-  own: IModuleReference,
-  canvasSlot: string,
-): { target: EditingSession | null; primary: IDockWant } {
-  const canvasWant = wantOf(own, canvasSlot);
-  if (!layout || !hub) return { target: null, primary: canvasWant };
-  const canvases = layout.tabs().filter((tab) => tab.id === canvasSlot
-    || (canvasWant.reference !== undefined && tab.reference === canvasWant.reference));
-  if (canvases.length === 0) return { target: null, primary: canvasWant };
-  // vacancy is "holds no document": a read-only revision occupies its canvas like a draft does
-  const vacant = canvases.find((tab) => !hub.peek(tab.id)?.snapshot().doc);
-  if (vacant) {
-    hub.activate(vacant.id);
-    return { target: hub.sessionFor(vacant.id), primary: { id: vacant.id } };
-  }
-  const freshId = layout.openComponent(
-    { reference: canvasWant.reference!, title: 'Canvas' },
-    { fresh: true, beside: canvases[0].id },
-  );
-  if (!freshId) return { target: null, primary: canvasWant };
-  hub.activate(freshId);
-  return { target: hub.sessionFor(freshId), primary: { id: freshId } };
-}
-
-interface IOpenerConfig {
-  readonly canvasSlot: string;
-  readonly editingSlots: string[];
-  readonly layout: DockLayout | null;
-  readonly own: IModuleReference;
-}
-
-/**
- * The one way ANY document reaches a canvas from this panel: find the tab already showing it and
- * activate, or place it (vacant canvas / fresh tab / authored arrangement) and load it into the
- * placed session. Drafts open for editing; published revisions open read-only (openRevision).
- */
-function useDocOpener({ canvasSlot, editingSlots, layout, own }: IOpenerConfig) {
+function useDocOpener() {
   const load = useServerAction({ token: loadPageDraftToken, start: EServerActionStart.START_MANUAL });
   const loadRev = useServerAction({ token: loadPageToken, start: EServerActionStart.START_MANUAL });
   const { kind } = useContext(EntityWords);
   const { session } = useEditingSession();
   const hub = editingSessionHubOf(useDi(DI_CONTAINER_TOKEN));
-  /** the session an in-flight load should open into — captured when the placement was decided */
-  const openTargetRef = useRef<EditingSession | null>(null);
+  const workspace = useDiOptional(WORKSPACE_TOKEN);
 
-  const arrangeAround = (primary: IDockWant): void => {
-    if (layout) layout.arrange(primary, editingSlots.map((id) => wantOf(own, id)));
-    else windowEvents.emit(DOCK_ARRANGE_EVENT, { primary: primary.id ?? canvasSlot, companions: editingSlots });
-  };
-
-  const activateExisting = (matches: (s: ReturnType<EditingSession['snapshot']>) => boolean): boolean => {
-    const openTab = hub ? layout?.tabs().find((tab) => {
-      const state = hub.peek(tab.id)?.snapshot();
-      return state ? matches(state) : false;
-    }) : undefined;
-    if (!openTab) return false;
-    layout!.activate(openTab.id);
-    hub!.activate(openTab.id);
-    arrangeAround({ id: openTab.id });
-    return true;
-  };
-
-  /** a draft with its doc already in hand (a fresh duplicate) — placed and opened synchronously */
+  /** a draft with its doc already in hand (a fresh duplicate) — opened without a load */
   const openWithDoc = (name: string, draftId: string, doc: IPageDoc): void => {
-    if (activateExisting((s) => s.draftId === draftId)) return;
-    const placed = placeForDoc(layout, hub, own, canvasSlot);
-    (placed.target ?? session).openPage(name, draftId, doc, kind);
-    arrangeAround(placed.primary);
+    if (workspace) workspace.open({ kind, page: name, draftId }, doc);
+    else session.openPage(name, draftId, doc, kind);
   };
 
   const openDraft = (name: string, draftId: string): void => {
-    if (activateExisting((s) => s.draftId === draftId)) return;
-    const placed = placeForDoc(layout, hub, own, canvasSlot);
-    const into = placed.target ?? session;
-    const loaded = load.isSuccess() && load.serverData.ok ? load.serverData.draft : null;
-    if (into.snapshot().draftId !== draftId) {
-      // a cached answer will not re-run the effect below — open it here instead of waiting
-      if (loaded && loaded.name === name && loaded.id === draftId) {
-        into.openPage(loaded.name, loaded.id, loaded.doc, kind);
-      } else {
-        openTargetRef.current = placed.target;
-        load.start!({ name, draftId, kind });
-      }
+    if (workspace) {
+      workspace.open({ kind, page: name, draftId });
+      return;
     }
-    arrangeAround(placed.primary);
+    if (session.snapshot().draftId === draftId) return;
+    const loaded = load.isSuccess() && load.serverData.ok ? load.serverData.draft : null;
+    // a cached answer will not re-run the effect below — open it here instead of waiting
+    if (loaded && loaded.name === name && loaded.id === draftId) session.openPage(loaded.name, loaded.id, loaded.doc, kind);
+    else load.start!({ name, draftId, kind });
+  };
+
+  /** a published revision, read-only: the session opens it in the inspect mode */
+  const openRevision = (name: string, rev: number): void => {
+    if (workspace) {
+      workspace.open({ kind, page: name, revision: rev });
+      return;
+    }
+    const held = session.snapshot();
+    if (held.kind === kind && held.pageName === name && held.revision === rev) return;
+    const loaded = loadRev.isSuccess() && loadRev.serverData.ok ? loadRev.serverData.page : null;
+    if (loaded && loaded.name === name && loaded.rev === rev) session.openRevision(loaded.name, loaded.rev, loaded.doc, kind);
+    else loadRev.start!({ name, rev, kind });
   };
 
   /**
-   * The page is GONE (deleted whole): every canvas holding one of its documents — a draft or a
-   * read-only revision — goes vacant. The tabs stay: a vacant canvas is what the next open
-   * occupies, and dockview would activate a neighbour on close anyway.
+   * The page is GONE (deleted whole): every session holding one of its documents — a draft or a
+   * read-only revision — lets go. A workspace closes the tab whose session went empty.
    */
   const closeDocsOf = (name: string): void => {
-    if (!hub) {
-      if (session.snapshot().kind === kind && session.snapshot().pageName === name) session.closePage();
-      return;
-    }
-    for (const key of hub.keys()) {
-      const held = hub.peek(key)?.snapshot();
-      if (held?.kind === kind && held.pageName === name) hub.peek(key)!.closePage();
+    const held = hub ? hub.keys().map((key) => hub.peek(key)).filter((s): s is EditingSession => s !== null) : [session];
+    for (const s of held) {
+      const state = s.snapshot();
+      if (state.kind === kind && state.pageName === name) s.closePage();
     }
   };
 
   /**
    * A DRAFT is gone from the store — discarded, or published (it became revision `live`). Every
-   * canvas still holding it lets go: a discarded draft leaves its canvas vacant, a published one
-   * reopens there as the read-only revision it became. A canvas that kept the draft would autosave
-   * the next edit into a draft that no longer exists.
+   * session still holding it lets go: a discarded draft leaves its tab closing, a published one
+   * reopens there as the read-only revision it became. A session that kept the draft would
+   * autosave the next edit into a draft that no longer exists.
    */
   const retireDraft = (name: string, draftId: string, live?: number): void => {
     const held = hub ? hub.keys().map((key) => hub.peek(key)).filter((s): s is EditingSession => s !== null) : [session];
@@ -234,48 +150,28 @@ function useDocOpener({ canvasSlot, editingSlots, layout, own }: IOpenerConfig) 
     }
   };
 
-  /** a published revision, read-only: same placement, the session opens in the inspect mode */
-  const openRevision = (name: string, rev: number): void => {
-    if (activateExisting((s) => s.kind === kind && s.pageName === name && s.revision === rev)) return;
-    const placed = placeForDoc(layout, hub, own, canvasSlot);
-    const into = placed.target ?? session;
-    const loaded = loadRev.isSuccess() && loadRev.serverData.ok ? loadRev.serverData.page : null;
-    const held = into.snapshot();
-    if (held.kind !== kind || held.pageName !== name || held.revision !== rev) {
-      if (loaded && loaded.name === name && loaded.rev === rev) {
-        into.openRevision(loaded.name, loaded.rev, loaded.doc, kind);
-      } else {
-        openTargetRef.current = placed.target;
-        loadRev.start!({ name, rev, kind });
-      }
-    }
-    arrangeAround(placed.primary);
-  };
-
   useEffect(() => {
+    if (workspace) return;
     if (load.isSuccess() && load.serverData.ok) {
       const { draft } = load.serverData;
-      const into = openTargetRef.current ?? session;
-      openTargetRef.current = null;
-      into.openPage(draft.name, draft.id, draft.doc, kind);
+      session.openPage(draft.name, draft.id, draft.doc, kind);
     }
   }, [load, session]);
   useEffect(() => {
+    if (workspace) return;
     if (loadRev.isSuccess() && loadRev.serverData.ok) {
       const { page } = loadRev.serverData;
-      const into = openTargetRef.current ?? session;
-      openTargetRef.current = null;
-      into.openRevision(page.name, page.rev, page.doc, kind);
+      session.openRevision(page.name, page.rev, page.doc, kind);
     }
   }, [loadRev, session]);
 
   return { openDraft, openWithDoc, openRevision, closeDocsOf, retireDraft };
 }
 
-/** the matched characters lit inside the path — what the search found is what the eye finds */
-function HighlightedPath({ path, match }: { path: string; match: IPathMatch | null }) {
-  if (!match || match.indices.length === 0) return <>{path}</>;
-  const lit = new Set(match.indices);
+/** the matched characters lit inside the text — what the search found is what the eye finds */
+function Lit({ text, indices }: { text: string; indices: readonly number[] }) {
+  if (indices.length === 0) return <>{text}</>;
+  const lit = new Set(indices);
   const parts: ReactNode[] = [];
   let run = '';
   let runLit = lit.has(0);
@@ -284,16 +180,21 @@ function HighlightedPath({ path, match }: { path: string; match: IPathMatch | nu
     parts.push(runLit ? <mark key={key}>{run}</mark> : run);
     run = '';
   };
-  for (let i = 0; i < path.length; i += 1) {
+  for (let i = 0; i < text.length; i += 1) {
     const isLit = lit.has(i);
     if (isLit !== runLit) {
       flush(i);
       runLit = isLit;
     }
-    run += path[i];
+    run += text[i];
   }
-  flush(path.length);
+  flush(text.length);
   return <>{parts}</>;
+}
+
+function HighlightedPath({ path, match }: { path: string; match: IPathMatch | null }) {
+  return <Lit text={path}
+              indices={match?.indices ?? []} />;
 }
 
 const ChevronIcon = (
@@ -305,6 +206,25 @@ const ChevronIcon = (
           strokeWidth="1.6"
           strokeLinecap="round"
           strokeLinejoin="round" />
+  </svg>
+);
+
+// stacked sheets: the versions of one page, kept behind the row
+const VersionsIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <rect x="2.5"
+          y="5.5"
+          width="8"
+          height="8"
+          rx="1.2"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3" />
+    <path d="M5.5 5.5V3.7A1.2 1.2 0 0 1 6.7 2.5h5.6a1.2 1.2 0 0 1 1.2 1.2v5.6a1.2 1.2 0 0 1-1.2 1.2h-1.8"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3" />
   </svg>
 );
 
@@ -572,7 +492,16 @@ function DeletePageModal({ host, route, deleting, error, onCancel, onConfirm }: 
 interface IRouteItemProps {
   readonly busyPanel: IPanelBusy;
   readonly route: IRouteVm;
-  readonly match: IPathMatch | null;
+  /** the words on the row: the whole route (the compact list), or this level's segment (the tree) */
+  readonly text: string;
+  /** the matched characters inside `text` */
+  readonly lit: readonly number[];
+  /** the tree: how deep the row sits, whether it folds the pages under it */
+  readonly tree: boolean;
+  readonly depth: number;
+  readonly hasChildren: boolean;
+  readonly folded: boolean;
+  readonly onFold: () => void;
   readonly expanded: boolean;
   readonly highlighted: boolean;
   readonly onToggle: () => void;
@@ -583,11 +512,12 @@ interface IRouteItemProps {
 
 /**
  * A route of the panel. The row OPENS the page — its live revision (read-only), or its newest
- * draft while nothing is published; the chevron unfolds the versions, and every version row opens
- * that version. Folded, the row still names its versions as tags: the live one, then drafts as
- * far as the row has room, then "…" (which unfolds). A tag opens its version too.
+ * draft while nothing is published; the versions button unfolds the versions, and every version
+ * row opens that version. Folded, the row still names its versions as tags: the live one, then
+ * drafts as far as the row has room, then "…" (which unfolds). A tag opens its version too. In
+ * the tree, a chevron on the left folds the pages under this one.
  */
-function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, onExpand, opener, registerEl }: IRouteItemProps) {
+function RouteItem({ busyPanel, route, text, lit, tree, depth, hasChildren, folded, onFold, expanded, highlighted, onToggle, onExpand, opener, registerEl }: IRouteItemProps) {
   const { entity, pattern } = route;
   const { kind, noun } = useContext(EntityWords);
   const createDraft = useServerAction({ token: createPageDraftToken, start: EServerActionStart.START_MANUAL });
@@ -700,10 +630,12 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
         data-test-id="pages-route"
         data-page={entity.name}
         data-pattern={pattern}
+        data-depth={tree ? depth : undefined}
         data-expanded={expanded || undefined}>
       <div className="pages-panel__route"
            role="button"
            tabIndex={0}
+           style={tree ? { paddingLeft: `${4 + depth * 18}px` } : undefined}
            data-action="open-page"
            data-tooltip={live !== null
              ? `Open ${pattern} in a canvas — its live revision r${live}, read-only`
@@ -717,23 +649,24 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
                openPage();
              }
            }}>
-        <button type="button"
-                className="pages-panel__chevron"
-                data-action="toggle"
-                aria-expanded={expanded}
-                aria-label={expanded ? 'Hide versions' : 'Show versions'}
-                data-tooltip={expanded
-                  ? `Hide the versions of this ${noun}`
-                  : `Show every version of this ${noun} — its revisions and drafts`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggle();
-                }}>
-          {ChevronIcon}
-        </button>
+        {tree ? (hasChildren ? (
+          <button type="button"
+                  className="pages-panel__chevron"
+                  data-action="fold"
+                  data-folded={folded || undefined}
+                  aria-label={folded ? 'Show the pages under this one' : 'Hide the pages under this one'}
+                  data-tooltip={folded ? 'Show the pages under this one' : 'Hide the pages under this one'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onFold();
+                  }}>
+            {ChevronIcon}
+          </button>
+        ) : <span className="pages-panel__chevron pages-panel__chevron--none"
+                  aria-hidden="true" />) : null}
         <span className="pages-panel__path">
-          <HighlightedPath path={pattern}
-                           match={match} />
+          <Lit text={text}
+               indices={lit} />
         </span>
         {expanded ? null : (
           <div className="pages-panel__tags"
@@ -791,9 +724,24 @@ function RouteItem({ busyPanel, route, match, expanded, highlighted, onToggle, o
             ) : null}
           </div>
         )}
+        <button type="button"
+                className={`pages-panel__versions${expanded ? ' pages-panel__versions--open' : ''}`}
+                data-action="toggle"
+                aria-expanded={expanded}
+                aria-label={expanded ? 'Hide versions' : 'Show versions'}
+                data-tooltip={expanded
+                  ? `Hide the versions of this ${noun}`
+                  : `Show every version of this ${noun} — its revisions and drafts`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggle();
+                }}>
+          {VersionsIcon}
+        </button>
       </div>
       {expanded ? (
         <div className="pages-panel__expander"
+             style={tree ? { paddingLeft: `${30 + depth * 18}px` } : undefined}
              data-test-id="pages-expander">
           {revisions.map(({ rev, status }) => (
             <div key={`r${rev}`}
@@ -1119,17 +1067,48 @@ function RefreshSiteButton() {
   );
 }
 
+/** a prefix no page owns (`/docs` under `/docs/api/{name}`): a row that only folds what is under it */
+function FolderRow({ node, depth, folded, onFold }: { node: IRouteTreeNode<IRouteVm>; depth: number; folded: boolean; onFold: () => void }) {
+  return (
+    <li className="pages-panel__route-item pages-panel__route-item--folder"
+        data-test-id="pages-folder"
+        data-path={node.path}
+        data-depth={depth}>
+      <div className="pages-panel__route pages-panel__route--folder"
+           role="button"
+           tabIndex={0}
+           style={{ paddingLeft: `${4 + depth * 18}px` }}
+           data-action="fold"
+           data-folded={folded || undefined}
+           data-tooltip={folded ? 'Show the pages under this path' : 'Hide the pages under this path'}
+           onClick={onFold}
+           onKeyDown={(e) => {
+             if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+               e.preventDefault();
+               onFold();
+             }
+           }}>
+        <span className="pages-panel__chevron"
+              data-folded={folded || undefined}
+              aria-hidden="true">
+          {ChevronIcon}
+        </span>
+        <span className="pages-panel__path">
+          <Lit text={node.segment}
+               indices={node.lit} />
+        </span>
+      </div>
+    </li>
+  );
+}
+
 /** the panel's body: the listing of whichever entities the words name */
-function EntityPanel({ canvasSlot, editingSlots }: { canvasSlot: string; editingSlots: string[] }) {
+function EntityPanel({ compact }: { compact: boolean }) {
   const words = useContext(EntityWords);
   const pages = useServerAction({ token: listPagesToken, input: { kind: words.kind } });
-  const layout = useDiOptional(DOCK_LAYOUT_TOKEN);
   const own = useComponent().reference;
-  const tab = useDiOptional(DOCK_TAB_TOKEN);
   const di = useDi(DI_CONTAINER_TOKEN);
   const query = useMemo(() => ensureQueryParams(di), [di]);
-  // an address-restored reference-tab carries a placeholder title — content names its own tab
-  useEffect(() => tab?.rename(words.title), [tab, words.title]);
 
   const [term, setTerm] = useState<string>(() => query?.get(words.searchParam) ?? '');
   useEffect(() => {
@@ -1137,6 +1116,8 @@ function EntityPanel({ canvasSlot, editingSlots }: { canvasSlot: string; editing
   }, [query, term, words.searchParam]);
 
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  /** the tree's folded branches, by node path — unfolded unless folded, and a search unfolds all */
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
   const [flash, setFlash] = useState<{ name: string; stamp: number } | null>(null);
   const [creating, setCreating] = useState(false);
   const routeEls = useRef(new Map<string, HTMLLIElement>());
@@ -1145,7 +1126,7 @@ function EntityPanel({ canvasSlot, editingSlots }: { canvasSlot: string; editing
     else routeEls.current.delete(name);
   };
 
-  const opener = useDocOpener({ canvasSlot, editingSlots, layout, own });
+  const opener = useDocOpener();
 
   // the freeze (see IPanelBusy): actions in flight, then the wait for the listing they changed
   const [actionsInFlight, setActionsInFlight] = useState(0);
@@ -1166,16 +1147,19 @@ function EntityPanel({ canvasSlot, editingSlots }: { canvasSlot: string; editing
   }), []);
   const frozen = actionsInFlight > 0 || awaitingListing;
 
-  const toggle = (name: string): void => setExpanded((prev) => {
+  const toggleIn = (set: (update: (prev: ReadonlySet<string>) => ReadonlySet<string>) => void) => (key: string): void => set((prev) => {
     const next = new Set(prev);
-    if (next.has(name)) next.delete(name);
-    else next.add(name);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
     return next;
   });
+  const toggle = toggleIn(setExpanded);
+  const toggleFold = toggleIn(setFolded);
 
   /** expand + flash + scroll a route into view — the "go to it" of search and creation */
   const reveal = (name: string): void => {
     setTerm('');
+    setFolded(new Set()); // wherever it sits, the branch above it opens
     setExpanded((prev) => new Set(prev).add(name));
     setFlash({ name, stamp: Date.now() });
     // after the re-render that unhides the row (the search reset may have been filtering it out)
@@ -1186,10 +1170,13 @@ function EntityPanel({ canvasSlot, editingSlots }: { canvasSlot: string; editing
     pages.isSuccess() && pages.serverData.ok ? pages.serverData.pages.map((entity) => routeVmOf(entity, words.kind)) : []
   ), [pages, words.kind]);
 
-  // ranked (the empty term ranks everything equal → alphabetical), then grouped by the first
-  // path segment; groups keep the rank order of their best entry, so a search re-orders groups too
+  // ranked (the empty term ranks everything equal → alphabetical): the compact list groups the
+  // matches by their first path segment, keeping the rank order of each group's best entry, so a
+  // search re-orders groups too; the tree is rebuilt from the matches alone, the lit characters
+  // carried down its branches
+  const ranked = useMemo(() => rankPaths(routes, term, (route) => route.pattern), [routes, term]);
+  const searching = term.trim() !== '';
   const groups = useMemo(() => {
-    const ranked = rankPaths(routes, term, (route) => route.pattern);
     const byKey = new Map<string, Array<{ item: IRouteVm; match: IPathMatch }>>();
     for (const entry of ranked) {
       // prefabs are named, not routed: one group
@@ -1199,7 +1186,23 @@ function EntityPanel({ canvasSlot, editingSlots }: { canvasSlot: string; editing
       else byKey.set(key, [entry]);
     }
     return [...byKey.entries()];
-  }, [routes, term, words.kind]);
+  }, [ranked, words.kind]);
+  const tree = useMemo(() => {
+    const matches = new Map(ranked.map(({ item, match }) => [item, match]));
+    return buildRouteTree(ranked.map(({ item }) => item), (route) => route.pattern, searching ? (route) => matches.get(route) ?? null : undefined);
+  }, [ranked, searching]);
+  /** the tree's rows, depth-first, folded branches left out (a search unfolds everything) */
+  const treeRows = useMemo(() => {
+    const rows: Array<{ node: IRouteTreeNode<IRouteVm>; depth: number }> = [];
+    const walk = (nodes: readonly IRouteTreeNode<IRouteVm>[], depth: number): void => {
+      for (const node of nodes) {
+        rows.push({ node, depth });
+        if (searching || !folded.has(node.path)) walk(node.children, depth + 1);
+      }
+    };
+    walk(tree, 0);
+    return rows;
+  }, [tree, folded, searching]);
 
   const listed = words.title.toLowerCase();
   if (pages.isLoading()) return <div className="pages-panel pages-panel__loading">Loading {listed}…</div>;
@@ -1212,9 +1215,10 @@ function EntityPanel({ canvasSlot, editingSlots }: { canvasSlot: string; editing
 
   return (
     <TooltipHost>
-      <div className={`pages-panel${frozen ? ' pages-panel--frozen' : ''}`}
+      <div className={`pages-panel${frozen ? ' pages-panel--frozen' : ''}${compact ? ' pages-panel--compact' : ' pages-panel--tree'}`}
            data-test-id="pages-panel"
            data-kind={words.kind}
+           data-layout={compact ? 'compact' : 'tree'}
            data-frozen={frozen || undefined}
            aria-busy={frozen || undefined}>
         <div className="pages-panel__bar">
@@ -1244,9 +1248,9 @@ function EntityPanel({ canvasSlot, editingSlots }: { canvasSlot: string; editing
             </svg>
           </button>
         </div>
-        {groups.length === 0 ? (
-          <div className="pages-panel__empty">{term.trim() ? 'Nothing matches' : `No ${listed} yet`}</div>
-        ) : (
+        {ranked.length === 0 ? (
+          <div className="pages-panel__empty">{searching ? 'Nothing matches' : `No ${listed} yet`}</div>
+        ) : compact ? (
           <div className="pages-panel__groups">
             {groups.map(([key, entries]) => (
               <ul key={key}
@@ -1256,7 +1260,13 @@ function EntityPanel({ canvasSlot, editingSlots }: { canvasSlot: string; editing
                   <RouteItem key={item.entity.name}
                              busyPanel={busyPanel}
                              route={item}
-                             match={term.trim() ? match : null}
+                             text={item.pattern}
+                             lit={searching ? match.indices : []}
+                             tree={false}
+                             depth={0}
+                             hasChildren={false}
+                             folded={false}
+                             onFold={() => undefined}
                              expanded={expanded.has(item.entity.name)}
                              highlighted={flash?.name === item.entity.name}
                              onToggle={() => toggle(item.entity.name)}
@@ -1266,6 +1276,36 @@ function EntityPanel({ canvasSlot, editingSlots }: { canvasSlot: string; editing
                 ))}
               </ul>
             ))}
+          </div>
+        ) : (
+          <div className="pages-panel__groups">
+            <ul className="pages-panel__group pages-panel__tree"
+                data-test-id="pages-tree">
+              {treeRows.map(({ node, depth }) => (node.route ? (
+                <RouteItem key={node.path}
+                           busyPanel={busyPanel}
+                           route={node.route}
+                           text={node.segment}
+                           lit={node.lit}
+                           tree
+                           depth={depth}
+                           hasChildren={node.children.length > 0}
+                           folded={!searching && folded.has(node.path)}
+                           onFold={() => toggleFold(node.path)}
+                           expanded={expanded.has(node.route.entity.name)}
+                           highlighted={flash?.name === node.route.entity.name}
+                           onToggle={() => toggle(node.route!.entity.name)}
+                           onExpand={() => setExpanded((prev) => new Set(prev).add(node.route!.entity.name))}
+                           opener={opener}
+                           registerEl={registerEl} />
+              ) : (
+                <FolderRow key={node.path}
+                           node={node}
+                           depth={depth}
+                           folded={!searching && folded.has(node.path)}
+                           onFold={() => toggleFold(node.path)} />
+              )))}
+            </ul>
           </div>
         )}
         {creating ? (
@@ -1289,12 +1329,11 @@ function EntityPanel({ canvasSlot, editingSlots }: { canvasSlot: string; editing
 
 // a function DECLARATION, not an arrow in the module literal: the component carries its own name
 function PagesPanel() {
-  const { canvasSlot = DEFAULT_CANVAS_SLOT, editingSlots = DEFAULT_EDITING_SLOTS, kind = 'pages' } = useSettings<IPagesPanelSettings>();
+  const { kind = 'pages', compact = false } = useSettings<IPagesPanelSettings>();
   const words = kind === 'prefabs' ? PREFAB_WORDS : PAGE_WORDS;
   return (
     <EntityWords.Provider value={words}>
-      <EntityPanel canvasSlot={canvasSlot}
-                   editingSlots={editingSlots} />
+      <EntityPanel compact={compact} />
     </EntityWords.Provider>
   );
 }
@@ -1302,6 +1341,6 @@ function PagesPanel() {
 export default defineComponentModule<IPagesPanelSettings>({
   Component: PagesPanel,
   defaultSettings() {
-    return { canvasSlot: DEFAULT_CANVAS_SLOT, editingSlots: DEFAULT_EDITING_SLOTS, kind: 'pages' };
+    return { kind: 'pages', compact: false };
   },
 });

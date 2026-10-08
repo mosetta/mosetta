@@ -1,0 +1,56 @@
+// What the shell knows about the PROJECT and the PERSON: the platform's Worker describes the
+// project at /__mosetta__/project (its host, the origin the public sees it under, its published
+// routes, who is signed in). A dev server has no such door — the shell then knows the host from
+// the address bar alone, and nobody is signed in.
+import { useEffect, useState } from 'react';
+
+export const PROJECT_INFO_PATH = '/__mosetta__/project';
+
+export interface IProjectInfo {
+  readonly host: string;
+  /** the public origin the project is served under (a client's own domain), or null */
+  readonly publicOrigin: string | null;
+  /** the published routes */
+  readonly pages: readonly { readonly pattern: string; readonly name: string; readonly rev: number }[];
+  readonly signedIn: { readonly via: string; readonly login: string } | null;
+  /** the platform's sign-in service — where signing out happens; null on a dev server */
+  readonly authOrigin: string | null;
+  /** the description came from the platform (false: made up from the address bar) */
+  readonly described: boolean;
+}
+
+const fromLocation = (): IProjectInfo => ({
+  host: typeof window === 'undefined' ? '' : window.location.host,
+  publicOrigin: null,
+  pages: [],
+  signedIn: null,
+  authOrigin: null,
+  described: false,
+});
+
+/** the description, asked once; until it arrives — and where there is none — the address bar's */
+export function useProjectInfo(): IProjectInfo {
+  const [info, setInfo] = useState<IProjectInfo>(fromLocation);
+  useEffect(() => {
+    let alive = true;
+    fetch(PROJECT_INFO_PATH, { headers: { accept: 'application/json' } })
+      .then(async (res) => {
+        if (!alive || !res.ok) return;
+        const body = (await res.json()) as Partial<IProjectInfo>;
+        if (!alive || typeof body.host !== 'string') return;
+        setInfo({
+          host: body.host,
+          publicOrigin: typeof body.publicOrigin === 'string' ? body.publicOrigin : null,
+          pages: Array.isArray(body.pages) ? body.pages : [],
+          signedIn: body.signedIn && typeof body.signedIn.login === 'string' ? body.signedIn : null,
+          authOrigin: typeof body.authOrigin === 'string' ? body.authOrigin : null,
+          described: true,
+        });
+      })
+      .catch(() => undefined); // no platform behind this host: the address bar's words stand
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return info;
+}

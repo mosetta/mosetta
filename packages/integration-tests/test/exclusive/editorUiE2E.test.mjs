@@ -1,7 +1,7 @@
-// The FULL editor loop in a browser-like environment: jsdom runs the real dev-workbench
-// page (main.app + palette + pagesPanel built from real sources), useServerAction talks through
-// workerd (Worker Loader isolate → content module → provider) and a click on "publish" flips a real
-// revision on disk — with the pages list refetching itself via tag invalidation.
+// The FULL editor loop in a browser-like environment: jsdom runs the real dev-workbench page
+// (the workbench shell with its pages list, built from real sources), useServerAction talks
+// through workerd (Worker Loader isolate → content module → provider) and a click on "publish"
+// flips a real revision on disk — with the pages list refetching itself via tag invalidation.
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { MessageChannel } from 'node:worker_threads';
@@ -44,7 +44,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
 
   // routes list collapsed — revisions and drafts render behind a click on the route row
   async function expandRoute(name) {
-    await until(`route ${name} is listed`, () => rootEl.querySelector(`[data-page="${name}"]`) !== null);
+    await until(`route ${name} is listed`, () => rootEl.querySelector(`[data-test-id="pages-route"][data-page="${name}"]`) !== null);
     if (!rootEl.querySelector(`[data-page="${name}"] [data-test-id="pages-expander"]`)) {
       rootEl.querySelector(`[data-page="${name}"] button[aria-expanded]`)
         .dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
@@ -64,7 +64,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
       reference: '_ns_editorapp_t_component_n_main_v_0_0_1',
       pattern: '/seed',
       fallback: '_ns_editorapp_t_component_n_fallback_v_0_0_1',
-      children: [{ id: marker, reference: '_ns_mosetta-editor_t_component_n_palette_v_0_0_1', children: [] }],
+      children: [{ id: marker, reference: '_ns_mosetta-editor_t_component_n_treeView_v_0_0_1', children: [] }],
     });
     fs.mkdirSync(path.join(contentRoot, 'pages', 'seed', 'versions'), { recursive: true });
     fs.mkdirSync(path.join(contentRoot, 'pages', 'seed', 'drafts'), { recursive: true });
@@ -87,7 +87,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     globalThis.fetch = (input, init) =>
       nodeFetch(typeof input === 'string' && input.startsWith('/') ? `${WORKER_ORIGIN}${input}` : input, init);
 
-    // the dev workbench page (devOnly) — main.app root with the palette + pagesPanel children
+    // the dev workbench page (devOnly) — main.app root with the workbench shell
     const page = JSON.parse(fs.readFileSync(path.join(distro, 'pages', 'draft.json'), 'utf8'));
 
     dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -97,7 +97,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     globalThis.window = dom.window;
     globalThis.document = dom.window.document;
     if (!globalThis.MessageChannel) globalThis.MessageChannel = MessageChannel;
-    // the workbench is a dockview tree now (stage 5) — jsdom lacks ResizeObserver
+    // the canvas watches its stage — jsdom lacks ResizeObserver
     class ResizeObserverShim { observe() {} unobserve() {} disconnect() {} }
     globalThis.ResizeObserver = ResizeObserverShim;
     dom.window.ResizeObserver = ResizeObserverShim;
@@ -130,15 +130,21 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     try { fs.rmSync(contentRoot, { recursive: true, force: true }); } catch { /* ignore */ }
   });
 
-  it('palette: real catalog arrives through workerd (query path e2e)', async () => {
-    // the palette is onDemand now — the first visit shows pages alone, the panel comes when asked
-    await until('the dock mounted', () => rootEl.querySelectorAll('.dv-tab').length > 0);
-    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'palette' } }));
-    await until('palette shows the catalog', () => rootEl.querySelectorAll('[data-component]').length > 0);
-    const shown = [...rootEl.querySelectorAll('[data-component]')].map((el) => el.getAttribute('data-component'));
-    expect(shown.includes('_ns_mosetta-editor_t_component_n_palette_v_0_0_1'), 'palette lists itself (real catalog)').toBe(true);
-    expect(shown.includes('_ns_mosetta-editor_t_component_n_pagesPanel_v_0_0_1'), 'palette lists pagesPanel').toBe(true);
-    expect(shown.includes('_ns_editorapp_t_component_n_fallback_v_0_0_1'), 'palette lists app components').toBe(true);
+  it('the catalog arrives through workerd (query path e2e): the create dialog offers the real roots', async () => {
+    await until('the shell mounted', () => rootEl.querySelector('[data-test-id="workbench"]') !== null);
+    rootEl.querySelector('[data-test-id="workbench-nav-pages"]').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    await until('the pages view is up', () => rootEl.querySelector('[data-test-id="workbench-pages"] [data-test-id="pages-panel-create"]') !== null);
+    rootEl.querySelector('[data-test-id="workbench-pages"] [data-test-id="pages-panel-create"]').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    await until('the create dialog opened', () => rootEl.querySelector('[data-test-id="pages-create-input"]') !== null);
+    const input = rootEl.querySelector('[data-test-id="pages-create-input"]');
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, '/fresh');
+    input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    await until('the roots of the real catalog are offered', () => rootEl.querySelectorAll('[data-test-id="pages-create-root"]').length > 0);
+    const roots = [...rootEl.querySelectorAll('[data-test-id="pages-create-root"]')].map((el) => el.getAttribute('data-root'));
+    expect(roots.includes('_ns_editorapp_t_component_n_main_v_0_0_1'), 'the app\'s own root, stamped by the build').toBe(true);
+    expect(roots.includes('_ns_mosetta-editor_t_component_n_page_v_0_0_1'), 'and the editor\'s generic page root').toBe(true);
+    input.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until('the dialog closed', () => rootEl.querySelector('[data-test-id="pages-create-input"]') === null);
   });
 
   it('pagesPanel: two-axis entity rendered from the provider', async () => {

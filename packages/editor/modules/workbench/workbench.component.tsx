@@ -1,0 +1,586 @@
+// The WORKBENCH SHELL: the two columns every dashboard has — a navigation sidebar on the left,
+// the content on the right — in place of the dock. The sidebar names the project, offers Home,
+// Pages and Prefabs, lists what was opened lately and, at the bottom, who is signed in. The
+// content follows the address (workbenchAddress): Home with the site itself, a list of pages or
+// prefabs, or the editor — the tree beside a canvas, with the open documents as tabs above it.
+//
+// The canvases of every open tab stay MOUNTED: a tab that was visited once is shown again as it
+// was left, not rebuilt (each canvas is an iframe with a realm of its own — rebuilding one on
+// every switch would make tabs slow and forgetful). So does the editor as a whole while Home or
+// a list shows. The pieces are the editor's own modules opened by reference (the canvas, the
+// tree, the pages list) — a tab is a component, the way a dock tab was.
+import { defineComponentModule } from '@mosetta/react';
+import { ModuleTreeNodeRenderer, ProvideDiScope, useComponent, useDi, useDiScope, useIsPreviewMode, useRoute } from '@mosetta/react';
+import { BlockScope, DI_CONTAINER_TOKEN } from '@mosetta/di';
+import { DockTab, DOCK_TAB_TOKEN, Mosaic } from '@mosetta/ui';
+import { ContentKind, editingSessionHubOf } from '@mosetta/content';
+import type { IModuleReference } from '@mosetta/core';
+import { ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
+import { siblingReference } from '../content/moduleSiblings';
+import { useEditingSession } from '../content/useEditingSession';
+import { TooltipHost } from '../content/tooltips';
+import '../content/workbenchScale.css';
+import './workbench.css';
+import { AddressWorkspace, IWorkspaceState, IWorkspaceTab, Workspace, WORKSPACE_TOKEN } from './workspace';
+import { basePathOf } from './workbenchAddress';
+import { IProjectInfo, useProjectInfo } from './projectInfo';
+
+// ---- icons -------------------------------------------------------------------------------------
+
+const HomeIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M2.5 7.5L8 2.8l5.5 4.7M4 6.8V13h3V9.5h2V13h3V6.8"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinejoin="round" />
+  </svg>
+);
+
+const PagesIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M4 2.5h5.5L12.5 5.5V13.5H4z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinejoin="round" />
+    <path d="M9.5 2.5v3h3M6 8.5h4M6 10.8h4"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3" />
+  </svg>
+);
+
+const PrefabsIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M8 2.2l5.2 3v5.6L8 13.8l-5.2-3V5.2z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinejoin="round" />
+    <path d="M8 8l5.2-2.8M8 8L2.8 5.2M8 8v5.8"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.2" />
+  </svg>
+);
+
+const CloseIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M4.5 4.5l7 7M11.5 4.5l-7 7"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round" />
+  </svg>
+);
+
+const PlusIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M8 3.2v9.6M3.2 8h9.6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round" />
+  </svg>
+);
+
+const OutIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M6.5 3.5H3.5v9h9V9.5M9 3.5h3.5V7M12.5 3.5L7.5 8.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round" />
+  </svg>
+);
+
+// ---- the tab handle --------------------------------------------------------------------------
+
+/**
+ * The CURRENT TAB as the canvas sees it — the same cooperation contract a dock hands its panels,
+ * so the canvas keys its session by the tab and wakes when the tab comes to the front. The title
+ * is not the canvas's to set here: the workspace names a tab after the document its session
+ * holds, which says the same thing without a word from the canvas.
+ */
+class WorkspaceTabHandle extends DockTab {
+  constructor(
+    private readonly workspace: Workspace,
+    readonly id: string,
+  ) {
+    super();
+  }
+
+  rename(): void {
+    // the tab's words come from its session (see workspace.tabLabelOf)
+  }
+
+  setMeta(): void {
+    // the document a tab holds is read from its session, never from a report
+  }
+
+  onDidActivate(listener: () => void): () => void {
+    return this.workspace.onDidActivate(this.id, listener);
+  }
+}
+
+// ---- pieces ------------------------------------------------------------------------------------
+
+/** a sibling module of the editor, opened by reference — the way a dock opens a component tab */
+function Opened({ own, name, id, settings }: { own: IModuleReference; name: string; id: string; settings?: Record<string, unknown> }) {
+  return (
+    <ModuleTreeNodeRenderer moduleTreeNode={{
+      id,
+      reference: siblingReference(own, name),
+      children: [],
+      ...(settings ? { settings } : {}),
+    }}
+                            inheritedSsr={false} />
+  );
+}
+
+/**
+ * One canvas, mounted for as long as its tab is open, shown while the tab is in front. Its own
+ * DI scope carries the tab handle; the canvas resolves it up the scope chain.
+ */
+function CanvasHost({ workspace, tab, own, front }: { workspace: Workspace; tab: IWorkspaceTab; own: IModuleReference; front: boolean }) {
+  const di = useDi(DI_CONTAINER_TOKEN);
+  const parentScope = useDiScope();
+  const [scope] = useState(() => {
+    const tabScope = new BlockScope(parentScope);
+    di.registerScope(tabScope);
+    di.registerValueOfToken(DOCK_TAB_TOKEN, new WorkspaceTabHandle(workspace, tab.id), tabScope);
+    return tabScope;
+  });
+  useEffect(() => () => di.disposeScope(scope), [di, scope]);
+  return (
+    <ProvideDiScope scope={scope}>
+      <div className={`workbench__canvas${front ? '' : ' workbench__pane--hidden'}`}
+           data-test-id="workbench-canvas"
+           data-tab={tab.id}
+           data-front={front || undefined}>
+        <Opened own={own}
+                name="canvas"
+                id={`wb-canvas-${tab.id}`} />
+      </div>
+    </ProvideDiScope>
+  );
+}
+
+/** the open documents as tabs — a browser's tab row, the one in front standing out */
+function TabStrip({ workspace, state }: { workspace: Workspace; state: IWorkspaceState }) {
+  return (
+    <div className="workbench__tabs"
+         role="tablist"
+         data-test-id="workbench-tabs">
+      {state.tabs.map((tab) => {
+        const front = tab.id === state.front;
+        return (
+          <div key={tab.id}
+               className={`workbench__tab${front ? ' workbench__tab--front' : ''}`}
+               role="tab"
+               tabIndex={0}
+               aria-selected={front}
+               data-test-id="workbench-tab"
+               data-tab={tab.id}
+               data-tab-kind={tab.doc.kind}
+               data-tab-page={tab.doc.page}
+               data-tooltip={tab.doc.kind === 'prefabs' ? `The prefab ${tab.label}` : tab.label}
+               onClick={() => workspace.activate(tab.id)}
+               onAuxClick={(e) => {
+                 if (e.button === 1) workspace.close(tab.id); // the middle button closes, as in a browser
+               }}
+               onKeyDown={(e) => {
+                 if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                   e.preventDefault();
+                   workspace.activate(tab.id);
+                 }
+               }}>
+            <span className="workbench__tab-kind">{tab.doc.kind === 'prefabs' ? PrefabsIcon : PagesIcon}</span>
+            <span className="workbench__tab-label">{tab.label}</span>
+            {tab.loading ? <span className="workbench__tab-loading"
+                                 aria-label="Loading" /> : null}
+            <button type="button"
+                    className="workbench__tab-close"
+                    data-test-id="workbench-tab-close"
+                    aria-label={`Close ${tab.label}`}
+                    data-tooltip="Close this tab"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      workspace.close(tab.id);
+                    }}>
+              {CloseIcon}
+            </button>
+          </div>
+        );
+      })}
+      <button type="button"
+              className={`workbench__tab-new${state.picker ? ' workbench__tab-new--on' : ''}`}
+              data-test-id="workbench-tab-new"
+              aria-label="Open a page or a prefab"
+              aria-expanded={state.picker !== null}
+              data-tooltip="Open another page or prefab — the pages, right here"
+              onClick={() => workspace.togglePicker(state.picker ?? 'pages')}>
+        {PlusIcon}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The QUICK PICKER: the compact pages (or prefabs) list in a popover under the tabs — another
+ * page is a click away without leaving the editor for the Pages view. Escape and a click
+ * outside close it; so does opening a document (the workspace closes it).
+ */
+function Picker({ workspace, kind, own }: { workspace: Workspace; kind: ContentKind; own: IModuleReference }) {
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!el) return undefined;
+    const doc = el.ownerDocument;
+    const onPointerDown = (e: PointerEvent): void => {
+      const target = e.target as Element | null;
+      // the buttons that toggle the picker handle themselves; a click anywhere else outside closes
+      if (target && (el.contains(target) || target.closest('[data-test-id="workbench-tab-new"], [data-test-id="canvas-open-page"]'))) return;
+      workspace.closePicker();
+    };
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') workspace.closePicker();
+    };
+    doc.addEventListener('pointerdown', onPointerDown, true);
+    doc.addEventListener('keydown', onKeyDown);
+    return () => {
+      doc.removeEventListener('pointerdown', onPointerDown, true);
+      doc.removeEventListener('keydown', onKeyDown);
+    };
+  }, [el, workspace]);
+  return (
+    <div ref={setEl}
+         className="workbench__picker"
+         role="dialog"
+         aria-label={kind === 'prefabs' ? 'Open a prefab' : 'Open a page'}
+         data-test-id="workbench-picker"
+         data-kind={kind}>
+      <div className="workbench__picker-switch"
+           role="tablist">
+        {(['pages', 'prefabs'] as const).map((choice) => (
+          <button key={choice}
+                  type="button"
+                  role="tab"
+                  className={`workbench__picker-choice${kind === choice ? ' workbench__picker-choice--on' : ''}`}
+                  aria-selected={kind === choice}
+                  data-test-id={`workbench-picker-${choice}`}
+                  onClick={() => {
+                    if (kind !== choice) workspace.togglePicker(choice);
+                  }}>
+            {choice === 'pages' ? 'Pages' : 'Prefabs'}
+          </button>
+        ))}
+      </div>
+      <div className="workbench__picker-list">
+        <Opened own={own}
+                name="pagesPanel"
+                id={`wb-picker-${kind}`}
+                settings={{ kind, compact: true }} />
+      </div>
+    </div>
+  );
+}
+
+/** the editor: the tabs over the desk — the tree column beside the canvas in front */
+function EditorArea({ workspace, state, own, shown }: { workspace: Workspace; state: IWorkspaceState; own: IModuleReference; shown: boolean }) {
+  return (
+    <div className={`workbench__editor${shown ? '' : ' workbench__pane--hidden'}`}
+         data-test-id="workbench-editor"
+         data-tree-shown={state.treeShown || undefined}>
+      <TabStrip workspace={workspace}
+                state={state} />
+      <div className="workbench__desk">
+        {state.picker ? <Picker workspace={workspace}
+                                kind={state.picker}
+                                own={own} /> : null}
+        <aside className={`workbench__tree${state.treeShown ? '' : ' workbench__pane--hidden'}`}
+               data-test-id="workbench-tree">
+          <Opened own={own}
+                  name="treeView"
+                  id="wb-tree" />
+        </aside>
+        <div className="workbench__canvases">
+          {state.tabs.length === 0 ? (
+            <div className="workbench__blank"
+                 data-test-id="workbench-blank">
+              <p>Nothing is open. Pick a page or a prefab to edit.</p>
+              <button type="button"
+                      className="workbench__button"
+                      onClick={() => workspace.go('pages')}>
+                The pages
+              </button>
+            </div>
+          ) : null}
+          {state.tabs.map((tab) => (
+            <CanvasHost key={tab.id}
+                        workspace={workspace}
+                        tab={tab}
+                        own={own}
+                        front={tab.id === state.front} />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const projectNameOf = (host: string): string => host.split(':')[0].split('.')[0] || host;
+
+/** Home: the project — its name, its addresses, the site itself as it is published */
+function HomeView({ project, workspace }: { project: IProjectInfo; workspace: Workspace }) {
+  const origin = typeof window === 'undefined' ? '' : window.location.origin;
+  const addresses = [origin, ...(project.publicOrigin && project.publicOrigin !== origin ? [project.publicOrigin] : [])];
+  return (
+    <div className="workbench__home"
+         data-test-id="workbench-home">
+      <header className="workbench__home-head">
+        <Mosaic seed={projectNameOf(project.host)}
+                size={48}
+                className="workbench__home-mosaic" />
+        <div>
+          <h1 className="workbench__home-name">{projectNameOf(project.host)}</h1>
+          <div className="workbench__home-addresses">
+            {addresses.map((address) => (
+              <a key={address}
+                 className="workbench__home-address"
+                 href={address}
+                 target="_blank"
+                 rel="noreferrer">
+                {address.replace(/^https?:\/\//, '')}
+                {OutIcon}
+              </a>
+            ))}
+          </div>
+        </div>
+      </header>
+      <section className="workbench__home-card">
+        <div className="workbench__home-card-head">
+          <span className="workbench__home-card-title">The home page, as published</span>
+          <span className="workbench__home-card-actions">
+            <a className="workbench__button workbench__button--ghost"
+               href="/"
+               target="_blank"
+               rel="noreferrer">
+              Open the site
+            </a>
+            <button type="button"
+                    className="workbench__button"
+                    onClick={() => workspace.go('pages')}>
+              Edit the pages
+            </button>
+          </span>
+        </div>
+        {/* the live site, as a reader gets it: the editor's own window keeps nothing of it */}
+        <div className="workbench__home-preview">
+          <iframe className="workbench__home-frame"
+                  title="The site's home page"
+                  src="/"
+                  loading="lazy" />
+        </div>
+      </section>
+      {project.described ? (
+        <section className="workbench__home-facts">
+          <div className="workbench__home-fact">
+            <span className="workbench__home-fact-value">{project.pages.length}</span>
+            <span className="workbench__home-fact-label">published {project.pages.length === 1 ? 'page' : 'pages'}</span>
+          </div>
+          {project.publicOrigin ? (
+            <div className="workbench__home-fact">
+              <span className="workbench__home-fact-value">{project.publicOrigin.replace(/^https?:\/\//, '')}</span>
+              <span className="workbench__home-fact-label">the public address</span>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+function NavItem({ active, onClick, icon, children, testId }: { active: boolean; onClick: () => void; icon: ReactNode; children: ReactNode; testId: string }) {
+  return (
+    <button type="button"
+            className={`workbench__nav-item${active ? ' workbench__nav-item--active' : ''}`}
+            data-test-id={testId}
+            aria-current={active ? 'page' : undefined}
+            onClick={onClick}>
+      <span className="workbench__nav-icon">{icon}</span>
+      <span className="workbench__nav-label">{children}</span>
+    </button>
+  );
+}
+
+/** the sidebar: the project, the ways around, what was opened lately, who is here */
+function Sidebar({ workspace, state, project }: { workspace: Workspace; state: IWorkspaceState; project: IProjectInfo }) {
+  const { view } = state;
+  const listShown = (kind: ContentKind): boolean => (view.view === 'list' && view.kind === kind)
+    || (view.view === 'editor' && view.kind === kind);
+  const signOut = project.signedIn && project.authOrigin
+    ? `${project.authOrigin}/logout?return=${encodeURIComponent(`${window.location.origin}/`)}`
+    : null;
+  return (
+    <nav className="workbench__sidebar"
+         data-test-id="workbench-sidebar">
+      <button type="button"
+              className="workbench__project"
+              data-test-id="workbench-project"
+              onClick={() => workspace.go('home')}>
+        <Mosaic seed={projectNameOf(project.host)}
+                size={24} />
+        <span className="workbench__project-name">{projectNameOf(project.host)}</span>
+      </button>
+      <div className="workbench__nav">
+        <NavItem active={view.view === 'home'}
+                 testId="workbench-nav-home"
+                 icon={HomeIcon}
+                 onClick={() => workspace.go('home')}>
+          Home
+        </NavItem>
+        <NavItem active={listShown('pages')}
+                 testId="workbench-nav-pages"
+                 icon={PagesIcon}
+                 onClick={() => workspace.go('pages')}>
+          Pages
+        </NavItem>
+        <NavItem active={listShown('prefabs')}
+                 testId="workbench-nav-prefabs"
+                 icon={PrefabsIcon}
+                 onClick={() => workspace.go('prefabs')}>
+          Prefabs
+        </NavItem>
+      </div>
+      {state.recent.length > 0 ? (
+        <div className="workbench__recent"
+             data-test-id="workbench-recent">
+          <div className="workbench__recent-title">Recent</div>
+          {state.recent.map((entry) => (
+            <button key={`${entry.kind}:${entry.page}`}
+                    type="button"
+                    className="workbench__recent-item"
+                    data-recent-kind={entry.kind}
+                    data-recent-page={entry.page}
+                    data-tooltip={entry.kind === 'prefabs' ? `Open the prefab ${entry.title}` : `Open ${entry.title}`}
+                    onClick={() => workspace.open({ kind: entry.kind, page: entry.page })}>
+              <span className="workbench__nav-icon">{entry.kind === 'prefabs' ? PrefabsIcon : PagesIcon}</span>
+              <span className="workbench__recent-label">{entry.title}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="workbench__account"
+           data-test-id="workbench-account">
+        {project.signedIn ? (
+          <>
+            <Mosaic seed={project.signedIn.login.toLowerCase()}
+                    size={28}
+                    className="workbench__account-mosaic" />
+            <span className="workbench__account-login">{project.signedIn.login}</span>
+            {signOut ? <a className="workbench__account-out"
+                          href={signOut}>Sign out</a> : null}
+          </>
+        ) : (
+          <>
+            <Mosaic seed="mosetta"
+                    size={28}
+                    className="workbench__account-mosaic" />
+            <span className="workbench__account-login">{project.described ? 'Not signed in' : 'Local workbench'}</span>
+          </>
+        )}
+      </div>
+    </nav>
+  );
+}
+
+// ---- the shell ---------------------------------------------------------------------------------
+
+const noSubscription = (): (() => void) => () => undefined;
+const noState = (): IWorkspaceState | null => null;
+
+function Shell() {
+  // touching the session arms the workbench's services (autosave, conflicts, hotkeys, clipboard)
+  useEditingSession();
+  const di = useDi(DI_CONTAINER_TOKEN);
+  const own = useComponent().reference;
+  const route = useRoute();
+  const project = useProjectInfo();
+  // the workspace is born with the shell — BEFORE any canvas renders, so every restored tab's
+  // session is keyed by the time its canvas asks for it; one per container, kept across remounts
+  const [workspace] = useState<AddressWorkspace | null>(() => {
+    const hub = editingSessionHubOf(di);
+    if (!hub) return null;
+    if (di.hasByToken(WORKSPACE_TOKEN)) return di.getByToken(WORKSPACE_TOKEN) as AddressWorkspace;
+    const created = new AddressWorkspace(di, hub, own, window, basePathOf(route?.pattern ?? null, window.location.pathname));
+    di.registerValueOfToken(WORKSPACE_TOKEN, created);
+    return created;
+  });
+  useEffect(() => workspace?.attach(), [workspace]);
+  const state = useSyncExternalStore(workspace?.subscribe ?? noSubscription, workspace?.snapshot ?? noState, noState);
+  // every canvas claims the focus as it mounts — the one in front takes it back after them
+  useEffect(() => workspace?.focusFront(), [workspace, state?.front, state?.tabs.length]);
+  if (!workspace || !state) {
+    return <div className="workbench workbench--bare"
+                data-test-id="workbench-bare">The workbench needs its editing session to run.</div>;
+  }
+  const { view } = state;
+  return (
+    <TooltipHost>
+      <div className="workbench"
+           data-test-id="workbench"
+           data-view={view.view}
+           data-kind={view.view === 'home' ? undefined : view.kind}>
+        <Sidebar workspace={workspace}
+                 state={state}
+                 project={project} />
+        <main className="workbench__main">
+          {view.view === 'home' ? <HomeView project={project}
+                                            workspace={workspace} /> : null}
+          <div className={`workbench__list${view.view === 'list' && view.kind === 'pages' ? '' : ' workbench__pane--hidden'}`}
+               data-test-id="workbench-pages">
+            <Opened own={own}
+                    name="pagesPanel"
+                    id="wb-pages"
+                    settings={{ kind: 'pages' }} />
+          </div>
+          <div className={`workbench__list${view.view === 'list' && view.kind === 'prefabs' ? '' : ' workbench__pane--hidden'}`}
+               data-test-id="workbench-prefabs">
+            <Opened own={own}
+                    name="pagesPanel"
+                    id="wb-prefabs"
+                    settings={{ kind: 'prefabs' }} />
+          </div>
+          <EditorArea workspace={workspace}
+                      state={state}
+                      own={own}
+                      shown={view.view === 'editor'} />
+        </main>
+      </div>
+    </TooltipHost>
+  );
+}
+
+function WorkbenchBlock() {
+  // a workbench inside a preview must not open canvases of its own (an iframe in an iframe,
+  // forever, when the workbench page previews itself)
+  if (useIsPreviewMode()) {
+    return <div className="workbench workbench--bare"
+                data-workbench-preview-stub>A workbench inside a preview does not expand</div>;
+  }
+  if (typeof window === 'undefined') return null; // nothing to show a server: the shell is the browser's
+  return <Shell />;
+}
+
+export default defineComponentModule({
+  Component: WorkbenchBlock,
+  defaultSettings() {
+    return {};
+  },
+});

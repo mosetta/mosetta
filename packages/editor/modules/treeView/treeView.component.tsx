@@ -7,7 +7,7 @@
 import { defineComponentModule } from '@mosetta/react';
 import '../content/workbenchScale.css';
 import './treeView.css';
-import { CSSProperties, Fragment, ReactNode, useEffect, useRef } from 'react';
+import { CSSProperties, Fragment, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_SLOT } from '@mosetta/react';
 import { EditingSession, findNodeDoc, IEditingState, IModuleTreeNodeDoc, isOutletReference, unitOf } from '@mosetta/content';
 import { useEditingSession } from '../content/useEditingSession';
@@ -42,7 +42,22 @@ interface INodeRowProps {
   readonly readOnly: boolean;
   /** the live tree a prefab node embeds, when it is the project's own */
   readonly prefabTreeOf: (reference: string) => IPrefabTree | null;
+  /** the branches folded away, by node id — the whole document is in view unless folded */
+  readonly folded: ReadonlySet<string>;
+  readonly onFold: (nodeId: string) => void;
 }
+
+const FoldIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M6 3.5L10.5 8 6 12.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round" />
+  </svg>
+);
 
 /**
  * The blocks a PREFAB brings, under its node — to be seen, not changed: they are the prefab's, and
@@ -86,12 +101,25 @@ function PrefabRows({ nodes, depth, owner, session, body }: {
   );
 }
 
+/** the ids of the nodes above `id`, the root first — empty for the root and for an unknown id */
+function ancestorsOf(root: IModuleTreeNodeDoc, id: string): string[] {
+  const walk = (node: IModuleTreeNodeDoc, trail: string[]): string[] | null => {
+    if (node.id === id) return trail;
+    for (const child of node.children ?? []) {
+      const found = walk(child, [...trail, node.id]);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(root, []) ?? [];
+}
+
 const hasOutlet = (nodes: readonly IModuleTreeNodeDoc[]): boolean => nodes.some((n) => isOutletReference(n.reference) || hasOutlet(n.children ?? []));
 
 // EVERY slot with children gets its own titled section — the default one included: the outline
 // shows WHERE a node sits, always. A slot row is not a node; it is a DOOR to its children —
 // a Ctrl-click on it picks (or releases) all of them, the row lights when every one is in.
-function NodeRow({ node, depth, doc, state, session, notices, movingFamily, readOnly, prefabTreeOf }: INodeRowProps) {
+function NodeRow({ node, depth, doc, state, session, notices, movingFamily, readOnly, prefabTreeOf, folded, onFold }: INodeRowProps) {
   const movingId = state.movingNodeId;
   const children = node.children ?? [];
   const inDefaultSlot = (child: IModuleTreeNodeDoc) => !child.slot || child.slot === DEFAULT_SLOT;
@@ -196,13 +224,19 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily, read
                    notices={notices}
                    movingFamily={movingFamily}
                    readOnly={readOnly}
-                   prefabTreeOf={prefabTreeOf} />
+                   prefabTreeOf={prefabTreeOf}
+                   folded={folded}
+                   onFold={onFold} />
         </Fragment>
       ))}
       {moveZone(slot, slotChildren.length, base + 2)}
     </Fragment>
   ));
   const prefab = prefabTreeOf(node.reference);
+  // a branch folds when there is something under the row: children, declared slots, a prefab's
+  // blocks. The root never folds — a page folded to one line says nothing
+  const foldable = node.id !== doc.id && (sections.size > 0 || prefab !== null);
+  const isFolded = foldable && folded.has(node.id);
   return (
     <>
       <div className={`tree-view__node${state.selectedNodeId === node.id ? ' tree-view__node--selected' : ''}${inMulti ? ' tree-view__node--multi' : ''}${isHovered ? ' tree-view__node--hovered' : ''}${movingFamily.has(node.id) ? ' tree-view__node--moving' : ''}`}
@@ -222,6 +256,21 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily, read
              if (e.ctrlKey || e.metaKey) session.toggleMultiSelect(node.id);
              else session.selectNode(node.id);
            }}>
+        {foldable ? (
+          <button type="button"
+                  className="tree-view__fold"
+                  data-test-id="tree-fold-button"
+                  data-folded={isFolded || undefined}
+                  aria-label={isFolded ? 'Unfold this block' : 'Fold this block'}
+                  data-tooltip={isFolded ? 'Show what is inside this block' : 'Hide what is inside this block'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onFold(node.id);
+                  }}>
+            {FoldIcon}
+          </button>
+        ) : <span className="tree-view__fold tree-view__fold--none"
+                  aria-hidden="true" />}
         <span className="tree-view__label">
           {node.id === doc.id ? `${doc.id} (root)` : shortName(node.reference)}
         </span>
@@ -256,7 +305,7 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily, read
           </span>
         )}
       </div>
-      {prefab ? (
+      {isFolded ? null : prefab ? (
         <>
           <PrefabRows nodes={prefab.doc.children}
                       depth={depth + 1}
@@ -293,12 +342,37 @@ function TreeView() {
   // HERE stays where it is: it would slide out from under the pointer
   const rootRef = useRef<HTMLDivElement>(null);
   const clickedHere = useRef<string | null>(null);
+  // the branches folded away — kept across the documents this tree shows, keyed by the page
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  const foldKey = (nodeId: string): string => `${state.kind}/${state.pageName}/${nodeId}`;
+  const foldedHere = useMemo(() => {
+    const prefix = `${state.kind}/${state.pageName}/`;
+    return new Set([...folded].filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length)));
+  }, [folded, state.kind, state.pageName]);
+  const toggleFold = (nodeId: string): void => setFolded((prev) => {
+    const next = new Set(prev);
+    const key = foldKey(nodeId);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  });
   useEffect(() => {
     const id = state.selectedNodeId;
     const root = rootRef.current;
     const here = clickedHere.current === id;
     clickedHere.current = null;
     if (!id || !root || here) return;
+    // a selection made elsewhere unfolds its way: every folded ancestor opens
+    if (state.doc) {
+      const ancestors = ancestorsOf(state.doc, id);
+      if (ancestors.some((ancestor) => foldedHere.has(ancestor))) {
+        setFolded((prev) => {
+          const next = new Set(prev);
+          for (const ancestor of ancestors) next.delete(foldKey(ancestor));
+          return next;
+        });
+      }
+    }
     const row = [...root.querySelectorAll('[data-node-id]')].find((el) => el.getAttribute('data-node-id') === id);
     // not every DOM scrolls (a test's) — the tree then just does not move
     row?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
@@ -365,7 +439,9 @@ function TreeView() {
                  notices={notices}
                  movingFamily={movingFamily}
                  readOnly={readOnly}
-                 prefabTreeOf={project.treeOf} />
+                 prefabTreeOf={project.treeOf}
+                 folded={foldedHere}
+                 onFold={toggleFold} />
       </div>
     </TooltipHost>
   );

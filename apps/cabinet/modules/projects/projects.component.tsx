@@ -2,12 +2,13 @@
 // (/__mosetta__/projects): the registry and the buckets stay there, no module code holds them.
 // Client-rendered: the answer depends on the person's session, which the browser carries.
 //
-// Each site wears a MOSAIC — a 4×4 pattern of tiles drawn from its name. mosetta builds pages
-// from blocks the way a mosaic is laid from tiles; the pattern makes a site recognisable at a glance
-// and never changes while its name does not.
+// Each site wears a MOSAIC — a 4×4 pattern of tiles drawn from its name (@mosetta/ui): mosetta
+// builds pages from blocks the way a mosaic is laid from tiles; the pattern makes a site
+// recognisable at a glance and never changes while its name does not.
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { defineComponentModule, useAddToHead } from '@mosetta/react';
+import { Mosaic } from '@mosetta/ui';
 import './projects.styles.css';
 
 const AUTH = 'https://auth.mosetta.org';
@@ -51,46 +52,7 @@ const STATUS_LABEL: Record<IProject['status'], string> = {
   deleting: 'Being deleted',
 };
 
-// ---- the mosaic ----
-
-const TILES = ['#2f5bea', '#11a69a', '#f2b635', '#f0685a', '#7a4cc2'];
-
-function digest(text: string): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return hash >>> 0;
-}
-
-/** a name's tiles: sixteen cells, some left bare, the rest coloured — the same name, the same mosaic */
-function Mosaic({ seed, size, className }: { seed: string; size: number; className?: string }) {
-  const cell = size / 4;
-  const gap = Math.max(1, Math.round(size / 24));
-  const cells = Array.from({ length: 16 }, (_, i) => {
-    const h = digest(`${seed}#${i}`);
-    return h % 5 === 0 ? null : TILES[(h >>> 4) % TILES.length];
-  });
-  return (
-    <svg className={className}
-         width={size}
-         height={size}
-         viewBox={`0 0 ${size} ${size}`}
-         aria-hidden="true">
-      {cells.map((fill, i) => (
-        <rect key={i}
-              x={(i % 4) * cell + gap / 2}
-              y={Math.floor(i / 4) * cell + gap / 2}
-              width={cell - gap}
-              height={cell - gap}
-              rx={gap}
-              fill={fill ?? 'var(--cab-bare)'} />
-      ))}
-    </svg>
-  );
-}
-
+// the mosaic every site wears comes from the base library — the workbench wears the same one
 // ---- pieces ----
 
 /** the rewrite rules a client puts in front of their domain — the shape a Vercel project takes */

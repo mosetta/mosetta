@@ -6,17 +6,17 @@ import { EDITING_SESSION_TOKEN, EditingSession, IPageDoc } from '@mosetta/conten
 
 const editorRef = (name: string) => `_ns_mosetta-editor_t_component_n_${name}_v_0_0_1`;
 
-// References are the editor's OWN modules: present in every workbench catalog, so the settings
-// panel's entry lookup resolves. A branch, a named slot and a selection — enough for every panel to have
-// something true to say.
+// References are the editor's OWN modules: present in every workbench catalog, so a settings
+// form's entry lookup resolves. A branch, a named slot and a selection — enough for every panel
+// to have something true to say.
 const DEMO_PAGE: IPageDoc = {
   id: 'workbench',
   reference: editorRef('page'),
   pattern: '/',
   children: [
-    { id: 'palette-1', reference: editorRef('palette'), children: [] },
+    { id: 'pages-1', reference: editorRef('pagesPanel'), children: [] },
     { id: 'canvas-1', reference: editorRef('canvas'), children: [] },
-    { id: 'settings-1', reference: editorRef('settings'), slot: 'side', children: [] },
+    { id: 'tree-1', reference: editorRef('treeView'), slot: 'side', children: [] },
   ],
 };
 

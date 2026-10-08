@@ -1,0 +1,143 @@
+// The workbench's ADDRESS: pure functions between a URL and what the workbench shows.
+//
+//   /workbench                      → Home
+//   /workbench/pages                → the pages, as a tree of routes
+//   /workbench/prefabs              → the prefabs
+//   /workbench/pages/<page>         → the editor, this page in front — `?draft=<id>` names the
+//                                     draft being edited, `?rev=<n>` the revision being inspected
+//   /workbench/prefabs/<name>       → the same for a prefab
+//   ?open=<page>__<draft>~<page>__r.<n>~prefab.<name>__<draft>
+//                                   → EVERY open tab, in order (the one in front included), so a
+//                                     reload — or the same link on another machine — brings the
+//                                     same tabs back. A page's STORAGE NAME is its id here: the
+//                                     route is what the screen shows, the name is what stays put.
+//
+// The page is served under `/workbench/{...rest}` (one route for the whole shell): the base is
+// the pattern without its tail, so a project that puts its editor elsewhere keeps working.
+import type { ContentKind } from '@mosetta/content';
+
+export const OPEN_PARAM = 'open';
+export const DRAFT_PARAM = 'draft';
+export const REVISION_PARAM = 'rev';
+
+const KIND_SEGMENT: Record<ContentKind, string> = { pages: 'pages', prefabs: 'prefabs' };
+const ENTRY_SEPARATOR = '~';
+const FIELD_SEPARATOR = '__';
+const PREFAB_ENTRY_PREFIX = 'prefab.';
+/** a revision in the draft's place: `r.3` — a draft id never holds a dot */
+const REVISION_RE = /^r\.([1-9]\d{0,8})$/;
+const REST_TAIL_RE = /\/\{\.\.\.[^}]*\}$/;
+
+/** one document a tab shows: a page's (or a prefab's) draft, or one of its revisions */
+export interface IOpenDoc {
+  readonly kind: ContentKind;
+  /** the page's (or prefab's) storage name */
+  readonly page: string;
+  readonly draftId?: string;
+  readonly revision?: number;
+}
+
+export type TWorkbenchView
+  = | { readonly view: 'home' }
+  | { readonly view: 'list'; readonly kind: ContentKind }
+  | ({ readonly view: 'editor' } & IOpenDoc);
+
+export function sameDoc(a: IOpenDoc, b: IOpenDoc): boolean {
+  return a.kind === b.kind && a.page === b.page && a.draftId === b.draftId && a.revision === b.revision;
+}
+
+/** a document named by the path alone — the version to show is still to be decided */
+export const isUnversioned = (doc: IOpenDoc): boolean => doc.draftId === undefined && doc.revision === undefined;
+
+const kindOfSegment = (segment: string): ContentKind | null => (
+  Object.entries(KIND_SEGMENT).find(([, s]) => s === segment)?.[0] as ContentKind | undefined
+) ?? null;
+
+/** the path split the way the router reads it: decoded segments, empty ones dropped */
+function segmentsOf(pathname: string): string[] {
+  return pathname.split('/').filter(Boolean).map((segment) => {
+    try {
+      return decodeURIComponent(segment);
+    } catch {
+      return segment;
+    }
+  });
+}
+
+/**
+ * Where the workbench lives: the page's pattern minus its `{...rest}` tail. Without a pattern
+ * (a realm the server did not stamp), the first segment of the path serves — `/workbench` for
+ * `/workbench/pages/home`.
+ */
+export function basePathOf(pattern: string | null, pathname: string): string {
+  if (pattern) {
+    const base = pattern.replace(REST_TAIL_RE, '');
+    return `/${segmentsOf(base).join('/')}`;
+  }
+  const [first] = segmentsOf(pathname);
+  return first ? `/${first}` : '/';
+}
+
+/** the view a location names; an address outside the base, or one that names nothing known, is Home */
+export function parseWorkbenchPath(pathname: string, base: string, query: URLSearchParams): TWorkbenchView {
+  const baseSegments = segmentsOf(base);
+  const segments = segmentsOf(pathname);
+  if (baseSegments.some((segment, i) => segments[i] !== segment)) return { view: 'home' };
+  const [section, page, ...rest] = segments.slice(baseSegments.length);
+  if (!section) return { view: 'home' };
+  const kind = kindOfSegment(section);
+  if (!kind || rest.length > 0) return { view: 'home' };
+  if (!page) return { view: 'list', kind };
+  const draftId = query.get(DRAFT_PARAM);
+  const rev = query.get(REVISION_PARAM);
+  const revision = rev !== null && /^[1-9]\d{0,8}$/.test(rev) ? Number(rev) : null;
+  return {
+    view: 'editor',
+    kind,
+    page,
+    ...(draftId ? { draftId } : revision !== null ? { revision } : {}),
+  };
+}
+
+/** the path (with the version query) of a view — the `open` parameter is added by the caller */
+export function pathOfView(base: string, view: TWorkbenchView): { pathname: string; version: Record<string, string> } {
+  const root = base === '/' ? '' : base;
+  if (view.view === 'home') return { pathname: root || '/', version: {} };
+  if (view.view === 'list') return { pathname: `${root}/${KIND_SEGMENT[view.kind]}`, version: {} };
+  const version: Record<string, string> = view.draftId !== undefined
+    ? { [DRAFT_PARAM]: view.draftId }
+    : view.revision !== undefined ? { [REVISION_PARAM]: String(view.revision) } : {};
+  return { pathname: `${root}/${KIND_SEGMENT[view.kind]}/${encodeURIComponent(view.page)}`, version };
+}
+
+/** `page__draft~…`, or null when nothing is open (the parameter leaves the address) */
+export function serializeOpenDocs(docs: readonly IOpenDoc[]): string | null {
+  const entries = docs.filter((doc) => !isUnversioned(doc));
+  if (entries.length === 0) return null;
+  return entries
+    .map((doc) => [
+      doc.kind === 'prefabs' ? `${PREFAB_ENTRY_PREFIX}${doc.page}` : doc.page,
+      doc.revision !== undefined ? `r.${doc.revision}` : doc.draftId,
+    ].join(FIELD_SEPARATOR))
+    .join(ENTRY_SEPARATOR);
+}
+
+/** tolerant of hand-mangled addresses: a malformed entry is dropped, the rest survive */
+export function parseOpenDocs(value: string | null): IOpenDoc[] {
+  if (!value) return [];
+  return value.split(ENTRY_SEPARATOR).flatMap((entry): IOpenDoc[] => {
+    const [named, held, ...rest] = entry.split(FIELD_SEPARATOR);
+    if (!named || !held || rest.length !== 0) return [];
+    const prefab = named.startsWith(PREFAB_ENTRY_PREFIX);
+    const page = prefab ? named.slice(PREFAB_ENTRY_PREFIX.length) : named;
+    if (!page) return [];
+    const revision = REVISION_RE.exec(held);
+    // a draft id never holds a dot: `r.0`, `r.x` are neither
+    if (!revision && held.includes('.')) return [];
+    return [{
+      kind: prefab ? 'prefabs' : 'pages',
+      page,
+      ...(revision ? { revision: Number(revision[1]) } : { draftId: held }),
+    }];
+  });
+}

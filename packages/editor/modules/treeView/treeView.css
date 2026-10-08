@@ -113,6 +113,43 @@
 }
 
 
+/* the fold chevron before a row with something inside; a leaf keeps its room so labels line up */
+.tree-view__fold {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--mosetta-wb-icon-sm);
+  height: var(--mosetta-wb-icon-sm);
+  margin-left: -2px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: #a1a1aa;
+  cursor: pointer;
+}
+
+.tree-view__fold svg {
+  width: var(--mosetta-wb-icon-sm);
+  height: var(--mosetta-wb-icon-sm);
+  transform: rotate(90deg);
+  transition: transform 120ms ease;
+}
+
+.tree-view__fold[data-folded] svg {
+  transform: none;
+}
+
+.tree-view__fold:hover {
+  color: #27272a;
+  background: #e4e4e7;
+}
+
+.tree-view__fold--none {
+  pointer-events: none;
+}
+
 /* row actions (move + remove) stay out of sight until the row is under the pointer (or a button
    is keyboard-focused — hover must not be the only way to reach them) */
 .tree-view__row-actions {

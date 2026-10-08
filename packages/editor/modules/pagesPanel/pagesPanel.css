@@ -77,6 +77,7 @@
 /* the route row OPENS the page; the chevron unfolds its versions; folded, the row names them as
    tags right after the path — the path keeps its natural width, the tags take what is left */
 .pages-panel__route {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -120,10 +121,64 @@
   width: var(--mosetta-wb-icon-sm);
   height: var(--mosetta-wb-icon-sm);
   transition: transform 120ms ease;
+  transform: rotate(90deg); /* unfolded: pointing at what is under the row */
 }
 
-.pages-panel__chevron[aria-expanded='true'] svg {
-  transform: rotate(90deg);
+.pages-panel__chevron[data-folded] svg {
+  transform: none;
+}
+
+/* a row with nothing under it keeps the chevron's room, so the words of one level line up */
+.pages-panel__chevron--none {
+  pointer-events: none;
+}
+
+/* the versions of the row, behind a button at its end: stacked sheets, open = pressed */
+.pages-panel__versions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--mosetta-wb-icon-box);
+  height: var(--mosetta-wb-icon-box);
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: #a1a1aa;
+  background: none;
+  cursor: pointer;
+}
+
+.pages-panel__versions svg {
+  width: var(--mosetta-wb-icon-sm);
+  height: var(--mosetta-wb-icon-sm);
+}
+
+.pages-panel__versions:hover,
+.pages-panel__versions--open {
+  color: #27272a;
+  background: #e4e4e7;
+}
+
+/* a folder of the tree: a prefix no page owns — quieter words, only the chevron answers */
+.pages-panel__route--folder {
+  color: #71717a;
+}
+
+.pages-panel__route--folder .pages-panel__path {
+  font-style: italic;
+}
+
+/* the tree reads at the content's width: rows breathe a little more than the compact list's */
+.pages-panel--tree .pages-panel__groups {
+  padding: 6px 8px 12px;
+}
+
+.pages-panel--tree .pages-panel__route {
+  padding-top: 4px;
+  padding-bottom: 4px;
+  border-radius: 6px;
 }
 
 .pages-panel__path {

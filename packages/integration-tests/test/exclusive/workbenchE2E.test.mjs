@@ -1,4 +1,5 @@
-// The FULL editing loop through the dock workbench, in a browser-like env:
+// The FULL editing loop through the workbench shell (the sidebar, the pages tree, the editor
+// with its tabs over the tree and the canvas), in a browser-like env:
 //   + draft  → createPageDraft opens the session (auto-open with the returned doc)
 //   insert   → a "+" opens the block picker; a pick loads the module, SEEDS defaultSettings(), node lands
 //              in the tree (root = insertion target), selected
@@ -63,13 +64,21 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     return rootEl.querySelector(sel);
   }
 
+  // the shell's pieces: the canvas in front (every open tab keeps its canvas mounted), the tab
+  // row, the sidebar's way to the pages
+  const frontCanvas = () => q('[data-test-id="workbench-canvas"][data-front]');
+  const tabs = () => [...rootEl.querySelectorAll('[data-test-id="workbench-tab"]')];
+  const tabLabels = () => tabs().map((t) => t.querySelector('.workbench__tab-label').textContent);
+  const view = () => q('[data-test-id="workbench"]')?.getAttribute('data-view');
+  const goPages = () => click(q('[data-test-id="workbench-nav-pages"]'));
+  const openParam = () => new dom.window.URLSearchParams(dom.window.location.search).get('open') ?? '';
+
   /**
-   * The redesigned pages panel shows ROUTES; drafts and revisions live behind a click on the
-   * route row. The panel remounts every time the dock brings it forward (only the active tab
-   * renders), so the expansion has to be redone whenever a test returns to the panel.
+   * The pages view shows ROUTES; drafts and revisions live behind the versions button of the
+   * route row. The expansion is the panel's own state and survives leaving for the editor.
    */
   async function expandRoute(name) {
-    await until(`route ${name} is listed`, () => q(`[data-page="${name}"]`) !== null);
+    await until(`route ${name} is listed`, () => q(`[data-test-id="pages-route"][data-page="${name}"]`) !== null);
     if (!q(`[data-page="${name}"] [data-test-id="pages-expander"]`)) {
       click(q(`[data-page="${name}"] button[aria-expanded]`));
     }
@@ -95,10 +104,10 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     const greeting = new dom.window.Event('message');
     greeting.data = { mosetta: 'mosetta:preview-hello', protocol: 1 };
     greeting.origin = dom.window.location.origin;
-    // the greeting must come FROM the canvas's own frame: with several canvases possible, the
-    // editor only listens to its own contentWindow — so the fake presents exactly that, with
-    // postMessage intercepted to catch the answered channel
-    const frameWindow = q('[data-canvas="sandbox"] iframe').contentWindow;
+    // the greeting must come FROM the canvas's own frame: with several canvases mounted, each
+    // editor only listens to its own contentWindow — so the fake presents the FRONT canvas's,
+    // with postMessage intercepted to catch the answered channel
+    const frameWindow = frontCanvas().querySelector('iframe').contentWindow;
     frameWindow.postMessage = (_message, options) => {
       agentPort = options.transfer[0];
     };
@@ -107,7 +116,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the canvas handed the agent a channel', () => agentPort !== null);
     // …and took it for its own: the port is handed out during the message handler, the state that
     // says the link is live lands with the render after it
-    await until('the canvas is on the channel', () => q('[data-overlay-connected]') !== null);
+    await until('the canvas is on the channel', () => frontCanvas().querySelector('[data-overlay-connected]') !== null);
     agentPort.onmessage = (message) => agentCommands.push(message.data);
     agentPort.postMessage({
       t: 'geometry',
@@ -177,7 +186,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       nodeFetch(typeof input === 'string' && input.startsWith('/') ? `${WORKER_ORIGIN}${input}` : input, init);
 
     page = JSON.parse(fs.readFileSync(path.join(distro, 'pages', 'draft.json'), 'utf8'));
-    assert.ok(JSON.stringify(page).includes('_t_component_n_dock_'), 'workbench rev 4 is the dock composition');
+    assert.ok(JSON.stringify(page).includes('_t_component_n_workbench_'), 'the fixture page holds the workbench shell');
 
     dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
       url: `${WORKER_ORIGIN}/draft`,
@@ -217,32 +226,26 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     try { fs.rmSync(contentRoot, { recursive: true, force: true }); } catch { /* ignore */ }
   });
 
-  it('workbench mounts with the MINIMAL set: pages alone — the working set is onDemand', async () => {
-    await until('the dock mounted its default layout', () => rootEl.querySelectorAll('.dv-tab').length > 0);
-    await until('pagesPanel shows sandbox', () => q('[data-page="sandbox"]') !== null);
-    expect([...rootEl.querySelectorAll('.dv-tab')].map((t) => t.textContent),
-      'the first visit offers one tab; the rest arrive with the work').toEqual(['Pages']);
-    expect(q('[data-tree]'), 'no tree panel yet').toBeNull();
-    expect(q('[data-canvas="sandbox"], [data-canvas-empty]'), 'no canvas panel yet').toBeNull();
+  it('the shell mounts on Home; the pages view lists the routes as a tree at its own address', async () => {
+    await until('the shell mounted', () => q('[data-test-id="workbench"]') !== null);
+    expect(view(), 'Home first').toBe('home');
+    expect(q('[data-test-id="workbench-home"]'), 'the project card').toBeTruthy();
+    expect(q('[data-test-id="workbench-canvas"]'), 'no canvas until a page is opened').toBeNull();
+    goPages();
+    await until('the pages view lists sandbox in the tree', () =>
+      q('[data-test-id="workbench-pages"] [data-test-id="pages-tree"] [data-page="sandbox"]') !== null);
+    expect(view()).toBe('list');
+    expect(dom.window.location.pathname, 'the list has its own address').toBe('/draft/pages');
   });
 
-  it('duplicate of the published revision: mutation → auto-opened editing session + the editing arrangement', async () => {
-    // duplicate on the publish row → createPageDraft (fresh random id) → the session AUTO-OPENS
-    // with the returned doc, and the panel asks the dock to ARRANGE the working set around the canvas
+  it('duplicate of the published revision: the draft opens in the editor — a tab over the tree and the canvas', async () => {
+    // duplicate on the publish row → createPageDraft (fresh random id) → the workspace opens the
+    // returned doc in a fresh tab, the editor comes into view
     await expandRoute('sandbox');
     click(q('[data-page="sandbox"] [data-rev="1"] [data-action="duplicate"]'));
     await until('session opened on the new draft', () => q('[data-edited-page="sandbox"]') !== null);
-    await until('the editing arrangement arrived', () =>
-      q('[data-tree]') !== null && rootEl.innerHTML.includes('Pages'));
-    expect([...rootEl.querySelectorAll('.dv-tab')].map((t) => t.textContent).includes('Settings'),
-      'no settings panel is arranged — the selected block\'s settings open beside it in the canvas').toBe(false);
-    expect([...rootEl.querySelectorAll('.dv-tab')].map((t) => t.textContent).includes('Palette'),
-      'no palette panel is arranged — a "+" in the canvas opens the blocks beside itself').toBe(false);
-    // the tabs know WHAT they show (the dock's scoped DockTab, picked up optionally): the canvas
-    // tab wears the page name, the tree says whose outline it mirrors
-    const tabTitles = () => [...rootEl.querySelectorAll('.dv-tab')].map((t) => t.textContent);
-    await until('the canvas tab wears the open page name', () => tabTitles().some((t) => t === 'Canvas · sandbox'));
-    await until('the tree tab follows the active document', () => tabTitles().some((t) => t === 'Tree · sandbox'));
+    await until('the editor came into view with one tab', () => view() === 'editor' && tabs().length === 1);
+    expect(q('[data-tree]'), 'the tree beside the canvas').toBeTruthy();
     // the draft's identity comes from the store: exactly one file under drafts/
     const draftsDir = path.join(contentRoot, 'pages', 'sandbox', 'drafts');
     const files = fs.readdirSync(draftsDir).filter((f) => f.endsWith('.json'));
@@ -250,26 +253,20 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     draftId = files[0].slice(0, -'.json'.length);
     draftFile = path.join(draftsDir, files[0]);
     expect(rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`), 'treeView header shows page + draft id').toBe(true);
+    // the tab wears the ROUTE and the version, the address names the page and the draft
+    await until('the tab wears the route and the draft', () => tabLabels()[0]?.startsWith('/sandbox · '));
+    expect(dom.window.location.pathname).toBe('/draft/pages/sandbox');
+    expect(new dom.window.URLSearchParams(dom.window.location.search).get('draft')).toBe(draftId);
   });
 
-  it('edit on an already-open draft re-arranges the workbench instead of doing nothing', async () => {
-    // the load is answered from cache and the session already holds this page, so without the
-    // arrangement request the button would look dead — exactly what happens with the canvas closed.
-    // The request rides the DI layout manager now (no window event to observe) — the observable
-    // truth is the EFFECT: the canvas group ends up active again.
-    const canvasGroupActive = () => [...rootEl.querySelectorAll('.dv-tab')]
-      .find((t) => t.textContent === 'Canvas · sandbox')
-      ?.closest('.dv-groupview')?.classList.contains('dv-active-group') === true;
-    // the arrangement put TREE over the pages tab (top-left row): only the active tab renders,
-    // so the pages panel must be brought forward again — the same click a user would make
-    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'pages' } }));
-    // the draft row arrives with the pages panel's refetch — under full-suite load it can lag
-    // behind the session that the previous test already observed
+  it('opening an already-open draft brings its tab forward instead of opening a second one', async () => {
+    goPages();
+    await until('the list is in view', () => view() === 'list');
     await expandRoute('sandbox');
     await until('the draft row is listed', () => q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="open"]`) !== null);
-    expect(canvasGroupActive(), 'the user wandered off — the canvas group lost focus').toBe(false);
     click(q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="open"]`));
-    await until('the canvas group is active again', () => canvasGroupActive());
+    await until('the editor is back in front', () => view() === 'editor');
+    expect(tabs().length, 'the same tab, not a second one').toBe(1);
     expect(q('[data-edited-page="sandbox"]'), 'and the open draft stays open').toBeTruthy();
   });
 
@@ -879,15 +876,12 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(buildOf(), 'the preview was never rebuilt for any of this').toBe(build);
   });
 
-  it('the draft is saved by the workbench, not by a panel: closing the tree keeps it saving', async () => {
-    // Autosave used to be an effect inside the tree panel, which made persistence a property of a
-    // piece of UI — and a closed panel is GONE from the dock's layout, module and all. The draft
-    // then stopped being written with nothing to show for it: the dirty dot lived in that same
-    // panel and left with it.
-    const treeTab = [...rootEl.querySelectorAll('.dv-tab')]
-      .find((tab) => tab.textContent.includes('Tree'));
-    click(treeTab.querySelector('.dv-default-tab-action'));
-    await until('the tree panel is gone', () => q('[data-tree]') === null);
+  it('the tree steps aside from the canvas bar, and the draft keeps saving without it', async () => {
+    // saving is the workbench's, not a panel's: the tree column hidden, typing still reaches the disk
+    const toggle = () => frontCanvas().querySelector('[data-test-id="canvas-tree-toggle"]');
+    const treeHidden = () => q('[data-test-id="workbench-tree"]').classList.contains('workbench__pane--hidden');
+    click(toggle());
+    await until('the tree column is hidden', () => treeHidden());
 
     const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set;
     const type = (text) => {
@@ -895,16 +889,15 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       setValue.call(input, text);
       input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     };
-    type('Saved with the tree closed');
+    type('Saved with the tree hidden');
     await until('the draft still reaches the disk', () =>
-      savedNode()?.settings?.text === 'Saved with the tree closed');
-    // back to what the rest of this file expects on disk — and a second write with no tree panel
+      savedNode()?.settings?.text === 'Saved with the tree hidden');
+    // back to what the rest of this file expects on disk — and a second write with no tree shown
     type('Hello Distro');
     await until('and keeps reaching it', () => savedNode()?.settings?.text === 'Hello Distro');
 
-    // bring it back for the tests after this one (the dock re-creates a closed panel on request)
-    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'tree' } }));
-    await until('the tree panel is back', () => q('[data-tree]') !== null);
+    click(toggle());
+    await until('the tree is back', () => !treeHidden());
   });
 
   it('settings ssr toggle: branch opt-out persisted, uncheck cleans the doc', async () => {
@@ -1033,147 +1026,99 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       savedNode()?.settings?.text === 'Hello Distro' && JSON.parse(fs.readFileSync(draftFile, 'utf8')).seq === foreign.seq + 1);
   });
 
-  it('a second draft opens its OWN canvas tab — and the tree follows whichever was touched', async () => {
+  it('a second draft opens its OWN tab — and the tree follows whichever is in front', async () => {
     // the fork left the ORIGINAL draft behind on disk; editing it must not evict the forked
-    // draft from its canvas — the browser-tab logic gives it a SECOND canvas with its own session
+    // draft from its tab — the browser-tab logic gives it a SECOND tab with its own session
     const draftsDir = path.dirname(draftFile);
     otherId = fs.readdirSync(draftsDir)
       .map((f) => f.slice(0, -'.json'.length))
       .find((id) => id !== draftId);
     expect(otherId, 'the pre-fork draft is still listed on disk').toBeTruthy();
 
-    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'pages' } }));
+    goPages();
     await expandRoute('sandbox');
     await until('the other draft row is listed', () => q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`) !== null);
     click(q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`));
 
-    const canvasTabs = () => [...rootEl.querySelectorAll('.dv-tab')].filter((t) => t.textContent.startsWith('Canvas'));
-    await until('a SECOND canvas tab appeared beside the first', () => canvasTabs().length === 2);
+    await until('a SECOND tab appeared beside the first', () => tabs().length === 2);
     await until('the tree follows the freshly opened draft', () => rootEl.innerHTML.includes(`sandbox · ${otherId.slice(0, 8)}`));
+    expect(q('[data-test-id="workbench-canvas"]:not([data-front]) [data-canvas="sandbox"]'),
+      'the first canvas stays mounted behind the front one').toBeTruthy();
 
-    // bring the FIRST canvas forward — the tree follows back: a session per canvas, the ACTIVE
-    // one speaks (dock-focus rather than a synthetic tab click: dockview activates tabs on
-    // pointerdown, which jsdom cannot fake faithfully)
-    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'canvas' } }));
+    // bring the FIRST tab forward — the tree follows back: a session per canvas, the one in
+    // front speaks
+    click(tabs()[0]);
     await until('the tree follows back to the first canvas', () => rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
 
-    // …and the address bar knows both open drafts — the reload story starts here
-    await until('the address carries both canvases', () => {
-      const search = dom.window.location.search;
-      return search.includes(`__sandbox__${draftId}`) && search.includes(`__sandbox__${otherId}`);
-    });
+    // …and the address knows both open drafts — the reload story starts here
+    await until('the address carries both tabs', () =>
+      openParam().includes(`sandbox__${draftId}`) && openParam().includes(`sandbox__${otherId}`));
   });
 
-  it('the settings anchor to the last SELECTION, and a hover only washes the tree', async () => {
-    // Two canvases, two sessions. The ACTIVE facade follows the pointer (a hover activates a
-    // session), so the settings hold the hub's SELECTION facade instead: they keep showing the
-    // element last PICKED — in whichever canvas — until a pick happens elsewhere. The tree keeps
-    // following the active canvas, and additionally echoes the inspector's hover as a pale wash.
-    // A workbench that still DOCKS a settings panel keeps the forms there (the canvas popover
-    // steps aside while one is mounted) — the panel is the host whose anchor spans canvases, so
-    // this scenario opens it the way an author would: arranged beside the canvas.
-    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-arrange', { detail: { primary: 'canvas', companions: ['tree', 'palette', 'settings'] } }));
-    await until('the settings panel is docked', () => [...rootEl.querySelectorAll('.dv-tab')].some((t) => t.textContent === 'Settings'));
-    await until('the canvas popover stepped aside for it', () => q('[data-test-id="canvas-settings"]') === null);
-    // Canvas 1 is on screen (the previous test focused it back); pick node-1 in ITS session
+  it('each canvas keeps its own settings card; a hover only washes the tree; one blue block per workspace', async () => {
+    // Two tabs, two sessions. The settings card lives in the canvas beside the picked block, so
+    // the card of the first draft is the first canvas's and stays its own while the second is
+    // in front. The tree follows the canvas in front, and echoes the inspector's hover as a
+    // pale wash.
     click(q('[data-node-id="node-1"]'));
-    await until('the settings show the picked node of the FIRST draft', () =>
-      q(`[data-settings-form="node-1"][data-settings-draft="${draftId}"]`) !== null);
+    await until('the first canvas shows the picked node\'s card', () =>
+      frontCanvas().querySelector(`[data-settings-form="node-1"][data-settings-draft="${draftId}"]`) !== null);
 
-    // bring the SECOND canvas forward the user's way — edit on its (already open) draft finds
-    // the tab; the ACTIVE session switches with it, and the tree follows…
-    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'pages' } }));
-    await expandRoute('sandbox');
-    await until('the other draft row is listed', () => q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`) !== null);
-    click(q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`));
+    click(tabs()[1]);
     await until('the tree follows the second canvas', () => rootEl.innerHTML.includes(`sandbox · ${otherId.slice(0, 8)}`));
-    // …while the settings do NOT: the anchor stays with the pick made in the first draft
-    expect(q(`[data-settings-form="node-1"][data-settings-draft="${draftId}"]`),
-      'switching canvases is not a selection — the panel keeps its subject').toBeTruthy();
 
     // the inspector's hover, in the second canvas: the tree wears a pale wash on that row…
     await connectFakePreview([]);
     agentPort.postMessage({ t: 'hover', nodeId: 'node-1' });
     await until('the hovered row is washed pale in the tree', () => q('[data-node-id="node-1"][data-hovered]') !== null);
-    // …and neither the selection nor the settings moved for a pointer passing by
+    // …and the selection did not move for a pointer passing by
     expect(q('[data-node-id="node-1"][data-selected]'), 'hover is not a selection in the second draft').toBeNull();
-    expect(q(`[data-settings-form="node-1"][data-settings-draft="${draftId}"]`),
-      'the settings still show the FIRST draft\'s pick').toBeTruthy();
     agentPort.postMessage({ t: 'hover', nodeId: null });
     await until('the wash leaves with the pointer', () => q('[data-node-id="node-1"][data-hovered]') === null);
 
-    // a PICK in the second canvas is a selection — the anchor moves, the settings follow
+    // a PICK in the second canvas is a selection — its card opens on ITS draft
     agentPort.postMessage({ t: 'pick', nodeId: 'node-1' });
-    await until('the settings re-anchor to the second draft', () =>
-      q(`[data-settings-form="node-1"][data-settings-draft="${otherId}"]`) !== null);
+    await until('the second canvas shows the card on its own draft', () =>
+      frontCanvas().querySelector(`[data-settings-form="node-1"][data-settings-draft="${otherId}"]`) !== null);
 
     // ONE blue block per workspace: back in the first canvas, it sees the anchor living in the
-    // second and SURRENDERS its own blue selection — quietly, without stealing the anchor back
-    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'canvas' } }));
+    // second and SURRENDERS its own blue selection
+    click(tabs()[0]);
     await until('the tree follows the first canvas back', () => rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
     await until('its blue selection surrendered to the pick in the second', () => q('[data-node-id][data-selected]') === null);
-    expect(q(`[data-settings-form="node-1"][data-settings-draft="${otherId}"]`),
-      'and the surrender moved no anchor — the settings kept the real pick').toBeTruthy();
-
-    // the canvas in FRONT keeps the focus: it was brought forward on purpose, so the pointer
-    // passing over it borrows nothing — and its leave must not hand the tree to the canvas of the
-    // selection, which sits hidden behind it
-    await connectFakePreview([]);
-    agentPort.postMessage({ t: 'hover', nodeId: 'node-1' });
-    // the pale wash is the proof the hover LANDED (postMessage is a macrotask)
-    await until('the hover reached the first canvas — its tree row washed pale', () =>
-      q('[data-node-id="node-1"][data-hovered]') !== null
-      && rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
-    q('[data-canvas="sandbox"]').dispatchEvent(new dom.window.MouseEvent('pointerout', {
-      bubbles: true,
-      relatedTarget: dom.window.document.body,
-    }));
-    await new Promise((r) => setTimeout(r, 50));
-    expect(rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`),
-      'at rest the tree stays on the canvas in front').toBe(true);
-    expect(q(`[data-settings-form="node-1"][data-settings-draft="${otherId}"]`),
-      'and the settings still show the real pick').toBeTruthy();
   });
 
-  it('a THIRD draft (another page) gets a third canvas — the occupied ones are not touched', async () => {
+  it('a THIRD draft (another page) gets a third tab — the occupied ones are not touched', async () => {
     // the exact shape of the field report: two busy canvases, edit on a draft open nowhere —
     // it must NOT appear in either existing canvas
-    const canvasTabs = () => [...rootEl.querySelectorAll('.dv-tab')].filter((t) => t.textContent.startsWith('Canvas'));
-    expect(canvasTabs().length, 'two busy canvases to start from').toBe(2);
+    expect(tabs().length, 'two busy canvases to start from').toBe(2);
 
-    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'pages' } }));
+    goPages();
     await expandRoute('meta');
     click(q('[data-page="meta"] [data-rev="1"] [data-action="duplicate"]'));
-    await until('a THIRD canvas appeared', () => canvasTabs().length === 3);
+    await until('a THIRD tab appeared', () => tabs().length === 3);
     await until('the tree follows the fresh draft of the other page', () => rootEl.innerHTML.includes('meta · '));
 
     // the first canvas still holds its own sandbox draft — nothing was evicted
-    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'canvas' } }));
+    click(tabs()[0]);
     await until('the first canvas still shows ITS draft', () => rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
 
-    // tidy: the extra canvases leave the story the way a user would take them out
-    while (canvasTabs().length > 1) {
-      canvasTabs()[canvasTabs().length - 1].querySelector('.dv-default-tab-action')
-        .dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    // tidy: the extra tabs leave the story the way a user would take them out
+    while (tabs().length > 1) {
+      click(tabs()[tabs().length - 1].querySelector('[data-test-id="workbench-tab-close"]'));
       await new Promise((r) => setTimeout(r, 25));
     }
-    await until('one canvas remains', () => canvasTabs().length === 1);
+    await until('one tab remains', () => tabs().length === 1);
     // …and the address follows the closures
-    await until('the address sheds the closed canvases', () => {
-      const search = dom.window.location.search;
-      return search.includes(`__sandbox__${draftId}`) && !search.includes('__meta__') && !search.includes(`__sandbox__${otherId}`);
-    });
-    // the closed canvases' sessions RETIRE from the hub: the tree lands on the canvas that is
-    // left, and the settings fall back with the anchor — their subject died with its canvas and
-    // no pick has happened since, so they show the placeholder, not a dead canvas's world
+    await until('the address sheds the closed tabs', () =>
+      openParam().includes(`sandbox__${draftId}`) && !openParam().includes('meta__') && !openParam().includes(otherId));
+    // the closed tabs' sessions RETIRE from the hub: the tree lands on the canvas that is left
     await until('the tree follows the remaining canvas', () => rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
-    await until('the settings fell back to the placeholder', () => q('[data-settings-empty]') !== null);
   });
 
   it('publish: edited page went live', async () => {
     // publish the draft → it becomes version 2, live flips on disk, the list refetches itself
-    // (the pages tab first: it sits behind the tree in the top-left row)
-    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'pages' } }));
+    goPages();
     await expandRoute('sandbox');
     await until('the (forked) draft row is listed', () =>
       q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="publish"]`) !== null);
@@ -1199,8 +1144,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the canvas reopened the draft as the published revision', () =>
       rootEl.innerHTML.includes('published r2 — read-only'));
     // …and its settings LOOK read-only: a block picked there shows its form disabled, every control
-    dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot: 'tree' } }));
-    await until('the tree shows the revision', () => q('[data-node-id="node-1"]') !== null);
+    click(tabs()[0]);
+    await until('the tree shows the revision', () => view() === 'editor' && q('[data-node-id="node-1"]') !== null);
     click(q('[data-node-id="node-1"]'));
     await until('the revision\'s form is mounted', () => q('[data-settings-form="node-1"] textarea[data-field="text"]') !== null);
     expect(q('[data-settings-form="node-1"]').closest('fieldset')?.disabled, 'the settings sit in a disabled fieldset').toBe(true);
@@ -1211,61 +1156,54 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-test-id="tree-remove-button"]'), 'no remove button on any row').toBeNull();
   });
 
-  it('dock arrangement rides the address bar as a compact readable parameter', async () => {
-    const paramOf = () => new dom.window.URLSearchParams(dom.window.location.search).get('workbench');
-    await until('the ?workbench= parameter landed (the write is debounced)', () => paramOf() !== null);
-    // the parameter names the whole open editing set (the canvas matches as the authored panel
-    // OR through the reference dictionary — both spell "canvas")
-    await until('and it names the open editing set', () => {
-      const value = paramOf();
-      return value !== null && ['tree', 'palette', 'canvas', 'settings', 'pages'].every((id) => value.includes(id));
-    });
+  it('the address names the view and carries the open tabs — readable, and Back walks it', async () => {
+    await until('the path names the front tab, the query its version', () =>
+      dom.window.location.pathname === '/draft/pages/sandbox'
+      && new dom.window.URLSearchParams(dom.window.location.search).get('rev') === '2');
+    expect(openParam(), 'every open tab, in one parameter').toBe('sandbox__r.2');
     expect(dom.window.location.search.includes('%'), 'nothing percent-encodes — the address stays readable').toBe(false);
+    goPages();
+    await until('the list has its own address', () => dom.window.location.pathname === '/draft/pages');
+    expect(openParam(), 'the open tab stays in the address while the list shows').toBe('sandbox__r.2');
+    dom.window.history.back();
+    await until('Back returns to the editor', () => view() === 'editor' && dom.window.location.pathname === '/draft/pages/sandbox');
   });
 
-  it('every tab row carries the editor\'s "+" — a fresh BLANK tab in that row', async () => {
-    // the button is editor content in the dock's tabActions slot; a click opens a new tab in ITS
-    // OWN row, rendering the same `empty` slot the emptied-out dock shows — message + Pages
-    const plus = q('[data-test-id="new-tab-button"]');
-    expect(plus, 'the + rides the tabActions slot into the tab row').toBeTruthy();
-    const plusGroup = plus.closest('.dv-groupview');
-
-    click(plus);
-    await until('a fresh blank tab appeared in the clicked row', () =>
-      [...plusGroup.querySelectorAll('.dv-tab')].some((t) => t.textContent === 'New tab'));
-    await until('and it renders the empty-slot content', () =>
-      plusGroup.querySelector('[data-test-id="workbench-empty"]') !== null);
-
-    // the blank tab's Pages button is the same door the empty overlay offers
-    click(plusGroup.querySelector('[data-test-id="workbench-empty-pages-button"]'));
-    await until('pages came forward', () => q('[data-page="sandbox"]') !== null);
-
-    // tidy up: the blank tab leaves the story the way a user would take it out
-    const blank = [...rootEl.querySelectorAll('.dv-tab')].find((t) => t.textContent === 'New tab');
-    blank.querySelector('.dv-default-tab-action').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
-    await until('the blank tab closed', () =>
-      [...rootEl.querySelectorAll('.dv-tab')].every((t) => t.textContent !== 'New tab'));
+  it('"+" opens the quick picker beside the editor: the compact pages, a pick opens the page and closes it', async () => {
+    click(q('[data-test-id="workbench-tab-new"]'));
+    await until('the picker opened with the compact list', () =>
+      q('[data-test-id="workbench-picker"] [data-test-id="pages-panel"][data-layout="compact"]') !== null);
+    await until('listing the routes', () => q('[data-test-id="workbench-picker"] [data-page="meta"]') !== null);
+    // the prefabs are a switch away
+    click(q('[data-test-id="workbench-picker-prefabs"]'));
+    await until('the prefabs list took its place', () =>
+      q('[data-test-id="workbench-picker"] [data-test-id="pages-panel"][data-kind="prefabs"]') !== null);
+    click(q('[data-test-id="workbench-picker-pages"]'));
+    await until('back to the pages', () => q('[data-test-id="workbench-picker"] [data-page="meta"]') !== null);
+    click(q('[data-test-id="workbench-picker"] [data-page="meta"] [data-action="open-page"]'));
+    await until('the page opened in a second tab', () => tabs().length === 2);
+    await until('and the picker closed', () => q('[data-test-id="workbench-picker"]') === null);
+    // the canvas bar offers the same picker
+    click(frontCanvas().querySelector('[data-test-id="canvas-open-page"]'));
+    await until('the picker opened from the bar', () => q('[data-test-id="workbench-picker"]') !== null);
+    dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until('Escape closed it', () => q('[data-test-id="workbench-picker"]') === null);
+    // tidy
+    click(tabs()[1].querySelector('[data-test-id="workbench-tab-close"]'));
+    await until('one tab remains', () => tabs().length === 1);
   });
 
-  it('closing every tab is not a soft lock: the empty slot offers the way back', async () => {
-    // the dock renders its `empty` children over the dead grid; the workbench puts its
-    // explanation + Pages button there (workbenchEmpty module)
-    while (rootEl.querySelector('.dv-tab')) {
-      rootEl.querySelector('.dv-tab .dv-default-tab-action')
-        .dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
-      await new Promise((r) => setTimeout(r, 10));
-    }
-    await until('the empty module took the grid\'s place', () => q('[data-test-id="workbench-empty"]') !== null);
-    click(q('[data-test-id="workbench-empty-pages-button"]'));
-    await until('pages is back on screen', () => q('[data-page="sandbox"]') !== null);
-    await until('and the empty state is gone', () => q('[data-test-id="workbench-empty"]') === null);
+  it('closing the last tab is not a dead end: the list takes its place, the address forgets the tab', async () => {
+    click(tabs()[0].querySelector('[data-test-id="workbench-tab-close"]'));
+    await until('no tab is left', () => tabs().length === 0);
+    await until('the list took the editor\'s place', () => view() === 'list' && dom.window.location.pathname === '/draft/pages');
+    expect(openParam(), 'nothing open — the parameter left the address').toBe('');
+    expect(q('[data-test-id="workbench-blank"]'), 'the empty desk offers the pages, should one return to it').toBeTruthy();
   });
 
-  it('preview realm: live dockview inside the preview, only the canvas stub breaks the chain', async () => {
-    // PREVIEW REALM (useIsPreviewMode via the shell flag): the WORKBENCH previews ITSELF —
-    // the dock renders LIVE (iframe isolation makes self-instantiation safe; the observed
-    // absence of recursion), and the chain is broken at exactly ONE point: the canvas inside
-    // the preview realm refuses to spawn a nested preview (no iframe-in-iframe)
+  it('preview realm: the workbench inside a preview is a stub — no canvases, no iframes', async () => {
+    // PREVIEW REALM (useIsPreviewMode via the shell flag): the WORKBENCH previews ITSELF — the
+    // shell refuses to expand (an iframe in an iframe, forever, otherwise)
     dom.window.__mosettaPreview = true;
     const previewRootEl = globalThis.document.createElement('div');
     previewRootEl.id = 'preview-root';
@@ -1275,27 +1213,10 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       id: 'meta',
       reference: page.reference,
       pattern: '/meta',
-      children: [
-        {
-          id: 'meta-dock',
-          reference: '_ns_mosetta-ui_t_component_n_dock_v_0_0_1',
-          settings: {
-            storageKey: 'meta',
-            panels: [
-              { id: 'a', child: 'meta-canvas', title: 'A', dock: 'center' },
-              { id: 'b', child: 'meta-none', title: 'B', dock: 'left' },
-            ],
-          },
-          children: [
-            { id: 'meta-canvas', reference: '_ns_mosetta-editor_t_component_n_canvas_v_0_0_1', children: [] },
-          ],
-        },
-      ],
+      children: [{ id: 'meta-shell', reference: '_ns_mosetta-editor_t_component_n_workbench_v_0_0_1', children: [] }],
     } });
-    await until('dock renders LIVE in the preview realm', () => previewRootEl.querySelectorAll('.dv-dockview').length > 0);
-    expect(previewRootEl.innerHTML.includes('dv-tab'), 'dockview tabs mounted inside the preview').toBe(true);
-    await until('canvas stub breaks the chain', () => previewRootEl.querySelector('[data-canvas-preview-stub]') !== null);
-    expect(previewRootEl.querySelectorAll('iframe').length, 'no nested preview iframe — the ONLY breaker').toBe(0);
+    await until('the shell stands as a stub inside the preview', () => previewRootEl.querySelector('[data-workbench-preview-stub]') !== null);
+    expect(previewRootEl.querySelectorAll('iframe').length, 'no nested preview iframe').toBe(0);
     dom.window.__mosettaPreview = false;
   });
 });

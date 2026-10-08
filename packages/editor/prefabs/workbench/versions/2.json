@@ -1,0 +1,13 @@
+{
+  "root": {
+    "id": "workbench",
+    "reference": "_ns_mosetta-editor_t_component_n_page_v_0_0_1",
+    "children": [
+      {
+        "id": "workbench-shell",
+        "reference": "_ns_mosetta-editor_t_component_n_workbench_v_0_0_1",
+        "children": []
+      }
+    ]
+  }
+}

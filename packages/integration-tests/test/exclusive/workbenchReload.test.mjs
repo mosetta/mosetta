@@ -1,7 +1,6 @@
-// The RELOAD story: open drafts in two canvases, tear the workbench down and mount it afresh
-// (a new DI world — exactly what F5 gives), and the same drafts come back into the same canvas
-// tabs: the ?workbench= arrangement parameter restores the TABS (ordinals included), the
-// ?canvas= address restores their CONTENT — the WHOLE workbench now lives in the address, so
+// The RELOAD story: open drafts in two tabs, tear the workbench down and mount it afresh (a new
+// DI world — exactly what F5 gives), and the same drafts come back into the same tabs: the path
+// names the tab in front, `?open=` every open tab — the WHOLE workbench lives in the address, so
 // the same URL on another machine is the same workspace.
 // Then the field report's scenario on top of the restored state: editing a THIRD draft must open
 // a THIRD canvas — the restored ones hold their own drafts and are neither vacant nor mirrors.
@@ -51,15 +50,15 @@ describe('workbench reload (open canvases survive it)', () => {
   const click = (el) => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
   // drafts live behind the route row now — expanded again on every remount of the panel
   async function expandRoute(name) {
-    await until(`route ${name} is listed`, () => q(`[data-page="${name}"]`) !== null);
+    await until(`route ${name} is listed`, () => q(`[data-test-id="pages-route"][data-page="${name}"]`) !== null);
     if (!q(`[data-page="${name}"] [data-test-id="pages-expander"]`)) {
       click(q(`[data-page="${name}"] button[aria-expanded]`));
     }
     await until(`route ${name} expanded`, () => q(`[data-page="${name}"] [data-test-id="pages-expander"]`) !== null);
   }
-  const focusPanel = (slot) => dom.window.dispatchEvent(new dom.window.CustomEvent('mosetta-ui:dock-focus', { detail: { slot } }));
-  const canvasTabs = () => [...rootEl.querySelectorAll('.dv-tab')].filter((t) => t.textContent.startsWith('Canvas'));
-  const search = () => dom.window.location.search;
+  const goPages = () => click(q('[data-test-id="workbench-nav-pages"]'));
+  const tabs = () => [...rootEl.querySelectorAll('[data-test-id="workbench-tab"]')];
+  const openParam = () => new dom.window.URLSearchParams(dom.window.location.search).get('open') ?? '';
 
   async function mountWorkbench() {
     rootEl = globalThis.document.createElement('div');
@@ -109,8 +108,7 @@ describe('workbench reload (open canvases survive it)', () => {
     class ResizeObserverShim { observe() {} unobserve() {} disconnect() {} }
     globalThis.ResizeObserver = ResizeObserverShim;
     dom.window.ResizeObserver = ResizeObserverShim;
-    // dockview's fromJSON debounces positions through the BARE requestAnimationFrame, which the
-    // node realm lacks (a browser always has it) — the restore path needs the shim
+    // a browser always has requestAnimationFrame; the node realm lacks it
     if (!globalThis.requestAnimationFrame) {
       globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(Date.now()), 16);
       globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
@@ -140,47 +138,50 @@ describe('workbench reload (open canvases survive it)', () => {
     try { fs.rmSync(contentRoot, { recursive: true, force: true }); } catch { /* ignore */ }
   });
 
-  it('two drafts open into two canvases, and the address knows both', async () => {
+  it('two drafts open into two tabs, and the address knows both', async () => {
+    await until('the shell mounted', () => q('[data-test-id="workbench"]') !== null);
+    goPages();
     await expandRoute('sandbox');
     await until('pages panel is up', () => q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[0]}"] [data-action="open"]`) !== null);
     click(q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[0]}"] [data-action="open"]`));
     await until('first draft on screen', () => rootEl.innerHTML.includes(`sandbox · ${DRAFTS[0].slice(0, 8)}`));
 
-    focusPanel('pages');
+    goPages();
     await expandRoute('sandbox');
     await until('pages back', () => q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[1]}"] [data-action="open"]`) !== null);
     click(q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[1]}"] [data-action="open"]`));
-    await until('second draft got its own canvas', () => canvasTabs().length === 2);
+    await until('second draft got its own tab', () => tabs().length === 2);
     await until('the address carries both', () =>
-      search().includes(`__sandbox__${DRAFTS[0]}`) && search().includes(`__sandbox__${DRAFTS[1]}`));
-    // the arrangement write is debounced behind the layout burst — the reload story needs the
-    // address CONSISTENT before tearing down (a real F5 reads whatever had landed, same deal)
-    await until('and the arrangement parameter caught up', () => search().includes('workbench='));
+      openParam().includes(`sandbox__${DRAFTS[0]}`) && openParam().includes(`sandbox__${DRAFTS[1]}`));
+    expect(dom.window.location.pathname, 'the path names the tab in front').toBe('/draft/pages/sandbox');
+    expect(new dom.window.URLSearchParams(dom.window.location.search).get('draft')).toBe(DRAFTS[1]);
   });
 
-  it('a RELOAD (fresh mount, same window) brings both canvases back with their drafts', async () => {
+  it('a RELOAD (fresh mount, same window) brings both tabs back with their drafts, the same one in front', async () => {
     reactRoot.unmount();
     rootEl.remove();
     await mountWorkbench();
 
-    await until('both canvas tabs restored from the arrangement parameter', () => canvasTabs().length === 2);
-    await until('the active canvas got its draft back', () => rootEl.innerHTML.includes(`sandbox · ${DRAFTS[0].slice(0, 8)}`)
-      || rootEl.innerHTML.includes(`sandbox · ${DRAFTS[1].slice(0, 8)}`));
+    await until('both tabs restored from the address', () => tabs().length === 2);
+    await until('the tab in front got its draft back — the one the path named', () =>
+      rootEl.innerHTML.includes(`sandbox · ${DRAFTS[1].slice(0, 8)}`));
+    expect(tabs()[1].hasAttribute('aria-selected') && tabs()[1].getAttribute('aria-selected') === 'true',
+      'the second tab is the one in front').toBe(true);
     await until('and the address SURVIVED the reload', () =>
-      search().includes(`__sandbox__${DRAFTS[0]}`) && search().includes(`__sandbox__${DRAFTS[1]}`));
+      openParam().includes(`sandbox__${DRAFTS[0]}`) && openParam().includes(`sandbox__${DRAFTS[1]}`));
   });
 
-  it('the field report, on the restored state: a third draft opens a THIRD canvas', async () => {
-    focusPanel('pages');
+  it('the field report, on the restored state: a third draft opens a THIRD tab', async () => {
+    goPages();
     await expandRoute('sandbox');
     await until('pages panel is back', () => q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[2]}"] [data-action="open"]`) !== null);
     click(q(`[data-page="sandbox"] [data-draft-id="${DRAFTS[2]}"] [data-action="open"]`));
 
-    await until('a THIRD canvas appeared — the restored two were not treated as vacant', () => canvasTabs().length === 3);
+    await until('a THIRD tab appeared — the restored two were not treated as vacant', () => tabs().length === 3);
     await until('the tree follows the third draft', () => rootEl.innerHTML.includes(`sandbox · ${DRAFTS[2].slice(0, 8)}`));
     // the first canvas still holds ITS draft — no mirror, no eviction
-    focusPanel('canvas');
+    click(tabs()[0]);
     await until('the first canvas kept its own draft', () => rootEl.innerHTML.includes(`sandbox · ${DRAFTS[0].slice(0, 8)}`));
-    await until('the address carries all three', () => DRAFTS.every((id) => search().includes(`__sandbox__${id}`)));
+    await until('the address carries all three', () => DRAFTS.every((id) => openParam().includes(`sandbox__${id}`)));
   });
 });

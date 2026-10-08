@@ -1,14 +1,14 @@
-// The CANVAS TOOLS: what the author may want at hand over the page — the page's own settings, and
-// the STANDING CONTROLS blocks bring (i18n's language being edited, a theme's pick for the canvas)
-// — in a panel the cog of the canvas bar unfolds in the stage's corner. Folded by default: the
-// overlay belongs to the page.
+// The CANVAS CONTROLS: what the author may want at hand over the page — the page's own settings,
+// and the STANDING CONTROLS blocks bring (i18n's language being edited, a theme's pick for the
+// canvas) — each behind its own button of the canvas bar: pressed, the control's card opens in
+// the stage's corner; pressed again, it folds. The overlay belongs to the page.
 //
 // A block brings a control when its module says so (`editorChrome`, implied by `provides`) and its
 // editor facet exists: the facet is mounted here with `placement: chrome` and the node's settings
 // as `subject`, through the same mount the settings use for forms. The blocks of the project's
 // prefabs count too — the site's theme lives in its theme prefab. The canvas knows no provider.
 // A provider brings one control per address, not per node (chromeNodes.ts).
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, useEffect, useMemo, useState } from 'react';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { useComponent, useDi } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
@@ -21,9 +21,6 @@ import { ensureRefsEditing } from '../content/refsEditing';
 import { chromeNodes } from './chromeNodes';
 import type { IChromeNode } from './chromeNodes';
 import { useProjectPrefabs } from '../content/projectPrefabs';
-
-/** whether the tools are unfolded — an arrangement of the author's, like the palette's folds */
-export const TOOLS_OPEN_KEY = 'mosetta-editor:canvas-tools-open';
 
 function ProviderChrome({ node, rootReference }: { node: IChromeNode; rootReference: string }) {
   // the node is rebuilt on every render of the tools: the mount follows what it IS
@@ -57,35 +54,109 @@ function nodesWithPrefabs(doc: IModuleTreeNodeDoc, treeOf: (reference: string) =
   return out;
 }
 
-export const CogIcon = (
+const GlobeIcon = (
   <svg viewBox="0 0 16 16"
        aria-hidden="true">
     <circle cx="8"
             cy="8"
-            r="4.2"
+            r="5.8"
             fill="none"
             stroke="currentColor"
             strokeWidth="1.4" />
-    <circle cx="8"
-            cy="8"
-            r="1.6"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.3" />
-    <path d="M13.2 8.0L14.8 8.0M11.7 11.7L12.8 12.8M8.0 13.2L8.0 14.8M4.3 11.7L3.2 12.8M2.8 8.0L1.2 8.0M4.3 4.3L3.2 3.2M8.0 2.8L8.0 1.2M11.7 4.3L12.8 3.2"
+    <path d="M2.2 8h11.6M8 2.2c-2 2.2-2 9.4 0 11.6M8 2.2c2 2.2 2 9.4 0 11.6"
+          fill="none"
           stroke="currentColor"
-          strokeWidth="1.8"
-          strokeLinecap="round" />
+          strokeWidth="1.2" />
   </svg>
 );
 
-export function CanvasTools({ doc, onPageSettings, onLayout }: {
-  doc: IModuleTreeNodeDoc;
-  /** opens the page's own settings; null where there are none (a prefab) */
-  onPageSettings: (() => void) | null;
-  /** the panel's bottom edge in stage pixels — what opens below it (the page's settings) starts there */
-  onLayout: (bottom: number) => void;
-}) {
+const PaletteIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M8 2.2a5.8 5.8 0 1 0 0 11.6c1 0 1.4-.6 1.1-1.3-.4-.9.2-1.7 1.2-1.7h1.2A2.3 2.3 0 0 0 13.8 8.5 5.8 5.8 0 0 0 8 2.2z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinejoin="round" />
+    <circle cx="5.6"
+            cy="7"
+            r="1"
+            fill="currentColor" />
+    <circle cx="8"
+            cy="5.2"
+            r="1"
+            fill="currentColor" />
+    <circle cx="10.6"
+            cy="6.6"
+            r="1"
+            fill="currentColor" />
+  </svg>
+);
+
+const SlidersIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round" />
+    <circle cx="6"
+            cy="4.5"
+            r="1.5"
+            fill="#ffffff"
+            stroke="currentColor"
+            strokeWidth="1.3" />
+    <circle cx="10.5"
+            cy="8"
+            r="1.5"
+            fill="#ffffff"
+            stroke="currentColor"
+            strokeWidth="1.3" />
+    <circle cx="5"
+            cy="11.5"
+            r="1.5"
+            fill="#ffffff"
+            stroke="currentColor"
+            strokeWidth="1.3" />
+  </svg>
+);
+
+/** the page's own settings: a sheet with its lines */
+export const PageSettingsIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M4 2.5h5.5L12.5 5.5V13.5H4z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinejoin="round" />
+    <path d="M9.5 2.5v3h3M6 8.5h4.5M6 10.8h4.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3" />
+  </svg>
+);
+
+const shortName = (reference: string): string => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
+
+/**
+ * A control's glyph and words for the bar, by what its module is: the canvas knows no provider,
+ * but a language and a theme are what blocks bring today, and a globe and a palette read at
+ * once; anything else wears sliders and its own name.
+ */
+export function chromeFaceOf(node: IChromeNode): { icon: ReactNode; label: string } {
+  const name = shortName(node.reference);
+  if (/^(i18n|lang|languages?)$/i.test(name)) return { icon: GlobeIcon, label: 'The language being edited' };
+  if (/^theme/i.test(name)) return { icon: PaletteIcon, label: 'The theme shown on this canvas' };
+  return { icon: SlidersIcon, label: `The ${name} controls` };
+}
+
+/**
+ * The standing controls of the document's blocks (the prefabs it places included), each with the
+ * root to mount its facet under. Recomputed as modules arrive — a control may appear late.
+ */
+export function useChromeNodes(doc: IModuleTreeNodeDoc | null): { chromes: readonly IChromeNode[]; rootOf: (node: IChromeNode) => string } {
   const di = useDi(DI_CONTAINER_TOKEN);
   const self = useComponent().reference;
   const [, setLoads] = useState(0);
@@ -93,48 +164,27 @@ export function CanvasTools({ doc, onPageSettings, onLayout }: {
   // a module the realm was loading arrived — a control may have appeared
   useEffect(() => refs.subscribe(() => setLoads((n) => n + 1)), [refs]);
   const project = useProjectPrefabs();
-  // shares the palette's and the settings panel's cache entry — no extra request
+  // shares the pages view's and the picker's cache entry — no extra request
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
   const components: readonly ICatalogEntry[] = catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.components : [];
-  const chromes = chromeNodes(
-    nodesWithPrefabs(doc, (reference) => project.treeOf(reference)?.doc ?? null),
-    (reference) => refs.declarations(reference),
-    (reference) => components.find((c) => c.id === reference)?.hasEditor === true,
-  );
-  // the panel grows as its controls mount: whatever opens below it follows its edge
-  const panel = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const element = panel.current;
-    if (!element) return undefined;
-    const report = () => onLayout(element.offsetTop + element.offsetHeight);
-    report();
-    const Observer = element.ownerDocument.defaultView?.ResizeObserver;
-    if (!Observer) return undefined;
-    const observer = new Observer(report);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [onLayout]);
+  const chromes = doc
+    ? chromeNodes(
+      nodesWithPrefabs(doc, (reference) => project.treeOf(reference)?.doc ?? null),
+      (reference) => refs.declarations(reference),
+      (reference) => components.find((c) => c.id === reference)?.hasEditor === true,
+    )
+    : [];
+  return { chromes, rootOf: (node) => formRootOf(components, node.reference, self) };
+}
+
+/** the open control's card, in the stage's corner */
+export function ChromeCard({ node, rootReference }: { node: IChromeNode; rootReference: string }) {
   return (
-    <div ref={panel}
-         className="canvas-view__chrome"
-         data-test-id="canvas-provider-chrome">
-      {onPageSettings ? (
-        <button type="button"
-                className="canvas-view__chrome-item canvas-view__chrome-button"
-                data-test-id="canvas-page-settings"
-                data-tooltip="The page’s own settings: its title, description, cover, server rendering"
-                onClick={onPageSettings}>
-          Page settings
-        </button>
-      ) : null}
-      {chromes.map((node) => (
-        <ProviderChrome key={node.id}
-                        node={node}
-                        rootReference={formRootOf(components, node.reference, self)} />
-      ))}
-      {!onPageSettings && !chromes.length ? (
-        <span className="canvas-view__chrome-item canvas-view__chrome-empty">Nothing to set for this canvas</span>
-      ) : null}
+    <div className="canvas-view__chrome"
+         data-test-id="canvas-provider-chrome"
+         data-chrome-open={node.id}>
+      <ProviderChrome node={node}
+                      rootReference={rootReference} />
     </div>
   );
 }

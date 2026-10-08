@@ -1,0 +1,88 @@
+// The workbench's address: a path names the view, the version query names what the front tab
+// shows, `open` carries every tab — and a mangled address degrades to Home or to fewer tabs,
+// never to an error.
+import { describe, expect, it } from 'vitest';
+import {
+  basePathOf,
+  parseOpenDocs,
+  parseWorkbenchPath,
+  pathOfView,
+  serializeOpenDocs,
+} from '../../editor/modules/workbench/workbenchAddress';
+
+const query = (search: string) => new URLSearchParams(search);
+
+describe('workbench address', () => {
+  it('the base is the pattern without its rest tail; without a pattern, the first segment', () => {
+    expect(basePathOf('/workbench/{...rest}', '/workbench/pages')).toBe('/workbench');
+    expect(basePathOf('/editor/{...tail}', '/')).toBe('/editor');
+    expect(basePathOf('/workbench', '/x')).toBe('/workbench');
+    expect(basePathOf(null, '/workbench/pages/home')).toBe('/workbench');
+    expect(basePathOf(null, '/')).toBe('/');
+  });
+
+  it('the path names the view: home, a list, the editor with its page and version', () => {
+    expect(parseWorkbenchPath('/workbench', '/workbench', query(''))).toEqual({ view: 'home' });
+    expect(parseWorkbenchPath('/workbench/', '/workbench', query(''))).toEqual({ view: 'home' });
+    expect(parseWorkbenchPath('/workbench/pages', '/workbench', query(''))).toEqual({ view: 'list', kind: 'pages' });
+    expect(parseWorkbenchPath('/workbench/prefabs', '/workbench', query(''))).toEqual({ view: 'list', kind: 'prefabs' });
+    expect(parseWorkbenchPath('/workbench/pages/home', '/workbench', query('?draft=abc12345')))
+      .toEqual({ view: 'editor', kind: 'pages', page: 'home', draftId: 'abc12345' });
+    expect(parseWorkbenchPath('/workbench/prefabs/blogLayout', '/workbench', query('?rev=3')))
+      .toEqual({ view: 'editor', kind: 'prefabs', page: 'blogLayout', revision: 3 });
+    // the page alone: the version is still to be decided
+    expect(parseWorkbenchPath('/workbench/pages/home', '/workbench', query('')))
+      .toEqual({ view: 'editor', kind: 'pages', page: 'home' });
+    // the draft wins over a revision named beside it; a bad revision is no revision
+    expect(parseWorkbenchPath('/workbench/pages/home', '/workbench', query('?draft=d1&rev=2')))
+      .toEqual({ view: 'editor', kind: 'pages', page: 'home', draftId: 'd1' });
+    expect(parseWorkbenchPath('/workbench/pages/home', '/workbench', query('?rev=0')))
+      .toEqual({ view: 'editor', kind: 'pages', page: 'home' });
+  });
+
+  it('an address that names nothing known is Home', () => {
+    expect(parseWorkbenchPath('/workbench/things', '/workbench', query(''))).toEqual({ view: 'home' });
+    expect(parseWorkbenchPath('/workbench/pages/home/extra', '/workbench', query(''))).toEqual({ view: 'home' });
+    expect(parseWorkbenchPath('/elsewhere', '/workbench', query(''))).toEqual({ view: 'home' });
+  });
+
+  it('a view becomes a path and its version query — round trip', () => {
+    expect(pathOfView('/workbench', { view: 'home' })).toEqual({ pathname: '/workbench', version: {} });
+    expect(pathOfView('/workbench', { view: 'list', kind: 'prefabs' })).toEqual({ pathname: '/workbench/prefabs', version: {} });
+    expect(pathOfView('/workbench', { view: 'editor', kind: 'pages', page: 'home', draftId: 'd1' }))
+      .toEqual({ pathname: '/workbench/pages/home', version: { draft: 'd1' } });
+    expect(pathOfView('/workbench', { view: 'editor', kind: 'prefabs', page: 'card', revision: 4 }))
+      .toEqual({ pathname: '/workbench/prefabs/card', version: { rev: '4' } });
+    expect(pathOfView('/', { view: 'list', kind: 'pages' }).pathname).toBe('/pages');
+    for (const view of [
+      { view: 'home' as const },
+      { view: 'list' as const, kind: 'pages' as const },
+      { view: 'editor' as const, kind: 'pages' as const, page: 'blogPost', draftId: 'x1' },
+      { view: 'editor' as const, kind: 'prefabs' as const, page: 'frame', revision: 2 },
+    ]) {
+      const { pathname, version } = pathOfView('/workbench', view);
+      expect(parseWorkbenchPath(pathname, '/workbench', new URLSearchParams(version))).toEqual(view);
+    }
+  });
+
+  it('the open tabs ride one parameter, pages and prefabs, drafts and revisions', () => {
+    const docs = [
+      { kind: 'pages' as const, page: 'home', draftId: 'd1' },
+      { kind: 'pages' as const, page: 'blog', revision: 3 },
+      { kind: 'prefabs' as const, page: 'blogLayout', draftId: 'd2' },
+    ];
+    const value = serializeOpenDocs(docs);
+    expect(value).toBe('home__d1~blog__r.3~prefab.blogLayout__d2');
+    expect(parseOpenDocs(value)).toEqual(docs);
+    // nothing open, or only tabs still deciding their version: the parameter leaves the address
+    expect(serializeOpenDocs([])).toBeNull();
+    expect(serializeOpenDocs([{ kind: 'pages', page: 'home' }])).toBeNull();
+  });
+
+  it('a mangled entry is dropped and the rest survive', () => {
+    expect(parseOpenDocs('home__d1~broken~__d2~prefab.__d3~x__r.0~y__r.x~ok__r.7'))
+      .toEqual([{ kind: 'pages', page: 'home', draftId: 'd1' }, { kind: 'pages', page: 'ok', revision: 7 }]);
+    expect(parseOpenDocs(null)).toEqual([]);
+    expect(parseOpenDocs('')).toEqual([]);
+  });
+});
