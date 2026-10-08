@@ -323,7 +323,7 @@ function usePreviewLink(
 // an "inspector box" — select (blue), pick (yellow — EVERY picked element wears it, the branch
 // root thick and the covered ones thin), and the hover twins. The green "child box" is not here:
 // that name belongs to the container frame an insert lights up (TargetFrame below).
-function Outline({ box, kind, label, size, onRemove }: {
+function Outline({ box, kind, label, size, onRemove, within }: {
   box: INodeBox;
   kind: 'hover' | 'select' | 'hover-pick' | 'pick' | 'pick-covered';
   /** the block's name — dropped on a block too short to carry it without covering itself */
@@ -331,7 +331,13 @@ function Outline({ box, kind, label, size, onRemove }: {
   size?: boolean;
   /** given for a block that may leave the page — the root may not, and gets no button */
   onRemove?: () => void;
+  /** the page's viewport: a block wider than it keeps its tags INSIDE, where they can be read */
+  within?: { readonly width: number };
 }) {
+  // a block that runs past the page's edges (a full-bleed band, an overflowing root) would carry
+  // its corner tags out of sight with it — they stay at the visible edge instead
+  const pastRight = within ? Math.max(0, box.x + box.width - within.width) : 0;
+  const pastLeft = Math.max(0, -box.x);
   return (
     <div className={`canvas-view__outline canvas-view__outline--${kind}`}
          data-test-id={`inspector-${kind === 'pick-covered' ? 'pick' : kind}-box`}
@@ -339,13 +345,15 @@ function Outline({ box, kind, label, size, onRemove }: {
          data-outline-node={box.id}
          style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: `${box.width}px`, height: `${box.height}px` }}>
       {label ? <span className="canvas-view__tag"
-                     data-test-id="inspector-name-tip">{label}</span> : null}
+                     data-test-id="inspector-name-tip"
+                     style={pastLeft ? { left: `${pastLeft - 2}px` } : undefined}>{label}</span> : null}
       {/* The other corner answers the other question a selection raises: how big is this thing —
           and carries the one action that acts on the whole block. The two are one unbroken chip:
           a red button floating on its own would read as part of the page under the overlay. */}
       {size ? (
         <div className="canvas-view__corner"
-             data-outline-corner={box.id}>
+             data-outline-corner={box.id}
+             style={pastRight ? { right: `${pastRight}px` } : undefined}>
           <span className="canvas-view__tag canvas-view__tag--size"
                 data-test-id="inspector-size-tip"
                 data-outline-size>{Math.round(box.width)}×{Math.round(box.height)}</span>
@@ -1448,6 +1456,7 @@ function Canvas() {
                     <Outline box={selectedBox}
                              kind="select"
                              size
+                             within={stageSize}
                              label={selectedBox.height >= ADD_INSIDE_MIN_HEIGHT
                                ? shortName(selectedBox.reference)
                                : undefined}

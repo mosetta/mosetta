@@ -8,6 +8,7 @@
   --wb-blue: #2563eb;
   --wb-tab-radius: 9px;
 
+  box-sizing: border-box;
   display: flex;
   width: 100%;
   height: 100vh;
