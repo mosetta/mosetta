@@ -4,10 +4,15 @@
 // left are adapting that export to the Worker Loader entry shape and guarding the boundary:
 // whatever escapes the monolith becomes a loud 500 error JSON.
 export const UNIVERSAL_GLUE_SOURCE = `import module from './module.js';
+// the page's document rides as a module beside the code (a dynamic worker's env is bounded):
+// imported once per isolate, absent in an isolate that has none (the router, an action)
+let page;
+const pageOf = () => (page ??= import('./page.js').then((m) => m.default, () => undefined));
 export default {
   async fetch(request, env) {
     try {
-      return await module.fetch(request, env);
+      const doc = await pageOf();
+      return await module.fetch(request, doc === undefined ? env : { ...env, PAGE: doc });
     } catch (e) {
       return new Response(
         JSON.stringify({ error: { code: 'ISOLATE_FAILED', message: String((e && e.message) || e) } }),

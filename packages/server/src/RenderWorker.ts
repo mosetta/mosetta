@@ -21,7 +21,7 @@ import {
 } from '@mosetta/provider';
 import type { IProvider, ProviderIntent, TCapabilityGrant } from '@mosetta/provider';
 import type { IIsolateInstruction, IModuleRef, IRouterStores } from '@mosetta/router/core';
-import type { IRenderEnv, IResponseCache, IWasmModule, IWorkerLoader } from './types';
+import type { IRenderEnv, IResponseCache, IWorkerLoader, TWorkerModule } from './types';
 import { ServerTiming, withServerTiming } from './serverTiming';
 import { withBoundedBrowserCaching } from './browserCaching';
 import { GENERATION_PATH } from '@mosetta/content/paths';
@@ -115,6 +115,12 @@ const sriOf = async (code: string): Promise<string> => {
 
 const withSlash = (u: string): string => (u.endsWith('/') ? u : `${u}/`);
 const text = (status: number, body: string) => new Response(body, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+/**
+ * The module the page's document rides in — reserved, like the glue's `index.js`. An ES module
+ * (`export default {…}`): the loader's map takes module source, a JSON module it does not take.
+ */
+const PAGE_MODULE = 'page.js';
+
 const errorJson = (status: number, error: Record<string, unknown>) => new Response(JSON.stringify({ error }), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
 const msg = (e: unknown) => String((e as Error)?.message ?? e);
 
@@ -244,7 +250,12 @@ function grantedEnv(iso: IIsolateInstruction, registry: readonly IProvider[], gr
   };
   if (Array.isArray(data.PROVIDERS)) data.PROVIDERS = data.PROVIDERS.map(bind);
   if (data.CONTENT_PROVIDER !== undefined) data.CONTENT_PROVIDER = bind(data.CONTENT_PROVIDER);
-  return { ...data, ...bindings };
+  // the page's document does not ride in env: a dynamic worker's env is bounded (1 MiB), and a
+  // long page in many languages is past it — it travels as the PAGE_MODULE beside the code, and
+  // the glue hands it back to the entry as `env.PAGE` (see compose)
+  const { PAGE: _page, ...rest } = data;
+  void _page;
+  return { ...rest, ...bindings };
 }
 
 export class RenderWorker {
@@ -442,7 +453,7 @@ export class RenderWorker {
 
     // phase 2: reported modules are UNTRUSTED — validate names/size, same profile,
     // hop = 1 (a second recompose request is a refusal, not a third composition)
-    let extra: Record<string, string | IWasmModule>;
+    let extra: Record<string, TWorkerModule>;
     try {
       extra = this.parseRecompose(new Uint8Array(await first.arrayBuffer()));
     } catch (e) {
@@ -517,7 +528,7 @@ export class RenderWorker {
   }
 
   // the recompose payload is the same tar container, just in the opposite direction: manifest + modules
-  private parseRecompose(bytes: Uint8Array): Record<string, string | IWasmModule> {
+  private parseRecompose(bytes: Uint8Array): Record<string, TWorkerModule> {
     if (bytes.length > RECOMPOSE_MAX_BYTES) throw new Error(`payload ${bytes.length} bytes > ${RECOMPOSE_MAX_BYTES}`);
     const entries = new Map(parseTar(bytes).map((e: { name: string; data: Uint8Array }) => [e.name, e.data]));
     const rawManifest = entries.get(RECOMPOSE_MANIFEST_ENTRY);
@@ -525,7 +536,7 @@ export class RenderWorker {
     const manifest = JSON.parse(new TextDecoder().decode(rawManifest)) as {
       modules?: { entry?: unknown; name?: unknown; type?: unknown }[];
     };
-    const extra: Record<string, string | IWasmModule> = {};
+    const extra: Record<string, TWorkerModule> = {};
     for (const m of manifest.modules ?? []) {
       if (typeof m.name !== 'string' || !SAFE_NAME_RE.test(m.name)) throw new Error(`bad module name ${String(m.name)}`);
       if (m.name === 'index.js' || m.name === ISOLATE_ENTRY_MODULE) throw new Error(`reserved name ${m.name}`);
@@ -654,12 +665,13 @@ export class RenderWorker {
     epoch: string,
     registry: readonly IProvider[],
     grant: TCapabilityGrant,
-    extraModules: Record<string, string | IWasmModule> | null = null,
+    extraModules: Record<string, TWorkerModule> | null = null,
     timing: ServerTiming | null = null,
     // the content's generation a live page's isolate is valid for (its env carries the page)
     content: string | null = null,
   ): Promise<Response> {
     if (Object.prototype.hasOwnProperty.call(iso.modules, 'index.js')) return text(502, 'mosetta runner: "index.js" is reserved for the glue');
+    if (Object.prototype.hasOwnProperty.call(iso.modules, PAGE_MODULE)) return text(502, `mosetta runner: "${PAGE_MODULE}" is reserved for the page's document`);
     // modules reported by recomposition override neither the glue nor the verdict's explicit
     // names; composition identity includes their hash — same config → warm isolate
     let suffix = '';
@@ -679,13 +691,13 @@ export class RenderWorker {
       suffix = `+rc:${toBase64(new Uint8Array(digest)).slice(0, 16)}`;
     }
     const name = `iso:${this.scope}|${selector}:${epoch}:${iso.cacheId}${suffix}${content ? `@${content}` : ''}`;
-    const withExtra = (modules: Record<string, string | IWasmModule>) => {
+    const withExtra = (modules: Record<string, TWorkerModule>) => {
       for (const [extra, mod] of Object.entries(extraModules ?? {})) {
         if (modules[extra] === undefined) modules[extra] = mod;
       }
       return modules;
     };
-    let ready: Record<string, string | IWasmModule> | null = null;
+    let ready: Record<string, TWorkerModule> | null = null;
     if (!this.composed.has(name)) {
       // a first composition: its failures are answered as such (a missing artifact, a mismatch)
       const compose = () => this.compose(iso, resolver, epoch);
@@ -697,7 +709,7 @@ export class RenderWorker {
     }
     // a warm isolate's code is not fetched again: the loader holds it. Should it have dropped it,
     // it asks this factory, which composes as above — a failure then surfaces as the isolate's
-    const modules = async (): Promise<Record<string, string | IWasmModule>> => {
+    const modules = async (): Promise<Record<string, TWorkerModule>> => {
       if (ready) return ready;
       const composed = await this.compose(iso, resolver, epoch);
       if (composed instanceof Response) throw new Error(`composition failed (${composed.status})`);
@@ -725,14 +737,14 @@ export class RenderWorker {
    * in parallel (an SSR closure names dozens): the delivery integrity check, then the set's assets.
    * A failure is the answer for the request — the first one in the verdict's order.
    */
-  private async compose(iso: IIsolateInstruction, resolver: StoreResolver, epoch: string): Promise<Record<string, string | IWasmModule> | Response> {
+  private async compose(iso: IIsolateInstruction, resolver: StoreResolver, epoch: string): Promise<Record<string, TWorkerModule> | Response> {
     const fetched = await Promise.all(Object.entries(iso.modules).map(async ([name, ref]) => {
       const located = resolver.locate(ref);
       if (!located) return { name, ref, located: false as const, code: null, described: null };
       const [code, described] = await Promise.all([this.artifact(located, epoch), this.describe(ref, resolver, epoch)]);
       return { name, ref, located: true as const, code, described };
     }));
-    const modules: Record<string, string | IWasmModule> = { 'index.js': UNIVERSAL_GLUE_SOURCE };
+    const modules: Record<string, TWorkerModule> = { 'index.js': UNIVERSAL_GLUE_SOURCE };
     for (const { name, ref, located, code, described } of fetched) {
       if (!located) return text(502, `mosetta runner: unresolvable store ref for "${name}"`);
       if (code === null) return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name, store: ref.store, path: ref.path });
@@ -746,6 +758,12 @@ export class RenderWorker {
         const missing = await this.composeAssets(modules, described, resolver, epoch);
         if (missing) return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name: missing, store: ref.store });
       }
+    }
+    // the page's document, as a module beside the code (the env it used to ride in is bounded —
+    // 1 MiB on Cloudflare — and a long page in many languages is past it); the glue imports it
+    // and hands it to the entry as `env.PAGE`. JSON is a JS expression (ES2019), as it is
+    if (iso.data && Object.prototype.hasOwnProperty.call(iso.data, 'PAGE')) {
+      modules[PAGE_MODULE] = `export default ${JSON.stringify((iso.data as { PAGE: unknown }).PAGE)};\n`;
     }
     return modules;
   }
@@ -781,7 +799,7 @@ export class RenderWorker {
   // runtime is forbidden); source maps and other assets do not travel into the isolate's set.
   // Returns the name of an unreachable asset, or null.
   private async composeAssets(
-    modules: Record<string, string | IWasmModule>,
+    modules: Record<string, TWorkerModule>,
     described: IPrivateDescriptor,
     resolver: StoreResolver,
     epoch: string,

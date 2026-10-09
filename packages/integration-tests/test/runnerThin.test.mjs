@@ -37,6 +37,10 @@ const state = {
       if (url.pathname === '/action') return json({ v: 1, isolate: { cacheId: 'sa:probe', modules: { 'module.js': { store: 'provider-private', path: 'probe.js' } }, data: { PROVIDERS: env.PROVIDERS } } });
       if (url.pathname === '/render') return json({ v: 1, isolate: { cacheId: 'shell:probe:1', modules: { 'module.js': { store: 'provider-private', path: 'probe.js' } }, data: { PROVIDERS: env.PROVIDERS } } });
       if (url.pathname === '/headers') return json({ v: 1, isolate: { cacheId: 'headers', modules: { 'module.js': { store: 'provider-private', path: 'headers.js' } }, data: { ROUTER_SAW_COOKIE: request.headers.get('cookie') } } });
+      // a page's document in the verdict's data: it reaches the isolate as env.PAGE, but not through env
+      if (url.pathname === '/doc') return json({ v: 1, isolate: { cacheId: 'shell:doc:1', modules: { 'module.js': { store: 'provider-private', path: 'doc.js' } }, data: { TAG: 'with-doc', PAGE: { id: 'home', reference: '_ns_x_t_component_n_h_v_1', children: [], settings: { text: 'many words' } } } } });
+      // a verdict that names the page's own module itself is refused
+      if (url.pathname === '/doc-clash') return json({ v: 1, isolate: { cacheId: 'shell:clash:1', modules: { 'module.js': { store: 'provider-private', path: 'doc.js' }, 'page.js': { store: 'provider-private', path: 'doc.js' } }, data: {} } });
       if (url.pathname === '/badv') return json({ nonsense: true });
       if (url.pathname === '/boom') throw new Error('router exploded');
       return json({ v: 1, respond: { status: 404, body: 'none' } });
@@ -68,6 +72,12 @@ const state = {
   echo: `export default {
     async fetch(request, env) {
       return new Response('echo:' + env.TAG + ':' + (await request.text()));
+    },
+  };`,
+  // what a page isolate sees of its document
+  doc: `export default {
+    async fetch(request, env) {
+      return new Response(JSON.stringify({ tag: env.TAG, page: env.PAGE ?? null }), { headers: { 'content-type': 'application/json' } });
     },
   };`,
 };
@@ -119,6 +129,7 @@ describe('thin runner', () => {
       if (p === '/private/defaultRouter.js') return res.writeHead(200).end(state.router);
       if (p === '/private/modules/_ns_x_t_router_n_alt_v_1/_ns_x_t_router_n_alt_v_1.js') return res.writeHead(200).end(state.altRouter ?? '');
       if (p === '/private/echo.js') return res.writeHead(200).end(state.echo);
+      if (p === '/private/doc.js') return res.writeHead(200).end(state.doc);
       if (p === '/private/probe.js') return res.writeHead(200).end(state.probe);
       if (p === '/private/headers.js') return res.writeHead(200).end(state.headers);
       if (p === '/__mosetta_s3__/content/pages/probe.json' && req.method === 'PUT') return res.writeHead(200).end();
@@ -151,6 +162,19 @@ describe('thin runner', () => {
     expect(await veiled.text(), 'router got NO body').toBe('router-saw-body:');
     const res = await call('/iso', { method: 'POST', body: 'B' });
     expect(await res.text(), 'target isolate: original body + verdict data as env').toBe('echo:hello:B');
+  });
+
+  it('the page\'s document reaches the isolate as env.PAGE through a module beside the code, never through env', async () => {
+    const res = await call('/doc');
+    expect(res.status).toBe(200);
+    const seen = await res.json();
+    expect(seen.tag, 'the rest of the data rides in env as before').toBe('with-doc');
+    expect(seen.page, 'the document, whole, as the entry reads it').toEqual({ id: 'home', reference: '_ns_x_t_component_n_h_v_1', children: [], settings: { text: 'many words' } });
+    const name = [...loader.envs.keys()].find((k) => k.includes('shell:doc:1'));
+    expect(name, 'the isolate was composed').toBeTruthy();
+    expect('PAGE' in loader.envs.get(name), 'env is bounded (1 MiB): the document is not in it').toBe(false);
+    const clash = await call('/doc-clash');
+    expect(clash.status, 'a verdict naming page.js itself is refused').toBe(502);
   });
 
   it('answers 404 ARTIFACT_NOT_FOUND for a missing artifact', async () => {

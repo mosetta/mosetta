@@ -1,6 +1,6 @@
 // Test double of workerd's Worker Loader binding: composes once per name (like the real one),
-// executes the map's `module.js` and calls `module.fetch` with the compose-time env — i.e.
-// emulates exactly what the runner's UNIVERSAL GLUE does.
+// executes the map's `index.js` — the runner's UNIVERSAL GLUE, which imports `module.js` and
+// the page's module beside it — and calls its `fetch` with the compose-time env.
 //
 // The isolate's module map is written to a fresh temp dir and the entry is imported via a
 // file:// URL — so RELATIVE and COMPUTED dynamic sibling imports (`import('./' + name)`, the
@@ -36,7 +36,8 @@ export function fakeWorkerLoader(log = []) {
             // { wasm: ArrayBuffer } — a declared wasm module: write the bytes as-is
             fs.writeFileSync(p, typeof code === 'string' ? code : Buffer.from(code.wasm));
           }
-          const { default: module } = await import(pathToFileURL(path.join(dir, 'module.js')).href);
+          const entry = modules['index.js'] ? 'index.js' : 'module.js';
+          const { default: module } = await import(pathToFileURL(path.join(dir, entry)).href);
           return {
             async fetch(req) {
               try {

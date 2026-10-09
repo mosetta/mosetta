@@ -12,11 +12,13 @@ export interface IPage {
 export interface IWasmModule {
   readonly wasm: ArrayBuffer;
 }
+/** what a worker's module map holds: ES module source, or a wasm module */
+export type TWorkerModule = string | IWasmModule;
 export interface IWorkerCode {
   readonly compatibilityDate?: string;
   readonly compatibilityFlags?: readonly string[];
   readonly mainModule: string;
-  readonly modules: Record<string, string | IWasmModule>;
+  readonly modules: Record<string, TWorkerModule>;
   readonly env?: Record<string, unknown>;
 }
 export interface IWorkerStub {
