@@ -4,10 +4,11 @@
 // content follows the address (workbenchAddress): Home with the site itself, a list of pages or
 // prefabs, or the editor — the tree beside a canvas, with the open documents as tabs above it.
 //
-// The canvases of every open tab stay MOUNTED: a tab that was visited once is shown again as it
-// was left, not rebuilt (each canvas is an iframe with a realm of its own — rebuilding one on
-// every switch would make tabs slow and forgetful). So does the editor as a whole while Home or
-// a list shows. The pieces are the editor's own modules opened by reference (the canvas, the
+// The canvas of a tab is mounted on its FIRST visit and stays MOUNTED from then on: a tab that
+// was visited once is shown again as it was left, not rebuilt (each canvas is an iframe with a
+// realm of its own — rebuilding one on every switch would make tabs slow and forgetful), and a
+// tab restored behind the front one waits for its first visit instead of loading alongside. So
+// does the editor as a whole stay mounted while Home or a list shows. The pieces are the editor's own modules opened by reference (the canvas, the
 // tree, the pages list) — a tab is a component, the way a dock tab was.
 import { defineComponentModule } from '@mosetta/react';
 import { ModuleTreeNodeRenderer, ProvideDiScope, useComponent, useDi, useDiScope, useIsPreviewMode, useRoute } from '@mosetta/react';
@@ -389,6 +390,13 @@ function EditorArea({ workspace, state, own, shown }: { workspace: Workspace; st
   // the width while a drag lasts; null between drags — the workspace's word then
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const treeWidth = dragWidth ?? state.treeWidth;
+  // a canvas is mounted on the tab's FIRST visit and kept from then on: after a reload only the
+  // tab in front loads its preview — every restored tab loading at once would keep the one the
+  // author actually looks at waiting behind the others
+  const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set(state.front ? [state.front] : []));
+  useEffect(() => {
+    if (state.front && !visited.has(state.front)) setVisited((prev) => new Set(prev).add(state.front!));
+  }, [state.front]);
   return (
     <div className={`workbench__editor${shown ? '' : ' workbench__pane--hidden'}`}
          data-test-id="workbench-editor"
@@ -424,7 +432,7 @@ function EditorArea({ workspace, state, own, shown }: { workspace: Workspace; st
               </button>
             </div>
           ) : null}
-          {state.tabs.map((tab) => (
+          {state.tabs.filter((tab) => tab.id === state.front || visited.has(tab.id)).map((tab) => (
             <CanvasHost key={tab.id}
                         workspace={workspace}
                         tab={tab}
