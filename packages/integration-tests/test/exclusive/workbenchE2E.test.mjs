@@ -1197,6 +1197,19 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('one tab remains', () => tabs().length === 1);
   });
 
+  it('the bar ends with the preview on its own: a new-tab link and a link to copy', async () => {
+    const open = frontCanvas().querySelector('[data-test-id="canvas-open-preview"]');
+    expect(open, 'the new-tab link').toBeTruthy();
+    expect(open.getAttribute('href'), 'the preview\'s own address — no agent, absolute').toBe(`${dom.window.location.origin}/sandbox?previewToken=sandbox.r2`);
+    expect(open.getAttribute('target')).toBe('_blank');
+    // the share button copies the same address and says so
+    let copied = null;
+    Object.defineProperty(dom.window.navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { copied = text; } } });
+    click(frontCanvas().querySelector('[data-test-id="canvas-share-preview"]'));
+    await until('the link reached the clipboard', () => copied === `${dom.window.location.origin}/sandbox?previewToken=sandbox.r2`);
+    await until('and a notice said so', () => dom.window.document.body.textContent.includes('Preview link copied'));
+  });
+
   it('the tree column resizes from its handle, and the width is this document\'s — kept in the address', async () => {
     const aside = () => q('[data-test-id="workbench-tree"]');
     const splitter = () => q('[data-test-id="workbench-splitter"]');

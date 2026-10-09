@@ -52,6 +52,11 @@
   background: #e4e4e7;
 }
 
+/* the bar's links (the preview in a new tab) dress as its buttons */
+a.canvas-view__action {
+  text-decoration: none;
+}
+
 /* a hairline between the desk's buttons (tree, open) and the frame's own */
 .canvas-view__divider {
   flex: none;

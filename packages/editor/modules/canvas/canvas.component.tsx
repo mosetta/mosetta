@@ -567,7 +567,35 @@ const TreeIcon = (
   </svg>
 );
 
-function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen, onPageSettings, readonlyLabel, canCut, canCopy, canPaste, canUndo, canRedo, onRestart, onFullscreen, onInspecting, onCut, onCopy, onPaste, onUndo, onRedo }: {
+/** the preview, opened on its own: an arrow leaving a box */
+const OpenPreviewIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M6.5 3.5H3.5v9h9V9.5M9 3.5h3.5V7M12.5 3.5L7.5 8.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round" />
+  </svg>
+);
+
+const LinkIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M6.8 9.2a3 3 0 0 0 4.2 0l2-2a3 3 0 0 0-4.2-4.2l-1 1"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round" />
+    <path d="M9.2 6.8a3 3 0 0 0-4.2 0l-2 2a3 3 0 0 0 4.2 4.2l1-1"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round" />
+  </svg>
+);
+
+function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen, onPageSettings, readonlyLabel, canCut, canCopy, canPaste, canUndo, canRedo, previewHref, onShare, onRestart, onFullscreen, onInspecting, onCut, onCopy, onPaste, onUndo, onRedo }: {
   inspecting: boolean;
   /** the standing controls the page's blocks bring — a button each, the open one's card in the corner */
   chromes: readonly IChromeNode[];
@@ -583,6 +611,9 @@ function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen
   canPaste: boolean;
   canUndo: boolean;
   canRedo: boolean;
+  /** the preview's own address — the same page without the editor, for a new tab and for sharing */
+  previewHref: string;
+  onShare: () => void;
   onRestart: () => void;
   onFullscreen: () => void;
   onInspecting: (on: boolean) => void;
@@ -829,6 +860,28 @@ function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen
                 strokeWidth="1.6" />
         </svg>
       </button>
+      {/* the preview on its own: in a new tab, or as a link to hand to someone who may edit */}
+      <span className="canvas-view__divider"
+            aria-hidden="true" />
+      <a className="canvas-view__action canvas-view__action--history"
+         data-test-id="canvas-open-preview"
+         data-action="open-preview"
+         data-tooltip="Open this preview in a new tab — the page as it is here, without the editor"
+         aria-label="Open the preview in a new tab"
+         href={previewHref}
+         target="_blank"
+         rel="noreferrer">
+        {OpenPreviewIcon}
+      </a>
+      <button type="button"
+              className="canvas-view__action canvas-view__action--history"
+              data-test-id="canvas-share-preview"
+              data-action="share-preview"
+              data-tooltip="Copy a link to this preview — anyone who may edit this site can open it"
+              aria-label="Copy a link to the preview"
+              onClick={onShare}>
+        {LinkIcon}
+      </button>
     </div>
   );
 }
@@ -934,6 +987,10 @@ function Canvas() {
   const previewToken = state.revision != null ? `${tokenEntity}.r${state.revision}` : `${tokenEntity}.${state.draftId}`;
   const src = `${pattern}?previewToken=${previewToken}&editorBridge=${bridgeId}`;
   const frameKey = `${src}#${rebuilds}#${restarts}`;
+  // the address to hand around: the preview without the agent, absolute — a link is for elsewhere
+  const previewHref = typeof window === 'undefined'
+    ? `${pattern}?previewToken=${previewToken}`
+    : new URL(`${pattern}?previewToken=${previewToken}`, window.location.origin).href;
   const { scrolling, boxes, slots, viewport, hoveredId, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick, onHover);
   // the modifier is watched on BOTH sides of the boundary: the preview realm stamps it on its
   // events, and these listeners catch a press that never generates one (keyboard focus stays on
@@ -1322,6 +1379,19 @@ function Canvas() {
                    && typeof navigator !== 'undefined' && Boolean(navigator.clipboard?.readText)}
                    canUndo={state.revision == null && (state.doc?.history?.length ?? 0) > 0}
                    canRedo={state.revision == null && (state.doc?.redo?.length ?? 0) > 0}
+                   previewHref={previewHref}
+                   onShare={() => {
+                     // the WINDOW's clipboard: this is browser code, and a test realm's bare
+                     // `navigator` is the host's, not the document's
+                     const clipboard = typeof window === 'undefined' ? undefined : window.navigator.clipboard;
+                     if (!clipboard?.writeText) {
+                       notices?.show('link', 'Copying is not available here');
+                       return;
+                     }
+                     clipboard.writeText(previewHref)
+                       .then(() => notices?.show('link', 'Preview link copied'))
+                       .catch(() => notices?.show('link', 'Could not copy the link'));
+                   }}
                    onRestart={() => setRestarts((count) => count + 1)}
                    onFullscreen={() => setFullscreen(true)}
                    onInspecting={(on) => session.setInspecting(on)}
