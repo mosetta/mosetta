@@ -1,0 +1,99 @@
+// A client-side move end to end (ADR-0051): a real page booted in jsdom from the dev server, a
+// click on a link block — the document of the next page is fetched, the tree swapped in place:
+// the block both pages share under one node id keeps its DOM and its state, the words of the
+// next page appear, the address and the title follow, and Back brings the first page back.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { JSDOM } from 'jsdom';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startDev } from '../../cli/src/dev.mjs';
+import { freePort } from './harness/freePort.mjs';
+import { nodeBinding } from './harness/buildBinding.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.join(here, 'fixtures', 'renderapp');
+
+describe('client navigation e2e', () => {
+  let dev = null;
+  let contentRoot = '';
+  let dom = null;
+  let win = null;
+  const errors = [];
+
+  async function until(what, cond, timeoutMs = 20_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (cond()) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error(`timeout: ${what}`);
+  }
+
+  const q = (sel) => win.document.querySelector(sel);
+  const greeting = () => q('[data-node-setting="greeting"]')?.textContent ?? null;
+  const click = (el) => el.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+
+  beforeAll(async () => {
+    contentRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-nav-')));
+    fs.cpSync(path.join(root, 'pages'), path.join(contentRoot, 'pages'), { recursive: true });
+    dev = await startDev({ ...nodeBinding, root, contentRoot, port: await freePort(), typecheck: false });
+    dom = await JSDOM.fromURL(`${dev.origin}/nav/a`, {
+      resources: 'usable',
+      runScripts: 'dangerously',
+      pretendToBeVisual: true,
+      beforeParse(w) {
+        // jsdom provides neither fetch nor MessageChannel in the realm — bridge node's
+        w.fetch = (input, init) => globalThis.fetch(input, init);
+        w.MessageChannel = MessageChannel;
+        w.scrollTo = () => undefined;
+        const error = w.console.error.bind(w.console);
+        w.console.error = (...args) => {
+          errors.push(args.map(String).join(' '));
+          error(...args);
+        };
+      },
+    });
+    win = dom.window;
+    await until('the first page booted and its blocks rendered', () => q('[data-counter]') !== null && greeting() === 'page-a');
+    // the server-rendered markup is there at once; the handlers only after hydration — a react
+    // fiber on the element says the tree is live
+    await until('the page hydrated', () => Object.keys(q('[data-counter]')).some((k) => k.startsWith('__reactFiber')));
+  }, 120_000);
+
+  afterAll(async () => {
+    dom?.window.close();
+    await dev?.shutdown();
+    fs.rmSync(contentRoot, { recursive: true, force: true });
+  });
+
+  it('a click on a link moves in place: the shared block keeps its DOM and state, the next page\'s words and title arrive', async () => {
+    click(q('[data-counter]'));
+    await until('the count grew', () => q('[data-counter]')?.getAttribute('data-counter') === '1');
+    const counterEl = q('[data-counter]');
+    win.__realmMark = 'still-here';
+    const link = q('a.ui-link');
+    expect(link?.getAttribute('href'), 'the link block names the other page').toBe('/nav/b');
+    click(link);
+    await until('the next page is in', () => greeting() === 'page-b');
+    expect(win.__realmMark, 'no document load happened').toBe('still-here');
+    expect(win.location.pathname, 'the address followed').toBe('/nav/b');
+    expect(win.document.title, 'the title followed').toBe('Nav B');
+    expect(q('[data-counter]'), 'the shared block is the very same element').toBe(counterEl);
+    expect(counterEl.getAttribute('data-counter'), 'with its state').toBe('1');
+    expect(q('a.ui-link')?.getAttribute('href'), 'the link of the next page').toBe('/nav/a');
+    expect(win.history.state, 'the entry wears the router\'s mark').toMatchObject({ mosetta: {} });
+  });
+
+  it('Back brings the first page back, in place too', async () => {
+    win.history.back();
+    await until('the first page is back', () => greeting() === 'page-a');
+    expect(win.location.pathname).toBe('/nav/a');
+    expect(win.document.title).toBe('Nav A');
+    expect(win.__realmMark).toBe('still-here');
+    expect(q('[data-counter]')?.getAttribute('data-counter'), 'the shared block never remounted').toBe('1');
+    const hydration = errors.filter((e) => /hydrat/i.test(e));
+    expect(hydration, 'no hydration complaints along the way').toEqual([]);
+  });
+});

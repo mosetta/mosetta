@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { isCurrentPath, resolveHref } from '@mosetta/core';
 import type { IHrefContext, IHrefOptions } from '@mosetta/core';
 import { useRoute } from './useRoute';
+import { useRouter } from './useRouter';
 
 // ADDRESSES WITHOUT LANGUAGE: a block names a path of the site as its author wrote it — `/blog`,
 // `blog/x`, or nothing for the page itself — and gets the address in the reader's language, or in
@@ -35,12 +36,19 @@ export function useHrefBuilder(): (target?: string, options?: IHrefOptions) => s
   return useMemo(() => (target?: string, options?: IHrefOptions) => resolveHref(context, target, options), [context]);
 }
 
-/** go to a path of this site in the reader's language (a full page load: pages load whole today) */
+/**
+ * Go to a path of this site in the reader's language — in place through the client router
+ * (ADR-0051), or by a whole document load where the router is inert or does not take the address.
+ */
 export function useNavigate(): (target?: string, options?: IHrefOptions) => void {
   const build = useHrefBuilder();
+  const router = useRouter();
   return useMemo(() => (target?: string, options?: IHrefOptions) => {
-    if (typeof window !== 'undefined') window.location.assign(build(target, options));
-  }, [build]);
+    const href = build(target, options);
+    void router.navigate(href).then((taken) => {
+      if (!taken && typeof window !== 'undefined') window.location.assign(href);
+    });
+  }, [build, router]);
 }
 
 /** whether a path of this site is where the reader is — exactly, or (`under`) anywhere beneath it */

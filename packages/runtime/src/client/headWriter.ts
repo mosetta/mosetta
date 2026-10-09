@@ -9,6 +9,10 @@ import { SingleDiToken } from '@mosetta/di';
 export interface IHeadWriter {
   /** key = tag identity: dedup, last write wins; `html` is RAW inner html — the CALLER escapes */
   addToHead(key: string, tag: string, attributes: Record<string, string>, html?: string): void;
+  /** the tag under this key leaves the head — a client-side move sweeps what the next page has no use for */
+  removeFromHead?(key: string): void;
+  /** every key written so far (a render channel has no use for this; the DOM twin answers) */
+  headKeys?(): string[];
 }
 
 // what the server threads through the Component prop (the ssr module wraps its per-request
@@ -57,9 +61,25 @@ export class DomHeadWriter implements IHeadWriter {
     next.setAttribute(HEAD_KEY_ATTRIBUTE, key);
     for (const [name, value] of Object.entries(attributes)) next.setAttribute(name, value);
     if (html !== undefined) next.innerHTML = html;
-    const existing = Array.from(document.head.querySelectorAll(`[${HEAD_KEY_ATTRIBUTE}]`))
-      .find((el) => el.getAttribute(HEAD_KEY_ATTRIBUTE) === key);
+    const existing = this.find(key);
     if (existing) existing.replaceWith(next);
     else document.head.appendChild(next);
+  }
+
+  removeFromHead(key: string): void {
+    this.find(key)?.remove();
+  }
+
+  headKeys(): string[] {
+    if (typeof document === 'undefined') return [];
+    return Array.from(document.head.querySelectorAll(`[${HEAD_KEY_ATTRIBUTE}]`))
+      .map((el) => el.getAttribute(HEAD_KEY_ATTRIBUTE))
+      .filter((key): key is string => key !== null);
+  }
+
+  private find(key: string): Element | undefined {
+    if (typeof document === 'undefined') return undefined;
+    return Array.from(document.head.querySelectorAll(`[${HEAD_KEY_ATTRIBUTE}]`))
+      .find((el) => el.getAttribute(HEAD_KEY_ATTRIBUTE) === key);
   }
 }

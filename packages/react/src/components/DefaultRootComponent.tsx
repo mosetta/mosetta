@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { createAppContainer, PAGE_MANAGER_TOKEN } from '@mosetta/runtime/client';
+import { createAppContainer, PAGE_MANAGER_TOKEN, ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { usePageOf } from '../hooks/usePage';
 import type { IRootComponentProps } from '../utils/definers';
 import { ModuleTreeRoot } from './ModuleTreeNodeRenderer';
@@ -23,13 +23,18 @@ export function DefaultRootComponent(props: IRootComponentProps) {
     manager.setCurrentPage(props.moduleTreeNode as Parameters<typeof manager.setCurrentPage>[0]);
   }, [manager, props.moduleTreeNode]);
   const moduleTreeNode = usePageOf(manager);
+  // the client router listens to history for as long as the root lives (inert ones listen to
+  // nothing): a move swaps the tree through the very manager read above
+  useEffect(() => di.getByToken(ROUTER_TOKEN).attach(), [di]);
   return (
     <>
       {/* a ROOT rendered without a tree renders nothing: it is what the palette does when it
           previews a root module as if it were a block, and a crash there says less than an empty
           box does */}
+      {/* keyed by id AND module: a node of the next page under a known id but another module is
+          another block — its error state and scope must not carry over */}
       {(moduleTreeNode?.children ?? []).map((child) => (
-        <ModuleTreeRoot key={child.id}
+        <ModuleTreeRoot key={`${child.id}@${child.reference}`}
                         di={di}
                         moduleTreeNode={child} />
       ))}

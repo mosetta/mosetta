@@ -9,6 +9,12 @@ export interface IModulesHolder {
   // unified safe loader — always resolves to an IModule ({module} or {error}); used for dynamic/lazy
   // loads on top of the same mechanism the initial bootstrap uses. Optional: a holder may be preload-only.
   loadModule?(moduleId: string, providerBase?: string): Promise<IModule>;
+  /**
+   * The realm made ready for another page's tree (ADR-0051): its catalog slice joined, the css
+   * of its eager closure in place, its modules loaded. The browser bootstrap's holder has it;
+   * the server's twin and a host's do not — no client-side move happens there.
+   */
+  prepare?(tree: object): Promise<void>;
 }
 
 export const MODULES_HOLDER_TOKEN = new SingleDiToken<IModulesHolder>('MODULES_HOLDER_TOKEN');

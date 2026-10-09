@@ -12,6 +12,7 @@ import {
   SSR_RENDER_CHANNEL_TOKEN,
 } from './tokens';
 import { DomHeadWriter, HEAD_WRITER_TOKEN, IHeadWriter, ISsrRenderChannel } from './headWriter';
+import { browserRouterHost, ClientRouter, InertRouter, ROUTER_TOKEN } from './router';
 
 // The WELL-KNOWN global the modules holder lives under. The browser bootstrap
 // (@mosetta/runtime) publishes it, the server ssr module publishes its isolate twin — the app
@@ -73,5 +74,13 @@ export function createAppContainer({ moduleTreeNode, ssrChannel, headWriter, par
   di.registerValueOfToken(PREVIEW_TYPE_TOKEN, preview?.type ?? (realmPreview ? FULL_APP_PREVIEW : null));
   // the facet-declared environment of a specimen: services that arrange the component's world
   if (preview?.services?.length) di.registerServices(...preview.services);
+  // the client router (ADR-0051): alive for the page's OWN boot in a browser — not on the server,
+  // not in a preview realm (the agent lives in the tree, a move would unmount it), not in a
+  // hosted mount (a panel is not the page). Listening starts when the root mounts (attach)
+  const ownBoot = typeof window !== 'undefined' && !ssrChannel && !parentDi && !preview && !realmPreview;
+  const holder = di.getByToken(MODULES_HOLDER_TOKEN);
+  di.registerValueOfToken(ROUTER_TOKEN, ownBoot && holder?.prepare
+    ? new ClientRouter(browserRouterHost(), di.getByToken(PAGE_MANAGER_TOKEN), holder, di.getByToken(HEAD_WRITER_TOKEN))
+    : new InertRouter());
   return di;
 }

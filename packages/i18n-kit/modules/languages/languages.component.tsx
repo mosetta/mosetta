@@ -1,7 +1,7 @@
 // Languages node: the page in every language of the project — one link each, to this same page in
 // that language (`/ru/blog` → `/de/blog`, the query kept). The language being read marks itself
 // current. A footer's "English, Spanish, Chinese, …".
-import { defineComponentModule, useHrefBuilder, useLanguages, useSettings, useStyler } from '@mosetta/react';
+import { defineComponentModule, Link, useHrefBuilder, useLanguages, useSettings, useStyler } from '@mosetta/react';
 import { ILanguagesSettings, languageName } from './languagesCommon';
 import './languages.styles.css';
 
@@ -20,14 +20,14 @@ export default defineComponentModule<ILanguagesSettings>({
             {i > 0 && separator ? <span {...styler.part('separator')}
                                         className="i18n-languages__separator"
                                         aria-hidden="true">{separator}</span> : null}
-            <a {...styler.part('link')}
-               className="i18n-languages__link"
-               href={hrefIn(undefined, { lang: code })}
-               hrefLang={code}
-               lang={code}
-               aria-current={code === reading ? 'true' : undefined}>
+            <Link {...styler.part('link')}
+                  className="i18n-languages__link"
+                  href={hrefIn(undefined, { lang: code })}
+                  hrefLang={code}
+                  lang={code}
+                  aria-current={code === reading ? 'true' : undefined}>
               {languageName(code, names ?? 'english', reading)}
-            </a>
+            </Link>
           </span>
         ))}
       </nav>

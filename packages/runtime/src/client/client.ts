@@ -9,3 +9,4 @@ export * from './appContainer';
 export * from './serverRender';
 export * from './getIsClient';
 export * from './refs';
+export * from './router';

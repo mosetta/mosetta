@@ -51,6 +51,13 @@ export interface IModule {
 export interface IModulesHolder {
   getModule(ref: string): IModule | undefined;
   loadModule(ref: string, providerBase?: string): Promise<IModule>;
+  /**
+   * Make the realm ready for ANOTHER page's tree (a client-side move, ADR-0051): its catalog
+   * slice joins the realm's (content addresses and SRI for its artifacts, like the first page's),
+   * the css of its eager closure is injected and AWAITED, every eager module and the fallback are
+   * loaded. After it, swapping the tree in renders without a missing module.
+   */
+  prepare(tree: IPageTree): Promise<void>;
 }
 
 export interface IStartResult {
@@ -68,7 +75,7 @@ const withSlash = (u: string): string => (u.endsWith('/') ? u : u + '/');
  * page bootstrap once. `#pageContent` sits ABOVE the loader in head, so it is always parsed by
  * the time any caller runs.
  */
-export function installResolverFromPage(): { tree: IPageTree; base: string } {
+export function installResolverFromPage(): { tree: IPageTree; base: string; catalog: Record<string, ICatalogEntity> } {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const g = globalThis as any;
   if (g[PAGE_BOOT]) return g[PAGE_BOOT];
@@ -83,10 +90,12 @@ export function installResolverFromPage(): { tree: IPageTree; base: string } {
 
   // version alignment (singleton/pin) is DATA from the app node's settings — not baked in here.
   // Artifact urls are content-addressed by the page's catalog slice (see versionedUrl): the same
-  // hashes the shell put on its preload links, so a preload and its use are one address.
-  const slice = tree.catalog ?? {};
-  installResolver(g.System, { base, config: tree.settings && tree.settings.versions, integrityOf: (id: string) => slice[id]?.integrity });
-  g[PAGE_BOOT] = { tree, base };
+  // hashes the shell put on its preload links, so a preload and its use are one address. The
+  // slice is the REALM's catalog from here on: a later page's slice joins it (prepare), and the
+  // resolver reads it live
+  const catalog: Record<string, ICatalogEntity> = { ...(tree.catalog ?? {}) };
+  installResolver(g.System, { base, config: tree.settings && tree.settings.versions, integrityOf: (id: string) => catalog[id]?.integrity });
+  g[PAGE_BOOT] = { tree, base, catalog };
   return g[PAGE_BOOT];
 }
 
@@ -117,32 +126,23 @@ function collect(
 async function run(): Promise<IStartResult> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const System = (globalThis as any).System;
-  const { tree, base } = installResolverFromPage();
+  const { tree, base, catalog: realmCatalog } = installResolverFromPage();
 
+  // every reference the realm has seen → its provider base; lazy refs are not preloaded
   const refBases = new Map<string, string>();
-  const lazy = new Set<string>();
-  collect(tree, tree.providers || {}, base, refBases, lazy, false);
-  if (tree.fallback && !refBases.has(tree.fallback)) refBases.set(tree.fallback, base);
-
-  // group refs by provider — styles.json is per provider
-  const byProvider = new Map<string, string[]>();
-  for (const [ref, pb] of refBases) {
-    if (!byProvider.has(pb)) byProvider.set(pb, []);
-    byProvider.get(pb)!.push(ref);
-  }
 
   // Unified catalog: the page-closure slice arrives IN THE ENVELOPE (#pageContent) — there are
   // no manifest fetches anymore. Entities outside the slice (editor insertion, lazy from a
   // foreign provider) are fetched on demand via the co-located `<id>.json` descriptor
   // (immutable, cacheable) with recursion over its edges. Css injection is part of the module
   // LOAD path.
-  const catalog = new Map<string, ICatalogEntity | null>(Object.entries(tree.catalog ?? {}));
+  const catalog = new Map<string, ICatalogEntity | null>(Object.entries(realmCatalog));
   const DEP_PREFIX = '_ns_package_t_package_n_';
   const entityFileUrl = (id: string, file: string, pb: string): string => new URL('modules/' + id + '/' + file, pb).href; // flat layout
-  // an artifact of the page's slice is addressed by its content, exactly as the shell addressed
-  // it; an entity outside the slice (an editor's insertion) keeps its plain address — one url per
+  // an artifact of the realm's catalog is addressed by its content, exactly as the shell addressed
+  // it; an entity outside it (an editor's insertion) keeps its plain address — one url per
   // entity in a realm, whichever way it is reached
-  const sliceIntegrity = (id: string): string | undefined => tree.catalog?.[id]?.integrity;
+  const sliceIntegrity = (id: string): string | undefined => realmCatalog[id]?.integrity;
   const artifactUrl = (id: string, file: string, pb: string): string => versionedUrl(entityFileUrl(id, file, pb), sliceIntegrity(id));
   const fetched = new Map<string, Promise<ICatalogEntity | null>>();
   const entityOf = (id: string, pb: string): Promise<ICatalogEntity | null> => {
@@ -195,14 +195,32 @@ async function run(): Promise<IStartResult> {
     inject(true);
     inject(false);
   };
-  await Promise.all([...byProvider].flatMap(([pb, refs]) => refs.map((ref) => ensureCss(ref, pb))));
-
   // load every referenced module from ITS provider via the SAFE loader. load() never rejects, so
   // Promise.all can't blow up — a failed module lands as { error } inside its IModule and is isolated
   // later by the React error boundary (→ fallback for that subtree only).
   const loader = createModuleLoader(System, (ref: string, pb: string) => artifactUrl(ref, ref + '.js', pb));
-  // preload only the eager part of the tree; lazy nodes load on demand (useModule → Suspense)
-  await Promise.all([...refBases].filter(([ref]) => !lazy.has(ref)).map(([ref, pb]) => loader.load(ref, pb)));
+
+  // A page's tree made ready in this realm: the first one at boot, every later one on a
+  // client-side move (ADR-0051). Its catalog slice joins the realm's; the css of its eager
+  // closure is injected and awaited (the shell declared the first page's — a later page's must
+  // be in place before its nodes render); every eager module and the fallback are loaded, a
+  // module that failed before is tried again. Lazy nodes load on demand (useModule → Suspense).
+  const prepare = async (page: IPageTree): Promise<void> => {
+    for (const [id, e] of Object.entries(page.catalog ?? {})) {
+      realmCatalog[id] = e;
+      catalog.set(id, e);
+    }
+    const bases = new Map<string, string>();
+    const lazy = new Set<string>();
+    collect(page, page.providers || {}, base, bases, lazy, false);
+    if (page.fallback && !bases.has(page.fallback)) bases.set(page.fallback, base);
+    for (const [ref, pb] of bases) if (!refBases.has(ref)) refBases.set(ref, pb);
+    const eager = [...bases].filter(([ref]) => !lazy.has(ref));
+    await Promise.all(eager.map(([ref, pb]) => ensureCss(ref, pb)));
+    for (const [ref] of eager) loader.forget(ref);
+    await Promise.all(eager.map(([ref, pb]) => loader.load(ref, pb)));
+  };
+  await prepare(tree);
 
   // holder for the React layer — same IModule shape; loadModule enables later dynamic/lazy loads
   // (and pulls the module's stylesheet along — fire-and-forget, css is not render-blocking)
@@ -214,6 +232,7 @@ async function run(): Promise<IStartResult> {
       void ensureCss(ref, target);
       return loader.load(ref, target);
     },
+    prepare,
   };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (globalThis as any)[HOLDER] = holder;

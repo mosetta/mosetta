@@ -1,0 +1,263 @@
+// The client router (ADR-0051) against a fake browser: a move fetches the document at the same
+// address with the marker, readies the realm, writes history with its own mark, swaps the tree,
+// sweeps the head and scrolls; what is not a document of this realm loads whole; a shallow move
+// re-reads the route of the page it is on; Back is answered for the router's own entries and
+// left alone between a shell's.
+import { describe, expect, it, vi } from 'vitest';
+import { ClientRouter, rerouteOf } from '../../runtime/src/client/router';
+import type { IPageDocument, IRouterHost } from '../../runtime/src/client/router';
+import { DefaultPageManager } from '../../runtime/src/client/pageManager';
+import type { IHeadWriter } from '../../runtime/src/client/headWriter';
+import type { IModulesHolder } from '../../runtime/src/client/tokens';
+
+const ROOT = '_ns_app_t_component_n_main_v_0_0_1';
+const addressing = { scheme: 'prefix' as const, languages: ['en', 'ru'], defaultLanguage: 'en' };
+
+function docOf(pattern: string, path: string, extra: Partial<IPageDocument> = {}): IPageDocument {
+  return {
+    id: 'page',
+    reference: ROOT,
+    pattern,
+    route: { pattern, params: {}, query: {}, lang: 'en', addressing, path, search: {} },
+    hostBase: 'https://site.test/',
+    settings: { versions: { shared: { react: { singleton: true } } } },
+    meta: { title: `Title of ${path}`, description: `About ${path}` },
+    head: [{ key: 'seo:canonical', tag: 'link', attributes: { rel: 'canonical', href: `https://site.test${path}` } }],
+    children: [{ id: 'frame', reference: '_ns_app_t_component_n_frame_v_0_0_1', children: [] }],
+    ...extra,
+  };
+}
+
+interface IFakeBrowser {
+  host: IRouterHost;
+  calls: string[];
+  entries: { state: unknown; url: string }[];
+  at: number;
+  documents: Map<string, IPageDocument | null>;
+  pop(to: number): void;
+  described: unknown[];
+  scrolled: [number, number][];
+}
+
+function fakeBrowser(startUrl: string, documents: Map<string, IPageDocument | null>): IFakeBrowser {
+  const origin = 'https://site.test';
+  const popListeners = new Set<(state: unknown) => void>();
+  const b: IFakeBrowser = {
+    calls: [],
+    entries: [{ state: null, url: startUrl }],
+    at: 0,
+    documents,
+    described: [],
+    scrolled: [],
+    pop(to) {
+      b.at = to;
+      for (const l of popListeners) l(b.entries[b.at].state);
+    },
+    host: {
+      href: () => origin + b.entries[b.at].url,
+      origin: () => origin,
+      pushState: (state, url) => {
+        b.entries = b.entries.slice(0, b.at + 1);
+        b.entries.push({ state, url });
+        b.at = b.entries.length - 1;
+        b.calls.push(`push ${url}`);
+      },
+      replaceState: (state, url) => {
+        b.entries[b.at] = { state, url };
+        b.calls.push(`replace ${url}`);
+      },
+      state: () => b.entries[b.at].state,
+      back: () => b.pop(b.at - 1),
+      onPopState: (listener) => {
+        popListeners.add(listener);
+        return () => popListeners.delete(listener);
+      },
+      fetchDocument: (url) => {
+        b.calls.push(`fetch ${url.replace(origin, '')}`);
+        return Promise.resolve(documents.get(url.replace(origin, '')) ?? null);
+      },
+      assign: (url) => {
+        b.calls.push(`assign ${url.replace(origin, '')}`);
+      },
+      scrollTo: (x, y) => {
+        b.scrolled.push([x, y]);
+      },
+      scrollPosition: () => ({ x: 0, y: 120 }),
+      scrollToHash: () => false,
+      describe: (words) => {
+        b.described.push(words);
+      },
+    },
+  };
+  return b;
+}
+
+function fakeHead(initial: string[]): IHeadWriter & { keys: string[]; written: string[] } {
+  const keys = [...initial];
+  return {
+    keys,
+    written: [],
+    addToHead(key) {
+      if (!keys.includes(key)) keys.push(key);
+      this.written.push(key);
+    },
+    removeFromHead(key) {
+      const at = keys.indexOf(key);
+      if (at >= 0) keys.splice(at, 1);
+    },
+    headKeys: () => [...keys],
+  };
+}
+
+function setup(startPath = '/a') {
+  const a = docOf('/a', '/a');
+  const b = docOf('/b', '/b', { children: [{ id: 'frame', reference: '_ns_app_t_component_n_frame_v_0_0_1', children: [] }, { id: 'only-b', reference: '_ns_app_t_component_n_x_v_0_0_1', children: [] }] });
+  const documents = new Map<string, IPageDocument | null>([['/b?__mosetta_doc=1', b], ['/a?__mosetta_doc=1', a]]);
+  const browser = fakeBrowser(startPath, documents);
+  const manager = new DefaultPageManager(a);
+  const prepared: unknown[] = [];
+  const holder: IModulesHolder = {
+    getModule: () => ({ reference: '' }) as never,
+    prepare: (tree) => {
+      prepared.push(tree);
+      return Promise.resolve();
+    },
+  };
+  const head = fakeHead(['seo:canonical', 'seo:alternate:ru', 'styler:frame', 'styler:only-a', 'theme:only-a']);
+  const router = new ClientRouter(browser.host, manager, holder, head);
+  const detach = router.attach();
+  return { a, b, browser, manager, prepared, head, router, detach, documents };
+}
+
+describe('client router: a move in place', () => {
+  it('fetches the document at the address with the marker, readies the realm, writes history, swaps the tree, writes the head, scrolls', async () => {
+    const { browser, manager, prepared, head, router, b } = setup();
+    const pending: boolean[] = [];
+    router.subscribe(() => pending.push(router.snapshot().pending));
+    expect(await router.navigate('/b'), 'the router took the move').toBe(true);
+    expect(browser.calls).toEqual(['fetch /b?__mosetta_doc=1', 'push /b']);
+    expect(prepared, 'the realm was readied for the next tree before it rendered').toEqual([b]);
+    expect(manager.getCurrentPage(), 'the tree is the fetched document').toBe(b);
+    expect(browser.entries[1].state, 'the entry wears the router\'s mark').toMatchObject({ mosetta: { seq: 1 } });
+    expect(pending, 'pending went up, then down').toEqual([true, false]);
+    expect(router.snapshot().href).toBe('/b');
+    // the head: words of the page, the protocol's tags upserted, stale node tags swept, the frame's kept
+    expect(browser.described[0]).toMatchObject({ title: 'Title of /b', description: 'About /b', lang: 'en', rtl: false });
+    expect(head.written).toEqual(['seo:canonical']);
+    expect(head.keys.sort()).toEqual(['seo:canonical', 'styler:frame']);
+    expect(browser.scrolled).toEqual([[0, 0]]);
+  });
+
+  it('is not the router\'s when the address is of another origin', async () => {
+    const { browser, router } = setup();
+    expect(await router.navigate('https://elsewhere.test/x')).toBe(false);
+    expect(browser.calls).toEqual([]);
+  });
+
+  it('loads the address whole when there is no document there, or one of another realm', async () => {
+    const { browser, router, documents, manager, a } = setup();
+    documents.set('/gone?__mosetta_doc=1', null);
+    expect(await router.navigate('/gone'), 'taken: the router started the load itself').toBe(true);
+    expect(browser.calls.at(-1)).toBe('assign /gone');
+    documents.set('/other?__mosetta_doc=1', docOf('/other', '/other', { reference: '_ns_app_t_component_n_otherRoot_v_0_0_1' }));
+    await router.navigate('/other');
+    expect(browser.calls.at(-1), 'another root module: a whole load').toBe('assign /other');
+    expect(manager.getCurrentPage(), 'the tree never moved').toBe(a);
+    expect(router.snapshot().pending).toBe(false);
+  });
+
+  it('the later of two moves wins; the earlier one changes nothing', async () => {
+    const { browser, router, manager, documents, b } = setup();
+    let releaseC!: (doc: IPageDocument | null) => void;
+    const c = docOf('/c', '/c');
+    const slow = new Promise<IPageDocument | null>((resolve) => {
+      releaseC = resolve;
+    });
+    browser.host.fetchDocument = (url) => (url.includes('/c?') ? slow : Promise.resolve(documents.get(url.replace('https://site.test', '')) ?? null));
+    const first = router.navigate('/c');
+    const second = router.navigate('/b');
+    await second;
+    expect(manager.getCurrentPage()).toBe(b);
+    releaseC(c);
+    await first;
+    expect(manager.getCurrentPage(), 'the slow earlier move did not overwrite the later one').toBe(b);
+    expect(browser.entries.map((e) => e.url)).toEqual(['/a', '/b']);
+  });
+
+  it('replace: the same move without a new entry', async () => {
+    const { browser, router } = setup();
+    await router.navigate('/b', { replace: true });
+    expect(browser.calls).toEqual(['fetch /b?__mosetta_doc=1', 'replace /b']);
+    expect(browser.entries.map((e) => e.url)).toEqual(['/b']);
+  });
+});
+
+describe('client router: shallow moves re-read the route of the page it is on', () => {
+  it('a new address of the same page: no fetch, the route follows the address', async () => {
+    const documents = new Map<string, IPageDocument | null>();
+    const page = docOf('/blog/{slug}', '/blog/one');
+    const browser = fakeBrowser('/blog/one', documents);
+    const manager = new DefaultPageManager(page);
+    const router = new ClientRouter(browser.host, manager, { getModule: () => ({ reference: '' }) as never }, fakeHead([]));
+    expect(await router.navigate('/blog/two?tab=2', { shallow: true })).toBe(true);
+    expect(browser.calls).toEqual(['push /blog/two?tab=2']);
+    const route = manager.getCurrentPage().route!;
+    expect(route.params).toEqual({ slug: 'two' });
+    expect(route.path).toBe('/blog/two');
+    expect(route.search).toEqual({ tab: '2' });
+    expect(manager.getCurrentPage().children, 'the tree itself is untouched').toBe(page.children);
+  });
+
+  it('refuses an address of another page, or of another language', async () => {
+    const page = docOf('/blog/{slug}', '/blog/one');
+    const browser = fakeBrowser('/blog/one', new Map());
+    const router = new ClientRouter(browser.host, new DefaultPageManager(page), { getModule: () => ({ reference: '' }) as never }, fakeHead([]));
+    expect(await router.navigate('/about', { shallow: true })).toBe(false);
+    expect(await router.navigate('/ru/blog/one', { shallow: true }), 'another language is another document').toBe(false);
+    expect(browser.calls).toEqual([]);
+  });
+
+  it('rerouteOf: the marker never lands in the search', () => {
+    const page = docOf('/x', '/x');
+    expect(rerouteOf(page, new URL('https://site.test/x?__mosetta_doc=1&q=1'))?.search).toEqual({ q: '1' });
+  });
+});
+
+describe('client router: Back and forward', () => {
+  it('onto its own entry of another page: the document is fetched, no history is written, the scroll comes back', async () => {
+    const { browser, router, manager, a, b } = setup();
+    await router.navigate('/b');
+    browser.calls.length = 0;
+    browser.pop(0); // Back to /a — an entry the router left (its scroll was remembered on leaving)
+    await vi.waitFor(() => expect(manager.getCurrentPage()).toBe(a));
+    expect(browser.calls).toEqual(['fetch /a?__mosetta_doc=1']);
+    expect(browser.entries.map((e) => e.url), 'history untouched by the pop').toEqual(['/a', '/b']);
+    browser.calls.length = 0;
+    browser.pop(1); // forward to /b: the router's own entry, with the scroll it remembered
+    await vi.waitFor(() => expect(manager.getCurrentPage()).toBe(b));
+    expect(browser.scrolled.at(-1), 'the position kept in the entry').toEqual([0, 120]);
+  });
+
+  it('onto an address of the same page: the route is re-read, nothing is fetched', async () => {
+    const page = docOf('/blog/{slug}', '/blog/one');
+    const browser = fakeBrowser('/blog/one', new Map());
+    const manager = new DefaultPageManager(page);
+    const router = new ClientRouter(browser.host, manager, { getModule: () => ({ reference: '' }) as never }, fakeHead([]));
+    router.attach();
+    await router.navigate('/blog/two', { shallow: true });
+    browser.calls.length = 0;
+    browser.pop(0);
+    expect(manager.getCurrentPage().route!.params).toEqual({ slug: 'one' });
+    expect(browser.calls).toEqual([]);
+  });
+
+  it('between entries it did not make, it stays out of the way (a shell with history of its own)', () => {
+    const { browser, router, manager, a } = setup();
+    browser.host.pushState(null, '/a?view=list'); // someone else's entry
+    browser.calls.length = 0;
+    browser.pop(0);
+    expect(browser.calls).toEqual([]);
+    expect(manager.getCurrentPage()).toBe(a);
+    expect(router.snapshot().href).toBe('/a');
+  });
+});

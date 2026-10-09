@@ -32,5 +32,11 @@ export function createModuleLoader(System, urlOf) {
   return {
     load, // (ref, providerBase?) => Promise<IModule> — always resolves
     get: (ref) => resolved.get(ref), // IModule | undefined — sync accessor for the holder
+    // a settled FAILURE is forgotten, so the next load tries again (a later page asking for a
+    // module the first one could not reach); a success stays
+    forget: (ref) => {
+      const done = resolved.get(ref);
+      if (done && done.error) resolved.delete(ref);
+    },
   };
 }

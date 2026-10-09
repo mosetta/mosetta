@@ -21,6 +21,7 @@ import { CONFIG_PATH, versionPath } from '@mosetta/content/paths';
 import { DEFAULT_LANGUAGES, languageOfPath, metaInLanguage, parseLanguages } from '@mosetta/content/i18n';
 import type { ILanguages } from '@mosetta/content/i18n';
 import { matchPattern, parsePattern } from '../Router';
+import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
 import type { IRouteMatch } from '@mosetta/core';
 import { contentPrefabLoader, expandUnits, prefabAsPage, prefabLoader, projectNamespaceOf } from '@mosetta/content/units';
 import { enrichArticleLists } from '@mosetta/content/articleLists';
@@ -238,7 +239,9 @@ function routeOf(pattern: unknown, url: URL, languages: ILanguages): IRouteMatch
   } catch { /* a malformed pattern matches nothing */ }
   const search: Record<string, string> = {};
   url.searchParams.forEach((value, key) => {
-    if (key !== 'previewToken' && key !== 'editorBridge') search[key] = value;
+    // the platform's own parameters are not the page's: the preview token, the editor's bridge,
+    // the mark that asks for the document instead of the html
+    if (key !== 'previewToken' && key !== 'editorBridge' && key !== DOCUMENT_QUERY_PARAM) search[key] = value;
   });
   return {
     ...(match ?? { pattern: typeof pattern === 'string' ? pattern : '', params: {}, query: {} }),
@@ -389,6 +392,16 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           boot,
           app: null,
         });
+        // the DOCUMENT form (ADR-0051): the same envelope the html would carry in #pageContent,
+        // as json, plus the head the protocol writes — for a client-side move onto this page.
+        // No render: nothing a render collects (the action cache, shipped settings) ships; the
+        // blocks ask for their data once they are on the page
+        if (url.searchParams.has(DOCUMENT_QUERY_PARAM)) {
+          const document = { ...shellOf(false).envelope, head: seo };
+          return new Response(JSON.stringify(document), {
+            headers: { 'content-type': 'application/json; charset=utf-8', 'x-mosetta-document': '1' },
+          });
+        }
         const linkIds = linkIdsOf(page);
         if (linkIds.length) {
           // SERVER RENDER (effective-ssr): link the closure, render Component into #root.

@@ -3,7 +3,7 @@
 // so a public page makes no request of its own (it may be served through a foreign proxy). At
 // render it narrows them to the category the reader chose (`?category=`), caps them, and leads
 // each to its article in the reader's language.
-import { defineComponentModule, useHrefBuilder, useIsPreviewMode, useLanguages, useRoute, useSettings, useShippedSettings, useStyler } from '@mosetta/react';
+import { defineComponentModule, Link, useHrefBuilder, useIsPreviewMode, useLanguages, useRoute, useSettings, useShippedSettings, useStyler } from '@mosetta/react';
 import { entryIn, IArticleListSettings } from './articleListCommon';
 import './articleList.styles.css';
 
@@ -50,32 +50,32 @@ export default defineComponentModule<IArticleListSettings>({
                 {...styler.part('card')}
                 className="blog-card">
               {e.image ? (
-                <a {...styler.part('cover')}
-                   href={href}
-                   tabIndex={-1}
-                   className="blog-card__cover"
-                   data-backdrop={backdrop ? '' : undefined}
-                   style={backdrop ? { ['--blog-cover' as string]: backdrop } : undefined}>
+                <Link {...styler.part('cover')}
+                      href={href}
+                      tabIndex={-1}
+                      className="blog-card__cover"
+                      data-backdrop={backdrop ? '' : undefined}
+                      style={backdrop ? { ['--blog-cover' as string]: backdrop } : undefined}>
                   <img {...styler.part('image')}
                        className="blog-card__image"
                        src={e.image}
                        alt=""
                        loading="lazy" />
-                </a>
+                </Link>
               ) : null}
               <div {...styler.part('body')}
                    className="blog-card__body">
-                <a {...styler.part('title')}
-                   href={href}
-                   className="blog-card__title">{e.title}</a>
+                <Link {...styler.part('title')}
+                      href={href}
+                      className="blog-card__title">{e.title}</Link>
                 {showDate !== false && e.date ? <time {...styler.part('date')}
                                                       className="blog-card__date"
                                                       dateTime={e.date}>{formatDate(e.date, lang)}</time> : null}
                 {e.description ? <p {...styler.part('description')}
                                     className="blog-card__description">{e.description}</p> : null}
-                {readMore ? <a {...styler.part('more')}
-                               href={href}
-                               className="blog-card__more">{readMore}</a> : null}
+                {readMore ? <Link {...styler.part('more')}
+                                  href={href}
+                                  className="blog-card__more">{readMore}</Link> : null}
               </div>
             </li>
           );
