@@ -688,6 +688,17 @@ export class EditingSession {
     this.set({ ...this.state, views: view == null ? rest : { ...rest, [name]: view } });
   }
 
+  /**
+   * The root's block — the page's root component (a prefab's preview frame): swapped for another,
+   * the children stay where they are. Chosen in the editor, not at creation: what a root
+   * component is needs the page in front of one to make sense.
+   */
+  setRootReference(reference: string): void {
+    const { doc } = this.state;
+    if (!doc || doc.reference === reference) return;
+    this.mutate({ type: 'settings', nodeId: doc.id }, { ...doc, reference });
+  }
+
   /** toggle the node-level ssr flag (root: enable page SSR; deeper: opt the branch out) */
   setNodeSsr(id: string, ssr: boolean | undefined): void {
     if (!this.state.doc) return;

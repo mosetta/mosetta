@@ -22,6 +22,36 @@
   cursor: pointer;
 }
 
+/* the root's block: a select with its words under it — the one choice made at creation before */
+.settings__root {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 0 8px;
+}
+
+.settings__root-label {
+  font-size: var(--mosetta-wb-font-xs);
+  font-weight: 500;
+  color: #71717a;
+}
+
+.settings__root-select {
+  height: var(--mosetta-wb-icon-box);
+  padding: 0 6px;
+  border: 1px solid #d4d4d8;
+  border-radius: 5px;
+  font: inherit;
+  font-size: var(--mosetta-wb-font-sm);
+  color: #27272a;
+  background: #fff;
+}
+
+.settings__root-hint {
+  font-size: var(--mosetta-wb-font-2xs);
+  color: #a1a1aa;
+}
+
 .settings__meta {
   display: flex;
   flex-direction: column;

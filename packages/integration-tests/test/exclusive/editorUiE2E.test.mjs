@@ -130,21 +130,38 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     try { fs.rmSync(contentRoot, { recursive: true, force: true }); } catch { /* ignore */ }
   });
 
-  it('the catalog arrives through workerd (query path e2e): the create dialog offers the real roots', async () => {
+  it('creating a page: the dialog names it as the path is typed; the root is chosen in the editor, from the real catalog', async () => {
+    const click = (el) => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
     await until('the shell mounted', () => rootEl.querySelector('[data-test-id="workbench"]') !== null);
-    rootEl.querySelector('[data-test-id="workbench-nav-pages"]').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    click(rootEl.querySelector('[data-test-id="workbench-nav-pages"]'));
     await until('the pages view is up', () => rootEl.querySelector('[data-test-id="workbench-pages"] [data-test-id="pages-panel-create"]') !== null);
-    rootEl.querySelector('[data-test-id="workbench-pages"] [data-test-id="pages-panel-create"]').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    click(rootEl.querySelector('[data-test-id="workbench-pages"] [data-test-id="pages-panel-create"]'));
     await until('the create dialog opened', () => rootEl.querySelector('[data-test-id="pages-create-input"]') !== null);
     const input = rootEl.querySelector('[data-test-id="pages-create-input"]');
-    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, '/fresh');
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, '/fresh/one');
     input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-    await until('the roots of the real catalog are offered', () => rootEl.querySelectorAll('[data-test-id="pages-create-root"]').length > 0);
-    const roots = [...rootEl.querySelectorAll('[data-test-id="pages-create-root"]')].map((el) => el.getAttribute('data-root'));
+    await until('the name is said as the path is typed', () =>
+      rootEl.querySelector('[data-test-id="pages-create-name"]')?.getAttribute('data-name') === 'freshOne');
+    expect(rootEl.querySelector('[data-test-id="pages-create-root"]'), 'no root to pick in the dialog').toBeNull();
+    click(rootEl.querySelector('[data-test-id="pages-create-submit"]'));
+    await until('the editor opened on the new draft', () =>
+      rootEl.querySelector('[data-test-id="workbench"]').getAttribute('data-view') === 'editor'
+      && rootEl.querySelector('[data-edited-page="freshOne"]') !== null);
+    // the root component is the page's setting now: the real roots, through workerd, with the
+    // app's own root chosen by default
+    click(rootEl.querySelector('[data-test-id="workbench-canvas"][data-front] [data-test-id="canvas-page-settings"]'));
+    await until('the page settings list the catalog\'s roots', () => rootEl.querySelectorAll('[data-test-id="settings-root-select"] option').length > 1);
+    const select = rootEl.querySelector('[data-test-id="settings-root-select"]');
+    const roots = [...select.querySelectorAll('option')].map((el) => el.value);
     expect(roots.includes('_ns_editorapp_t_component_n_main_v_0_0_1'), 'the app\'s own root, stamped by the build').toBe(true);
     expect(roots.includes('_ns_mosetta-editor_t_component_n_page_v_0_0_1'), 'and the editor\'s generic page root').toBe(true);
-    input.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    await until('the dialog closed', () => rootEl.querySelector('[data-test-id="pages-create-input"]') === null);
+    expect(select.value, 'the app\'s own root is the default').toBe('_ns_editorapp_t_component_n_main_v_0_0_1');
+    // and it can be swapped — the children stay, the step is undoable
+    Object.getOwnPropertyDescriptor(dom.window.HTMLSelectElement.prototype, 'value').set.call(select, '_ns_mosetta-editor_t_component_n_page_v_0_0_1');
+    select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    await until('the draft\'s root changed', () => rootEl.querySelector('[data-test-id="settings-root-select"]')?.value === '_ns_mosetta-editor_t_component_n_page_v_0_0_1');
+    click(rootEl.querySelector('[data-test-id="workbench-nav-pages"]'));
+    await until('back on the list', () => rootEl.querySelector('[data-test-id="workbench"]').getAttribute('data-view') === 'list');
   });
 
   it('pagesPanel: two-axis entity rendered from the provider', async () => {

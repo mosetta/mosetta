@@ -467,11 +467,37 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
     </label>
   );
   if (isRoot) {
+    // the root's block: the catalog's page roots (stamped isRoot by the build) and the editor's
+    // own generic root, which every workbench ships — the current one is listed even if the
+    // catalog does not know it (a library that left), so the select never lies
+    const fallback = `_ns_${self.namespace}_t_component_n_page_v_${self.version}`;
+    const roots = components.filter((c) => c.isRoot).map((c) => ({ id: c.id, label: c.reference.name }));
+    if (!roots.some((root) => root.id === fallback)) roots.push({ id: fallback, label: 'page (editor default)' });
+    if (!roots.some((root) => root.id === node.reference)) roots.push({ id: node.reference, label: node.reference });
     return (
       <div className="settings"
            data-test-id="settings"
            data-settings-root
            data-settings-draft={anchorDraft}>
+        <label className="settings__root">
+          <span className="settings__root-label">{state.kind === 'prefabs' ? 'Frame' : 'Root component'}</span>
+          <select className="settings__root-select"
+                  data-test-id="settings-root-select"
+                  value={node.reference}
+                  onChange={(e) => session.setRootReference(e.target.value)}>
+            {roots.map((root) => (
+              <option key={root.id}
+                      value={root.id}>
+                {root.label}
+              </option>
+            ))}
+          </select>
+          <span className="settings__root-hint">
+            {state.kind === 'prefabs'
+              ? 'What the prefab previews inside here; on a page, only its blocks are placed'
+              : 'The block the whole page renders inside — its shell, styles and scripts'}
+          </span>
+        </label>
         {ssrToggle}
         <PageMetaForm session={session}
                       meta={state.doc.meta ?? {}} />

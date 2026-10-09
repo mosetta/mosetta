@@ -917,28 +917,31 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
   const existing = useMemo(() => rankPaths(routes, trimmed, (route) => route.pattern), [routes, trimmed]);
   const exact = routes.find((route) => route.pattern === trimmed) ?? null;
   const creatable = !exact && (byName ? ENTITY_NAME_RE.test(trimmed) : CREATABLE_PATTERN_RE.test(trimmed));
+  // the NAME the entity gets — its address in the workbench — said as the path is typed
+  const taken = useMemo(() => new Set(routes.map((route) => route.entity.name)), [routes]);
+  const name = creatable ? (byName ? trimmed : nameFromPattern(trimmed, taken)) : null;
 
-  // ROOT candidates: component modules stamped as page roots by the build; the editor's own
-  // generic page root is always offered last (it is what the settings preview mounts forms with)
-  const roots = useMemo(() => {
+  // the ROOT the new page starts with: the project's own page root when its catalog has one,
+  // else the editor's generic root. Not asked here — what a root component is makes sense with
+  // the page in front of one; it is changed in the page's settings
+  const rootId = useMemo(() => {
     const listed = components.isSuccess() && components.serverData.ok
-      ? components.serverData.components.filter((c) => c.isRoot).map((c) => ({ id: c.id, label: c.reference.name }))
+      ? components.serverData.components.filter((c) => c.isRoot).map((c) => c.id)
       : [];
-    const fallback = { id: `_ns_${own.namespace}_t_component_n_page_v_${own.version}`, label: 'page (editor default)' };
-    return listed.some((root) => root.id === fallback.id) ? listed : [...listed, fallback];
+    const fallback = `_ns_${own.namespace}_t_component_n_page_v_${own.version}`;
+    return listed.find((id) => !id.startsWith(`_ns_${own.namespace}_`)) ?? listed[0] ?? fallback;
   }, [components, own.namespace, own.version]);
 
   useEffect(() => {
     if (create.isSuccess() && create.serverData.ok && createdRef.current !== null) {
-      const name = createdRef.current;
+      const created = createdRef.current;
       createdRef.current = null;
-      onCreated(name, create.serverData.draftId);
+      onCreated(created, create.serverData.draftId);
     }
   }, [create]);
 
-  const submit = (rootId: string): void => {
-    const taken = new Set(routes.map((route) => route.entity.name));
-    const name = byName ? trimmed : nameFromPattern(trimmed, taken);
+  const submit = (): void => {
+    if (!name || create.isLoading()) return;
     createdRef.current = name;
     create.start!({ name, page: { id: name, reference: rootId, pattern: byName ? PREFAB_CANVAS_PATTERN : trimmed, children: [] }, kind });
   };
@@ -951,6 +954,7 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
            role="dialog"
            aria-label={`Create a ${noun}`}
            onClick={(e) => e.stopPropagation()}>
+        <div className="pages-panel__modal-title">Create a {noun}</div>
         <input ref={inputRef}
                className="pages-panel__modal-input"
                data-test-id="pages-create-input"
@@ -961,6 +965,7 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
                onChange={(e) => setValue(e.target.value)}
                onKeyDown={(e) => {
                  if (e.key === 'Escape') onClose();
+                 if (e.key === 'Enter') submit();
                }} />
         {exact ? (
           <button type="button"
@@ -986,28 +991,13 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
             ))}
           </ul>
         ) : null}
-        {creatable ? (
-          <div className="pages-panel__modal-roots"
-               data-test-id="pages-create-roots">
-            <div className="pages-panel__modal-caption">
-              {byName
-                ? `create the prefab ${trimmed} — pick its frame (its blocks go where the prefab is placed):`
-                : `create ${trimmed} — pick its root component:`}
-            </div>
-            <ul className="pages-panel__modal-list">
-              {roots.map((root) => (
-                <li key={root.id}>
-                  <button type="button"
-                          className="pages-panel__modal-item pages-panel__modal-item--root"
-                          data-test-id="pages-create-root"
-                          data-root={root.id}
-                          disabled={create.isLoading()}
-                          onClick={() => submit(root.id)}>
-                    {root.label}
-                  </button>
-                </li>
-              ))}
-            </ul>
+        {name ? (
+          <div className="pages-panel__modal-name"
+               data-test-id="pages-create-name"
+               data-name={name}>
+            {byName ? 'The prefab goes by ' : 'The page will be named '}
+            <code>{name}</code>
+            {byName ? ' — its address in the workbench' : ' — its address in the workbench; the route is what readers see'}
           </div>
         ) : null}
         {byName && trimmed && !exact && !creatable ? (
@@ -1016,6 +1006,13 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
             A prefab's name: a lowercase letter first, then letters and digits — blogFrame, buyButton
           </div>
         ) : null}
+        <button type="button"
+                className="pages-panel__button pages-panel__button--primary pages-panel__modal-submit"
+                data-test-id="pages-create-submit"
+                disabled={!creatable || create.isLoading()}
+                onClick={submit}>
+          {create.isLoading() ? 'Creating…' : `Create the ${noun}`}
+        </button>
         {create.isError() && <div className="pages-panel__error">create failed: {create.serverError.code}</div>}
         {create.isSuccess() && !create.serverData.ok && (
           <div className="pages-panel__error">create failed: {create.serverData.code}</div>
