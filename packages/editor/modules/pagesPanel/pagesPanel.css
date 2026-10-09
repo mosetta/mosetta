@@ -161,6 +161,20 @@
   background: #e4e4e7;
 }
 
+/* the tree's row carries its own actions (a draft from the live revision, the trash) before the
+   versions button: the row has the room, and the trash no longer hides under the drafts */
+.pages-panel__route-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  margin-left: auto;
+}
+
+.pages-panel__route-actions + .pages-panel__versions {
+  margin-left: 0;
+}
+
 /* a folder of the tree: a prefix no page owns — quieter words, only the chevron answers */
 .pages-panel__route--folder {
   color: #71717a;

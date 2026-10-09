@@ -17,7 +17,11 @@
 import { defineComponentModule } from '@mosetta/react';
 import { useComponent, useIsPreviewMode } from '@mosetta/react';
 import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { DEFAULT_SLOT, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@mosetta/content';
+import { DEFAULT_SLOT, editingSessionHubOf, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@mosetta/content';
+import type { ContentKind } from '@mosetta/content';
+import { useServerAction } from '@mosetta/react/server-action';
+import { EServerActionStart } from '@mosetta/server-action/client';
+import { publishPageToken } from '../content/contentCommon';
 import '../content/workbenchScale.css';
 import './canvas.css';
 import { useCanvasEditingSession } from '../content/useEditingSession';
@@ -595,7 +599,15 @@ const LinkIcon = (
   </svg>
 );
 
-function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen, onPageSettings, readonlyLabel, canCut, canCopy, canPaste, canUndo, canRedo, previewHref, onShare, onRestart, onFullscreen, onInspecting, onCut, onCopy, onPaste, onUndo, onRedo }: {
+/** the draft's way to the site: shown while a draft is open, quiet while it is being saved */
+interface IPublishControl {
+  readonly busy: boolean;
+  /** unsaved edits are on their way to the store — publishing now would miss them */
+  readonly dirty: boolean;
+  readonly onPublish: () => void;
+}
+
+function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen, onPageSettings, readonlyLabel, canCut, canCopy, canPaste, canUndo, canRedo, previewHref, onShare, publish, onRestart, onFullscreen, onInspecting, onCut, onCopy, onPaste, onUndo, onRedo }: {
   inspecting: boolean;
   /** the standing controls the page's blocks bring — a button each, the open one's card in the corner */
   chromes: readonly IChromeNode[];
@@ -614,6 +626,8 @@ function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen
   /** the preview's own address — the same page without the editor, for a new tab and for sharing */
   previewHref: string;
   onShare: () => void;
+  /** null while a revision is inspected — nothing to publish */
+  publish: IPublishControl | null;
   onRestart: () => void;
   onFullscreen: () => void;
   onInspecting: (on: boolean) => void;
@@ -740,6 +754,19 @@ function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen
               data-tooltip="A published revision is immutable — duplicate it into a draft to change it">
           {readonlyLabel}
         </span>
+      ) : null}
+      {publish ? (
+        <button type="button"
+                className="canvas-view__publish"
+                data-test-id="canvas-publish-button"
+                data-action="publish"
+                disabled={publish.busy || publish.dirty}
+                data-tooltip={publish.dirty
+                  ? 'Wait a moment — the draft is being saved'
+                  : 'Publish this draft — it becomes the live revision readers get'}
+                onClick={publish.onPublish}>
+          {publish.busy ? 'Publishing…' : 'Publish'}
+        </button>
       ) : null}
       {/* the right group is about the DRAFT, not about the frame the left-side actions drive:
             cut/copy/paste of the selection, then undo/redo. Disabled IS the empty state: the
@@ -1099,6 +1126,29 @@ function Canvas() {
   // root, and a popover docked over the page would hide the very controls one opens a draft to
   // use. Open for ONE document while its root stays selected — picking anything else closes them
   const docKey = `${state.kind}:${state.pageName}:${state.draftId ?? `r${state.revision}`}`;
+  // PUBLISH from the bar: the draft becomes the live revision, and every session holding it —
+  // this canvas's first — reopens it as that revision, read-only (the pages list does the same
+  // from its rows; the listing refetches itself, the action invalidates it)
+  const hub = editingSessionHubOf(workbenchDi);
+  const publish = useServerAction({ token: publishPageToken, start: EServerActionStart.START_MANUAL });
+  const publishingRef = useRef<{ name: string; draftId: string; kind: ContentKind } | null>(null);
+  useEffect(() => {
+    const asked = publishingRef.current;
+    if (!asked || publish.isLoading()) return;
+    publishingRef.current = null;
+    if (publish.isSuccess() && publish.serverData.ok) {
+      const { live } = publish.serverData;
+      const held = hub ? hub.keys().map((key) => hub.peek(key)).filter((s): s is NonNullable<typeof s> => s !== null) : [session];
+      for (const s of held) {
+        const st = s.snapshot();
+        if (st.kind === asked.kind && st.pageName === asked.name && st.draftId === asked.draftId && st.doc) s.openRevision(asked.name, live, st.doc, asked.kind);
+      }
+      notices?.show('publish', `Published as r${live}`);
+    } else {
+      const code = publish.isError() ? publish.serverError.code : publish.isSuccess() && !publish.serverData.ok ? publish.serverData.code : 'unknown';
+      notices?.show('publish', `Publishing failed: ${code}`);
+    }
+  }, [publish]);
   // the standing controls of the page's blocks, a button each in the bar; one card open at a time
   const { chromes, rootOf } = useChromeNodes(state.doc);
   const [openChrome, setOpenChrome] = useState<string | null>(null);
@@ -1386,6 +1436,15 @@ function Canvas() {
                    canUndo={state.revision == null && (state.doc?.history?.length ?? 0) > 0}
                    canRedo={state.revision == null && (state.doc?.redo?.length ?? 0) > 0}
                    previewHref={previewHref}
+                   publish={state.draftId !== null && state.pageName !== null ? {
+                     busy: publishingRef.current !== null && publish.isLoading(),
+                     dirty: state.dirty,
+                     onPublish: () => {
+                       if (state.draftId === null || state.pageName === null) return;
+                       publishingRef.current = { name: state.pageName, draftId: state.draftId, kind: state.kind };
+                       publish.start!({ name: state.pageName, draftId: state.draftId, kind: state.kind });
+                     },
+                   } : null}
                    onShare={() => {
                      // the WINDOW's clipboard: this is browser code, and a test realm's bare
                      // `navigator` is the host's, not the document's

@@ -27,6 +27,8 @@ import {
 } from '../content/contentCommon';
 import { useEditingSession } from '../content/useEditingSession';
 import { TooltipHost } from '../content/tooltips';
+import { SearchField } from '../content/searchField';
+import { noticesOf } from '../content/editingNotices';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
 import { fittingTags, groupKeyOf, IPathMatch, nameFromPattern, rankPaths } from './pagesSearch';
 import { buildRouteTree, IRouteTreeNode } from './routeTree';
@@ -132,6 +134,8 @@ function useDocOpener() {
       const state = s.snapshot();
       if (state.kind === kind && state.pageName === name) s.closePage();
     }
+    // …and it leaves the recent list: a way to a page that is no longer there is no way
+    workspace?.forget({ kind, page: name });
   };
 
   /**
@@ -724,6 +728,29 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, hasChildren, fold
             ) : null}
           </div>
         )}
+        {tree && !locked ? (
+          <span className="pages-panel__route-actions"
+                data-test-id="pages-route-actions">
+            {live !== null ? (
+              <ActionIcon testId="pages-route-new-draft"
+                          action="duplicate"
+                          label={`New draft from r${live}`}
+                          tooltip={`New draft from r${live}, the live revision — it opens in the editor`}
+                          disabled={busy}
+                          onClick={() => createDraft.start!({ name: entity.name, fromRev: live, kind })}>
+                {NewDraftIcon}
+              </ActionIcon>
+            ) : null}
+            <ActionIcon testId="pages-route-delete"
+                        action="delete-page"
+                        label={`Delete this ${noun}`}
+                        tooltip={`Delete the whole ${noun} with every revision and draft — asks to confirm first`}
+                        disabled={busy}
+                        onClick={() => setConfirmingDelete(true)}>
+              {DeleteIcon}
+            </ActionIcon>
+          </span>
+        ) : null}
         <button type="button"
                 className={`pages-panel__versions${expanded ? ' pages-panel__versions--open' : ''}`}
                 data-action="toggle"
@@ -844,28 +871,30 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, hasChildren, fold
               </span>
             </div>
           ))}
-          <div className="pages-panel__row pages-panel__page-row"
-               data-test-id="pages-page-row">
-            <span className="pages-panel__row-label">
-              {locked
-                ? <span className="pages-panel__row-note"
-                        data-tooltip={LOCKED_TOOLTIP}>the platform's page — updates with the platform</span>
-                : <span className="pages-panel__row-note">whole {noun}</span>}
-            </span>
-            {locked ? null : (
-              <span className="pages-panel__row-actions"
-                    data-test-id="pages-row-actions">
-                <ActionIcon testId="pages-row-actions-delete-page"
-                            action="delete-page"
-                            label={`Delete this ${noun}`}
-                            tooltip={`Delete the whole ${noun} with every revision and draft — asks to confirm first`}
-                            disabled={busy}
-                            onClick={() => setConfirmingDelete(true)}>
-                  {DeleteIcon}
-                </ActionIcon>
+          {tree && !locked ? null : (
+            <div className="pages-panel__row pages-panel__page-row"
+                 data-test-id="pages-page-row">
+              <span className="pages-panel__row-label">
+                {locked
+                  ? <span className="pages-panel__row-note"
+                          data-tooltip={LOCKED_TOOLTIP}>the platform's page — updates with the platform</span>
+                  : <span className="pages-panel__row-note">whole {noun}</span>}
               </span>
-            )}
-          </div>
+              {locked ? null : (
+                <span className="pages-panel__row-actions"
+                      data-test-id="pages-row-actions">
+                  <ActionIcon testId="pages-row-actions-delete-page"
+                              action="delete-page"
+                              label={`Delete this ${noun}`}
+                              tooltip={`Delete the whole ${noun} with every revision and draft — asks to confirm first`}
+                              disabled={busy}
+                              onClick={() => setConfirmingDelete(true)}>
+                    {DeleteIcon}
+                  </ActionIcon>
+                </span>
+              )}
+            </div>
+          )}
           {publish.isError() && <div className="pages-panel__error">{publish.serverError.code}</div>}
           {publish.isSuccess() && !publish.serverData.ok && (
             <div className="pages-panel__error"
@@ -901,6 +930,10 @@ interface ICreateModalProps {
 
 /** a route pattern the create input accepts: absolute, no spaces (parameters like {id} are fine) */
 const CREATABLE_PATTERN_RE = /^\/\S*$/;
+/** what a path can never hold: whitespace, and `#` (a fragment never reaches a route) */
+const PATH_REFUSED_RE = /[\s#]/;
+/** what a name can never hold: anything but letters and digits (ENTITY_NAME_RE) */
+const NAME_REFUSED_RE = /[^A-Za-z0-9]/;
 
 function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalProps) {
   const { kind, noun } = useContext(EntityWords);
@@ -912,6 +945,20 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
   const inputRef = useRef<HTMLInputElement>(null);
   const createdRef = useRef<string | null>(null);
   useEffect(() => inputRef.current?.focus(), []);
+  const notices = noticesOf(useDi(DI_CONTAINER_TOKEN));
+  // letters the field cannot carry never get in: typed ones are refused in silence, a PASTE with
+  // them is refused with a word — the author is told why nothing happened
+  const refuse = (e: React.FormEvent<HTMLInputElement>): void => {
+    const native = e.nativeEvent as InputEvent;
+    const data = native.data;
+    if (data == null || !(byName ? NAME_REFUSED_RE : PATH_REFUSED_RE).test(data)) return;
+    e.preventDefault();
+    if (native.inputType === 'insertFromPaste') {
+      notices?.show('refuse', byName
+        ? 'That cannot be a prefab name: letters and digits only'
+        : 'That cannot be a page path: no spaces, no #');
+    }
+  };
 
   const trimmed = value.trim();
   const existing = useMemo(() => rankPaths(routes, trimmed, (route) => route.pattern), [routes, trimmed]);
@@ -962,6 +1009,7 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
                placeholder={byName ? 'nameOfTheNewPrefab' : '/path/of/the/new/page'}
                value={value}
                spellCheck={false}
+               onBeforeInput={refuse}
                onChange={(e) => setValue(e.target.value)}
                onKeyDown={(e) => {
                  if (e.key === 'Escape') onClose();
@@ -1219,13 +1267,15 @@ function EntityPanel({ compact }: { compact: boolean }) {
            data-frozen={frozen || undefined}
            aria-busy={frozen || undefined}>
         <div className="pages-panel__bar">
-          <input className="pages-panel__search"
-                 data-test-id="pages-search-bar"
-                 type="search"
-                 placeholder={words.kind === 'prefabs' ? 'Search prefabs by name' : 'Search routes — /path, initials (ags), anything'}
-                 value={term}
-                 spellCheck={false}
-                 onChange={(e) => setTerm(e.target.value)} />
+          <SearchField>
+            <input className="pages-panel__search"
+                   data-test-id="pages-search-bar"
+                   type="search"
+                   placeholder={words.kind === 'prefabs' ? 'Search prefabs by name' : 'Search routes — /path, initials (ags), anything'}
+                   value={term}
+                   spellCheck={false}
+                   onChange={(e) => setTerm(e.target.value)} />
+          </SearchField>
           {frozen ? <span className="pages-panel__working"
                           data-test-id="pages-panel-working">Working…</span> : null}
           {words.kind === 'pages' ? <RefreshSiteButton /> : null}

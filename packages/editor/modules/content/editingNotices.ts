@@ -6,7 +6,7 @@
 import { DiContainer, SingleDiToken } from '@mosetta/di';
 import { PREVIEW_TYPE_TOKEN } from '@mosetta/runtime/client';
 
-export type TNoticeKind = 'copy' | 'cut' | 'paste' | 'undo' | 'redo' | 'move' | 'fork' | 'link';
+export type TNoticeKind = 'copy' | 'cut' | 'paste' | 'undo' | 'redo' | 'move' | 'fork' | 'link' | 'publish' | 'refuse';
 
 /** how long a notice stands before it fades */
 const NOTICE_MS = 2400;
@@ -30,6 +30,8 @@ const ICONS: Record<TNoticeKind, string> = {
     + `<circle cx="8" cy="12.5" r="1.8" ${STROKE}/><path d="M4 5.3v1.2a3 3 0 0 0 3 3h2a3 3 0 0 0 3-3V5.3M8 9.5v1.2" ${STROKE}/></svg>`,
   link: `<svg viewBox="0 0 16 16"><path d="M6.8 9.2a3 3 0 0 0 4.2 0l2-2a3 3 0 0 0-4.2-4.2l-1 1" ${STROKE}/>`
     + `<path d="M9.2 6.8a3 3 0 0 0-4.2 0l-2 2a3 3 0 0 0 4.2 4.2l1-1" ${STROKE}/></svg>`,
+  publish: `<svg viewBox="0 0 16 16"><path d="M8 12.6V4M4.6 7.2L8 3.6l3.4 3.6" ${STROKE}/><path d="M3 13.6h10" ${STROKE}/></svg>`,
+  refuse: `<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6" ${STROKE}/><path d="M4.4 4.4l7.2 7.2" ${STROKE}/></svg>`,
 };
 
 const STYLE = `

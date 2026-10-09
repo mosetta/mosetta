@@ -8,11 +8,17 @@
   font-size: var(--mosetta-wb-font);
 }
 
+/* the search field wrapper takes the input's place in the column; the input fills it */
+.block-picker__search-field {
+  flex: none;
+  margin: 0 8px 6px;
+}
+
 .block-picker__search {
   flex: none;
   box-sizing: border-box;
   height: calc(var(--mosetta-wb-icon-box) + 4px);
-  margin: 0 8px 6px;
+  margin: 0;
   padding: 0 8px;
   border: 1px solid #d4d4d8;
   border-radius: 6px;

@@ -51,7 +51,7 @@
   margin-bottom: 10px;
 }
 
-/* the two small buttons beside the project: pin, fold — quiet until the head is pointed at */
+/* the two small buttons beside the project: pin, fold — quiet, but always in sight */
 .workbench__sidebar-button {
   display: flex;
   align-items: center;
@@ -65,14 +65,6 @@
   background: none;
   color: #a1a1aa;
   cursor: pointer;
-  opacity: 0;
-}
-
-.workbench__sidebar-head:hover .workbench__sidebar-button,
-.workbench__sidebar-button:focus-visible,
-.workbench__sidebar-button--on,
-.workbench__sidebar-button--unfold {
-  opacity: 1;
 }
 
 .workbench__sidebar-button:hover {
@@ -396,9 +388,25 @@
   height: var(--mosetta-wb-icon-sm);
 }
 
+/* the body: the site's window on the left, the facts on the right — half and half on a wide
+   screen, stacked where there is no room for two */
+.workbench__home-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 1100px) {
+  .workbench__home-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .workbench__home-card {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   border: 1px solid var(--wb-border);
   border-radius: 12px;
   background: #ffffff;
@@ -407,8 +415,9 @@
 
 .workbench__home-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--wb-border);
   background: #fafafa;
@@ -424,11 +433,14 @@
   margin-left: auto;
 }
 
-/* the site at a 16:10 of the card's width, tall enough to read, never taller than the screen */
+/* the site at 16:10 of its half, never taller than the screen allows */
 .workbench__home-preview {
   position: relative;
-  height: clamp(320px, 56vh, 720px);
+  aspect-ratio: 16 / 10;
+  min-height: 280px;
+  max-height: 72vh;
   background: #f4f4f5;
+  overflow: hidden;
 }
 
 .workbench__home-frame {
@@ -436,11 +448,49 @@
   height: 100%;
   border: 0;
   background: #ffffff;
+  transition: filter 320ms ease, opacity 320ms ease;
 }
 
+/* loading: the frame behind a blur, a spinner over it — the page arrives into focus */
+.workbench__home-preview--loading .workbench__home-frame {
+  filter: blur(6px);
+  opacity: 0.6;
+}
+
+.workbench__home-veil {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(255 255 255 / 35%);
+  pointer-events: none;
+}
+
+.workbench__spinner {
+  width: 28px;
+  height: 28px;
+  border: 3px solid rgb(37 99 235 / 20%);
+  border-top-color: var(--wb-blue);
+  border-radius: 50%;
+  animation: workbench-spin 0.8s linear infinite;
+}
+
+@keyframes workbench-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* the facts: cards in a column — the counts side by side, the address, the live routes */
 .workbench__home-facts {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.workbench__home-fact-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
 
@@ -448,18 +498,92 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 160px;
-  padding: 12px 14px;
+  min-width: 0;
+  padding: 14px 16px;
   border: 1px solid var(--wb-border);
   border-radius: 10px;
+  background: #ffffff;
+  font: inherit;
+  text-align: left;
+}
+
+.workbench__home-fact--button {
+  cursor: pointer;
+}
+
+.workbench__home-fact--button:hover {
+  border-color: #c4c4c9;
+  background: #fafafa;
 }
 
 .workbench__home-fact-value {
-  font-size: calc(var(--mosetta-wb-font) + 4px);
+  font-size: calc(var(--mosetta-wb-font) + 10px);
   font-weight: 600;
+  line-height: 1.2;
+}
+
+.workbench__home-fact-value--address {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: calc(var(--mosetta-wb-font) + 2px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .workbench__home-fact-label {
+  font-size: var(--mosetta-wb-font-xs);
+  color: var(--wb-muted);
+}
+
+.workbench__home-route-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workbench__home-route {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  margin: 0 -6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.workbench__home-route:hover {
+  background: #f4f4f5;
+}
+
+.workbench__home-route-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--mosetta-wb-font-sm);
+  color: var(--wb-ink);
+}
+
+.workbench__home-route-rev {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: var(--mosetta-wb-font-xs);
+  color: #166534;
+  background: #d3f2dc;
+}
+
+.workbench__home-route-more {
+  padding: 4px 0;
   font-size: var(--mosetta-wb-font-xs);
   color: var(--wb-muted);
 }

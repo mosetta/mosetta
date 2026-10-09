@@ -1,0 +1,32 @@
+/* The search field: the glass sits over the input's left padding, out of the pointer's way. The
+   wrapper is a flex row standing where the input stood (the input keeps its own class and
+   sizing); the input only makes room on the left. */
+.search-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+}
+
+.search-field > input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  padding-left: 28px !important;
+}
+
+.search-field__glass {
+  position: absolute;
+  top: 50%;
+  left: 9px;
+  display: flex;
+  transform: translateY(-50%);
+  color: #a1a1aa;
+  pointer-events: none;
+}
+
+.search-field__glass svg {
+  width: var(--mosetta-wb-icon-sm, 12px);
+  height: var(--mosetta-wb-icon-sm, 12px);
+}

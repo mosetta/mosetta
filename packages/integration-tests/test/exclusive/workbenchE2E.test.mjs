@@ -1298,6 +1298,27 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-test-id="workbench-blank"]'), 'the empty desk offers the pages, should one return to it').toBeTruthy();
   });
 
+  it('the bar publishes a draft: the canvas reopens it as the revision it became, read-only', async () => {
+    // the pre-fork draft is still on disk; it opens in a fresh tab with the bar's Publish on it
+    goPages();
+    await expandRoute('sandbox');
+    await until('the other draft row is listed', () => q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`) !== null);
+    click(q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`));
+    await until('the draft is in front', () => view() === 'editor' && rootEl.innerHTML.includes(`sandbox · ${otherId.slice(0, 8)}`));
+    const button = () => frontCanvas().querySelector('[data-test-id="canvas-publish-button"]');
+    await until('the bar offers Publish, enabled once the draft is saved', () => button() !== null && !button().disabled);
+    expect(frontCanvas().querySelector('[data-test-id="canvas-readonly-badge"]'), 'no read-only badge on a draft').toBeNull();
+    click(button());
+    await until('the canvas reopened the draft as the published revision', () => rootEl.innerHTML.includes('published r3 — read-only'));
+    expect(button(), 'nothing to publish on a revision').toBeNull();
+    await until('a notice said so', () => dom.window.document.body.textContent.includes('Published as r3'));
+    const meta = JSON.parse(fs.readFileSync(path.join(contentRoot, 'pages', 'sandbox', 'page.json'), 'utf8'));
+    expect(meta.live, 'live flipped on disk').toBe(3);
+    expect(fs.existsSync(path.join(contentRoot, 'pages', 'sandbox', 'drafts', `${otherId}.json`)), 'the draft became the version').toBe(false);
+    click(tabs()[0].querySelector('[data-test-id="workbench-tab-close"]'));
+    await until('the tab closed', () => tabs().length === 0);
+  });
+
   it('preview realm: the workbench inside a preview is a stub — no canvases, no iframes', async () => {
     // PREVIEW REALM (useIsPreviewMode via the shell flag): the WORKBENCH previews ITSELF — the
     // shell refuses to expand (an iframe in an iframe, forever, otherwise)

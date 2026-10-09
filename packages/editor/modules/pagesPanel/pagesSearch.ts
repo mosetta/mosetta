@@ -121,21 +121,44 @@ export function groupKeyOf(path: string): string {
 
 // ---- entity names ------------------------------------------------------------------------------
 
+/** Cyrillic to Latin, letter by letter (a plain, readable transliteration) */
+const CYRILLIC: Record<string, string> = {
+  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n',
+  о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch', ъ: '', ы: 'y',
+  ь: '', э: 'e', ю: 'yu', я: 'ya', і: 'i', ї: 'yi', є: 'ye', ґ: 'g',
+};
+
+/** the path's letters as Latin: diacritics dropped (é → e), Cyrillic transliterated; the rest stays */
+export function latinize(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[а-яёіїєґ]/gi, (letter) => {
+      const lower = letter.toLowerCase();
+      const out = CYRILLIC[lower] ?? '';
+      return letter === lower ? out : out.charAt(0).toUpperCase() + out.slice(1);
+    });
+}
+
 /**
  * The entity name is a STORAGE KEY, not a UX concept: the panel speaks in paths, and the key is
  * derived once at creation (lowerCamel per ENTITY_NAME_RE — `/apple/green/small` → appleGreenSmall)
  * and never shown. It stays stable afterwards even if drafts move the pattern: patterns are
- * versioned with the docs, keys are not.
+ * versioned with the docs, keys are not. A path in another alphabet is latinized first
+ * (`/о-нас` → oNas); one with no letters the name can carry (CJK, Arabic) is just a `page`.
  */
 export function nameFromPattern(pattern: string, taken: ReadonlySet<string>): string {
-  const words = pattern.split(/[^a-zA-Z0-9]+/).filter(Boolean);
+  const path = pattern.replace(/\?.*$/, '');
+  const words = latinize(path).split(/[^a-zA-Z0-9]+/).filter(Boolean);
   let base = words
     .map((word, i) => {
       const clean = word.toLowerCase();
       return i === 0 ? clean : clean.charAt(0).toUpperCase() + clean.slice(1);
     })
     .join('');
-  if (!base) base = 'home'; // the root path '/' has no words
+  // the root path '/' has no words — it is the home; a path with words in letters the name
+  // cannot carry is a page, not a second home
+  if (!base) base = path.split('/').some(Boolean) ? 'page' : 'home';
   if (!/^[a-z]/.test(base)) base = `p${base}`; // names must start with a letter
   if (!taken.has(base)) return base;
   for (let n = 2; ; n += 1) {

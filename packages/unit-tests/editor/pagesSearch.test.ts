@@ -5,6 +5,7 @@ import {
   fittingTags,
   groupKeyOf,
   matchPath,
+  latinize,
   nameFromPattern,
   rankPaths,
   wordStarts,
@@ -112,5 +113,18 @@ describe('folded route tags', () => {
 
   it('no drafts, nothing to fit', () => {
     expect(fittingTags({ ...base, room: 10, drafts: [] })).toBe(0);
+  });
+
+  it('a path in another alphabet is latinized for the name; one the name cannot carry is a page', () => {
+    const none = new Set<string>();
+    expect(latinize('о-нас/Ёж')).toBe('o-nas/Ezh');
+    expect(latinize('café/naïve')).toBe('cafe/naive');
+    expect(nameFromPattern('/о-нас', none)).toBe('oNas');
+    expect(nameFromPattern('/фвфыывыфввфыв', none)).toBe('fvfyyvyfvvfyv');
+    expect(nameFromPattern('/café/menu', none)).toBe('cafeMenu');
+    expect(nameFromPattern('/中文', none)).toBe('page');
+    expect(nameFromPattern('/中文', new Set(['page']))).toBe('page2');
+    expect(nameFromPattern('/', none)).toBe('home');
+    expect(nameFromPattern('/search?q={query}', none)).toBe('search');
   });
 });

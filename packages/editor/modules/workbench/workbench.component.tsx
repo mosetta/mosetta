@@ -16,6 +16,8 @@ import { DockTab, DOCK_TAB_TOKEN, Mosaic } from '@mosetta/ui';
 import { ContentKind, editingSessionHubOf } from '@mosetta/content';
 import type { IModuleReference } from '@mosetta/core';
 import { ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useServerAction } from '@mosetta/react/server-action';
+import { listPagesToken } from '../content/contentCommon';
 import { siblingReference } from '../content/moduleSiblings';
 import { useEditingSession } from '../content/useEditingSession';
 import { TooltipHost } from '../content/tooltips';
@@ -437,10 +439,25 @@ function EditorArea({ workspace, state, own, shown }: { workspace: Workspace; st
 
 const projectNameOf = (host: string): string => host.split(':')[0].split('.')[0] || host;
 
-/** Home: the project — its name, its addresses, the site itself as it is published */
+/**
+ * Home: the project — its name and addresses, the site itself as it is published (half the
+ * width: a window, not a wall), and beside it what is worth knowing at a glance: how many pages
+ * are live and how many drafts are in progress, the prefabs, the public address, the live routes
+ * each a step into the editor. The site's frame loads behind a blur and a spinner — a blank
+ * white card while a page loads reads as broken.
+ */
 function HomeView({ project, workspace }: { project: IProjectInfo; workspace: Workspace }) {
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
   const addresses = [origin, ...(project.publicOrigin && project.publicOrigin !== origin ? [project.publicOrigin] : [])];
+  // the listings the pages views hold already (the same cache entries) — counted here
+  const pages = useServerAction({ token: listPagesToken, input: { kind: 'pages' } });
+  const prefabs = useServerAction({ token: listPagesToken, input: { kind: 'prefabs' } });
+  const listed = pages.isSuccess() && pages.serverData.ok ? pages.serverData.pages : null;
+  const prefabList = prefabs.isSuccess() && prefabs.serverData.ok ? prefabs.serverData.pages : null;
+  const live = listed?.filter((page) => page.meta.live != null && !page.meta.locked) ?? [];
+  const drafts = listed?.reduce((sum, page) => sum + page.drafts.length, 0) ?? 0;
+  const [frameLoaded, setFrameLoaded] = useState(false);
+  const bare = (address: string) => address.replace(/^https?:\/\//, '');
   return (
     <div className="workbench__home"
          data-test-id="workbench-home">
@@ -457,52 +474,97 @@ function HomeView({ project, workspace }: { project: IProjectInfo; workspace: Wo
                  href={address}
                  target="_blank"
                  rel="noreferrer">
-                {address.replace(/^https?:\/\//, '')}
+                {bare(address)}
                 {OutIcon}
               </a>
             ))}
           </div>
         </div>
       </header>
-      <section className="workbench__home-card">
-        <div className="workbench__home-card-head">
-          <span className="workbench__home-card-title">The home page, as published</span>
-          <span className="workbench__home-card-actions">
-            <a className="workbench__button workbench__button--ghost"
-               href="/"
-               target="_blank"
-               rel="noreferrer">
-              Open the site
-            </a>
-            <button type="button"
-                    className="workbench__button"
-                    onClick={() => workspace.go('pages')}>
-              Edit the pages
-            </button>
-          </span>
-        </div>
-        {/* the live site, as a reader gets it: the editor's own window keeps nothing of it */}
-        <div className="workbench__home-preview">
-          <iframe className="workbench__home-frame"
-                  title="The site's home page"
-                  src="/"
-                  loading="lazy" />
-        </div>
-      </section>
-      {project.described ? (
-        <section className="workbench__home-facts">
-          <div className="workbench__home-fact">
-            <span className="workbench__home-fact-value">{project.pages.length}</span>
-            <span className="workbench__home-fact-label">published {project.pages.length === 1 ? 'page' : 'pages'}</span>
+      <div className="workbench__home-body">
+        <section className="workbench__home-card">
+          <div className="workbench__home-card-head">
+            <span className="workbench__home-card-title">The home page, as published</span>
+            <span className="workbench__home-card-actions">
+              <a className="workbench__button workbench__button--ghost"
+                 href="/"
+                 target="_blank"
+                 rel="noreferrer">
+                Open the site
+              </a>
+              <button type="button"
+                      className="workbench__button"
+                      onClick={() => workspace.go('pages')}>
+                Edit the pages
+              </button>
+            </span>
           </div>
-          {project.publicOrigin ? (
-            <div className="workbench__home-fact">
-              <span className="workbench__home-fact-value">{project.publicOrigin.replace(/^https?:\/\//, '')}</span>
-              <span className="workbench__home-fact-label">the public address</span>
+          {/* the live site, as a reader gets it: the editor's own window keeps nothing of it */}
+          <div className={`workbench__home-preview${frameLoaded ? '' : ' workbench__home-preview--loading'}`}
+               data-test-id="workbench-home-preview"
+               data-loaded={frameLoaded || undefined}>
+            <iframe className="workbench__home-frame"
+                    title="The site's home page"
+                    src="/"
+                    loading="lazy"
+                    onLoad={() => setFrameLoaded(true)} />
+            {frameLoaded ? null : (
+              <div className="workbench__home-veil"
+                   aria-label="Loading the home page">
+                <span className="workbench__spinner" />
+              </div>
+            )}
+          </div>
+        </section>
+        <aside className="workbench__home-facts"
+               data-test-id="workbench-home-facts">
+          <div className="workbench__home-fact-row">
+            <button type="button"
+                    className="workbench__home-fact workbench__home-fact--button"
+                    onClick={() => workspace.go('pages')}>
+              <span className="workbench__home-fact-value">{listed ? live.length : '…'}</span>
+              <span className="workbench__home-fact-label">published {live.length === 1 ? 'page' : 'pages'}{listed && drafts ? ` · ${drafts} ${drafts === 1 ? 'draft' : 'drafts'} in progress` : ''}</span>
+            </button>
+            <button type="button"
+                    className="workbench__home-fact workbench__home-fact--button"
+                    onClick={() => workspace.go('prefabs')}>
+              <span className="workbench__home-fact-value">{prefabList ? prefabList.length : '…'}</span>
+              <span className="workbench__home-fact-label">{prefabList?.length === 1 ? 'prefab' : 'prefabs'}</span>
+            </button>
+          </div>
+          <div className="workbench__home-fact">
+            <span className="workbench__home-fact-value workbench__home-fact-value--address">
+              {project.publicOrigin ? bare(project.publicOrigin) : bare(origin)}
+            </span>
+            <span className="workbench__home-fact-label">
+              {project.publicOrigin ? 'the public address — readers get the pages there' : 'the address readers get the pages at'}
+            </span>
+          </div>
+          {live.length > 0 ? (
+            <div className="workbench__home-fact workbench__home-routes">
+              <span className="workbench__home-fact-label">live routes</span>
+              <ul className="workbench__home-route-list">
+                {live.slice(0, 10).map((page) => (
+                  <li key={page.name}>
+                    <button type="button"
+                            className="workbench__home-route"
+                            data-test-id="workbench-home-route"
+                            data-page={page.name}
+                            data-tooltip={`Open ${page.livePattern ?? page.name} in the editor`}
+                            onClick={() => workspace.open({ kind: 'pages', page: page.name })}>
+                      <span className="workbench__home-route-path">{page.livePattern ?? page.name}</span>
+                      <span className="workbench__home-route-rev">r{page.meta.live}</span>
+                    </button>
+                  </li>
+                ))}
+                {live.length > 10 ? (
+                  <li className="workbench__home-route-more">…and {live.length - 10} more — see the pages</li>
+                ) : null}
+              </ul>
             </div>
           ) : null}
-        </section>
-      ) : null}
+        </aside>
+      </div>
     </div>
   );
 }

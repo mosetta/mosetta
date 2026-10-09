@@ -148,8 +148,10 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
       rootEl.querySelector('[data-test-id="workbench"]').getAttribute('data-view') === 'editor'
       && rootEl.querySelector('[data-edited-page="freshOne"]') !== null);
     // the root component is the page's setting now: the real roots, through workerd, with the
-    // app's own root chosen by default
-    click(rootEl.querySelector('[data-test-id="workbench-canvas"][data-front] [data-test-id="canvas-page-settings"]'));
+    // app's own root chosen by default (the canvas module mounts in its own time — its bar first)
+    const pageSettings = () => rootEl.querySelector('[data-test-id="workbench-canvas"][data-front] [data-test-id="canvas-page-settings"]');
+    await until('the canvas bar is up', () => pageSettings() !== null);
+    click(pageSettings());
     await until('the page settings list the catalog\'s roots', () => rootEl.querySelectorAll('[data-test-id="settings-root-select"] option').length > 1);
     const select = rootEl.querySelector('[data-test-id="settings-root-select"]');
     const roots = [...select.querySelectorAll('option')].map((el) => el.value);

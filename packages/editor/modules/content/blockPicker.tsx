@@ -28,6 +28,7 @@ import { rankFuzzy } from './fuzzySearch';
 import type { IPathMatch } from '../pagesPanel/pagesSearch';
 import './workbenchScale.css';
 import './blockPicker.css';
+import { SearchField } from './searchField';
 
 interface IComponentModuleShape {
   defaultSettings?: () => Record<string, unknown>;
@@ -261,31 +262,33 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
     <div className="block-picker"
          data-test-id="block-picker"
          onScroll={dropPreview}>
-      <input ref={searchRef}
-             className="block-picker__search"
-             data-test-id="block-picker-search"
-             type="search"
-             placeholder="Search blocks — typos and the other keyboard layout are fine"
-             value={term}
-             spellCheck={false}
-             autoComplete="off"
-             onChange={(e) => setTerm(e.target.value)}
-             onKeyDown={(e) => {
-               if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                 e.preventDefault();
-                 dropPreview();
-                 const step = e.key === 'ArrowDown' ? 1 : -1;
-                 setActive((visible.length + activeIndex + step) % Math.max(1, visible.length));
-               } else if (e.key === 'Enter') {
-                 e.preventDefault();
-                 void pick(visible[activeIndex]);
-               } else if (e.key === 'Escape') {
-                 e.preventDefault();
-                 e.stopPropagation();
-                 if (term) setTerm('');
-                 else onCancel?.();
-               }
-             }} />
+      <SearchField className="block-picker__search-field">
+        <input ref={searchRef}
+               className="block-picker__search"
+               data-test-id="block-picker-search"
+               type="search"
+               placeholder="Search blocks — typos and the other keyboard layout are fine"
+               value={term}
+               spellCheck={false}
+               autoComplete="off"
+               onChange={(e) => setTerm(e.target.value)}
+               onKeyDown={(e) => {
+                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                   e.preventDefault();
+                   dropPreview();
+                   const step = e.key === 'ArrowDown' ? 1 : -1;
+                   setActive((visible.length + activeIndex + step) % Math.max(1, visible.length));
+                 } else if (e.key === 'Enter') {
+                   e.preventDefault();
+                   void pick(visible[activeIndex]);
+                 } else if (e.key === 'Escape') {
+                   e.preventDefault();
+                   e.stopPropagation();
+                   if (term) setTerm('');
+                   else onCancel?.();
+                 }
+               }} />
+      </SearchField>
       {loading ? <div className="block-picker__note">Loading blocks…</div> : null}
       {failure ? <div className="block-picker__error">catalog failed: {failure}</div> : null}
       <ul ref={listRef}

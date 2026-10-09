@@ -123,6 +123,9 @@ export abstract class Workspace {
 
   /** the front tab's session takes the focus — after the canvases mounted (each claims it) */
   abstract focusFront(): void;
+
+  /** a page (or prefab) that is gone leaves the recent list */
+  abstract forget(doc: Pick<IOpenDoc, 'kind' | 'page'>): void;
 }
 
 export const WORKSPACE_TOKEN = new SingleDiToken<Workspace>('WORKSPACE_TOKEN');
@@ -438,6 +441,14 @@ export class AddressWorkspace extends Workspace {
     if (this.front && this.tabs.some((tab) => tab.id === this.front)) this.hub.focus(this.front);
   }
 
+  forget(doc: Pick<IOpenDoc, 'kind' | 'page'>): void {
+    const kept = this.recent.filter((entry) => !(entry.kind === doc.kind && entry.page === doc.page));
+    if (kept.length === this.recent.length) return;
+    this.recent = kept;
+    writeRecent(this.host, this.recent);
+    this.emit();
+  }
+
   private setView(view: TWorkbenchView, push: boolean): void {
     const wasFront = this.front;
     // the editor wants the room: entering it folds the sidebar to its icons, leaving it unfolds —
@@ -591,7 +602,10 @@ export class AddressWorkspace extends Workspace {
           const { page } = data.serverData;
           session.openRevision(page.name, page.rev, page.doc, wanted.kind);
         } else {
-          this.dropTab(tab); // the revision is gone from the store: nothing to show
+          // the revision is gone from the store: nothing to show — and when the store itself
+          // said so (not a transport failure), the page has no place in the recent list either
+          if (data.isSuccess()) this.forget(wanted);
+          this.dropTab(tab);
         }
         settle();
       });
@@ -605,6 +619,7 @@ export class AddressWorkspace extends Workspace {
           const { draft } = data.serverData;
           session.openPage(draft.name, draft.id, draft.doc, wanted.kind);
         } else {
+          if (data.isSuccess()) this.forget(wanted);
           this.dropTab(tab);
         }
         settle();
@@ -626,8 +641,12 @@ export class AddressWorkspace extends Workspace {
       const entry = data.isSuccess() && data.serverData.ok ? data.serverData.pages.find((page) => page.name === doc.page) : undefined;
       const resolved = entry ? defaultVersionOf(entry) : null;
       if (resolved) this.open({ ...resolved, kind: doc.kind });
-      // a page with no versions at all (or none at all) cannot be shown: the list it was named in
-      else this.setView({ view: 'list', kind: doc.kind }, false);
+      else {
+        // a page with no versions at all (or none at all) cannot be shown: the list it was
+        // named in — and a page the listing does not know leaves the recent list
+        if (data.isSuccess() && data.serverData.ok && !entry) this.forget(doc);
+        this.setView({ view: 'list', kind: doc.kind }, false);
+      }
     });
     listing.snapshot().start!({ kind: doc.kind });
   }

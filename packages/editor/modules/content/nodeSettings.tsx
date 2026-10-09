@@ -23,6 +23,7 @@ import { isRefValue, parseRef } from '@mosetta/runtime/client';
 import type { IRefTreeNode } from '@mosetta/runtime/client';
 import './workbenchScale.css';
 import './nodeSettings.css';
+import { SearchField } from './searchField';
 import { listComponentsToken, projectConfigToken } from './contentCommon';
 import { ensureEditorViews, ensureSettingsDraft } from './settingsDraft';
 import { useFeedProjectConfig } from './projectConfig';
@@ -209,11 +210,13 @@ function RefPicker({ top, field, current, options, shown, onPick, onCreate, onUn
          style={{ top }}
          data-test-id="settings-ref-picker"
          data-ref-field={field}>
-      <input className="settings__picker-search"
-             autoFocus
-             placeholder="Search values"
-             value={query}
-             onChange={(e) => setQuery(e.target.value)} />
+      <SearchField className="settings__picker-search-field">
+        <input className="settings__picker-search"
+               autoFocus
+               placeholder="Search values"
+               value={query}
+               onChange={(e) => setQuery(e.target.value)} />
+      </SearchField>
       {options.length === 0 ? <div className="settings__picker-empty">No block around hands out values</div> : null}
       {options.map((option) => (
         <div key={option.name}
