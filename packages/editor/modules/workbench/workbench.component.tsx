@@ -15,13 +15,13 @@ import { BlockScope, DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { DockTab, DOCK_TAB_TOKEN, Mosaic } from '@mosetta/ui';
 import { ContentKind, editingSessionHubOf } from '@mosetta/content';
 import type { IModuleReference } from '@mosetta/core';
-import { ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
+import { ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { siblingReference } from '../content/moduleSiblings';
 import { useEditingSession } from '../content/useEditingSession';
 import { TooltipHost } from '../content/tooltips';
 import '../content/workbenchScale.css';
 import './workbench.css';
-import { AddressWorkspace, IWorkspaceState, IWorkspaceTab, Workspace, WORKSPACE_TOKEN } from './workspace';
+import { AddressWorkspace, IWorkspaceState, IWorkspaceTab, TREE_WIDTH_MAX, TREE_WIDTH_MIN, Workspace, WORKSPACE_TOKEN } from './workspace';
 import { basePathOf } from './workbenchAddress';
 import { IProjectInfo, useProjectInfo } from './projectInfo';
 
@@ -89,6 +89,42 @@ const PlusIcon = (
   </svg>
 );
 
+/** the sidebar folds to its icons and back: chevrons pointing where it goes */
+const FoldIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M9.5 3.5L5 8l4.5 4.5M13 3.5L8.5 8l4.5 4.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round" />
+  </svg>
+);
+
+const UnfoldIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M6.5 3.5L11 8l-4.5 4.5M3 3.5L7.5 8 3 12.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round" />
+  </svg>
+);
+
+const PinIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M9.8 2.2l4 4-1.4 1.4-.7-.7-2.6 2.6.3 2.8-1.4 1.4-2.6-2.6L2.6 14 2 13.4l2.9-2.8-2.6-2.6 1.4-1.4 2.8.3 2.6-2.6-.7-.7z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3"
+          strokeLinejoin="round" />
+  </svg>
+);
+
 const OutIcon = (
   <svg viewBox="0 0 16 16"
        aria-hidden="true">
@@ -126,6 +162,10 @@ class WorkspaceTabHandle extends DockTab {
 
   onDidActivate(listener: () => void): () => void {
     return this.workspace.onDidActivate(this.id, listener);
+  }
+
+  front(): boolean {
+    return this.workspace.snapshot().front === this.id;
   }
 }
 
@@ -298,24 +338,78 @@ function Picker({ workspace, kind, own }: { workspace: Workspace; kind: ContentK
   );
 }
 
+/**
+ * The handle between the tree and the canvas: dragging it sets the tree's width for the document
+ * in front. The width is held here while the drag lasts (every move would otherwise go through
+ * the workspace and the address) and committed on release. Pointer capture keeps the drag on the
+ * handle; the canvases stop taking pointer events meanwhile — an iframe would swallow the drag.
+ */
+function Splitter({ width, onPreview, onCommit }: { width: number; onPreview: (width: number | null) => void; onCommit: (width: number) => void }) {
+  const drag = useRef<{ startX: number; startWidth: number; width: number } | null>(null);
+  const fit = (value: number): number => Math.min(TREE_WIDTH_MAX, Math.max(TREE_WIDTH_MIN, Math.round(value)));
+  return (
+    <div className="workbench__splitter"
+         role="separator"
+         aria-orientation="vertical"
+         aria-label="Resize the tree"
+         aria-valuenow={width}
+         data-test-id="workbench-splitter"
+         data-tooltip="Drag to make the tree wider or narrower — remembered for this page"
+         onPointerDown={(e) => {
+           if (e.button !== 0) return;
+           e.preventDefault();
+           drag.current = { startX: e.clientX, startWidth: width, width };
+           e.currentTarget.setPointerCapture?.(e.pointerId);
+           onPreview(width);
+         }}
+         onPointerMove={(e) => {
+           if (!drag.current) return;
+           drag.current.width = fit(drag.current.startWidth + (e.clientX - drag.current.startX));
+           onPreview(drag.current.width);
+         }}
+         onPointerUp={(e) => {
+           if (!drag.current) return;
+           const committed = drag.current.width;
+           drag.current = null;
+           e.currentTarget.releasePointerCapture?.(e.pointerId);
+           onPreview(null);
+           onCommit(committed);
+         }}
+         onPointerCancel={() => {
+           drag.current = null;
+           onPreview(null);
+         }} />
+  );
+}
+
 /** the editor: the tabs over the desk — the tree column beside the canvas in front */
 function EditorArea({ workspace, state, own, shown }: { workspace: Workspace; state: IWorkspaceState; own: IModuleReference; shown: boolean }) {
+  // the width while a drag lasts; null between drags — the workspace's word then
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const treeWidth = dragWidth ?? state.treeWidth;
   return (
     <div className={`workbench__editor${shown ? '' : ' workbench__pane--hidden'}`}
          data-test-id="workbench-editor"
          data-tree-shown={state.treeShown || undefined}>
       <TabStrip workspace={workspace}
                 state={state} />
-      <div className="workbench__desk">
+      <div className={`workbench__desk${dragWidth !== null ? ' workbench__desk--resizing' : ''}`}>
         {state.picker ? <Picker workspace={workspace}
                                 kind={state.picker}
                                 own={own} /> : null}
         <aside className={`workbench__tree${state.treeShown ? '' : ' workbench__pane--hidden'}`}
-               data-test-id="workbench-tree">
+               data-test-id="workbench-tree"
+               data-tree-width={treeWidth}
+               style={{ width: `${treeWidth}px` }}>
           <Opened own={own}
                   name="treeView"
                   id="wb-tree" />
         </aside>
+        {state.treeShown ? (
+          <Splitter width={treeWidth}
+                    onPreview={setDragWidth}
+                    onCommit={(width) => workspace.setTreeWidth(width)} />
+        ) : null}
         <div className="workbench__canvases">
           {state.tabs.length === 0 ? (
             <div className="workbench__blank"
@@ -413,11 +507,12 @@ function HomeView({ project, workspace }: { project: IProjectInfo; workspace: Wo
   );
 }
 
-function NavItem({ active, onClick, icon, children, testId }: { active: boolean; onClick: () => void; icon: ReactNode; children: ReactNode; testId: string }) {
+function NavItem({ active, onClick, icon, children, testId, tooltip }: { active: boolean; onClick: () => void; icon: ReactNode; children: ReactNode; testId: string; tooltip?: string }) {
   return (
     <button type="button"
             className={`workbench__nav-item${active ? ' workbench__nav-item--active' : ''}`}
             data-test-id={testId}
+            data-tooltip={tooltip}
             aria-current={active ? 'page' : undefined}
             onClick={onClick}>
       <span className="workbench__nav-icon">{icon}</span>
@@ -426,46 +521,90 @@ function NavItem({ active, onClick, icon, children, testId }: { active: boolean;
   );
 }
 
-/** the sidebar: the project, the ways around, what was opened lately, who is here */
+/**
+ * The sidebar: the project, the ways around, what was opened lately, who is here. COMPACT, it
+ * keeps the icons alone — the editor folds it so the tree and the canvas get the width; a pin
+ * keeps it open regardless.
+ */
 function Sidebar({ workspace, state, project }: { workspace: Workspace; state: IWorkspaceState; project: IProjectInfo }) {
-  const { view } = state;
+  const { view, sidebarCompact: compact, sidebarPinned: pinned } = state;
   const listShown = (kind: ContentKind): boolean => (view.view === 'list' && view.kind === kind)
     || (view.view === 'editor' && view.kind === kind);
   const signOut = project.signedIn && project.authOrigin
     ? `${project.authOrigin}/logout?return=${encodeURIComponent(`${window.location.origin}/`)}`
     : null;
+  const name = projectNameOf(project.host);
   return (
-    <nav className="workbench__sidebar"
-         data-test-id="workbench-sidebar">
-      <button type="button"
-              className="workbench__project"
-              data-test-id="workbench-project"
-              onClick={() => workspace.go('home')}>
-        <Mosaic seed={projectNameOf(project.host)}
-                size={24} />
-        <span className="workbench__project-name">{projectNameOf(project.host)}</span>
-      </button>
+    <nav className={`workbench__sidebar${compact ? ' workbench__sidebar--compact' : ''}`}
+         data-test-id="workbench-sidebar"
+         data-compact={compact || undefined}
+         data-pinned={pinned || undefined}>
+      <div className="workbench__sidebar-head">
+        <button type="button"
+                className="workbench__project"
+                data-test-id="workbench-project"
+                data-tooltip={compact ? `${name} — Home` : undefined}
+                onClick={() => workspace.go('home')}>
+          <Mosaic seed={name}
+                  size={24} />
+          <span className="workbench__project-name">{name}</span>
+        </button>
+        {compact ? null : (
+          <>
+            <button type="button"
+                    className={`workbench__sidebar-button${pinned ? ' workbench__sidebar-button--on' : ''}`}
+                    data-test-id="workbench-sidebar-pin"
+                    aria-pressed={pinned}
+                    aria-label={pinned ? 'Unpin the sidebar' : 'Pin the sidebar open'}
+                    data-tooltip={pinned ? 'Unpin: the sidebar folds again when the editor opens' : 'Pin the sidebar open — it never folds on its own'}
+                    onClick={() => workspace.setSidebarPinned(!pinned)}>
+              {PinIcon}
+            </button>
+            <button type="button"
+                    className="workbench__sidebar-button"
+                    data-test-id="workbench-sidebar-fold"
+                    aria-label="Fold the sidebar"
+                    data-tooltip="Fold the sidebar to its icons"
+                    onClick={() => workspace.setSidebarCompact(true)}>
+              {FoldIcon}
+            </button>
+          </>
+        )}
+      </div>
+      {compact ? (
+        <button type="button"
+                className="workbench__sidebar-button workbench__sidebar-button--unfold"
+                data-test-id="workbench-sidebar-unfold"
+                aria-label="Unfold the sidebar"
+                data-tooltip="Unfold the sidebar"
+                onClick={() => workspace.setSidebarCompact(false)}>
+          {UnfoldIcon}
+        </button>
+      ) : null}
       <div className="workbench__nav">
         <NavItem active={view.view === 'home'}
                  testId="workbench-nav-home"
                  icon={HomeIcon}
+                 tooltip={compact ? 'Home' : undefined}
                  onClick={() => workspace.go('home')}>
           Home
         </NavItem>
         <NavItem active={listShown('pages')}
                  testId="workbench-nav-pages"
                  icon={PagesIcon}
+                 tooltip={compact ? 'Pages' : undefined}
                  onClick={() => workspace.go('pages')}>
           Pages
         </NavItem>
         <NavItem active={listShown('prefabs')}
                  testId="workbench-nav-prefabs"
                  icon={PrefabsIcon}
+                 tooltip={compact ? 'Prefabs' : undefined}
                  onClick={() => workspace.go('prefabs')}>
           Prefabs
         </NavItem>
       </div>
-      {state.recent.length > 0 ? (
+      {state.recent.length > 0 && !compact ? (
         <div className="workbench__recent"
              data-test-id="workbench-recent">
           <div className="workbench__recent-title">Recent</div>
@@ -484,7 +623,8 @@ function Sidebar({ workspace, state, project }: { workspace: Workspace; state: I
         </div>
       ) : null}
       <div className="workbench__account"
-           data-test-id="workbench-account">
+           data-test-id="workbench-account"
+           data-tooltip={compact ? (project.signedIn?.login ?? (project.described ? 'Not signed in' : 'Local workbench')) : undefined}>
         {project.signedIn ? (
           <>
             <Mosaic seed={project.signedIn.login.toLowerCase()}

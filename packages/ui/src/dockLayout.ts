@@ -114,6 +114,13 @@ export abstract class DockTab {
 
   /** fires when THIS tab becomes the active one of its group; returns the unsubscribe */
   abstract onDidActivate(listener: () => void): () => void;
+
+  /**
+   * Whether this tab is the one its group shows RIGHT NOW. A host that keeps every tab mounted
+   * (the workbench shell) answers it so content mounting behind the front tab does not act as
+   * if it were in front; a host that cannot say leaves it undefined, and content assumes it is.
+   */
+  front?(): boolean;
 }
 
 export const DOCK_TAB_TOKEN = new SingleDiToken<DockTab>('DOCK_TAB_TOKEN');

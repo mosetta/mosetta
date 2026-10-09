@@ -52,11 +52,11 @@ export function useSelectionEditingSession(): { session: EditingSession; state: 
 }
 
 /**
- * The CANVAS's view of editing: its OWN session, scoped to its dock tab (hub key = tab id) —
- * every other consumer holds the hub's `active` facade and follows whichever canvas the user
- * last touched. Binding ADOPTS the default session (work opened before any canvas existed rides
- * along); mount, tab activation and `markInteractive` (a pointer inside the canvas) make this
- * canvas the active one. Outside a hub-aware realm (preview environments, no dock) everything
+ * The CANVAS's view of editing: its OWN session, scoped to its tab (hub key = tab id) — every
+ * other consumer holds the hub's `active` facade and follows whichever canvas the user last
+ * touched. Binding ADOPTS the default session (work opened before any canvas existed rides
+ * along); mount (of the tab in front), tab activation and `markInteractive` (a pointer inside
+ * the canvas) make this canvas the active one. Outside a hub-aware realm (preview environments, no dock) everything
  * falls back to the plain shared session.
  */
 export function useCanvasEditingSession(): {
@@ -80,7 +80,10 @@ export function useCanvasEditingSession(): {
   const session = hub && tab ? hub.sessionFor(tab.id) : globalSession;
   useEffect(() => {
     if (!hub || !tab) return;
-    hub.activate(tab.id);
+    // mounting activates — unless the host says the tab is behind another: a shell keeps every
+    // tab's canvas mounted, and the last one to mount (modules load in their own time) must
+    // not take the tree from the one in front
+    if (tab.front?.() ?? true) hub.activate(tab.id);
     return tab.onDidActivate(() => hub.activate(tab.id));
   }, [hub, tab]);
   // ONE blue block per workspace: this canvas watches the selection anchor, and the moment the

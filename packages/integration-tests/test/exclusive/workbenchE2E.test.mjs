@@ -1197,6 +1197,63 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('one tab remains', () => tabs().length === 1);
   });
 
+  it('the tree column resizes from its handle, and the width is this document\'s — kept in the address', async () => {
+    const aside = () => q('[data-test-id="workbench-tree"]');
+    const splitter = () => q('[data-test-id="workbench-splitter"]');
+    const param = () => new dom.window.URLSearchParams(dom.window.location.search).get('tree');
+    expect(aside().getAttribute('data-tree-width'), 'the default width to start from').toBe('280');
+    expect(param(), 'the default width is not written').toBeNull();
+    const pointer = (type, clientX) => splitter().dispatchEvent(new dom.window.PointerEvent(type, { bubbles: true, button: 0, clientX, pointerId: 1 }));
+    pointer('pointerdown', 280);
+    pointer('pointermove', 420);
+    await until('the column follows the drag', () => aside().getAttribute('data-tree-width') === '420');
+    pointer('pointerup', 420);
+    await until('the width is committed to the address', () => param() === '420');
+    expect(aside().style.width).toBe('420px');
+    // another document keeps its own width: the second tab (meta's revision) is still at the default
+    click(q('[data-test-id="workbench-tab-new"]'));
+    await until('the picker opened', () => q('[data-test-id="workbench-picker"] [data-page="meta"]') !== null);
+    click(q('[data-test-id="workbench-picker"] [data-page="meta"] [data-action="open-page"]'));
+    await until('meta is in front', () => tabs().length === 2 && dom.window.location.pathname === '/draft/pages/meta');
+    expect(aside().getAttribute('data-tree-width'), 'meta has its own, default width').toBe('280');
+    expect(param(), 'and no width in its address').toBeNull();
+    click(tabs()[0]);
+    await until('back on sandbox, its width is back', () => aside().getAttribute('data-tree-width') === '420' && param() === '420');
+    // the bounds hold: a drag past them is clamped
+    pointer('pointerdown', 420);
+    pointer('pointermove', 20);
+    pointer('pointerup', 20);
+    await until('the column never goes under its minimum', () => param() === '180');
+    click(tabs()[1].querySelector('[data-test-id="workbench-tab-close"]'));
+    await until('one tab remains', () => tabs().length === 1);
+  });
+
+  it('the sidebar folds to its icons for the editor, unfolds for the lists, and a pin keeps it open', async () => {
+    const sidebar = () => q('[data-test-id="workbench-sidebar"]');
+    expect(sidebar().hasAttribute('data-compact'), 'the editor in front: folded').toBe(true);
+    goPages();
+    await until('the list unfolds it', () => !sidebar().hasAttribute('data-compact'));
+    click(tabs()[0]);
+    await until('back in the editor it folds again', () => sidebar().hasAttribute('data-compact'));
+    // unfolded by hand, it stays so within the editor
+    click(q('[data-test-id="workbench-sidebar-unfold"]'));
+    await until('unfolded by hand', () => !sidebar().hasAttribute('data-compact'));
+    click(q('[data-test-id="workbench-sidebar-fold"]'));
+    await until('folded by hand', () => sidebar().hasAttribute('data-compact'));
+    // pinned: it never folds on its own
+    click(q('[data-test-id="workbench-sidebar-unfold"]'));
+    await until('unfolded to reach the pin', () => q('[data-test-id="workbench-sidebar-pin"]') !== null);
+    click(q('[data-test-id="workbench-sidebar-pin"]'));
+    await until('pinned', () => sidebar().hasAttribute('data-pinned'));
+    goPages();
+    await until('the list', () => view() === 'list');
+    click(tabs()[0]);
+    await until('the editor again', () => view() === 'editor');
+    expect(sidebar().hasAttribute('data-compact'), 'pinned: the editor did not fold it').toBe(false);
+    click(q('[data-test-id="workbench-sidebar-pin"]'));
+    await until('unpinned', () => !sidebar().hasAttribute('data-pinned'));
+  });
+
   it('closing the last tab is not a dead end: the list takes its place, the address forgets the tab', async () => {
     click(tabs()[0].querySelector('[data-test-id="workbench-tab-close"]'));
     await until('no tab is left', () => tabs().length === 0);

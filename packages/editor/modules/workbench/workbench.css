@@ -44,13 +44,58 @@
   background: #fafafa;
 }
 
+.workbench__sidebar-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 10px;
+}
+
+/* the two small buttons beside the project: pin, fold — quiet until the head is pointed at */
+.workbench__sidebar-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: #a1a1aa;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.workbench__sidebar-head:hover .workbench__sidebar-button,
+.workbench__sidebar-button:focus-visible,
+.workbench__sidebar-button--on,
+.workbench__sidebar-button--unfold {
+  opacity: 1;
+}
+
+.workbench__sidebar-button:hover {
+  background: #e4e4e7;
+  color: var(--wb-ink);
+}
+
+.workbench__sidebar-button--on {
+  color: var(--wb-blue);
+}
+
+.workbench__sidebar-button svg {
+  width: var(--mosetta-wb-icon-sm);
+  height: var(--mosetta-wb-icon-sm);
+}
+
 .workbench__project {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   padding: 6px 8px;
-  margin-bottom: 10px;
   border: 0;
   border-radius: 8px;
   background: none;
@@ -76,6 +121,51 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+/* ---- compact: the icons alone, every word in a tooltip ---------------------------------------- */
+
+.workbench__sidebar--compact {
+  width: 56px;
+  padding: 10px 8px 12px;
+  align-items: center;
+}
+
+.workbench__sidebar--compact .workbench__sidebar-head {
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.workbench__sidebar--compact .workbench__project {
+  justify-content: center;
+  padding: 6px;
+}
+
+.workbench__sidebar--compact .workbench__project-name,
+.workbench__sidebar--compact .workbench__nav-label,
+.workbench__sidebar--compact .workbench__account-login,
+.workbench__sidebar--compact .workbench__account-out {
+  display: none;
+}
+
+.workbench__sidebar--compact .workbench__sidebar-button--unfold {
+  margin-bottom: 8px;
+}
+
+.workbench__sidebar--compact .workbench__nav {
+  width: 100%;
+}
+
+.workbench__sidebar--compact .workbench__nav-item {
+  justify-content: center;
+  padding: 8px 0;
+}
+
+.workbench__sidebar--compact .workbench__account {
+  justify-content: center;
+  width: 100%;
+  padding: 8px 0 0;
 }
 
 .workbench__nav-item,
@@ -464,11 +554,49 @@
 
 .workbench__tree {
   flex: none;
-  width: 280px;
+  width: 280px; /* the document's own width is set inline */
+  max-width: calc(100% - 320px); /* the canvas keeps at least this much */
   min-height: 0;
   overflow-y: auto;
-  border-right: 1px solid var(--wb-border);
   background: #ffffff;
+}
+
+/* the handle between the tree and the canvas: a hairline that thickens and turns blue under the
+   pointer; the grab area is wider than the line */
+.workbench__splitter {
+  position: relative;
+  flex: none;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 2;
+  touch-action: none;
+}
+
+.workbench__splitter::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  background: var(--wb-border);
+  transition: width 80ms ease, background-color 80ms ease;
+}
+
+.workbench__splitter:hover::before,
+.workbench__desk--resizing .workbench__splitter::before {
+  width: 3px;
+  background: var(--wb-blue);
+}
+
+/* while the handle is dragged the canvases take no pointer events (an iframe would swallow the drag) */
+.workbench__desk--resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.workbench__desk--resizing .workbench__canvases {
+  pointer-events: none;
 }
 
 .workbench__canvases {

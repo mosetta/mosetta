@@ -614,6 +614,10 @@ class PanelTabHandle extends DockTab {
     });
     return () => disposable.dispose();
   }
+
+  front(): boolean {
+    return this.panelApi.isActive;
+  }
 }
 
 class TabRowHandle extends DockTabRow {

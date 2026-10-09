@@ -47,6 +47,7 @@ import {
   REVISION_PARAM,
   sameDoc,
   serializeOpenDocs,
+  TREE_PARAM,
   TWorkbenchView,
 } from './workbenchAddress';
 import { IRecentEntry, readRecent, RECENT_LIMIT, writeRecent } from './recent';
@@ -68,6 +69,12 @@ export interface IWorkspaceState {
   /** the editor tab in front — kept while another view shows, so the editor is one click away */
   readonly front: string | null;
   readonly treeShown: boolean;
+  /** the tree column's width (px) for the document in front — each document keeps its own */
+  readonly treeWidth: number;
+  /** the sidebar shows icons alone: folded for the editor by default, unless pinned open */
+  readonly sidebarCompact: boolean;
+  /** pinned: the sidebar never folds on its own */
+  readonly sidebarPinned: boolean;
   /** the quick picker beside the editor: which list it shows, or null while closed */
   readonly picker: ContentKind | null;
   readonly recent: readonly IRecentEntry[];
@@ -99,6 +106,13 @@ export abstract class Workspace {
 
   abstract setTreeShown(shown: boolean): void;
 
+  /** the tree column's width for the document in front — remembered for that document */
+  abstract setTreeWidth(width: number): void;
+
+  abstract setSidebarCompact(compact: boolean): void;
+
+  abstract setSidebarPinned(pinned: boolean): void;
+
   /** show the quick picker with this list — or close it when it shows this list already */
   abstract togglePicker(kind: ContentKind): void;
 
@@ -115,6 +129,20 @@ export const WORKSPACE_TOKEN = new SingleDiToken<Workspace>('WORKSPACE_TOKEN');
 
 /** which column shows the tree — a preference of this browser, not content */
 const TREE_SHOWN_KEY = 'mosetta-workbench-tree';
+/** the tree's width per document (`kind/page` → px) — this browser's, the address carries the front one */
+const TREE_WIDTHS_KEY = 'mosetta-workbench-tree-widths';
+/** the sidebar pinned open — a preference of this browser */
+const SIDEBAR_PINNED_KEY = 'mosetta-workbench-sidebar-pinned';
+export const TREE_WIDTH_DEFAULT = 280;
+export const TREE_WIDTH_MIN = 180;
+export const TREE_WIDTH_MAX = 1200;
+
+/** a width the column can take: an integer between the bounds, or null for anything else */
+export function treeWidthOf(value: string | number | null | undefined): number | null {
+  const width = typeof value === 'string' ? Number(value) : value;
+  if (width === null || width === undefined || !Number.isInteger(width)) return null;
+  return width >= TREE_WIDTH_MIN && width <= TREE_WIDTH_MAX ? width : null;
+}
 
 type TDraftInput = { name: string; draftId: string; kind?: ContentKind };
 type TDraftOutput = ContentActionResult<{ draft: ILoadedDraft<IPageDoc> }>;
@@ -170,6 +198,33 @@ function queryText(part: string): string {
     .replace(/%7E/gi, '~');
 }
 
+/** a width's key: the document, whichever version of it is open */
+const docKeyOf = (doc: IOpenDoc): string => `${doc.kind}/${doc.page}`;
+
+function readWidths(host: Pick<Window, 'localStorage'>): Map<string, number> {
+  try {
+    const parsed: unknown = JSON.parse(host.localStorage.getItem(TREE_WIDTHS_KEY) ?? '{}');
+    const widths = new Map<string, number>();
+    if (parsed && typeof parsed === 'object') {
+      for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+        const width = treeWidthOf(typeof value === 'number' ? value : null);
+        if (width !== null) widths.set(key, width);
+      }
+    }
+    return widths;
+  } catch {
+    return new Map();
+  }
+}
+
+function writeWidths(host: Pick<Window, 'localStorage'>, widths: ReadonlyMap<string, number>): void {
+  try {
+    host.localStorage.setItem(TREE_WIDTHS_KEY, JSON.stringify(Object.fromEntries(widths)));
+  } catch {
+    // a document that denies storage: the widths live for the page only
+  }
+}
+
 function readFlag(host: Pick<Window, 'localStorage'>, key: string, fallback: boolean): boolean {
   try {
     const raw = host.localStorage.getItem(key);
@@ -202,6 +257,12 @@ export class AddressWorkspace extends Workspace {
 
   private treeShown: boolean;
 
+  private readonly treeWidths: Map<string, number>;
+
+  private sidebarCompact = false;
+
+  private sidebarPinned: boolean;
+
   private picker: ContentKind | null = null;
 
   private recent: IRecentEntry[];
@@ -223,9 +284,13 @@ export class AddressWorkspace extends Workspace {
     super();
     this.base = base;
     this.treeShown = readFlag(host, TREE_SHOWN_KEY, true);
+    this.treeWidths = readWidths(host);
+    this.sidebarPinned = readFlag(host, SIDEBAR_PINNED_KEY, false);
     this.recent = readRecent(host);
     this.view = this.locatedView();
     this.restore();
+    // the editor in front from the first paint folds the sidebar, as entering it would
+    this.sidebarCompact = this.view.view === 'editor' && !this.sidebarPinned;
   }
 
   /** follow the browser's Back and Forward while the shell is mounted; returns the detach */
@@ -242,6 +307,9 @@ export class AddressWorkspace extends Workspace {
         view: this.view,
         front: this.front,
         treeShown: this.treeShown,
+        treeWidth: this.treeWidthOfFront(),
+        sidebarCompact: this.sidebarCompact,
+        sidebarPinned: this.sidebarPinned,
         picker: this.picker,
         recent: this.recent,
         tabs: this.tabs.map((tab) => {
@@ -319,6 +387,28 @@ export class AddressWorkspace extends Workspace {
     this.emit();
   }
 
+  setTreeWidth(width: number): void {
+    const key = this.frontDocKey();
+    const fitted = treeWidthOf(Math.round(width));
+    if (!key || fitted === null) return;
+    this.treeWidths.set(key, fitted);
+    writeWidths(this.host, this.treeWidths);
+    this.record(false);
+    this.emit();
+  }
+
+  setSidebarCompact(compact: boolean): void {
+    this.sidebarCompact = compact;
+    this.emit();
+  }
+
+  setSidebarPinned(pinned: boolean): void {
+    this.sidebarPinned = pinned;
+    if (pinned) this.sidebarCompact = false;
+    writeFlag(this.host, SIDEBAR_PINNED_KEY, pinned);
+    this.emit();
+  }
+
   togglePicker(kind: ContentKind): void {
     this.picker = this.picker === kind ? null : kind;
     this.emit();
@@ -348,6 +438,10 @@ export class AddressWorkspace extends Workspace {
 
   private setView(view: TWorkbenchView, push: boolean): void {
     const wasFront = this.front;
+    // the editor wants the room: entering it folds the sidebar to its icons, leaving it unfolds —
+    // unless the sidebar is pinned open; a fold or unfold by hand holds until the next crossing
+    const wasEditor = this.view.view === 'editor';
+    if (!this.sidebarPinned && wasEditor !== (view.view === 'editor')) this.sidebarCompact = view.view === 'editor';
     this.view = view;
     this.record(push);
     this.emit();
@@ -381,11 +475,15 @@ export class AddressWorkspace extends Workspace {
   private record(push: boolean): void {
     const url = new this.host.URL(this.host.location.href);
     const params = new this.host.URLSearchParams(url.search);
-    for (const owned of [OPEN_PARAM, DRAFT_PARAM, REVISION_PARAM]) params.delete(owned);
+    for (const owned of [OPEN_PARAM, DRAFT_PARAM, REVISION_PARAM, TREE_PARAM]) params.delete(owned);
     const { pathname, version } = pathOfView(this.base, this.view);
     for (const [name, value] of Object.entries(version)) params.set(name, value);
     const open = serializeOpenDocs(this.tabs.map((tab) => this.docOf(tab)));
     if (open !== null) params.set(OPEN_PARAM, open);
+    // the tree's width rides with the document in front, when it is not the default one
+    const key = this.view.view === 'editor' ? this.frontDocKey() : null;
+    const width = key ? this.treeWidths.get(key) : undefined;
+    if (width !== undefined && width !== TREE_WIDTH_DEFAULT) params.set(TREE_PARAM, String(width));
     url.pathname = pathname;
     url.search = [...params].map(([key, item]) => `${queryText(key)}=${queryText(item)}`).join('&');
     if (url.href === this.host.location.href) return;
@@ -408,6 +506,12 @@ export class AddressWorkspace extends Workspace {
     for (const doc of parseOpenDocs(params.get(OPEN_PARAM))) {
       if (!this.findTab(doc)) this.openTab(doc);
     }
+    // the address's width is the document's in front — it outranks what this browser remembered
+    const width = treeWidthOf(params.get(TREE_PARAM));
+    if (width !== null && this.view.view === 'editor') {
+      this.treeWidths.set(docKeyOf(this.view), width);
+      writeWidths(this.host, this.treeWidths);
+    }
     if (this.view.view !== 'editor') {
       this.front = this.tabs[0]?.id ?? null;
       return;
@@ -422,6 +526,17 @@ export class AddressWorkspace extends Workspace {
   }
 
   // ---- the tabs -------------------------------------------------------------------------------
+
+  /** the document in front, as the widths are keyed: `kind/page` — a prefab and a page apart */
+  private frontDocKey(): string | null {
+    const tab = this.tabs.find((candidate) => candidate.id === this.front);
+    return tab ? docKeyOf(this.docOf(tab)) : null;
+  }
+
+  private treeWidthOfFront(): number {
+    const key = this.frontDocKey();
+    return (key ? this.treeWidths.get(key) : undefined) ?? TREE_WIDTH_DEFAULT;
+  }
 
   private findTab(doc: IOpenDoc): ITabRecord | null {
     return this.tabs.find((tab) => sameDoc(this.docOf(tab), doc)) ?? null;
@@ -459,6 +574,9 @@ export class AddressWorkspace extends Workspace {
     const settle = (): void => {
       settled = true;
       tab.loading = false;
+      // a document landing in a session is an act of selection there (the anchor moves to it):
+      // the tab in front keeps the focus — a restored tab behind it must not pull the tree over
+      this.focusFront();
       this.record(false);
       this.emit();
     };

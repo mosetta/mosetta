@@ -11,6 +11,8 @@
 //                                     reload — or the same link on another machine — brings the
 //                                     same tabs back. A page's STORAGE NAME is its id here: the
 //                                     route is what the screen shows, the name is what stays put.
+//   ?tree=<px>                      → how wide the tree column is for the document in front: a
+//                                     prefab wants a wide outline, a page a narrow one
 //
 // The page is served under `/workbench/{...rest}` (one route for the whole shell): the base is
 // the pattern without its tail, so a project that puts its editor elsewhere keeps working.
@@ -19,6 +21,8 @@ import type { ContentKind } from '@mosetta/content';
 export const OPEN_PARAM = 'open';
 export const DRAFT_PARAM = 'draft';
 export const REVISION_PARAM = 'rev';
+/** the tree column's width (px) for the document in front — a preference of this document */
+export const TREE_PARAM = 'tree';
 
 const KIND_SEGMENT: Record<ContentKind, string> = { pages: 'pages', prefabs: 'prefabs' };
 const ENTRY_SEPARATOR = '~';
