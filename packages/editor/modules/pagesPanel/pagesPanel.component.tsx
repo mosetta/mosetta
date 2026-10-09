@@ -525,6 +525,7 @@ interface IRouteItemProps {
 function RouteItem({ busyPanel, route, text, lit, tree, depth, hasChildren, folded, onFold, expanded, highlighted, onToggle, onExpand, opener, registerEl }: IRouteItemProps) {
   const { entity, pattern } = route;
   const { kind, noun } = useContext(EntityWords);
+  const notices = noticesOf(useDi(DI_CONTAINER_TOKEN));
   const createDraft = useServerAction({ token: createPageDraftToken, start: EServerActionStart.START_MANUAL });
   const publish = useServerAction({ token: publishPageToken, start: EServerActionStart.START_MANUAL });
   const discard = useServerAction({ token: discardPageDraftToken, start: EServerActionStart.START_MANUAL });
@@ -591,13 +592,16 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, hasChildren, fold
     if (remove.isSuccess() && remove.serverData.ok) {
       setConfirmingDelete(false);
       opener.closeDocsOf(entity.name);
+      notices?.show('delete', `Deleted the ${noun} ${pattern} with every revision and draft`);
     }
   }, [remove]);
   // a discarded draft is gone; a published one became a revision — the canvases holding it let go
   useEffect(() => {
     if (!retiringRef.current || !discard.isSuccess() || !discard.serverData.ok) return;
+    const gone = entity.drafts.find((draft) => draft.id === retiringRef.current);
     opener.retireDraft(entity.name, retiringRef.current);
     retiringRef.current = null;
+    notices?.show('delete', `Discarded the draft ${gone ? draftLabel(gone) : ''} of ${pattern}`.replace('  ', ' '));
   }, [discard]);
   useEffect(() => {
     if (!retiringRef.current || !publish.isSuccess() || !publish.serverData.ok) return;

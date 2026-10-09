@@ -17,7 +17,7 @@
 import { defineComponentModule } from '@mosetta/react';
 import { useComponent, useIsPreviewMode } from '@mosetta/react';
 import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { DEFAULT_SLOT, editingSessionHubOf, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc } from '@mosetta/content';
+import { DEFAULT_SLOT, editingSessionHubOf, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc, unitOf } from '@mosetta/content';
 import type { ContentKind } from '@mosetta/content';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/client';
@@ -82,6 +82,14 @@ function referencesOf(node: IModuleTreeNodeDoc | IPageDoc | null): string[] {
   );
 }
 
+/** the ids of the PREFAB nodes a tree places — the ones a live update can only re-expand from what is shown */
+function unitNodeIds(node: IModuleTreeNodeDoc | IPageDoc): string[] {
+  return (node.children ?? []).reduce<string[]>(
+    (all, child) => [...all, ...(unitOf(child.reference) ? [child.id] : []), ...unitNodeIds(child)],
+    [],
+  );
+}
+
 /** the node holding `id`, or null for the root (and for an id the document does not know) */
 function parentOfNode(root: IPageDoc | IModuleTreeNodeDoc, id: string): IModuleTreeNodeDoc | null {
   for (const child of root.children ?? []) {
@@ -116,6 +124,8 @@ interface IPreviewLink {
   readonly scrolling: boolean;
   readonly boxes: readonly INodeBox[];
   readonly slots: readonly ISlotBox[];
+  /** the prefab nodes the realm shows expanded — null while no agent has said */
+  readonly units: ReadonlySet<string> | null;
   /** the previewed page's own viewport — what "the right side of the page" means */
   readonly viewport: { readonly width: number; readonly height: number } | null;
   readonly hoveredId: string | null;
@@ -188,6 +198,8 @@ function usePreviewLink(
 ): IPreviewLink {
   const [boxes, setBoxes] = useState<readonly INodeBox[]>([]);
   const [slots, setSlots] = useState<readonly ISlotBox[]>([]);
+  // the prefab nodes the realm shows expanded; null until an agent says (or from one that cannot)
+  const [units, setUnits] = useState<ReadonlySet<string> | null>(null);
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
   const [hovered, setHovered] = useState<{ id: string | null; ctrl: boolean }>({ id: null, ctrl: false });
   const [connected, setConnected] = useState(false);
@@ -262,6 +274,7 @@ function usePreviewLink(
         slide(event.scroll.x, event.scroll.y);
         setBoxes(event.boxes);
         setSlots(event.slots);
+        if (event.units) setUnits(new Set(event.units));
         setViewport(event.viewport);
         scroll.settled();
       } else if (event.t === 'scroll') {
@@ -312,6 +325,7 @@ function usePreviewLink(
   return {
     scrolling,
     boxes,
+    units,
     slots,
     viewport,
     hoveredId: hovered.id,
@@ -1024,7 +1038,7 @@ function Canvas() {
   const previewHref = typeof window === 'undefined'
     ? `${pattern}?previewToken=${previewToken}`
     : new URL(`${pattern}?previewToken=${previewToken}`, window.location.origin).href;
-  const { scrolling, boxes, slots, viewport, hoveredId, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick, onHover);
+  const { scrolling, boxes, slots, units, viewport, hoveredId, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick, onHover);
   // the modifier is watched on BOTH sides of the boundary: the preview realm stamps it on its
   // events, and these listeners catch a press that never generates one (keyboard focus stays on
   // the editor side — the agent suppresses the mousedowns that would move it)
@@ -1043,7 +1057,16 @@ function Canvas() {
   // changes in an effect (a rebuild), and a render that read it would read it stale.
   const docRefs = useMemo(() => referencesOf(state.doc), [state.doc]);
   const refsKey = docRefs.join('|');
-  const fitsRealm = (): boolean => docRefs.every((reference) => bootedRefs.current.has(reference));
+  // A PREFAB node is no module: the realm re-expands it from the blocks it already shows, and a
+  // prefab node it shows nothing of (put back by redo after an undo took it out, pasted in) has
+  // only the server's render to come from. So a prefab fits the realm while the agent lists it
+  // among the expanded ones — the booted references stand in until an agent has said
+  const docUnits = useMemo(() => (state.doc ? unitNodeIds(state.doc) : []), [state.doc]);
+  const unitsKey = docUnits.join('|');
+  const unitsRef = useRef(units);
+  unitsRef.current = units;
+  const fitsRealm = (): boolean => docRefs.every((reference) => bootedRefs.current.has(reference))
+    && (unitsRef.current === null || docUnits.every((id) => unitsRef.current!.has(id)));
 
   /**
      * LIVE COMPOSITION: the tree the editor holds goes straight into the preview's page manager and
@@ -1057,7 +1080,7 @@ function Canvas() {
   useEffect(() => {
     if (!connected || !state.doc || !fitsRealm()) return;
     command({ t: 'page', page: state.doc });
-  }, [connected, state.doc, refsKey, command]);
+  }, [connected, state.doc, refsKey, unitsKey, command]);
 
   // the author's views of reference providers (i18n: the language being edited) reach the
   // preview's own store — references there resolve in them, without a reload
@@ -1073,7 +1096,7 @@ function Canvas() {
      */
   useEffect(() => {
     if (state.doc && !state.dirty && !fitsRealm()) setRebuilds((count) => count + 1);
-  }, [refsKey, state.dirty]);
+  }, [refsKey, unitsKey, state.dirty]);
 
   /**
      * Whether the preview is being INSPECTED right now — the toggle, and full screen.

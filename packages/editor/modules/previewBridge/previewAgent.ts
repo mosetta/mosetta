@@ -310,7 +310,11 @@ export class PreviewAgent {
     const boxes: INodeBox[] = [];
     // a prefab's blocks report ONE box — their union — under the prefab node's id
     const unions = new Map<string, INodeBox>();
+    // every prefab whose blocks stand in the DOM — a box or not — is one the realm can re-expand
+    const units = new Set<string>();
     for (const element of document.querySelectorAll(NODE_SELECTOR)) {
+      const shownOwner = unitOwnerOf(element.getAttribute(NODE_ID_ATTRIBUTE) ?? '');
+      if (shownOwner !== null) units.add(shownOwner);
       const box = boxOf(element, this.range);
       if (!box) continue;
       const owner = unitOwnerOf(box.id);
@@ -333,6 +337,7 @@ export class PreviewAgent {
     this.send({
       t: 'geometry',
       boxes,
+      units: [...units],
       slots: this.measureSlots(),
       viewport: { width: window.innerWidth, height: window.innerHeight },
       scroll: { x: window.scrollX, y: window.scrollY },

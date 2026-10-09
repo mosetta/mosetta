@@ -96,6 +96,13 @@ export type TPreviewEvent
     readonly t: 'geometry';
     readonly boxes: readonly INodeBox[];
     readonly slots: readonly ISlotBox[];
+    /**
+     * The PREFAB nodes the realm shows EXPANDED right now (by node id): a live tree can only
+     * re-expand a prefab from blocks already rendered, so a prefab node absent here needs the
+     * server's render — the editor rebuilds the frame instead of pushing the tree. An agent that
+     * does not say (older) leaves the editor to its own guess.
+     */
+    readonly units?: readonly string[];
     readonly viewport: IPreviewViewport;
     /** where the page stood when this was measured — the baseline for every 'scroll' after it */
     readonly scroll: { readonly x: number; readonly y: number };
