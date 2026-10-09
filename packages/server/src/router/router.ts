@@ -10,7 +10,7 @@ import type { IPrefabDoc, IUnitRef, IUnitSource, TUnitLoader } from '@mosetta/co
 import { articleListsCacheSuffix, enrichArticleLists } from '@mosetta/content/articleLists';
 import type { IModuleTreeNodeDoc } from '@mosetta/content/units';
 import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
-import { artifactPath, closureHash, collectSsrRefs, isCssEntityId, isRuntimeSubstitutedId, resolveClosure } from './closure';
+import { artifactPath, closureHash, collectSsrRefs, compositionOf, isCssEntityId, isRuntimeSubstitutedId, resolveClosure } from './closure';
 import type { TDependencyGraph } from './closure';
 import { catalogOf, graphOf } from '../scriptEntries';
 import type { ICatalogEntity, TCatalog } from '../scriptEntries';
@@ -166,7 +166,10 @@ export class PageRenderStrategy implements IRouterStrategy {
         // draft with a signed handle at the source key (`pages/<name>/versions/…`)
         data: {
           PROVIDERS: [{ publicBase, modules: snap.entities }],
-          PAGE: doc,
+          // the composition alone: a dynamic worker's environment is bounded (1 MiB), and a
+          // draft carrying an article in ten languages is far past it — the isolate re-reads
+          // the draft's words per request, only the linking follows what rides here
+          PAGE: compositionOf(doc),
           PREVIEW: true,
           CONTENT_PROVIDER: draft!.provider,
         },

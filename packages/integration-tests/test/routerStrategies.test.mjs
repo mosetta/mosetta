@@ -49,7 +49,15 @@ describe('router strategies (domain packages)', () => {
     pattern: '/',
     children: [],
   };
-  const DRAFT_PLAIN = { id: 'home', reference: '_ns_app_t_component_n_main_v_0_0_1', pattern: '/', seq: 1, children: [{ id: 'n1', reference: '_ns_x_t_component_n_h_v_1', children: [] }] };
+  // a draft with WORDS on it (settings, translations): the preview verdict carries its composition alone
+  const DRAFT_PLAIN = {
+    id: 'home',
+    reference: '_ns_app_t_component_n_main_v_0_0_1',
+    pattern: '/',
+    seq: 1,
+    settings: { versions: { shared: { react: { singleton: true } } }, tone: 'warm' },
+    children: [{ id: 'n1', reference: '_ns_x_t_component_n_h_v_1', children: [], settings: { text: 'an article' }, i18n: { ru: { text: 'статья' } } }],
+  };
   // an effective-ssr draft: preview rides the SAME ssr flow — closure siblings composed in
   const DRAFT_SSR = { id: 'home', reference: '_ns_app_t_component_n_main_v_0_0_1', pattern: '/', ssr: true, seq: 1, children: [{ id: 'n1', reference: '_ns_x_t_component_n_hero_v_1', children: [] }] };
   const SSR_REF = { store: 'provider-private', path: 'modules/_ns_app_t_ssr_n_main_v_0_0_1/_ns_app_t_ssr_n_main_v_0_0_1.js' };
@@ -283,8 +291,14 @@ describe('router strategies (domain packages)', () => {
     expect(Object.keys(previewVerdict.isolate.modules).length,
       'no root ssr:true in the draft → single-entry map (shell preview, as before)').toBe(1);
     expect(previewVerdict.isolate.data.PREVIEW, 'explicit preview mode').toBe(true);
-    expect('PAGE' in previewVerdict.isolate.data,
-      'the COMPOSITION doc rides for linking (the render doc is per-request)').toBeTruthy();
+    expect(previewVerdict.isolate.data.PAGE,
+      'the COMPOSITION rides for linking — references and flags, the root\'s versions, none of the draft\'s words (a dynamic worker\'s env is bounded)')
+      .toEqual({
+        id: 'home',
+        reference: '_ns_app_t_component_n_main_v_0_0_1',
+        settings: { versions: { shared: { react: { singleton: true } } } },
+        children: [{ id: 'n1', reference: '_ns_x_t_component_n_h_v_1', children: [] }],
+      });
     expect(previewVerdict.isolate.data.CONTENT_PROVIDER?.store,
       'the ssr isolate gets the projection\'s content PROVIDER (re-reads the draft via a signed handle)').toBe('content');
     expect(previewVerdict.isolate.data.CONTENT_PROVIDER?.connector?.endpoint,
