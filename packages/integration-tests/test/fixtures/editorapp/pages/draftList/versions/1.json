@@ -1,0 +1,45 @@
+{
+  "id": "draftList",
+  "reference": "_ns_editorapp_t_component_n_main_v_0_0_1",
+  "pattern": "/draft/{kind}",
+  "fallback": "_ns_editorapp_t_component_n_fallback_v_0_0_1",
+  "devOnly": true,
+  "settings": {
+    "versions": {
+      "shared": {
+        "react": {
+          "singleton": true
+        },
+        "react-dom": {
+          "singleton": true
+        },
+        "scheduler": {
+          "singleton": true
+        },
+        "@mosetta/di": {
+          "singleton": true
+        },
+        "@mosetta/runtime": {
+          "singleton": true
+        }
+      }
+    }
+  },
+  "children": [
+    {
+      "id": "workbench-shell",
+      "reference": "_ns_mosetta-editor_t_component_n_workbench_v_0_0_1",
+      "children": [
+        {
+          "id": "workbench-list",
+          "reference": "_ns_mosetta-editor_t_component_n_pagesPanel_v_0_0_1",
+          "settings": {
+            "kindParam": "kind"
+          },
+          "children": []
+        }
+      ]
+    }
+  ],
+  "ssr": true
+}

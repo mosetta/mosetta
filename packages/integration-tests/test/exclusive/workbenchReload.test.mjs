@@ -46,6 +46,11 @@ describe('workbench reload (open canvases survive it)', () => {
     }
   }
 
+  const collect = (node, acc) => {
+    if (node?.reference) acc.add(node.reference);
+    for (const c of node.children || []) collect(c, acc);
+    return acc;
+  };
   const q = (sel) => rootEl.querySelector(sel);
   const click = (el) => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
   // drafts live behind the route row now — expanded again on every remount of the panel
@@ -60,11 +65,22 @@ describe('workbench reload (open canvases survive it)', () => {
   const tabs = () => [...rootEl.querySelectorAll('[data-test-id="workbench-tab"]')];
   const openParam = () => new dom.window.URLSearchParams(dom.window.location.search).get('open') ?? '';
 
+  /** the workbench is three pages: the one the address names is the one a reload mounts */
+  function pageFor(pathname) {
+    const [, , kind, name] = pathname.split('/');
+    const file = name ? 'draftEditor' : kind ? 'draftList' : 'draft';
+    return JSON.parse(fs.readFileSync(path.join(distro, 'pages', `${file}.json`), 'utf8'));
+  }
+
   async function mountWorkbench() {
     rootEl = globalThis.document.createElement('div');
     rootEl.setAttribute('data-modules-holder', HOLDER);
     globalThis.document.body.appendChild(rootEl);
-    reactRoot = await mountRoot({ loader, distro, rootEl, page });
+    const mounted = pageFor(dom.window.location.pathname);
+    const wanted = collect(mounted, new Set());
+    if (mounted.fallback) wanted.add(mounted.fallback);
+    await Promise.all([...wanted].map((ref) => loader.load(ref)));
+    reactRoot = await mountRoot({ loader, distro, rootEl, page: mounted });
   }
 
   beforeAll(async () => {
@@ -73,6 +89,7 @@ describe('workbench reload (open canvases survive it)', () => {
 
     // isolated content: one published page + THREE seeded drafts of it on disk
     contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-reload-'));
+    fs.cpSync(path.join(root, 'pages'), path.join(contentRoot, 'pages'), { recursive: true });
     fs.mkdirSync(path.join(contentRoot, 'pages', 'sandbox', 'versions'), { recursive: true });
     fs.mkdirSync(path.join(contentRoot, 'pages', 'sandbox', 'drafts'), { recursive: true });
     const doc = {
@@ -119,16 +136,23 @@ describe('workbench reload (open canvases survive it)', () => {
     const System = globalThis.System;
     installResolver(System, { base: pathToFileURL(distro).href.replace(/\/?$/, '/'), config: page.settings && page.settings.versions });
 
-    const collect = (node, acc) => {
-      if (node?.reference) acc.add(node.reference);
-      for (const c of node.children || []) collect(c, acc);
-      return acc;
-    };
     const refs = collect(page, new Set());
     if (page.fallback) refs.add(page.fallback);
     loader = createModuleLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
-    globalThis[HOLDER] = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
+    // `prepare` makes the client router live (ADR-0051): a move fetches the next page's document
+    // from the dev server and loads its modules here, the way the browser bootstrap would
+    globalThis[HOLDER] = {
+      getModule: (ref) => loader.get(ref),
+      loadModule: (ref) => loader.load(ref),
+      prepare: async (tree) => {
+        const wanted = collect(tree, new Set());
+        if (tree.fallback) wanted.add(tree.fallback);
+        await Promise.all([...wanted].map((ref) => loader.load(ref)));
+      },
+    };
+    // the router scrolls on a move; jsdom has no layout to scroll
+    dom.window.scrollTo = () => undefined;
 
     await mountWorkbench();
   }, 120_000);

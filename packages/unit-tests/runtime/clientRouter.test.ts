@@ -125,7 +125,8 @@ function setup(startPath = '/a') {
   };
   const head = fakeHead(['seo:canonical', 'seo:alternate:ru', 'styler:frame', 'styler:only-a', 'theme:only-a']);
   const router = new ClientRouter(browser.host, manager, holder, head);
-  const detach = router.attach();
+  const detach = router.attach(); // marks the entry the page was loaded on
+  browser.calls.length = 0;
   return { a, b, browser, manager, prepared, head, router, detach, documents };
 }
 
@@ -162,6 +163,9 @@ describe('client router: a move in place', () => {
     documents.set('/other?__mosetta_doc=1', docOf('/other', '/other', { reference: '_ns_app_t_component_n_otherRoot_v_0_0_1' }));
     await router.navigate('/other');
     expect(browser.calls.at(-1), 'another root module: a whole load').toBe('assign /other');
+    documents.set('/far?__mosetta_doc=1', docOf('/far', '/far', { hostBase: 'https://cdn.elsewhere.test/' }));
+    await router.navigate('/far');
+    expect(browser.calls.at(-1), 'another host base: a whole load').toBe('assign /far');
     expect(manager.getCurrentPage(), 'the tree never moved').toBe(a);
     expect(router.snapshot().pending).toBe(false);
   });
@@ -182,6 +186,15 @@ describe('client router: a move in place', () => {
     await first;
     expect(manager.getCurrentPage(), 'the slow earlier move did not overwrite the later one').toBe(b);
     expect(browser.entries.map((e) => e.url)).toEqual(['/a', '/b']);
+  });
+
+  it('a document mounted by hand names no host base: the next page\'s is no reason for a whole load', async () => {
+    const { browser, router, manager, documents } = setup();
+    manager.setCurrentPage(docOf('/a', '/a', { hostBase: undefined }));
+    const b = documents.get('/b?__mosetta_doc=1')!;
+    await router.navigate('/b');
+    expect(manager.getCurrentPage()).toBe(b);
+    expect(browser.calls.at(-1)).toBe('push /b');
   });
 
   it('replace: the same move without a new entry', async () => {
@@ -251,13 +264,42 @@ describe('client router: Back and forward', () => {
     expect(browser.calls).toEqual([]);
   });
 
+  it('a catch-all page does not claim the way back to another page: the entry says which page it was', async () => {
+    const documents = new Map<string, IPageDocument | null>();
+    const home = docOf('/wb/{...rest}', '/wb');
+    const editor = docOf('/wb/{kind}/{name}', '/wb/pages/x', { children: [{ id: 'editor', reference: '_ns_app_t_component_n_editor_v_0_0_1', children: [] }] });
+    documents.set('/wb/pages/x?__mosetta_doc=1', editor);
+    documents.set('/wb?__mosetta_doc=1', home);
+    const browser = fakeBrowser('/wb', documents);
+    const manager = new DefaultPageManager(home);
+    const router = new ClientRouter(browser.host, manager, { getModule: () => ({ reference: '' }) as never, prepare: () => Promise.resolve() }, fakeHead([]));
+    router.attach();
+    await router.navigate('/wb/pages/x');
+    expect(manager.getCurrentPage()).toBe(editor);
+    await router.navigate('/wb');
+    expect(manager.getCurrentPage()).toBe(home);
+    browser.calls.length = 0;
+    browser.pop(1); // Back to the editor's address: Home's pattern matches it, but the entry was the editor's
+    await vi.waitFor(() => expect(manager.getCurrentPage()).toBe(editor));
+    expect(browser.calls).toEqual(['fetch /wb/pages/x?__mosetta_doc=1']);
+  });
+
   it('between entries it did not make, it stays out of the way (a shell with history of its own)', () => {
     const { browser, router, manager, a } = setup();
-    browser.host.pushState(null, '/a?view=list'); // someone else's entry
+    browser.host.pushState(null, '/a?view=list'); // someone else's entries
+    browser.host.pushState(null, '/a?view=grid');
     browser.calls.length = 0;
-    browser.pop(0);
+    browser.pop(1);
     expect(browser.calls).toEqual([]);
     expect(manager.getCurrentPage()).toBe(a);
     expect(router.snapshot().href).toBe('/a');
+  });
+
+  it('the entry the page was loaded on is marked at attach, its address kept', () => {
+    const browser = fakeBrowser('/a?x=1', new Map());
+    const router = new ClientRouter(browser.host, new DefaultPageManager(docOf('/a', '/a')), { getModule: () => ({ reference: '' }) as never }, fakeHead([]));
+    router.attach();
+    expect(browser.calls).toEqual(['replace /a?x=1']);
+    expect(browser.entries[0].state).toMatchObject({ mosetta: { pattern: '/a' } });
   });
 });

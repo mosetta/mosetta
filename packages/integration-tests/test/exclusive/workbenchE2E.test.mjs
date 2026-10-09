@@ -142,6 +142,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     // isolated content: one page 'sandbox' with a single published empty revision — the UI does the rest
     contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-workbench-'));
+    // the workbench's own pages (Home, the list, the editor) — the dev server answers their documents
+    fs.cpSync(path.join(root, 'pages'), path.join(contentRoot, 'pages'), { recursive: true });
     fs.mkdirSync(path.join(contentRoot, 'pages', 'sandbox', 'versions'), { recursive: true });
     fs.writeFileSync(
       path.join(contentRoot, 'pages', 'sandbox', 'page.json'),
@@ -223,7 +225,19 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     loader = createModuleLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
 
-    globalThis[HOLDER] = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
+    // `prepare` makes the client router live (ADR-0051): a move fetches the next page's document
+    // from the dev server and loads its modules here, the way the browser bootstrap would
+    globalThis[HOLDER] = {
+      getModule: (ref) => loader.get(ref),
+      loadModule: (ref) => loader.load(ref),
+      prepare: async (tree) => {
+        const wanted = collect(tree, new Set());
+        if (tree.fallback) wanted.add(tree.fallback);
+        await Promise.all([...wanted].map((ref) => loader.load(ref)));
+      },
+    };
+    // the router scrolls on a move; jsdom has no layout to scroll
+    dom.window.scrollTo = () => undefined;
     rootEl = globalThis.document.getElementById('root');
     rootEl.setAttribute('data-modules-holder', HOLDER);
     await mountRoot({ loader, distro, rootEl, page });
@@ -242,7 +256,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-test-id="workbench-canvas"]'), 'no canvas until a page is opened').toBeNull();
     goPages();
     await until('the pages view lists sandbox in the tree', () =>
-      q('[data-test-id="workbench-pages"] [data-test-id="pages-tree"] [data-page="sandbox"]') !== null);
+      q('[data-test-id="workbench-main"] [data-test-id="pages-tree"] [data-page="sandbox"]') !== null);
     expect(view()).toBe('list');
     expect(dom.window.location.pathname, 'the list has its own address').toBe('/draft/pages');
   });
@@ -1111,10 +1125,16 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       .find((id) => id !== draftId);
     expect(otherId, 'the pre-fork draft is still listed on disk').toBeTruthy();
 
-    goPages();
-    await expandRoute('sandbox');
-    await until('the other draft row is listed', () => q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`) !== null);
-    click(q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`));
+    // through the quick picker, not the Pages page: a list is another page of the workbench now,
+    // and leaving the editor for it lets the canvases go — the picker is the way to another
+    // document that keeps them
+    click(q('[data-test-id="workbench-tab-new"]'));
+    await until('the picker is open', () => q('[data-test-id="workbench-picker"]') !== null);
+    const inPicker = (sel) => q(`[data-test-id="workbench-picker"] ${sel}`);
+    await until('the picker lists sandbox', () => inPicker('[data-page="sandbox"]') !== null);
+    if (!inPicker('[data-page="sandbox"] [data-test-id="pages-expander"]')) click(inPicker('[data-page="sandbox"] button[aria-expanded]'));
+    await until('the other draft row is listed', () => inPicker(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`) !== null);
+    click(inPicker(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`));
 
     await until('a SECOND tab appeared beside the first', () => tabs().length === 2);
     await until('the tree follows the freshly opened draft', () => rootEl.innerHTML.includes(shown('sandbox', otherId)));
@@ -1226,9 +1246,11 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(meta, 'live flipped on disk, the name with it').toEqual({ live: 2, versions: { 1: 'archived', 2: 'published' }, names: { 2: 'Autumn launch' } });
     expect(fs.existsSync(draftFile), 'the draft became a version — its file is gone').toBe(false);
     // the canvas that held the draft now shows the revision it became — read-only, so no
-    // autosave can bring the published draft back
+    // autosave can bring the published draft back: the revision's row leads back to the editor,
+    // where the tab that held the draft answers for the revision
+    click(q('[data-page="sandbox"] [data-rev="2"] [data-action="open"]'));
     await until('the canvas reopened the draft as the published revision', () =>
-      rootEl.innerHTML.includes('published r2 — read-only'));
+      view() === 'editor' && rootEl.innerHTML.includes('published r2 — read-only'));
     // …and its settings LOOK read-only: a block picked there shows its form disabled, every control
     click(tabs()[0]);
     await until('the tree shows the revision', () => view() === 'editor' && q('[data-node-id="node-1"]') !== null);
@@ -1250,7 +1272,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(dom.window.location.search.includes('%'), 'nothing percent-encodes — the address stays readable').toBe(false);
     goPages();
     await until('the list has its own address', () => dom.window.location.pathname === '/draft/pages');
-    expect(openParam(), 'the open tab stays in the address while the list shows').toBe('sandbox__r.2');
+    // a list is another page: its address carries no tabs — this browser tab remembers them
+    expect(openParam(), 'the list\'s address is its own').toBe('');
+    expect(dom.window.sessionStorage.getItem('mosetta-workbench-tabs'), 'the open tab is remembered for the way back').toBe('sandbox__r.2');
     dom.window.history.back();
     await until('Back returns to the editor', () => view() === 'editor' && dom.window.location.pathname === '/draft/pages/sandbox');
   });
@@ -1332,8 +1356,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(sidebar().hasAttribute('data-compact'), 'the editor in front: folded').toBe(true);
     goPages();
     await until('the list unfolds it', () => !sidebar().hasAttribute('data-compact'));
-    click(tabs()[0]);
-    await until('back in the editor it folds again', () => sidebar().hasAttribute('data-compact'));
+    // the list is another page: the editor comes back the way a browser comes back
+    dom.window.history.back();
+    await until('back in the editor it folds again', () => view() === 'editor' && sidebar().hasAttribute('data-compact'));
     // unfolded by hand, it stays so within the editor
     click(q('[data-test-id="workbench-sidebar-unfold"]'));
     await until('unfolded by hand', () => !sidebar().hasAttribute('data-compact'));
@@ -1346,8 +1371,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('pinned', () => sidebar().hasAttribute('data-pinned'));
     goPages();
     await until('the list', () => view() === 'list');
-    click(tabs()[0]);
-    await until('the editor again', () => view() === 'editor');
+    dom.window.history.back();
+    await until('the editor again', () => view() === 'editor' && tabs().length > 0);
     expect(sidebar().hasAttribute('data-compact'), 'pinned: the editor did not fold it').toBe(false);
     click(q('[data-test-id="workbench-sidebar-pin"]'));
     await until('unpinned', () => !sidebar().hasAttribute('data-pinned'));
@@ -1362,7 +1387,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-test-id="workbench-picker"]'), 'the picker closed with the editor').toBeNull();
     await until('the list took the editor\'s place', () => view() === 'list' && dom.window.location.pathname === '/draft/pages');
     expect(openParam(), 'nothing open — the parameter left the address').toBe('');
-    expect(q('[data-test-id="workbench-blank"]'), 'the empty desk offers the pages, should one return to it').toBeTruthy();
+    expect(dom.window.sessionStorage.getItem('mosetta-workbench-tabs'), 'nothing remembered either').toBeNull();
   });
 
   it('the bar publishes a draft: the canvas reopens it as the revision it became, read-only', async () => {

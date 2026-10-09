@@ -1,7 +1,8 @@
 import { defineComponentModule, markInternalModule } from '@mosetta/react';
 import { ensureQueryParams } from '@mosetta/runtime/dom';
 import { useServerAction } from '@mosetta/react/server-action';
-import { moduleScopeClass, useComponent, useDi, useDiOptional, useSettings } from '@mosetta/react';
+import { Link, moduleScopeClass, useComponent, useDi, useDiOptional, useRoute, useSettings } from '@mosetta/react';
+import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import '../content/workbenchScale.css';
 import './pagesPanel.css';
@@ -31,6 +32,7 @@ import { SearchField } from '../content/searchField';
 import { noticesOf } from '../content/editingNotices';
 import { PublishModal } from '../content/publishModal';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
+import { basePathOf, IOpenDoc, kindOfSegment, parseWorkbenchPath, pathOfView } from '../workbench/workbenchAddress';
 import { fittingTags, groupKeyOf, IPathMatch, nameFromPattern, rankPaths } from './pagesSearch';
 import { buildRouteTree, IRouteTreeNode } from './routeTree';
 
@@ -64,6 +66,12 @@ interface IPagesPanelSettings {
    * either way).
    */
   readonly compact?: boolean;
+  /**
+   * The list's kind read from a parameter of the page's ROUTE (`/workbench/{kind}` names it
+   * `kind`): one list page of the workbench shows the pages or the prefabs by its address
+   * (ADR-0051 §4). A parameter naming neither says so instead of a list.
+   */
+  readonly kindParam?: string;
 }
 
 /** a page as the panel presents it: the ROUTE is the identity on screen, the name stays the key */
@@ -93,16 +101,32 @@ function useDocOpener() {
   const { session } = useEditingSession();
   const hub = editingSessionHubOf(useDi(DI_CONTAINER_TOKEN));
   const workspace = useDiOptional(WORKSPACE_TOKEN);
+  const router = useDiOptional(ROUTER_TOKEN);
+  const route = useRoute();
+  // without a workspace — the Pages page of the workbench — a document opens by a MOVE to the
+  // editor's page (ADR-0051 §4), in place through the client router; a realm with neither
+  // (a specimen, a page of its own) opens into the shared session, the way it always could
+  const moveToEditor = (route && router?.active) ? (doc: IOpenDoc): void => {
+    const base = basePathOf(route.pattern ?? null, route.path ?? '/');
+    const { pathname, version } = pathOfView(base, { view: 'editor', ...doc });
+    const query = new URLSearchParams(version).toString();
+    void router.navigate(query ? `${pathname}?${query}` : pathname);
+  } : null;
 
   /** a draft with its doc already in hand (a fresh duplicate) — opened without a load */
   const openWithDoc = (name: string, draftId: string, doc: IPageDoc): void => {
     if (workspace) workspace.open({ kind, page: name, draftId }, doc);
+    else if (moveToEditor) moveToEditor({ kind, page: name, draftId });
     else session.openPage(name, draftId, doc, kind);
   };
 
   const openDraft = (name: string, draftId: string): void => {
     if (workspace) {
       workspace.open({ kind, page: name, draftId });
+      return;
+    }
+    if (moveToEditor) {
+      moveToEditor({ kind, page: name, draftId });
       return;
     }
     if (session.snapshot().draftId === draftId) return;
@@ -116,6 +140,10 @@ function useDocOpener() {
   const openRevision = (name: string, rev: number): void => {
     if (workspace) {
       workspace.open({ kind, page: name, revision: rev });
+      return;
+    }
+    if (moveToEditor) {
+      moveToEditor({ kind, page: name, revision: rev });
       return;
     }
     const held = session.snapshot();
@@ -1566,9 +1594,36 @@ function EntityPanel({ compact }: { compact: boolean }) {
   );
 }
 
+/** the list page of the workbench asked for a list that does not exist: say so, offer the way back */
+function NoSuchList({ asked }: { asked: string }) {
+  const route = useRoute();
+  const base = basePathOf(route?.pattern ?? null, route?.path ?? '/');
+  return (
+    <div className="pages-panel pages-panel--none"
+         data-test-id="pages-panel-none">
+      <p>There is no list called “{asked}” — the workbench has pages and prefabs.</p>
+      <p>
+        <Link href={`${base}/pages`}>The pages</Link>
+        {' · '}
+        <Link href={`${base}/prefabs`}>The prefabs</Link>
+      </p>
+    </div>
+  );
+}
+
 // a function DECLARATION, not an arrow in the module literal: the component carries its own name
 function PagesPanel() {
-  const { kind = 'pages', compact = false } = useSettings<IPagesPanelSettings>();
+  const { kind: ownKind, compact = false, kindParam } = useSettings<IPagesPanelSettings>();
+  const route = useRoute();
+  // the kind: the setting, else the page's route parameter the setting names (the list page) —
+  // read off the location where no route was stamped (a document mounted by hand)
+  const named = kindParam ? route?.params[kindParam] : undefined;
+  const located = kindParam && !route && typeof window !== 'undefined'
+    ? parseWorkbenchPath(window.location.pathname, basePathOf(null, window.location.pathname), new URLSearchParams(window.location.search))
+    : null;
+  const asked = typeof named === 'string' ? named : Array.isArray(named) ? named.join('/') : located && located.view !== 'home' ? located.kind : undefined;
+  const kind: ContentKind | null = ownKind ?? (asked === undefined ? 'pages' : kindOfSegment(asked));
+  if (kind === null) return <NoSuchList asked={asked ?? ''} />;
   const words = kind === 'prefabs' ? PREFAB_WORDS : PAGE_WORDS;
   return (
     <EntityWords.Provider value={words}>
@@ -1580,6 +1635,6 @@ function PagesPanel() {
 export default markInternalModule(defineComponentModule<IPagesPanelSettings>({
   Component: PagesPanel,
   defaultSettings() {
-    return { kind: 'pages', compact: false };
+    return { compact: false };
   },
 }));

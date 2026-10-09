@@ -1,18 +1,20 @@
-// The WORKSPACE: the workbench's state as one service — which view shows (home, a list, the
-// editor), the open tabs and the one in front, whether the tree column shows — and the address
-// bar as its persistent form (workbenchAddress). Navigation goes through history (a view change
-// is a step Back can undo; the set of open tabs is kept in the address without a step), and the
-// address speaks first on a load: every entry gets a tab, its session keyed before any canvas
-// mounts, its document loaded straight into it.
+// The WORKSPACE: the editor page's state as one service — the open tabs and the one in front,
+// whether the tree column shows and how wide — and the address bar as its persistent form
+// (workbenchAddress). The editor is one page of the workbench (`/workbench/{kind}/{name}`,
+// ADR-0051 §4): a document coming to the front is a SHALLOW move of the client router (the
+// address changes, the document of the page does not); leaving for a list or Home is a move to
+// another page. The address speaks first on a load: every `open` entry gets a tab, its session
+// keyed before any canvas mounts, its document loaded straight into it; without entries, the
+// tabs this browser tab remembered (sessionStorage) come back — a visit to a list loses nothing.
 //
 // Documents live in the editing sessions (one per tab, keyed by the tab id — the canvas picks its
 // session up by that key); the workspace reads what a tab shows from its session, never from a
 // copy: a draft that was published reopens as the revision it became, a page deleted leaves its
 // tab closing, and the tab's title follows.
 //
-// Created by the shell (the workbench block) and registered in the DI so the other blocks —
-// the pages list opening a document, the canvas toggling the tree — find it optionally, the way
-// a dock's guests find the dock: outside the shell they simply do without.
+// Created by the editor block and registered in the DI so the other blocks — the quick picker
+// opening a document, the canvas toggling the tree — find it optionally: outside the editor they
+// simply do without (the pages list moves to the editor's address instead).
 import { DiContainer, SingleDiToken } from '@mosetta/di';
 import {
   ContentKind,
@@ -29,6 +31,7 @@ import {
   SERVER_DATA_MANAGER,
 } from '@mosetta/server-action/client';
 import type { IModuleReference } from '@mosetta/core';
+import type { IRouter } from '@mosetta/runtime/client';
 import {
   ContentActionResult,
   IPageListEntry,
@@ -38,47 +41,41 @@ import {
 } from '../content/contentCommon';
 import {
   DRAFT_PARAM,
+  IEditorAddress,
   IOpenDoc,
   isUnversioned,
   OPEN_PARAM,
+  parseEditorAddress,
   parseOpenDocs,
-  parseWorkbenchPath,
   pathOfView,
   REVISION_PARAM,
   sameDoc,
   serializeOpenDocs,
+  TABS_MEMORY_KEY,
   TREE_PARAM,
-  TWorkbenchView,
 } from './workbenchAddress';
-import { IRecentEntry, readRecent, RECENT_LIMIT, writeRecent } from './recent';
+import { forgetRecent, noteRecent } from './recent';
 import { noticesOf } from '../content/editingNotices';
 
 export interface IWorkspaceTab {
   readonly id: string;
-  /** what the tab shows — as its session has it, or as asked for while the load is in the air */
+  /** the document the tab shows — its session's word once the load landed */
   readonly doc: IOpenDoc;
-  /** the words on the tab: the route (a prefab's name) and the version */
+  /** the words on the tab: the route (or the prefab's name) and the version */
   readonly label: string;
-  /** the page's route or name, without the version — the recent list's words */
   readonly title: string;
   readonly loading: boolean;
 }
 
 export interface IWorkspaceState {
-  readonly view: TWorkbenchView;
   readonly tabs: readonly IWorkspaceTab[];
-  /** the editor tab in front — kept while another view shows, so the editor is one click away */
+  /** the tab in front (its canvas shows); null with no tabs */
   readonly front: string | null;
   readonly treeShown: boolean;
-  /** the tree column's width (px) for the document in front — each document keeps its own */
+  /** the tree column's width for the document in front */
   readonly treeWidth: number;
-  /** the sidebar shows icons alone: folded for the editor by default, unless pinned open */
-  readonly sidebarCompact: boolean;
-  /** pinned: the sidebar never folds on its own */
-  readonly sidebarPinned: boolean;
-  /** the quick picker beside the editor: which list it shows, or null while closed */
+  /** the quick picker showing, with which list */
   readonly picker: ContentKind | null;
-  readonly recent: readonly IRecentEntry[];
 }
 
 export abstract class Workspace {
@@ -89,7 +86,7 @@ export abstract class Workspace {
 
   abstract readonly subscribe: (listener: () => void) => () => void;
 
-  /** show Home or a list */
+  /** leave the editor for Home or a list — a move to another page of the workbench */
   abstract go(view: 'home' | ContentKind): void;
 
   /**
@@ -100,7 +97,7 @@ export abstract class Workspace {
    */
   abstract open(doc: IOpenDoc, loaded?: IPageDoc): void;
 
-  /** bring an open tab to the front (and the editor into view) */
+  /** bring an open tab to the front */
   abstract activate(tabId: string): void;
 
   abstract close(tabId: string): void;
@@ -109,10 +106,6 @@ export abstract class Workspace {
 
   /** the tree column's width for the document in front — remembered for that document */
   abstract setTreeWidth(width: number): void;
-
-  abstract setSidebarCompact(compact: boolean): void;
-
-  abstract setSidebarPinned(pinned: boolean): void;
 
   /** show the quick picker with this list — or close it when it shows this list already */
   abstract togglePicker(kind: ContentKind): void;
@@ -127,6 +120,9 @@ export abstract class Workspace {
 
   /** a page (or prefab) that is gone leaves the recent list; `tell` says so in a notice */
   abstract forget(doc: Pick<IOpenDoc, 'kind' | 'page'>, tell?: boolean): void;
+
+  /** the address moved under the editor (Back, a link): the tabs follow it */
+  abstract locate(address: IEditorAddress): void;
 }
 
 export const WORKSPACE_TOKEN = new SingleDiToken<Workspace>('WORKSPACE_TOKEN');
@@ -135,8 +131,6 @@ export const WORKSPACE_TOKEN = new SingleDiToken<Workspace>('WORKSPACE_TOKEN');
 const TREE_SHOWN_KEY = 'mosetta-workbench-tree';
 /** the tree's width per document (`kind/page` → px) — this browser's, the address carries the front one */
 const TREE_WIDTHS_KEY = 'mosetta-workbench-tree-widths';
-/** the sidebar pinned open — a preference of this browser */
-const SIDEBAR_PINNED_KEY = 'mosetta-workbench-sidebar-pinned';
 export const TREE_WIDTH_DEFAULT = 280;
 export const TREE_WIDTH_MIN = 180;
 export const TREE_WIDTH_MAX = 1200;
@@ -159,6 +153,8 @@ interface ITabRecord {
   readonly id: string;
   /** what was asked for — the session says what is actually shown once the load landed */
   wanted: IOpenDoc;
+  /** the drafts this tab held that BECAME revisions: an address naming one still finds the tab */
+  retired: IOpenDoc[];
   /** the document reached the session once: an empty session after that means the page is gone */
   loaded: boolean;
   loading: boolean;
@@ -246,6 +242,27 @@ function writeFlag(host: Pick<Window, 'localStorage'>, key: string, value: boole
   }
 }
 
+/** the tabs this browser tab remembers, for a return from a list without `?open=` */
+function readRememberedTabs(host: Pick<Window, 'sessionStorage'>): IOpenDoc[] {
+  try {
+    return parseOpenDocs(host.sessionStorage.getItem(TABS_MEMORY_KEY));
+  } catch {
+    return [];
+  }
+}
+
+function rememberTabs(host: Pick<Window, 'sessionStorage'>, open: string | null): void {
+  try {
+    if (open === null) host.sessionStorage.removeItem(TABS_MEMORY_KEY);
+    else host.sessionStorage.setItem(TABS_MEMORY_KEY, open);
+  } catch {
+    // a document that denies storage: the tabs live in the address only
+  }
+}
+
+/** a history entry the client router made — its pops are the router's, not ours */
+const isRouterEntry = (state: unknown): boolean => typeof state === 'object' && state !== null && 'mosetta' in state;
+
 export class AddressWorkspace extends Workspace {
   readonly base: string;
 
@@ -255,21 +272,13 @@ export class AddressWorkspace extends Workspace {
 
   private readonly tabs: ITabRecord[] = [];
 
-  private view: TWorkbenchView;
-
   private front: string | null = null;
 
   private treeShown: boolean;
 
   private readonly treeWidths: Map<string, number>;
 
-  private sidebarCompact = false;
-
-  private sidebarPinned: boolean;
-
   private picker: ContentKind | null = null;
-
-  private recent: IRecentEntry[];
 
   private state: IWorkspaceState | null = null;
 
@@ -284,20 +293,20 @@ export class AddressWorkspace extends Workspace {
     private readonly reference: IModuleReference,
     private readonly host: Window & typeof globalThis,
     base: string,
+    private readonly router: IRouter | null,
   ) {
     super();
     this.base = base;
     this.treeShown = readFlag(host, TREE_SHOWN_KEY, true);
     this.treeWidths = readWidths(host);
-    this.sidebarPinned = readFlag(host, SIDEBAR_PINNED_KEY, false);
-    this.recent = readRecent(host);
-    this.view = this.locatedView();
     this.restore();
-    // the editor in front from the first paint folds the sidebar, as entering it would
-    this.sidebarCompact = this.view.view === 'editor' && !this.sidebarPinned;
   }
 
-  /** follow the browser's Back and Forward while the shell is mounted; returns the detach */
+  /**
+   * Follow the browser's Back and Forward while the editor is mounted — for the entries the
+   * client router did not make (its own it answers itself, and the route change reaches
+   * `locate` through the editor block); returns the detach.
+   */
   attach(): () => void {
     this.host.addEventListener('popstate', this.onPopState);
     return () => this.host.removeEventListener('popstate', this.onPopState);
@@ -308,14 +317,10 @@ export class AddressWorkspace extends Workspace {
   readonly snapshot = (): IWorkspaceState => {
     if (!this.state) {
       this.state = {
-        view: this.view,
         front: this.front,
         treeShown: this.treeShown,
         treeWidth: this.treeWidthOfFront(),
-        sidebarCompact: this.sidebarCompact,
-        sidebarPinned: this.sidebarPinned,
         picker: this.picker,
-        recent: this.recent,
         tabs: this.tabs.map((tab) => {
           const held = this.hub.peek(tab.id)?.snapshot() ?? null;
           const doc = held?.pageName ? docOfSession(held) : tab.wanted;
@@ -342,7 +347,9 @@ export class AddressWorkspace extends Workspace {
 
   go(view: 'home' | ContentKind): void {
     this.picker = null;
-    this.setView(view === 'home' ? { view: 'home' } : { view: 'list', kind: view }, true);
+    this.emit();
+    const { pathname } = pathOfView(this.base, view === 'home' ? { view: 'home' } : { view: 'list', kind: view });
+    this.moveTo(pathname);
   }
 
   open(doc: IOpenDoc, loaded?: IPageDoc): void {
@@ -352,16 +359,17 @@ export class AddressWorkspace extends Workspace {
       return;
     }
     const tab = this.findTab(doc) ?? this.openTab(doc, loaded);
-    this.front = tab.id;
-    this.setView({ view: 'editor', ...doc }, true);
+    this.bringFront(tab);
+    this.record(true);
+    this.emit();
   }
 
   activate(tabId: string): void {
     const tab = this.tabs.find((candidate) => candidate.id === tabId);
     if (!tab) return;
-    this.front = tab.id;
-    this.setView({ view: 'editor', ...this.docOf(tab) }, true);
-    this.focusFront();
+    this.bringFront(tab);
+    this.record(true);
+    this.emit();
   }
 
   close(tabId: string): void {
@@ -373,17 +381,21 @@ export class AddressWorkspace extends Workspace {
     this.hub.retire(closed.id);
     if (this.front === closed.id) {
       // the neighbour to the right takes the front, else the one to the left; the last tab
-      // closing shows the list the document came from
+      // closing leaves for the list the document came from
       const next = this.tabs[at] ?? this.tabs[at - 1] ?? null;
       this.front = next?.id ?? null;
-      if (this.view.view === 'editor') {
-        this.view = next ? { view: 'editor', ...this.docOf(next) } : { view: 'list', kind: closed.wanted.kind };
-        // the editor left with its last tab: the picker over it has nothing to stand on
-        if (!next) this.picker = null;
+      if (!next) {
+        this.picker = null;
+        rememberTabs(this.host, null);
+        this.emit();
+        this.go(closed.wanted.kind);
+        return;
       }
-      if (next) this.focusFront();
+      this.focusFront();
+      this.record(true);
+    } else {
+      this.record(false);
     }
-    this.record(false);
     this.emit();
   }
 
@@ -400,18 +412,6 @@ export class AddressWorkspace extends Workspace {
     this.treeWidths.set(key, fitted);
     writeWidths(this.host, this.treeWidths);
     this.record(false);
-    this.emit();
-  }
-
-  setSidebarCompact(compact: boolean): void {
-    this.sidebarCompact = compact;
-    this.emit();
-  }
-
-  setSidebarPinned(pinned: boolean): void {
-    this.sidebarPinned = pinned;
-    if (pinned) this.sidebarCompact = false;
-    writeFlag(this.host, SIDEBAR_PINNED_KEY, pinned);
     this.emit();
   }
 
@@ -443,106 +443,134 @@ export class AddressWorkspace extends Workspace {
   }
 
   forget(doc: Pick<IOpenDoc, 'kind' | 'page'>, tell = false): void {
-    const known = this.recent.find((entry) => entry.kind === doc.kind && entry.page === doc.page) ?? null;
+    const known = forgetRecent(this.host, doc);
     // the author reached for it — from the recent list, or through the address — and found it
     // gone: said in a notice, since nothing else on screen explains the empty-handed return
     if (tell) {
       const what = known?.title ?? doc.page;
       noticesOf(this.di)?.show('refuse', `${doc.kind === 'prefabs' ? 'The prefab' : 'The page'} ${what} is gone${known ? ' — it left the recent list' : ''}`);
     }
-    if (!known) return;
-    this.recent = this.recent.filter((entry) => entry !== known);
-    writeRecent(this.host, this.recent);
-    this.emit();
   }
 
-  private setView(view: TWorkbenchView, push: boolean): void {
-    const wasFront = this.front;
-    // the editor wants the room: entering it folds the sidebar to its icons, leaving it unfolds —
-    // unless the sidebar is pinned open; a fold or unfold by hand holds until the next crossing
-    const wasEditor = this.view.view === 'editor';
-    if (!this.sidebarPinned && wasEditor !== (view.view === 'editor')) this.sidebarCompact = view.view === 'editor';
-    this.view = view;
-    this.record(push);
-    this.emit();
-    if (view.view === 'editor' && this.front && this.front !== wasFront) {
-      for (const listener of [...(this.activations.get(this.front) ?? [])]) listener();
-      this.focusFront();
+  /**
+   * The address under the editor changed (a Back, a link into the editor): the tabs it names
+   * are opened if this workspace lacks them, the document it names comes to the front — nothing
+   * when it is in front already (the workspace's own move coming back as a route change).
+   */
+  locate(address: IEditorAddress): void {
+    for (const doc of address.open) {
+      if (!this.findTab(doc)) this.openTab(doc);
     }
-  }
-
-  private readonly onPopState = (): void => {
-    const view = this.locatedView();
-    if (view.view === 'editor') {
-      if (isUnversioned(view)) {
-        this.resolveVersion(view);
-        return;
+    if (address.tree !== null) {
+      const width = treeWidthOf(address.tree);
+      if (width !== null) {
+        this.treeWidths.set(docKeyOf(address.doc), width);
+        writeWidths(this.host, this.treeWidths);
       }
-      const tab = this.findTab(view) ?? this.openTab(view);
-      this.front = tab.id;
     }
-    this.setView(view, false);
+    if (isUnversioned(address.doc)) {
+      this.resolveVersion(address.doc);
+      return;
+    }
+    const tab = this.findTab(address.doc) ?? this.openTab(address.doc);
+    this.bringFront(tab);
+    this.record(false);
+    this.emit();
+  }
+
+  /** the tab comes to the front: its listeners are told, its session takes the focus */
+  private bringFront(tab: ITabRecord): void {
+    if (this.front === tab.id) return;
+    this.front = tab.id;
+    for (const listener of [...(this.activations.get(tab.id) ?? [])]) listener();
+    this.focusFront();
+  }
+
+  private readonly onPopState = (event: PopStateEvent): void => {
+    if (isRouterEntry(event.state)) return; // the router's own: it re-reads the route, the editor block locates
+    const address = parseEditorAddress(this.host.location.pathname, this.base, new this.host.URLSearchParams(this.host.location.search));
+    if (address) this.locate(address);
   };
+
+  /** a move to another page of the workbench: the router's, or the browser's where there is none */
+  private moveTo(pathname: string): void {
+    const fallback = (): void => this.host.location.assign(pathname);
+    if (!this.router) {
+      fallback();
+      return;
+    }
+    void this.router.navigate(pathname).then((taken) => {
+      if (!taken) fallback();
+    });
+  }
 
   // ---- the address ----------------------------------------------------------------------------
 
-  private locatedView(): TWorkbenchView {
-    const { pathname, search } = this.host.location;
-    return parseWorkbenchPath(pathname, this.base, new this.host.URLSearchParams(search));
-  }
-
-  /** the address from the state; other parameters (a search term) stay as they were */
+  /**
+   * The address from the state; other parameters (a search term) stay as they were. A SHALLOW
+   * move of the router — the same page, a new address — and the history API where the router has
+   * no say (a realm with no route stamped).
+   */
   private record(push: boolean): void {
     const url = new this.host.URL(this.host.location.href);
     const params = new this.host.URLSearchParams(url.search);
     for (const owned of [OPEN_PARAM, DRAFT_PARAM, REVISION_PARAM, TREE_PARAM]) params.delete(owned);
-    const { pathname, version } = pathOfView(this.base, this.view);
+    const front = this.tabs.find((tab) => tab.id === this.front);
+    if (!front) return;
+    // the workspace outlives the editor page (its tabs wait for the way back): while another
+    // page of the workbench shows, a document OPENED here means a move to the editor's page,
+    // and anything else (a load landing behind the scenes) leaves the address alone
+    const onEditor = parseEditorAddress(url.pathname, this.base, params) !== null;
+    if (!onEditor) {
+      if (!push) return;
+      const doc = this.docOf(front);
+      const { pathname, version } = pathOfView(this.base, { view: 'editor', ...doc });
+      const query = new this.host.URLSearchParams(version).toString();
+      rememberTabs(this.host, serializeOpenDocs(this.tabs.map((tab) => this.docOf(tab))));
+      this.moveTo(query ? `${pathname}?${query}` : pathname);
+      return;
+    }
+    const doc = this.docOf(front);
+    const { pathname, version } = pathOfView(this.base, { view: 'editor', ...doc });
     for (const [name, value] of Object.entries(version)) params.set(name, value);
     const open = serializeOpenDocs(this.tabs.map((tab) => this.docOf(tab)));
     if (open !== null) params.set(OPEN_PARAM, open);
+    rememberTabs(this.host, open);
     // the tree's width rides with the document in front, when it is not the default one
-    const key = this.view.view === 'editor' ? this.frontDocKey() : null;
-    const width = key ? this.treeWidths.get(key) : undefined;
+    const width = this.treeWidths.get(docKeyOf(doc));
     if (width !== undefined && width !== TREE_WIDTH_DEFAULT) params.set(TREE_PARAM, String(width));
     url.pathname = pathname;
     url.search = [...params].map(([key, item]) => `${queryText(key)}=${queryText(item)}`).join('&');
     if (url.href === this.host.location.href) return;
-    try {
-      if (push) this.host.history.pushState(null, '', url.href);
-      else this.host.history.replaceState(this.host.history.state, '', url.href);
-    } catch {
-      // browsers throttle history writes (Safari: ~100 per 30s) and THROW past the limit — the
-      // address is the state's mirror, not the state; a dropped write is caught up by the next
+    const write = (): void => {
+      try {
+        if (push) this.host.history.pushState(null, '', url.href);
+        else this.host.history.replaceState(this.host.history.state, '', url.href);
+      } catch {
+        // browsers throttle history writes (Safari: ~100 per 30s) and THROW past the limit — the
+        // address is the state's mirror, not the state; a dropped write is caught up by the next
+      }
+    };
+    if (!this.router) {
+      write();
+      return;
     }
+    void this.router.navigate(url.href, { shallow: true, replace: !push, scroll: false }).then((taken) => {
+      if (!taken) write();
+    });
   }
 
   /**
    * The address speaks first: every `open` entry gets a tab with its document loading, the
-   * document in the path gets the front — opened too when the entries left it out. A page named
-   * without a version is looked up in the listing first.
+   * document in the path gets the front — opened too when the entries left it out. Without
+   * entries, the tabs this browser tab remembered come back. A page named without a version is
+   * looked up in the listing first.
    */
   private restore(): void {
-    const params = new this.host.URLSearchParams(this.host.location.search);
-    for (const doc of parseOpenDocs(params.get(OPEN_PARAM))) {
-      if (!this.findTab(doc)) this.openTab(doc);
-    }
-    // the address's width is the document's in front — it outranks what this browser remembered
-    const width = treeWidthOf(params.get(TREE_PARAM));
-    if (width !== null && this.view.view === 'editor') {
-      this.treeWidths.set(docKeyOf(this.view), width);
-      writeWidths(this.host, this.treeWidths);
-    }
-    if (this.view.view !== 'editor') {
-      this.front = this.tabs[0]?.id ?? null;
-      return;
-    }
-    if (isUnversioned(this.view)) {
-      this.resolveVersion(this.view);
-      return;
-    }
-    const tab = this.findTab(this.view) ?? this.openTab(this.view);
-    this.front = tab.id;
-    this.record(false);
+    const address = parseEditorAddress(this.host.location.pathname, this.base, new this.host.URLSearchParams(this.host.location.search));
+    if (!address) return;
+    const open = address.open.length > 0 ? address.open : readRememberedTabs(this.host);
+    this.locate({ ...address, open });
   }
 
   // ---- the tabs -------------------------------------------------------------------------------
@@ -559,7 +587,9 @@ export class AddressWorkspace extends Workspace {
   }
 
   private findTab(doc: IOpenDoc): ITabRecord | null {
-    return this.tabs.find((tab) => sameDoc(this.docOf(tab), doc)) ?? null;
+    return this.tabs.find((tab) => sameDoc(this.docOf(tab), doc))
+      ?? this.tabs.find((tab) => tab.retired.some((was) => sameDoc(was, doc)))
+      ?? null;
   }
 
   private docOf(tab: ITabRecord): IOpenDoc {
@@ -571,7 +601,7 @@ export class AddressWorkspace extends Workspace {
     this.counter += 1;
     const id = `c${this.counter}`;
     const session = this.hub.sessionFor(id);
-    const tab: ITabRecord = { id, wanted: doc, loaded: false, loading: false, unsubscribe: () => undefined };
+    const tab: ITabRecord = { id, wanted: doc, retired: [], loaded: false, loading: false, unsubscribe: () => undefined };
     tab.unsubscribe = session.subscribe(() => this.onSessionChange(tab));
     this.tabs.push(tab);
     // the session may hold the document already: the default session, adopted with the work
@@ -652,7 +682,7 @@ export class AddressWorkspace extends Workspace {
         // a page with no versions at all (or none at all) cannot be shown: the list it was
         // named in — and a page the listing does not know leaves the recent list
         if (data.isSuccess() && data.serverData.ok && !entry) this.forget(doc, true);
-        this.setView({ view: 'list', kind: doc.kind }, false);
+        if (this.tabs.length === 0) this.go(doc.kind);
       }
     });
     listing.snapshot().start!({ kind: doc.kind });
@@ -666,9 +696,12 @@ export class AddressWorkspace extends Workspace {
       const landed = !tab.loaded;
       tab.loaded = true;
       if (landed || !sameDoc(tab.wanted, docOfSession(held))) {
-        tab.wanted = docOfSession(held);
+        const next = docOfSession(held);
+        // a draft published from elsewhere reopens here as the revision it became: the address
+        // that still names the draft must find this tab, not open a second one for a draft gone
+        if (!landed && tab.wanted.draftId !== undefined && next.revision !== undefined) tab.retired.push(tab.wanted);
+        tab.wanted = next;
         this.noteRecent(tab);
-        if (this.front === tab.id && this.view.view === 'editor') this.view = { view: 'editor', ...tab.wanted };
       }
     } else if (tab.loaded) {
       this.dropTab(tab);
@@ -686,9 +719,7 @@ export class AddressWorkspace extends Workspace {
     const held = this.hub.peek(tab.id)?.snapshot();
     const doc = this.docOf(tab);
     const { title } = tabLabelOf(doc, held?.doc ?? null);
-    const entry: IRecentEntry = { kind: doc.kind, page: doc.page, title, at: Date.now() };
-    this.recent = [entry, ...this.recent.filter((known) => !(known.kind === entry.kind && known.page === entry.page))].slice(0, RECENT_LIMIT);
-    writeRecent(this.host, this.recent);
+    noteRecent(this.host, { kind: doc.kind, page: doc.page, title, at: Date.now() });
   }
 
   private handleOf<TIn, TOut>(token: typeof loadPageDraftToken | typeof loadPageToken | typeof listPagesToken): IServerDataHandle<TOut, TIn> {

@@ -91,9 +91,14 @@ export interface IRouterHost {
   describe(words: { title?: string; description?: string; lang?: string; rtl: boolean }): void;
 }
 
-/** the mark the router leaves on the history entries it makes */
+/**
+ * The mark the router leaves on the history entries it makes: a number of its own, and the
+ * pattern of the page shown there — a pop onto an entry of the SAME page re-reads the route
+ * instead of fetching (a page whose pattern swallows addresses of other pages, `/x/{...rest}`,
+ * would otherwise claim them all on the way back).
+ */
 interface IRouterState {
-  readonly mosetta: { readonly seq: number };
+  readonly mosetta: { readonly seq: number; readonly pattern?: string };
 }
 
 function isRouterState(state: unknown): state is IRouterState {
@@ -149,10 +154,14 @@ export function rerouteOf(page: IPage, url: URL): IRouteMatch | null {
   return { ...match, lang: route.lang, addressing: route.addressing, path: read.path, search };
 }
 
-/** the same realm serves both pages: one root module, one host base, one version policy */
+/**
+ * The same realm serves both pages: one root module, one version policy, one host base — the
+ * last compared only when both documents name it (a page mounted by hand, a static build's,
+ * names none: the resolver installed at boot is what there is).
+ */
 function sameRealm(current: IPageDocument, next: IPageDocument): boolean {
   return current.reference === next.reference
-    && (current.hostBase ?? '') === (next.hostBase ?? '')
+    && (!current.hostBase || !next.hostBase || current.hostBase === next.hostBase)
     && JSON.stringify(current.settings?.versions ?? null) === JSON.stringify(next.settings?.versions ?? null);
 }
 
@@ -186,7 +195,19 @@ export class ClientRouter implements IRouter {
     this.snap = { pending: false, href: this.href };
   }
 
+  /**
+   * Start listening to history. The entry the page was loaded on gets the router's mark too
+   * (its address stays): a pop back onto it is then the router's to answer, like any other.
+   */
   attach(): () => void {
+    const state = this.host.state();
+    if (!isRouterState(state)) {
+      const current = this.manager.getCurrentPage() as IPageDocument;
+      this.host.replaceState({ mosetta: { seq: this.seq, ...(current.route?.pattern !== undefined ? { pattern: current.route.pattern } : {}) } }, this.href);
+      this.ownSeq = this.seq;
+    } else {
+      this.ownSeq = state.mosetta.seq;
+    }
     return this.host.onPopState((state) => this.onPopState(state));
   }
 
@@ -213,7 +234,7 @@ export class ClientRouter implements IRouter {
       const route = rerouteOf(current, target);
       if (!route) return false;
       this.rememberScroll();
-      this.commit(target, options.replace === true);
+      this.commit(target, options.replace === true, route.pattern);
       this.manager.setCurrentPage({ ...current, route });
       this.notify();
       return true;
@@ -260,7 +281,7 @@ export class ClientRouter implements IRouter {
     if (seq !== this.seq) return;
     if (how.history !== 'none') {
       this.rememberScroll();
-      this.commit(target, how.history === 'replace');
+      this.commit(target, how.history === 'replace', next.route?.pattern);
     } else {
       this.href = addressOf(target);
       const state = this.host.state();
@@ -283,9 +304,9 @@ export class ClientRouter implements IRouter {
     return url.href;
   }
 
-  /** the history entry for the address: marked as the router's own */
-  private commit(target: URL, replace: boolean): void {
-    const state: IRouterState = { mosetta: { seq: this.seq } };
+  /** the history entry for the address: marked as the router's own, with the page shown there */
+  private commit(target: URL, replace: boolean, pattern: string | undefined): void {
+    const state: IRouterState = { mosetta: { seq: this.seq, ...(pattern !== undefined ? { pattern } : {}) } };
     const url = addressOf(target);
     if (replace) this.host.replaceState(state, url);
     else this.host.pushState(state, url);
@@ -302,26 +323,28 @@ export class ClientRouter implements IRouter {
   }
 
   /**
-   * Back and forward. The router answers for the entries it made and for leaving one of them;
-   * an entry someone else made, left for another such (a shell with history of its own), is not
-   * its business.
+   * Back and forward. The router answers for the entries it marked — the one the page was
+   * loaded on, the ones its moves made; an entry someone else made (a shell with history of its
+   * own) is not its business.
    */
   private onPopState(state: unknown): void {
-    const mine = isRouterState(state);
-    if (!mine && this.ownSeq === null) return;
+    if (!isRouterState(state)) return;
     // the entry being left: its scroll, while the page still shows it (the browser moved the
     // history already — the mark remembered before this is the entry left)
     this.rememberScroll();
     const target = new URL(this.host.href());
-    const scroll = mine ? this.scrolls.get(state.mosetta.seq) ?? null : null;
+    const scroll = this.scrolls.get(state.mosetta.seq) ?? null;
     const current = this.manager.getCurrentPage() as IPageDocument;
-    const route = rerouteOf(current, target);
+    // the same page only when the entry says so: a pattern alone would let a catch-all page
+    // claim every address under it
+    const samePage = state.mosetta.pattern !== undefined && state.mosetta.pattern === current.route?.pattern;
+    const route = samePage ? rerouteOf(current, target) : null;
     if (route) {
       // the same page at another of its addresses: the route is re-read, nothing is fetched
       this.seq++;
       this.pending = false;
       this.href = addressOf(target);
-      this.ownSeq = mine ? state.mosetta.seq : null;
+      this.ownSeq = state.mosetta.seq;
       this.manager.setCurrentPage({ ...current, route });
       this.notify();
       if (scroll) this.host.scrollTo(scroll.x, scroll.y);

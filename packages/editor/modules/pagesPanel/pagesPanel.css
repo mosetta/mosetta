@@ -701,3 +701,13 @@ button.pages-panel__tag:hover {
   opacity: 0.6;
   cursor: default;
 }
+
+/* the list page asked for a list that does not exist */
+.pages-panel--none {
+  padding: 24px;
+  color: #52525b;
+}
+
+.pages-panel--none a {
+  color: #2563eb;
+}

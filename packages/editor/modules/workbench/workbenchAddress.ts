@@ -14,8 +14,9 @@
 //   ?tree=<px>                      → how wide the tree column is for the document in front: a
 //                                     prefab wants a wide outline, a page a narrow one
 //
-// The page is served under `/workbench/{...rest}` (one route for the whole shell): the base is
-// the pattern without its tail, so a project that puts its editor elsewhere keeps working.
+// The workbench is THREE pages (ADR-0051 §4): Home under `/workbench/{...rest}`, a list under
+// `/workbench/{kind}`, the editor under `/workbench/{kind}/{name}` — the base is a pattern without
+// its parameters, so a project that puts its editor elsewhere keeps working.
 import type { ContentKind } from '@mosetta/content';
 
 export const OPEN_PARAM = 'open';
@@ -31,6 +32,8 @@ const PREFAB_ENTRY_PREFIX = 'prefab.';
 /** a revision in the draft's place: `r.3` — a draft id never holds a dot */
 const REVISION_RE = /^r\.([1-9]\d{0,8})$/;
 const REST_TAIL_RE = /\/\{\.\.\.[^}]*\}$/;
+/** the tabs of the editor, remembered by this browser tab while the author is away in a list */
+export const TABS_MEMORY_KEY = 'mosetta-workbench-tabs';
 
 /** one document a tab shows: a page's (or a prefab's) draft, or one of its revisions */
 export interface IOpenDoc {
@@ -46,6 +49,13 @@ export type TWorkbenchView
   | { readonly view: 'list'; readonly kind: ContentKind }
   | ({ readonly view: 'editor' } & IOpenDoc);
 
+/** what the editor's address says: the document in front, every open tab, the tree's width */
+export interface IEditorAddress {
+  readonly doc: IOpenDoc;
+  readonly open: readonly IOpenDoc[];
+  readonly tree: number | null;
+}
+
 export function sameDoc(a: IOpenDoc, b: IOpenDoc): boolean {
   return a.kind === b.kind && a.page === b.page && a.draftId === b.draftId && a.revision === b.revision;
 }
@@ -53,7 +63,7 @@ export function sameDoc(a: IOpenDoc, b: IOpenDoc): boolean {
 /** a document named by the path alone — the version to show is still to be decided */
 export const isUnversioned = (doc: IOpenDoc): boolean => doc.draftId === undefined && doc.revision === undefined;
 
-const kindOfSegment = (segment: string): ContentKind | null => (
+export const kindOfSegment = (segment: string): ContentKind | null => (
   Object.entries(KIND_SEGMENT).find(([, s]) => s === segment)?.[0] as ContentKind | undefined
 ) ?? null;
 
@@ -69,38 +79,22 @@ function segmentsOf(pathname: string): string[] {
 }
 
 /**
- * Where the workbench lives: the page's pattern minus its `{...rest}` tail. Without a pattern
- * (a realm the server did not stamp), the first segment of the path serves — `/workbench` for
- * `/workbench/pages/home`.
+ * Where the workbench lives: the page's pattern minus its parameters — `/workbench` for
+ * `/workbench/{...rest}`, `/workbench/{kind}` and `/workbench/{kind}/{name}` alike. Without a
+ * pattern (a realm the server did not stamp), the first segment of the path serves —
+ * `/workbench` for `/workbench/pages/home`.
  */
 export function basePathOf(pattern: string | null, pathname: string): string {
   if (pattern) {
-    const base = pattern.replace(REST_TAIL_RE, '');
-    return `/${segmentsOf(base).join('/')}`;
+    const literal: string[] = [];
+    for (const segment of segmentsOf(pattern.replace(REST_TAIL_RE, ''))) {
+      if (segment.startsWith('{')) break;
+      literal.push(segment);
+    }
+    return `/${literal.join('/')}`;
   }
   const [first] = segmentsOf(pathname);
   return first ? `/${first}` : '/';
-}
-
-/** the view a location names; an address outside the base, or one that names nothing known, is Home */
-export function parseWorkbenchPath(pathname: string, base: string, query: URLSearchParams): TWorkbenchView {
-  const baseSegments = segmentsOf(base);
-  const segments = segmentsOf(pathname);
-  if (baseSegments.some((segment, i) => segments[i] !== segment)) return { view: 'home' };
-  const [section, page, ...rest] = segments.slice(baseSegments.length);
-  if (!section) return { view: 'home' };
-  const kind = kindOfSegment(section);
-  if (!kind || rest.length > 0) return { view: 'home' };
-  if (!page) return { view: 'list', kind };
-  const draftId = query.get(DRAFT_PARAM);
-  const rev = query.get(REVISION_PARAM);
-  const revision = rev !== null && /^[1-9]\d{0,8}$/.test(rev) ? Number(rev) : null;
-  return {
-    view: 'editor',
-    kind,
-    page,
-    ...(draftId ? { draftId } : revision !== null ? { revision } : {}),
-  };
 }
 
 /** the path (with the version query) of a view — the `open` parameter is added by the caller */
@@ -144,4 +138,40 @@ export function parseOpenDocs(value: string | null): IOpenDoc[] {
       ...(revision ? { revision: Number(revision[1]) } : { draftId: held }),
     }];
   });
+}
+
+/** the view a location names; an address outside the base, or one that names nothing known, is Home */
+export function parseWorkbenchPath(pathname: string, base: string, query: URLSearchParams): TWorkbenchView {
+  const baseSegments = segmentsOf(base);
+  const segments = segmentsOf(pathname);
+  if (baseSegments.some((segment, i) => segments[i] !== segment)) return { view: 'home' };
+  const [section, page, ...rest] = segments.slice(baseSegments.length);
+  if (!section) return { view: 'home' };
+  const kind = kindOfSegment(section);
+  if (!kind || rest.length > 0) return { view: 'home' };
+  if (!page) return { view: 'list', kind };
+  const draftId = query.get(DRAFT_PARAM);
+  const rev = query.get(REVISION_PARAM);
+  const revision = rev !== null && /^[1-9]\d{0,8}$/.test(rev) ? Number(rev) : null;
+  return {
+    view: 'editor',
+    kind,
+    page,
+    ...(draftId ? { draftId } : revision !== null ? { revision } : {}),
+  };
+}
+
+/** the tree's width named by a query, or null */
+const treeOf = (query: URLSearchParams): number | null => {
+  const raw = query.get(TREE_PARAM);
+  const width = raw === null ? NaN : Number(raw);
+  return Number.isInteger(width) && width > 0 ? width : null;
+};
+
+/** the editor's address at a location — null when the location is not the editor's */
+export function parseEditorAddress(pathname: string, base: string, query: URLSearchParams): IEditorAddress | null {
+  const view = parseWorkbenchPath(pathname, base, query);
+  if (view.view !== 'editor') return null;
+  const { view: _view, ...doc } = view;
+  return { doc, open: parseOpenDocs(query.get(OPEN_PARAM)), tree: treeOf(query) };
 }

@@ -59,6 +59,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
 
     // seed content: one page entity with a published version 1 and one DRAFT → the UI will publish the draft
     contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-editor-ui-'));
+    fs.cpSync(path.join(root, 'pages'), path.join(contentRoot, 'pages'), { recursive: true });
     const seedDoc = (marker) => ({
       id: 'seed',
       reference: '_ns_editorapp_t_component_n_main_v_0_0_1',
@@ -118,7 +119,19 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     await Promise.all([...refs].map((ref) => loader.load(ref)));
 
     const HOLDER = '__mosettaModules__';
-    globalThis[HOLDER] = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
+    // `prepare` makes the client router live (ADR-0051): a move fetches the next page's document
+    // from the dev server and loads its modules here, the way the browser bootstrap would
+    globalThis[HOLDER] = {
+      getModule: (ref) => loader.get(ref),
+      loadModule: (ref) => loader.load(ref),
+      prepare: async (tree) => {
+        const wanted = collect(tree, new Set());
+        if (tree.fallback) wanted.add(tree.fallback);
+        await Promise.all([...wanted].map((ref) => loader.load(ref)));
+      },
+    };
+    // the router scrolls on a move; jsdom has no layout to scroll
+    dom.window.scrollTo = () => undefined;
     rootEl = globalThis.document.getElementById('root');
     rootEl.setAttribute('data-modules-holder', HOLDER);
     await mountRoot({ loader, distro, rootEl, page });
@@ -134,8 +147,8 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     const click = (el) => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
     await until('the shell mounted', () => rootEl.querySelector('[data-test-id="workbench"]') !== null);
     click(rootEl.querySelector('[data-test-id="workbench-nav-pages"]'));
-    await until('the pages view is up', () => rootEl.querySelector('[data-test-id="workbench-pages"] [data-test-id="pages-panel-create"]') !== null);
-    click(rootEl.querySelector('[data-test-id="workbench-pages"] [data-test-id="pages-panel-create"]'));
+    await until('the pages view is up', () => rootEl.querySelector('[data-test-id="workbench-main"] [data-test-id="pages-panel-create"]') !== null);
+    click(rootEl.querySelector('[data-test-id="workbench-main"] [data-test-id="pages-panel-create"]'));
     await until('the create dialog opened', () => rootEl.querySelector('[data-test-id="pages-create-input"]') !== null);
     const input = rootEl.querySelector('[data-test-id="pages-create-input"]');
     Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, '/fresh/one');
