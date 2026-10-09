@@ -444,8 +444,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     // a preview is DECLARED: a module whose editor facet names none — or that has no editor facet
     // at all — shows nothing, rather than a guess at how it looks alone
-    const plainRow = inPicker('[data-component="_ns_mosetta-editor_t_component_n_canvas_v_0_0_1"]');
-    expect(plainRow.getAttribute('data-has-editor'), 'the canvas ships no editor facet').toBe('false');
+    const plainRow = inPicker('[data-component="_ns_editorapp_t_component_n_plain_v_0_0_1"]');
+    expect(plainRow.getAttribute('data-has-editor'), 'the demo app\'s plain block ships no editor facet').toBe('false');
     plainRow.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 400)); // twice the hold, and then some
     expect(bubble(), 'nothing declared, nothing shown').toBeNull();
@@ -461,6 +461,14 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       'the demo app\'s root module is not offered').toBeNull();
     expect(inPicker('[data-component="_ns_editorapp_t_component_n_fallback_v_0_0_1"]'),
       'a fallback IS ui like any other, and stays').toBeTruthy();
+    // the tooling's own blocks (markInternalModule — the editor's panels and its fallback) stay
+    // out too, whatever definer made them
+    expect(inPicker('[data-component="_ns_mosetta-editor_t_component_n_canvas_v_0_0_1"]'),
+      'the editor\'s canvas is no block to place').toBeNull();
+    expect(inPicker('[data-component="_ns_mosetta-editor_t_component_n_workbench_v_0_0_1"]'),
+      'nor is the workbench shell').toBeNull();
+    expect(inPicker('[data-component="_ns_mosetta-editor_t_component_n_hostFallback_v_0_0_1"]'),
+      'nor is the editor\'s own fallback — a marked fallback stays out like a marked component').toBeNull();
     await closePicker();
   });
 

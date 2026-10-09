@@ -1,4 +1,4 @@
-import { defineComponentModule } from '@mosetta/react';
+import { defineComponentModule, markInternalModule } from '@mosetta/react';
 import { ensureQueryParams } from '@mosetta/runtime/dom';
 import { useServerAction } from '@mosetta/react/server-action';
 import { moduleScopeClass, useComponent, useDi, useDiOptional, useSettings } from '@mosetta/react';
@@ -501,12 +501,9 @@ interface IRouteItemProps {
   readonly text: string;
   /** the matched characters inside `text` */
   readonly lit: readonly number[];
-  /** the tree: how deep the row sits, whether it folds the pages under it */
+  /** the tree: how deep the row sits */
   readonly tree: boolean;
   readonly depth: number;
-  readonly hasChildren: boolean;
-  readonly folded: boolean;
-  readonly onFold: () => void;
   readonly expanded: boolean;
   readonly highlighted: boolean;
   readonly onToggle: () => void;
@@ -517,12 +514,13 @@ interface IRouteItemProps {
 
 /**
  * A route of the panel. The row OPENS the page — its live revision (read-only), or its newest
- * draft while nothing is published; the versions button unfolds the versions, and every version
- * row opens that version. Folded, the row still names its versions as tags: the live one, then
- * drafts as far as the row has room, then "…" (which unfolds). A tag opens its version too. In
- * the tree, a chevron on the left folds the pages under this one.
+ * draft while nothing is published; the versions unfold one level down (a chevron on the left in
+ * the tree, a button at the row's end in the compact list), and every version row opens that
+ * version. Folded, the row still names its versions as tags: the live one, then drafts as far as
+ * the row has room, then "…" (which unfolds). A tag opens its version too. The pages UNDER a page
+ * stay in view — only a folder (a path without a page of its own) folds its branch.
  */
-function RouteItem({ busyPanel, route, text, lit, tree, depth, hasChildren, folded, onFold, expanded, highlighted, onToggle, onExpand, opener, registerEl }: IRouteItemProps) {
+function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlighted, onToggle, onExpand, opener, registerEl }: IRouteItemProps) {
   const { entity, pattern } = route;
   const { kind, noun } = useContext(EntityWords);
   const notices = noticesOf(useDi(DI_CONTAINER_TOKEN));
@@ -661,21 +659,25 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, hasChildren, fold
                openPage();
              }
            }}>
-        {tree ? (hasChildren ? (
+        {/* the tree: the chevron unfolds the page's VERSIONS one level down — a nesting of the
+            tree, not a button at the row's end */}
+        {tree ? (
           <button type="button"
                   className="pages-panel__chevron"
-                  data-action="fold"
-                  data-folded={folded || undefined}
-                  aria-label={folded ? 'Show the pages under this one' : 'Hide the pages under this one'}
-                  data-tooltip={folded ? 'Show the pages under this one' : 'Hide the pages under this one'}
+                  data-action="toggle"
+                  data-folded={expanded ? undefined : true}
+                  aria-expanded={expanded}
+                  aria-label={expanded ? 'Hide the versions' : 'Show the versions'}
+                  data-tooltip={expanded
+                    ? `Hide the versions of this ${noun}`
+                    : `Show every version of this ${noun} — its revisions and drafts`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    onFold();
+                    onToggle();
                   }}>
             {ChevronIcon}
           </button>
-        ) : <span className="pages-panel__chevron pages-panel__chevron--none"
-                  aria-hidden="true" />) : null}
+        ) : null}
         <span className="pages-panel__path">
           <Lit text={text}
                indices={lit} />
@@ -740,43 +742,59 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, hasChildren, fold
           <span className="pages-panel__route-actions"
                 data-test-id="pages-route-actions">
             {live !== null ? (
-              <ActionIcon testId="pages-route-new-draft"
-                          action="duplicate"
-                          label={`New draft from r${live}`}
-                          tooltip={`New draft from r${live}, the live revision — it opens in the editor`}
-                          disabled={busy}
-                          onClick={() => createDraft.start!({ name: entity.name, fromRev: live, kind })}>
+              <button type="button"
+                      className="pages-panel__route-button"
+                      data-test-id="pages-route-new-draft"
+                      data-action="duplicate"
+                      data-tooltip={`New draft from r${live}, the live revision — it opens in the editor`}
+                      disabled={busy}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        createDraft.start!({ name: entity.name, fromRev: live, kind });
+                      }}>
                 {NewDraftIcon}
-              </ActionIcon>
+                <span>New draft</span>
+              </button>
             ) : null}
-            <ActionIcon testId="pages-route-delete"
-                        action="delete-page"
-                        label={`Delete this ${noun}`}
-                        tooltip={`Delete the whole ${noun} with every revision and draft — asks to confirm first`}
-                        disabled={busy}
-                        onClick={() => setConfirmingDelete(true)}>
+            <button type="button"
+                    className="pages-panel__route-button pages-panel__route-button--danger"
+                    data-test-id="pages-route-delete"
+                    data-action="delete-page"
+                    data-tooltip={`Delete the whole ${noun} with every revision and draft — asks to confirm first`}
+                    disabled={busy}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setConfirmingDelete(true);
+                    }}>
               {DeleteIcon}
-            </ActionIcon>
+              <span>Delete</span>
+            </button>
           </span>
         ) : null}
-        <button type="button"
-                className={`pages-panel__versions${expanded ? ' pages-panel__versions--open' : ''}`}
-                data-action="toggle"
-                aria-expanded={expanded}
-                aria-label={expanded ? 'Hide versions' : 'Show versions'}
-                data-tooltip={expanded
-                  ? `Hide the versions of this ${noun}`
-                  : `Show every version of this ${noun} — its revisions and drafts`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggle();
-                }}>
-          {VersionsIcon}
-        </button>
+        {tree ? null : (
+          <button type="button"
+                  className={`pages-panel__versions${expanded ? ' pages-panel__versions--open' : ''}`}
+                  data-action="toggle"
+                  aria-expanded={expanded}
+                  aria-label={expanded ? 'Hide versions' : 'Show versions'}
+                  data-tooltip={expanded
+                    ? `Hide the versions of this ${noun}`
+                    : `Show every version of this ${noun} — its revisions and drafts`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggle();
+                  }}>
+            {VersionsIcon}
+          </button>
+        )}
       </div>
       {expanded ? (
-        <div className="pages-panel__expander"
-             style={tree ? { paddingLeft: `${30 + depth * 18}px` } : undefined}
+        <div className={`pages-panel__expander${tree ? ' pages-panel__expander--nested' : ''}`}
+             style={tree ? {
+               // the rail under the centre of the next level's chevron; the rows at that level's words
+               marginLeft: `calc(${4 + (depth + 1) * 18}px + var(--mosetta-wb-icon-box) / 2)`,
+               paddingLeft: 'calc(var(--mosetta-wb-icon-box) / 2 + 4px)',
+             } : undefined}
              data-test-id="pages-expander">
           {revisions.map(({ rev, status }) => (
             <div key={`r${rev}`}
@@ -1269,7 +1287,8 @@ function EntityPanel({ compact }: { compact: boolean }) {
     const walk = (nodes: readonly IRouteTreeNode<IRouteVm>[], depth: number): void => {
       for (const node of nodes) {
         rows.push({ node, depth });
-        if (searching || !folded.has(node.path)) walk(node.children, depth + 1);
+        // a FOLDER folds its branch; a page's children stay in view (its chevron is for the versions)
+        if (searching || node.route || !folded.has(node.path)) walk(node.children, depth + 1);
       }
     };
     walk(tree, 0);
@@ -1338,9 +1357,6 @@ function EntityPanel({ compact }: { compact: boolean }) {
                              lit={searching ? match.indices : []}
                              tree={false}
                              depth={0}
-                             hasChildren={false}
-                             folded={false}
-                             onFold={() => undefined}
                              expanded={expanded.has(item.entity.name)}
                              highlighted={flash?.name === item.entity.name}
                              onToggle={() => toggle(item.entity.name)}
@@ -1363,9 +1379,6 @@ function EntityPanel({ compact }: { compact: boolean }) {
                            lit={node.lit}
                            tree
                            depth={depth}
-                           hasChildren={node.children.length > 0}
-                           folded={!searching && folded.has(node.path)}
-                           onFold={() => toggleFold(node.path)}
                            expanded={expanded.has(node.route.entity.name)}
                            highlighted={flash?.name === node.route.entity.name}
                            onToggle={() => toggle(node.route!.entity.name)}
@@ -1412,9 +1425,9 @@ function PagesPanel() {
   );
 }
 
-export default defineComponentModule<IPagesPanelSettings>({
+export default markInternalModule(defineComponentModule<IPagesPanelSettings>({
   Component: PagesPanel,
   defaultSettings() {
     return { kind: 'pages', compact: false };
   },
-});
+}));

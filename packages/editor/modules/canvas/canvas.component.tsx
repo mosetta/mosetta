@@ -14,7 +14,7 @@
 // layer: hovering and clicking happen in the iframe, where the agent hit-tests the real DOM and
 // reports back over a MessageChannel. Boxes arrive in the iframe's viewport coordinates, which is
 // exactly this layer's coordinate space.
-import { defineComponentModule } from '@mosetta/react';
+import { defineComponentModule, markInternalModule } from '@mosetta/react';
 import { useComponent, useIsPreviewMode } from '@mosetta/react';
 import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { DEFAULT_SLOT, editingSessionHubOf, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc, unitOf } from '@mosetta/content';
@@ -1658,9 +1658,9 @@ function Canvas() {
   );
 }
 
-export default defineComponentModule<ICanvasSettings>({
+export default markInternalModule(defineComponentModule<ICanvasSettings>({
   Component: Canvas,
   defaultSettings() {
     return {};
   },
-});
+}));

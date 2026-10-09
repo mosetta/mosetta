@@ -5,13 +5,13 @@
 // through the ordinary tree renderer, so a module that throws is caught by the ordinary error
 // boundary — which renders the page's fallback. Every synthetic page the editor mounts names this
 // one, and what cannot render says so in the editor's words instead of the exception's.
-import { defineFallbackModule } from '@mosetta/react';
+import { defineFallbackModule, markInternalModule } from '@mosetta/react';
 import { useError } from '@mosetta/react';
 import '../content/workbenchScale.css';
 import './hostFallback.css';
 import { TooltipHost } from '../content/tooltips';
 
-export default defineFallbackModule({
+export default markInternalModule(defineFallbackModule({
   Component() {
     const error = useError();
     return (
@@ -29,4 +29,4 @@ export default defineFallbackModule({
   defaultSettings() {
     return {};
   },
-});
+}));

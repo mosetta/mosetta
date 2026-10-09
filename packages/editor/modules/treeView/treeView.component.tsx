@@ -4,7 +4,7 @@
 // It shows whether the draft is on disk, but does not put it there: writing is the workbench's
 // business (EditingAutosave, armed by useEditingSession), not this panel's. It used to live here,
 // which meant closing this tab silently stopped saving the page.
-import { defineComponentModule } from '@mosetta/react';
+import { defineComponentModule, markInternalModule } from '@mosetta/react';
 import '../content/workbenchScale.css';
 import './treeView.css';
 import { CSSProperties, Fragment, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
@@ -453,9 +453,9 @@ function TreeView() {
   );
 }
 
-export default defineComponentModule({
+export default markInternalModule(defineComponentModule({
   Component: TreeView,
   defaultSettings() {
     return {};
   },
-});
+}));

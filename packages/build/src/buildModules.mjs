@@ -157,6 +157,10 @@ export async function buildModule(fileSystem, mod, { resolver, mode = 'developme
     // minification (property names are not renamed), and merely importing the definer IS the
     // declaration. Absent rather than false — descriptors stay free of noise.
     ...(ROOT_DEFINER_RE.test(code) ? { isRoot: true } : {}),
+    // an INTERNAL block (a tool's own — an editor panel, the editor's fallback): placed by the
+    // platform's pages, never offered to an author. The same reading, off the marker the facet
+    // imported — a wrapper over any definer, so a fallback is marked the way a component is
+    ...(INTERNAL_MARK_RE.test(code) ? { internal: true } : {}),
   };
 
   return { full, descriptor, jsCode: code, map, css, sharedCss, assets: allAssets, watchFiles, rawImports };
@@ -164,6 +168,8 @@ export async function buildModule(fileSystem, mod, { resolver, mode = 'developme
 
 /** how `import { defineRootComponentModule } from '@mosetta/react'` looks once bundled */
 const ROOT_DEFINER_RE = /\.defineRootComponentModule\b/;
+/** …and `markInternalModule(...)` — a block the picker leaves out */
+const INTERNAL_MARK_RE = /\.markInternalModule\b/;
 
 const VIRTUAL_PROLOG = '\0mosetta-loader-prolog-entry';
 

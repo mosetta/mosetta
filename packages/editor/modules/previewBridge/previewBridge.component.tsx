@@ -5,7 +5,7 @@
 //
 // A component facet, not a page-level script, on purpose: the agent then arrives, loads and dies
 // through the very protocol it serves — one code path for every module of a page.
-import { defineComponentModule } from '@mosetta/react';
+import { defineComponentModule, markInternalModule } from '@mosetta/react';
 import { useComponent, usePreviewType, PALETTE_PREVIEW } from '@mosetta/react';
 import { useDi } from '@mosetta/react';
 import { PAGE_MANAGER_TOKEN, REF_VIEWS_TOKEN } from '@mosetta/runtime/client';
@@ -55,9 +55,9 @@ function BridgeComponent() {
   return usePreviewType() === PALETTE_PREVIEW ? <BridgeAbout /> : <BridgeLive />;
 }
 
-export default defineComponentModule({
+export default markInternalModule(defineComponentModule({
   Component: BridgeComponent,
   defaultSettings() {
     return {};
   },
-});
+}));

@@ -139,3 +139,18 @@ export function defineFallbackModule<TSettings>(module: IFallbackModule<TSetting
   return module;
 }
 
+/**
+ * Marks a module INTERNAL: a block of the tooling (an editor panel, the workbench shell, a preview
+ * agent, the editor's own fallback) that the platform's pages place but no author should be
+ * offered — the block picker leaves it out. Wraps any definer's result, so a component and a
+ * fallback are marked the same way:
+ *
+ *   export default markInternalModule(defineComponentModule({ ... }));
+ *
+ * Merely importing the marker is the declaration: the build stamps the module `internal` by the
+ * import the facet made, the way it stamps a page root. The module itself is untouched.
+ */
+export function markInternalModule<TModule>(module: TModule): TModule {
+  return module;
+}
+

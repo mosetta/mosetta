@@ -10,7 +10,7 @@
 // tab restored behind the front one waits for its first visit instead of loading alongside. So
 // does the editor as a whole stay mounted while Home or a list shows. The pieces are the editor's own modules opened by reference (the canvas, the
 // tree, the pages list) — a tab is a component, the way a dock tab was.
-import { defineComponentModule } from '@mosetta/react';
+import { defineComponentModule, markInternalModule } from '@mosetta/react';
 import { ModuleTreeNodeRenderer, ProvideDiScope, useComponent, useDi, useDiScope, useIsPreviewMode, useRoute } from '@mosetta/react';
 import { BlockScope, DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { DockTab, DOCK_TAB_TOKEN, Mosaic } from '@mosetta/ui';
@@ -818,9 +818,9 @@ function WorkbenchBlock() {
   return <Shell />;
 }
 
-export default defineComponentModule({
+export default markInternalModule(defineComponentModule({
   Component: WorkbenchBlock,
   defaultSettings() {
     return {};
   },
-});
+}));

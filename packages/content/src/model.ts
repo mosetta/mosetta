@@ -232,6 +232,12 @@ export interface IModuleDescriptor {
    * by the build from the definer the facet imported; absent on everything else.
    */
   readonly isRoot?: boolean;
+  /**
+   * An INTERNAL block: a tool's own (an editor panel, the workbench shell, the editor's fallback),
+   * placed by the platform's pages and never offered to an author. Stamped by the build from the
+   * `markInternalModule` import the facet made; absent on everything else.
+   */
+  readonly internal?: boolean;
 }
 
 export interface ICatalogEntry extends IModuleDescriptor {

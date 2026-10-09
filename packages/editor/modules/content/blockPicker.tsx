@@ -132,8 +132,9 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
       prefab,
     }))),
     // a page ROOT is not a block: it is what a page names as its own root, it takes the tree as a
-    // prop and can never be someone's child. The build marks it; the picker skips it.
-    ...components.filter((c) => !c.isRoot).map((c): IPickItem => ({
+    // prop and can never be someone's child. Nor is an INTERNAL block — a tool's own (an editor
+    // panel, the editor's fallback: `markInternalModule`). The build marks both; the picker skips them.
+    ...components.filter((c) => !c.isRoot && !c.internal).map((c): IPickItem => ({
       key: c.id,
       kind: 'component',
       label: c.reference.name,

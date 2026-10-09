@@ -79,6 +79,17 @@ describe('editor content API e2e (real workerd)', () => {
     const byFull = new Map(catalog.components.map((c) => [c.id, c]));
     expect(byFull.get('_ns_mosetta-editor_t_component_n_canvas_v_0_0_1')?.hasEditor,
       'no editor facet (canvas) → hasEditor=false').toBe(false);
+    // the build stamps the tooling's own blocks off the definer they imported: the editor's
+    // panels are `internal` (the picker leaves them out), a page root is `isRoot`, a plain block
+    // carries neither (absent, not false)
+    expect(byFull.get('_ns_mosetta-editor_t_component_n_canvas_v_0_0_1')?.internal,
+      'markInternalModule → internal').toBe(true);
+    expect(byFull.get('_ns_mosetta-editor_t_component_n_hostFallback_v_0_0_1')?.internal,
+      'a marked fallback module → internal too').toBe(true);
+    expect(byFull.get('_ns_mosetta-editor_t_component_n_page_v_0_0_1')?.isRoot,
+      'defineRootComponentModule → isRoot').toBe(true);
+    expect('internal' in byFull.get('_ns_mosetta-ui_t_component_n_heading_v_0_0_1'),
+      'a plain block is not marked').toBe(false);
     const uiHeading = byFull.get('_ns_mosetta-ui_t_component_n_heading_v_0_0_1');
     expect(uiHeading, 'mosetta-ui modules joined the app catalog (libraries root)').toBeTruthy();
     expect(uiHeading.hasEditor, 'editor facet shipped → hasEditor=true (pairing positive)').toBe(true);

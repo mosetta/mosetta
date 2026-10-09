@@ -63,7 +63,10 @@ describe('server-action write path (stage 3/4)', () => {
     expect(JSON.parse(fs.readFileSync(meta, 'utf8')), 'meta = empty publish history, drafts unrecorded').toEqual({ live: null, versions: {} });
     expect(fs.existsSync(written), 'draft written to the source folder on disk (via isolate → provider)').toBe(true);
     const stored = JSON.parse(fs.readFileSync(written, 'utf8'));
-    expect(stored, 'written content = the input page + the stamped working fields').toEqual({ ...page, seq: 1, createdAt: stored.createdAt });
+    // the stamped working fields: the sequence, the birth time, and the two-word name a draft goes by
+    expect(stored.title, 'a new draft is named with two words').toMatch(/^[a-z]+-[a-z]+$/);
+    expect(stored, 'written content = the input page + the stamped working fields')
+      .toEqual({ ...page, seq: 1, createdAt: stored.createdAt, title: stored.title });
   });
 
   // 3) SECURITY: a module that did NOT opt into a transport is DENIED write access — the framework blesses none

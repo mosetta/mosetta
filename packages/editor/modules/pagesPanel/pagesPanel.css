@@ -128,12 +128,8 @@
   transform: none;
 }
 
-/* a row with nothing under it keeps the chevron's room, so the words of one level line up */
-.pages-panel__chevron--none {
-  pointer-events: none;
-}
-
-/* the versions of the row, behind a button at its end: stacked sheets, open = pressed */
+/* the compact list: the versions of the row behind a button at its end — stacked sheets, open =
+   pressed (the tree puts a chevron on the left instead, and nests the versions under the row) */
 .pages-panel__versions {
   display: flex;
   align-items: center;
@@ -161,18 +157,14 @@
   background: #e4e4e7;
 }
 
-/* the tree's row carries its own actions (a draft from the live revision, the trash) before the
-   versions button: the row has the room, and the trash no longer hides under the drafts */
+/* the tree's row carries its own actions (a draft from the live revision, the trash) at its end:
+   the row has the room, and the trash no longer hides under the drafts */
 .pages-panel__route-actions {
   display: flex;
   align-items: center;
   gap: 2px;
   flex: none;
   margin-left: auto;
-}
-
-.pages-panel__route-actions + .pages-panel__versions {
-  margin-left: 0;
 }
 
 /* a folder of the tree: a prefix no page owns — quieter words, only the chevron answers */
@@ -187,6 +179,54 @@
 /* the compact list has no chevron column: the path gets its room from the row's padding */
 .pages-panel--compact .pages-panel__route {
   padding-left: 10px;
+}
+
+/* the tree's row actions: a glyph and a word each — the row has the room, and a word reads */
+.pages-panel__route-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--mosetta-wb-icon-box);
+  padding: 0 8px 0 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font: inherit;
+  font-size: var(--mosetta-wb-font-xs);
+  color: #52525b;
+  background: none;
+  cursor: pointer;
+}
+
+.pages-panel__route-button svg {
+  width: var(--mosetta-wb-icon-sm);
+  height: var(--mosetta-wb-icon-sm);
+}
+
+.pages-panel__route-button:hover {
+  border-color: #d4d4d8;
+  color: #18181b;
+  background: #fff;
+}
+
+.pages-panel__route-button--danger:hover {
+  border-color: #fecaca;
+  color: #b91c1c;
+  background: #fef2f2;
+}
+
+.pages-panel__route-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* the tree: the versions nest under the row one level down — a thin rail under the next level's
+   chevron marks the nesting, and the rows start where that level's words would */
+.pages-panel__expander--nested {
+  margin-top: 2px;
+  margin-bottom: 4px;
+  padding-top: 0;
+  padding-bottom: 2px;
+  border-left: 1px solid #e4e4e7;
 }
 
 /* the tree reads at the content's width: rows breathe a little more than the compact list's */
