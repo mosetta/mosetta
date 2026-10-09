@@ -933,6 +933,9 @@ function Canvas() {
   const [hoveredAdd, setHoveredAdd] = useState<IAddPoint | null>(null);
   // a pick already IS the selection — revealing it would yank the page under the pointer
   const pickedRef = useRef<string | null>(null);
+  // whether the page's own settings card is open — read by the pick handler, which is created
+  // before the card's state is (the handler reads the latest through the ref)
+  const pageSettingsOpenRef = useRef(false);
   const onPick = useCallback((nodeId: string | null, ctrl: boolean) => {
     // pointer events live INSIDE the iframe and never reach the wrapper's capture handler — the
     // agent's report is where this canvas learns it was touched, so activation happens here
@@ -952,11 +955,13 @@ function Canvas() {
     }
     // a click that landed on no block — or on the page itself, its root, which has no card of its
     // own here — means "never mind": the page background is how one steps back out of a selection.
-    // So does ANY click away from the block that is selected: the first click on the page closes
-    // its card (as a click away closes any popover), the next one picks — the author clicking
-    // away from a form must not land in another block's
+    // So does ANY click away from the block whose CARD is open: the first click on the page closes
+    // it (as a click away closes any popover), the next one picks — the author clicking away from
+    // a form must not land in another block's. The root counts only with its settings card open:
+    // a freshly opened document selects its root, and that shows no card to close first
     const selected = session.snapshot().selectedNodeId;
-    if (!nodeId || nodeId === doc.id || (selected !== null && nodeId !== selected)) {
+    const cardOpen = selected !== null && (selected !== doc.id || pageSettingsOpenRef.current);
+    if (!nodeId || nodeId === doc.id || (cardOpen && nodeId !== selected)) {
       pickedRef.current = null;
       session.selectNode(null);
       return;
@@ -1100,6 +1105,7 @@ function Canvas() {
   const openChromeNode = chromes.find((node) => node.id === openChrome) ?? null;
   const [pageSettingsFor, setPageSettingsFor] = useState<string | null>(null);
   const pageSettingsOpen = pageSettingsFor === docKey && selectedId === state.doc?.id;
+  pageSettingsOpenRef.current = pageSettingsOpen;
   useEffect(() => {
     if (selectedId !== state.doc?.id) setPageSettingsFor(null);
   }, [selectedId, state.doc?.id]);

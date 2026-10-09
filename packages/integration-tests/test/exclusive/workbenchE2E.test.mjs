@@ -293,6 +293,25 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-canvas="sandbox"] .canvas-view__overlay'), 'selection overlay layer present').toBeTruthy();
   });
 
+  it('a freshly opened document selects its root, and the FIRST click in the inspector picks a block', async () => {
+    // the root is selected (its settings have no card open), so a click on a block is a pick — not
+    // the click-away that closes a card first (the second click used to be the one that picked)
+    expect(q('[data-node-id="sandbox"][data-selected]'), 'the root is the selection to start with').toBeTruthy();
+    await connectFakePreview([]);
+    agentPort.postMessage({ t: 'pick', nodeId: 'card' });
+    await until('the first pick selected the block', () => q('[data-node-id="card"][data-selected]') !== null);
+    // a click away from the open card closes it first — the rule stands for a block's card
+    agentPort.postMessage({ t: 'pick', nodeId: 'badge' });
+    await until('the click away closed the card', () => q('[data-node-id][data-selected]') === null);
+    agentPort.postMessage({ t: 'pick', nodeId: 'badge' });
+    await until('the next pick selected the other block', () => q('[data-node-id="badge"][data-selected]') !== null);
+    // back to the root for the tests after this one, the way they expect the draft to start
+    agentPort.postMessage({ t: 'pick', nodeId: null });
+    await until('a click on nothing clears the selection', () => q('[data-node-id][data-selected]') === null);
+    click(q('[data-node-id="sandbox"]'));
+    await until('the root is selected again', () => q('[data-node-id="sandbox"][data-selected]') !== null);
+  });
+
   // the block picker lives in a popover beside the "+" that was pressed
   const picker = () => q('[data-test-id="canvas-insert-popover"]');
   const inPicker = (sel) => picker()?.querySelector(sel) ?? null;
