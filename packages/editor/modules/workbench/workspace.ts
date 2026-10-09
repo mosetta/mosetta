@@ -51,6 +51,7 @@ import {
   TWorkbenchView,
 } from './workbenchAddress';
 import { IRecentEntry, readRecent, RECENT_LIMIT, writeRecent } from './recent';
+import { noticesOf } from '../content/editingNotices';
 
 export interface IWorkspaceTab {
   readonly id: string;
@@ -124,8 +125,8 @@ export abstract class Workspace {
   /** the front tab's session takes the focus — after the canvases mounted (each claims it) */
   abstract focusFront(): void;
 
-  /** a page (or prefab) that is gone leaves the recent list */
-  abstract forget(doc: Pick<IOpenDoc, 'kind' | 'page'>): void;
+  /** a page (or prefab) that is gone leaves the recent list; `tell` says so in a notice */
+  abstract forget(doc: Pick<IOpenDoc, 'kind' | 'page'>, tell?: boolean): void;
 }
 
 export const WORKSPACE_TOKEN = new SingleDiToken<Workspace>('WORKSPACE_TOKEN');
@@ -441,10 +442,16 @@ export class AddressWorkspace extends Workspace {
     if (this.front && this.tabs.some((tab) => tab.id === this.front)) this.hub.focus(this.front);
   }
 
-  forget(doc: Pick<IOpenDoc, 'kind' | 'page'>): void {
-    const kept = this.recent.filter((entry) => !(entry.kind === doc.kind && entry.page === doc.page));
-    if (kept.length === this.recent.length) return;
-    this.recent = kept;
+  forget(doc: Pick<IOpenDoc, 'kind' | 'page'>, tell = false): void {
+    const known = this.recent.find((entry) => entry.kind === doc.kind && entry.page === doc.page) ?? null;
+    // the author reached for it — from the recent list, or through the address — and found it
+    // gone: said in a notice, since nothing else on screen explains the empty-handed return
+    if (tell) {
+      const what = known?.title ?? doc.page;
+      noticesOf(this.di)?.show('refuse', `${doc.kind === 'prefabs' ? 'The prefab' : 'The page'} ${what} is gone${known ? ' — it left the recent list' : ''}`);
+    }
+    if (!known) return;
+    this.recent = this.recent.filter((entry) => entry !== known);
     writeRecent(this.host, this.recent);
     this.emit();
   }
@@ -604,7 +611,7 @@ export class AddressWorkspace extends Workspace {
         } else {
           // the revision is gone from the store: nothing to show — and when the store itself
           // said so (not a transport failure), the page has no place in the recent list either
-          if (data.isSuccess()) this.forget(wanted);
+          if (data.isSuccess()) this.forget(wanted, true);
           this.dropTab(tab);
         }
         settle();
@@ -619,7 +626,7 @@ export class AddressWorkspace extends Workspace {
           const { draft } = data.serverData;
           session.openPage(draft.name, draft.id, draft.doc, wanted.kind);
         } else {
-          if (data.isSuccess()) this.forget(wanted);
+          if (data.isSuccess()) this.forget(wanted, true);
           this.dropTab(tab);
         }
         settle();
@@ -644,7 +651,7 @@ export class AddressWorkspace extends Workspace {
       else {
         // a page with no versions at all (or none at all) cannot be shown: the list it was
         // named in — and a page the listing does not know leaves the recent list
-        if (data.isSuccess() && data.serverData.ok && !entry) this.forget(doc);
+        if (data.isSuccess() && data.serverData.ok && !entry) this.forget(doc, true);
         this.setView({ view: 'list', kind: doc.kind }, false);
       }
     });
