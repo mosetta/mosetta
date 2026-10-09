@@ -41,6 +41,8 @@ const state = {
       if (url.pathname === '/doc') return json({ v: 1, isolate: { cacheId: 'shell:doc:1', modules: { 'module.js': { store: 'provider-private', path: 'doc.js' } }, data: { TAG: 'with-doc', PAGE: { id: 'home', reference: '_ns_x_t_component_n_h_v_1', children: [], settings: { text: 'many words' } } } } });
       // a verdict that names the page's own module itself is refused
       if (url.pathname === '/doc-clash') return json({ v: 1, isolate: { cacheId: 'shell:clash:1', modules: { 'module.js': { store: 'provider-private', path: 'doc.js' }, 'page.js': { store: 'provider-private', path: 'doc.js' } }, data: {} } });
+      // THE SITE (ADR-0052): one isolate for the project's pages, the content store named for it
+      if (url.pathname === '/site') return json({ v: 1, isolate: { cacheId: 'site:_ns_x_t_ssr_n_main_v_1:abc', modules: { 'module.js': { store: 'provider-private', path: 'site.js' } }, data: { SITE: true, CONTENT_PROVIDER: (env.PROVIDERS ?? []).find((p) => p.store === 'content') ?? null } } });
       if (url.pathname === '/badv') return json({ nonsense: true });
       if (url.pathname === '/boom') throw new Error('router exploded');
       return json({ v: 1, respond: { status: 404, body: 'none' } });
@@ -72,6 +74,25 @@ const state = {
   echo: `export default {
     async fetch(request, env) {
       return new Response('echo:' + env.TAG + ':' + (await request.text()));
+    },
+  };`,
+  // a site lacking a module for its page: asked BY REFERENCE, used once composed in; it also
+  // reports what it was given — its map, its generation, whether a draft is readable
+  site: `export default {
+    async fetch(request, env) {
+      const EXTRA = '_ns_x_t_component_n_extra_v_1';
+      const composed = env.COMPOSED ?? [];
+      const replayed = request.headers.has('x-mosetta-recomposed');
+      if (!composed.includes(EXTRA) && !replayed) {
+        return new Response(JSON.stringify({ ids: [EXTRA] }), { status: 409, headers: { 'x-mosetta-recompose-refs': '1' } });
+      }
+      const extra = composed.includes(EXTRA) ? (await import('./' + EXTRA + '.js')).default : null;
+      const cap = env.CONTENT_PROVIDER && env.CONTENT_PROVIDER.connector && env[env.CONTENT_PROVIDER.connector.binding];
+      let draft = 'no stub';
+      if (cap) {
+        try { draft = 'status ' + (await cap.get('pages/home/drafts/d.json')).status; } catch (e) { draft = 'refused: ' + e.message; }
+      }
+      return new Response(JSON.stringify({ composed: composed.includes(EXTRA), extra, generation: env.CONTENT_GENERATION ?? null, draft, replayed }));
     },
   };`,
   // what a page isolate sees of its document
@@ -130,6 +151,9 @@ describe('thin runner', () => {
       if (p === '/private/modules/_ns_x_t_router_n_alt_v_1/_ns_x_t_router_n_alt_v_1.js') return res.writeHead(200).end(state.altRouter ?? '');
       if (p === '/private/echo.js') return res.writeHead(200).end(state.echo);
       if (p === '/private/doc.js') return res.writeHead(200).end(state.doc);
+      if (p === '/private/site.js') return res.writeHead(200).end(state.site);
+      // a module of the PUBLIC catalog a site may ask for by reference
+      if (p === '/modules/_ns_x_t_component_n_extra_v_1/_ns_x_t_component_n_extra_v_1.js') return res.writeHead(200).end("export default 'extra-code';");
       if (p === '/private/probe.js') return res.writeHead(200).end(state.probe);
       if (p === '/private/headers.js') return res.writeHead(200).end(state.headers);
       if (p === '/__mosetta_s3__/content/pages/probe.json' && req.method === 'PUT') return res.writeHead(200).end();
@@ -347,6 +371,35 @@ describe('thin runner', () => {
     const routerEnv = [...keyedLoader.envs].find(([name]) => name.startsWith('router:'))[1];
     expect(routerEnv.PROVIDERS[0].connector, 'the router sees a capability reference').toEqual({ transport: 'capability', binding: 'STORE_0' });
     expect(routerEnv.PROVIDERS[0].intent, 'and a read-only one').toBe('read');
+  });
+
+  it('a site asks for what it lacks BY REFERENCE: composed from the public store, replayed, learned for its next isolates', async () => {
+    const SECRET = { accessKeyId: 'AKIA-SITE-TEST', secretAccessKey: 'site-secret-value' };
+    const registry = [
+      { name: 'content', store: 'content', intent: 'read-write', connector: { transport: 's3', endpoint: `${origin}__mosetta_s3__/`, bucket: 'content', credentials: SECRET } },
+      { name: 'code', store: 'public-code', intent: 'read', connector: { transport: 'web', url: origin } },
+      { name: 'code', store: 'private-code', intent: 'read', connector: { transport: 'web', url: `${origin}private/` } },
+    ];
+    const siteLoader = fakeLoader();
+    const site = new RenderWorker(siteLoader, origin, undefined, registry);
+    const hit = () => site.fetch(new Request('http://render:3000/site'));
+    const first = await hit();
+    expect(first.status, 'the client gets the replayed answer, never the request to the runner').toBe(200);
+    expect(first.headers.get('server-timing'), 'the recomposition is visible in the timing').toMatch(/recompose;dur=0;desc="learned=1"/);
+    expect(await first.json()).toEqual({
+      composed: true,
+      extra: 'extra-code',
+      generation: null,
+      draft: expect.stringMatching(/^refused: .*drafts are not granted/),
+      replayed: true,
+    });
+    const sites = () => [...siteLoader.envs.keys()].filter((n) => n.includes('site:'));
+    expect(sites().length, 'the set the router composed, then the set with what it lacked').toBe(2);
+    expect(sites()[1], 'named by the learned ids').toContain('+rl:');
+    const again = await (await hit()).json();
+    expect(again.replayed, 'the next request finds the learned module from the start').toBe(false);
+    expect(again.composed).toBe(true);
+    expect(sites().length, 'in the same isolate').toBe(2);
   });
 
   it('the session cookie reaches no isolate — the router or the target — while the project\'s own cookies do', async () => {

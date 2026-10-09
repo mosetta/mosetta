@@ -79,6 +79,25 @@ describe('StoreCapabilityCore: the host side', () => {
     expect(calls[0].method).toBe('PUT');
   });
 
+  it('a published-only grant neither reads nor lists a draft; everything published stays readable', async () => {
+    const { calls, fetchImpl } = recordingFetch();
+    const core = new StoreCapabilityCore({ provider: content, mode: 'read', published: true }, fetchImpl);
+    expect(() => core.get('pages/home/drafts/d1.json')).toThrow(/drafts are not granted/);
+    expect(() => core.conditionalGet('prefabs/frame/drafts/d2.json', null)).toThrow(CapabilityError);
+    expect(calls, 'refused before any request').toHaveLength(0);
+    await core.get('pages/home/versions/2.json');
+    await core.get('pages/drafts/page.json'); // a page NAMED drafts is not a draft
+    expect(calls.map((c) => c.url)).toEqual([
+      'https://r2.example.com/shared/acme/pages/home/versions/2.json',
+      'https://r2.example.com/shared/acme/pages/drafts/page.json',
+    ]);
+    const listing = `<?xml version="1.0"?><ListBucketResult><IsTruncated>false</IsTruncated>${['pages/home/page.json', 'pages/home/drafts/d1.json', 'pages/home/versions/2.json']
+      .map((k) => `<Contents><Key>acme/${k}</Key><Size>2</Size><ETag>"e"</ETag></Contents>`).join('')}</ListBucketResult>`;
+    const lister = new StoreCapabilityCore({ provider: content, mode: 'read', published: true },
+      () => Promise.resolve(new Response(listing, { status: 200 })));
+    expect((await lister.list('pages/')).map((o) => o.key), 'a listing leaves the drafts out').toEqual(['pages/home/page.json', 'pages/home/versions/2.json']);
+  });
+
   it('refuses an escaping key before any request is made', () => {
     const { calls, fetchImpl } = recordingFetch();
     const core = new StoreCapabilityCore({ provider: content, mode: 'read-write' }, fetchImpl);

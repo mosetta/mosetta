@@ -128,6 +128,9 @@ describe('router strategies (domain packages)', () => {
           .map((key) => ({ Key: key, Size: 0, ETag: `"${key}"` }));
         res.writeHead(200, { 'content-type': 'application/json' })
           .end(JSON.stringify({ Name: 'content', Prefix: prefix, IsTruncated: false, Contents: contents }));
+      } else if (p === '/__mosetta_s3__/content/roots.json') {
+        if (!overrides.roots) return res.writeHead(404).end('NoSuchKey');
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(overrides.roots));
       } else if (p === '/__mosetta_s3__/content/config.json') {
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ namespace: 'app', ...LANGUAGES }));
       } else if (p === '/__mosetta_s3__/content/prefabs/frame/prefab.json') {
@@ -204,52 +207,51 @@ describe('router strategies (domain packages)', () => {
     expect(verdict.respond.body.includes('BAD_SERVER_ACTION_ROUTE')).toBeTruthy();
   });
 
-  it('routes a page path to the ssr-module verdict (doc in data, revision in cacheId)', async () => {
+  // THE SITE (ADR-0052): a live page is answered with the SITE's isolate — one per engine and set;
+  // the router reads no document (the isolate does), only the roots the publishes keep
+  const SITE_ID_RE = /^site:_ns_app_t_ssr_n_main_v_0_0_1:[a-z0-9]+$/;
+  const ROOTS = {
+    v: 1,
+    pages: { home: { root: APP, refs: [] }, post: { root: APP, refs: [] }, index: { root: APP, refs: [] }, loc: { root: APP, refs: [] } },
+    prefabs: { frame: { refs: [HERO, OUTLET] } },
+  };
+
+  it('routes a live page to the SITE: the engine by the page\'s root, the content store, no document', async () => {
+    state.roots = ROOTS;
     const verdict = parseWireVerdict(await route('/'));
-    expect(verdict.isolate.cacheId).toBe('shell:home:1');
-    expect(verdict.isolate.modules['module.js'],
-      'verdict points at the page root\'s SSR MODULE — no framework shell artifact').toEqual(SSR_REF);
-    expect(Object.keys(verdict.isolate.modules).length,
-      'no root ssr:true → single-entry map, no closure work (shell = degenerate SSR)').toBe(1);
-    // composition inputs instead of derived values — a provider snapshot, no
-    // CLIENT_MODULES/LIVERELOAD/CONTENT_PUBLIC
-    expect(!('CLIENT_MODULES' in verdict.isolate.data) && !('LIVERELOAD' in verdict.isolate.data),
-      'derived/build fields do not ride in data').toBeTruthy();
-    expect(verdict.isolate.data.PAGE, 'the matched page doc rides in data').toEqual(HOME);
-    expect(verdict.isolate.data.PROVIDERS[0].publicBase, 'shell srcs load from the PUBLIC store base').toBe(provider.origin);
+    expect(verdict.isolate.cacheId, 'the site\'s isolate, named by its engine and set').toMatch(SITE_ID_RE);
+    expect(verdict.isolate.modules['module.js'], 'the engine: the page root\'s ssr module').toEqual(SSR_REF);
+    expect(verdict.isolate.data.SITE, 'the isolate reads the site itself').toBe(true);
+    expect('PAGE' in verdict.isolate.data, 'no document rides in the verdict').toBe(false);
+    expect(verdict.isolate.data.CONTENT_PROVIDER?.store, 'the content store it reads (the runner grants it published-only)').toBe('content');
+    expect(verdict.isolate.data.PROVIDERS[0].publicBase, 'srcs load from the PUBLIC store base').toBe(provider.origin);
     expect(Array.isArray(verdict.isolate.data.PROVIDERS[0].modules), 'the catalog snapshot ships in the verdict').toBeTruthy();
   });
 
-  it('expands a live PREFAB of the project before the verdict: its blocks around the body, its revision in the cacheId', async () => {
-    const verdict = parseWireVerdict(await route('/post/first'));
-    expect(verdict.isolate.cacheId, 'the cache key names the prefab by its author and its revision').toBe('shell:post:1+app.frame@2');
-    const page = verdict.isolate.data.PAGE;
-    expect(page.children.map((c) => c.id), 'the prefab\'s blocks carry prefixed ids, the prefab node is gone').toEqual(['n1/hdr', 'n1/out']);
-    expect(page.children[1].children.map((c) => c.id), 'the body sits in the outlet with its own ids').toEqual(['n2']);
+  it('one site for every page of the engine: the map is the closure of the roots, whatever page was asked', async () => {
+    state.roots = ROOTS;
+    const home = parseWireVerdict(await route('/'));
+    const post = parseWireVerdict(await route('/post/first'));
+    expect(post.isolate.cacheId, 'the same isolate serves both pages').toBe(home.isolate.cacheId);
+    const mods = home.isolate.modules;
+    expect(mods[`${HERO}.js`], 'a block of a published prefab is in the map').toEqual({ store: 'provider-public', path: `modules/${HERO}/${HERO}.js` });
+    expect(mods[`${DEP}.js`], 'with its dependencies').toBeTruthy();
+    expect(mods[`${APP}.js`], 'and the root itself').toBeTruthy();
+    expect(mods[`${OUTLET}.js`], 'a module the catalog does not hold is not composed (the page learns it by recomposition)').toBeUndefined();
+    expect(mods[`${REACT}.js`] || mods[`${JSXR}.js`], 'what the runtime substitutes is not composed').toBeFalsy();
   });
 
-  it('fills an article list with the pages under its prefix and their metas before the verdict', async () => {
-    const verdict = parseWireVerdict(await route('/post'));
-    const list = verdict.isolate.data.PAGE.children[0];
-    expect(list.settings.entries, 'entries from the route table + meta, never from the browser').toEqual([
-      { pattern: '/post/first', name: 'post', title: 'The post', description: 'about posts', image: '', date: '2026-09-01', category: '' },
-    ]);
-  });
-
-  it('serves one page in every language: the prefix is stripped for matching, the page itself is untouched', async () => {
+  it('serves one page in every language: the prefix is stripped for matching, an unknown prefix is a 404', async () => {
+    state.roots = ROOTS;
     const ru = parseWireVerdict(await route('/ru/loc'));
-    expect(ru.isolate.cacheId, 'one isolate per revision — the language lives in the request').toBe('shell:loc:1');
-    expect(ru.isolate.data.PAGE, 'the document as stored: references stay references').toEqual(LOC);
-    expect(ru.isolate.data.LANGUAGES, 'the isolate learns the languages to read route.lang per request').toEqual(LANGUAGES);
-    const en = parseWireVerdict(await route('/loc'));
-    expect(en.isolate.cacheId).toBe('shell:loc:1');
-    expect(!('ROUTE' in en.isolate.data), 'the match is per request — never an isolate constant').toBeTruthy();
-    // an unknown prefix is a path like any other → the router's own 404
+    expect(ru.isolate.cacheId).toMatch(SITE_ID_RE);
+    expect(parseWireVerdict(await route('/loc')).isolate.cacheId, 'one site, every language').toBe(ru.isolate.cacheId);
     const verdict = parseWireVerdict(await route('/de/loc'));
     expect(verdict.respond.status).toBe(404);
   });
 
-  it('ships the module CLOSURE as map siblings for an effective-ssr page', async () => {
+  it('a page the roots do not know: its document is read, its closure joins the site\'s set', async () => {
+    state.roots = ROOTS; // srv is not in it
     const verdict = parseWireVerdict(await route('/srv'));
     const mods = verdict.isolate.modules;
     expect(mods['module.js'], 'entry is still the ssr module').toEqual(SSR_REF);
@@ -268,17 +270,18 @@ describe('router strategies (domain packages)', () => {
       'ssr:false and lazy branches are pruned from the closure').toBeTruthy();
   });
 
-  // publishing a NEW revision → a new cacheId and a fresh doc; the neighbor page's key stays put
-  // (previously a collection version evicted every page's isolate at once)
-  it('gives a new revision its own cacheId without invalidating the neighbor page', async () => {
-    const srvBefore = parseWireVerdict(await route('/srv')).isolate.cacheId;
+  // a publish that changes what the site uses is a new set — hence a new isolate; one that does
+  // not leaves the isolate as it was (the content generation in its name is the runner's business)
+  it('the site\'s name follows its set: a new block in the roots is a new isolate, a new revision alone is not', async () => {
+    state.roots = ROOTS;
+    const before = parseWireVerdict(await route('/')).isolate.cacheId;
     const NEXT = { ...HOME, children: [{ id: 'n1', reference: HERO, children: [] }] };
     state.pages = [{ name: 'home', rev: 2, doc: NEXT }, ...state.pages.slice(1)];
-    const verdict = parseWireVerdict(await route('/'));
-    expect(verdict.isolate.cacheId, 'listing revalidation works between requests').toBe('shell:home:2');
-    expect(verdict.isolate.data.PAGE, 'the new revision\'s doc, not the cached old one').toEqual(NEXT);
-    expect(parseWireVerdict(await route('/srv')).isolate.cacheId,
-      'publishing one page does NOT touch the other page\'s isolate key').toBe(srvBefore);
+    expect(parseWireVerdict(await route('/')).isolate.cacheId, 'the same set — the same site').toBe(before);
+    state.roots = { ...ROOTS, pages: { ...ROOTS.pages, home: { root: APP, refs: [DEP] } }, prefabs: {} };
+    const after = parseWireVerdict(await route('/')).isolate.cacheId;
+    expect(after, 'another set — another isolate').not.toBe(before);
+    expect(after).toMatch(SITE_ID_RE);
   });
 
   // previewToken → the SAME ssr flow, isolate keyed by the CLOSURE HASH (not the rev);

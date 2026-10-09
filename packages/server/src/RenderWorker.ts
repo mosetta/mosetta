@@ -1,12 +1,16 @@
 import {
+  COMPOSED_ENV,
+  CONTENT_GENERATION_ENV,
   ISOLATE_ENTRY_MODULE,
   parseWireVerdict,
   RECOMPOSE_HEADER,
   RECOMPOSE_MANIFEST_ENTRY,
+  RECOMPOSE_REFS_HEADER,
   RECOMPOSED_HEADER,
   storesFromSingleOrigin,
   UNIVERSAL_GLUE_SOURCE,
 } from '@mosetta/router/core';
+import { artifactPath, closureHash } from './router/closure';
 import { parseTar } from '@mosetta/tar';
 import { SESSION_COOKIE } from '@mosetta/server-action/core';
 import {
@@ -51,7 +55,16 @@ const RECOMPOSE_MAX_BYTES = 32 * 1024 * 1024;
 // (actions, foreign cacheIds) pass through untouched.
 // …optionally followed by the layouts the render used, each with its revision (`+blog@3`), and by
 // a digest of what its article lists were given (`~l1x2y3z`)
-export const CACHEABLE_ID_RE = /^shell:[A-Za-z0-9_.-]+:\d+(\+[A-Za-z0-9_.-]+@\d+)*(~l[a-z0-9]+)?$/;
+export const CACHEABLE_ID_RE = /^(shell:[A-Za-z0-9_.-]+:\d+(\+[A-Za-z0-9_.-]+@\d+)*(~l[a-z0-9]+)?|site:[A-Za-z0-9_.-]+:[a-z0-9]+)$/;
+
+/** the SITE isolate of a project (ADR-0052): every live page, one isolate per engine and set */
+const isSiteIsolate = (iso: IIsolateInstruction): boolean => iso.cacheId.startsWith('site:');
+/** a site's identity across its sets: `site:<engine>` — what it learned is kept under it */
+const siteOf = (cacheId: string): string => cacheId.split(':').slice(0, 2).join(':');
+/** a catalog entity id a site may ask for: the formula's characters, no path */
+const ENTITY_ID_RE = /^_ns_[A-Za-z0-9_.-]{1,200}$/;
+/** at most this many ids in one recomposition by reference */
+const RECOMPOSE_REFS_MAX = 256;
 const CACHE_KEY_PARAM = '__mosetta_rev';
 // what is kept at the edge for a live page — its render, its verdict — is keyed by every version it
 // depends on, so nothing is ever purged; ten minutes is the safety net for a write that bypassed
@@ -237,6 +250,8 @@ const modeOfIsolate = (iso: IIsolateInstruction): ProviderIntent => (iso.cacheId
 function grantedEnv(iso: IIsolateInstruction, registry: readonly IProvider[], grant: TCapabilityGrant): Record<string, unknown> {
   const data: Record<string, unknown> = { ...(iso.data ?? {}) };
   const mode = modeOfIsolate(iso);
+  // the site runs every block of the project: what it reads is the PUBLISHED site, never a draft
+  const published = isSiteIsolate(iso);
   const bindings: Record<string, unknown> = {};
   const bind = (entry: unknown): unknown => {
     const connector = (entry as { connector?: { transport?: unknown; binding?: unknown } } | null)?.connector;
@@ -245,7 +260,7 @@ function grantedEnv(iso: IIsolateInstruction, registry: readonly IProvider[], gr
     const provider = index === null ? undefined : registry[index];
     if (!provider) return entry; // names nothing the runner holds — parses as "not granted" inside
     const granted = effectiveMode(provider, mode);
-    bindings[connector.binding] ??= grant({ provider, mode: granted });
+    bindings[connector.binding] ??= grant({ provider, mode: granted, ...(published ? { published: true } : {}) });
     return { ...(entry as object), intent: granted };
   };
   if (Array.isArray(data.PROVIDERS)) data.PROVIDERS = data.PROVIDERS.map(bind);
@@ -287,6 +302,13 @@ export class RenderWorker {
   // the isolates this runner composed, by name: a warm one is reached without fetching its code
   // again (the loader holds it; if it dropped it, the loader asks the factory, which composes)
   private readonly composed = new Set<string>();
+
+  /**
+   * What each site learned by recomposition (ADR-0052): the module ids its pages needed beyond
+   * the set the router composed, by `scope|selector:epoch:site:<engine>` — every later isolate of
+   * the site is born with them. A new code epoch starts from nothing (the ids are of that code).
+   */
+  private readonly learned = new Map<string, Set<string>>();
 
   constructor(
     private readonly loader: IWorkerLoader | null,
@@ -439,7 +461,36 @@ export class RenderWorker {
       if (hit) return asServed(hit);
     }
 
-    const first = await this.runIsolate(verdict.isolate, replay(), resolver, selector, epoch, registry, granting, null, timing, content);
+    // a site is born with what it learned: the modules its pages needed beyond the router's set
+    const learnedKey = isSiteIsolate(verdict.isolate) ? `${this.scope}|${selector}:${epoch}:${siteOf(verdict.isolate.cacheId)}` : null;
+    const learnedNow = learnedKey ? await this.learnedModules(learnedKey, resolver, epoch) : null;
+    const first = await this.runIsolate(verdict.isolate, replay(), resolver, selector, epoch, registry, granting, learnedNow?.modules ?? null, timing, content, learnedNow?.key ?? null);
+    if (learnedKey && first.headers.has(RECOMPOSE_REFS_HEADER)) {
+      // phase 2 BY REFERENCE: ids of the catalog, never code — taken from the public code store
+      let ids: string[];
+      try {
+        ids = this.parseRecomposeRefs(await first.text());
+      } catch (e) {
+        return text(502, `mosetta runner: bad recompose request (${msg(e)})`);
+      }
+      const known = this.learned.get(learnedKey) ?? new Set<string>();
+      for (const id of ids) known.add(id);
+      this.learned.set(learnedKey, known);
+      if (this.learned.size > ARTIFACT_LRU) this.learned.delete(this.learned.keys().next().value!);
+      const grown = await this.learnedModules(learnedKey, resolver, epoch);
+      timing.add('recompose', 0, `learned=${grown?.ids.length ?? 0}`);
+      const second = await this.runIsolate(verdict.isolate, replay(true), resolver, selector, epoch, registry, granting, grown?.modules ?? null, timing, content, grown?.key ?? null);
+      if (second.headers.has(RECOMPOSE_REFS_HEADER) || second.headers.has(RECOMPOSE_HEADER)) {
+        return text(502, 'mosetta runner: recompose hop limit (1) exceeded');
+      }
+      if (cacheKey && second.status === 200) {
+        const stored = new Response(second.clone().body, second);
+        stored.headers.set(RENDER_CONTROL_HEADER, second.headers.get('cache-control') ?? '');
+        stored.headers.set('Cache-Control', CACHE_STORE_CONTROL);
+        waitUntil(this.htmlCache!.put(cacheKey, stored).catch(() => undefined));
+      }
+      return second;
+    }
     if (cacheKey && first.status === 200 && !first.headers.has(RECOMPOSE_HEADER)) {
       // the stored copy carries its own freshness; the client's copy keeps the headers the render
       // chose. put() reads the whole body — it must not hold the streamed answer back, so the
@@ -525,6 +576,45 @@ export class RenderWorker {
     const url = new URL(request.url);
     url.searchParams.set(CACHE_KEY_PARAM, `${iso.cacheId}@${epoch}${content ? `@${content}` : ''}`);
     return new Request(url.toString(), { method: 'GET' });
+  }
+
+  /** a recomposition by reference: `{ ids }` — catalog entity ids, bounded, nothing else */
+  private parseRecomposeRefs(body: string): string[] {
+    if (body.length > 64 * 1024) throw new Error('request too large');
+    const parsed = JSON.parse(body) as { ids?: unknown };
+    if (!Array.isArray(parsed.ids) || parsed.ids.length === 0) throw new Error('no ids');
+    if (parsed.ids.length > RECOMPOSE_REFS_MAX) throw new Error(`more than ${RECOMPOSE_REFS_MAX} ids`);
+    for (const id of parsed.ids) {
+      if (typeof id !== 'string' || !ENTITY_ID_RE.test(id)) throw new Error(`bad id ${String(id)}`);
+    }
+    return parsed.ids as string[];
+  }
+
+  /**
+   * The modules a site learned, fetched from the PUBLIC code store at the formula's address — a
+   * site can only ever ask for code the project's catalog already serves; an id with no artifact
+   * is forgotten. Named by the set of ids, not by their bytes (the epoch pins the bytes).
+   */
+  private async learnedModules(key: string, resolver: StoreResolver, epoch: string): Promise<{ modules: Record<string, TWorkerModule>; key: string; ids: string[] } | null> {
+    const known = this.learned.get(key);
+    if (!known || known.size === 0) return null;
+    const ids = [...known].sort();
+    const codes = await Promise.all(ids.map(async (id) => {
+      const located = resolver.locate({ store: 'provider-public', path: artifactPath(id) });
+      return located ? this.artifact(located, epoch) : null;
+    }));
+    const modules: Record<string, TWorkerModule> = {};
+    const kept: string[] = [];
+    ids.forEach((id, i) => {
+      const code = codes[i];
+      if (code === null) {
+        known.delete(id);
+        return;
+      }
+      modules[`${id}.js`] = code;
+      kept.push(id);
+    });
+    return kept.length ? { modules, key: closureHash(kept), ids: kept } : null;
   }
 
   // the recompose payload is the same tar container, just in the opposite direction: manifest + modules
@@ -669,13 +759,18 @@ export class RenderWorker {
     timing: ServerTiming | null = null,
     // the content's generation a live page's isolate is valid for (its env carries the page)
     content: string | null = null,
+    // a name for the extra modules when they are KNOWN by their ids (what a site learned): the
+    // isolate is named by it instead of a hash of the bytes
+    extraKey: string | null = null,
   ): Promise<Response> {
     if (Object.prototype.hasOwnProperty.call(iso.modules, 'index.js')) return text(502, 'mosetta runner: "index.js" is reserved for the glue');
     if (Object.prototype.hasOwnProperty.call(iso.modules, PAGE_MODULE)) return text(502, `mosetta runner: "${PAGE_MODULE}" is reserved for the page's document`);
     // modules reported by recomposition override neither the glue nor the verdict's explicit
     // names; composition identity includes their hash — same config → warm isolate
     let suffix = '';
-    if (extraModules) {
+    if (extraModules && extraKey !== null) {
+      suffix = `+rl:${extraKey}`;
+    } else if (extraModules) {
       const te = new TextEncoder();
       const parts: Uint8Array[] = [];
       for (const [name, mod] of Object.entries(extraModules).sort(([a], [b]) => a.localeCompare(b))) {
@@ -715,13 +810,25 @@ export class RenderWorker {
       if (composed instanceof Response) throw new Error(`composition failed (${composed.status})`);
       return withExtra(composed);
     };
-    const isolate = this.loader!.get(name, async () => ({
-      compatibilityDate: COMPAT_DATE,
-      compatibilityFlags: COMPAT_FLAGS,
-      mainModule: 'index.js',
-      modules: await modules(),
-      env: grantedEnv(iso, registry, grant),
-    }));
+    const site = isSiteIsolate(iso);
+    const isolate = this.loader!.get(name, async () => {
+      const composedModules = await modules();
+      return {
+        compatibilityDate: COMPAT_DATE,
+        compatibilityFlags: COMPAT_FLAGS,
+        mainModule: 'index.js',
+        modules: composedModules,
+        env: {
+          ...grantedEnv(iso, registry, grant),
+          // a site knows its own map (what a page lacks is asked for by reference) and the
+          // content generation its name carries (what it reads stays valid for its whole life)
+          ...(site ? {
+            [COMPOSED_ENV]: Object.keys(composedModules).filter((n) => n.endsWith('.js')).map((n) => n.slice(0, -'.js'.length)),
+            [CONTENT_GENERATION_ENV]: content,
+          } : {}),
+        },
+      };
+    });
     try {
       // the ORIGINAL request — with its body — goes to the target; the response streams through
       const run = () => isolate.getEntrypoint().fetch(request);

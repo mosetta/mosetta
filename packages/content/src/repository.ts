@@ -19,6 +19,8 @@ import {
   RevisionStatus,
 } from './model';
 import { draftPath, draftsPrefix, entityPath, GENERATION_PATH, goneKey, listPrefix, metaPath, parsePublishedKey, PUBLISHED_PREFIX, publishedKey, underFrozenRoute, versionPath } from './paths';
+import { parseRoots, ROOTS_PATH, rootsEntryOf, withRootsEntry } from './roots';
+import type { IRootsEntry } from './roots';
 import { CONTENT_TRANSPORT_TOKEN, ContentTransportError } from './transport';
 import { draftRejection } from './policy';
 import { draftTitleOf, revisionTitleOf } from './names';
@@ -193,8 +195,23 @@ export class ContentRepository {
       // the route lives again: it is no longer gone
       if (typeof pattern === 'string') await this.transport.delete(goneKey(pattern));
     }
+    await this.syncRoots(kind, name, rootsEntryOf(kind, publishedFormOf(doc as object)));
     await this.markGeneration();
     return rev;
+  }
+
+  /**
+   * The project's roots (ADR-0052) follow the live site: the entity's entry is set (published) or
+   * removed (deleted). A store that keeps no such file — dev derives it — refuses, and that is
+   * fine: the file is a hint the site isolate starts from, never what a render depends on.
+   */
+  private async syncRoots(kind: ContentKind, name: string, entry: IRootsEntry | null): Promise<void> {
+    try {
+      const current = parseRoots(await this.transport.read(ROOTS_PATH).catch(() => null));
+      await this.transport.write(ROOTS_PATH, withRootsEntry(current, kind, name, entry));
+    } catch {
+      // the store derives the file itself (dev), or refuses it — the hint is not kept here
+    }
   }
 
   /**
@@ -256,6 +273,7 @@ export class ContentRepository {
         if (!heldElsewhere) await this.transport.write(goneKey(gone), {});
       }
     }
+    await this.syncRoots(kind, name, null);
     await this.markGeneration();
   }
 

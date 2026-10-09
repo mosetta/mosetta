@@ -26,6 +26,18 @@ export interface IStoreCapability {
 export interface ICapabilityGrant {
   readonly provider: IProvider;
   readonly mode: ProviderIntent;
+  /**
+   * Only what is PUBLISHED of a content store: a draft is neither read nor listed. The grant of
+   * an isolate that runs every block of a site (ADR-0052) — a block of anyone's library must not
+   * read the drafts of the project it renders.
+   */
+  readonly published?: boolean;
+}
+
+/** a draft of the content store: `<pages|prefabs>/<name>/drafts/…` */
+export function isDraftKey(key: string): boolean {
+  const parts = key.split('/');
+  return parts.length >= 3 && (parts[0] === 'pages' || parts[0] === 'prefabs') && parts[2] === 'drafts';
 }
 
 /** how a host turns a grant into something an isolate's env can carry (an RPC stub) */
@@ -78,15 +90,16 @@ export class StoreCapabilityCore implements IStoreCapability {
   }
 
   get(key: string): Promise<Response> {
-    return this.#handle.get(safeStoreKey(key));
+    return this.#handle.get(this.#readable(safeStoreKey(key)));
   }
 
   conditionalGet(key: string, etag: string | null): Promise<Response> {
-    return this.#handle.conditionalGet(safeStoreKey(key), etag);
+    return this.#handle.conditionalGet(this.#readable(safeStoreKey(key)), etag);
   }
 
-  list(prefix: string): Promise<IListedObject[]> {
-    return this.#handle.list(safeStoreKey(prefix, { allowEmpty: true, allowTrailingSlash: true }));
+  async list(prefix: string): Promise<IListedObject[]> {
+    const listed = await this.#handle.list(this.#readable(safeStoreKey(prefix, { allowEmpty: true, allowTrailingSlash: true })));
+    return this.#grant.published ? listed.filter((o) => !isDraftKey(o.key)) : listed;
   }
 
   put(key: string, body: string | Uint8Array, meta: { contentType?: string; cacheControl?: string } = {}): Promise<Response> {
@@ -97,6 +110,12 @@ export class StoreCapabilityCore implements IStoreCapability {
   delete(key: string): Promise<Response> {
     this.#writable();
     return this.#handle.delete(safeStoreKey(key));
+  }
+
+  /** a published-only grant refuses a draft before any request is made */
+  #readable(key: string): string {
+    if (this.#grant.published && isDraftKey(key)) throw new CapabilityError(`store "${this.#grant.provider.name}": drafts are not granted`);
+    return key;
   }
 
   #writable(): void {

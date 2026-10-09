@@ -76,6 +76,15 @@ export const RECOMPOSE_MANIFEST_ENTRY = 'recompose.json';
 // marker of a REPLAYED request: the phase-2 isolate must use the reported modules and fail
 // clearly if they are missing — a second recompose request is forbidden (hop = 1)
 export const RECOMPOSED_HEADER = 'x-mosetta-recomposed';
+// Recomposition BY REFERENCE (ADR-0052): the site isolate answers the runner with the ids of the
+// catalog's modules it lacks for a page (JSON `{ ids }`), not with code — the runner takes them
+// from the public code store, composes the site anew with them and replays (hop = 1); it keeps
+// what was learned for the site until the code changes.
+export const RECOMPOSE_REFS_HEADER = 'x-mosetta-recompose-refs';
+/** the env field a site isolate learns its own map from: the module ids composed into it */
+export const COMPOSED_ENV = 'COMPOSED';
+/** the env field a site isolate learns the content generation its name carries from */
+export const CONTENT_GENERATION_ENV = 'CONTENT_GENERATION';
 
 export function isolateVerdict(isolate: IIsolateInstruction): IIsolateVerdict {
   return { isolate };

@@ -5,9 +5,9 @@ import type { IProvider } from '@mosetta/provider';
 import { PublishedPagesRepository } from '../PagesRepository';
 import { PatternRouter } from '../Router';
 import { languageOfPath } from '@mosetta/content/i18n';
-import { expandUnits, prefabAsPage, prefabLoader, unitsCacheSuffix } from '@mosetta/content/units';
+import { expandUnits, prefabAsPage, prefabLoader } from '@mosetta/content/units';
+import { referencesOfRoots, rootsEntryOf } from '@mosetta/content/roots';
 import type { IPrefabDoc, IUnitRef, IUnitSource, TUnitLoader } from '@mosetta/content/units';
-import { articleListsCacheSuffix, enrichArticleLists } from '@mosetta/content/articleLists';
 import type { IModuleTreeNodeDoc } from '@mosetta/content/units';
 import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
 import { artifactPath, closureHash, collectSsrRefs, compositionOf, isCssEntityId, isRuntimeSubstitutedId, resolveClosure } from './closure';
@@ -197,53 +197,50 @@ export class PageRenderStrategy implements IRouterStrategy {
       return wasHere ? respondVerdict({ status: 410, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=300' }, body: GONE_HTML }) : null;
     }
     const { route } = resolved;
-    const stored = await repo.doc(route.name, route.rev);
-    if (!stored) {
-      return respondVerdict({ status: 404, body: `page ${route.name}/${route.rev} not found` });
+    // THE SITE (ADR-0052): one isolate renders every live page of the project — it reads the
+    // published content itself (route, document, prefabs, article lists) and links the page's
+    // closure out of its own map. The router names the isolate and composes its map: the closure
+    // of everything the published site uses (`roots.json`), read off no document — except a page
+    // the roots do not know yet, whose own entry joins the set.
+    const roots = await repo.roots();
+    let root = roots.pages[route.name]?.root;
+    const unknownRefs: string[] = [];
+    if (!root) {
+      const stored = await repo.doc(route.name, route.rev);
+      if (!stored) {
+        return respondVerdict({ status: 404, body: `page ${route.name}/${route.rev} not found` });
+      }
+      const own = rootsEntryOf('pages', stored);
+      root = own.root;
+      unknownRefs.push(...own.refs);
     }
-    // LAYOUTS expand here, before the verdict: the isolate receives a plain tree, the cache key
-    // names every layout revision the render used (publishing the layout re-keys every page)
-    const expanded = await expandUnits(stored as unknown as IModuleTreeNodeDoc, unitLoader(repo, publicBase));
-    const { units } = expanded;
-    // article lists receive their entries here — the block never fetches from the browser
-    const page = await enrichArticleLists(expanded.doc, repo);
-
-    const fullId = ssrFullId(page.reference);
+    const fullId = ssrFullId(root);
     if (!fullId) {
       return respondVerdict({ status: 500, body: 'page root is not a component module' });
     }
-    // the document is an isolate-level constant, and the cache key carries the page REVISION:
-    // a revision is immutable, so the key is honest by construction, and publishing one page no
-    // longer evicts every other page's isolate (the key used to hold the whole collection version)
-
-    // SSR (epic stage 2): an effective-ssr page carries its module CLOSURE as map siblings —
-    // isolates cannot eval, code enters only through the map. Versions ship as a SUPERSET (every
-    // referenced version); the canonical one is picked at link time by the ssr module's
-    // mini-System with the same policy the client uses. Non-ssr pages keep the single-entry map.
-    const siblings: Record<string, IModuleRef> = {};
     const snap = await catalog;
-    const ssrRefs = collectSsrRefs(page);
-    if (ssrRefs.length) {
-      const closure = resolveClosure(ssrRefs, snap.graph)
-        .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id));
-      for (const id of closure) {
-        siblings[`${id}.js`] = { store: 'provider-public', path: artifactPath(id) };
-      }
+    // a module the catalog does not hold (a roots file older than the code) is not composed:
+    // the page that names it learns what is missing by recomposition, the site does not fail
+    const closure = resolveClosure([...referencesOfRoots(roots), ...unknownRefs], snap.graph)
+      .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id) && snap.catalog[id] !== undefined);
+    const siblings: Record<string, IModuleRef> = {};
+    for (const id of closure) {
+      siblings[`${id}.js`] = { store: 'provider-public', path: artifactPath(id) };
     }
+    // the isolate's name follows its contents: the engine, and the set by its entities' integrity
+    // (a dev rebuild changes bytes under unchanged ids) — a publish that brings a new block is a
+    // new set, hence a new isolate
+    const hashed = closure.map((id) => `${id}|${snap.catalog[id]?.integrity ?? ''}`);
+    const content = new ProviderManager(context.providers).pick('content', 'get');
     return isolateVerdict({
-      // what the page's article lists were given is part of what the render shows: a new article
-      // published elsewhere changes it, while the page's own revision stays
-      cacheId: `shell:${route.name}:${route.rev}${unitsCacheSuffix(units)}${articleListsCacheSuffix(page)}`,
+      cacheId: `site:${fullId}:${closureHash(hashed)}`,
       modules: { [ISOLATE_ENTRY_MODULE]: ssrRef(fullId), ...siblings },
-      // composition inputs instead of derivatives — catalog snapshot + doc; the isolate computes
-      // the closure/boot itself with the same pure function (agreement with the map is by
-      // construction). livereload is dev-BUILD knowledge (the prolog), not the verdict's. The
-      // ROUTE MATCH is not here: the isolate is a constant per cacheId while `{slug}` differs per
-      // request — the ssr module matches the page's own pattern against each request itself.
+      // the catalog snapshot (boot, slices, linking) and the content store the site reads — the
+      // runner grants it published-only (the isolate runs every block of the site)
       data: {
         PROVIDERS: [{ publicBase, modules: snap.entities }],
-        PAGE: page,
-        LANGUAGES: languages,
+        ...(content ? { CONTENT_PROVIDER: content.provider } : {}),
+        SITE: true,
       },
     });
   }

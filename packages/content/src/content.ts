@@ -12,3 +12,4 @@ export * from './articleLists';
 export * from './media';
 export * from './i18n';
 export * from './names';
+export * from './roots';

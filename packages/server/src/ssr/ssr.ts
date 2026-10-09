@@ -20,7 +20,9 @@ import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previe
 import { CONFIG_PATH, versionPath } from '@mosetta/content/paths';
 import { DEFAULT_LANGUAGES, languageOfPath, metaInLanguage, parseLanguages } from '@mosetta/content/i18n';
 import type { ILanguages } from '@mosetta/content/i18n';
-import { matchPattern, parsePattern } from '../Router';
+import { matchPattern, parsePattern, PatternRouter } from '../Router';
+import { PublishedPagesRepository } from '../PagesRepository';
+import { RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER } from '@mosetta/router/core';
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
 import type { IRouteMatch } from '@mosetta/core';
 import { contentPrefabLoader, expandUnits, prefabAsPage, prefabLoader, projectNamespaceOf } from '@mosetta/content/units';
@@ -113,6 +115,12 @@ export interface ISsrIsolateEnv {
   // the preview's content provider: the read key is propagated — the draft is re-read by a
   // SIGNED handle at the source key; the entry's shape is validated (composition data)
   readonly CONTENT_PROVIDER?: unknown;
+  /** THE SITE (ADR-0052): this isolate renders every live page of the project, reading content itself */
+  readonly SITE?: boolean;
+  /** the module ids composed into this isolate (the runner's word) — what a page lacks is asked for */
+  readonly COMPOSED?: readonly string[];
+  /** the content generation this isolate's name carries: what it reads is valid for its whole life */
+  readonly CONTENT_GENERATION?: string | null;
 }
 
 export interface ISsrModule {
@@ -145,60 +153,82 @@ const HARD_DEADLINE_MS = RENDER_TIMEOUT_MS + ABORT_DELAY_MS + 5_000;
 
 let warnedNoBoot = false; // once per isolate — dev-log noise, not a per-request alarm
 
-// Import the composed siblings (they self-register), instantiate every MODULE id through the
-// mini-System, publish the holder global (createAppContainer inside the app's Component reads
-// it — same well-known name the browser bootstrap uses) and fetch the styles manifest for css
-// links. Everything here is an ISOLATE constant (the closure — and for previews the version
-// policy and root, hashed into the cacheId — is fixed per isolate) — the caller memoizes at
-// module level. `versions`/`rootRef` come as PARAMETERS: live pages read them from env.PAGE,
-// previews from the per-request-fetched draft (same values on every request of one isolate).
-async function linkClosure(
+// The LINKER of an isolate: imports composed siblings (they self-register against the global
+// mini-System), instantiates every MODULE id through it, and publishes the holder global
+// (createAppContainer inside the app's Component reads it — the same well-known name the browser
+// bootstrap uses). One per isolate: a page's isolate links its closure once; the SITE isolate
+// (ADR-0052) links more as its pages need it — what was linked stays linked, a module is
+// imported and instantiated once. `versions` is the root's policy (the first page's, for a site:
+// one policy per project). Links run one after another (a site serves requests concurrently).
+class ClosureLinker {
+  private readonly system: MiniSystem;
+
+  private readonly imported = new Set<string>();
+
+  private readonly held = new Map<string, IHeldModule>();
+
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(binding: ISsrBinding, base: string, versions: unknown) {
+    // the binding's namespaces, keyed by NORMALIZED specifier (naming canon) — every composed
+    // version of a substituted package links against the same one
+    const substitutions = new Map<string, Record<string, unknown>>();
+    for (const [specifier, ns] of Object.entries(binding.substitutions)) {
+      substitutions.set(normalizeSpecifier(specifier), (ns ?? {}) as Record<string, unknown>);
+    }
+    this.system = new MiniSystem(base, versions, substitutions);
+    (globalThis as Record<string, unknown>).System = this.system;
+    (globalThis as Record<string, unknown>)[HOLDER] = {
+      getModule: (ref: string) => this.held.get(ref),
+    };
+  }
+
+  /** these ids linked (beside whatever was linked before), and the root's app among them */
+  link(ids: readonly string[], rootRef: unknown): Promise<ILinkedClosure> {
+    const run = this.queue.then(() => this.linkNow(ids, rootRef));
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async linkNow(ids: readonly string[], rootRef: unknown): Promise<ILinkedClosure> {
+    // the composed siblings register against the GLOBAL System on import (named registers).
+    // The specifier is built through a VARIABLE on purpose: a `./${name}` template would trigger
+    // esbuild's glob-import transform at grain-build time (a bundle-local map that cannot see the
+    // isolate's composed siblings) — an opaque expression stays a NATIVE runtime import, which the
+    // workerd module registry resolves (pinned by isolateSiblings).
+    for (const id of ids) {
+      if (this.imported.has(id)) continue;
+      const specifier = `./${id}.js`;
+      await import(specifier);
+      this.imported.add(id);
+    }
+    // instantiate the MODULES (deps instantiate transitively); a failed module carries its error
+    // as data — the client's error-boundary contract (useModule re-throws it per subtree)
+    for (const id of ids) {
+      if (id.startsWith(DEP_PREFIX) || this.held.has(id)) continue;
+      try {
+        const ns = await this.system.import(id);
+        this.held.set(id, { reference: id, module: (ns as { default?: unknown }).default });
+      } catch (e) {
+        this.held.set(id, { reference: id, error: e as Error });
+      }
+    }
+    const rootModule = typeof rootRef === 'string' ? this.held.get(rootRef)?.module : undefined;
+    const app = rootModule && typeof (rootModule as { Component?: unknown }).Component === 'function'
+      ? (rootModule as { Component: unknown })
+      : null;
+    // stylesheets are the SHELL's business: the head declares css for the whole styled
+    // non-lazy tree, not just the rendered closure — nothing to collect here
+    return { app };
+  }
+}
+
+/** a page's isolate: its closure linked once (the caller memoizes) */
+function linkClosure(
   binding: ISsrBinding,
   { base, ids, versions, rootRef }: { base: string; ids: readonly string[]; versions: unknown; rootRef: unknown },
 ): Promise<ILinkedClosure> {
-  // the binding's namespaces, keyed by NORMALIZED specifier (naming canon) — every composed
-  // version of a substituted package links against the same one
-  const substitutions = new Map<string, Record<string, unknown>>();
-  for (const [specifier, ns] of Object.entries(binding.substitutions)) {
-    substitutions.set(normalizeSpecifier(specifier), (ns ?? {}) as Record<string, unknown>);
-  }
-
-  const system = new MiniSystem(base, versions, substitutions);
-  (globalThis as Record<string, unknown>).System = system;
-  // the composed siblings register against the GLOBAL System on import (named registers).
-  // The specifier is built through a VARIABLE on purpose: a `./${name}` template would trigger
-  // esbuild's glob-import transform at grain-build time (a bundle-local map that cannot see the
-  // isolate's composed siblings) — an opaque expression stays a NATIVE runtime import, which the
-  // workerd module registry resolves (pinned by isolateSiblings).
-  for (const id of ids) {
-    const specifier = `./${id}.js`;
-    await import(specifier);
-  }
-
-  // instantiate the page's MODULES (deps instantiate transitively); a failed module carries its
-  // error as data — the client's error-boundary contract (useModule re-throws it per subtree)
-  const held = new Map<string, IHeldModule>();
-  const moduleIds = ids.filter((id) => !id.startsWith(DEP_PREFIX));
-  for (const id of moduleIds) {
-    try {
-      const ns = await system.import(id);
-      held.set(id, { reference: id, module: (ns as { default?: unknown }).default });
-    } catch (e) {
-      held.set(id, { reference: id, error: e as Error });
-    }
-  }
-  (globalThis as Record<string, unknown>)[HOLDER] = {
-    getModule: (ref: string) => held.get(ref),
-  };
-
-  const rootModule = typeof rootRef === 'string' ? held.get(rootRef)?.module : undefined;
-  const app = rootModule && typeof (rootModule as { Component?: unknown }).Component === 'function'
-    ? (rootModule as { Component: unknown })
-    : null;
-
-  // stylesheets are the SHELL's business now: the head declares css for the whole
-  // styled non-lazy tree, not just the rendered closure — nothing to collect here
-  return { app };
+  return new ClosureLinker(binding, base, versions).link(ids, rootRef);
 }
 
 // The page ENVELOPE — the stored doc enriched at render time (the doc itself stays
@@ -291,6 +321,77 @@ async function withBootTail(stream: ReadableStream, tail: () => string): Promise
 export function createSsrModule(binding: ISsrBinding): ISsrModule {
   // the linked closure is an isolate-level constant (env/data are fixed per cacheId) — link once
   let linked: Promise<ILinkedClosure> | null = null;
+  // THE SITE (ADR-0052): what the isolate keeps for as long as it lives — the published content
+  // it read (valid for the content generation its name carries) and the linker that links more
+  // as its pages need it
+  let siteRepo: PublishedPagesRepository | null = null;
+  let siteLinker: ClosureLinker | null = null;
+  const sitePages = new Map<string, Promise<IPage | null>>();
+  const siteRouter = new PatternRouter();
+  let sitePrefabs: ((unit: IUnitRef) => Promise<IUnitSource | null>) | null = null;
+
+  /** a page of the site as it renders: the document, its prefabs live, its article lists filled */
+  const sitePage = (repo: PublishedPagesRepository, base: string, name: string, rev: number, pinned: boolean): Promise<IPage | null> => {
+    const key = `${name}@${rev}`;
+    const kept = pinned ? sitePages.get(key) : undefined;
+    if (kept) return kept;
+    const made = (async (): Promise<IPage | null> => {
+      const stored = await repo.doc(name, rev);
+      if (!stored) return null;
+      const namespace = await repo.namespace();
+      sitePrefabs ??= prefabLoader(base);
+      const library = sitePrefabs;
+      const expanded = await expandUnits(stored as unknown as IModuleTreeNodeDoc, (unit) => (unit.namespace === namespace ? repo.prefab(unit.name) : library(unit)));
+      return await enrichArticleLists(expanded.doc, repo) as unknown as IPage;
+    })();
+    if (pinned) {
+      sitePages.set(key, made);
+      made.catch(() => sitePages.delete(key));
+    }
+    return made;
+  };
+
+  async function serveSite(
+    request: Request,
+    env: ISsrIsolateEnv,
+    base: string,
+    catalog: TCatalog,
+    linkIdsOf: (doc: IPage) => string[],
+    renderLive: (page: IPage, languages: ILanguages, link: (ids: readonly string[]) => Promise<ILinkedClosure>) => Promise<Response>,
+  ): Promise<Response> {
+    const contentProvider = parseProviders([env.CONTENT_PROVIDER], env as unknown as Record<string, unknown>)[0];
+    if (!contentProvider) return new Response('site: CONTENT_PROVIDER is not configured', { status: 500 });
+    const generation = typeof env.CONTENT_GENERATION === 'string' ? env.CONTENT_GENERATION : null;
+    siteRepo ??= new PublishedPagesRepository({ providers: [contentProvider], generation });
+    const repo = siteRepo;
+    await repo.refresh();
+    const url = new URL(request.url);
+    const [languages, routes] = await Promise.all([repo.languages(), repo.routes()]);
+    const routeUrl = new URL(url);
+    routeUrl.pathname = languageOfPath(url.pathname, languages).pathname;
+    const resolved = siteRouter.resolve(routes, routeUrl);
+    if (!resolved) return new Response('site: no page at this address', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+    const page = await sitePage(repo, base, resolved.route.name, resolved.route.rev, generation !== null);
+    if (!page) return new Response(`site: page ${resolved.route.name}/${resolved.route.rev} not found`, { status: 404 });
+    // what the page links that this isolate's map does not hold: asked of the runner by
+    // reference (ids of the catalog — it takes the code from the public store, composes the site
+    // anew with it and replays this request). A replayed request that still lacks something
+    // (an id with no artifact) renders without it: the nodes degrade, the page does not fail
+    const composed = new Set(Array.isArray(env.COMPOSED) ? env.COMPOSED : []);
+    const wanted = linkIdsOf(page);
+    const missing = wanted.filter((id) => !composed.has(id) && catalog[id] !== undefined);
+    if (missing.length && !request.headers.has(RECOMPOSED_HEADER)) {
+      return new Response(JSON.stringify({ ids: missing }), {
+        status: 409,
+        headers: { 'content-type': 'application/json; charset=utf-8', [RECOMPOSE_REFS_HEADER]: '1' },
+      });
+    }
+    const linkable = wanted.filter((id) => composed.has(id));
+    const pageMeta = page as { settings?: { versions?: unknown }; reference?: unknown };
+    siteLinker ??= new ClosureLinker(binding, base, pageMeta.settings?.versions);
+    const linker = siteLinker;
+    return renderLive(page, languages, () => linker.link(linkable, pageMeta.reference));
+  }
 
   return {
     async fetch(request: Request, env?: ISsrIsolateEnv): Promise<Response> {
@@ -367,11 +468,10 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         return { boot, slice: catalogSlice(doc, catalog) };
       };
 
-      // live page: the doc is an isolate-level constant (env), the collection version keys the cacheId
-      if (env?.PAGE && env.PREVIEW !== true) {
-        const page = env.PAGE;
+      // A LIVE page rendered — the html, or its document (ADR-0051): `link` links the page's
+      // closure and answers its root's app (a page's isolate links once, the site links more)
+      const renderLive = async (page: IPage, languages: ILanguages, link: (ids: readonly string[]) => Promise<ILinkedClosure>): Promise<Response> => {
         const { boot, slice } = bootOf(page);
-        const languages = env.LANGUAGES ?? DEFAULT_LANGUAGES;
         const url = new URL(request.url);
         const route = routeOf(page.pattern, url, languages);
         const lang = route.lang ?? languages.defaultLanguage;
@@ -407,8 +507,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           // SERVER RENDER (effective-ssr): link the closure, render Component into #root.
           // Failures — linking OR rendering — degrade to the empty shell (client renders).
           try {
-            const pageMeta = page as { settings?: { versions?: unknown }; reference?: unknown };
-            const closure = await (linked ??= linkClosure(binding, { base, ids: linkIds, versions: pageMeta.settings?.versions, rootRef: pageMeta.reference }));
+            const closure = await link(linkIds);
             // the render helper builds the Component element itself — same-envelope parity plus
             // the per-request head channel on the props
             return await render({
@@ -422,6 +521,20 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           }
         }
         return render(shellOf(false));
+      };
+
+      // THE SITE (ADR-0052): every live page of the project in one isolate — the published
+      // content read here (route, document, prefabs, article lists), the page's closure linked out
+      // of this isolate's own map; what the map lacks is asked of the runner BY REFERENCE
+      if (env?.SITE === true) {
+        return serveSite(request, env, base, catalog, linkIdsOf, renderLive);
+      }
+
+      // live page: the doc is an isolate-level constant (env), the collection version keys the cacheId
+      if (env?.PAGE && env.PREVIEW !== true) {
+        const page = env.PAGE;
+        const pageMeta = page as { settings?: { versions?: unknown }; reference?: unknown };
+        return renderLive(page, env.LANGUAGES ?? DEFAULT_LANGUAGES, (ids) => (linked ??= linkClosure(binding, { base, ids, versions: pageMeta.settings?.versions, rootRef: pageMeta.reference })));
       }
 
       // draft preview: fetched PER REQUEST from the content-private store — a draft

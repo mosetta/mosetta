@@ -5,6 +5,8 @@ import { DEFAULT_LANGUAGES, parseLanguages } from '@mosetta/content/i18n';
 import type { ILanguages } from '@mosetta/content/i18n';
 import type { IPublishedRoute } from '@mosetta/content/paths';
 import { contentPrefabLoader, projectNamespaceOf } from '@mosetta/content/units';
+import { EMPTY_ROOTS, parseRoots, ROOTS_PATH } from '@mosetta/content/roots';
+import type { IRootsFile } from '@mosetta/content/roots';
 import type { IUnitSource } from '@mosetta/content/units';
 import type { IPageMeta } from '@mosetta/content/articleLists';
 import { ProviderManager } from '@mosetta/provider';
@@ -47,19 +49,29 @@ export class PublishedPagesRepository {
 
   private readonly prefabs = new Map<string, Promise<IUnitSource | null>>();
 
+  private rootsFile: { at: number; file: IRootsFile } | null = null;
+
   /** the generation marker as last seen; null — none (everything is read anew) */
   private generation: { tag: string; at: number } | null = null;
 
-  constructor(opts: { providers: readonly IProvider[]; fetch?: typeof fetch; ttlMs?: number }) {
+  /** the generation the caller vouches for (an isolate named by it): never asked, never dropped */
+  private readonly pinned: string | null;
+
+  constructor(opts: { providers: readonly IProvider[]; fetch?: typeof fetch; ttlMs?: number; generation?: string | null }) {
     this.manager = new ProviderManager(opts.providers, opts.fetch);
     this.ttlMs = opts.ttlMs ?? 0;
+    this.pinned = opts.generation ?? null;
+    if (this.pinned !== null) this.generation = { tag: this.pinned, at: Date.now() };
   }
 
   /**
    * Asks whether the live site changed since the last request: the generation marker, conditionally.
-   * Changed, unreadable or absent → what was kept is dropped and read anew when asked.
+   * Changed, unreadable or absent → what was kept is dropped and read anew when asked. A pinned
+   * generation (the site isolate is named by it — ADR-0052) is not asked at all: for as long as
+   * the reader lives, the site it reads is that one.
    */
   async refresh(now = Date.now()): Promise<void> {
+    if (this.pinned !== null) return;
     const handle = this.manager.pick('content', 'conditionalGet');
     let tag: string | null = null;
     if (handle) {
@@ -80,6 +92,7 @@ export class PublishedPagesRepository {
     this.listing = null;
     this.goneListing = null;
     this.langs = null;
+    this.rootsFile = null;
     this.prefabs.clear();
     this.generation = tag === null ? null : { tag, at: now };
   }
@@ -131,6 +144,25 @@ export class PublishedPagesRepository {
   /** the project's languages (content `config.json`); unreadable → the single default, within the same TTL */
   async languages(now = Date.now()): Promise<ILanguages> {
     return (await this.config(now)).languages;
+  }
+
+  /**
+   * The project's roots (`roots.json`, ADR-0052): what every published page and prefab needs of
+   * the code — the site isolate's module set starts from it. Unreadable or absent → no entry
+   * (the set is learned by recomposition instead), within the same freshness as the routes.
+   */
+  async roots(now = Date.now()): Promise<IRootsFile> {
+    const cached = this.rootsFile;
+    if (this.fresh(cached, now)) return cached!.file;
+    const handle = this.manager.pick('content', 'get');
+    if (!handle) return EMPTY_ROOTS;
+    let file = cached?.file ?? EMPTY_ROOTS;
+    try {
+      const res = await handle.get(ROOTS_PATH);
+      file = res.ok ? parseRoots(await res.json()) : EMPTY_ROOTS;
+    } catch { /* store unreachable — the previous answer, same as routes() */ }
+    this.rootsFile = { at: now, file };
+    return file;
   }
 
   /** the project's own namespace (content `config.json`) — its prefabs come from its content; null — none */

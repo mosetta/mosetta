@@ -14,7 +14,8 @@
     "./units": "./src/units.ts",
     "./articleLists": "./src/articleLists.ts",
     "./media": "./src/media.ts",
-    "./i18n": "./src/i18n.ts"
+    "./i18n": "./src/i18n.ts",
+    "./roots": "./src/roots.ts"
   },
   "dependencies": {
     "@mosetta/core": "workspace:*",

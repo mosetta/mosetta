@@ -1,5 +1,6 @@
 import { parseContentPath, metaRejection, draftRejection, statusOf, publishedKeysFrom, IMMUTABLE } from '@mosetta/content/policy';
 import { GONE_PREFIX, PUBLISHED_PREFIX } from '@mosetta/content/paths';
+import { EMPTY_ROOTS, ROOTS_PATH, rootsEntryOf, withRootsEntry } from '@mosetta/content/roots';
 import type { ContentKind, IContentMeta } from '@mosetta/content';
 
 /**
@@ -82,6 +83,23 @@ async function publishedKeys(env: IContentEnv): Promise<string[]> {
 }
 
 /**
+ * The project's roots (ADR-0052), DERIVED from the live revisions on disk — the prod store keeps
+ * the file a publish writes, dev reads the truth anew (a publish is visible without a rebuild).
+ */
+async function derivedRoots(env: IContentEnv): Promise<unknown> {
+  let file = EMPTY_ROOTS;
+  for (const collection of ['pages', 'prefabs'] as const) {
+    for (const name of await entityNames(env, collection)) {
+      const meta = await readMeta(env, collection, name);
+      if (!meta || typeof meta.live !== 'number') continue;
+      const doc = await readJson<unknown>(bindingFor(env, collection), `${name}/versions/${meta.live}.json`);
+      if (doc) file = withRootsEntry(file, collection, name, rootsEntryOf(collection, doc));
+    }
+  }
+  return file;
+}
+
+/**
  * A single object of the `content` store: GET/PUT/DELETE with the revision policy. One shared
  * implementation for TWO URL surfaces — the legacy content channel `/__mosetta__/content/<rel>`
  * and the S3 entry `/__mosetta_s3__/content/<rel>`.
@@ -101,6 +119,11 @@ export async function contentObject(request: Request, rel: string, env: IContent
   if (rel.startsWith(PUBLISHED_PREFIX)) {
     if (request.method === 'PUT' || request.method === 'DELETE') return json({ derived: rel });
     return text(404, 'content: markers are derived from the metas here');
+  }
+  // the roots are derived here, like the publish markers: a write is accepted and changes nothing
+  if (rel === ROOTS_PATH) {
+    if (request.method === 'PUT' || request.method === 'DELETE') return json({ derived: rel });
+    return json(await derivedRoots(env));
   }
   // gone markers are the prod store's: dev accepts and forgets them — a deleted page is a 404 here
   if (rel.startsWith(GONE_PREFIX)) {
