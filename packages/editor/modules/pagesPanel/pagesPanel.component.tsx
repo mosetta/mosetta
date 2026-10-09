@@ -263,6 +263,32 @@ const NewDraftIcon = (
   </svg>
 );
 
+const EditIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M3 13l.8-3.2L10.6 3a1.4 1.4 0 0 1 2 0l.4.4a1.4 1.4 0 0 1 0 2L6.2 12.2 3 13z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinejoin="round" />
+    <path d="M9.6 4l2.4 2.4"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4" />
+  </svg>
+);
+
+const OpenOutIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M6.5 3.5H3.5v9h9V9.5M9 3.5h3.5V7M12.5 3.5L7.5 8.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round" />
+  </svg>
+);
+
 const DeleteIcon = (
   <svg viewBox="0 0 16 16"
        aria-hidden="true">
@@ -368,6 +394,62 @@ function useFittingTags(labels: readonly string[]): { ref: (el: HTMLDivElement |
   }, [el, width, key]);
   return { ref: setEl, shown };
 }
+
+/**
+ * A row's action with a glyph AND a word (the tree has the room): a button, or a link that opens
+ * in a new tab when `href` is given. Clicks never reach the row behind it.
+ */
+function RouteButton({ testId, action, tooltip, disabled, danger, href, icon, children, onClick }: {
+  testId: string;
+  action: string;
+  tooltip: string;
+  disabled?: boolean;
+  danger?: boolean;
+  href?: string;
+  icon: ReactNode;
+  children: ReactNode;
+  onClick?: () => void;
+}) {
+  const className = `pages-panel__route-button${danger ? ' pages-panel__route-button--danger' : ''}`;
+  if (href !== undefined) {
+    return (
+      <a className={className}
+         href={href}
+         target="_blank"
+         rel="noopener noreferrer"
+         data-test-id={testId}
+         data-action={action}
+         data-tooltip={tooltip}
+         onClick={(e) => e.stopPropagation()}>
+        {icon}
+        <span>{children}</span>
+      </a>
+    );
+  }
+  return (
+    <button type="button"
+            className={className}
+            data-test-id={testId}
+            data-action={action}
+            data-tooltip={tooltip}
+            disabled={disabled}
+            onClick={(e) => {
+              e.stopPropagation();
+              onClick?.();
+            }}>
+      {icon}
+      <span>{children}</span>
+    </button>
+  );
+}
+
+/** the address a version previews at: the page's own path with the version's token (no bridge) */
+function previewHrefOf(kind: ContentKind, pattern: string, name: string, token: string): string {
+  return `${pattern}?previewToken=${kind === 'prefabs' ? `prefab.${name}` : name}.${token}`;
+}
+
+/** a route an address can name: no parameters to fill in */
+const isConcreteRoute = (pattern: string): boolean => !pattern.includes('{');
 
 function ActionIcon({ testId, action, label, tooltip, disabled, onClick, children }: {
   testId: string;
@@ -513,12 +595,15 @@ interface IRouteItemProps {
 }
 
 /**
- * A route of the panel. The row OPENS the page — its live revision (read-only), or its newest
- * draft while nothing is published; the versions unfold one level down (a chevron on the left in
- * the tree, a button at the row's end in the compact list), and every version row opens that
- * version. Folded, the row still names its versions as tags: the live one, then drafts as far as
- * the row has room, then "…" (which unfolds). A tag opens its version too. The pages UNDER a page
- * stay in view — only a folder (a path without a page of its own) folds its branch.
+ * A route of the panel. In the TREE a click on the row unfolds its versions one level down (the
+ * chevron on the left does the same), and the canvas is reached by words: "Edit" on the row (the
+ * newest draft, else the live revision read-only), "Clone" and "Open" (a preview in a new tab) on
+ * every version row, "Open" on the row for the live page itself. In the COMPACT list — a picker —
+ * the row OPENS the page: its live revision, or its newest draft while nothing is published, and
+ * the versions sit behind a button at the row's end. Every version row opens that version. Folded,
+ * the row still names its versions as tags: the live one, then drafts as far as the row has room,
+ * then "…" (which unfolds). A tag opens its version too. The pages UNDER a page stay in view —
+ * only a folder (a path without a page of its own) folds its branch.
  */
 function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlighted, onToggle, onExpand, opener, registerEl }: IRouteItemProps) {
   const { entity, pattern } = route;
@@ -629,6 +714,21 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
     else if (tagDrafts.length > 0) opener.openDraft(entity.name, tagDrafts[0].id);
     else onExpand();
   };
+  /** EDIT: the newest draft when there is one, else the live revision (read-only) */
+  const editPage = (): void => {
+    if (tagDrafts.length > 0) opener.openDraft(entity.name, tagDrafts[0].id);
+    else if (live !== null) opener.openRevision(entity.name, live);
+  };
+  // the tree: a click on the row unfolds its versions (the chevron's job too); the compact list's
+  // row opens the page — it is a picker
+  const rowAction = tree ? onToggle : openPage;
+  const rowTooltip = tree
+    ? (expanded ? `Hide the versions of ${pattern}` : `Show every version of ${pattern} — its revisions and drafts`)
+    : live !== null
+      ? `Open ${pattern} in a canvas — its live revision r${live}, read-only`
+      : tagDrafts.length > 0
+        ? `Open ${pattern} in a canvas — its newest draft ${draftLabel(tagDrafts[0])}, for editing`
+        : `Show the versions of ${pattern}`;
 
   const removeError = remove.isError()
     ? remove.serverError.code
@@ -646,17 +746,13 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
            role="button"
            tabIndex={0}
            style={tree ? { paddingLeft: `${4 + depth * 18}px` } : undefined}
-           data-action="open-page"
-           data-tooltip={live !== null
-             ? `Open ${pattern} in a canvas — its live revision r${live}, read-only`
-             : tagDrafts.length > 0
-               ? `Open ${pattern} in a canvas — its newest draft ${draftLabel(tagDrafts[0])}, for editing`
-               : `Show the versions of ${pattern}`}
-           onClick={openPage}
+           data-action={tree ? 'toggle-versions' : 'open-page'}
+           data-tooltip={rowTooltip}
+           onClick={rowAction}
            onKeyDown={(e) => {
              if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                e.preventDefault();
-               openPage();
+               rowAction();
              }
            }}>
         {/* the tree: the chevron unfolds the page's VERSIONS one level down — a nesting of the
@@ -738,37 +834,51 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
             ) : null}
           </div>
         )}
-        {tree && !locked ? (
+        {tree ? (
           <span className="pages-panel__route-actions"
                 data-test-id="pages-route-actions">
-            {live !== null ? (
-              <button type="button"
-                      className="pages-panel__route-button"
-                      data-test-id="pages-route-new-draft"
-                      data-action="duplicate"
-                      data-tooltip={`New draft from r${live}, the live revision — it opens in the editor`}
-                      disabled={busy}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        createDraft.start!({ name: entity.name, fromRev: live, kind });
-                      }}>
-                {NewDraftIcon}
-                <span>New draft</span>
-              </button>
+            {live !== null || tagDrafts.length > 0 ? (
+              <RouteButton testId="pages-route-edit"
+                           action="edit"
+                           tooltip={tagDrafts.length > 0
+                             ? `Open the newest draft, ${draftLabel(tagDrafts[0])}, in a canvas for editing`
+                             : `Open r${live}, the live revision, in a canvas — read-only (make a new draft to change it)`}
+                           disabled={busy}
+                           icon={EditIcon}
+                           onClick={editPage}>
+                Edit
+              </RouteButton>
             ) : null}
-            <button type="button"
-                    className="pages-panel__route-button pages-panel__route-button--danger"
-                    data-test-id="pages-route-delete"
-                    data-action="delete-page"
-                    data-tooltip={`Delete the whole ${noun} with every revision and draft — asks to confirm first`}
-                    disabled={busy}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setConfirmingDelete(true);
-                    }}>
-              {DeleteIcon}
-              <span>Delete</span>
-            </button>
+            {live !== null && isConcreteRoute(pattern) && kind === 'pages' ? (
+              <RouteButton testId="pages-route-open"
+                           action="open-live"
+                           tooltip={`Open the live page ${pattern} in a new tab, as a reader sees it`}
+                           href={pattern}
+                           icon={OpenOutIcon}>
+                Open
+              </RouteButton>
+            ) : null}
+            {live !== null && !locked ? (
+              <RouteButton testId="pages-route-new-draft"
+                           action="duplicate"
+                           tooltip={`New draft from r${live}, the live revision — it opens in the editor`}
+                           disabled={busy}
+                           icon={NewDraftIcon}
+                           onClick={() => createDraft.start!({ name: entity.name, fromRev: live, kind })}>
+                New draft
+              </RouteButton>
+            ) : null}
+            {locked ? null : (
+              <RouteButton testId="pages-route-delete"
+                           action="delete-page"
+                           tooltip={`Delete the whole ${noun} with every revision and draft — asks to confirm first`}
+                           disabled={busy}
+                           danger
+                           icon={DeleteIcon}
+                           onClick={() => setConfirmingDelete(true)}>
+                Delete
+              </RouteButton>
+            )}
           </span>
         ) : null}
         {tree ? null : (
@@ -816,9 +926,28 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
                 ) : null}
                 <span className="pages-panel__row-note">{status}</span>
               </button>
-              {locked ? null : (
-                <span className="pages-panel__row-actions"
-                      data-test-id="pages-row-actions">
+              <span className="pages-panel__row-actions"
+                    data-test-id="pages-row-actions">
+                {locked || !tree ? null : (
+                  <RouteButton testId="pages-row-actions-duplicate"
+                               action="duplicate"
+                               tooltip={`Clone r${rev} into a new draft — it opens in a canvas for editing`}
+                               disabled={busy}
+                               icon={NewDraftIcon}
+                               onClick={() => createDraft.start!({ name: entity.name, fromRev: rev, kind })}>
+                    Clone
+                  </RouteButton>
+                )}
+                {tree ? (
+                  <RouteButton testId="pages-row-actions-open-new"
+                               action="open-new"
+                               tooltip={`Open r${rev} in a new tab, as a preview`}
+                               href={previewHrefOf(kind, pattern, entity.name, `r${rev}`)}
+                               icon={OpenOutIcon}>
+                    Open
+                  </RouteButton>
+                ) : null}
+                {locked || tree ? null : (
                   <ActionIcon testId="pages-row-actions-duplicate"
                               action="duplicate"
                               label={`New draft from r${rev}`}
@@ -827,8 +956,8 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
                               onClick={() => createDraft.start!({ name: entity.name, fromRev: rev, kind })}>
                     {NewDraftIcon}
                   </ActionIcon>
-                </span>
-              )}
+                )}
+              </span>
             </div>
           ))}
           {drafts.map((draft) => (
@@ -853,17 +982,40 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
               </button>
               <span className="pages-panel__row-actions"
                     data-test-id="pages-row-actions">
-                <ActionIcon testId="pages-row-actions-duplicate"
-                            action="duplicate"
-                            label="New draft from this draft"
-                            tooltip="New draft from this draft — a copy appears in this list"
-                            disabled={busy}
-                            onClick={() => {
-                              forkingRef.current = draft.id;
-                              loadForFork.start!({ name: entity.name, draftId: draft.id, kind });
-                            }}>
-                  {NewDraftIcon}
-                </ActionIcon>
+                {tree ? (
+                  <>
+                    <RouteButton testId="pages-row-actions-duplicate"
+                                 action="duplicate"
+                                 tooltip="Clone this draft — a copy appears in this list"
+                                 disabled={busy}
+                                 icon={NewDraftIcon}
+                                 onClick={() => {
+                                   forkingRef.current = draft.id;
+                                   loadForFork.start!({ name: entity.name, draftId: draft.id, kind });
+                                 }}>
+                      Clone
+                    </RouteButton>
+                    <RouteButton testId="pages-row-actions-open-new"
+                                 action="open-new"
+                                 tooltip={`Open the draft ${draftLabel(draft)} in a new tab, as a preview`}
+                                 href={previewHrefOf(kind, pattern, entity.name, draft.id)}
+                                 icon={OpenOutIcon}>
+                      Open
+                    </RouteButton>
+                  </>
+                ) : (
+                  <ActionIcon testId="pages-row-actions-duplicate"
+                              action="duplicate"
+                              label="New draft from this draft"
+                              tooltip="New draft from this draft — a copy appears in this list"
+                              disabled={busy}
+                              onClick={() => {
+                                forkingRef.current = draft.id;
+                                loadForFork.start!({ name: entity.name, draftId: draft.id, kind });
+                              }}>
+                    {NewDraftIcon}
+                  </ActionIcon>
+                )}
                 <ActionIcon testId="pages-row-actions-publish"
                             action="publish"
                             label="Publish this draft"

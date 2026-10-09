@@ -247,6 +247,34 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(dom.window.location.pathname, 'the list has its own address').toBe('/draft/pages');
   });
 
+  it('pages tree: a click on the row unfolds its versions; the canvas and the new tab are reached by words', async () => {
+    const row = () => q('[data-test-id="pages-tree"] [data-page="sandbox"] [data-action="toggle-versions"]');
+    expect(row(), 'in the tree the row toggles, it does not open').toBeTruthy();
+    expect(q('[data-page="sandbox"] [data-test-id="pages-expander"]'), 'folded at first').toBeNull();
+    click(row());
+    await until('the row unfolded its versions', () => q('[data-page="sandbox"] [data-test-id="pages-expander"]') !== null);
+    expect(q('[data-page="sandbox"] [data-action="toggle-versions"]').getAttribute('data-tooltip'), 'the row says what a click does now')
+      .toMatch(/^Hide the versions/);
+    // the row's own words: Edit (the canvas), Open (the live page in a new tab), New draft, Delete
+    const actions = q('[data-page="sandbox"] [data-test-id="pages-route-actions"]');
+    expect([...actions.querySelectorAll('[data-action]')].map((b) => `${b.getAttribute('data-action')}:${b.textContent}`))
+      .toEqual(['edit:Edit', 'open-live:Open', 'duplicate:New draft', 'delete-page:Delete']);
+    const live = actions.querySelector('[data-test-id="pages-route-open"]');
+    expect(live.tagName, 'the live page opens as a link').toBe('A');
+    expect(live.getAttribute('href'), 'at the page\'s own route').toBe('/sandbox');
+    expect(live.getAttribute('target')).toBe('_blank');
+    // a version row: Clone and Open (its preview in a new tab), as words too
+    const revision = q('[data-page="sandbox"] [data-test-id="pages-publish-row"][data-rev="1"]');
+    expect([...revision.querySelectorAll('[data-test-id="pages-row-actions"] [data-action]')].map((b) => `${b.getAttribute('data-action')}:${b.textContent}`))
+      .toEqual(['duplicate:Clone', 'open-new:Open']);
+    expect(revision.querySelector('[data-action="open-new"]').getAttribute('href'), 'the preview of that very revision')
+      .toBe('/sandbox?previewToken=sandbox.r1');
+    expect(revision.querySelector('[data-action="open-new"]').getAttribute('target')).toBe('_blank');
+    expect(q('[data-test-id="workbench-canvas"]'), 'nothing opened in a canvas along the way').toBeNull();
+    click(row());
+    await until('a second click folds them back', () => q('[data-page="sandbox"] [data-test-id="pages-expander"]') === null);
+  });
+
   it('duplicate of the published revision: the draft opens in the editor — a tab over the tree and the canvas', async () => {
     // duplicate on the publish row → createPageDraft (fresh random id) → the workspace opens the
     // returned doc in a fresh tab, the editor comes into view
@@ -273,6 +301,18 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the list is in view', () => view() === 'list');
     await expandRoute('sandbox');
     await until('the draft row is listed', () => q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="open"]`) !== null);
+    // the draft row too has its words: Clone, and Open as a preview in a new tab
+    const draftRow = q(`[data-page="sandbox"] [data-draft-id="${draftId}"]`);
+    expect([...draftRow.querySelectorAll('[data-test-id="pages-row-actions"] [data-action]')].map((b) => b.getAttribute('data-action')),
+      'the words first, the glyphs (publish, discard) after').toEqual(['duplicate', 'open-new', 'publish', 'delete']);
+    expect(draftRow.querySelector('[data-action="open-new"]').getAttribute('href')).toBe(`/sandbox?previewToken=sandbox.${draftId}`);
+    // "Edit" on the row opens the NEWEST draft — the one already open: its tab comes forward, no second tab
+    click(q('[data-page="sandbox"] [data-test-id="pages-route-edit"]'));
+    await until('Edit brought the editor into view', () => view() === 'editor');
+    expect(tabs().length, 'the same tab').toBe(1);
+    goPages();
+    await until('the list is back', () => view() === 'list');
+    await expandRoute('sandbox');
     click(q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="open"]`));
     await until('the editor is back in front', () => view() === 'editor');
     expect(tabs().length, 'the same tab, not a second one').toBe(1);
