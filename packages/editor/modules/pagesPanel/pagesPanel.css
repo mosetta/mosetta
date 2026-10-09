@@ -345,6 +345,16 @@ button.pages-panel__tag:hover {
   background: #f4f4f5;
 }
 
+/* a publication's name beside its revision tag */
+.pages-panel__row-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--mosetta-wb-font-sm);
+  color: #27272a;
+}
+
 .pages-panel__row-note {
   overflow: hidden;
   text-overflow: ellipsis;

@@ -165,6 +165,21 @@ describe('@mosetta/content model', () => {
     expect(transport.markers(), 'the frozen page still owns its route').toEqual(['pages/published/%2Fworkbench~workbench~1']);
   });
 
+  it('a draft is named by two words at birth; a publication keeps the name it was given', async () => {
+    const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
+    const repo = new ContentRepository(transport);
+    const first = await repo.create('pages', 'named', { ...page, id: 'named', pattern: '/named' });
+    expect((await repo.loadDraft('pages', 'named', first)).doc.title, 'words, not an id').toMatch(/^[a-z]+-[a-z]+$/);
+    const rev = await repo.publish('pages', 'named', first, '  Autumn launch ');
+    expect((await transport.read('pages/named/page.json')).names, 'trimmed, by revision').toEqual({ [String(rev)]: 'Autumn launch' });
+    // a copy of a named draft gets words of its own; publishing without a name adds none
+    const copy = await repo.forkDraft('pages', 'named', { ...page, id: 'named', pattern: '/named', title: 'kept-words' });
+    expect((await repo.loadDraft('pages', 'named', copy.id)).doc.title).not.toBe('kept-words');
+    const next = await repo.publish('pages', 'named', copy.id);
+    expect((await transport.read('pages/named/page.json')).names, 'the earlier name stays, the new revision has none').toEqual({ [String(rev)]: 'Autumn launch' });
+    expect(next).toBe(rev + 1);
+  });
+
   it('a FROZEN page answering for a subtree owns every address under it — the shell\'s own', async () => {
     const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
     const repo = new ContentRepository(transport);
@@ -252,7 +267,7 @@ describe('@mosetta/content model', () => {
     await rejects(() => repo.load('pages', 'home'), 'NO_REVISION'); // nothing published yet
 
     const opened = await repo.loadDraft('pages', 'home', firstId);
-    expect(opened.doc, 'the draft carries the doc + stamped working fields').toEqual({ ...page, seq: 1, createdAt: opened.doc.createdAt });
+    expect(opened.doc, 'the draft carries the doc + stamped working fields, named by two words').toEqual({ ...page, seq: 1, createdAt: opened.doc.createdAt, title: expect.stringMatching(/^[a-z]+-[a-z]+$/) });
 
     // the save is a CHAIN: seq must follow what is stored; a stale writer gets CONFLICT
     await repo.saveDraft('pages', 'home', firstId, { ...page, pattern: '/v2', seq: 2 });

@@ -21,6 +21,8 @@ export interface IContentMeta {
   readonly live: number | null;
   /** every published-ever version (stringified int key) → its status; exactly one is 'published' */
   readonly versions: Record<string, RevisionStatus>;
+  /** the names given at publish, by version — a publication may be called something */
+  readonly names?: Record<string, string>;
   /** prefabs only: what the prefab is a template of (previously encoded in the file name) */
   readonly type?: PrefabType;
   /**

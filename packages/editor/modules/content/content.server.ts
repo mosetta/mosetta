@@ -318,8 +318,10 @@ class ForkPageDraftAction extends ContentAction<TPageInput, { draftId: string; p
   }
 }
 
+type TPublishInput = TDraftInput & { title?: string };
+
 @DiServerAction(publishPageToken)
-class PublishPageAction extends ContentAction<TDraftInput, { live: number }> {
+class PublishPageAction extends ContentAction<TPublishInput, { live: number }> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
@@ -338,14 +340,14 @@ class PublishPageAction extends ContentAction<TDraftInput, { live: number }> {
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
-    return builder.object({ name: s.entityName, draftId: s.draftId, kind: s.contentKind.optional() });
+    return builder.object({ name: s.entityName, draftId: s.draftId, kind: s.contentKind.optional(), title: builder.string().max(80).optional() });
   }
 
   // publish is STRICT: what would go live must re-validate against the schema (the draft may have
   // been hand-edited on disk), every reference must exist in the catalog, and a page's route
   // pattern must be unique among the OTHER live pages. Validated in its PUBLISHED form: the working
   // fields (undo stacks, seq, …) are stripped by the publish itself.
-  protected async run({ name, draftId, kind = 'pages' }: TDraftInput) {
+  protected async run({ name, draftId, kind = 'pages', title }: TPublishInput) {
     const { doc: stored } = await this.content.loadDraft<object>(kind, name, draftId);
     const doc = publishedFormOf(stored);
     const issues: string[] = [];
@@ -368,7 +370,7 @@ class PublishPageAction extends ContentAction<TDraftInput, { live: number }> {
     }
 
     if (issues.length) throw new PublishValidationError(issues);
-    return { live: await this.content.publish(kind, name, draftId) };
+    return { live: await this.content.publish(kind, name, draftId, title) };
   }
 }
 

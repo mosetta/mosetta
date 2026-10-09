@@ -72,6 +72,15 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   const view = () => q('[data-test-id="workbench"]')?.getAttribute('data-view');
   const goPages = () => click(q('[data-test-id="workbench-nav-pages"]'));
   const openParam = () => new dom.window.URLSearchParams(dom.window.location.search).get('open') ?? '';
+  /** the tree header's words for a draft: its name of words from the file, else the id's first eight */
+  const shown = (page, id) => {
+    try {
+      const { title } = JSON.parse(fs.readFileSync(path.join(contentRoot, 'pages', page, 'drafts', `${id}.json`), 'utf8'));
+      return `${page} · ${title ?? id.slice(0, 8)}`;
+    } catch {
+      return `${page} · ${id.slice(0, 8)}`;
+    }
+  };
 
   /**
    * The pages view shows ROUTES; drafts and revisions live behind the versions button of the
@@ -252,7 +261,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(files.length, 'one draft file appeared').toBe(1);
     draftId = files[0].slice(0, -'.json'.length);
     draftFile = path.join(draftsDir, files[0]);
-    expect(rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`), 'treeView header shows page + draft id').toBe(true);
+    expect(rootEl.innerHTML.includes(shown('sandbox', draftId)), 'treeView header shows page + draft id').toBe(true);
     // the tab wears the ROUTE and the version, the address names the page and the draft
     await until('the tab wears the route and the draft', () => tabLabels()[0]?.startsWith('/sandbox · '));
     expect(dom.window.location.pathname).toBe('/draft/pages/sandbox');
@@ -1001,7 +1010,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     draftId = fresh.slice(0, -'.json'.length);
     draftFile = path.join(draftsDir, fresh);
     await until('the modal is gone', () => modal() === null);
-    await until('the tree header follows the new identity', () => rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
+    await until('the tree header follows the new identity', () => rootEl.innerHTML.includes(shown('sandbox', draftId)));
     const forked = JSON.parse(fs.readFileSync(draftFile, 'utf8'));
     expect(forked.seq, 'the fork restarts the write chain').toBe(1);
     expect(savedNode()?.settings?.text, 'my edit rode along into the forked draft').toBe('Mine after the clash');
@@ -1034,7 +1043,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(dom.window.document.querySelector('[data-test-id="conflict-rollback-button"]'));
     await until('the modal is gone', () => modal() === null);
     expect(q('[data-dirty]'), 'nothing left unsaved — the local edit was surrendered').toBeNull();
-    expect(rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`), 'same draft identity').toBe(true);
+    expect(rootEl.innerHTML.includes(shown('sandbox', draftId)), 'same draft identity').toBe(true);
     // the adopted doc IS the stored one, chain position included: the next edit continues it
     click(q('[data-node-id="node-1"]'));
     await until('the settings form shows the adopted content', () =>
@@ -1060,14 +1069,14 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`));
 
     await until('a SECOND tab appeared beside the first', () => tabs().length === 2);
-    await until('the tree follows the freshly opened draft', () => rootEl.innerHTML.includes(`sandbox · ${otherId.slice(0, 8)}`));
+    await until('the tree follows the freshly opened draft', () => rootEl.innerHTML.includes(shown('sandbox', otherId)));
     expect(q('[data-test-id="workbench-canvas"]:not([data-front]) [data-canvas="sandbox"]'),
       'the first canvas stays mounted behind the front one').toBeTruthy();
 
     // bring the FIRST tab forward — the tree follows back: a session per canvas, the one in
     // front speaks
     click(tabs()[0]);
-    await until('the tree follows back to the first canvas', () => rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
+    await until('the tree follows back to the first canvas', () => rootEl.innerHTML.includes(shown('sandbox', draftId)));
 
     // …and the address knows both open drafts — the reload story starts here
     await until('the address carries both tabs', () =>
@@ -1084,7 +1093,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       frontCanvas().querySelector(`[data-settings-form="node-1"][data-settings-draft="${draftId}"]`) !== null);
 
     click(tabs()[1]);
-    await until('the tree follows the second canvas', () => rootEl.innerHTML.includes(`sandbox · ${otherId.slice(0, 8)}`));
+    await until('the tree follows the second canvas', () => rootEl.innerHTML.includes(shown('sandbox', otherId)));
 
     // the inspector's hover, in the second canvas: the tree wears a pale wash on that row…
     await connectFakePreview([]);
@@ -1103,7 +1112,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // ONE blue block per workspace: back in the first canvas, it sees the anchor living in the
     // second and SURRENDERS its own blue selection
     click(tabs()[0]);
-    await until('the tree follows the first canvas back', () => rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
+    await until('the tree follows the first canvas back', () => rootEl.innerHTML.includes(shown('sandbox', draftId)));
     await until('its blue selection surrendered to the pick in the second', () => q('[data-node-id][data-selected]') === null);
   });
 
@@ -1120,7 +1129,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     // the first canvas still holds its own sandbox draft — nothing was evicted
     click(tabs()[0]);
-    await until('the first canvas still shows ITS draft', () => rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
+    await until('the first canvas still shows ITS draft', () => rootEl.innerHTML.includes(shown('sandbox', draftId)));
 
     // tidy: the extra tabs leave the story the way a user would take them out
     while (tabs().length > 1) {
@@ -1132,7 +1141,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the address sheds the closed tabs', () =>
       openParam().includes(`sandbox__${draftId}`) && !openParam().includes('meta__') && !openParam().includes(otherId));
     // the closed tabs' sessions RETIRE from the hub: the tree lands on the canvas that is left
-    await until('the tree follows the remaining canvas', () => rootEl.innerHTML.includes(`sandbox · ${draftId.slice(0, 8)}`));
+    await until('the tree follows the remaining canvas', () => rootEl.innerHTML.includes(shown('sandbox', draftId)));
   });
 
   it('publish: edited page went live', async () => {
@@ -1150,13 +1159,23 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     });
     watch.observe(panel, { attributes: true, attributeFilter: ['data-frozen'] });
     click(q(`[data-page="sandbox"] [data-draft-id="${draftId}"] [data-action="publish"]`));
+    // the dialog asks the publication's name: the draft's own words are offered, a name is typed
+    const dialog = () => dom.window.document.querySelector('[data-test-id="publish-modal"]');
+    await until('the publish dialog asked for a name', () => dialog() !== null);
+    const nameInput = dialog().querySelector('[data-test-id="publish-modal-title"]');
+    expect(nameInput.value, 'the draft\'s words are offered').toMatch(/^[a-z]+-[a-z]+$/);
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(nameInput, 'Autumn launch');
+    nameInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    click(dialog().querySelector('[data-test-id="publish-modal-confirm"]'));
     await until('the pages panel froze', () => froze || panel.hasAttribute('data-frozen'));
     watch.disconnect();
     await until('version 2 published in the UI', () =>
       q('[data-page="sandbox"] [data-rev="2"]')?.getAttribute('data-status') === 'published');
     await until('and it thawed with the refetched listing', () => q('[data-test-id="pages-panel"][data-frozen]') === null);
+    expect(dialog(), 'the dialog left with the publish').toBeNull();
+    expect(q('[data-page="sandbox"] [data-rev="2"] [data-test-id="pages-revision-name"]')?.textContent, 'the revision goes by its name').toBe('Autumn launch');
     const meta = JSON.parse(fs.readFileSync(path.join(contentRoot, 'pages', 'sandbox', 'page.json'), 'utf8'));
-    expect(meta, 'live flipped on disk').toEqual({ live: 2, versions: { 1: 'archived', 2: 'published' } });
+    expect(meta, 'live flipped on disk, the name with it').toEqual({ live: 2, versions: { 1: 'archived', 2: 'published' }, names: { 2: 'Autumn launch' } });
     expect(fs.existsSync(draftFile), 'the draft became a version — its file is gone').toBe(false);
     // the canvas that held the draft now shows the revision it became — read-only, so no
     // autosave can bring the published draft back
@@ -1304,16 +1323,23 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await expandRoute('sandbox');
     await until('the other draft row is listed', () => q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`) !== null);
     click(q(`[data-page="sandbox"] [data-draft-id="${otherId}"] [data-action="open"]`));
-    await until('the draft is in front', () => view() === 'editor' && rootEl.innerHTML.includes(`sandbox · ${otherId.slice(0, 8)}`));
+    await until('the draft is in front', () => view() === 'editor' && rootEl.innerHTML.includes(shown('sandbox', otherId)));
     const button = () => frontCanvas().querySelector('[data-test-id="canvas-publish-button"]');
     await until('the bar offers Publish, enabled once the draft is saved', () => button() !== null && !button().disabled);
     expect(frontCanvas().querySelector('[data-test-id="canvas-readonly-badge"]'), 'no read-only badge on a draft').toBeNull();
     click(button());
+    const dialog = () => dom.window.document.querySelector('[data-test-id="publish-modal"]');
+    await until('the bar asks the publication\'s name too', () => dialog() !== null);
+    const offered = dialog().querySelector('[data-test-id="publish-modal-title"]').value;
+    expect(offered, 'the draft\'s words are offered').toMatch(/^[a-z]+-[a-z]+$/);
+    click(dialog().querySelector('[data-test-id="publish-modal-confirm"]'));
     await until('the canvas reopened the draft as the published revision', () => rootEl.innerHTML.includes('published r3 — read-only'));
+    expect(dialog(), 'the dialog left with the publish').toBeNull();
     expect(button(), 'nothing to publish on a revision').toBeNull();
     await until('a notice said so', () => dom.window.document.body.textContent.includes('Published as r3'));
     const meta = JSON.parse(fs.readFileSync(path.join(contentRoot, 'pages', 'sandbox', 'page.json'), 'utf8'));
     expect(meta.live, 'live flipped on disk').toBe(3);
+    expect(meta.names[3], 'named by the offered words').toBe(offered);
     expect(fs.existsSync(path.join(contentRoot, 'pages', 'sandbox', 'drafts', `${otherId}.json`)), 'the draft became the version').toBe(false);
     click(tabs()[0].querySelector('[data-test-id="workbench-tab-close"]'));
     await until('the tab closed', () => tabs().length === 0);

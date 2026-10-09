@@ -83,7 +83,7 @@ export const forkPageDraftToken = new ServerActionToken<
 >({ actionName: 'forkPageDraft', serverModuleName: 'content', invalidates: ['pages'] });
 
 export const publishPageToken = new ServerActionToken<
-  { name: string; draftId: string } & IKindInput,
+  { name: string; draftId: string; title?: string } & IKindInput,
   ContentActionResult<{ live: number }>
 >({ actionName: 'publishPage', serverModuleName: 'content', invalidates: ['pages'] });
 

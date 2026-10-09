@@ -1,0 +1,109 @@
+/* the publish dialog: a fixed overlay — asked from a list row or from the canvas bar alike */
+.publish-modal__overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+  background: rgb(24 24 27 / 35%);
+}
+
+.publish-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(440px, calc(100vw - 32px));
+  padding: 14px 16px 16px;
+  border-radius: 8px;
+  font: var(--mosetta-wb-font, 14px)/1.45 ui-sans-serif, system-ui, sans-serif;
+  color: #27272a;
+  background: #fff;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 25%);
+}
+
+.publish-modal__title {
+  font-size: calc(var(--mosetta-wb-font, 14px) + 2px);
+  font-weight: 600;
+  color: #18181b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.publish-modal__text {
+  color: #52525b;
+}
+
+.publish-modal__label {
+  margin-top: 4px;
+  font-size: var(--mosetta-wb-font-xs, 12px);
+  font-weight: 500;
+  color: #71717a;
+}
+
+.publish-modal__input {
+  height: calc(var(--mosetta-wb-icon-box, 24px) + 6px);
+  padding: 0 10px;
+  border: 1px solid #d4d4d8;
+  border-radius: 6px;
+  font: inherit;
+  outline: none;
+}
+
+.publish-modal__input:focus {
+  border-color: #2563eb;
+}
+
+.publish-modal__hint {
+  font-size: var(--mosetta-wb-font-xs, 12px);
+  color: #a1a1aa;
+}
+
+.publish-modal__error {
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: var(--mosetta-wb-font-sm, 13px);
+  color: #b91c1c;
+  background: #fef2f2;
+  white-space: pre-wrap;
+}
+
+.publish-modal__buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.publish-modal__button {
+  height: calc(var(--mosetta-wb-icon-box, 24px) + 4px);
+  padding: 0 12px;
+  border: 1px solid #d4d4d8;
+  border-radius: 6px;
+  font: inherit;
+  color: #27272a;
+  background: #fff;
+  cursor: pointer;
+}
+
+.publish-modal__button:hover {
+  background: #f4f4f5;
+}
+
+.publish-modal__button--primary {
+  border-color: #2563eb;
+  color: #fff;
+  background: #2563eb;
+}
+
+.publish-modal__button--primary:hover {
+  border-color: #1d4ed8;
+  background: #1d4ed8;
+}
+
+.publish-modal__button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

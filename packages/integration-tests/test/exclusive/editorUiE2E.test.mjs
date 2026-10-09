@@ -200,10 +200,17 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     const btn = rootEl.querySelector('[data-page="seed"] [data-draft-id="seed-work1"] [data-action="publish"]');
     expect(btn, 'publish button present on the draft row').toBeTruthy();
     btn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    // the dialog asks the publication's name; a seeded draft has no words of its own — its id's start is offered
+    await until('the publish dialog opened', () => dom.window.document.querySelector('[data-test-id="publish-modal"]') !== null);
+    const nameInput = dom.window.document.querySelector('[data-test-id="publish-modal-title"]');
+    expect(nameInput.value).toBe('seed-wor');
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(nameInput, 'First words');
+    nameInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    dom.window.document.querySelector('[data-test-id="publish-modal-confirm"]').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
 
     await until('list refetched with version 2 live', () => status('2') === 'published' && status('1') === 'archived');
     const metaOnDisk = JSON.parse(fs.readFileSync(path.join(contentRoot, 'pages', 'seed', 'page.json'), 'utf8'));
-    expect(metaOnDisk, 'revision flipped on disk').toEqual({ live: 2, versions: { 1: 'archived', 2: 'published' } });
+    expect(metaOnDisk, 'revision flipped on disk, named').toEqual({ live: 2, versions: { 1: 'archived', 2: 'published' }, names: { 2: 'First words' } });
     const published = JSON.parse(fs.readFileSync(path.join(contentRoot, 'pages', 'seed', 'versions', '2.json'), 'utf8'));
     expect('seq' in published || 'createdAt' in published, 'the published version is pure content').toBe(false);
     expect(fs.existsSync(path.join(contentRoot, 'pages', 'seed', 'drafts', 'seed-work1.json')), 'the draft became the version').toBe(false);

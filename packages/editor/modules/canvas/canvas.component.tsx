@@ -21,7 +21,8 @@ import { DEFAULT_SLOT, editingSessionHubOf, findNodeDoc, IInsertionPoint, IModul
 import type { ContentKind } from '@mosetta/content';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/client';
-import { publishPageToken } from '../content/contentCommon';
+import { listPagesToken, publishPageToken } from '../content/contentCommon';
+import { PublishModal } from '../content/publishModal';
 import '../content/workbenchScale.css';
 import './canvas.css';
 import { useCanvasEditingSession } from '../content/useEditingSession';
@@ -1132,6 +1133,14 @@ function Canvas() {
   const hub = editingSessionHubOf(workbenchDi);
   const publish = useServerAction({ token: publishPageToken, start: EServerActionStart.START_MANUAL });
   const publishingRef = useRef<{ name: string; draftId: string; kind: ContentKind } | null>(null);
+  // the dialog that names the publication; the listing (the pages views' cache entry) says which
+  // revision this one replaces
+  const [publishAsk, setPublishAsk] = useState(false);
+  const [publishError, setPublishError] = useState<string | null>(null);
+  const listing = useServerAction({ token: listPagesToken, input: { kind: state.kind } });
+  const liveOfPage = listing.isSuccess() && listing.serverData.ok
+    ? listing.serverData.pages.find((page) => page.name === state.pageName)?.meta.live ?? null
+    : null;
   useEffect(() => {
     const asked = publishingRef.current;
     if (!asked || publish.isLoading()) return;
@@ -1144,9 +1153,11 @@ function Canvas() {
         if (st.kind === asked.kind && st.pageName === asked.name && st.draftId === asked.draftId && st.doc) s.openRevision(asked.name, live, st.doc, asked.kind);
       }
       notices?.show('publish', `Published as r${live}`);
+      setPublishAsk(false);
     } else {
       const code = publish.isError() ? publish.serverError.code : publish.isSuccess() && !publish.serverData.ok ? publish.serverData.code : 'unknown';
-      notices?.show('publish', `Publishing failed: ${code}`);
+      const issues = publish.isSuccess() && !publish.serverData.ok ? publish.serverData.issues ?? [] : [];
+      setPublishError([code, ...issues].join('\n'));
     }
   }, [publish]);
   // the standing controls of the page's blocks, a button each in the bar; one card open at a time
@@ -1440,9 +1451,8 @@ function Canvas() {
                      busy: publishingRef.current !== null && publish.isLoading(),
                      dirty: state.dirty,
                      onPublish: () => {
-                       if (state.draftId === null || state.pageName === null) return;
-                       publishingRef.current = { name: state.pageName, draftId: state.draftId, kind: state.kind };
-                       publish.start!({ name: state.pageName, draftId: state.draftId, kind: state.kind });
+                       setPublishError(null);
+                       setPublishAsk(true);
                      },
                    } : null}
                    onShare={() => {
@@ -1591,6 +1601,22 @@ function Canvas() {
             <InsertPopover session={session}
                            point={point}
                            placement={insertPlacement} />
+          ) : null}
+          {publishAsk && state.draftId !== null && state.pageName !== null && typeof document !== 'undefined' ? (
+            <PublishModal host={document}
+                          noun={state.kind === 'prefabs' ? 'prefab' : 'page'}
+                          route={state.kind === 'prefabs' ? state.pageName : pattern}
+                          suggested={(state.doc as { title?: string } | null)?.title ?? state.draftId.slice(0, 8)}
+                          live={liveOfPage}
+                          publishing={publishingRef.current !== null && publish.isLoading()}
+                          error={publishError}
+                          onCancel={() => setPublishAsk(false)}
+                          onConfirm={(title) => {
+                            if (state.draftId === null || state.pageName === null) return;
+                            setPublishError(null);
+                            publishingRef.current = { name: state.pageName, draftId: state.draftId, kind: state.kind };
+                            publish.start!({ name: state.pageName, draftId: state.draftId, kind: state.kind, title });
+                          }} />
           ) : null}
           {showSettings && selectedNode && (selectedNode.id !== state.doc?.id || pageSettingsOpen) ? (
             <SettingsPopover session={session}

@@ -29,6 +29,7 @@ import { useEditingSession } from '../content/useEditingSession';
 import { TooltipHost } from '../content/tooltips';
 import { SearchField } from '../content/searchField';
 import { noticesOf } from '../content/editingNotices';
+import { PublishModal } from '../content/publishModal';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
 import { fittingTags, groupKeyOf, IPathMatch, nameFromPattern, rankPaths } from './pagesSearch';
 import { buildRouteTree, IRouteTreeNode } from './routeTree';
@@ -559,6 +560,8 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, hasChildren, fold
   const [deleteArmed, setDeleteArmed] = useState<string | null>(null);
   /** the whole page is deleted through a confirmation dialog that shows what goes */
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  /** the draft being published — the dialog asks the publication's name first */
+  const [publishingDraft, setPublishingDraft] = useState<IPageDraftListItem | null>(null);
   /** duplicating a draft loads its doc first — this remembers which duplicate is in flight */
   const forkingRef = useRef<string | null>(null);
   /** the draft a discard or a publish is about — the canvases holding it let go when it lands */
@@ -600,6 +603,7 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, hasChildren, fold
     if (!retiringRef.current || !publish.isSuccess() || !publish.serverData.ok) return;
     opener.retireDraft(entity.name, retiringRef.current, publish.serverData.live);
     retiringRef.current = null;
+    setPublishingDraft(null);
   }, [publish]);
 
   const { revisions, drafts } = versionsOf(entity);
@@ -784,6 +788,10 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, hasChildren, fold
                         : `Open r${rev}, an earlier revision, in a canvas — read-only (make a new draft from it to bring it back)`}
                       onClick={() => opener.openRevision(entity.name, rev)}>
                 <span className={`pages-panel__tag pages-panel__tag--${status}`}>r{rev}</span>
+                {entity.meta.names?.[String(rev)] ? (
+                  <span className="pages-panel__row-name"
+                        data-test-id="pages-revision-name">{entity.meta.names[String(rev)]}</span>
+                ) : null}
                 <span className="pages-panel__row-note">{status}</span>
               </button>
               {locked ? null : (
@@ -841,10 +849,7 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, hasChildren, fold
                               ? `Publish this draft — it becomes the live revision in place of r${live}`
                               : 'Publish this draft — it becomes the live revision'}
                             disabled={busy}
-                            onClick={() => {
-                              retiringRef.current = draft.id;
-                              publish.start!({ name: entity.name, draftId: draft.id, kind });
-                            }}>
+                            onClick={() => setPublishingDraft(draft)}>
                   {PublishIcon}
                 </ActionIcon>
                 <ActionIcon testId="pages-row-actions-delete"
@@ -903,6 +908,24 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, hasChildren, fold
             </div>
           )}
         </div>
+      ) : null}
+      {publishingDraft && itemEl ? (
+        <PublishModal host={itemEl.ownerDocument}
+                      noun={noun}
+                      route={pattern}
+                      suggested={publishingDraft.title ?? publishingDraft.id.slice(0, 8)}
+                      live={live}
+                      publishing={publish.isLoading()}
+                      error={publish.isError()
+                        ? publish.serverError.code
+                        : publish.isSuccess() && !publish.serverData.ok && retiringRef.current === null
+                          ? [publish.serverData.code, ...(publish.serverData.issues ?? [])].join('\n')
+                          : null}
+                      onCancel={() => setPublishingDraft(null)}
+                      onConfirm={(title) => {
+                        retiringRef.current = publishingDraft.id;
+                        publish.start!({ name: entity.name, draftId: publishingDraft.id, kind, title });
+                      }} />
       ) : null}
       {confirmingDelete && itemEl ? (
         <DeletePageModal host={itemEl.ownerDocument}

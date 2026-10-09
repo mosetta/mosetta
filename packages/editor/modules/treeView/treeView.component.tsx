@@ -427,7 +427,7 @@ function TreeView() {
         <div className="tree-view__header">
           <span data-edited-page={state.pageName}
                 data-edited-kind={state.kind}>
-            {state.kind === 'prefabs' ? 'prefab ' : ''}{state.pageName} · {readOnly ? `r${state.revision}` : state.draftId?.slice(0, 8)}
+            {state.kind === 'prefabs' ? 'prefab ' : ''}{state.pageName} · {readOnly ? `r${state.revision}` : (state.doc as { title?: string }).title ?? state.draftId?.slice(0, 8)}
           </span>
           {state.dirty && <span className="tree-view__dirty"
                                 data-dirty

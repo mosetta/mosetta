@@ -21,6 +21,7 @@ import {
 import { draftPath, draftsPrefix, entityPath, GENERATION_PATH, goneKey, listPrefix, metaPath, parsePublishedKey, PUBLISHED_PREFIX, publishedKey, underFrozenRoute, versionPath } from './paths';
 import { CONTENT_TRANSPORT_TOKEN, ContentTransportError } from './transport';
 import { draftRejection } from './policy';
+import { draftTitleOf, revisionTitleOf } from './names';
 // import type: the name sits in a DECORATED signature — emitDecoratorMetadata under
 // isolatedModules refuses a value-import there (TS1272); di uses explicit tokens, no metadata
 import type { IContentTransport } from './transport';
@@ -171,7 +172,8 @@ export class ContentRepository {
    * draft is deleted — it has become a version. Working fields (seq, undo stacks, …) are stripped:
    * a published version is pure content.
    */
-  async publish(kind: ContentKind, name: string, draftId: string): Promise<number> {
+  /** the draft becomes the next revision; `title` — the name the publication goes by, if any */
+  async publish(kind: ContentKind, name: string, draftId: string, title?: string): Promise<number> {
     const meta = await this.requireUnlocked(kind, name);
     const { doc } = await this.loadDraft(kind, name, draftId);
     if (kind === 'pages') await this.refuseFrozenRoute(name, (doc as { pattern?: unknown }).pattern);
@@ -181,7 +183,9 @@ export class ContentRepository {
     await this.transport.write(versionPath(kind, name, rev), publishedFormOf(doc as object));
     const versions: Record<string, RevisionStatus> = { ...meta.versions, [String(rev)]: 'published' };
     if (meta.live != null && meta.live !== rev) versions[String(meta.live)] = 'archived';
-    await this.transport.write(metaPath(kind, name), { ...meta, live: rev, versions });
+    const named = revisionTitleOf(title);
+    const names = named ? { ...meta.names, [String(rev)]: named } : meta.names;
+    await this.transport.write(metaPath(kind, name), { ...meta, live: rev, versions, ...(names ? { names } : {}) });
     await this.transport.delete(draftPath(kind, name, draftId));
     if (kind === 'pages') {
       const { pattern } = doc as { pattern?: unknown };
@@ -288,10 +292,14 @@ export class ContentRepository {
     return this.putDraft(kind, name, doc).then(({ id }) => id);
   }
 
-  /** stamps a fresh identity and chain start (random id — creation needs no coordination) */
+  /**
+   * Stamps a fresh identity and chain start (random id — creation needs no coordination), and a
+   * NAME of two words drawn from the id: a draft is known by words, never by its id (a copy of a
+   * named draft gets words of its own, so two drafts never go by the same ones by accident)
+   */
   private async putDraft(kind: ContentKind, name: string, doc: object): Promise<{ id: string; doc: unknown }> {
     const id = crypto.randomUUID();
-    const stamped = { ...doc, seq: 1, createdAt: new Date().toISOString() };
+    const stamped = { ...doc, seq: 1, createdAt: new Date().toISOString(), title: draftTitleOf(id) };
     await this.transport.write(draftPath(kind, name, id), stamped);
     return { id, doc: stamped };
   }
