@@ -1287,8 +1287,12 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   });
 
   it('closing the last tab is not a dead end: the list takes its place, the address forgets the tab', async () => {
+    // a picker open over the editor leaves with it
+    click(q('[data-test-id="workbench-tab-new"]'));
+    await until('the picker is open', () => q('[data-test-id="workbench-picker"]') !== null);
     click(tabs()[0].querySelector('[data-test-id="workbench-tab-close"]'));
     await until('no tab is left', () => tabs().length === 0);
+    expect(q('[data-test-id="workbench-picker"]'), 'the picker closed with the editor').toBeNull();
     await until('the list took the editor\'s place', () => view() === 'list' && dom.window.location.pathname === '/draft/pages');
     expect(openParam(), 'nothing open — the parameter left the address').toBe('');
     expect(q('[data-test-id="workbench-blank"]'), 'the empty desk offers the pages, should one return to it').toBeTruthy();

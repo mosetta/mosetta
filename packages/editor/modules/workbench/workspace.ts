@@ -374,6 +374,8 @@ export class AddressWorkspace extends Workspace {
       this.front = next?.id ?? null;
       if (this.view.view === 'editor') {
         this.view = next ? { view: 'editor', ...this.docOf(next) } : { view: 'list', kind: closed.wanted.kind };
+        // the editor left with its last tab: the picker over it has nothing to stand on
+        if (!next) this.picker = null;
       }
       if (next) this.focusFront();
     }
