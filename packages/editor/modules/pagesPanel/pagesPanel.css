@@ -596,6 +596,12 @@ button.pages-panel__tag:hover {
   cursor: pointer;
 }
 
+.pages-panel__button:hover {
+  background: #f4f4f5;
+}
+
+/* the coloured buttons come AFTER the plain hover: the same specificity, the later rule wins —
+   the plain hover painted the primary one grey under white words */
 .pages-panel__button--primary {
   border-color: #2563eb;
   color: #fff;
@@ -605,10 +611,6 @@ button.pages-panel__tag:hover {
 .pages-panel__button--primary:hover {
   border-color: #1d4ed8;
   background: #1d4ed8;
-}
-
-.pages-panel__button:hover {
-  background: #f4f4f5;
 }
 
 .pages-panel__button--danger {
