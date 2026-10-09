@@ -271,8 +271,14 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily, read
           </button>
         ) : <span className="tree-view__fold tree-view__fold--none"
                   aria-hidden="true" />}
-        <span className="tree-view__label">
-          {node.id === doc.id ? `${doc.id} (root)` : shortName(node.reference)}
+        {/* the root reads like every other row — by its block, not by its id: a prefab's root is
+            its preview frame (its blocks go where the prefab is placed), and a node id there
+            (`cta-frame`) looked like a block that does not exist */}
+        <span className="tree-view__label"
+              data-tooltip={node.id === doc.id && state.kind === 'prefabs'
+                ? 'The prefab’s frame: it previews the blocks here; on a page, only the blocks are placed'
+                : undefined}>
+          {node.id === doc.id ? `${shortName(node.reference)} (root)` : shortName(node.reference)}
         </span>
         {node.id !== doc.id && !movingId && !readOnly && (
           <span className="tree-view__row-actions">
