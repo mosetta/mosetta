@@ -102,10 +102,25 @@ export class DevContentTransport implements IContentTransport {
     return (await (await this.handle('list')).list(prefix)).map((o) => o.key).sort();
   }
 
+  /**
+   * A draft file by its path, or a whole ENTITY FOLDER. Two kinds of store answer the folder:
+   * dev's disk removes the directory with everything in it (and refuses its files one by one —
+   * metas and versions are immutable there), while an S3 store has no folders — only keys under
+   * a prefix — and answers a missing key with 204, deleting nothing (the page stayed in the
+   * production store with every file it had). So: the folder path first, then whatever is still
+   * listed under it, object by object — nothing on a disk, every file on S3.
+   */
   async delete(path: string): Promise<void> {
-    const res = await (await this.handle('delete')).delete(path);
+    await this.deleteKey(path);
+    if (path.endsWith('.json')) return;
+    const left = await (await this.handle('list')).list(`${path}/`);
+    for (const object of left) await this.deleteKey(object.key);
+  }
+
+  private async deleteKey(key: string): Promise<void> {
+    const res = await (await this.handle('delete')).delete(key);
     if (res.status === 404) return; // already gone — deletion is idempotent
-    if (!res.ok) throw new ContentTransportError(res.status, `content delete ${path} failed: ${res.status} ${await res.text()}`);
+    if (!res.ok) throw new ContentTransportError(res.status, `content delete ${key} failed: ${res.status} ${await res.text()}`);
     await res.arrayBuffer();
   }
 
