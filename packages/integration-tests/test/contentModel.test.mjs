@@ -165,6 +165,25 @@ describe('@mosetta/content model', () => {
     expect(transport.markers(), 'the frozen page still owns its route').toEqual(['pages/published/%2Fworkbench~workbench~1']);
   });
 
+  it('a FROZEN page answering for a subtree owns every address under it — the shell\'s own', async () => {
+    const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
+    const repo = new ContentRepository(transport);
+    const shell = { ...page, id: 'workbench', pattern: '/workbench/{...rest}' };
+    await repo.publish('pages', 'workbench', await repo.create('pages', 'workbench', shell));
+    const meta = await transport.read('pages/workbench/page.json');
+    await transport.write('pages/workbench/page.json', { ...meta, locked: true });
+    // a literal under the base would stand in front of the shell (a literal beats a rest)
+    for (const [i, taken] of ['/workbench/pages', '/workbench/pages/home', '/workbench/{x}'].entries()) {
+      const name = `squatter${i}`;
+      const draft = await repo.create('pages', name, { ...page, id: name, pattern: taken });
+      await rejects(() => repo.publish('pages', name, draft), 'LOCKED');
+    }
+    // beside it is fine
+    const beside = await repo.create('pages', 'beside', { ...page, id: 'beside', pattern: '/workbenchx' });
+    await repo.publish('pages', 'beside', beside);
+    expect(transport.markers().some((k) => k.includes('~beside~')), 'a neighbour publishes freely').toBe(true);
+  });
+
   it('a page deleted while LIVE leaves its route gone; publishing there again brings it back', async () => {
     const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
     const repo = new ContentRepository(transport);

@@ -18,7 +18,7 @@ import {
   publishedFormOf,
   RevisionStatus,
 } from './model';
-import { draftPath, draftsPrefix, entityPath, GENERATION_PATH, goneKey, listPrefix, metaPath, parsePublishedKey, PUBLISHED_PREFIX, publishedKey, versionPath } from './paths';
+import { draftPath, draftsPrefix, entityPath, GENERATION_PATH, goneKey, listPrefix, metaPath, parsePublishedKey, PUBLISHED_PREFIX, publishedKey, underFrozenRoute, versionPath } from './paths';
 import { CONTENT_TRANSPORT_TOKEN, ContentTransportError } from './transport';
 import { draftRejection } from './policy';
 // import type: the name sits in a DECORATED signature — emitDecoratorMetadata under
@@ -262,12 +262,15 @@ export class ContentRepository {
     return meta;
   }
 
-  /** a frozen page's route is its own: another page publishing under it would take its place */
+  /**
+   * A frozen page's route is its own: another page publishing at it — or anywhere under it, when
+   * the frozen page answers for a subtree (underFrozenRoute) — would take its place.
+   */
   private async refuseFrozenRoute(name: string, pattern: unknown): Promise<void> {
     if (typeof pattern !== 'string') return;
     const holders = (await this.transport.keys(PUBLISHED_PREFIX))
       .map((key) => parsePublishedKey(key.slice(PUBLISHED_PREFIX.length)))
-      .filter((route) => route !== null && route.pattern === pattern && route.name !== name);
+      .filter((route) => route !== null && route.name !== name && underFrozenRoute(pattern, route.pattern));
     for (const route of holders) {
       const meta = (await this.transport.read(metaPath('pages', route!.name))) as IContentMeta | null;
       if (meta?.locked) throw new ContentError('LOCKED', `${pattern} belongs to the platform's page ${route!.name}`);

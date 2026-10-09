@@ -76,6 +76,21 @@ export interface IPublishedRoute {
   readonly rev: number;
 }
 
+/**
+ * Whether a route would take addresses that belong to a FROZEN page's route. A frozen page that
+ * answers for a whole subtree (`/workbench/{...rest}` — the workbench shell) owns everything
+ * under its base: a literal beats a rest in the router, so a page published at `/workbench/pages`
+ * would stand in front of the shell's own address. A frozen route without a tail owns itself
+ * alone. The candidate's query requirements do not matter: the path is what collides.
+ */
+export function underFrozenRoute(candidate: string, frozen: string): boolean {
+  const path = candidate.split('?')[0];
+  const tail = /\/\{\.\.\.[^}]*\}$/.exec(frozen);
+  if (!tail) return path === frozen;
+  const base = frozen.slice(0, tail.index) || '/';
+  return path === base || path === frozen || path.startsWith(base === '/' ? '/' : `${base}/`);
+}
+
 export const publishedKey = ({ pattern, name, rev }: IPublishedRoute) => `${encodeURIComponent(pattern)}~${name}~${rev}`;
 
 export function parsePublishedKey(key: string): IPublishedRoute | null {
