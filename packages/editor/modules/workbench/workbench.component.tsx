@@ -447,6 +447,10 @@ function EditorArea({ workspace, state, own, shown }: { workspace: Workspace; st
 
 const projectNameOf = (host: string): string => host.split(':')[0].split('.')[0] || host;
 
+/** the screen the Home preview shows the site on: a common desktop, 16:10 */
+const DESKTOP_WIDTH = 1440;
+const DESKTOP_HEIGHT = 900;
+
 /**
  * Home: the project — its name and addresses, the site itself as it is published (half the
  * width: a window, not a wall), and beside it what is worth knowing at a glance: how many pages
@@ -465,6 +469,22 @@ function HomeView({ project, workspace }: { project: IProjectInfo; workspace: Wo
   const live = listed?.filter((page) => page.meta.live != null && !page.meta.locked) ?? [];
   const drafts = listed?.reduce((sum, page) => sum + page.drafts.length, 0) ?? 0;
   const [frameLoaded, setFrameLoaded] = useState(false);
+  // the site believes it is on a desktop screen (DESKTOP_WIDTH wide) and is scaled down into its
+  // half of the page: a page honestly squeezed into half a screen looks like a phone's, which is
+  // not what the author published
+  const [previewBox, setPreviewBox] = useState<HTMLDivElement | null>(null);
+  const [previewSize, setPreviewSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
+  useEffect(() => {
+    if (!previewBox) return undefined;
+    const measure = () => setPreviewSize({ width: previewBox.clientWidth, height: previewBox.clientHeight });
+    measure();
+    const Observer = previewBox.ownerDocument.defaultView?.ResizeObserver;
+    if (!Observer) return undefined;
+    const observer = new Observer(measure);
+    observer.observe(previewBox);
+    return () => observer.disconnect();
+  }, [previewBox]);
+  const previewScale = previewSize.width ? Math.min(previewSize.width / DESKTOP_WIDTH, previewSize.height / DESKTOP_HEIGHT) : 1;
   const bare = (address: string) => address.replace(/^https?:\/\//, '');
   return (
     <div className="workbench__home"
@@ -508,13 +528,16 @@ function HomeView({ project, workspace }: { project: IProjectInfo; workspace: Wo
             </span>
           </div>
           {/* the live site, as a reader gets it: the editor's own window keeps nothing of it */}
-          <div className={`workbench__home-preview${frameLoaded ? '' : ' workbench__home-preview--loading'}`}
+          <div ref={setPreviewBox}
+               className={`workbench__home-preview${frameLoaded ? '' : ' workbench__home-preview--loading'}`}
                data-test-id="workbench-home-preview"
-               data-loaded={frameLoaded || undefined}>
+               data-loaded={frameLoaded || undefined}
+               data-preview-scale={previewScale.toFixed(3)}>
             <iframe className="workbench__home-frame"
                     title="The site's home page"
                     src="/"
                     loading="lazy"
+                    style={{ width: `${DESKTOP_WIDTH}px`, height: `${DESKTOP_HEIGHT}px`, transform: `scale(${previewScale})` }}
                     onLoad={() => setFrameLoaded(true)} />
             {frameLoaded ? null : (
               <div className="workbench__home-veil"

@@ -443,11 +443,15 @@
   overflow: hidden;
 }
 
+/* the frame is laid out at a desktop's size and scaled down from its top-left corner into the
+   box (the size and the scale are set inline, from the box's measure) */
 .workbench__home-frame {
-  width: 100%;
-  height: 100%;
+  position: absolute;
+  top: 0;
+  left: 0;
   border: 0;
   background: #ffffff;
+  transform-origin: 0 0;
   transition: filter 320ms ease, opacity 320ms ease;
 }
 
