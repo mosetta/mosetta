@@ -1,6 +1,10 @@
 // The cabinet: a signed-in person's sites, and a new one. The platform's Worker answers both itself
 // (/__mosetta__/projects): the registry and the buckets stay there, no module code holds them.
 // Client-rendered: the answer depends on the person's session, which the browser carries.
+// Where to sign in and out is the HOST's knowledge (/__mosetta__/project names its sign-in
+// service, as it does for the workbench): this block names no domain, so it works unchanged on
+// prod, on stage and on any installation; which way the person signs in is the sign-in
+// service's own default.
 //
 // Each site wears a MOSAIC — a 4×4 pattern of tiles drawn from its name (@mosetta/ui): mosetta
 // builds pages from blocks the way a mosaic is laid from tiles; the pattern makes a site
@@ -11,8 +15,9 @@ import { defineComponentModule, useAddToHead } from '@mosetta/react';
 import { Mosaic } from '@mosetta/ui';
 import './projects.styles.css';
 
-const AUTH = 'https://auth.mosetta.org';
 const API = '/__mosetta__/projects';
+/** the host's description of itself — its sign-in service among the rest */
+const PROJECT = '/__mosetta__/project';
 const FONTS = 'https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..750&family=IBM+Plex+Mono:wght@400;500&display=swap';
 
 interface IProject {
@@ -70,7 +75,7 @@ function rewritesFor(host: string): string {
   }, null, 2);
 }
 
-function TopBar({ account }: { account: IAccount | null }) {
+function TopBar({ account, auth }: { account: IAccount | null; auth: string | null | undefined }) {
   return (
     <header className="cab-bar">
       <a className="cab-brand"
@@ -79,22 +84,22 @@ function TopBar({ account }: { account: IAccount | null }) {
                 size={22} />
         <span className="cab-brand__name">mosetta</span>
       </a>
-      {account && (
+      {account && auth && (
         <div className="cab-who">
           <Mosaic seed={account.login.toLowerCase()}
                   size={22}
                   className="cab-who__tile" />
           <span className="cab-who__login">{account.login}</span>
           <a className="cab-who__out"
-             href={`${AUTH}/logout?return=${encodeURIComponent('https://mosetta.org/')}`}>Sign out</a>
+             href={`${auth}/logout?return=${encodeURIComponent(`${window.location.origin}/`)}`}>Sign out</a>
         </div>
       )}
     </header>
   );
 }
 
-function SignIn() {
-  const here = typeof window !== 'undefined' ? window.location.href : 'https://mosetta.org/';
+/** the sign-in service: undefined while the host is asked, null when it names none */
+function SignIn({ auth }: { auth: string | null | undefined }) {
   return (
     <section className="cab-signin">
       <Mosaic seed="mosetta"
@@ -102,8 +107,12 @@ function SignIn() {
               className="cab-signin__tile" />
       <h1 className="cab-signin__title">Your sites, block by block</h1>
       <p className="cab-signin__text">Sign in to open your sites and the editor that builds their pages.</p>
-      <a className="cab-button cab-button--primary"
-         href={`${AUTH}/start?via=github&return=${encodeURIComponent(here)}`}>Sign in with GitHub</a>
+      {auth === undefined
+        ? null
+        : auth
+          ? <a className="cab-button cab-button--primary"
+               href={`${auth}/start?return=${encodeURIComponent(window.location.href)}`}>Sign in</a>
+          : <p className="cab-problem">Signing in is not set up for this installation.</p>}
     </section>
   );
 }
@@ -230,8 +239,13 @@ export default defineComponentModule<Record<string, never>>({
     const addToHead = useAddToHead();
     addToHead('cab-fonts', 'link', { rel: 'stylesheet', href: FONTS });
     const [load, setLoad] = useState<TLoad>({ state: 'loading' });
+    const [auth, setAuth] = useState<string | null | undefined>(undefined);
     useEffect(() => {
       let alive = true;
+      fetch(PROJECT).then(async (res) => {
+        const described = res.ok ? (await res.json()) as { authOrigin?: unknown } : null;
+        if (alive) setAuth(typeof described?.authOrigin === 'string' ? described.authOrigin : null);
+      }).catch(() => alive && setAuth(null));
       fetch(API).then(async (res) => {
         if (!alive) return;
         if (res.status === 401) return setLoad({ state: 'signed-out' });
@@ -247,9 +261,10 @@ export default defineComponentModule<Record<string, never>>({
 
     return (
       <div className="cab">
-        <TopBar account={account} />
+        <TopBar account={account}
+                auth={auth} />
         <main className="cab-main">
-          {load.state === 'signed-out' && <SignIn />}
+          {load.state === 'signed-out' && <SignIn auth={auth} />}
           {load.state === 'failed' && <p className="cab-problem">Your sites could not be loaded — {load.message}. Reload the page to try again.</p>}
           {(load.state === 'loading' || account) && (
             <>
