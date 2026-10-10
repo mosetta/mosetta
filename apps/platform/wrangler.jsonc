@@ -37,5 +37,40 @@
   // the auth Worker only)
   "observability": {
     "enabled": true
+  },
+  // STAGE (ADR-0054): the same Worker on the test domain — its own registry, stores and keys,
+  // closed to a list of client addresses (secret ALLOWED_IPS). No wildcard route: a route outranks
+  // a Custom Domain, and auth/the cabinet live on the same domain — every stage project is a
+  // Custom Domain of its own (a new one is a line here and a deploy). Secrets as above, plus
+  // ALLOWED_IPS. Deploy: `wrangler deploy --env stage`.
+  "env": {
+    "stage": {
+      "name": "mosetta-platform-stage",
+      "routes": [
+        { "pattern": "fluencypal.mosetta.dev", "custom_domain": true },
+        { "pattern": "template.mosetta.dev", "custom_domain": true },
+        { "pattern": "sandbox.mosetta.dev", "custom_domain": true }
+      ],
+      "worker_loaders": [
+        { "binding": "LOADER" }
+      ],
+      "ai": {
+        "binding": "AI"
+      },
+      "d1_databases": [
+        {
+          "binding": "PLATFORM_DB",
+          "database_name": "mosetta-platform-stage",
+          "database_id": "544f4c16-e0f9-4d06-a0ed-a0afae7f7296",
+          "migrations_dir": "../../packages/tenancy/migrations"
+        }
+      ],
+      "vars": {
+        "PROJECTS_DOMAIN": "mosetta.dev",
+        "PLATFORM_DOMAIN": "mosetta.dev",
+        "AUTH_ORIGIN": "https://auth.mosetta.dev",
+        "EDIT_PAGES": "/workbench"
+      }
+    }
   }
 }

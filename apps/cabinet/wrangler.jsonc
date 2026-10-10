@@ -39,5 +39,36 @@
   // new projects' content is written through it)
   "observability": {
     "enabled": true
+  },
+  // STAGE (ADR-0054): the cabinet of the test domain — its own registry, stores and keys, closed
+  // to a list of client addresses (secret ALLOWED_IPS). The editor is the test sign-in's login.
+  // Secrets as above, plus ALLOWED_IPS. Deploy: `wrangler deploy --env stage`.
+  "env": {
+    "stage": {
+      "name": "mosetta-cabinet-stage",
+      "routes": [
+        { "pattern": "mosetta.dev", "custom_domain": true }
+      ],
+      "worker_loaders": [
+        { "binding": "LOADER" }
+      ],
+      "d1_databases": [
+        {
+          "binding": "PLATFORM_DB",
+          "database_name": "mosetta-platform-stage",
+          "database_id": "544f4c16-e0f9-4d06-a0ed-a0afae7f7296",
+          "migrations_dir": "../../packages/tenancy/migrations"
+        }
+      ],
+      "vars": {
+        "PUBLIC_ORIGIN": "https://mosetta.dev",
+        "EDIT_PAGES": "/workbench",
+        "AUTH_ORIGIN": "https://auth.mosetta.dev",
+        "EDITORS": "stage-tester",
+        "PLATFORM_DOMAIN": "mosetta.dev",
+        "PROJECTS_DOMAIN": "mosetta.dev",
+        "TEMPLATE_PROJECT": "template"
+      }
+    }
   }
 }

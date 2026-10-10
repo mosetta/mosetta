@@ -59,9 +59,17 @@ switch (cmd) {
   }
   case 'deploy': {
     // the built distribution → the project's stores by the provider registry (S3-compatible:
-    // R2, MinIO, …); --content seeds pages/prefabs/config.json without overwriting edits
+    // R2, MinIO, …); --content seeds pages/prefabs/config.json without overwriting edits.
+    // --target <name> picks <root>/.mosetta/providers.<name>.json (a stage beside prod); without
+    // it — the default registry, never another installation by accident
+    const target = opt('--target', undefined);
+    if (target !== undefined && !/^[a-z0-9-]+$/.test(target)) {
+      sectionLog('cli')(`deploy: --target "${target}" is not a name (a-z, 0-9, -)`);
+      process.exitCode = 1;
+      break;
+    }
     const summary = await deploy(root, {
-      registryFile: opt('--registry', undefined),
+      registryFile: opt('--registry', target ? path.join(root, '.mosetta', `providers.${target}.json`) : undefined),
       content: flag('--content') || flag('--force-content'),
       forceContent: flag('--force-content'),
     });
@@ -69,5 +77,5 @@ switch (cmd) {
     break;
   }
   default:
-    sectionLog('cli')('usage: mosetta <dev|build|deploy> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--registry <file>] [--content|--force-content]');
+    sectionLog('cli')('usage: mosetta <dev|build|deploy> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--registry <file> | --target <name>] [--content|--force-content]');
 }
