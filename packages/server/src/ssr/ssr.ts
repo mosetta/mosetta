@@ -371,7 +371,8 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
   const siteLinkers = new Map<string, ClosureLinker>();
   // the pages as they render, least recently used out first, weighed by their documents' size —
   // a long-lived isolate must not keep every page a crawler ever asked for
-  const sitePages = new Map<string, { made: Promise<IPage | null>; bytes: number }>();
+  // values, not promises: a page in the making belongs to its request (its reads die with it)
+  const sitePages = new Map<string, { page: IPage; bytes: number }>();
   let sitePagesBytes = 0;
   // bumped by every drop: a page built for an older generation never lands after it
   let sitePagesRound = 0;
@@ -393,7 +394,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
     if (kept) {
       sitePages.delete(key);
       sitePages.set(key, kept);
-      return kept.made;
+      return Promise.resolve(kept.page);
     }
     const made = (async (): Promise<IPage | null> => {
       const stored = await repo.doc(name, rev);
@@ -411,7 +412,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       void made.then((page) => {
         const bytes = repo.sizeOf(name, rev) ?? 0;
         if (!page || round !== sitePagesRound || sitePages.has(key) || bytes > SITE_PAGES_BUDGET_BYTES / 2) return;
-        sitePages.set(key, { made, bytes });
+        sitePages.set(key, { page, bytes });
         sitePagesBytes += bytes;
         while (sitePagesBytes > SITE_PAGES_BUDGET_BYTES) {
           const [oldest, entry] = sitePages.entries().next().value!;

@@ -78,7 +78,9 @@ export class PublishedPagesRepository {
 
   private goneListing: { at: number; patterns: readonly string[] } | null = null;
 
-  private readonly prefabs = new Map<string, Promise<IUnitSource | null>>();
+  // the project's prefabs as READ — values, never another request's promise in flight (its I/O
+  // dies with that request, and a waiter would hang)
+  private readonly prefabs = new Map<string, IUnitSource | null>();
 
   private rootsFile: { at: number; file: IRootsFile } | null = null;
 
@@ -244,14 +246,12 @@ export class PublishedPagesRepository {
   async prefab(name: string): Promise<IUnitSource | null> {
     const handle = this.manager.pick('content', 'get');
     if (!handle) return null;
-    let pending = this.generation ? this.prefabs.get(name) : undefined;
-    if (!pending) {
-      pending = contentPrefabLoader((key) => handle.get(key))(name);
-      this.prefabs.set(name, pending);
-      // a failed read is not kept
-      pending.catch(() => this.prefabs.delete(name));
-    }
-    return pending;
+    if (this.generation && this.prefabs.has(name)) return this.prefabs.get(name) ?? null;
+    const round = this.round;
+    // a failed read throws and is not kept
+    const unit = await contentPrefabLoader((key) => handle.get(key))(name);
+    if (this.generation && round === this.round) this.prefabs.set(name, unit);
+    return unit;
   }
 
   /**

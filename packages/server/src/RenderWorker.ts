@@ -60,6 +60,8 @@ const ARTIFACT_LRU = 256;
 const RECOMPOSE_MAX_BYTES = 32 * 1024 * 1024;
 // a recomposition by reference is a short list of ids
 const RECOMPOSE_REFS_MAX_BYTES = 64 * 1024;
+// how long a request waits for another's composition of the same isolate before composing itself
+const COMPOSE_WAIT_MS = 15_000;
 
 /**
  * An isolate's answer TO THE RUNNER, read no further than `max` bytes: the size is checked while
@@ -350,9 +352,12 @@ export class RenderWorker {
   // again (the loader holds it; if it dropped it, the loader asks the factory, which composes)
   private readonly composed = new Set<string>();
 
-  // compositions under way, by isolate name: concurrent cold requests share one (a publish or a
-  // deploy sends every request of a busy site to the same new isolate at once)
-  private readonly composing = new Map<string, Promise<Record<string, TWorkerModule> | Response>>();
+  // compositions under way, by isolate name, and since when: a concurrent cold request waits for
+  // one to land instead of composing the same isolate again (a publish or a deploy sends every
+  // request of a busy site to the same new isolate at once). It waits by LOOKING, not by awaiting
+  // the other request's promise: I/O started by one request dies with it — a request cancelled
+  // mid-composition would leave every waiter hanging until the runtime kills them
+  private readonly composing = new Map<string, number>();
 
   /**
    * What each site learned by recomposition (ADR-0052): the module ids its pages needed beyond
@@ -959,20 +964,30 @@ export class RenderWorker {
     let ready: Record<string, TWorkerModule> | null = null;
     if (!this.composed.has(name)) {
       // a first composition: its failures are answered as such (a missing artifact, a mismatch).
-      // Concurrent requests for the same isolate wait for ONE composition
-      let started = this.composing.get(name);
-      if (!started) {
-        started = this.compose(iso, resolver, epoch);
-        this.composing.set(name, started);
-        void started.finally(() => this.composing.delete(name));
-      }
-      const pending = started;
-      const wait = () => pending;
-      const composed = await (timing ? timing.measure('compose', wait) : wait());
-      if (composed instanceof Response) return composed.clone();
-      ready = withExtra({ ...composed });
-      this.composed.add(name);
-      if (this.composed.size > ARTIFACT_LRU) this.composed.delete(this.composed.values().next().value!);
+      // One under way in another request: wait for it to land, within a bound
+      const compose = async (): Promise<Record<string, TWorkerModule> | Response | null> => {
+        const since = this.composing.get(name);
+        if (since !== undefined) {
+          while (this.composing.get(name) === since && Date.now() - since < COMPOSE_WAIT_MS) await new Promise((r) => setTimeout(r, 25));
+          if (this.composed.has(name)) return null; // landed: the loader holds the isolate
+        }
+        const mine = Date.now();
+        this.composing.set(name, mine);
+        try {
+          const result = await this.compose(iso, resolver, epoch);
+          // known as composed BEFORE the mark goes: a waiter that wakes finds it landed
+          if (!(result instanceof Response)) {
+            this.composed.add(name);
+            if (this.composed.size > ARTIFACT_LRU) this.composed.delete(this.composed.values().next().value!);
+          }
+          return result;
+        } finally {
+          if (this.composing.get(name) === mine) this.composing.delete(name);
+        }
+      };
+      const composed = await (timing ? timing.measure('compose', compose) : compose());
+      if (composed instanceof Response) return composed;
+      if (composed) ready = withExtra(composed);
     }
     // a warm isolate's code is not fetched again: the loader holds it. Should it have dropped it,
     // it asks this factory, which composes as above — a failure then surfaces as the isolate's
