@@ -49,7 +49,9 @@
       "routes": [
         { "pattern": "fluencypal.mosetta.dev", "custom_domain": true },
         { "pattern": "template.mosetta.dev", "custom_domain": true },
-        { "pattern": "sandbox.mosetta.dev", "custom_domain": true }
+        { "pattern": "sandbox.mosetta.dev", "custom_domain": true },
+        // the load lab (tools/stage/lab): generated blocks, pages as large as an experiment needs
+        { "pattern": "lab.mosetta.dev", "custom_domain": true }
       ],
       "worker_loaders": [
         { "binding": "LOADER" }

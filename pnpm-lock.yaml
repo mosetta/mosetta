@@ -87,6 +87,54 @@ importers:
         specifier: ^3
         version: 3.25.76
 
+  apps/lab:
+    dependencies:
+      '@mosetta/blog-kit':
+        specifier: workspace:*
+        version: link:../../packages/blog-kit
+      '@mosetta/content':
+        specifier: workspace:*
+        version: link:../../packages/content
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@mosetta/di':
+        specifier: workspace:*
+        version: link:../../packages/di
+      '@mosetta/editor':
+        specifier: workspace:*
+        version: link:../../packages/editor
+      '@mosetta/i18n-kit':
+        specifier: workspace:*
+        version: link:../../packages/i18n-kit
+      '@mosetta/react':
+        specifier: workspace:*
+        version: link:../../packages/react
+      '@mosetta/runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
+      '@mosetta/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      '@mosetta/ui-kit-react':
+        specifier: workspace:*
+        version: link:../../packages/ui-kit-react
+      '@types/react':
+        specifier: '*'
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: '*'
+        version: 19.2.3(@types/react@19.2.17)
+      react:
+        specifier: 19.2.0
+        version: 19.2.0
+      react-dom:
+        specifier: 19.2.0
+        version: 19.2.0(react@19.2.0)
+      typescript:
+        specifier: '*'
+        version: 5.9.3
+
   apps/platform:
     dependencies:
       '@mosetta/blog-kit':
