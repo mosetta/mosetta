@@ -68,5 +68,10 @@ export const SITE_ENGINE_HEADER = 'x-mosetta-site-engine';
 export const SITE_ENGINE_ENV = 'SITE_ENGINE';
 /** the env field a site isolate learns its own map from: the module ids composed into it */
 export const COMPOSED_ENV = 'COMPOSED';
-/** the env field a site isolate learns the content generation its name carries from */
-export const CONTENT_GENERATION_ENV = 'CONTENT_GENERATION';
+/**
+ * The content's generation as the runner read it for THIS request (the marker every publish
+ * rewrites). A site isolate keeps what it read of the live site for as long as the generation
+ * stays the same, and drops it when another one arrives — the isolate itself lives on: it is
+ * named by its code and its set, not by the content (ADR-0053). Set by the runner only.
+ */
+export const CONTENT_GENERATION_HEADER = 'x-mosetta-content-generation';

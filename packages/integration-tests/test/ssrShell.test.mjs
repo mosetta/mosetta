@@ -223,6 +223,51 @@ describe('shell as a degenerate ssr module', () => {
     }
   });
 
+  // the site is named by its code and its set, not by the content (ADR-0053): a publish reaches
+  // it as the generation the runner read for the request — the same one keeps what was read,
+  // another drops it; the site never asks the marker itself while the runner vouches for one
+  it('the site keeps what it read while the runner vouches for the same generation, and reads anew on another', async () => {
+    const { default: isolate } = await importCode(`${dflt.jsCode}\n// a fresh isolate`);
+    const page = (rev, title) => ({ id: 'home', reference: '_ns_renderfx_t_component_n_main_v_0_0_1', pattern: '/', meta: { title }, children: [] });
+    const docs = { 'pages/home/versions/1.json': page(1, 'first-version'), 'pages/home/versions/2.json': page(2, 'second-version') };
+    let keys = [`pages/published/${encodeURIComponent('/')}~home~1`];
+    const asked = [];
+    const store = http.createServer((req, res) => {
+      const url = new URL(req.url, 'http://x');
+      const key = url.pathname.replace(/^\/content\//, '');
+      if (url.searchParams.has('prefix')) {
+        const prefix = url.searchParams.get('prefix') ?? '';
+        asked.push(`list ${prefix}`);
+        const Contents = keys.filter((k) => k.startsWith(prefix)).map((Key) => ({ Key, Size: 0, ETag: `"${Key}"` }));
+        return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ Name: 'content', Prefix: prefix, IsTruncated: false, Contents }));
+      }
+      asked.push(key);
+      if (docs[key]) return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(docs[key]));
+      res.writeHead(404).end('NoSuchKey');
+    });
+    await new Promise((r) => store.listen(0, '127.0.0.1', r));
+    const env = {
+      PROVIDERS: [{ publicBase: 'http://prov:4321/' }],
+      SITE: true,
+      COMPOSED: [],
+      SITE_ENGINE: '_ns_renderfx_t_ssr_n_main_v_0_0_1',
+      CONTENT_PROVIDER: { name: 't', store: 'content', intent: 'read', connector: { transport: 's3', endpoint: `http://127.0.0.1:${store.address().port}/`, bucket: 'content' } },
+    };
+    const home = async (generation) => (await isolate.fetch(new Request('http://render:3000/', { headers: { 'x-mosetta-content-generation': generation } }), env)).text();
+    try {
+      expect(await home('"g1"')).toContain('first-version');
+      keys = [`pages/published/${encodeURIComponent('/')}~home~2`]; // published again
+      asked.length = 0;
+      expect(await home('"g1"'), 'the same generation: what was read').toContain('first-version');
+      expect(asked, 'nothing asked of the store').toEqual([]);
+      expect(await home('"g2"'), 'another generation: read anew').toContain('second-version');
+      expect(asked, 'the new route table and the new revision').toEqual(expect.arrayContaining(['list pages/published/', 'pages/home/versions/2.json']));
+      expect(asked.some((a) => a.includes('generation.json')), 'the marker is the runner\'s to read').toBe(false);
+    } finally {
+      store.close();
+    }
+  });
+
   it('lets a custom ssr grain override the default', async () => {
     // convention-with-override: a custom grain replaces the default
     const custom = await buildSsrModule(

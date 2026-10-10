@@ -33,9 +33,11 @@ const state = {
   roots: ROOTS, // null → 404 → derived from the live revisions
   published: [], // publish markers, for the derivation
   docs: {}, // `pages/<name>/versions/<rev>.json` → doc, for the derivation
+  config: null, // the project's content config; null → 404 → the default query policy
   // the main ENGINE: a site that answers by path — and hands /side over to the other engine
   engine: `const TAG = 'echo';
   let sideHits = 0;
+  let queryHits = 0;
   export default {
     async fetch(request, env) {
       const url = new URL(request.url);
@@ -45,6 +47,7 @@ const state = {
         return new Response(null, { status: 421, headers: { 'x-mosetta-site-engine': '${OTHER_ENGINE}' } });
       }
       if (url.pathname === '/side-hits') return json({ sideHits });
+      if (url.pathname === '/query') return new Response('search=' + url.search + '|n=' + (++queryHits));
       if (url.pathname === '/forever') return new Response('kept', { headers: { 'cache-control': 'public, max-age=31536000, immutable' } });
       if (url.pathname === '/headers') {
         const headers = new Headers({ 'content-type': 'application/json' });
@@ -55,6 +58,7 @@ const state = {
           identity: request.headers.get('x-test-identity'),
           recomposed: request.headers.get('x-mosetta-recomposed'),
           engine: request.headers.get('x-mosetta-site-engine'),
+          generation: request.headers.get('x-mosetta-content-generation'),
         }), { headers });
       }
       const composed = env.COMPOSED ?? [];
@@ -76,7 +80,7 @@ const state = {
           write: cap ? await attempt(() => cap.put('pages/probe.json', '{}')) : 'no stub',
         });
       }
-      return new Response([TAG, env.SITE_ENGINE, env.PREVIEW ? 'preview' : 'live', env.CONTENT_GENERATION ?? 'none',
+      return new Response([TAG, env.SITE_ENGINE, env.PREVIEW ? 'preview' : 'live', request.headers.get('x-mosetta-content-generation') ?? 'none',
         composed.includes('${HELLO}') ? 'hello' : 'no-hello', url.pathname, await request.text()].join(':'));
     },
   };`,
@@ -124,6 +128,10 @@ describe('the runner', () => {
       if (p === `${S3}roots.json`) {
         if (!state.roots) return res.writeHead(404).end('NoSuchKey');
         return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(state.roots));
+      }
+      if (p === `${S3}config.json`) {
+        if (!state.config) return res.writeHead(404).end('NoSuchKey');
+        return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(state.config));
       }
       if (p === `${S3}generation.json`) {
         if (!state.generation) return res.writeHead(404).end('no marker');
@@ -260,8 +268,10 @@ describe('the runner', () => {
     const served = await hit('/page');
     expect(await served.text(), 'served from the cache').toBe(`echo:${MAIN_ENGINE}:live:"g-a":hello:/page:`);
     expect(served.headers.get('cache-control'), 'a reader never gets the edge\'s own freshness').toBeNull();
+    const before = sites(cachedLoader.log).length;
     state.generation = 'b';
-    expect(await (await hit('/page')).text(), 'a publish (a new marker) is a new key and a new site — of the same code').toBe(`echo:${MAIN_ENGINE}:live:"g-b":hello:/page:`);
+    expect(await (await hit('/page')).text(), 'a publish (a new marker) is a new key, told to the same site').toBe(`echo:${MAIN_ENGINE}:live:"g-b":hello:/page:`);
+    expect(sites(cachedLoader.log), 'the site lives on: it is named by its code and set, not by the content').toHaveLength(before);
     state.version = String(Number(state.version) + 1);
     state.engine = state.engine.replace("const TAG = 'fresh'", "const TAG = 'deployed'");
     expect(await (await hit('/page')).text(), 'a deploy of the code is a new key').toBe(`deployed:${MAIN_ENGINE}:live:"g-b":hello:/page:`);
@@ -270,6 +280,65 @@ describe('the runner', () => {
     await settle();
     expect([...store.keys()].some((k) => k.includes('site-preview')), 'no preview is kept').toBe(false);
     state.engine = state.engine.replace("const TAG = 'deployed'", "const TAG = 'echo'");
+    state.generation = null;
+  });
+
+  // an in-memory edge cache, as the Cache API keys it: by the request's URL
+  const edgeCache = () => {
+    const store = new Map();
+    return {
+      store,
+      async match(req) { return store.get(new URL(req.url).toString())?.clone(); },
+      async put(req, res) { store.set(new URL(req.url).toString(), res); },
+    };
+  };
+  const settled = () => new Promise((r) => setTimeout(r, 10)); // put() is fire-and-forget
+
+  it('a page\'s address is normalized: the tags off, the rest sorted — one render, one kept copy; a project lists its own', async () => {
+    const cache = edgeCache();
+    const w = new RenderWorker(fakeLoader(), origin, undefined, null, cache);
+    const hit = async (p) => (await w.fetch(new Request(`http://render:3000${p}`))).text();
+    state.generation = 'q';
+    expect(await hit('/query?utm_source=tg&b=2&a=1'), 'the site renders the normalized address').toBe('search=?a=1&b=2|n=1');
+    await settled();
+    expect(await hit('/query?a=1&fbclid=x&b=2'), 'another tag, another order: the kept copy').toBe('search=?a=1&b=2|n=1');
+    expect([...cache.store.keys()].every((k) => !k.includes('utm_') && !k.includes('fbclid')), 'no tag in any key').toBe(true);
+    // the project's own list replaces the defaults — read once per content generation
+    state.config = { cache: { ignoreQuery: ['ref', 'previewToken'] } };
+    expect(await hit('/query?ref=x&utm_source=tg'), 'the old generation keeps the old list').toBe('search=?ref=x|n=2');
+    state.generation = 'q2';
+    expect(await hit('/query?ref=x&utm_source=tg'), 'a new generation reads the config anew').toBe('search=?utm_source=tg|n=3');
+    expect(await hit('/x?previewToken=home.draft-one1'), 'the platform\'s own parameters stay, whatever a project lists').toMatch(/:preview:/);
+    expect(await hit('/query?__mosetta_rev=forged'), 'the runner\'s key parameter is nobody\'s to send').toBe('search=|n=4');
+    state.config = null;
+    state.generation = null;
+  });
+
+  it('a hand-over is kept at the edge: a fresh instance finds the engine there and the render under it, waking no site', async () => {
+    const cache = edgeCache();
+    const instance = () => {
+      const log = fakeLoader();
+      return { log, w: new RenderWorker(log, origin, undefined, null, cache) };
+    };
+    const side = async (w) => (await w.fetch(new Request('http://render:3000/side'))).text();
+    state.generation = 'h';
+    const first = instance();
+    expect(await side(first.w), 'the main site hands the page over').toBe(`other:${OTHER_ENGINE}:${OTHER_ENGINE}`);
+    await settled();
+    const wordKey = [...cache.store.keys()].find((k) => k.includes(encodeURIComponent(`site:${MAIN_ENGINE}:`)));
+    expect(wordKey, 'the word is kept under the main site\'s key').toBeTruthy();
+    expect(cache.store.get(wordKey).headers.get('x-mosetta-site-engine')).toBe(OTHER_ENGINE);
+
+    const fresh = instance(); // another Worker instance: nothing remembered
+    expect(await side(fresh.w), 'the kept render').toBe(`other:${OTHER_ENGINE}:${OTHER_ENGINE}`);
+    expect(sites(fresh.log.log), 'no site woken at all').toEqual([]);
+
+    cache.store.delete(wordKey); // a word that aged out before the render did
+    const third = instance();
+    expect(await side(third.w)).toBe(`other:${OTHER_ENGINE}:${OTHER_ENGINE}`);
+    const woken = sites(third.log.log);
+    expect(woken.some((n) => n.includes(`:site:${MAIN_ENGINE}:`)), 'the main site hands over again').toBe(true);
+    expect(woken.some((n) => n.includes(`:site:${OTHER_ENGINE}:`)), 'but the other engine\'s render is taken from the edge').toBe(false);
     state.generation = null;
   });
 
@@ -320,8 +389,9 @@ describe('the runner', () => {
       'x-test-identity': 'kept',
       'x-mosetta-recomposed': '1',
       'x-mosetta-site-engine': OTHER_ENGINE,
+      'x-mosetta-content-generation': '"forged"',
     } });
-    expect(await res.json()).toEqual({ cookie: 'theme=dark; cart=1', identity: 'kept', recomposed: null, engine: null });
+    expect(await res.json()).toEqual({ cookie: 'theme=dark; cart=1', identity: 'kept', recomposed: null, engine: null, generation: null });
     const alone = await call('/headers', { headers: { cookie: 'mosetta-session=platform-wide-token' } });
     expect((await alone.json()).cookie, 'nothing left: no cookie header at all').toBeNull();
   });

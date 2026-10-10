@@ -23,7 +23,7 @@ import { DEFAULT_LANGUAGES, languageOfPath, metaInLanguage, parseLanguages } fro
 import type { ILanguages } from '@mosetta/content/i18n';
 import { matchPattern, parsePattern, PatternRouter } from '../Router';
 import { PublishedPagesRepository } from '../PagesRepository';
-import { RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
+import { CONTENT_GENERATION_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
 import type { IRouteMatch } from '@mosetta/core';
 import { contentPrefabLoader, expandUnits, prefabAsPage, prefabLoader, projectNamespaceOf } from '@mosetta/content/units';
@@ -120,8 +120,6 @@ export interface ISsrIsolateEnv {
   readonly SITE?: boolean;
   /** the module ids composed into this isolate (the runner's word) — what a page lacks is asked for */
   readonly COMPOSED?: readonly string[];
-  /** the content generation this isolate's name carries: what it reads is valid for its whole life */
-  readonly CONTENT_GENERATION?: string | null;
   /** the ssr facet this site is composed with: a page of another root's facet is handed over */
   readonly SITE_ENGINE?: string;
 }
@@ -325,18 +323,21 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
   // the linked closure is an isolate-level constant (env/data are fixed per cacheId) — link once
   let linked: Promise<ILinkedClosure> | null = null;
   // THE SITE (ADR-0052): what the isolate keeps for as long as it lives — the published content
-  // it read (valid for the content generation its name carries) and the linker that links more
-  // as its pages need it
+  // it read (valid while the runner vouches for the same content generation) and the linker that
+  // links more as its pages need it
   let siteRepo: PublishedPagesRepository | null = null;
   let siteLinker: ClosureLinker | null = null;
   const sitePages = new Map<string, Promise<IPage | null>>();
   const siteRouter = new PatternRouter();
   let sitePrefabs: ((unit: IUnitRef) => Promise<IUnitSource | null>) | null = null;
 
-  /** a page of the site as it renders: the document, its prefabs live, its article lists filled */
-  const sitePage = (repo: PublishedPagesRepository, base: string, name: string, rev: number, pinned: boolean): Promise<IPage | null> => {
+  /**
+   * A page of the site as it renders: the document, its prefabs live, its article lists filled.
+   * Kept while the generation is vouched for — a publish changes the prefabs and the lists too.
+   */
+  const sitePage = (repo: PublishedPagesRepository, base: string, name: string, rev: number, vouched: boolean): Promise<IPage | null> => {
     const key = `${name}@${rev}`;
-    const kept = pinned ? sitePages.get(key) : undefined;
+    const kept = vouched ? sitePages.get(key) : undefined;
     if (kept) return kept;
     const made = (async (): Promise<IPage | null> => {
       const stored = await repo.doc(name, rev);
@@ -347,7 +348,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       const expanded = await expandUnits(stored as unknown as IModuleTreeNodeDoc, (unit) => (unit.namespace === namespace ? repo.prefab(unit.name) : library(unit)));
       return await enrichArticleLists(expanded.doc, repo) as unknown as IPage;
     })();
-    if (pinned) {
+    if (vouched) {
       sitePages.set(key, made);
       made.catch(() => sitePages.delete(key));
     }
@@ -610,10 +611,17 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           return renderPreview(preview, link);
         }
 
-        const generation = typeof env.CONTENT_GENERATION === 'string' ? env.CONTENT_GENERATION : null;
-        siteRepo ??= new PublishedPagesRepository({ providers: [contentProvider], generation });
+        // the content's generation, as the runner read it for this request: the same one keeps
+        // everything read so far, another one drops it. Without it (a runner that keeps no
+        // marker — dev) the repository asks the marker itself and reads anew what changed
+        const generation = request.headers.get(CONTENT_GENERATION_HEADER);
+        siteRepo ??= new PublishedPagesRepository({ providers: [contentProvider] });
         const repo = siteRepo;
-        await repo.refresh();
+        if (generation !== null) {
+          if (repo.vouch(generation)) sitePages.clear();
+        } else {
+          await repo.refresh();
+        }
         const url = new URL(request.url);
         const reading = request.method === 'GET' || request.method === 'HEAD';
         if (reading && url.pathname === '/robots.txt') {

@@ -80,6 +80,27 @@ describe('PublishedPagesRepository', () => {
     expect(calls).toEqual(expect.arrayContaining(['list pages/published/', 'get config.json', 'get prefabs/frame/prefab.json']));
   });
 
+  it('a generation the caller vouches for is never asked: the same one keeps everything, another drops all but the documents', async () => {
+    const objects: Record<string, string> = { ...site(), 'pages/home/versions/2.json': JSON.stringify({ id: 'home' }) };
+    const { calls, providers } = store(objects);
+    const repo = new PublishedPagesRepository({ providers });
+    const vouched = async (tag: string, now: number) => {
+      const dropped = repo.vouch(tag, now);
+      await Promise.all([repo.routes(now), repo.languages(now), repo.prefab('frame'), repo.doc('home', 2)]);
+      return dropped;
+    };
+    expect(await vouched('"g1"', 0), 'a first generation').toBe(true);
+    calls.length = 0;
+    expect(await vouched('"g1"', 120_000), 'the same one, minutes later').toBe(false);
+    expect(calls, 'nothing asked, not even the marker').toEqual([]);
+    objects['pages/published/%2Fabout~about~1'] = '{}';
+    expect(await vouched('"g2"', 121_000)).toBe(true);
+    expect(calls).toEqual(expect.arrayContaining(['list pages/published/', 'get config.json', 'get prefabs/frame/prefab.json']));
+    expect(calls, 'a revision document never changes: kept').not.toContain('get pages/home/versions/2.json');
+    expect(calls.some((c) => c.includes('generation.json')), 'the marker is the caller\'s to read').toBe(false);
+    expect((await repo.routes(121_000)).map((r) => r.name).sort()).toEqual(['about', 'home']);
+  });
+
   it('keeps nothing longer than a minute on the marker\'s word', async () => {
     const { calls, providers } = store({ ...site(), 'generation.json': '{"id":"a"}' });
     const repo = new PublishedPagesRepository({ providers });

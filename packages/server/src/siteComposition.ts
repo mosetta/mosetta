@@ -11,6 +11,8 @@ import type { IIsolateInstruction, IModuleRef } from '@mosetta/router/core';
 import { EMPTY_ROOTS, parseRoots, referencesOfRoots, ROOTS_PATH, rootsEntryOf, withRootsEntry } from '@mosetta/content/roots';
 import type { IRootsFile } from '@mosetta/content/roots';
 import { parsePublishedKey, PUBLISHED_PREFIX } from '@mosetta/content/paths';
+import { isIgnoredQuery } from '@mosetta/content/queryPolicy';
+import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
 import { artifactPath, closureHash, isCssEntityId, isRuntimeSubstitutedId, resolveClosure, ssrFullIdOf } from './router/closure';
 import type { TDependencyGraph } from './router/closure';
 import type { ICatalogEntity, TCatalog } from './scriptEntries';
@@ -21,6 +23,29 @@ export const SITE_PREFIX = 'site:';
 export const SITE_PREVIEW_PREFIX = 'site-preview:';
 /** where server actions are called: `/api/server-action/<module full id>/<action>` */
 export const ACTION_ROUTE_PREFIX = '/api/server-action/';
+/** the runner's own parameter in an edge key — never anyone's to send */
+export const CACHE_KEY_PARAM = '__mosetta_rev';
+/** the platform's own parameters: never taken off an address, whatever a project lists */
+const RESERVED_QUERY = new Set(['previewToken', 'editorBridge', DOCUMENT_QUERY_PARAM]);
+
+/**
+ * A page's address as the site renders it and the edge keeps it: the parameters the project
+ * ignores taken off (`queryPolicy` of @mosetta/content), the runner's own key parameter too, the
+ * rest sorted by name — `?b=2&a=1` and `?a=1&b=2` are one page. The sort is stable: repeated
+ * names keep their order (`?tag=x&tag=y` is not `?tag=y&tag=x`).
+ */
+export function normalizedSiteUrl(url: URL, ignored: readonly string[]): URL {
+  const params = new URLSearchParams();
+  for (const [name, value] of url.searchParams) {
+    if (name === CACHE_KEY_PARAM) continue;
+    if (!RESERVED_QUERY.has(name) && isIgnoredQuery(name, ignored)) continue;
+    params.append(name, value);
+  }
+  params.sort();
+  const out = new URL(url);
+  out.search = params.toString();
+  return out;
+}
 
 export interface ICatalogSnapshot {
   readonly entities: readonly ICatalogEntity[];

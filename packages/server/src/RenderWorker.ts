@@ -1,6 +1,6 @@
 import {
   COMPOSED_ENV,
-  CONTENT_GENERATION_ENV,
+  CONTENT_GENERATION_HEADER,
   ISOLATE_ENTRY_MODULE,
   RECOMPOSE_HEADER,
   RECOMPOSE_MANIFEST_ENTRY,
@@ -12,11 +12,12 @@ import {
   UNIVERSAL_GLUE_SOURCE,
 } from '@mosetta/router/core';
 import { artifactPath, closureHash, ssrFullIdOf } from './router/closure';
-import { ACTION_ROUTE_PREFIX, actionInstruction, defaultEngineOf, rootsOf, SITE_PREFIX, SITE_PREVIEW_PREFIX, siteInstruction, siteSet } from './siteComposition';
+import { ACTION_ROUTE_PREFIX, actionInstruction, CACHE_KEY_PARAM, defaultEngineOf, normalizedSiteUrl, rootsOf, SITE_PREFIX, SITE_PREVIEW_PREFIX, siteInstruction, siteSet } from './siteComposition';
 import type { ICatalogSnapshot } from './siteComposition';
 import { catalogOf, graphOf } from './scriptEntries';
 import type { ICatalogEntity } from './scriptEntries';
 import type { IRootsFile } from '@mosetta/content/roots';
+import { ignoredQueryOf } from '@mosetta/content/queryPolicy';
 import { parsePreviewToken, previewDocPath } from './previewToken';
 import { parseTar } from '@mosetta/tar';
 import { SESSION_COOKIE } from '@mosetta/server-action/core';
@@ -33,7 +34,7 @@ import type { IIsolateInstruction, IModuleRef, IRouterStores } from '@mosetta/ro
 import type { IRenderEnv, IResponseCache, IWorkerLoader, TWorkerModule } from './types';
 import { ServerTiming, withServerTiming } from './serverTiming';
 import { withBoundedBrowserCaching } from './browserCaching';
-import { GENERATION_PATH } from '@mosetta/content/paths';
+import { CONFIG_PATH, GENERATION_PATH } from '@mosetta/content/paths';
 
 // THE THIN RUNNER: a dumb fetch-compose-run shell with a FROZEN list of duties —
 // socket (ping), mapping the request to the app's stores, fetching+caching artifacts,
@@ -72,13 +73,22 @@ const engineOf = (cacheId: string): string => cacheId.split(':')[1] ?? '';
 const siteOf = (cacheId: string): string => cacheId.split(':').slice(0, 2).join(':');
 /** a catalog entity id a site may ask for: the formula's characters, no path */
 const ENTITY_ID_RE = /^_ns_[A-Za-z0-9_.-]{1,200}$/;
+/** an engine a site may hand a page over to: an ssr facet's id */
+const isEngineId = (id: string): boolean => ENTITY_ID_RE.test(id) && id.includes('_t_ssr_');
 /** at most this many ids in one recomposition by reference */
 const RECOMPOSE_REFS_MAX = 256;
-const CACHE_KEY_PARAM = '__mosetta_rev';
 // what is kept at the edge for a live page — its render — is keyed by every version it
 // depends on, so nothing is ever purged; ten minutes is the safety net for a write that bypassed
 // the content's generation marker (a hand edit of the store). The client copy keeps its own headers
 const CACHE_STORE_CONTROL = 'public, max-age=600';
+/**
+ * The word a hand-over leaves at the edge, under the key of the site that handed the address
+ * over: "this address is of engine X". Never an answer for a reader — the runner reads it and
+ * goes to that engine's site; it lives as long as a render would (the same key, the same bound).
+ */
+function handOverRecord(engine: string): Response {
+  return new Response(engine, { headers: { [SITE_ENGINE_HEADER]: engine, 'Cache-Control': CACHE_STORE_CONTROL } });
+}
 // module code is immutable within the code's generation (its key): it may live long
 const ARTIFACT_STORE_CONTROL = 'public, max-age=31536000';
 // the stored render's own Cache-Control, as the render chose it for the reader — the stored copy
@@ -213,7 +223,7 @@ function outward(response: Response): Response {
  */
 function inwardHeaders(from: Headers): Headers {
   const headers = new Headers(from);
-  for (const own of [RECOMPOSED_HEADER, SITE_ENGINE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSE_HEADER]) headers.delete(own);
+  for (const own of [RECOMPOSED_HEADER, SITE_ENGINE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSE_HEADER, CONTENT_GENERATION_HEADER]) headers.delete(own);
   const kept = (from.get('cookie') ?? '').split(';').map((part) => part.trim())
     .filter((part) => part && part.split('=', 1)[0].trim() !== SESSION_COOKIE);
   if (kept.length) headers.set('cookie', kept.join('; '));
@@ -300,6 +310,9 @@ export class RenderWorker {
 
   /** the project's roots, per selector, for the content generation they were read at */
   private readonly siteRoots = new Map<string, { generation: string; roots: IRootsFile }>();
+
+  /** the query parameters the project's pages do not see (its content config), per generation */
+  private readonly siteIgnoredQuery = new Map<string, { generation: string; ignored: readonly string[] }>();
 
   /**
    * The engine an ADDRESS was handed over to (ADR-0053): a page whose root is of another ssr
@@ -403,14 +416,18 @@ export class RenderWorker {
     // WHERE THE REQUEST GOES (ADR-0053) — decided here, from data the runner holds: a server
     // action by its path, the preview of a draft by its token, every other address a page of the
     // project's SITE (which answers its 404, 410, robots and sitemap itself)
-    const url = new URL(request.url);
+    const asked = new URL(request.url);
+    const action = asked.pathname.startsWith(ACTION_ROUTE_PREFIX);
+    // a page's address as the site renders it and the edge keeps it: the parameters the project
+    // ignores taken off, the rest in one order — one page, one render, one kept copy
+    const url = action ? asked : normalizedSiteUrl(asked, await this.ignoredQueryFor(manager, selector, generation));
     const preview = url.searchParams.has('previewToken');
     const address = `${this.scope}|${selector}:${epoch}:${preview ? 'preview' : 'live'}:${url.pathname}`;
     let iso: IIsolateInstruction;
-    if (url.pathname.startsWith(ACTION_ROUTE_PREFIX)) {
-      const action = actionInstruction(url.pathname, registry);
-      if (action instanceof Response) return action;
-      iso = action;
+    if (action) {
+      const instruction = actionInstruction(url.pathname, registry);
+      if (instruction instanceof Response) return instruction;
+      iso = instruction;
     } else {
       const site = await timing.measure('route', () => this.siteFor(manager, selector, epoch, generation, registry, preview, this.engines.get(address) ?? null, url));
       if (site instanceof Response) return site;
@@ -419,11 +436,15 @@ export class RenderWorker {
     // the body is buffered BEFORE dispatching: a recompose response requires REPLAYING the
     // original request into a second composition — a stream cannot be replayed
     const body = request.method === 'GET' || request.method === 'HEAD' ? null : await request.arrayBuffer();
+    // the live site is told the content generation this request was read at: it keeps what it
+    // read while the generation stays the same (it is named by its code, not by the content)
+    const vouched = !action && !preview ? generation : null;
     const replay = (flags: { recomposed?: boolean; engine?: string | null }) => {
       const headers = inwardHeaders(request.headers);
       if (flags.recomposed) headers.set(RECOMPOSED_HEADER, '1');
       if (flags.engine) headers.set(SITE_ENGINE_HEADER, flags.engine);
-      return new Request(request.url, { method: request.method, headers, body });
+      if (vouched) headers.set(CONTENT_GENERATION_HEADER, vouched);
+      return new Request(url.toString(), { method: request.method, headers, body });
     };
 
     // a live page's render is served from the edge cache under the site's set AND the content's
@@ -432,38 +453,66 @@ export class RenderWorker {
     // address would be refused by the browser against a page cached before the deploy)
     const keyOf = (target: IIsolateInstruction) => {
       const content = generation && CACHEABLE_ID_RE.test(target.cacheId) ? generation : null;
-      return { content, cacheKey: this.cacheKeyFor(request, target, epoch, content) };
+      return this.cacheKeyFor(request.method, url, target, epoch, content);
     };
-    let { content, cacheKey } = keyOf(iso);
-    if (cacheKey) {
-      const hit = await timing.measure('cache', () => this.htmlCache!.match(cacheKey!).catch(() => undefined));
-      if (hit) return asServed(hit);
-    }
-
-    let answer = await this.runLearning(iso, replay, {}, resolver, selector, epoch, registry, granting, timing, content);
-    // the page is of ANOTHER ENGINE (its root names another ssr facet): replayed in that engine's
-    // site, the address remembered for it (hop = 1)
-    if (isSiteIsolate(iso) && answer.headers.has(SITE_ENGINE_HEADER)) {
-      const engine = answer.headers.get(SITE_ENGINE_HEADER) ?? '';
-      await answer.body?.cancel();
-      if (!ENTITY_ID_RE.test(engine) || !engine.includes('_t_ssr_')) return text(502, `mosetta runner: bad engine hand-over (${engine})`);
-      this.engines.set(address, engine);
+    const keptAt = async (key: Request | null): Promise<Response | null> => {
+      if (!key) return null;
+      return (await timing.measure('cache', () => this.htmlCache!.match(key).catch(() => undefined))) ?? null;
+    };
+    let cacheKey = keyOf(iso);
+    // the engine this request was HANDED to: the site of it renders the page whatever (hop = 1)
+    let engine: string | null = null;
+    /**
+     * The address is of another engine (its page's root names another ssr facet): remembered,
+     * replayed in that engine's site — whose render may be kept at the edge already. A Response —
+     * the answer (that kept render, or a refusal); null — render it.
+     */
+    const moveTo = async (next: string): Promise<Response | null> => {
+      if (!isEngineId(next)) return text(502, `mosetta runner: bad engine hand-over (${next})`);
+      this.engines.set(address, next);
       if (this.engines.size > ARTIFACT_LRU * 8) this.engines.delete(this.engines.keys().next().value!);
-      const handed = await this.siteFor(manager, selector, epoch, generation, registry, preview, engine, url);
+      const handed = await this.siteFor(manager, selector, epoch, generation, registry, preview, next, url);
       if (handed instanceof Response) return handed;
       iso = handed;
-      ({ content, cacheKey } = keyOf(iso));
-      answer = await this.runLearning(iso, replay, { engine }, resolver, selector, epoch, registry, granting, timing, content);
+      engine = next;
+      cacheKey = keyOf(iso);
+      const found = await keptAt(cacheKey);
+      return found && !found.headers.has(SITE_ENGINE_HEADER) ? asServed(found) : null;
+    };
+
+    const found = await keptAt(cacheKey);
+    if (found) {
+      // a render, or the WORD a neighbouring instance kept here: "this address is of engine X" —
+      // straight there, the site of this engine is not woken
+      const word = found.headers.get(SITE_ENGINE_HEADER);
+      if (word === null) return asServed(found);
+      // read, not cancelled: a cache's copy may be one branch of a tee, whose cancel waits for the other
+      await found.text();
+      const moved = await moveTo(word);
+      if (moved) return moved;
+    }
+
+    let answer = await this.runLearning(iso, replay, engine ? { engine } : {}, resolver, selector, epoch, registry, granting, timing);
+    if (engine === null && isSiteIsolate(iso) && answer.headers.has(SITE_ENGINE_HEADER)) {
+      const word = answer.headers.get(SITE_ENGINE_HEADER) ?? '';
+      await answer.body?.cancel();
+      // the word is kept where this site's render would be: the next instance to see the address
+      // learns its engine from the edge, without waking this site
+      if (cacheKey && isEngineId(word)) waitUntil(this.htmlCache!.put(cacheKey, handOverRecord(word)).catch(() => undefined));
+      const moved = await moveTo(word);
+      if (moved) return moved;
+      answer = await this.runLearning(iso, replay, { engine }, resolver, selector, epoch, registry, granting, timing);
       if (answer.headers.has(SITE_ENGINE_HEADER)) return text(502, 'mosetta runner: engine hand-over limit (1) exceeded');
     }
-    if (cacheKey && answer.status === 200 && !answer.headers.has(RECOMPOSE_HEADER) && !answer.headers.has(RECOMPOSE_REFS_HEADER)) {
+    if (cacheKey && answer.status === 200 && !answer.headers.has(RECOMPOSE_HEADER) && !answer.headers.has(RECOMPOSE_REFS_HEADER) && !answer.headers.has(SITE_ENGINE_HEADER)) {
       // the stored copy carries its own freshness; the client's copy keeps the headers the render
       // chose. put() reads the whole body — it must not hold the streamed answer back, so the
       // host finishes it after the answer left
       const stored = new Response(answer.clone().body, answer);
       stored.headers.set(RENDER_CONTROL_HEADER, answer.headers.get('cache-control') ?? '');
       stored.headers.set('Cache-Control', CACHE_STORE_CONTROL);
-      waitUntil(this.htmlCache!.put(cacheKey, stored).catch(() => undefined));
+      const key = cacheKey;
+      waitUntil(this.htmlCache!.put(key, stored).catch(() => undefined));
     }
     return answer;
   }
@@ -484,11 +533,10 @@ export class RenderWorker {
     registry: readonly IProvider[],
     granting: TCapabilityGrant,
     timing: ServerTiming,
-    content: string | null,
   ): Promise<Response> {
     const learnedKey = isSiteIsolate(iso) ? `${this.scope}|${selector}:${epoch}:${siteOf(iso.cacheId)}` : null;
     const learnedNow = learnedKey ? await this.learnedModules(learnedKey, resolver, epoch) : null;
-    const first = await this.runIsolate(iso, replay(flags), resolver, selector, epoch, registry, granting, learnedNow?.modules ?? null, timing, content, learnedNow?.key ?? null);
+    const first = await this.runIsolate(iso, replay(flags), resolver, selector, epoch, registry, granting, learnedNow?.modules ?? null, timing, learnedNow?.key ?? null);
     if (learnedKey && first.headers.has(RECOMPOSE_REFS_HEADER)) {
       let ids: string[];
       try {
@@ -502,7 +550,7 @@ export class RenderWorker {
       if (this.learned.size > ARTIFACT_LRU) this.learned.delete(this.learned.keys().next().value!);
       const grown = await this.learnedModules(learnedKey, resolver, epoch);
       timing.add('recompose', 0, `learned=${grown?.ids.length ?? 0}`);
-      const second = await this.runIsolate(iso, replay({ ...flags, recomposed: true }), resolver, selector, epoch, registry, granting, grown?.modules ?? null, timing, content, grown?.key ?? null);
+      const second = await this.runIsolate(iso, replay({ ...flags, recomposed: true }), resolver, selector, epoch, registry, granting, grown?.modules ?? null, timing, grown?.key ?? null);
       if (second.headers.has(RECOMPOSE_REFS_HEADER) || second.headers.has(RECOMPOSE_HEADER)) {
         return text(502, 'mosetta runner: recompose hop limit (1) exceeded');
       }
@@ -516,7 +564,7 @@ export class RenderWorker {
     } catch (e) {
       return text(502, `mosetta runner: bad recompose payload (${msg(e)})`);
     }
-    const second = await this.runIsolate(iso, replay({ ...flags, recomposed: true }), resolver, selector, epoch, registry, granting, extra, timing, content);
+    const second = await this.runIsolate(iso, replay({ ...flags, recomposed: true }), resolver, selector, epoch, registry, granting, extra, timing);
     if (second.headers.has(RECOMPOSE_HEADER)) {
       return text(502, 'mosetta runner: recompose hop limit (1) exceeded');
     }
@@ -580,6 +628,30 @@ export class RenderWorker {
     return roots;
   }
 
+  /**
+   * The query parameters the project's pages do not see — its content config (`config.json`),
+   * read once per content generation (none known — read anew). Unreadable → the defaults.
+   */
+  private async ignoredQueryFor(manager: ProviderManager, selector: string, generation: string | null): Promise<readonly string[]> {
+    const kept = this.siteIgnoredQuery.get(selector);
+    if (generation && kept && kept.generation === generation) return kept.ignored;
+    let config: unknown = null;
+    const get = manager.pick('content', 'get');
+    try {
+      const res = get ? await get.get(CONFIG_PATH) : null;
+      if (res?.ok) config = await res.json();
+      else await res?.body?.cancel();
+    } catch {
+      config = null; // a config that cannot be read is no config: the defaults
+    }
+    const ignored = ignoredQueryOf(config);
+    if (generation) {
+      this.siteIgnoredQuery.set(selector, { generation, ignored });
+      if (this.siteIgnoredQuery.size > 8) this.siteIgnoredQuery.delete(this.siteIgnoredQuery.keys().next().value!);
+    }
+    return ignored;
+  }
+
   /** the engine of a previewed draft's own root (a project with nothing published names none) */
   private async previewEngine(manager: ProviderManager, url: URL): Promise<string | null> {
     const target = parsePreviewToken(url.searchParams.get('previewToken') ?? '');
@@ -616,11 +688,12 @@ export class RenderWorker {
     }
   }
 
-  // GET + a cache + a live-page cacheId → the key is the request URL plus the revision and the
-  // provider's generation. A key carrying both needs no purge; the Cache API demands a GET request.
-  private cacheKeyFor(request: Request, iso: IIsolateInstruction, epoch: string, content: string | null): Request | null {
-    if (!this.htmlCache || request.method !== 'GET' || !CACHEABLE_ID_RE.test(iso.cacheId)) return null;
-    const url = new URL(request.url);
+  // GET + a cache + a live-site cacheId → the key is the page's (normalized) address plus the
+  // site's set, the code's epoch and the content's generation. A key carrying all three needs no
+  // purge; the Cache API demands a GET request.
+  private cacheKeyFor(method: string, address: URL, iso: IIsolateInstruction, epoch: string, content: string | null): Request | null {
+    if (!this.htmlCache || method !== 'GET' || !CACHEABLE_ID_RE.test(iso.cacheId)) return null;
+    const url = new URL(address);
     url.searchParams.set(CACHE_KEY_PARAM, `${iso.cacheId}@${epoch}${content ? `@${content}` : ''}`);
     return new Request(url.toString(), { method: 'GET' });
   }
@@ -748,8 +821,6 @@ export class RenderWorker {
     grant: TCapabilityGrant,
     extraModules: Record<string, TWorkerModule> | null = null,
     timing: ServerTiming | null = null,
-    // the content's generation a live page's isolate is valid for (its env carries the page)
-    content: string | null = null,
     // a name for the extra modules when they are KNOWN by their ids (what a site learned): the
     // isolate is named by it instead of a hash of the bytes
     extraKey: string | null = null,
@@ -775,7 +846,9 @@ export class RenderWorker {
       const digest = await crypto.subtle.digest('SHA-256', total.slice().buffer);
       suffix = `+rc:${toBase64(new Uint8Array(digest)).slice(0, 16)}`;
     }
-    const name = `iso:${this.scope}|${selector}:${epoch}:${iso.cacheId}${suffix}${content ? `@${content}` : ''}`;
+    // named by the code (epoch), the instruction and what it learned — not by the content: a
+    // publish reaches a site as the generation its requests carry, the isolate lives on
+    const name = `iso:${this.scope}|${selector}:${epoch}:${iso.cacheId}${suffix}`;
     const withExtra = (modules: Record<string, TWorkerModule>) => {
       for (const [extra, mod] of Object.entries(extraModules ?? {})) {
         if (modules[extra] === undefined) modules[extra] = mod;
@@ -810,11 +883,10 @@ export class RenderWorker {
         modules: composedModules,
         env: {
           ...grantedEnv(iso, registry, grant),
-          // a site knows its own map (what a page lacks is asked for by reference) and the
-          // content generation its name carries (what it reads stays valid for its whole life)
+          // a site knows its own map (what a page lacks is asked for by reference) and its engine
+          // (a page of another root's facet is handed over)
           ...(site ? {
             [COMPOSED_ENV]: Object.keys(composedModules).filter((n) => n.endsWith('.js')).map((n) => n.slice(0, -'.js'.length)),
-            [CONTENT_GENERATION_ENV]: content,
             [SITE_ENGINE_ENV]: engineOf(iso.cacheId),
           } : {}),
         },

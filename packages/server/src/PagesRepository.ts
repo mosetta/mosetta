@@ -54,24 +54,29 @@ export class PublishedPagesRepository {
   /** the generation marker as last seen; null — none (everything is read anew) */
   private generation: { tag: string; at: number } | null = null;
 
-  /** the generation the caller vouches for (an isolate named by it): never asked, never dropped */
-  private readonly pinned: string | null;
-
-  constructor(opts: { providers: readonly IProvider[]; fetch?: typeof fetch; ttlMs?: number; generation?: string | null }) {
+  constructor(opts: { providers: readonly IProvider[]; fetch?: typeof fetch; ttlMs?: number }) {
     this.manager = new ProviderManager(opts.providers, opts.fetch);
     this.ttlMs = opts.ttlMs ?? 0;
-    this.pinned = opts.generation ?? null;
-    if (this.pinned !== null) this.generation = { tag: this.pinned, at: Date.now() };
+  }
+
+  /**
+   * The generation as the caller vouches for it on this request — the runner, which asks the
+   * marker itself on every request (ADR-0053). The same one keeps everything, for as long as the
+   * reader lives; another one drops what the live site was read as. Nothing is asked here.
+   * True — it was another generation: what was read is gone.
+   */
+  vouch(tag: string, now = Date.now()): boolean {
+    if (this.generation?.tag === tag) return false;
+    this.drop();
+    this.generation = { tag, at: now };
+    return true;
   }
 
   /**
    * Asks whether the live site changed since the last request: the generation marker, conditionally.
-   * Changed, unreadable or absent → what was kept is dropped and read anew when asked. A pinned
-   * generation (the site isolate is named by it — ADR-0052) is not asked at all: for as long as
-   * the reader lives, the site it reads is that one.
+   * Changed, unreadable or absent → what was kept is dropped and read anew when asked.
    */
   async refresh(now = Date.now()): Promise<void> {
-    if (this.pinned !== null) return;
     const handle = this.manager.pick('content', 'conditionalGet');
     let tag: string | null = null;
     if (handle) {
@@ -89,12 +94,17 @@ export class PublishedPagesRepository {
     }
     const kept = tag !== null && this.generation?.tag === tag && now - this.generation.at < PIN_MAX_MS;
     if (kept) return;
+    this.drop();
+    this.generation = tag === null ? null : { tag, at: now };
+  }
+
+  /** what the live site was read as — all but the revision documents, which never change */
+  private drop(): void {
     this.listing = null;
     this.goneListing = null;
     this.langs = null;
     this.rootsFile = null;
     this.prefabs.clear();
-    this.generation = tag === null ? null : { tag, at: now };
   }
 
   /** what was read is kept: the generation marker vouches for it, or the TTL does */
