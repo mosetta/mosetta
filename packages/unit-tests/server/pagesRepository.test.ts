@@ -3,7 +3,7 @@
 // (dev) or a minute's age — and everything is read anew.
 import { describe, expect, it } from 'vitest';
 import { parseProviders } from '../../provider/src/provider';
-import { PublishedPagesRepository } from '../../server/src/PagesRepository';
+import { DOCS_BUDGET_BYTES, PublishedPagesRepository } from '../../server/src/PagesRepository';
 
 function store(objects: Record<string, string>) {
   const calls: string[] = [];
@@ -99,6 +99,69 @@ describe('PublishedPagesRepository', () => {
     expect(calls, 'a revision document never changes: kept').not.toContain('get pages/home/versions/2.json');
     expect(calls.some((c) => c.includes('generation.json')), 'the marker is the caller\'s to read').toBe(false);
     expect((await repo.routes(121_000)).map((r) => r.name).sort()).toEqual(['about', 'home']);
+  });
+
+  it('keeps revision documents within a byte budget, least recently used out; a list keeps metas only', async () => {
+    // documents of ~1/5 of the budget each: six read, the oldest is forgotten
+    const big = (n: number) => JSON.stringify({ id: `p${n}`, meta: { title: `page ${n}` }, children: [], pad: 'x'.repeat(Math.floor(DOCS_BUDGET_BYTES / 5)) });
+    const objects: Record<string, string> = {};
+    for (let n = 1; n <= 6; n++) objects[`pages/p${n}/versions/1.json`] = big(n);
+    objects['pages/huge/versions/1.json'] = JSON.stringify({ id: 'huge', pad: 'x'.repeat(DOCS_BUDGET_BYTES) });
+    const { calls, providers } = store(objects);
+    const repo = new PublishedPagesRepository({ providers });
+    for (let n = 1; n <= 6; n++) await repo.doc(`p${n}`, 1);
+    calls.length = 0;
+    await repo.doc('p6', 1);
+    expect(calls, 'the newest is kept').toEqual([]);
+    await repo.doc('p1', 1);
+    expect(calls, 'the oldest was let go').toEqual(['get pages/p1/versions/1.json']);
+    calls.length = 0;
+    await repo.doc('huge', 1);
+    await repo.doc('huge', 1);
+    expect(calls, 'a document over half the budget is read anew, never kept').toEqual(['get pages/huge/versions/1.json', 'get pages/huge/versions/1.json']);
+    expect(repo.sizeOf('huge', 1)).toBeGreaterThan(DOCS_BUDGET_BYTES);
+
+    const listCalls = store(objects);
+    const viaList = new PublishedPagesRepository({ providers: listCalls.providers });
+    expect((await viaList.meta('p2', 1))?.title).toBe('page 2');
+    listCalls.calls.length = 0;
+    expect((await viaList.meta('p2', 1))?.title, 'the meta is kept').toBe('page 2');
+    await viaList.doc('p2', 1);
+    expect(listCalls.calls, 'but not the document it came from').toEqual(['get pages/p2/versions/1.json']);
+  });
+
+  it('a read started before a new generation does not land after it; a vouched generation is kept ten minutes at most', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r; 
+    });
+    const objects: Record<string, string> = { ...site() };
+    const { calls, providers } = store(objects);
+    const repo = new PublishedPagesRepository({ providers });
+    repo.vouch('"g1"', 0);
+    // hold the first listing until the generation has moved on
+    const original = (repo as unknown as { manager: { pick: (s: string, op: string) => { list: (p: string) => Promise<unknown> } } }).manager;
+    const pick = original.pick.bind(original);
+    (original as unknown as { pick: unknown }).pick = (storeName: string, op: string) => {
+      const handle = pick(storeName, op);
+      if (op !== 'list') return handle;
+      // the listing as the store had it WHEN ASKED, delivered only after the generation moved on
+      return { ...handle, list: async (prefix: string) => {
+        const early = await handle.list(prefix); await gate; return early; 
+      } };
+    };
+    const stale = repo.routes(1);
+    objects['pages/published/%2Fabout~about~1'] = '{}';
+    repo.vouch('"g2"', 2);
+    (original as unknown as { pick: unknown }).pick = pick;
+    const fresh = await repo.routes(3);
+    release();
+    await stale;
+    expect(fresh.map((r) => r.name).sort()).toEqual(['about', 'home']);
+    expect((await repo.routes(4)).map((r) => r.name).sort(), 'the late g1 listing did not overwrite g2').toEqual(['about', 'home']);
+    calls.length = 0;
+    expect(repo.vouch('"g2"', 300_000), 'the same generation, five minutes on').toBe(false);
+    expect(repo.vouch('"g2"', 700_000), 'ten minutes on — read anew, a store edited by hand is seen').toBe(true);
   });
 
   it('keeps nothing longer than a minute on the marker\'s word', async () => {

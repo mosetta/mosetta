@@ -19,8 +19,8 @@ import {
   RevisionStatus,
 } from './model';
 import { draftPath, draftsPrefix, entityPath, GENERATION_PATH, goneKey, listPrefix, metaPath, parsePublishedKey, PUBLISHED_PREFIX, publishedKey, underFrozenRoute, versionPath } from './paths';
-import { parseRoots, ROOTS_PATH, rootsEntryOf, withRootsEntry } from './roots';
-import type { IRootsEntry } from './roots';
+import { EMPTY_ROOTS, parseRoots, ROOTS_PATH, rootsEntryOf, withRootsEntry } from './roots';
+import type { IRootsEntry, IRootsFile } from './roots';
 import { CONTENT_TRANSPORT_TOKEN, ContentTransportError } from './transport';
 import { draftRejection } from './policy';
 import { draftTitleOf, revisionTitleOf } from './names';
@@ -28,7 +28,14 @@ import { draftTitleOf, revisionTitleOf } from './names';
 // isolatedModules refuses a value-import there (TS1272); di uses explicit tokens, no metadata
 import type { IContentTransport } from './transport';
 
-export type ContentErrorCode = 'NOT_FOUND' | 'ALREADY_EXISTS' | 'NO_REVISION' | 'NO_DRAFT' | 'CONFLICT' | 'MEDIA' | 'LOCKED';
+export type ContentErrorCode = 'NOT_FOUND' | 'ALREADY_EXISTS' | 'NO_REVISION' | 'NO_DRAFT' | 'CONFLICT' | 'MEDIA' | 'LOCKED' | 'TOO_LARGE';
+
+/**
+ * The largest document that may be PUBLISHED, as JSON. A site renders its pages in one isolate of
+ * about 128 MB: a document of 6 MB (30 000 nodes) took 5–6 s to render, one of 12 MB ran the
+ * isolate out of memory every other request. A draft may grow past it; publishing it is refused.
+ */
+export const MAX_PUBLISHED_BYTES = 4 * 1024 * 1024;
 
 export class ContentError extends Error {
   constructor(
@@ -180,9 +187,14 @@ export class ContentRepository {
     const { doc } = await this.loadDraft(kind, name, draftId);
     if (kind === 'pages') await this.refuseFrozenRoute(name, (doc as { pattern?: unknown }).pattern);
     const rev = (maxRevision(meta) ?? 0) + 1;
+    const published = publishedFormOf(doc as object);
+    const bytes = new TextEncoder().encode(JSON.stringify(published)).length;
+    if (bytes > MAX_PUBLISHED_BYTES) {
+      throw new ContentError('TOO_LARGE', `${kind}/${name}: the page is ${Math.ceil(bytes / 1024)} KiB — a published page may be at most ${MAX_PUBLISHED_BYTES / 1024} KiB; split it into several pages`);
+    }
     // the version file first: the rev is unknown to the meta, so the store admits the write;
     // the meta write below is what makes it immutable
-    await this.transport.write(versionPath(kind, name, rev), publishedFormOf(doc as object));
+    await this.transport.write(versionPath(kind, name, rev), published);
     const versions: Record<string, RevisionStatus> = { ...meta.versions, [String(rev)]: 'published' };
     if (meta.live != null && meta.live !== rev) versions[String(meta.live)] = 'archived';
     const named = revisionTitleOf(title);
@@ -207,11 +219,33 @@ export class ContentRepository {
    */
   private async syncRoots(kind: ContentKind, name: string, entry: IRootsEntry | null): Promise<void> {
     try {
-      const current = parseRoots(await this.transport.read(ROOTS_PATH).catch(() => null));
+      let stored: unknown;
+      try {
+        stored = await this.transport.read(ROOTS_PATH);
+      } catch {
+        return; // the file cannot be read now: left as it is rather than overwritten blind
+      }
+      // a store without the file yet: the whole live site first — a file naming one entity would
+      // tell every site isolate that nothing else is published
+      const current = stored == null ? await this.deriveRoots() : parseRoots(stored);
       await this.transport.write(ROOTS_PATH, withRootsEntry(current, kind, name, entry));
     } catch {
       // the store derives the file itself (dev), or refuses it — the hint is not kept here
     }
+  }
+
+  /** the roots of the live site as the store holds it: every entity's live revision */
+  private async deriveRoots(): Promise<IRootsFile> {
+    let file = EMPTY_ROOTS;
+    for (const kind of ['pages', 'prefabs'] as const) {
+      for (const entity of await this.transport.list(listPrefix(kind))) {
+        const meta = await this.transport.read(metaPath(kind, entity)) as IContentMeta | null;
+        if (meta?.live == null) continue;
+        const doc = await this.transport.read(versionPath(kind, entity, meta.live));
+        if (doc != null) file = withRootsEntry(file, kind, entity, rootsEntryOf(kind, doc));
+      }
+    }
+    return file;
   }
 
   /**

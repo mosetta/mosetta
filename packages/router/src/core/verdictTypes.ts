@@ -20,6 +20,9 @@ export interface IModuleRef {
   provider?: string;
   // STORE-relative path, never an absolute URL (the runner builds every ref itself)
   path: string;
+  // the artifact's integrity as the catalog names it (`sha256-…`): the runner checks what it
+  // fetched against it — a CDN may still serve an older build under the same address
+  integrity?: string;
 }
 
 // the reserved entry key: the runner's UNIVERSAL glue imports './module.js' and calls its
@@ -37,10 +40,27 @@ export interface IIsolateInstruction {
   // page tree's server-built modules, each from its author's provider) can enter an isolate ONLY
   // through this map. Today's strategies emit single-entry maps — monoliths are self-contained.
   modules: Record<string, IModuleRef>;
+  // modules the RUNNER writes itself (name → source), composed beside the fetched ones: data an
+  // isolate needs that is too large for its env (the catalog snapshot — CATALOG_MODULE)
+  sources?: Record<string, string>;
   // becomes the target isolate's env. Created ONCE per cacheId — only isolate-level constants belong
-  // here (PROVIDER_ORIGIN, the catalog snapshot); per-request variability travels in the request.
+  // here (PROVIDER_ORIGIN, small flags); per-request variability travels in the request. A Dynamic
+  // Worker's env is capped at 1 MiB: anything that grows with the platform goes into `sources`.
   data?: Record<string, unknown>;
 }
+
+/**
+ * A render that is NOT the page as published: it fell back to the empty shell, linked without a
+ * module it could not get, or shipped its head before its actions settled. Served to the reader
+ * (better than nothing) but never kept at the edge — the next request tries again. Set by the
+ * site isolate, read and removed by the runner.
+ */
+export const DEGRADED_HEADER = 'x-mosetta-degraded';
+
+/** the catalog snapshot of a site isolate, as a module beside the code (`export default [...]`) */
+export const CATALOG_MODULE = 'catalog.js';
+/** the env field naming that module */
+export const CATALOG_MODULE_ENV = 'CATALOG_MODULE';
 
 // Recomposition: the target isolate may answer NOT the client but the runner —
 // "recompose me with these extra modules". The response is marked by a header, the body is a

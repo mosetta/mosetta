@@ -34,6 +34,10 @@ const state = {
   published: [], // publish markers, for the derivation
   docs: {}, // `pages/<name>/versions/<rev>.json` → doc, for the derivation
   config: null, // the project's content config; null → 404 → the default query policy
+  fail: {}, // path → how many next reads answer 503 (a store that fails)
+  hits: {}, // path → reads served
+  helloIntegrity: null, // the catalog's integrity of the hello block; null — none named
+  helloCode: "export default 'hello';", // what the store serves as the hello block
   // the main ENGINE: a site that answers by path — and hands /side over to the other engine
   engine: `const TAG = 'echo';
   let sideHits = 0;
@@ -47,6 +51,13 @@ const state = {
         return new Response(null, { status: 421, headers: { 'x-mosetta-site-engine': '${OTHER_ENGINE}' } });
       }
       if (url.pathname === '/side-hits') return json({ sideHits });
+      if (url.pathname === '/catalog') {
+        const catalog = env.CATALOG_MODULE ? (await import('./' + env.CATALOG_MODULE)).default : null;
+        return json({ inEnv: Boolean(env.PROVIDERS && env.PROVIDERS[0] && env.PROVIDERS[0].modules), module: env.CATALOG_MODULE ?? null, ids: catalog ? catalog.map((e) => e.id) : null, composed: env.COMPOSED });
+      }
+      if (url.pathname === '/degraded') return new Response('shell only ' + Math.random(), { headers: { 'x-mosetta-degraded': '1' } });
+      if (url.pathname === '/personal') return new Response('for one ' + Math.random(), { headers: { 'cache-control': 'private, no-store' } });
+      if (url.pathname === '/bigrefs') return new Response('x'.repeat(200 * 1024), { status: 409, headers: { 'x-mosetta-recompose-refs': '1' } });
       if (url.pathname === '/query') return new Response('search=' + url.search + '|n=' + (++queryHits));
       if (url.pathname === '/forever') return new Response('kept', { headers: { 'cache-control': 'public, max-age=31536000, immutable' } });
       if (url.pathname === '/headers') {
@@ -124,6 +135,11 @@ describe('the runner', () => {
     server = http.createServer((req, res) => {
       const url = new URL(req.url, 'http://x');
       const p = url.pathname;
+      state.hits[p] = (state.hits[p] ?? 0) + 1;
+      if (state.fail[p] > 0 && !req.headers['if-none-match']) {
+        state.fail[p] -= 1;
+        return res.writeHead(503).end('the store is down');
+      }
       const S3 = '/__mosetta_s3__/content/';
       if (p === `${S3}roots.json`) {
         if (!state.roots) return res.writeHead(404).end('NoSuchKey');
@@ -160,13 +176,17 @@ describe('the runner', () => {
       if (p === '/modules.json') {
         const etag = `"cat-${state.catalog}"`;
         if (req.headers['if-none-match'] === etag) return res.writeHead(304, { ETag: etag }).end();
-        return res.writeHead(200, { ETag: etag }).end(JSON.stringify([{ id: HELLO, dependencies: [] }, { id: EXTRA, dependencies: [] }]));
+        const hello = { id: HELLO, dependencies: [], ...(state.helloIntegrity ? { integrity: state.helloIntegrity } : {}) };
+        return res.writeHead(200, { ETag: etag }).end(JSON.stringify([hello, { id: EXTRA, dependencies: [] }]));
       }
       const entity = (id) => `/private/modules/${id}/${id}.js`;
       if (p === entity(MAIN_ENGINE)) return res.writeHead(200).end(state.engine);
       if (p === entity(OTHER_ENGINE)) return res.writeHead(200).end(state.other);
       if (p === entity(ACTION)) return res.writeHead(200).end(state.probe);
-      if (p === `/modules/${HELLO}/${HELLO}.js`) return res.writeHead(200).end("export default 'hello';");
+      if (p === `/modules/${HELLO}/${HELLO}.js`) {
+        state.hits[`${p}${url.search}`] = (state.hits[`${p}${url.search}`] ?? 0) + 1;
+        return res.writeHead(200).end(state.helloCode);
+      }
       if (p === `/modules/${EXTRA}/${EXTRA}.js`) return res.writeHead(200).end("export default 'extra-code';");
       res.writeHead(404).end('nope');
     });
@@ -225,7 +245,9 @@ describe('the runner', () => {
     state.published = [`${encodeURIComponent('/')}~home~1`];
     state.docs = { 'pages/home/versions/1.json': { reference: MAIN, ssr: true, children: [{ id: 'h', reference: HELLO, children: [] }] } };
     expect(await (await call('/derived')).text(), 'the set from the live revisions').toBe(`echo:${MAIN_ENGINE}:live:none:hello:/derived:`);
+    // a roots file that names no page is read again from the live site: nothing published there either
     state.roots = { v: 1, pages: {}, prefabs: {} };
+    state.published = [];
     const nothing = await call('/');
     expect(nothing.status).toBe(404);
     expect(await nothing.text()).toMatch(/nothing is published/);
@@ -340,6 +362,106 @@ describe('the runner', () => {
     expect(woken.some((n) => n.includes(`:site:${MAIN_ENGINE}:`)), 'the main site hands over again').toBe(true);
     expect(woken.some((n) => n.includes(`:site:${OTHER_ENGINE}:`)), 'but the other engine\'s render is taken from the edge').toBe(false);
     state.generation = null;
+  });
+
+  it('the catalog rides into a site as a module beside the code, not in its env', async () => {
+    const res = await (await call('/catalog')).json();
+    expect(res.inEnv, 'the env carries no catalog — it is capped at 1 MiB').toBe(false);
+    expect(res.module).toBe('catalog.js');
+    expect(res.ids, 'the whole catalog snapshot, importable').toEqual([HELLO, EXTRA]);
+    expect(res.composed, 'the composed ids name blocks only — not the glue, the engine or the catalog').toEqual([HELLO]);
+  });
+
+  it('a store that fails is not kept as the truth: the catalog and the roots are read again', async () => {
+    const fresh = new RenderWorker(fakeLoader(), origin);
+    const hit = (w, p) => w.fetch(new Request(`http://render:3000${p}`));
+    try {
+      // the roots fail with nothing read before: a 503 for this request, and nothing kept
+      state.fail['/__mosetta_s3__/content/roots.json'] = 1;
+      expect((await hit(fresh, '/r1')).status).toBe(503);
+      expect(await (await hit(fresh, '/r2')).text(), 'the next request reads again').toMatch(/^echo:.*:hello:\/r2:$/);
+      // roots read for one generation, then the store fails under the next: the previous ones serve
+      const kept = new RenderWorker(fakeLoader(), origin, undefined, null, edgeCache());
+      state.generation = 'rf1';
+      expect((await hit(kept, '/r3')).status).toBe(200);
+      state.generation = 'rf2';
+      state.fail['/__mosetta_s3__/content/roots.json'] = 1;
+      expect((await hit(kept, '/r4')).status, 'the previous roots serve').toBe(200);
+      // the catalog fails under a new code epoch: the previous snapshot serves, nothing is kept
+      state.generation = null;
+      const before = state.hits['/modules.json'] ?? 0;
+      state.catalog = `${state.catalog}x`;
+      state.fail['/modules.json'] = 1;
+      expect((await hit(fresh, '/c1')).status).toBe(200);
+      expect(await (await hit(fresh, '/c2')).text(), 'read again — hello is in the set').toMatch(/:hello:\/c2:$/);
+      expect((state.hits['/modules.json'] ?? 0) - before, 'the failed read was not kept').toBeGreaterThanOrEqual(2);
+    } finally {
+      state.fail = {};
+      state.generation = null;
+      state.roots = ROOTS;
+    }
+  });
+
+  it('concurrent cold requests share ONE composition', async () => {
+    const fresh = new RenderWorker(fakeLoader(), origin);
+    const engine = `/private/modules/${MAIN_ENGINE}/${MAIN_ENGINE}.js`;
+    const before = state.hits[engine] ?? 0;
+    const answers = await Promise.all(Array.from({ length: 6 }, (_, i) => fresh.fetch(new Request(`http://render:3000/same${i}`))));
+    expect(answers.every((r) => r.status === 200)).toBe(true);
+    expect((state.hits[engine] ?? 0) - before, 'the engine fetched once for six requests').toBe(1);
+  });
+
+  it('a degraded render and a private one are served, never kept at the edge; the marker stays inside', async () => {
+    const cache = edgeCache();
+    const w = new RenderWorker(fakeLoader(), origin, undefined, null, cache);
+    state.generation = 'dg';
+    const first = await w.fetch(new Request('http://render:3000/degraded'));
+    expect(first.headers.has('x-mosetta-degraded'), 'the runner keeps its marker to itself').toBe(false);
+    const a = await first.text();
+    await settled();
+    expect(await (await w.fetch(new Request('http://render:3000/degraded'))).text(), 'rendered again, not served from the edge').not.toBe(a);
+    const p1 = await (await w.fetch(new Request('http://render:3000/personal'))).text();
+    await settled();
+    expect(await (await w.fetch(new Request('http://render:3000/personal'))).text()).not.toBe(p1);
+    expect([...cache.store.keys()].filter((k) => k.includes('degraded') || k.includes('personal')), 'nothing of them at the edge').toEqual([]);
+    state.generation = null;
+  });
+
+  it('without a content generation nothing is kept at the edge', async () => {
+    const cache = edgeCache();
+    const w = new RenderWorker(fakeLoader(), origin, undefined, null, cache);
+    state.generation = null;
+    await (await w.fetch(new Request('http://render:3000/nogen'))).text();
+    await settled();
+    expect([...cache.store.keys()].filter((k) => k.includes('__mosetta_rev')), 'no page kept (artifacts may be)').toEqual([]);
+  });
+
+  it('a public block is read at its content-addressed address and checked against the catalog', async () => {
+    const { createHash } = await import('node:crypto');
+    const sri = (code) => `sha256-${createHash('sha256').update(code).digest('base64')}`;
+    state.helloIntegrity = sri(state.helloCode);
+    state.catalog = `${state.catalog}i`;
+    await new Promise((r) => setTimeout(r, 5));
+    const w = new RenderWorker(fakeLoader(), origin);
+    expect(await (await w.fetch(new Request('http://render:3000/sri1'))).text(), 'the right bytes: in the set').toMatch(/:hello:\/sri1:$/);
+    expect(Object.keys(state.hits).some((k) => k.includes(`${HELLO}.js?v=`)), 'read at the browser\'s address (?v=)').toBe(true);
+    // the store serves other bytes than the catalog names: the block leaves the set, the site stands
+    state.helloCode = "export default 'tampered';";
+    state.catalog = `${state.catalog}j`;
+    await new Promise((r) => setTimeout(r, 5));
+    const v = new RenderWorker(fakeLoader(), origin);
+    const res = await v.fetch(new Request('http://render:3000/sri2'));
+    expect(res.status).toBe(200);
+    expect(await res.text(), 'not what the catalog names: left out').toMatch(/:no-hello:\/sri2:$/);
+    state.helloCode = "export default 'hello';";
+    state.helloIntegrity = null;
+    state.catalog = `${state.catalog}k`;
+  });
+
+  it('a site\'s answer to the runner is read no further than its bound', async () => {
+    const res = await call('/bigrefs');
+    expect(res.status).toBe(502);
+    expect(await res.text()).toMatch(/bad recompose request \(answer (of \d+ bytes >|over) 65536/);
   });
 
   it('no answer leaves keepable by a browser for longer than two days, whatever the site said', async () => {

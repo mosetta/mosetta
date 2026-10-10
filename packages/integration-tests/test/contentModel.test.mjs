@@ -251,6 +251,33 @@ describe('@mosetta/content model', () => {
     expect(await dev.refreshLiveSite(), 'nothing to refresh').toBe(false);
   });
 
+  it('a page too large to render is not published; the draft stays', async () => {
+    const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
+    const repo = new ContentRepository(transport);
+    const huge = { ...page, children: Array.from({ length: 30 }, (_, i) => ({ id: `n${i}`, reference: CMP, children: [], settings: { text: 'x'.repeat(150_000) } })) };
+    const id = await repo.create('pages', 'home', huge);
+    await rejects(() => repo.publish('pages', 'home', id), 'TOO_LARGE');
+    expect(transport.files.has('pages/home/versions/1.json'), 'nothing written').toBe(false);
+    expect(transport.files.has(`pages/home/drafts/${id}.json`), 'the draft is kept to be trimmed').toBe(true);
+  });
+
+  it('a store without roots.json gets the WHOLE live site in it at the next publish, not one entity', async () => {
+    const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
+    const repo = new ContentRepository(transport);
+    for (const name of ['home', 'about']) {
+      const draft = await repo.create('pages', name, { ...page, id: name, pattern: name === 'home' ? '/' : '/about' });
+      await repo.publish('pages', name, draft);
+    }
+    // a store from before the file: it is gone
+    transport.files.delete('roots.json');
+    const prefab = { id: 'frame', root: { id: 'r', reference: 'frame', children: [{ id: 'c', reference: CMP, children: [] }] } };
+    const draft = await repo.create('prefabs', 'frame', prefab, 'unit');
+    await repo.publish('prefabs', 'frame', draft);
+    const roots = transport.files.get('roots.json');
+    expect(Object.keys(roots.pages).sort(), 'every live page is named').toEqual(['about', 'home']);
+    expect(Object.keys(roots.prefabs)).toEqual(['frame']);
+  });
+
   it('runs the repository machine: create/list/loadDraft/saveDraft/publish/discard/delete on two axes', async () => {
     const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
     const repo = new ContentRepository(transport);

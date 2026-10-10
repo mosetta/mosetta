@@ -1,6 +1,7 @@
 import {
   COMPOSED_ENV,
   CONTENT_GENERATION_HEADER,
+  DEGRADED_HEADER,
   ISOLATE_ENTRY_MODULE,
   RECOMPOSE_HEADER,
   RECOMPOSE_MANIFEST_ENTRY,
@@ -12,11 +13,12 @@ import {
   UNIVERSAL_GLUE_SOURCE,
 } from '@mosetta/router/core';
 import { artifactPath, closureHash, ssrFullIdOf } from './router/closure';
-import { ACTION_ROUTE_PREFIX, actionInstruction, CACHE_KEY_PARAM, defaultEngineOf, normalizedSiteUrl, rootsOf, SITE_PREFIX, SITE_PREVIEW_PREFIX, siteInstruction, siteSet } from './siteComposition';
+import { ACTION_ROUTE_PREFIX, actionInstruction, CACHE_KEY_PARAM, defaultEngineOf, normalizedSiteUrl, rootsOf, RootsUnreadable, SITE_PREFIX, SITE_PREVIEW_PREFIX, siteInstruction, siteSet } from './siteComposition';
 import type { ICatalogSnapshot } from './siteComposition';
 import { catalogOf, graphOf } from './scriptEntries';
 import type { ICatalogEntity } from './scriptEntries';
 import type { IRootsFile } from '@mosetta/content/roots';
+import { versionedUrl } from '@mosetta/runtime/resolver';
 import { ignoredQueryOf } from '@mosetta/content/queryPolicy';
 import { parsePreviewToken, previewDocPath } from './previewToken';
 import { parseTar } from '@mosetta/tar';
@@ -56,6 +58,41 @@ const ARTIFACT_LRU = 256;
 // recomposition: cap on the total size of reported modules — untrusted input must not
 // inflate the composition without bound
 const RECOMPOSE_MAX_BYTES = 32 * 1024 * 1024;
+// a recomposition by reference is a short list of ids
+const RECOMPOSE_REFS_MAX_BYTES = 64 * 1024;
+
+/**
+ * An isolate's answer TO THE RUNNER, read no further than `max` bytes: the size is checked while
+ * reading, not after — module code must not make the platform's shared Worker buffer without bound.
+ */
+async function readCapped(res: Response, max: number): Promise<Uint8Array> {
+  const declared = Number(res.headers.get('content-length') ?? NaN);
+  if (Number.isFinite(declared) && declared > max) {
+    await res.body?.cancel();
+    throw new Error(`answer of ${declared} bytes > ${max}`);
+  }
+  const reader = res.body?.getReader();
+  if (!reader) return new Uint8Array(0);
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel();
+      throw new Error(`answer over ${max} bytes`);
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
 // Only a LIVE page render is cacheable: the shell strategy names it `shell:<page>:<rev>` and a
 // revision is immutable by construction. Previews (`shell:preview`) and everything else
 // (actions, foreign cacheIds) pass through untouched.
@@ -168,6 +205,8 @@ const msg = (e: unknown) => String((e as Error)?.message ?? e);
 interface ILocated {
   readonly url: string;
   read(): Promise<Response>;
+  /** what the bytes must hash to (the catalog's integrity), when known */
+  readonly integrity?: string;
 }
 
 class StoreResolver {
@@ -185,7 +224,15 @@ class StoreResolver {
       : this.stores.providers[0];
     const viaHandle = (store: 'public-code' | 'private-code'): ILocated | null => {
       const handle = provider ? this.manager.pick(store, 'get') : null;
-      return handle ? { url: handle.urlFor(ref.path), read: () => handle.get(ref.path) } : null;
+      if (!handle) return null;
+      const integrity = ref.integrity ? { integrity: ref.integrity } : {};
+      // a web store (a CDN) is read at the address the BROWSER reads — content-addressed by the
+      // integrity (`?v=`), so no cached copy of another build under the same path answers
+      if (ref.integrity && handle.provider.connector.transport === 'web') {
+        const url = versionedUrl(handle.urlFor(ref.path), ref.integrity);
+        return { url, read: () => this.fetchImpl(url), ...integrity };
+      }
+      return { url: handle.urlFor(ref.path), read: () => handle.get(ref.path), ...integrity };
     };
     const plain = (url: string): ILocated => ({ url, read: () => this.fetchImpl(url) });
     switch (ref.store) {
@@ -207,10 +254,15 @@ class StoreResolver {
 function outward(response: Response): Response {
   const cookies = response.headers.getSetCookie();
   const ours = (line: string): boolean => line.split(';', 1)[0].split('=', 1)[0].trim() === SESSION_COOKIE;
-  if (!cookies.some(ours)) return response;
+  const foreign = cookies.some(ours);
+  // the site's word to the runner that a render is degraded is not the reader's business
+  if (!foreign && !response.headers.has(DEGRADED_HEADER)) return response;
   const headers = new Headers(response.headers);
-  headers.delete('set-cookie');
-  for (const line of cookies) if (!ours(line)) headers.append('set-cookie', line);
+  headers.delete(DEGRADED_HEADER);
+  if (foreign) {
+    headers.delete('set-cookie');
+    for (const line of cookies) if (!ours(line)) headers.append('set-cookie', line);
+  }
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
@@ -297,6 +349,10 @@ export class RenderWorker {
   // the isolates this runner composed, by name: a warm one is reached without fetching its code
   // again (the loader holds it; if it dropped it, the loader asks the factory, which composes)
   private readonly composed = new Set<string>();
+
+  // compositions under way, by isolate name: concurrent cold requests share one (a publish or a
+  // deploy sends every request of a busy site to the same new isolate at once)
+  private readonly composing = new Map<string, Promise<Record<string, TWorkerModule> | Response>>();
 
   /**
    * What each site learned by recomposition (ADR-0052): the module ids its pages needed beyond
@@ -451,10 +507,10 @@ export class RenderWorker {
     // generation — nothing is ever purged: a publish changes the generation, a deploy the epoch
     // (the html pins every artifact by integrity: artifacts rebuilt under the same versioned
     // address would be refused by the browser against a page cached before the deploy)
-    const keyOf = (target: IIsolateInstruction) => {
-      const content = generation && CACHEABLE_ID_RE.test(target.cacheId) ? generation : null;
-      return this.cacheKeyFor(request.method, url, target, epoch, content);
-    };
+    // no generation known (a store without the marker): nothing kept — a copy could not be told stale
+    const keyOf = (target: IIsolateInstruction) => (generation && CACHEABLE_ID_RE.test(target.cacheId)
+      ? this.cacheKeyFor(request.method, url, target, epoch, generation)
+      : null);
     const keptAt = async (key: Request | null): Promise<Response | null> => {
       if (!key) return null;
       return (await timing.measure('cache', () => this.htmlCache!.match(key).catch(() => undefined))) ?? null;
@@ -504,7 +560,12 @@ export class RenderWorker {
       answer = await this.runLearning(iso, replay, { engine }, resolver, selector, epoch, registry, granting, timing);
       if (answer.headers.has(SITE_ENGINE_HEADER)) return text(502, 'mosetta runner: engine hand-over limit (1) exceeded');
     }
-    if (cacheKey && answer.status === 200 && !answer.headers.has(RECOMPOSE_HEADER) && !answer.headers.has(RECOMPOSE_REFS_HEADER) && !answer.headers.has(SITE_ENGINE_HEADER)) {
+    // kept at the edge: a whole page as published — not a degraded render (a fallback, a missing
+    // module, a head shipped before its actions settled), not what the render itself marked private
+    const keepable = answer.status === 200 && !answer.headers.has(RECOMPOSE_HEADER) && !answer.headers.has(RECOMPOSE_REFS_HEADER)
+      && !answer.headers.has(SITE_ENGINE_HEADER) && !answer.headers.has(DEGRADED_HEADER)
+      && !/\b(private|no-store)\b/i.test(answer.headers.get('cache-control') ?? '');
+    if (cacheKey && keepable) {
       // the stored copy carries its own freshness; the client's copy keeps the headers the render
       // chose. put() reads the whole body — it must not hold the streamed answer back, so the
       // host finishes it after the answer left
@@ -535,12 +596,12 @@ export class RenderWorker {
     timing: ServerTiming,
   ): Promise<Response> {
     const learnedKey = isSiteIsolate(iso) ? `${this.scope}|${selector}:${epoch}:${siteOf(iso.cacheId)}` : null;
-    const learnedNow = learnedKey ? await this.learnedModules(learnedKey, resolver, epoch) : null;
+    const learnedNow = learnedKey ? await this.learnedModules(learnedKey, resolver, epoch, selector) : null;
     const first = await this.runIsolate(iso, replay(flags), resolver, selector, epoch, registry, granting, learnedNow?.modules ?? null, timing, learnedNow?.key ?? null);
     if (learnedKey && first.headers.has(RECOMPOSE_REFS_HEADER)) {
       let ids: string[];
       try {
-        ids = this.parseRecomposeRefs(await first.text());
+        ids = this.parseRecomposeRefs(new TextDecoder().decode(await readCapped(first, RECOMPOSE_REFS_MAX_BYTES)));
       } catch (e) {
         return text(502, `mosetta runner: bad recompose request (${msg(e)})`);
       }
@@ -548,7 +609,7 @@ export class RenderWorker {
       for (const id of ids) known.add(id);
       this.learned.set(learnedKey, known);
       if (this.learned.size > ARTIFACT_LRU) this.learned.delete(this.learned.keys().next().value!);
-      const grown = await this.learnedModules(learnedKey, resolver, epoch);
+      const grown = await this.learnedModules(learnedKey, resolver, epoch, selector);
       timing.add('recompose', 0, `learned=${grown?.ids.length ?? 0}`);
       const second = await this.runIsolate(iso, replay({ ...flags, recomposed: true }), resolver, selector, epoch, registry, granting, grown?.modules ?? null, timing, grown?.key ?? null);
       if (second.headers.has(RECOMPOSE_REFS_HEADER) || second.headers.has(RECOMPOSE_HEADER)) {
@@ -557,10 +618,16 @@ export class RenderWorker {
       return second;
     }
     if (!first.headers.has(RECOMPOSE_HEADER)) return first;
-    // the tar recomposition: reported modules are UNTRUSTED — validate names/size, same profile
+    // the tar recomposition is a server action's (a build action hands its modules back); a site
+    // has no business sending code — it asks by reference
+    if (!iso.cacheId.startsWith('sa:')) {
+      await first.body?.cancel();
+      return text(502, 'mosetta runner: a recomposition with code comes from a server action only');
+    }
+    // the reported modules are UNTRUSTED — validate names/size, same profile
     let extra: Record<string, TWorkerModule>;
     try {
-      extra = this.parseRecompose(new Uint8Array(await first.arrayBuffer()));
+      extra = this.parseRecompose(await readCapped(first, RECOMPOSE_MAX_BYTES));
     } catch (e) {
       return text(502, `mosetta runner: bad recompose payload (${msg(e)})`);
     }
@@ -588,6 +655,7 @@ export class RenderWorker {
     url: URL,
   ): Promise<IIsolateInstruction | Response> {
     const [snap, roots] = await Promise.all([this.catalogFor(manager, selector, epoch), this.rootsFor(manager, selector, generation)]);
+    if (!roots) return text(503, 'mosetta runner: the content store did not answer — try again');
     const chosen = engine ?? defaultEngineOf(roots) ?? (preview ? await this.previewEngine(manager, url) : null);
     if (!chosen) return text(404, 'mosetta runner: nothing is published here');
     return siteInstruction({ engine: chosen, preview, set: siteSet(roots, snap, chosen), registry, snap });
@@ -597,15 +665,26 @@ export class RenderWorker {
   private async catalogFor(manager: ProviderManager, selector: string, epoch: string): Promise<ICatalogSnapshot> {
     const kept = this.siteCatalogs.get(selector);
     if (kept && kept.epoch === epoch) return kept.snap;
-    let entities: ICatalogEntity[] = [];
+    // null — the store FAILED (not "there is no catalog"): what was read before serves, and
+    // nothing is kept, so the next request reads again. A failure kept for the whole epoch made
+    // every page ship without its boot scripts until the next deploy
+    let entities: ICatalogEntity[] | null = null;
     const handle = manager.pick('public-code', 'get');
     try {
       const res = handle ? await handle.get('modules.json') : null;
-      const parsed: unknown = res?.ok ? await res.json() : [];
-      if (Array.isArray(parsed)) entities = parsed as ICatalogEntity[];
+      if (!res) {
+        entities = [];
+      } else if (res.ok) {
+        const parsed: unknown = await res.json();
+        entities = Array.isArray(parsed) ? parsed as ICatalogEntity[] : null;
+      } else {
+        await res.body?.cancel();
+        entities = res.status === 404 ? [] : null;
+      }
     } catch {
-      entities = []; // unreachable: a site without siblings — its pages learn what they need
+      entities = null;
     }
+    if (entities === null) return kept?.snap ?? { entities: [], catalog: {}, graph: graphOf({}) };
     const catalog = catalogOf(entities);
     const snap: ICatalogSnapshot = { entities, catalog, graph: graphOf(catalog) };
     this.siteCatalogs.set(selector, { epoch, snap });
@@ -613,14 +692,25 @@ export class RenderWorker {
     return snap;
   }
 
-  /** the project's roots, kept for the content generation they were read at (none known — read anew) */
-  private async rootsFor(manager: ProviderManager, selector: string, generation: string | null): Promise<IRootsFile> {
+  /**
+   * The project's roots, kept for the content generation they were read at (none known — read
+   * anew). A store that FAILED is not "nothing published": the roots read before serve, nothing is
+   * kept; with none read before — null (the request is answered 503, the next one reads again).
+   */
+  private async rootsFor(manager: ProviderManager, selector: string, generation: string | null): Promise<IRootsFile | null> {
     const kept = this.siteRoots.get(selector);
     if (generation && kept && kept.generation === generation) return kept.roots;
     const get = manager.pick('content', 'get');
     const list = manager.pick('content', 'list');
     if (!get || !list) return { v: 1, pages: {}, prefabs: {} };
-    const roots = await rootsOf({ get: (key) => get.get(key), list: (prefix) => list.list(prefix) });
+    let roots: IRootsFile;
+    try {
+      roots = await rootsOf({ get: (key) => get.get(key), list: (prefix) => list.list(prefix) });
+    } catch (e) {
+      if (!(e instanceof RootsUnreadable)) throw e;
+      console.warn(`[mosetta runner] roots unreadable (${e.message}) — ${kept ? 'the previous ones serve' : 'nothing to serve from'}`);
+      return kept?.roots ?? null;
+    }
     if (generation) {
       this.siteRoots.set(selector, { generation, roots });
       if (this.siteRoots.size > 8) this.siteRoots.delete(this.siteRoots.keys().next().value!);
@@ -636,14 +726,21 @@ export class RenderWorker {
     const kept = this.siteIgnoredQuery.get(selector);
     if (generation && kept && kept.generation === generation) return kept.ignored;
     let config: unknown = null;
+    let unreadable = false;
     const get = manager.pick('content', 'get');
     try {
       const res = get ? await get.get(CONFIG_PATH) : null;
-      if (res?.ok) config = await res.json();
-      else await res?.body?.cancel();
+      if (res?.ok) {
+        config = await res.json();
+      } else {
+        await res?.body?.cancel();
+        unreadable = res !== null && res.status !== 404;
+      }
     } catch {
-      config = null; // a config that cannot be read is no config: the defaults
+      unreadable = true;
     }
+    // a store that failed: the list read before (or the defaults), and nothing kept
+    if (unreadable) return kept?.ignored ?? ignoredQueryOf(null);
     const ignored = ignoredQueryOf(config);
     if (generation) {
       this.siteIgnoredQuery.set(selector, { generation, ignored });
@@ -715,12 +812,14 @@ export class RenderWorker {
    * site can only ever ask for code the project's catalog already serves; an id with no artifact
    * is forgotten. Named by the set of ids, not by their bytes (the epoch pins the bytes).
    */
-  private async learnedModules(key: string, resolver: StoreResolver, epoch: string): Promise<{ modules: Record<string, TWorkerModule>; key: string; ids: string[] } | null> {
+  private async learnedModules(key: string, resolver: StoreResolver, epoch: string, selector: string): Promise<{ modules: Record<string, TWorkerModule>; key: string; ids: string[] } | null> {
     const known = this.learned.get(key);
     if (!known || known.size === 0) return null;
     const ids = [...known].sort();
+    const catalog = this.siteCatalogs.get(selector)?.snap.catalog ?? {};
     const codes = await Promise.all(ids.map(async (id) => {
-      const located = resolver.locate({ store: 'provider-public', path: artifactPath(id) });
+      const integrity = catalog[id]?.integrity;
+      const located = resolver.locate({ store: 'provider-public', path: artifactPath(id), ...(integrity ? { integrity } : {}) });
       return located ? this.artifact(located, epoch) : null;
     }));
     const modules: Record<string, TWorkerModule> = {};
@@ -825,7 +924,9 @@ export class RenderWorker {
     // isolate is named by it instead of a hash of the bytes
     extraKey: string | null = null,
   ): Promise<Response> {
-    if (Object.prototype.hasOwnProperty.call(iso.modules, 'index.js')) return text(502, 'mosetta runner: "index.js" is reserved for the glue');
+    if (Object.prototype.hasOwnProperty.call(iso.modules, 'index.js') || Object.prototype.hasOwnProperty.call(iso.sources ?? {}, 'index.js')) {
+      return text(502, 'mosetta runner: "index.js" is reserved for the glue');
+    }
     // modules reported by recomposition override neither the glue nor the instruction's explicit
     // names; composition identity includes their hash — same config → warm isolate
     let suffix = '';
@@ -857,11 +958,19 @@ export class RenderWorker {
     };
     let ready: Record<string, TWorkerModule> | null = null;
     if (!this.composed.has(name)) {
-      // a first composition: its failures are answered as such (a missing artifact, a mismatch)
-      const compose = () => this.compose(iso, resolver, epoch);
-      const composed = await (timing ? timing.measure('compose', compose) : compose());
-      if (composed instanceof Response) return composed;
-      ready = withExtra(composed);
+      // a first composition: its failures are answered as such (a missing artifact, a mismatch).
+      // Concurrent requests for the same isolate wait for ONE composition
+      let started = this.composing.get(name);
+      if (!started) {
+        started = this.compose(iso, resolver, epoch);
+        this.composing.set(name, started);
+        void started.finally(() => this.composing.delete(name));
+      }
+      const pending = started;
+      const wait = () => pending;
+      const composed = await (timing ? timing.measure('compose', wait) : wait());
+      if (composed instanceof Response) return composed.clone();
+      ready = withExtra({ ...composed });
       this.composed.add(name);
       if (this.composed.size > ARTIFACT_LRU) this.composed.delete(this.composed.values().next().value!);
     }
@@ -886,7 +995,9 @@ export class RenderWorker {
           // a site knows its own map (what a page lacks is asked for by reference) and its engine
           // (a page of another root's facet is handed over)
           ...(site ? {
-            [COMPOSED_ENV]: Object.keys(composedModules).filter((n) => n.endsWith('.js')).map((n) => n.slice(0, -'.js'.length)),
+            [COMPOSED_ENV]: Object.keys(composedModules)
+              .filter((n) => n.endsWith('.js') && n !== 'index.js' && n !== ISOLATE_ENTRY_MODULE && !Object.prototype.hasOwnProperty.call(iso.sources ?? {}, n))
+              .map((n) => n.slice(0, -'.js'.length)),
             [SITE_ENGINE_ENV]: engineOf(iso.cacheId),
           } : {}),
         },
@@ -914,9 +1025,17 @@ export class RenderWorker {
       const [code, described] = await Promise.all([this.artifact(located, epoch), this.describe(ref, resolver, epoch)]);
       return { name, ref, located: true as const, code, described };
     }));
-    const modules: Record<string, TWorkerModule> = { 'index.js': UNIVERSAL_GLUE_SOURCE };
+    // the runner's own modules first (the catalog): a fetched one of the same name wins
+    const modules: Record<string, TWorkerModule> = { ...(iso.sources ?? {}), 'index.js': UNIVERSAL_GLUE_SOURCE };
+    const site = isSiteIsolate(iso);
     for (const { name, ref, located, code, described } of fetched) {
       if (!located) return text(502, `mosetta runner: unresolvable store ref for "${name}"`);
+      if (code === null && site && name !== ISOLATE_ENTRY_MODULE) {
+        // a block of the site's set that cannot be had (gone from the store, not what the catalog
+        // names): the set goes on without it — the pages that use it degrade, the site stands
+        console.warn(`[mosetta runner] ${iso.cacheId}: ${ref.path} left out of the set (missing or not what the catalog names)`);
+        continue;
+      }
       if (code === null) return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name, store: ref.store, path: ref.path });
       modules[name] = code;
       // private catalog: the descriptor next to the monolith — delivery integrity check
@@ -981,7 +1100,21 @@ export class RenderWorker {
     return bytes;
   }
 
+  /**
+   * An artifact's text — from this runner's memory, the edge, or the store. With an integrity, the
+   * bytes from the store are checked BEFORE anything is kept: what does not hash to it is not the
+   * artifact (null), whatever cached copy answered. A store that fails is null too, never a throw.
+   */
   private async artifact(located: ILocated, epoch: string): Promise<string | null> {
+    try {
+      return await this.artifactOrThrow(located, epoch);
+    } catch (e) {
+      console.warn(`[mosetta runner] ${located.url} unreadable: ${msg(e)}`);
+      return null;
+    }
+  }
+
+  private async artifactOrThrow(located: ILocated, epoch: string): Promise<string | null> {
     const key = `${epoch}|${located.url}`;
     const hit = this.artifacts.get(key);
     if (hit !== undefined) {
@@ -999,8 +1132,15 @@ export class RenderWorker {
       code = await kept.text();
     } else {
       const res = await located.read();
-      if (!res.ok) return null;
+      if (!res.ok) {
+        await res.body?.cancel();
+        return null;
+      }
       code = await res.text();
+      if (located.integrity && (await sriOf(code)) !== located.integrity) {
+        console.warn(`[mosetta runner] ${located.url}: the bytes are not what the catalog names (${located.integrity})`);
+        return null;
+      }
       // awaited: a put left running after the answer may be cut off with it
       if (edgeKey) await this.htmlCache!.put(edgeKey, new Response(code, { headers: { 'cache-control': ARTIFACT_STORE_CONTROL } })).catch(() => undefined);
     }

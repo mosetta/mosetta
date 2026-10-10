@@ -23,7 +23,7 @@ import { DEFAULT_LANGUAGES, languageOfPath, metaInLanguage, parseLanguages } fro
 import type { ILanguages } from '@mosetta/content/i18n';
 import { matchPattern, parsePattern, PatternRouter } from '../Router';
 import { PublishedPagesRepository } from '../PagesRepository';
-import { CONTENT_GENERATION_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
+import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
 import type { IRouteMatch } from '@mosetta/core';
 import { contentPrefabLoader, expandUnits, prefabAsPage, prefabLoader, projectNamespaceOf } from '@mosetta/content/units';
@@ -104,10 +104,22 @@ export interface IProviderSnapshot {
   readonly modules?: readonly unknown[];
 }
 
+/** how much a site isolate keeps of built pages, by their documents' JSON size */
+const SITE_PAGES_BUDGET_BYTES = 8 * 1024 * 1024;
+
+/** a catalog module the runner composes beside the code: `<name>.js` exporting the entities */
+const CATALOG_MODULE_RE = /^[A-Za-z0-9_.-]+\.js$/;
+
 export interface ISsrIsolateEnv {
   // composition inputs: the code and the catalog snapshot come from the runner's instruction.
   // PAGE — a document handed in directly (tests, direct calls); the site reads its own.
   readonly PROVIDERS?: readonly IProviderSnapshot[];
+  /**
+   * The catalog snapshot as a MODULE beside the code (its name, `catalog.js`) instead of the
+   * providers' `modules`: a Dynamic Worker's env is capped at 1 MiB, and a catalog of a few
+   * thousand entities is more than that — for every site of the platform at once.
+   */
+  readonly CATALOG_MODULE?: string;
   readonly PAGE?: IPage;
   // the SITE's preview of a draft: the doc is read PER REQUEST by the previewToken (WYSIWYG)
   readonly PREVIEW?: boolean;
@@ -239,6 +251,8 @@ function linkClosure(
 interface IShellOptions {
   envelope: TEnvelope;
   preview: boolean;
+  /** not the page as published (a fallback, a missing module): served, never kept at the edge */
+  degraded?: boolean;
   /** the head the protocol writes before any block does: canonical, alternates, the share card */
   seo?: readonly IHeadTag[];
   // the declared browser closure: boot scripts (loader + systemjs-module
@@ -320,14 +334,52 @@ async function withBootTail(stream: ReadableStream, tail: () => string): Promise
 }
 
 export function createSsrModule(binding: ISsrBinding): ISsrModule {
+  // the catalog and its graph, built ONCE per isolate: an isolate's env never changes (keyed by
+  // the env object — tests hand one module several)
+  const catalogs = new WeakMap<object, Promise<{ catalog: TCatalog; graph: ReturnType<typeof graphOf> }>>();
+  const noEnv = {};
+  const catalogFor = (env: ISsrIsolateEnv | undefined) => {
+    const key = env ?? noEnv;
+    let kept = catalogs.get(key);
+    if (!kept) {
+      kept = (async () => {
+        let entities: readonly unknown[] = (env?.PROVIDERS ?? []).flatMap((p) => p.modules ?? []);
+        const name = env?.CATALOG_MODULE;
+        if (typeof name === 'string' && CATALOG_MODULE_RE.test(name)) {
+          // through a variable, as the siblings: a native import the isolate's registry resolves
+          const specifier = `./${name}`;
+          const loaded = (await import(specifier)) as { default?: unknown };
+          if (Array.isArray(loaded.default)) entities = loaded.default;
+        }
+        const catalog = catalogOf(entities);
+        return { catalog, graph: graphOf(catalog) };
+      })();
+      catalogs.set(key, kept);
+      kept.catch(() => catalogs.delete(key));
+    }
+    return kept;
+  };
+
   // the linked closure is an isolate-level constant (env/data are fixed per cacheId) — link once
   let linked: Promise<ILinkedClosure> | null = null;
   // THE SITE (ADR-0052): what the isolate keeps for as long as it lives — the published content
   // it read (valid while the runner vouches for the same content generation) and the linker that
   // links more as its pages need it
   let siteRepo: PublishedPagesRepository | null = null;
-  let siteLinker: ClosureLinker | null = null;
-  const sitePages = new Map<string, Promise<IPage | null>>();
+  // one linker per version policy: a page whose policy differs from another's must not link
+  // through a registry that resolved the other's versions (the browser follows each page's own)
+  const siteLinkers = new Map<string, ClosureLinker>();
+  // the pages as they render, least recently used out first, weighed by their documents' size —
+  // a long-lived isolate must not keep every page a crawler ever asked for
+  const sitePages = new Map<string, { made: Promise<IPage | null>; bytes: number }>();
+  let sitePagesBytes = 0;
+  // bumped by every drop: a page built for an older generation never lands after it
+  let sitePagesRound = 0;
+  const forgetSitePages = () => {
+    sitePages.clear();
+    sitePagesBytes = 0;
+    sitePagesRound += 1;
+  };
   const siteRouter = new PatternRouter();
   let sitePrefabs: ((unit: IUnitRef) => Promise<IUnitSource | null>) | null = null;
 
@@ -338,7 +390,11 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
   const sitePage = (repo: PublishedPagesRepository, base: string, name: string, rev: number, vouched: boolean): Promise<IPage | null> => {
     const key = `${name}@${rev}`;
     const kept = vouched ? sitePages.get(key) : undefined;
-    if (kept) return kept;
+    if (kept) {
+      sitePages.delete(key);
+      sitePages.set(key, kept);
+      return kept.made;
+    }
     const made = (async (): Promise<IPage | null> => {
       const stored = await repo.doc(name, rev);
       if (!stored) return null;
@@ -349,8 +405,20 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       return await enrichArticleLists(expanded.doc, repo) as unknown as IPage;
     })();
     if (vouched) {
-      sitePages.set(key, made);
-      made.catch(() => sitePages.delete(key));
+      // kept once built, by the size of its document; a page larger than half the budget is
+      // built anew each time rather than pushing every other page out
+      const round = sitePagesRound;
+      void made.then((page) => {
+        const bytes = repo.sizeOf(name, rev) ?? 0;
+        if (!page || round !== sitePagesRound || sitePages.has(key) || bytes > SITE_PAGES_BUDGET_BYTES / 2) return;
+        sitePages.set(key, { made, bytes });
+        sitePagesBytes += bytes;
+        while (sitePagesBytes > SITE_PAGES_BUDGET_BYTES) {
+          const [oldest, entry] = sitePages.entries().next().value!;
+          sitePages.delete(oldest);
+          sitePagesBytes -= entry.bytes;
+        }
+      }, () => undefined);
     }
     return made;
   };
@@ -359,12 +427,12 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
     async fetch(request: Request, env?: ISsrIsolateEnv): Promise<Response> {
       // composition inputs: base and catalog come from the instruction's snapshot, no fetches
       const base = withSlash(env?.PROVIDERS?.[0]?.publicBase ?? '');
-      const catalog = catalogOf((env?.PROVIDERS ?? []).flatMap((p) => p.modules ?? []));
+      const { catalog, graph } = await catalogFor(env);
       // the link closure is the same pure function the strategy applied to the same data:
       // agreement with the isolate's map is guaranteed by construction
       // the same set the ROUTER composed as siblings: css has no js artifact, and the react
       // family is provided by this runtime — its artifacts are neither composed nor linked
-      const linkIdsOf = (doc: IPage): string[] => resolveClosure(collectSsrRefs(doc as { ssr?: unknown }), graphOf(catalog))
+      const linkIdsOf = (doc: IPage): string[] => resolveClosure(collectSsrRefs(doc as { ssr?: unknown }), graph)
         .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id));
       const render = async (options: IShellOptions) => {
         // the head channel is PER RENDER — the isolate is cached and serves requests
@@ -410,7 +478,10 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           const stream = await Promise.race([produce, hardDeadline]);
           // the envelope is built only now, when every node has rendered and declared what it ships
           const html = await withBootTail(stream, () => bootTailHtml(withShippedSettings(options.envelope, channel.shipped()), options.boot));
-          return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+          const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
+          // a forced head shipped what was collected by then: the actions were not all in
+          if (options.degraded || channel.forced) headers.set(DEGRADED_HEADER, '1');
+          return new Response(html, { headers });
         } finally {
           clearTimeout(hardTimer!);
           produce.catch(() => {}); // the raced-out branch must not surface as unhandled
@@ -432,7 +503,8 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
 
       // A LIVE page rendered — the html, or its document (ADR-0051): `link` links the page's
       // closure and answers its root's app (a page's isolate links once, the site links more)
-      const renderLive = async (page: IPage, languages: ILanguages, link: (ids: readonly string[]) => Promise<ILinkedClosure>): Promise<Response> => {
+      /** `partial` — the closure is linked without modules the isolate could not get */
+      const renderLive = async (page: IPage, languages: ILanguages, link: (ids: readonly string[]) => Promise<ILinkedClosure>, partial = false): Promise<Response> => {
         const { boot, slice } = bootOf(page);
         const url = new URL(request.url);
         const route = routeOf(page.pattern, url, languages);
@@ -475,11 +547,12 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
             return await render({
               ...shellOf(closure.app !== null),
               app: closure.app,
+              degraded: partial || closure.app === null,
             });
           } catch (e) {
             // visible in dev logs — the WHY of a degraded page must not vanish
             console.error('[mosetta ssr] server render failed — degrading to the shell:', e);
-            return render(shellOf(false));
+            return render({ ...shellOf(false), degraded: true });
           }
         }
         return render(shellOf(false));
@@ -581,6 +654,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           return new Response(null, { status: 421, headers: { [SITE_ENGINE_HEADER]: wanted } });
         };
         /** the page's closure, linked — or the ids this map lacks, asked of the runner */
+        let partial = false;
         const linkOrAsk = (doc: IPage): Response | ((ids: readonly string[]) => Promise<ILinkedClosure>) => {
           const wanted = linkIdsOf(doc);
           // a replayed request that still lacks something (an id with no artifact) renders without
@@ -592,11 +666,17 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
               headers: { 'content-type': 'application/json; charset=utf-8', [RECOMPOSE_REFS_HEADER]: '1' },
             });
           }
+          partial = missing.length > 0;
           const linkable = wanted.filter((id) => composed.has(id));
           const meta = doc as { settings?: { versions?: unknown }; reference?: unknown };
-          siteLinker ??= new ClosureLinker(binding, base, meta.settings?.versions);
-          const linker = siteLinker;
-          return () => linker.link(linkable, meta.reference);
+          const policy = JSON.stringify(meta.settings?.versions ?? null);
+          let linker = siteLinkers.get(policy);
+          if (!linker) {
+            linker = new ClosureLinker(binding, base, meta.settings?.versions);
+            siteLinkers.set(policy, linker);
+          }
+          const chosen = linker;
+          return () => chosen.link(linkable, meta.reference);
         };
 
         // the PREVIEW of a draft: the runner composed this site with a grant on the drafts (the
@@ -618,7 +698,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         siteRepo ??= new PublishedPagesRepository({ providers: [contentProvider] });
         const repo = siteRepo;
         if (generation !== null) {
-          if (repo.vouch(generation)) sitePages.clear();
+          if (repo.vouch(generation)) forgetSitePages();
         } else {
           await repo.refresh();
         }
@@ -655,7 +735,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         if (handOver) return handOver;
         const link = linkOrAsk(page);
         if (link instanceof Response) return link;
-        return renderLive(page, languages, link);
+        return renderLive(page, languages, link, partial);
       }
 
       // live page: the doc is an isolate-level constant (env), the collection version keys the cacheId

@@ -124,6 +124,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     const ssr = await composeSsr();
     const res = await ssr.fetch(new Request(`${requestOrigin}/`), ENV);
     expect(res.status).toBe(200);
+    expect(res.headers.has('x-mosetta-degraded'), 'a whole render is kept at the edge like any page').toBe(false);
     const html = await res.text();
     // #root ends where the engine's boot tail begins (the envelope, then the loader)
     const root = html.slice(html.indexOf('<div id="root"'), html.indexOf('<script id="pageContent"'));
@@ -177,6 +178,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     const ssr = await composeSsr({ drop: [`${HELLO}.js`] });
     const res = await ssr.fetch(new Request('http://render:3000/'), ENV);
     expect(res.status, 'SSR failure is an optimization failure — not an error').toBe(200);
+    expect(res.headers.get('x-mosetta-degraded'), 'marked for the runner: served, never kept at the edge').toBe('1');
     const html = await res.text();
     expect(html.includes('<div id="root"></div>'), 'degraded to the EMPTY shell (client will render)').toBeTruthy();
   });
@@ -187,6 +189,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     const ssr = await composeSsr({ clientModules: [] });
     const bare = { ...ENV, PAGE: { ...PAGE, ssr: false } };
     const res = await ssr.fetch(new Request('http://render:3000/'), bare);
+    expect(res.headers.has('x-mosetta-degraded'), 'a page the browser renders is whole as a shell').toBe(false);
     const html = await res.text();
     expect(html.includes('<div id="root"></div>'), 'no closure → empty #root, exactly the old shell').toBeTruthy();
   });

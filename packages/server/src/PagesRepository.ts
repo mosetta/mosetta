@@ -34,6 +34,29 @@ import type { IPage } from './types';
 /** how long what was read is kept on the marker's word alone */
 const PIN_MAX_MS = 60_000;
 
+/**
+ * How much published JSON the repository keeps of revision documents, least recently used out
+ * first. A site isolate lives long and reads many pages (a crawler reads them all); without a
+ * bound every revision ever read stayed, until the isolate ran out of memory. A document larger
+ * than half of it is read anew each time rather than pushing everything else out.
+ */
+export const DOCS_BUDGET_BYTES = 8 * 1024 * 1024;
+/** a map that forgets its oldest entry past `max` */
+function bounded<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > max) map.delete(map.keys().next().value!);
+}
+
+/** how many page metas (what an article list shows of a page) are kept */
+const METAS_MAX = 4096;
+/**
+ * How long a vouched generation keeps what was read: the safety net for a store changed without
+ * a new marker (a hand edit, a writer that failed to mark) — the same bound as a render kept at
+ * the edge.
+ */
+const VOUCH_MAX_MS = 600_000;
+
 export class PublishedPagesRepository {
   private readonly manager: ProviderManager;
 
@@ -41,7 +64,15 @@ export class PublishedPagesRepository {
 
   private listing: { at: number; routes: readonly IPublishedRoute[] } | null = null;
 
-  private readonly docs = new Map<string, IPage>();
+  private readonly docs = new Map<string, { doc: IPage; bytes: number }>();
+
+  private docsBytes = 0;
+
+  /** a page's own words, by `<name>@<rev>` — kept apart from the document they came from */
+  private readonly metas = new Map<string, IPageMeta | null>();
+
+  /** the JSON size of a revision document, by `<name>@<rev>` — what a cache of pages weighs them by */
+  private readonly sizes = new Map<string, number>();
 
   private langs: { at: number; languages: ILanguages; namespace: string | null } | null = null;
 
@@ -53,6 +84,12 @@ export class PublishedPagesRepository {
 
   /** the generation marker as last seen; null — none (everything is read anew) */
   private generation: { tag: string; at: number } | null = null;
+
+  /**
+   * Bumped by every drop. A read started before a drop must not land after it: what it read
+   * belongs to the generation that was dropped (it is still returned to its own caller).
+   */
+  private round = 0;
 
   constructor(opts: { providers: readonly IProvider[]; fetch?: typeof fetch; ttlMs?: number }) {
     this.manager = new ProviderManager(opts.providers, opts.fetch);
@@ -66,7 +103,7 @@ export class PublishedPagesRepository {
    * True — it was another generation: what was read is gone.
    */
   vouch(tag: string, now = Date.now()): boolean {
-    if (this.generation?.tag === tag) return false;
+    if (this.generation?.tag === tag && now - this.generation.at < VOUCH_MAX_MS) return false;
     this.drop();
     this.generation = { tag, at: now };
     return true;
@@ -100,6 +137,7 @@ export class PublishedPagesRepository {
 
   /** what the live site was read as — all but the revision documents, which never change */
   private drop(): void {
+    this.round += 1;
     this.listing = null;
     this.goneListing = null;
     this.langs = null;
@@ -114,6 +152,7 @@ export class PublishedPagesRepository {
 
   /** the route table; while fresh the already-parsed one is returned */
   async routes(now = Date.now()): Promise<readonly IPublishedRoute[]> {
+    const round = this.round;
     const cached = this.listing;
     if (this.fresh(cached, now)) return cached!.routes;
     const handle = this.manager.pick('content', 'list');
@@ -129,12 +168,13 @@ export class PublishedPagesRepository {
         .map((o) => parsePublishedKey(o.key.slice(PUBLISHED_PREFIX.length)))
         .filter((r): r is IPublishedRoute => r !== null),
     );
-    this.listing = { at: now, routes };
+    if (round === this.round) this.listing = { at: now, routes };
     return routes;
   }
 
   /** the routes of pages deleted while live (`pages/gone/…`), within the same TTL; unreadable → none */
   async gone(now = Date.now()): Promise<readonly string[]> {
+    const round = this.round;
     const cached = this.goneListing;
     if (this.fresh(cached, now)) return cached!.patterns;
     const handle = this.manager.pick('content', 'list');
@@ -147,7 +187,7 @@ export class PublishedPagesRepository {
     } catch {
       return cached?.patterns ?? [];
     }
-    this.goneListing = { at: now, patterns };
+    if (round === this.round) this.goneListing = { at: now, patterns };
     return patterns;
   }
 
@@ -162,6 +202,7 @@ export class PublishedPagesRepository {
    * (the set is learned by recomposition instead), within the same freshness as the routes.
    */
   async roots(now = Date.now()): Promise<IRootsFile> {
+    const round = this.round;
     const cached = this.rootsFile;
     if (this.fresh(cached, now)) return cached!.file;
     const handle = this.manager.pick('content', 'get');
@@ -171,7 +212,7 @@ export class PublishedPagesRepository {
       const res = await handle.get(ROOTS_PATH);
       file = res.ok ? parseRoots(await res.json()) : EMPTY_ROOTS;
     } catch { /* store unreachable — the previous answer, same as routes() */ }
-    this.rootsFile = { at: now, file };
+    if (round === this.round) this.rootsFile = { at: now, file };
     return file;
   }
 
@@ -181,6 +222,7 @@ export class PublishedPagesRepository {
   }
 
   private async config(now: number): Promise<{ languages: ILanguages; namespace: string | null }> {
+    const round = this.round;
     const cached = this.langs;
     if (this.fresh(cached, now)) return cached!;
     const handle = this.manager.pick('content', 'get');
@@ -193,8 +235,9 @@ export class PublishedPagesRepository {
       languages = parseLanguages(config);
       namespace = projectNamespaceOf(config);
     } catch { /* store unreachable — the previous answer, same as routes() */ }
-    this.langs = { at: now, languages, namespace };
-    return this.langs;
+    const read = { at: now, languages, namespace };
+    if (round === this.round) this.langs = read;
+    return read;
   }
 
   /** a prefab of the project's own, at its live revision; unpublished or unknown → null */
@@ -211,24 +254,61 @@ export class PublishedPagesRepository {
     return pending;
   }
 
-  /** a published page's own words (title, description, cover, date) — what an article list shows */
+  /**
+   * A published page's own words (title, description, cover, date) — what an article list shows.
+   * Only the meta is kept: a list of a thousand articles must not keep a thousand documents.
+   */
   async meta(name: string, rev: number): Promise<IPageMeta | null> {
-    const doc = await this.doc(name, rev);
-    const meta = (doc as { meta?: unknown } | null)?.meta;
-    return meta && typeof meta === 'object' ? meta : null;
+    const key = `${name}@${rev}`;
+    if (this.metas.has(key)) return this.metas.get(key) ?? null;
+    const kept = this.docs.get(key)?.doc;
+    const doc = kept ?? (await this.read(name, rev))?.doc ?? null;
+    const raw = (doc as { meta?: unknown } | null)?.meta;
+    const meta = raw && typeof raw === 'object' ? raw as IPageMeta : null;
+    // a revision never changes: its meta is kept (unknown revisions are asked again)
+    if (doc) bounded(this.metas, key, meta, METAS_MAX);
+    return meta;
   }
 
-  /** a published revision's document — immutable, so fetched exactly once */
+  /** a published revision's document — immutable, so kept while the budget allows */
   async doc(name: string, rev: number): Promise<IPage | null> {
     const key = `${name}@${rev}`;
     const known = this.docs.get(key);
-    if (known) return known;
+    if (known) {
+      this.docs.delete(key);
+      this.docs.set(key, known);
+      return known.doc;
+    }
+    const read = await this.read(name, rev);
+    if (!read) return null;
+    if (read.bytes <= DOCS_BUDGET_BYTES / 2) {
+      this.docs.set(key, read);
+      this.docsBytes += read.bytes;
+      while (this.docsBytes > DOCS_BUDGET_BYTES) {
+        const [oldest, entry] = this.docs.entries().next().value!;
+        this.docs.delete(oldest);
+        this.docsBytes -= entry.bytes;
+      }
+    }
+    return read.doc;
+  }
+
+  /** the JSON size of a revision document read before; undefined — not read (or forgotten) */
+  sizeOf(name: string, rev: number): number | undefined {
+    return this.sizes.get(`${name}@${rev}`);
+  }
+
+  private async read(name: string, rev: number): Promise<{ doc: IPage; bytes: number } | null> {
     const handle = this.manager.pick('content', 'get');
     if (!handle) return null;
     const res = await handle.get(versionPath('pages', name, rev));
-    if (!res.ok) return null;
-    const doc = (await res.json()) as IPage;
-    this.docs.set(key, doc);
-    return doc;
+    if (!res.ok) {
+      await res.body?.cancel();
+      return null;
+    }
+    const text = await res.text();
+    bounded(this.sizes, `${name}@${rev}`, text.length, METAS_MAX);
+    return { doc: JSON.parse(text) as IPage, bytes: text.length };
   }
 }
+

@@ -6,7 +6,7 @@
 // distribution decides where a request goes.
 import { capabilityBinding, publicBaseOf } from '@mosetta/provider';
 import type { IProvider } from '@mosetta/provider';
-import { ISOLATE_ENTRY_MODULE } from '@mosetta/router/core';
+import { CATALOG_MODULE, CATALOG_MODULE_ENV, ISOLATE_ENTRY_MODULE } from '@mosetta/router/core';
 import type { IIsolateInstruction, IModuleRef } from '@mosetta/router/core';
 import { EMPTY_ROOTS, parseRoots, referencesOfRoots, ROOTS_PATH, rootsEntryOf, withRootsEntry } from '@mosetta/content/roots';
 import type { IRootsFile } from '@mosetta/content/roots';
@@ -61,39 +61,66 @@ export interface IRootsSource {
 
 const ssrRef = (fullId: string): IModuleRef => ({ store: 'provider-private', path: `modules/${fullId}/${fullId}.js` });
 
+/** the roots could not be READ (the store failed, not answered "none"): nothing to cache */
+export class RootsUnreadable extends Error {}
+
+/** a store answer that is a failure, not an absence */
+const failed = (res: Response): boolean => !res.ok && res.status !== 404;
+
 /**
  * The project's roots: the file every publish keeps, or — a store that has none (a project from
- * before the file, a write that failed) — derived from the live site itself: the publish markers
- * name every live page and its revision, the prefab metas their live revisions.
+ * before the file, a write that failed), or a file that names no page — derived from the live site
+ * itself: the publish markers name every live page and its revision, the prefab metas their live
+ * revisions. A store that FAILS (unreachable, a 5xx) throws RootsUnreadable: an answer made of a
+ * failure must not be kept as the site's truth.
  */
 export async function rootsOf(source: IRootsSource): Promise<IRootsFile> {
-  try {
-    const res = await source.get(ROOTS_PATH);
-    if (res.ok) return parseRoots(await res.json());
-    await res.body?.cancel();
-  } catch {
-    return EMPTY_ROOTS; // the store unreachable — no hint; the site learns by recomposition
+  const read = async (key: string): Promise<Response> => {
+    let res: Response;
+    try {
+      res = await source.get(key);
+    } catch (e) {
+      throw new RootsUnreadable(`${key}: ${(e as Error).message ?? e}`);
+    }
+    if (failed(res)) {
+      await res.body?.cancel();
+      throw new RootsUnreadable(`${key}: ${res.status}`);
+    }
+    return res;
+  };
+  const list = async (prefix: string) => {
+    try {
+      return await source.list(prefix);
+    } catch (e) {
+      throw new RootsUnreadable(`list ${prefix}: ${(e as Error).message ?? e}`);
+    }
+  };
+  const stored = await read(ROOTS_PATH);
+  if (stored.ok) {
+    const parsed = parseRoots(await stored.json());
+    if (Object.keys(parsed.pages).length) return parsed;
+  } else {
+    await stored.body?.cancel();
   }
   let file = EMPTY_ROOTS;
-  try {
-    const live = (await source.list(PUBLISHED_PREFIX))
-      .map((o) => parsePublishedKey(o.key.slice(PUBLISHED_PREFIX.length)))
-      .filter((r): r is NonNullable<typeof r> => r !== null);
-    for (const route of live) {
-      const res = await source.get(`pages/${route.name}/versions/${route.rev}.json`);
-      if (res.ok) file = withRootsEntry(file, 'pages', route.name, rootsEntryOf('pages', await res.json()));
-    }
-    const metas = (await source.list('prefabs/')).map((o) => o.key).filter((key) => /^prefabs\/[^/]+\/prefab\.json$/.test(key));
-    for (const key of metas) {
-      const name = key.split('/')[1];
-      const metaRes = await source.get(key);
-      const meta = metaRes.ok ? await metaRes.json() as { live?: unknown } : null;
-      if (typeof meta?.live !== 'number') continue;
-      const res = await source.get(`prefabs/${name}/versions/${meta.live}.json`);
-      if (res.ok) file = withRootsEntry(file, 'prefabs', name, rootsEntryOf('prefabs', await res.json()));
-    }
-  } catch {
-    // whatever could be read is the hint
+  const live = (await list(PUBLISHED_PREFIX))
+    .map((o) => parsePublishedKey(o.key.slice(PUBLISHED_PREFIX.length)))
+    .filter((r): r is NonNullable<typeof r> => r !== null);
+  for (const route of live) {
+    const res = await read(`pages/${route.name}/versions/${route.rev}.json`);
+    if (res.ok) file = withRootsEntry(file, 'pages', route.name, rootsEntryOf('pages', await res.json()));
+    else await res.body?.cancel();
+  }
+  const metas = (await list('prefabs/')).map((o) => o.key).filter((key) => /^prefabs\/[^/]+\/prefab\.json$/.test(key));
+  for (const key of metas) {
+    const name = key.split('/')[1];
+    const metaRes = await read(key);
+    const meta = metaRes.ok ? await metaRes.json() as { live?: unknown } : null;
+    if (!metaRes.ok) await metaRes.body?.cancel();
+    if (typeof meta?.live !== 'number') continue;
+    const res = await read(`prefabs/${name}/versions/${meta.live}.json`);
+    if (res.ok) file = withRootsEntry(file, 'prefabs', name, rootsEntryOf('prefabs', await res.json()));
+    else await res.body?.cancel();
   }
   return file;
 }
@@ -128,7 +155,10 @@ export function siteSet(roots: IRootsFile, snap: ICatalogSnapshot, engine: strin
   const closure = resolveClosure(referencesOfRoots(own), snap.graph)
     .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id) && snap.catalog[id] !== undefined);
   const siblings: Record<string, IModuleRef> = {};
-  for (const id of closure) siblings[`${id}.js`] = { store: 'provider-public', path: artifactPath(id) };
+  for (const id of closure) {
+    const integrity = snap.catalog[id]?.integrity;
+    siblings[`${id}.js`] = { store: 'provider-public', path: artifactPath(id), ...(integrity ? { integrity } : {}) };
+  }
   return { siblings, hash: closureHash(closure.map((id) => `${id}|${snap.catalog[id]?.integrity ?? ''}`)) };
 }
 
@@ -169,8 +199,12 @@ export function siteInstruction(opts: {
   return {
     cacheId: `${preview ? SITE_PREVIEW_PREFIX : SITE_PREFIX}${engine}:${set.hash}`,
     modules: { [ISOLATE_ENTRY_MODULE]: ssrRef(engine), ...set.siblings },
+    // the catalog travels as a module, not in the env: the env is capped at 1 MiB, and the whole
+    // platform's catalog in every site's env would take every site down together once it grows
+    sources: { [CATALOG_MODULE]: `export default ${JSON.stringify(snap.entities)};` },
     data: {
-      PROVIDERS: [{ publicBase: publicBaseOf(registry), modules: snap.entities }],
+      PROVIDERS: [{ publicBase: publicBaseOf(registry) }],
+      [CATALOG_MODULE_ENV]: CATALOG_MODULE,
       ...(content ? { CONTENT_PROVIDER: content } : {}),
       SITE: true,
       ...(preview ? { PREVIEW: true } : {}),
