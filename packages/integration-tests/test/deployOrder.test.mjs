@@ -9,11 +9,11 @@ describe('deploy upload phases', () => {
   it('uploads artifacts first and the catalogs last, the private aggregate at the very end', () => {
     const phases = uploadPhases(
       [f('modules.json'), f('modules/a/a.js'), f('modules/a/a.json')],
-      [f('modules.json'), f('defaultRouter.js')],
+      [f('modules.json'), f('modules/s/s.js')],
     );
     expect(phases.map((p) => [p.store, p.files.map((x) => x.key)])).toEqual([
       ['public-code', ['modules/a/a.js', 'modules/a/a.json']],
-      ['private-code', ['defaultRouter.js']],
+      ['private-code', ['modules/s/s.js']],
       ['public-code', ['modules.json']],
       ['private-code', ['modules.json']],
     ]);

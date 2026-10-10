@@ -112,37 +112,11 @@ export function closureHash(ids: readonly string[], versionsConfig?: unknown): s
   return h.toString(36);
 }
 
-/** what the closure and the boot read of a node: its identity and its linking flags, not its words */
-interface ISkeletonNode {
-  readonly id?: unknown;
-  readonly reference?: unknown;
-  readonly slot?: unknown;
-  readonly ssr?: unknown;
-  readonly lazy?: unknown;
-  readonly provider?: unknown;
-  readonly fallback?: unknown;
-  readonly settings?: { readonly versions?: unknown };
-  readonly children?: readonly ISkeletonNode[];
-}
-
 /**
- * The COMPOSITION of a document without its words: references, slots and the flags linking
- * reads (ssr, lazy, provider, fallback), the root's version policy — and nothing a block says
- * (settings, translations). A dynamic worker's environment is bounded (1 MiB on Cloudflare), and
- * a draft with ten languages of an article carries far more than that; the isolate that previews
- * it re-reads the draft per request anyway — only the linking follows the composition.
+ * The ssr facet of a page's root: a root is a COMPONENT module, its server facet shares namespace,
+ * name and version — only the type differs. Null for anything that is not a component.
  */
-export function compositionOf<T extends ISkeletonNode>(doc: T): T {
-  const node = (n: ISkeletonNode, root: boolean): ISkeletonNode => ({
-    ...(n.id !== undefined ? { id: n.id } : {}),
-    ...(n.reference !== undefined ? { reference: n.reference } : {}),
-    ...(n.slot !== undefined ? { slot: n.slot } : {}),
-    ...(n.ssr !== undefined ? { ssr: n.ssr } : {}),
-    ...(n.lazy !== undefined ? { lazy: n.lazy } : {}),
-    ...(n.provider !== undefined ? { provider: n.provider } : {}),
-    ...(n.fallback !== undefined ? { fallback: n.fallback } : {}),
-    ...(root && n.settings?.versions !== undefined ? { settings: { versions: n.settings.versions } } : {}),
-    children: (n.children ?? []).map((child) => node(child, false)),
-  });
-  return node(doc, true) as T;
+export function ssrFullIdOf(rootReference: unknown): string | null {
+  if (typeof rootReference !== 'string' || !rootReference.includes('_t_component_')) return null;
+  return rootReference.replace('_t_component_', '_t_ssr_');
 }

@@ -109,8 +109,8 @@ export function discoverServerModulesIn(fileSystem, root) {
 }
 
 /**
- * Discover ROUTER facets (`.router.ts`): private monoliths like server modules;
- * the app's canonical one (modules/router/router.router.ts) doubles as the default policy.
+ * Discover ROUTER facets (`.router.ts`) — only to refuse them: there is no router any more
+ * (ADR-0053), the build names a leftover facet instead of ignoring it.
  */
 export function discoverRouterModulesIn(fileSystem, root) {
   return collectModules(fileSystem, root, (type) => type === 'router');

@@ -1,9 +1,8 @@
 // The application's store model: JUST base URLs — symmetric public/private pairs,
-// one per provider plus the app's content pair (live pages + runtime files / drafts + router).
+// one per provider plus the app's content pair (live pages + runtime files / drafts).
 // How the URLs relate to each other (same host, four buckets, whatever) is NOBODY's knowledge:
-// the model carries no origin identity. A provider's identity, where one is needed (verdict
-// `ref.provider`), is its publicBase. Zod/di-free — shared by the authoring surface (router
-// context) AND the runner (store resolution). Base URLs are not secrets; keys for private stores
+// the model carries no origin identity. A provider's identity, where one is needed (an
+// instruction's `ref.provider`), is its publicBase. Zod/di-free — the runner's store resolution. Base URLs are not secrets; keys for private stores
 // live in the runner's registry only.
 
 export interface IStorePair {

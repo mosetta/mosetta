@@ -3,7 +3,7 @@ import { packageDirOf } from './packageMeta.mjs';
 import { discoverRoots, discoverModulesIn, discoverServerModulesIn, discoverRouterModulesIn, discoverPrefabsIn, discoverPagesIn, readConfig } from './discovery.mjs';
 import { buildModule, buildLoaderProlog } from './buildModules.mjs';
 import { fullModuleName } from './moduleName.mjs';
-import { buildServerModule, buildRouterModule, buildSsrModule } from './buildServer.mjs';
+import { buildServerModule, buildSsrModule } from './buildServer.mjs';
 import { buildDependency } from './buildDependencies.mjs';
 import { resolveSpecifier, dependencyFullId } from './specifiers.mjs';
 import { cjsNamedExports } from './cjsExports.mjs';
@@ -105,7 +105,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   const mods = roots.flatMap((r) => discoverModulesIn(fileSystem, r));
   log(`mosetta: ${roots.length} root(s), ${mods.length} client module(s)`);
   // composition inputs are watched too: mosetta.json (library list), package.json (version feeds
-  // full-ids) of the app and every root, plus the app's runtime config.json (router selection) —
+  // full-ids) of the app and every root, plus the app's content config.json (languages, namespace) —
   // a checkout or a hand edit that changes ANY of them must trigger a rescan-rebuild, not require
   // a dev-server restart (chokidar accepts not-yet-existing paths and fires on creation)
   for (const dir of new Set([root, ...roots.map((r) => r.dir)])) {
@@ -338,59 +338,16 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   // no glue artifacts anymore: the UNIVERSAL glue is embedded in the runner and
   // composed with every isolate — monoliths carry their aspects themselves.
 
-  // 6) router facets: every authored <name>.router.ts across roots → versioned
-  // private/modules/<full-id>/ (unified private layout). The app's CANONICAL router
-  // (`modules/router/router.router.ts` of the app root, or the generated default under the SAME
-  // identity) additionally lands at the WELL-KNOWN alias private/defaultRouter.js — the
-  // naming-free runner's no-config policy.
-  const routerMods = roots.flatMap((r) => discoverRouterModulesIn(fileSystem, r));
-  const appRoot = roots.find((r) => r.dir === root);
-  const isCanonical = (rm) => rm.name === 'router' && appRoot && rm.namespace === appRoot.namespace;
-  let canonical = null;
-  for (const rm of routerMods) {
-    const rr = await memo(`router:${fullModuleName(rm)}`,
-      () => buildRouterModule(fileSystem, { resolver, file: rm.file, mode, buildConfig, engine, sourceBase: root, frameworkDir }));
-    if (rr.watchFile) watchFiles.add(rr.watchFile);
-    addWatch(rr.watchFiles);
-    const full = fullModuleName(rm);
-    writeJs(`private/modules/${full}/${full}.js`, rr.jsCode, rr.map);
-    // the canonical one carries a pointer to the well-known alias — a config-less runner follows it
-    recordPrivate(full, { namespace: rm.namespace, name: rm.name, type: 'router', version: rm.version },
-      isCanonical(rm) ? { wellKnown: 'defaultRouter.js' } : {});
-    record(rm, 'router', rr.jsCode.length, isCanonical(rm) ? 'private, canonical' : 'private');
-    if (isCanonical(rm)) canonical = { full, ...rr };
+  // 6) there is NO router (ADR-0053): the runner dispatches by path and the site isolate routes —
+  // an authored `.router.ts` facet is a mistake to name, not a file to ignore
+  const routerFacets = roots.flatMap((r) => discoverRouterModulesIn(fileSystem, r));
+  if (routerFacets.length) {
+    throw new Error(`mosetta: router facets are no longer built — the site isolate routes (${routerFacets.map((rm) => path.relative(root, rm.file)).join(', ')})`);
   }
-  if (!canonical) {
-    // the generated default carries the canonical MODULE identity of the app —
-    // authoring modules/router/router.router.ts later simply takes it over
-    const rr = await memo('router:default',
-      () => buildRouterModule(fileSystem, { resolver, mode, buildConfig, engine, sourceBase: root, frameworkDir }));
-    addWatch(rr.watchFiles);
-    const full = appRoot
-      ? fullModuleName({ namespace: appRoot.namespace, type: 'router', name: 'router', version: appRoot.version })
-      : null;
-    if (full) {
-      writeJs(`private/modules/${full}/${full}.js`, rr.jsCode, rr.map);
-      recordPrivate(full, { namespace: appRoot.namespace, name: 'router', type: 'router', version: appRoot.version },
-        { wellKnown: 'defaultRouter.js' });
-      record({ namespace: appRoot.namespace, version: appRoot.version, name: 'router' }, 'router', rr.jsCode.length, 'private, generated default');
-    }
-    canonical = { full, ...rr };
-  }
-  writeJs('private/defaultRouter.js', canonical.jsCode, canonical.map);
-  // the alias has ITS OWN bytes (the co-located sourceMappingURL points at defaultRouter.js.map),
-  // so its integrity is a separate field of the canonical descriptor
-  const canonicalDescriptor = privateDescriptors.find((d) => d.wellKnown === 'defaultRouter.js');
-  if (canonicalDescriptor) {
-    canonicalDescriptor.wellKnownIntegrity = sriOf('private/defaultRouter.js');
-    out.set(`private/modules/${canonicalDescriptor.id}/${canonicalDescriptor.id}.json`,
-      JSON.stringify(canonicalDescriptor, null, 2));
-  }
-  const router = canonical;
 
   // 7) ssr facet per ROOT-CAPABLE module (the shell is a degenerate SSR case): the
   // coder's <name>.ssr.tsx or the generated react default → private/modules/<full-id>/ —
-  // what page verdicts point at. Root-capable = component facet + script facet in one module
+  // what the site isolate of its engine runs. Root-capable = component facet + script facet in one module
   // (the script facet marks root-capability, the default ssr grain is keyed off it;
   // script-only modules are pure early scripts — nothing to render).
   let ssrCount = 0;
@@ -413,7 +370,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
 
   log(`mosetta: ${moduleResults.length} module(s), ${depCount} dependency artifact(s), ${prefabs.length} prefab(s), ${pages.length} page(s)`
     + (serverCount ? `, ${serverCount} server monolith(s)` : '')
-    + `, router (${router.custom ? 'facet' : 'default'}${routerMods.length ? `, ${routerMods.length} facet(s)` : ''}), ${ssrCount} ssr`);
+    + `, ${ssrCount} ssr`);
   const watchDirs = [
     ...roots.flatMap((r) => [path.join(r.dir, 'modules'), path.join(r.dir, 'prefabs')]),
     path.join(root, 'pages'),

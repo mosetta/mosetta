@@ -536,17 +536,7 @@ importers:
         specifier: '*'
         version: 5.9.3
 
-  packages/router:
-    dependencies:
-      '@mosetta/di':
-        specifier: workspace:*
-        version: link:../di
-      '@mosetta/provider':
-        specifier: workspace:*
-        version: link:../provider
-      zod:
-        specifier: ^3
-        version: 3.25.76
+  packages/router: {}
 
   packages/runtime:
     dependencies:

@@ -204,13 +204,13 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     const contentPrivate = `http://127.0.0.1:${contentSrv.address().port}/content/`;
 
     const ssr = await composeSsr();
-    // PAGE is the composition doc (linking), PREVIEW is an explicit mode, the render is
-    // per-request; the draft arrives through a content PROVIDER, same source key
+    // the SITE's preview (ADR-0053): the draft read per request through a content PROVIDER at its
+    // source key, its closure linked out of what the runner composed into the isolate (COMPOSED)
     const CONTENT_PROVIDER = {
       name: 't', store: 'content', intent: 'read',
       connector: { transport: 's3', endpoint: contentPrivate.replace(/content\/$/, ''), bucket: 'content' },
     };
-    const env = { PROVIDERS, CONTENT_PROVIDER, PAGE: { ...PAGE, id: 'prev' }, PREVIEW: true };
+    const env = { PROVIDERS, CONTENT_PROVIDER, SITE: true, PREVIEW: true, COMPOSED: CLIENT_MODULES.map((n) => n.replace(/\.js$/, '')) };
     const first = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.draft-seven7`), env)).text();
     const firstRoot = first.slice(first.indexOf('<div id="root"'), first.indexOf('<script id="pageContent"', first.indexOf('<div id="root"')));
     expect(firstRoot.includes('ssr-greetings'), 'preview renders the draft SERVER-SIDE (same ssr flow)').toBeTruthy();
@@ -248,7 +248,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     // the agent as the provider offers it: a catalog entity, no artifact needed here — an
     // ssr:false node never enters the isolate's link set
     const withAgent = [{ publicBase: origin, modules: [...PROVIDERS[0].modules, { id: BRIDGE, reference: { type: 'component' }, dependencies: [] }] }];
-    const env = { PROVIDERS: withAgent, CONTENT_PROVIDER, PAGE: { ...PAGE, id: 'prev' }, PREVIEW: true };
+    const env = { PROVIDERS: withAgent, CONTENT_PROVIDER, SITE: true, PREVIEW: true, COMPOSED: CLIENT_MODULES.map((n) => n.replace(/\.js$/, '')) };
     const editable = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.draft-eight8&editorBridge=${BRIDGE}`), env)).text();
     const envelope = JSON.parse(/<script id="pageContent" type="application\/json">([\s\S]*?)<\/script>/
       .exec(editable)[1].replace(/\\u003c/g, '<'));

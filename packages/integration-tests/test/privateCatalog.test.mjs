@@ -1,8 +1,8 @@
-// Private catalog: private entities (server/router/ssr) carry descriptors of
+// Private catalog: private entities (server/ssr) carry descriptors of
 // the same shape as public ones: id + reference + assets + dependencies + integrity;
 // a per-entity json next to the monolith and the private/modules.json aggregate. The runner learns
-// the isolate composition from it and verifies delivery integrity; the canonical router carries
-// a pointer to its well-known alias.
+// the isolate composition from it and verifies delivery integrity. There is no router (ADR-0053):
+// no router entity, no well-known alias.
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +28,7 @@ describe('private catalog', () => {
     expect(Array.isArray(catalog) && catalog.length > 0, 'private/modules.json aggregate exists and is non-empty').toBe(true);
 
     const types = new Set(catalog.map((d) => d.reference.type));
-    expect(types.has('router'), 'router in the catalog').toBe(true);
+    expect(types.has('router'), 'no router in the catalog any more').toBe(false);
     expect(types.has('ssr'), 'ssr facet in the catalog').toBe(true);
     expect(types.has('server'), 'server monolith in the catalog (renderapp carries a server module)').toBe(true);
 
@@ -46,24 +46,13 @@ describe('private catalog', () => {
     }
   });
 
-  it('marks the canonical router with wellKnown → private/defaultRouter.js (+ separate alias SRI)', () => {
-    const canonical = catalog.filter((d) => d.wellKnown === 'defaultRouter.js');
-    expect(canonical.length, 'exactly one canonical router with a wellKnown pointer').toBe(1);
-    expect(canonical[0].reference.type).toBe('router');
-    expect(state.fs.get('private/defaultRouter.js'), 'well-known alias exists').toBeTruthy();
-    // the alias has its own bytes (its own sourceMappingURL) — its SRI lives in a separate field
-    expect(
-      canonical[0].wellKnownIntegrity,
-      'wellKnownIntegrity is the SRI of the alias bytes themselves, not the canonical file',
-    ).toBe(sri(state.fs.get('private/defaultRouter.js')));
-    expect(
-      canonical[0].wellKnownIntegrity,
-      'alias and canonical file are different bytes, and the catalog honestly reflects that',
-    ).not.toBe(canonical[0].integrity);
+  it('ships no router: neither a well-known alias nor a descriptor pointing at one', () => {
+    expect(state.fs.get('private/defaultRouter.js'), 'no alias').toBeFalsy();
+    expect(catalog.some((d) => d.wellKnown), 'no well-known pointer').toBe(false);
   });
 
   it('gives generated default facets a canonical, versioned identity', () => {
-    // an ssr/router without an authored facet gets a descriptor too — the generated default carries
+    // an ssr without an authored facet gets a descriptor too — the generated default carries
     // the canonical identity of the module
     const ssr = catalog.find((d) => d.reference.type === 'ssr');
     expect(ssr.id.includes('_t_ssr_'), 'ssr facet identity is versioned and typed').toBe(true);

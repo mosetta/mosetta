@@ -12,7 +12,7 @@ import { mtimeStamp } from './artifactCache.mjs';
 // and without pinning the shape depends on the working directory — engines diverge and the
 // build stops being reproducible.
 // `frameworkDir` — the directory GENERATED facets resolve their imports from (the default
-// router and ssr are built from string sources, which import `@mosetta/router`,
+// the generated ssr default is built from a string source, which imports framework packages,
 // `@mosetta/server` and react). It used to be derived from `import.meta.url` — and that broke
 // exactly like the `fileSystem`/`engine` defaults did: the binding came from the CODE's location
 // instead of being supplied from outside, and did not survive bundling into an isolate.
@@ -94,54 +94,15 @@ export async function buildServerModule(fileSystem, { file, name, type, namespac
   return { full, wasmAssets, watchFiles: [...watched], ...pickOutputs(result) };
 }
 
-// ---- router module --------------------------------------------------------------------------
-
-// The DEFAULT router composition: both framework strategies, nothing else. Generated when the app
-// has no modules/router/router.router.ts facet of its own — the coder overrides by authoring the
-// facet under the SAME canonical identity (the worker entry stays internal forever).
-const DEFAULT_ROUTER_SOURCE = `import { defineRouterModule } from '@mosetta/router';
-import { ServerActionStrategy } from '@mosetta/server-action/router';
-import { PageRenderStrategy, SeoStrategy } from '@mosetta/server/router';
-
-export default defineRouterModule({ services: [ServerActionStrategy, PageRenderStrategy, SeoStrategy] });
-`;
-
-// Build a router FACET (or the generated default when `file` is absent) into a SELF-CONTAINED
-// monolith DEFAULT-exporting fetch (the routing aspect bundles in — defineRouterModule). Ships to
-// provider-private modules/<full-id>/ (the canonical one doubles as defaultRouter.js);
-// the runner composes it with the universal glue. Router monoliths stay zod-free — the verdict
-// schema is runner-side only.
-export async function buildRouterModule(fileSystem, { resolver, file = null, mode = 'development', buildConfig = null, engine, sourceBase, frameworkDir } = {}) {
-  const custom = !!file;
-  const watched = new Set();
-  const result = await engine.bundle(applyServerHook(buildConfig, {
-    ...portOptions(fileSystem, resolver, sourceBase, frameworkDir, null, watched),
-    ...(custom
-      ? { entryPoints: [file] }
-      : { stdin: { contents: DEFAULT_ROUTER_SOURCE, resolveDir: frameworkDir, sourcefile: 'router.default.ts', loader: 'ts' } }),
-    bundle: true,
-    format: 'esm',
-    platform: 'neutral',
-    target: 'es2022',
-    write: false,
-    minify: mode === 'production',
-    logLevel: 'silent',
-    ...SOURCEMAP,
-    tsconfigRaw: { compilerOptions: { experimentalDecorators: true } },
-  }, 'router', mode));
-  return { custom, ...pickOutputs(result), watchFiles: [...watched], watchFile: custom ? file : null };
-}
-
 // ---- ssr facet of app modules (the shell is a degenerate SSR case) --------------------------
 
 // The DEFAULT ssr grain: generated when the app module has no <name>.ssr.tsx of its own
-// (convention-with-override, like the router facet). A coder's grain replaces it entirely — that
+// (convention-with-override). A coder's grain replaces it entirely — that
 // is also where another binding plugs in: the definer lives WITH its binding (@mosetta/react/ssr
 // over the server's engine), so a preact page writes preact's.
 //
 // It resolves from the APP's directory, not the framework's, precisely because of that import:
-// which binding renders a page is the APP's choice, and the app is what has it installed. The
-// router's generated facet stays framework-resolved — what it imports is framework-internal.
+// which binding renders a page is the APP's choice, and the app is what has it installed.
 const DEFAULT_SSR_SOURCE = `import { defineSsrModule } from '@mosetta/react/ssr';
 
 export default defineSsrModule();

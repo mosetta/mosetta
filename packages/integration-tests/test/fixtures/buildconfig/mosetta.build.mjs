@@ -13,7 +13,7 @@ export default {
     }];
   },
   serverEsbuild(options, { target }) {
-    if (target !== 'router') return options;
+    if (target !== 'ssr') return options;
     return { ...options, banner: { js: '// TAGGED-BY-HOOK' } };
   },
 };

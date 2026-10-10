@@ -43,7 +43,7 @@ export interface IRenderEnv {
  * A cache of rendered responses keyed by URL — the Web Cache API shape (`caches.default` on
  * Cloudflare, workerd's cache service, or an in-memory double in tests). The runner stores a
  * page render under a key that carries the REVISION, so a publish never has to purge anything:
- * the next verdict names a new revision and the old entries simply age out.
+ * the next publish names a new revision and the old entries simply age out.
  */
 export interface IResponseCache {
   match(request: Request): Promise<Response | undefined>;

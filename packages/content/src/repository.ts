@@ -229,7 +229,7 @@ export class ContentRepository {
 
   /**
    * A new generation marker without a publish: whatever readers kept of the live site — a page's
-   * render, a router's verdict, the route table — is read anew. The remedy for a change made to
+   * render, the route table, the site's isolate — is read anew. The remedy for a change made to
    * the store by hand. False — the store keeps no marker (dev): nothing is kept there anyway.
    */
   refreshLiveSite(): Promise<boolean> {

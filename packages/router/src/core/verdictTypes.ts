@@ -1,8 +1,6 @@
-// Verdict — the router module's ONLY output. Deliberately zod-free: this file is
-// bundled into every router monolith (strategies construct verdicts), while the zod wire-schema
-// (verdictSchema.ts) is bundled only into the RUNNER, which validates every router response.
-
-export const VERDICT_VERSION = 1;
+// What the RUNNER composes an isolate from (ADR-0053: there is no router — the runner decides
+// where a request goes and builds these itself), and the words it exchanges with an isolate:
+// the reserved module names, the recomposition and hand-over headers, the env fields a site reads.
 
 // The four store kinds of an application. Physically four different base URLs in
 // prod (buckets/CDN); in dev one origin derives all four bases (storesFromSingleOrigin):
@@ -10,22 +8,22 @@ export const VERDICT_VERSION = 1;
 //  - provider-private:   a provider's server-action monoliths (+ framework isolate entries)
 //  - content-public:     the app's live pages collection + the runtime files pages reference
 //                        (system.js, bootstrap.js)
-//  - content-private:    the app's drafts + the router artifact
+//  - content-private:    the app's drafts
 export type TStoreName = 'provider-public' | 'provider-private' | 'content-public' | 'content-private';
 
 // a store-qualified artifact reference: the RUNNER resolves it against its store registry (and
-// attaches credentials for private stores) — verdicts never carry URLs or secrets
+// attaches credentials for private stores) — instructions never carry URLs or secrets
 export interface IModuleRef {
   store: TStoreName;
   // which provider (origin) for provider-* stores; omitted → the app's primary provider.
   // The runner only accepts origins present in its registry (allowlist).
   provider?: string;
-  // STORE-relative path (never an absolute URL — enforced by the runner schema)
+  // STORE-relative path, never an absolute URL (the runner builds every ref itself)
   path: string;
 }
 
 // the reserved entry key: the runner's UNIVERSAL glue imports './module.js' and calls its
-// `module.fetch` — every modules map MUST contain it. Glue itself is never named in verdicts:
+// `module.fetch` — every modules map MUST contain it. Glue itself is never named in instructions:
 // every module kind carries its own aspect and exposes fetch, so the glue never differs.
 export const ISOLATE_ENTRY_MODULE = 'module.js';
 
@@ -40,30 +38,9 @@ export interface IIsolateInstruction {
   // through this map. Today's strategies emit single-entry maps — monoliths are self-contained.
   modules: Record<string, IModuleRef>;
   // becomes the target isolate's env. Created ONCE per cacheId — only isolate-level constants belong
-  // here (PROVIDER_ORIGIN, a live page's doc); per-request variability travels in the request itself.
+  // here (PROVIDER_ORIGIN, the catalog snapshot); per-request variability travels in the request.
   data?: Record<string, unknown>;
 }
-
-export interface IIsolateVerdict {
-  isolate: IIsolateInstruction;
-}
-
-// "answer without an isolate" — small JSON-described responses: errors, redirects. Not for streaming.
-export interface IRespondInstruction {
-  status: number;
-  headers?: Record<string, string>;
-  body?: string;
-}
-
-export interface IRespondVerdict {
-  respond: IRespondInstruction;
-}
-
-// what a strategy returns (null → try the next strategy)
-export type TRouterVerdict = IIsolateVerdict | IRespondVerdict;
-
-// what actually crosses the isolate boundary — the glue stamps the protocol version
-export type TWireVerdict = TRouterVerdict & { v: typeof VERDICT_VERSION };
 
 // Recomposition: the target isolate may answer NOT the client but the runner —
 // "recompose me with these extra modules". The response is marked by a header, the body is a
@@ -81,15 +58,15 @@ export const RECOMPOSED_HEADER = 'x-mosetta-recomposed';
 // from the public code store, composes the site anew with them and replays (hop = 1); it keeps
 // what was learned for the site until the code changes.
 export const RECOMPOSE_REFS_HEADER = 'x-mosetta-recompose-refs';
+/**
+ * The site's ENGINE is not the page's (ADR-0053): the page's root names another ssr facet. The
+ * site answers the runner with this header and the facet's id; the runner replays the request
+ * in the site of that engine (hop = 1) and remembers the address for it.
+ */
+export const SITE_ENGINE_HEADER = 'x-mosetta-site-engine';
+/** the env field a site isolate learns its own engine (the ssr facet it is composed with) from */
+export const SITE_ENGINE_ENV = 'SITE_ENGINE';
 /** the env field a site isolate learns its own map from: the module ids composed into it */
 export const COMPOSED_ENV = 'COMPOSED';
 /** the env field a site isolate learns the content generation its name carries from */
 export const CONTENT_GENERATION_ENV = 'CONTENT_GENERATION';
-
-export function isolateVerdict(isolate: IIsolateInstruction): IIsolateVerdict {
-  return { isolate };
-}
-
-export function respondVerdict(respond: IRespondInstruction): IRespondVerdict {
-  return { respond };
-}

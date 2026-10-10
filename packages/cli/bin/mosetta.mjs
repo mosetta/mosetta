@@ -31,7 +31,7 @@ const root = path.resolve(opt('--root', process.cwd()));
 // engines are a class of problems we do not have to own). Extra speed comes via the
 // `mosetta.engine.mjs` hook (see engineLoader.mjs).
 const fileSystem = new NodeFileSystem();
-// The directory GENERATED facets' imports (default router/ssr) resolve from: the @mosetta/build
+// The directory GENERATED facets' imports (default ssr) resolve from: the @mosetta/build
 // installation, where @mosetta/router, @mosetta/server and react are declared.
 // Computed HERE and passed down — the builder must not derive its own location.
 const frameworkDir = packageDirOf(fileSystem, frameworkFileOf('@mosetta/build'));

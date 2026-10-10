@@ -1,7 +1,7 @@
 // Build extensibility — mosetta.build.mjs hooks.
 //  - clientPlugins: user rollup plugins run BEFORE the framework chain (a toy ".magic compiler");
 //  - assetExtensions (mosetta.json, data knob): a custom asset type without any plugin;
-//  - serverEsbuild: transforms the esbuild options of server-side monoliths (router banner);
+//  - serverEsbuild: transforms the esbuild options of server-side monoliths (an ssr facet's banner);
 //  - invariant guard: a plugin breaking the named System.register form fails the build LOUDLY,
 //    pointing at mosetta.build.mjs; the second build() in the SAME process also proves the
 //    mtime cache-bust re-import of the config.
@@ -35,9 +35,10 @@ describe('mosetta.build.mjs extensibility', () => {
       [...state.fs.files.keys()].some((k) => k.startsWith(`public/modules/${FULL}/`) && k.endsWith('.txt')),
       'assetExtensions (mosetta.json) co-located the .txt asset without any plugin',
     ).toBe(true);
+    const SSR = '_ns_bcfg_t_ssr_n_main_v_0_0_1';
     expect(
-      state.fs.get('private/defaultRouter.js').startsWith('// TAGGED-BY-HOOK'),
-      'serverEsbuild hook reached the router monolith (banner)',
+      state.fs.get(`private/modules/${SSR}/${SSR}.js`).startsWith('// TAGGED-BY-HOOK'),
+      'serverEsbuild hook reached the ssr monolith (banner)',
     ).toBe(true);
   }, 120_000);
 

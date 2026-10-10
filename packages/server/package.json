@@ -13,7 +13,6 @@
     "./types": "./src/types.ts",
     "./devWorker": "./src/devWorker.ts",
     "./render": "./src/renderNode.ts",
-    "./router": "./src/router/router.ts",
     "./routes": "./src/Router.ts",
     "./seo": "./src/seo.ts",
     "./mediaUpload": "./src/mediaUpload.ts",

@@ -10,8 +10,7 @@
   "exports": {
     "./core": "./src/core/core.ts",
     "./client": "./src/client/client.ts",
-    "./server": "./src/server/server.ts",
-    "./router": "./src/router/router.ts"
+    "./server": "./src/server/server.ts"
   },
   "dependencies": {
     "@mosetta/di": "workspace:*",

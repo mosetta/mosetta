@@ -109,7 +109,7 @@ export const ModuleTreeNodeRenderer = memo(function ModuleTreeNodeRenderer({ mod
   // effective-ssr gate (SSR epic stage 4): during the hydration MIRROR PASS a node the server
   // did not render is a HOLE (null) — the first client render reproduces the server's HTML, so
   // hydrateRoot is safe unconditionally; after mount holes fill in. The same gate prunes the
-  // SERVER render to exactly the verdict's closure (useHydrated is never true there — effects
+  // SERVER render to exactly the page's closure (useHydrated is never true there — effects
   // don't run). Branch state arrives as a prop (see the children construction in the body);
   // checked BEFORE useModule — a hole's module is not even in the server holder.
   const hydrated = useHydrated();

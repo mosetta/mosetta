@@ -9,11 +9,12 @@
 // The binding hands over an ISsrBinding: the namespaces it substitutes at link time, and a
 // renderShell that gets the shell as DATA and gives back a stream. @mosetta/react/ssr is one.
 //
-// An effective-ssr page's verdict composes the page's module CLOSURE as map siblings and lists
-// their names in data.CLIENT_MODULES (stage 2). This module imports the siblings (they
-// self-register against the global mini-System), links the app's Component through the SAME
-// version-policy resolution the client uses, and renders it INTO #root of the shell stream.
-// No CLIENT_MODULES → the degenerate case: the empty-#root shell (the client renders).
+// The SITE isolate (ADR-0052/0053) is composed by the runner with every module the pages of its
+// engine use as map siblings (their ids in data.COMPOSED). It matches the address itself, reads
+// the published document, imports the siblings it needs (they self-register against the global
+// mini-System), links the app's Component through the SAME version-policy resolution the client
+// uses, and renders it INTO #root of the shell stream. A page without ssr on its root → the
+// degenerate case: the empty-#root shell (the client renders).
 // Any server-render failure degrades to the shell too — SSR is an optimization, never a 500.
 import { requestedEditorBridge, withEditorBridge } from '../editorBridge';
 import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
@@ -22,7 +23,7 @@ import { DEFAULT_LANGUAGES, languageOfPath, metaInLanguage, parseLanguages } fro
 import type { ILanguages } from '@mosetta/content/i18n';
 import { matchPattern, parsePattern, PatternRouter } from '../Router';
 import { PublishedPagesRepository } from '../PagesRepository';
-import { RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER } from '@mosetta/router/core';
+import { RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
 import type { IRouteMatch } from '@mosetta/core';
 import { contentPrefabLoader, expandUnits, prefabAsPage, prefabLoader, projectNamespaceOf } from '@mosetta/content/units';
@@ -31,13 +32,14 @@ import type { IPageMeta } from '@mosetta/content/articleLists';
 import { parsePublishedKey, PUBLISHED_PREFIX } from '@mosetta/content/paths';
 import type { IModuleTreeNodeDoc, IPrefabDoc, IUnitRef, IUnitSource } from '@mosetta/content/units';
 import { collectBrowserBoot, catalogOf, catalogSlice, graphOf } from '../scriptEntries';
-import { collectSsrRefs, resolveClosure, isCssEntityId, isRuntimeSubstitutedId } from '../router/closure';
+import { collectSsrRefs, resolveClosure, isCssEntityId, isRuntimeSubstitutedId, ssrFullIdOf } from '../router/closure';
 import type { TCatalog } from '../scriptEntries';
 import type { IBrowserBoot } from '../scriptEntries';
 import type { IPage } from '../types';
 import { HeadChannel } from './headChannel';
 import { withShippedSettings } from './shipped';
-import { publicOriginOf, seoHeadTags } from '../seo';
+import { GONE_HTML, isIndexable, publicOriginOf, robotsTxt, SEO_CACHE_CONTROL, seoHeadTags, sitemapXml } from '../seo';
+import type { ISitemapPage } from '../seo';
 import type { IHeadTag } from '../seo';
 import type { IHeadEntry } from './headChannel';
 import { MiniSystem } from './miniSystem';
@@ -103,12 +105,11 @@ export interface IProviderSnapshot {
 }
 
 export interface ISsrIsolateEnv {
-  // composition inputs: the isolate is a pure function of the verdict, it fetches nothing itself.
-  // PAGE — the composition doc (linking always follows it; in live it is also what renders).
+  // composition inputs: the code and the catalog snapshot come from the runner's instruction.
+  // PAGE — a document handed in directly (tests, direct calls); the site reads its own.
   readonly PROVIDERS?: readonly IProviderSnapshot[];
   readonly PAGE?: IPage;
-  // explicit preview mode: the render doc is fetched PER REQUEST by the revision from
-  // previewToken (WYSIWYG); PAGE remains composition-only
+  // the SITE's preview of a draft: the doc is read PER REQUEST by the previewToken (WYSIWYG)
   readonly PREVIEW?: boolean;
   /** the project's languages — the request's language is its first path segment when it names one */
   readonly LANGUAGES?: ILanguages;
@@ -121,6 +122,8 @@ export interface ISsrIsolateEnv {
   readonly COMPOSED?: readonly string[];
   /** the content generation this isolate's name carries: what it reads is valid for its whole life */
   readonly CONTENT_GENERATION?: string | null;
+  /** the ssr facet this site is composed with: a page of another root's facet is handed over */
+  readonly SITE_ENGINE?: string;
 }
 
 export interface ISsrModule {
@@ -351,51 +354,9 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
     return made;
   };
 
-  async function serveSite(
-    request: Request,
-    env: ISsrIsolateEnv,
-    base: string,
-    catalog: TCatalog,
-    linkIdsOf: (doc: IPage) => string[],
-    renderLive: (page: IPage, languages: ILanguages, link: (ids: readonly string[]) => Promise<ILinkedClosure>) => Promise<Response>,
-  ): Promise<Response> {
-    const contentProvider = parseProviders([env.CONTENT_PROVIDER], env as unknown as Record<string, unknown>)[0];
-    if (!contentProvider) return new Response('site: CONTENT_PROVIDER is not configured', { status: 500 });
-    const generation = typeof env.CONTENT_GENERATION === 'string' ? env.CONTENT_GENERATION : null;
-    siteRepo ??= new PublishedPagesRepository({ providers: [contentProvider], generation });
-    const repo = siteRepo;
-    await repo.refresh();
-    const url = new URL(request.url);
-    const [languages, routes] = await Promise.all([repo.languages(), repo.routes()]);
-    const routeUrl = new URL(url);
-    routeUrl.pathname = languageOfPath(url.pathname, languages).pathname;
-    const resolved = siteRouter.resolve(routes, routeUrl);
-    if (!resolved) return new Response('site: no page at this address', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
-    const page = await sitePage(repo, base, resolved.route.name, resolved.route.rev, generation !== null);
-    if (!page) return new Response(`site: page ${resolved.route.name}/${resolved.route.rev} not found`, { status: 404 });
-    // what the page links that this isolate's map does not hold: asked of the runner by
-    // reference (ids of the catalog — it takes the code from the public store, composes the site
-    // anew with it and replays this request). A replayed request that still lacks something
-    // (an id with no artifact) renders without it: the nodes degrade, the page does not fail
-    const composed = new Set(Array.isArray(env.COMPOSED) ? env.COMPOSED : []);
-    const wanted = linkIdsOf(page);
-    const missing = wanted.filter((id) => !composed.has(id) && catalog[id] !== undefined);
-    if (missing.length && !request.headers.has(RECOMPOSED_HEADER)) {
-      return new Response(JSON.stringify({ ids: missing }), {
-        status: 409,
-        headers: { 'content-type': 'application/json; charset=utf-8', [RECOMPOSE_REFS_HEADER]: '1' },
-      });
-    }
-    const linkable = wanted.filter((id) => composed.has(id));
-    const pageMeta = page as { settings?: { versions?: unknown }; reference?: unknown };
-    siteLinker ??= new ClosureLinker(binding, base, pageMeta.settings?.versions);
-    const linker = siteLinker;
-    return renderLive(page, languages, () => linker.link(linkable, pageMeta.reference));
-  }
-
   return {
     async fetch(request: Request, env?: ISsrIsolateEnv): Promise<Response> {
-      // composition inputs: base and catalog come from the verdict's snapshot, no fetches
+      // composition inputs: base and catalog come from the instruction's snapshot, no fetches
       const base = withSlash(env?.PROVIDERS?.[0]?.publicBase ?? '');
       const catalog = catalogOf((env?.PROVIDERS ?? []).flatMap((p) => p.modules ?? []));
       // the link closure is the same pure function the strategy applied to the same data:
@@ -458,7 +419,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       // the declared browser closure: the root's script facet drives the boot;
       // no facet in the provider's manifest → a shell WITHOUT boot scripts (visible SSR markup,
       // no hydration)
-      // unified catalog: boot and the envelope slice come from the verdict's snapshot
+      // unified catalog: boot and the envelope slice come from the instruction's snapshot
       const bootOf = (doc: IPage): { boot: IBrowserBoot; slice: TCatalog } => {
         const boot = collectBrowserBoot(doc, catalog);
         if (!boot.scriptEntries && !warnedNoBoot) {
@@ -523,11 +484,170 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         return render(shellOf(false));
       };
 
-      // THE SITE (ADR-0052): every live page of the project in one isolate — the published
-      // content read here (route, document, prefabs, article lists), the page's closure linked out
-      // of this isolate's own map; what the map lacks is asked of the runner BY REFERENCE
+      // A DRAFT (or a read-only revision) as the editor previews it: read PER REQUEST from the
+      // content store — a draft mutates under its id, the token comes from the request's URL —
+      // its prefabs expanded live and its article lists filled the way a live page's are (the
+      // preview shows what publish would). An EDITABLE preview (the canvas names the agent it
+      // wants) carries that agent as an extra root child — on the render copy only, before boot and
+      // slice are computed off the doc, so the agent's artifacts enter the browser closure like any
+      // other node's; a plain preview URL (the one shared with observers) names nothing.
+      const readPreview = async (content: ProviderHandle): Promise<{ doc: IPage; route: IRouteMatch; languages: ILanguages } | Response> => {
+        const previewUrl = new URL(request.url);
+        const target = parsePreviewToken(previewUrl.searchParams.get('previewToken') ?? '');
+        if (!target) {
+          return new Response('preview: expected ?previewToken=<page>.<draftId> or <page>.r<rev>', { status: 400 });
+        }
+        // the config is read alongside the draft — the address's languages and the project's namespace
+        const configRead: Promise<unknown> = content.get(CONFIG_PATH).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+        const res = await content.get(previewDocPath(target));
+        if (!res.ok) {
+          return new Response(`preview: ${previewTargetLabel(target)} not found`, { status: 404 });
+        }
+        const ownPrefab = contentPrefabLoader((key) => content.get(key));
+        const articles = {
+          routes: async () => {
+            try {
+              return (await content.list(PUBLISHED_PREFIX))
+                .map((o) => parsePublishedKey(o.key.slice(PUBLISHED_PREFIX.length)))
+                .filter((r): r is NonNullable<typeof r> => r !== null);
+            } catch {
+              return [];
+            }
+          },
+          meta: async (name: string, rev: number) => {
+            const docRes = await content.get(versionPath('pages', name, rev));
+            if (!docRes.ok) return null;
+            const meta = ((await docRes.json()) as { meta?: unknown }).meta;
+            return meta && typeof meta === 'object' ? meta as Record<string, string> : null;
+          },
+        };
+        const config = await configRead;
+        const languages = config ? parseLanguages(config) : DEFAULT_LANGUAGES;
+        const namespace = projectNamespaceOf(config);
+        const prefabs = prefabLoader(base);
+        const liveUnit = (unit: IUnitRef): Promise<IUnitSource | null> => (unit.namespace === namespace ? ownPrefab(unit.name) : prefabs(unit));
+        // a prefab previews as a page whose root is its own
+        const read = (await res.json()) as unknown;
+        const draftDoc = (target.kind === 'prefabs' ? prefabAsPage(read as IPrefabDoc) : read) as IModuleTreeNodeDoc;
+        const expanded = (await expandUnits(draftDoc, liveUnit)).doc;
+        const stored = await enrichArticleLists(expanded, articles) as unknown as IPage;
+        const route = routeOf(stored.pattern, previewUrl, languages);
+        const bridgeId = requestedEditorBridge(previewUrl, catalog);
+        return { doc: bridgeId ? withEditorBridge(stored, bridgeId) : stored, route, languages };
+      };
+
+      /** a preview rendered: `link` links its closure (the app of its root), or the shell alone */
+      const renderPreview = async (preview: { doc: IPage; route: IRouteMatch; languages: ILanguages }, link: ((ids: readonly string[]) => Promise<ILinkedClosure>) | null): Promise<Response> => {
+        const { doc, route, languages } = preview;
+        const { boot: previewBoot, slice: previewSlice } = bootOf(doc); // the DOC is per-request
+        const previewShell = (ssrRendered: boolean): IShellOptions => ({
+          envelope: { ...doc, meta: metaInLanguage((doc as { meta?: IPageMeta }).meta, route.lang ?? languages.defaultLanguage), route, hostBase: base, ssrRendered, catalog: previewSlice },
+          preview: true, boot: previewBoot, app: null,
+          seo: seoHeadTags({ publicOrigin: '', pathname: '/', lang: '', languages, meta: undefined, preview: true }),
+        });
+        const ids = link ? linkIdsOf(doc) : [];
+        if (link && ids.length) {
+          try {
+            const closure = await link(ids);
+            return await render({ ...previewShell(closure.app !== null), app: closure.app });
+          } catch (e) {
+            console.error('[mosetta ssr] preview server render failed — degrading to the shell:', e);
+            return render(previewShell(false));
+          }
+        }
+        return render(previewShell(false));
+      };
+
+      // THE SITE (ADR-0052/0053): every page of the project in one isolate — live pages, the
+      // previews of drafts, the robots and the sitemap, 404 and 410 — the content read here, a
+      // page's closure linked out of this isolate's own map; what the map lacks is asked of the
+      // runner BY REFERENCE, a page of another engine is handed to that engine's site
       if (env?.SITE === true) {
-        return serveSite(request, env, base, catalog, linkIdsOf, renderLive);
+        const contentProvider = parseProviders([env.CONTENT_PROVIDER], env as unknown as Record<string, unknown>)[0];
+        if (!contentProvider) return new Response('site: CONTENT_PROVIDER is not configured', { status: 500 });
+        const composed = new Set(Array.isArray(env.COMPOSED) ? env.COMPOSED : []);
+        const replayed = request.headers.has(RECOMPOSED_HEADER);
+        const engine = typeof env.SITE_ENGINE === 'string' ? env.SITE_ENGINE : null;
+        /**
+         * The page's root is of another engine: the runner replays it in that engine's site and
+         * remembers the address for it. A request handed over already is rendered here, whatever
+         * (hop = 1) — a page that moved to another root is handed back the same way next time.
+         */
+        const handedOver = request.headers.has(SITE_ENGINE_HEADER);
+        const otherEngine = (doc: IPage): Response | null => {
+          const wanted = ssrFullIdOf((doc as { reference?: unknown }).reference);
+          if (!engine || !wanted || wanted === engine || replayed || handedOver) return null;
+          return new Response(null, { status: 421, headers: { [SITE_ENGINE_HEADER]: wanted } });
+        };
+        /** the page's closure, linked — or the ids this map lacks, asked of the runner */
+        const linkOrAsk = (doc: IPage): Response | ((ids: readonly string[]) => Promise<ILinkedClosure>) => {
+          const wanted = linkIdsOf(doc);
+          // a replayed request that still lacks something (an id with no artifact) renders without
+          // it: the nodes degrade, the page does not fail
+          const missing = wanted.filter((id) => !composed.has(id) && catalog[id] !== undefined);
+          if (missing.length && !replayed) {
+            return new Response(JSON.stringify({ ids: missing }), {
+              status: 409,
+              headers: { 'content-type': 'application/json; charset=utf-8', [RECOMPOSE_REFS_HEADER]: '1' },
+            });
+          }
+          const linkable = wanted.filter((id) => composed.has(id));
+          const meta = doc as { settings?: { versions?: unknown }; reference?: unknown };
+          siteLinker ??= new ClosureLinker(binding, base, meta.settings?.versions);
+          const linker = siteLinker;
+          return () => linker.link(linkable, meta.reference);
+        };
+
+        // the PREVIEW of a draft: the runner composed this site with a grant on the drafts (the
+        // access gate keeps the address to editors)
+        if (env.PREVIEW === true) {
+          const preview = await readPreview(new ProviderHandle(contentProvider));
+          if (preview instanceof Response) return preview;
+          const handOver = otherEngine(preview.doc);
+          if (handOver) return handOver;
+          const link = linkOrAsk(preview.doc);
+          if (link instanceof Response) return link;
+          return renderPreview(preview, link);
+        }
+
+        const generation = typeof env.CONTENT_GENERATION === 'string' ? env.CONTENT_GENERATION : null;
+        siteRepo ??= new PublishedPagesRepository({ providers: [contentProvider], generation });
+        const repo = siteRepo;
+        await repo.refresh();
+        const url = new URL(request.url);
+        const reading = request.method === 'GET' || request.method === 'HEAD';
+        if (reading && url.pathname === '/robots.txt') {
+          return new Response(robotsTxt(publicOriginOf(request)), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': SEO_CACHE_CONTROL } });
+        }
+        const [languages, routes] = await Promise.all([repo.languages(), repo.routes()]);
+        if (reading && url.pathname === '/sitemap.xml') {
+          // a revision document is immutable and kept by the repository: each is read once, all at once
+          const docs = await Promise.all(routes.map((r) => repo.doc(r.name, r.rev) as Promise<{ ssr?: unknown; meta?: { noindex?: unknown; date?: unknown } } | null>));
+          const pages: ISitemapPage[] = [];
+          routes.forEach((r, i) => {
+            const doc = docs[i];
+            if (!isIndexable(r.pattern, doc)) return;
+            pages.push({ pattern: r.pattern, ...(typeof doc?.meta?.date === 'string' ? { date: doc.meta.date } : {}) });
+          });
+          return new Response(sitemapXml(publicOriginOf(request), pages, languages), { headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': SEO_CACHE_CONTROL } });
+        }
+        const routeUrl = new URL(url);
+        routeUrl.pathname = languageOfPath(url.pathname, languages).pathname;
+        const resolved = siteRouter.resolve(routes, routeUrl);
+        if (!resolved) {
+          // a page deleted while live answers 410 — search engines drop it instead of retrying
+          const gone = await repo.gone();
+          const wasHere = gone.length > 0 && siteRouter.resolve(gone.map((pattern) => ({ pattern, name: 'gone', rev: 1 })), routeUrl);
+          if (wasHere) return new Response(GONE_HTML, { status: 410, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': SEO_CACHE_CONTROL } });
+          return new Response('site: no page at this address', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+        }
+        const page = await sitePage(repo, base, resolved.route.name, resolved.route.rev, generation !== null);
+        if (!page) return new Response(`site: page ${resolved.route.name}/${resolved.route.rev} not found`, { status: 404 });
+        const handOver = otherEngine(page);
+        if (handOver) return handOver;
+        const link = linkOrAsk(page);
+        if (link instanceof Response) return link;
+        return renderLive(page, languages, link);
       }
 
       // live page: the doc is an isolate-level constant (env), the collection version keys the cacheId
@@ -537,95 +657,8 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         return renderLive(page, env.LANGUAGES ?? DEFAULT_LANGUAGES, (ids) => (linked ??= linkClosure(binding, { base, ids, versions: pageMeta.settings?.versions, rootRef: pageMeta.reference })));
       }
 
-      // draft preview: fetched PER REQUEST from the content-private store — a draft
-      // mutates under its id; the token comes from the URL of the original request. Preview is
-      // the SAME ssr flow: the verdict composed this isolate with the draft's closure (hashed
-      // into the cacheId), so an effective-ssr draft renders its Component here too — WYSIWYG,
-      // the preview shows exactly what publish would. The link is still an isolate constant
-      // (closure + versions are pinned by the hash); only the DOC is per-request.
-      const previewUrl = new URL(request.url);
-      const target = parsePreviewToken(previewUrl.searchParams.get('previewToken') ?? '');
-      if (!target) {
-        return new Response('preview: expected ?previewToken=<page>.<draftId> or <page>.r<rev>', { status: 400 });
-      }
-      // the content provider MUST arrive from the composition EXPLICITLY — deriving content
-      // addresses from the public base would be a landmine once store connectors are independent
-      const contentProvider = parseProviders([env?.CONTENT_PROVIDER], env as unknown as Record<string, unknown> | undefined)[0];
-      if (!contentProvider) {
-        return new Response('preview: CONTENT_PROVIDER is not configured', { status: 500 });
-      }
-      const content = new ProviderHandle(contentProvider);
-      // the config is read alongside the draft — the address's languages and the project's namespace
-      const configRead: Promise<unknown> = content.get(CONFIG_PATH).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-      const res = await content.get(previewDocPath(target));
-      if (!res.ok) {
-        return new Response(`preview: ${previewTargetLabel(target)} not found`, { status: 404 });
-      }
-      // the draft embeds prefabs LIVE: their published revision is read here, per request, the
-      // same way the route strategy expands a live page (the preview shows what publish would)
-      const ownPrefab = contentPrefabLoader((key) => content.get(key));
-      // article lists in a preview read the same route table and metas the live render does
-      const articles = {
-        routes: async () => {
-          try {
-            return (await content.list(PUBLISHED_PREFIX))
-              .map((o) => parsePublishedKey(o.key.slice(PUBLISHED_PREFIX.length)))
-              .filter((r): r is NonNullable<typeof r> => r !== null);
-          } catch {
-            return [];
-          }
-        },
-        meta: async (name: string, rev: number) => {
-          const docRes = await content.get(versionPath('pages', name, rev));
-          if (!docRes.ok) return null;
-          const meta = ((await docRes.json()) as { meta?: unknown }).meta;
-          return meta && typeof meta === 'object' ? meta as Record<string, string> : null;
-        },
-      };
-      // the preview's address names a language like a live one does: the languages come from the
-      // content config, read per request
-      const config = await configRead;
-      const languages = config ? parseLanguages(config) : DEFAULT_LANGUAGES;
-      const namespace = projectNamespaceOf(config);
-      // a library's prefabs come from the code distribution's public base, as the route strategy reads them
-      const prefabs = prefabLoader(base);
-      const liveUnit = (unit: IUnitRef): Promise<IUnitSource | null> => (unit.namespace === namespace ? ownPrefab(unit.name) : prefabs(unit));
-      // a prefab previews as a page whose root is its own
-      const read = (await res.json()) as unknown;
-      const draftDoc = (target.kind === 'prefabs' ? prefabAsPage(read as IPrefabDoc) : read) as IModuleTreeNodeDoc;
-      const expanded = (await expandUnits(draftDoc, liveUnit)).doc;
-      const stored = await enrichArticleLists(expanded, articles) as unknown as IPage;
-      const route = routeOf(stored.pattern, previewUrl, languages);
-      // an EDITABLE preview (the canvas names the agent it wants) carries that agent as an extra
-      // root child — attached to the render copy only, before boot/slice are computed off the doc,
-      // so the agent's artifacts enter the browser closure like any other node's. A plain preview
-      // URL — the one shared with observers — names nothing and is untouched.
-      const bridgeId = requestedEditorBridge(previewUrl, catalog);
-      const doc = bridgeId ? withEditorBridge(stored, bridgeId) : stored;
-      const { boot: previewBoot, slice: previewSlice } = bootOf(doc); // the DOC is per-request
-      const previewShell = (ssrRendered: boolean): IShellOptions => ({
-        envelope: { ...doc, meta: metaInLanguage((doc as { meta?: IPageMeta }).meta, route.lang ?? languages.defaultLanguage), route, hostBase: base, ssrRendered, catalog: previewSlice },
-        preview: true, boot: previewBoot, app: null,
-        seo: seoHeadTags({ publicOrigin: '', pathname: '/', lang: '', languages, meta: undefined, preview: true }),
-      });
-      // LINKING follows the composition doc: isolate contents = f(verdict data); nodes of the
-      // fresh per-request doc outside the link degrade per-node (failure isolation)
-      const composed = env?.PAGE;
-      const previewLinkIds = composed ? linkIdsOf(composed) : [];
-      if (previewLinkIds.length) {
-        try {
-          const docMeta = (composed ?? doc) as { settings?: { versions?: unknown }; reference?: unknown };
-          const closure = await (linked ??= linkClosure(binding, { base, ids: previewLinkIds, versions: docMeta.settings?.versions, rootRef: docMeta.reference }));
-          return await render({
-            ...previewShell(closure.app !== null),
-            app: closure.app,
-          });
-        } catch (e) {
-          console.error('[mosetta ssr] preview server render failed — degrading to the shell:', e);
-          return render(previewShell(false));
-        }
-      }
-      return render(previewShell(false));
+      // nothing else is rendered: a site (live pages, previews) or a page handed over directly
+      return new Response('ssr: nothing to render — neither a site nor a page', { status: 500 });
     },
   };
 }

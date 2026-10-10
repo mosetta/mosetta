@@ -2,24 +2,29 @@ import {
   COMPOSED_ENV,
   CONTENT_GENERATION_ENV,
   ISOLATE_ENTRY_MODULE,
-  parseWireVerdict,
   RECOMPOSE_HEADER,
   RECOMPOSE_MANIFEST_ENTRY,
   RECOMPOSE_REFS_HEADER,
   RECOMPOSED_HEADER,
+  SITE_ENGINE_ENV,
+  SITE_ENGINE_HEADER,
   storesFromSingleOrigin,
   UNIVERSAL_GLUE_SOURCE,
 } from '@mosetta/router/core';
-import { artifactPath, closureHash } from './router/closure';
+import { artifactPath, closureHash, ssrFullIdOf } from './router/closure';
+import { ACTION_ROUTE_PREFIX, actionInstruction, defaultEngineOf, rootsOf, SITE_PREFIX, SITE_PREVIEW_PREFIX, siteInstruction, siteSet } from './siteComposition';
+import type { ICatalogSnapshot } from './siteComposition';
+import { catalogOf, graphOf } from './scriptEntries';
+import type { ICatalogEntity } from './scriptEntries';
+import type { IRootsFile } from '@mosetta/content/roots';
+import { parsePreviewToken, previewDocPath } from './previewToken';
 import { parseTar } from '@mosetta/tar';
 import { SESSION_COOKIE } from '@mosetta/server-action/core';
 import {
-  capabilityView,
   effectiveMode,
   parseProviders,
   ProviderManager,
   providersFromSingleOrigin,
-  publicBaseOf,
   registryIndexOf,
   StoreCapabilityCore,
 } from '@mosetta/provider';
@@ -32,10 +37,10 @@ import { GENERATION_PATH } from '@mosetta/content/paths';
 
 // THE THIN RUNNER: a dumb fetch-compose-run shell with a FROZEN list of duties —
 // socket (ping), mapping the request to the app's stores, fetching+caching artifacts,
-// composing isolates with the embedded UNIVERSAL GLUE, and answering "can't serve". Routing is
-// NOT its knowledge: every request goes to the app's ROUTER MODULE (an isolate), whose JSON
-// verdict is validated and executed here. New routing aspects never land in this file — they are
-// distribution code (strategies).
+// composing isolates with the embedded UNIVERSAL GLUE, and answering "can't serve". There is no
+// router (ADR-0053): the runner tells a server action, a preview and the live site apart by the
+// request alone (`siteComposition.ts`); matching an address to a page is NOT its knowledge — the
+// site isolate does it, and only tells the runner which engine renders an address it does not.
 
 const COMPAT_DATE = '2024-11-01';
 // isolates are composed with nodejs_compat: the build monolith (@mosetta/build inside an
@@ -44,7 +49,7 @@ const COMPAT_DATE = '2024-11-01';
 // the CJS ecosystem (graceful-fs etc.) imports it at the top level
 const COMPAT_FLAGS = ['nodejs_compat', 'enable_nodejs_fs_module'];
 const PROVIDER_HEADER = 'x-mosetta-provider';
-// sized for SSR closures (a page's verdict names dozens of siblings; entries are shared across
+// sized for SSR closures (a site's instruction names dozens of siblings; entries are shared across
 // pages through the same URLs) — still a bound, not a duty change
 const ARTIFACT_LRU = 256;
 // recomposition: cap on the total size of reported modules — untrusted input must not
@@ -57,8 +62,12 @@ const RECOMPOSE_MAX_BYTES = 32 * 1024 * 1024;
 // a digest of what its article lists were given (`~l1x2y3z`)
 export const CACHEABLE_ID_RE = /^(shell:[A-Za-z0-9_.-]+:\d+(\+[A-Za-z0-9_.-]+@\d+)*(~l[a-z0-9]+)?|site:[A-Za-z0-9_.-]+:[a-z0-9]+)$/;
 
-/** the SITE isolate of a project (ADR-0052): every live page, one isolate per engine and set */
-const isSiteIsolate = (iso: IIsolateInstruction): boolean => iso.cacheId.startsWith('site:');
+/** a SITE isolate of a project (ADR-0052/0053): its live pages, or the previews of its drafts */
+const isSiteIsolate = (iso: IIsolateInstruction): boolean => iso.cacheId.startsWith(SITE_PREFIX) || iso.cacheId.startsWith(SITE_PREVIEW_PREFIX);
+/** the LIVE site: kept at the edge, granted the published content only */
+const isLiveSite = (iso: IIsolateInstruction): boolean => iso.cacheId.startsWith(SITE_PREFIX);
+/** the engine a site isolate is composed with: `site:<engine>:<set>` */
+const engineOf = (cacheId: string): string => cacheId.split(':')[1] ?? '';
 /** a site's identity across its sets: `site:<engine>` — what it learned is kept under it */
 const siteOf = (cacheId: string): string => cacheId.split(':').slice(0, 2).join(':');
 /** a catalog entity id a site may ask for: the formula's characters, no path */
@@ -66,7 +75,7 @@ const ENTITY_ID_RE = /^_ns_[A-Za-z0-9_.-]{1,200}$/;
 /** at most this many ids in one recomposition by reference */
 const RECOMPOSE_REFS_MAX = 256;
 const CACHE_KEY_PARAM = '__mosetta_rev';
-// what is kept at the edge for a live page — its render, its verdict — is keyed by every version it
+// what is kept at the edge for a live page — its render — is keyed by every version it
 // depends on, so nothing is ever purged; ten minutes is the safety net for a write that bypassed
 // the content's generation marker (a hand edit of the store). The client copy keeps its own headers
 const CACHE_STORE_CONTROL = 'public, max-age=600';
@@ -92,8 +101,7 @@ function asServed(kept: Response): Response {
   return new Response(kept.body, { status: kept.status, statusText: kept.statusText, headers });
 }
 
-// Private catalog descriptor: lives next to the monolith at the formula path; for the router's
-// well-known alias it is the private/modules.json aggregate entry with a wellKnown pointer.
+// Private catalog descriptor: lives next to the monolith at the formula path.
 // The catalog is provider data: the runner validates the shape and uses exactly two fields.
 interface IPrivateDescriptor {
   readonly id: string;
@@ -128,22 +136,17 @@ const sriOf = async (code: string): Promise<string> => {
 
 const withSlash = (u: string): string => (u.endsWith('/') ? u : `${u}/`);
 const text = (status: number, body: string) => new Response(body, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } });
-/**
- * The module the page's document rides in — reserved, like the glue's `index.js`. An ES module
- * (`export default {…}`): the loader's map takes module source, a JSON module it does not take.
- */
-const PAGE_MODULE = 'page.js';
 
 const errorJson = (status: number, error: Record<string, unknown>) => new Response(JSON.stringify({ error }), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
 const msg = (e: unknown) => String((e as Error)?.message ?? e);
 
-// Resolves store-qualified refs against the app's registry — a verdict can only SELECT
+// Resolves store-qualified refs against the app's registry — an instruction can only SELECT
 // from registered stores, never name a URL. Credentials NEVER travel in requests: they live in
 // the runner's registry (the PROVIDER LIST — dev: providersFromSingleOrigin, no keys;
 // prod: explicit entries with S3 credentials) and never enter any isolate — an isolate reaches a
 // store through a CAPABILITY the runner grants (an RPC stub, `@mosetta/provider` capability.ts).
 //
-// Verdict store names remain the isolates' contract: `provider-*` map to the registry's code
+// Instruction store names remain the isolates' contract: `provider-*` map to the registry's code
 // stores, `content-*` — to URL VIEWS of the content store (they have their own path grammar —
 // published documents, drafts; these are views, not source keys).
 /**
@@ -185,23 +188,6 @@ class StoreResolver {
   }
 }
 
-interface ICachedRouter { epoch: string; isolateName: string; code: string }
-
-/**
- * The headers an isolate sees: the request's, WITHOUT the platform's session cookie. That cookie
- * is a key — code that runs in an isolate (a router, a render, a module's server action) could
- * carry it off and act as the visitor anywhere it is good; who the caller is arrives verified in
- * the identity header the trust boundary sets. The project's own cookies pass: they are its
- * business.
- */
-function inwardHeaders(from: Headers): Headers {
-  const headers = new Headers(from);
-  const kept = (from.get('cookie') ?? '').split(';').map((part) => part.trim())
-    .filter((part) => part && part.split('=', 1)[0].trim() !== SESSION_COOKIE);
-  if (kept.length) headers.set('cookie', kept.join('; '));
-  else headers.delete('cookie');
-  return headers;
-}
 
 /**
  * An isolate's answer as it leaves the runner: without any Set-Cookie of the platform's session
@@ -218,40 +204,45 @@ function outward(response: Response): Response {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-type TWireVerdict = ReturnType<typeof parseWireVerdict>;
+/**
+ * The headers an isolate sees: the request's, WITHOUT the platform's session cookie. That cookie
+ * is a key — code that runs in an isolate (a render, a module's server action) could carry it off
+ * and act as the visitor anywhere it is good; who the caller is arrives verified in the identity
+ * header the trust boundary sets. The project's own cookies pass: they are its business. Nor do
+ * the runner's own words to an isolate (a replay, a hand-over) ever come from outside.
+ */
+function inwardHeaders(from: Headers): Headers {
+  const headers = new Headers(from);
+  for (const own of [RECOMPOSED_HEADER, SITE_ENGINE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSE_HEADER]) headers.delete(own);
+  const kept = (from.get('cookie') ?? '').split(';').map((part) => part.trim())
+    .filter((part) => part && part.split('=', 1)[0].trim() !== SESSION_COOKIE);
+  if (kept.length) headers.set('cookie', kept.join('; '));
+  else headers.delete('cookie');
+  return headers;
+}
 
 /** a version tag as Server-Timing shows it: quotes and weak marks off, short */
 const shortTag = (tag: string): string => tag.replace(/W\/|"/g, '').split('+').map((part) => part.slice(0, 10)).join('+');
 
 /**
- * The verdicts that depend on nothing but the request's address and the generations of code and
- * content: a live page (its revision is in the cacheId) and a server action (its module is in the
- * path). A preview, a respond verdict (a sitemap names the request's public origin) — never kept.
- */
-function keepableVerdict(verdict: TWireVerdict): boolean {
-  if (!('isolate' in verdict)) return false;
-  const { cacheId } = verdict.isolate;
-  return CACHEABLE_ID_RE.test(cacheId) || cacheId.startsWith('sa:');
-}
-
-/**
- * What a target isolate may do with the stores its verdict names: a server action writes (where
+ * What a target isolate may do with the stores its instruction names: a server action writes (where
  * the store allows it), everything else — an SSR render, a preview — reads.
  */
 const modeOfIsolate = (iso: IIsolateInstruction): ProviderIntent => (iso.cacheId.startsWith('sa:') ? 'read-write' : 'read');
 
 /**
- * The target isolate's env: the verdict's data, plus a stub for every capability it names. The
- * router passes providers on as data (`PROVIDERS` of an action, `CONTENT_PROVIDER` of a preview);
+ * The target isolate's env: the instruction's data, plus a stub for every capability it names. The
+ * runner names providers as data (`PROVIDERS` of an action, `CONTENT_PROVIDER` of a site);
  * those name capabilities by registry position (`STORE_<i>`), and the RUNNER decides what each is
- * worth — the provider from its own registry, the mode by the kind of isolate. The router cannot
+ * worth — the provider from its own registry, the mode by the kind of isolate. The data cannot
  * raise a grant: it names a store, it does not say what the stub may do.
  */
 function grantedEnv(iso: IIsolateInstruction, registry: readonly IProvider[], grant: TCapabilityGrant): Record<string, unknown> {
   const data: Record<string, unknown> = { ...(iso.data ?? {}) };
   const mode = modeOfIsolate(iso);
   // the site runs every block of the project: what it reads is the PUBLISHED site, never a draft
-  const published = isSiteIsolate(iso);
+  // (the preview of drafts is the editor's: the access gate keeps its address to editors)
+  const published = isLiveSite(iso);
   const bindings: Record<string, unknown> = {};
   const bind = (entry: unknown): unknown => {
     const connector = (entry as { connector?: { transport?: unknown; binding?: unknown } } | null)?.connector;
@@ -265,12 +256,7 @@ function grantedEnv(iso: IIsolateInstruction, registry: readonly IProvider[], gr
   };
   if (Array.isArray(data.PROVIDERS)) data.PROVIDERS = data.PROVIDERS.map(bind);
   if (data.CONTENT_PROVIDER !== undefined) data.CONTENT_PROVIDER = bind(data.CONTENT_PROVIDER);
-  // the page's document does not ride in env: a dynamic worker's env is bounded (1 MiB), and a
-  // long page in many languages is past it — it travels as the PAGE_MODULE beside the code, and
-  // the glue hands it back to the entry as `env.PAGE` (see compose)
-  const { PAGE: _page, ...rest } = data;
-  void _page;
-  return { ...rest, ...bindings };
+  return { ...data, ...bindings };
 }
 
 export class RenderWorker {
@@ -281,10 +267,9 @@ export class RenderWorker {
   // the platform grows this into a tenant registry.
   private readonly registry: Set<string>;
 
-  // bounded caches: the router per app origin, artifact texts per epoch|url (LRU). Isolates
+  // bounded caches: artifact texts per epoch|url (LRU), the catalog and roots per selector. Isolates
   // themselves are cached by the Worker Loader under epoch-qualified names — a provider rebuild
-  // bumps the epoch, so EVERYTHING (router, monoliths, ssr) is fresh after a rebuild.
-  private readonly routers = new Map<string, ICachedRouter>();
+  // bumps the epoch, so EVERYTHING (monoliths, ssr, sites) is fresh after a rebuild.
 
   private readonly artifacts = new Map<string, string>();
 
@@ -305,10 +290,22 @@ export class RenderWorker {
 
   /**
    * What each site learned by recomposition (ADR-0052): the module ids its pages needed beyond
-   * the set the router composed, by `scope|selector:epoch:site:<engine>` — every later isolate of
+   * the set the runner composed, by `scope|selector:epoch:site:<engine>` — every later isolate of
    * the site is born with them. A new code epoch starts from nothing (the ids are of that code).
    */
   private readonly learned = new Map<string, Set<string>>();
+
+  /** the public catalog parsed, per selector, for the code epoch it was read at */
+  private readonly siteCatalogs = new Map<string, { epoch: string; snap: ICatalogSnapshot }>();
+
+  /** the project's roots, per selector, for the content generation they were read at */
+  private readonly siteRoots = new Map<string, { generation: string; roots: IRootsFile }>();
+
+  /**
+   * The engine an ADDRESS was handed over to (ADR-0053): a page whose root is of another ssr
+   * facet than the site's default — its requests go to that engine's site from the start.
+   */
+  private readonly engines = new Map<string, string>();
 
   constructor(
     private readonly loader: IWorkerLoader | null,
@@ -368,7 +365,7 @@ export class RenderWorker {
   private async serve(request: Request, grant: TCapabilityGrant | undefined, timing: ServerTiming, waitUntil: (work: Promise<unknown>) => void): Promise<Response> {
     const granting: TCapabilityGrant = grant ?? ((g) => new StoreCapabilityCore(g, this.fetchImpl));
     const { pathname } = new URL(request.url);
-    // socket readiness — answered by the runner itself (the router may not even be fetchable yet)
+    // socket readiness — answered by the runner itself (the code may not even be fetchable yet)
     if (pathname === '/__mosetta_ping__') return new Response(null, { status: 204 });
 
     // map the request to the app's stores. The header is a SELECTOR only — the runner
@@ -393,8 +390,8 @@ export class RenderWorker {
     if (!this.loader) return text(501, 'mosetta runner: no Worker Loader binding (LOADER)');
 
     // freshness epoch: dev probes the provider's version counter (bumps on every rebuild);
-    // no probe (prod S3) → a 30s time bucket as the TTL. Beside it, where verdicts are kept (an
-    // edge cache), the content's generation — what a kept verdict of a live page is valid for
+    // no probe (prod S3) → a 30s time bucket as the TTL. Beside it, where answers are kept (an
+    // edge cache), the content's generation — what a kept answer of the live site is valid for
     const selector = withSlash(origin);
     const [epoch, generation] = await Promise.all([
       timing.measure('epoch', () => this.epochFor(manager)),
@@ -403,70 +400,96 @@ export class RenderWorker {
     // which versions answered — what to compare with the store when an answer looks stale
     timing.add('versions', 0, `code=${shortTag(epoch)} content=${generation ? shortTag(generation) : 'none'}`);
 
-    // a verdict kept at the edge spares the router — its start and every read it makes
-    const verdictKey = this.verdictKeyFor(request, selector, epoch, generation);
-    let verdict = verdictKey ? await timing.measure('verdict', () => this.keptVerdict(verdictKey)) : null;
-    if (!verdict) {
-      // caches/isolates are scoped by the registry SELECTOR (what the request picked) — the store
-      // model itself carries no identity of its own
-      let router: { fetch(request: Request): Promise<Response> };
-      try {
-        router = await timing.measure('router', () => this.routerFor(selector, registry, resolver, manager, epoch, granting));
-      } catch (e) {
-        return text(502, `mosetta runner: router unavailable (${msg(e)})`);
-      }
-
-      // the router gets the request BODYLESS — the body flows only into the target isolate — and,
-      // like every isolate, without the session cookie (see inwardHeaders)
-      const verdictRes = await timing.measure('route', () => router.fetch(new Request(request.url, { method: request.method, headers: inwardHeaders(request.headers) })));
-      let wire: string;
-      try {
-        if (verdictRes.status !== 200) {
-          throw new Error(`router answered ${verdictRes.status}: ${(await verdictRes.text()).slice(0, 200)}`);
-        }
-        wire = await verdictRes.text();
-        verdict = parseWireVerdict(JSON.parse(wire));
-      } catch (e) {
-        return text(502, `mosetta runner: bad verdict (${msg(e)})`);
-      }
-      if (verdictKey && keepableVerdict(verdict)) await this.keepVerdict(verdictKey, wire);
-    }
-
-    if ('respond' in verdict) {
-      const { status, headers, body } = verdict.respond;
-      return new Response(body ?? null, { status, headers });
+    // WHERE THE REQUEST GOES (ADR-0053) — decided here, from data the runner holds: a server
+    // action by its path, the preview of a draft by its token, every other address a page of the
+    // project's SITE (which answers its 404, 410, robots and sitemap itself)
+    const url = new URL(request.url);
+    const preview = url.searchParams.has('previewToken');
+    const address = `${this.scope}|${selector}:${epoch}:${preview ? 'preview' : 'live'}:${url.pathname}`;
+    let iso: IIsolateInstruction;
+    if (url.pathname.startsWith(ACTION_ROUTE_PREFIX)) {
+      const action = actionInstruction(url.pathname, registry);
+      if (action instanceof Response) return action;
+      iso = action;
+    } else {
+      const site = await timing.measure('route', () => this.siteFor(manager, selector, epoch, generation, registry, preview, this.engines.get(address) ?? null, url));
+      if (site instanceof Response) return site;
+      iso = site;
     }
     // the body is buffered BEFORE dispatching: a recompose response requires REPLAYING the
     // original request into a second composition — a stream cannot be replayed
     const body = request.method === 'GET' || request.method === 'HEAD' ? null : await request.arrayBuffer();
-    const replay = (recomposed = false) => {
+    const replay = (flags: { recomposed?: boolean; engine?: string | null }) => {
       const headers = inwardHeaders(request.headers);
-      if (recomposed) headers.set(RECOMPOSED_HEADER, '1');
+      if (flags.recomposed) headers.set(RECOMPOSED_HEADER, '1');
+      if (flags.engine) headers.set(SITE_ENGINE_HEADER, flags.engine);
       return new Request(request.url, { method: request.method, headers, body });
     };
 
-    // a live page render is served from the edge cache under its revision AND the provider's
-    // generation: the verdict is still computed on every request (it is the router that knows
-    // the revision), only the render is skipped. Nothing is ever purged — a publish changes the
-    // revision, a deploy of the code changes the generation. The generation matters because the
-    // html pins every artifact by integrity: artifacts rebuilt under the same versioned address
-    // would be refused by the browser against a page cached before the deploy.
-    // a live page's render — its key and its isolate — answers to the content's generation too:
-    // what its data says beyond its revision (the project's languages, an article list) changes
-    // with any publish, and a new marker is the one way to have everything read anew
-    const content = generation && CACHEABLE_ID_RE.test(verdict.isolate.cacheId) ? generation : null;
-    const cacheKey = this.cacheKeyFor(request, verdict.isolate, epoch, content);
+    // a live page's render is served from the edge cache under the site's set AND the content's
+    // generation — nothing is ever purged: a publish changes the generation, a deploy the epoch
+    // (the html pins every artifact by integrity: artifacts rebuilt under the same versioned
+    // address would be refused by the browser against a page cached before the deploy)
+    const keyOf = (target: IIsolateInstruction) => {
+      const content = generation && CACHEABLE_ID_RE.test(target.cacheId) ? generation : null;
+      return { content, cacheKey: this.cacheKeyFor(request, target, epoch, content) };
+    };
+    let { content, cacheKey } = keyOf(iso);
     if (cacheKey) {
-      const hit = await timing.measure('cache', () => this.htmlCache!.match(cacheKey).catch(() => undefined));
+      const hit = await timing.measure('cache', () => this.htmlCache!.match(cacheKey!).catch(() => undefined));
       if (hit) return asServed(hit);
     }
 
-    // a site is born with what it learned: the modules its pages needed beyond the router's set
-    const learnedKey = isSiteIsolate(verdict.isolate) ? `${this.scope}|${selector}:${epoch}:${siteOf(verdict.isolate.cacheId)}` : null;
+    let answer = await this.runLearning(iso, replay, {}, resolver, selector, epoch, registry, granting, timing, content);
+    // the page is of ANOTHER ENGINE (its root names another ssr facet): replayed in that engine's
+    // site, the address remembered for it (hop = 1)
+    if (isSiteIsolate(iso) && answer.headers.has(SITE_ENGINE_HEADER)) {
+      const engine = answer.headers.get(SITE_ENGINE_HEADER) ?? '';
+      await answer.body?.cancel();
+      if (!ENTITY_ID_RE.test(engine) || !engine.includes('_t_ssr_')) return text(502, `mosetta runner: bad engine hand-over (${engine})`);
+      this.engines.set(address, engine);
+      if (this.engines.size > ARTIFACT_LRU * 8) this.engines.delete(this.engines.keys().next().value!);
+      const handed = await this.siteFor(manager, selector, epoch, generation, registry, preview, engine, url);
+      if (handed instanceof Response) return handed;
+      iso = handed;
+      ({ content, cacheKey } = keyOf(iso));
+      answer = await this.runLearning(iso, replay, { engine }, resolver, selector, epoch, registry, granting, timing, content);
+      if (answer.headers.has(SITE_ENGINE_HEADER)) return text(502, 'mosetta runner: engine hand-over limit (1) exceeded');
+    }
+    if (cacheKey && answer.status === 200 && !answer.headers.has(RECOMPOSE_HEADER) && !answer.headers.has(RECOMPOSE_REFS_HEADER)) {
+      // the stored copy carries its own freshness; the client's copy keeps the headers the render
+      // chose. put() reads the whole body — it must not hold the streamed answer back, so the
+      // host finishes it after the answer left
+      const stored = new Response(answer.clone().body, answer);
+      stored.headers.set(RENDER_CONTROL_HEADER, answer.headers.get('cache-control') ?? '');
+      stored.headers.set('Cache-Control', CACHE_STORE_CONTROL);
+      waitUntil(this.htmlCache!.put(cacheKey, stored).catch(() => undefined));
+    }
+    return answer;
+  }
+
+  /**
+   * One isolate's answer, with what it may ask the runner for on the way: a SITE is born with
+   * what it learned and asks for what its page lacks BY REFERENCE (ids of the catalog); any
+   * isolate may hand modules of its own making back (the tar recomposition of a build action).
+   * Either way the request is replayed once in the grown composition (hop = 1).
+   */
+  private async runLearning(
+    iso: IIsolateInstruction,
+    replay: (flags: { recomposed?: boolean; engine?: string | null }) => Request,
+    flags: { engine?: string | null },
+    resolver: StoreResolver,
+    selector: string,
+    epoch: string,
+    registry: readonly IProvider[],
+    granting: TCapabilityGrant,
+    timing: ServerTiming,
+    content: string | null,
+  ): Promise<Response> {
+    const learnedKey = isSiteIsolate(iso) ? `${this.scope}|${selector}:${epoch}:${siteOf(iso.cacheId)}` : null;
     const learnedNow = learnedKey ? await this.learnedModules(learnedKey, resolver, epoch) : null;
-    const first = await this.runIsolate(verdict.isolate, replay(), resolver, selector, epoch, registry, granting, learnedNow?.modules ?? null, timing, content, learnedNow?.key ?? null);
+    const first = await this.runIsolate(iso, replay(flags), resolver, selector, epoch, registry, granting, learnedNow?.modules ?? null, timing, content, learnedNow?.key ?? null);
     if (learnedKey && first.headers.has(RECOMPOSE_REFS_HEADER)) {
-      // phase 2 BY REFERENCE: ids of the catalog, never code — taken from the public code store
       let ids: string[];
       try {
         ids = this.parseRecomposeRefs(await first.text());
@@ -479,38 +502,21 @@ export class RenderWorker {
       if (this.learned.size > ARTIFACT_LRU) this.learned.delete(this.learned.keys().next().value!);
       const grown = await this.learnedModules(learnedKey, resolver, epoch);
       timing.add('recompose', 0, `learned=${grown?.ids.length ?? 0}`);
-      const second = await this.runIsolate(verdict.isolate, replay(true), resolver, selector, epoch, registry, granting, grown?.modules ?? null, timing, content, grown?.key ?? null);
+      const second = await this.runIsolate(iso, replay({ ...flags, recomposed: true }), resolver, selector, epoch, registry, granting, grown?.modules ?? null, timing, content, grown?.key ?? null);
       if (second.headers.has(RECOMPOSE_REFS_HEADER) || second.headers.has(RECOMPOSE_HEADER)) {
         return text(502, 'mosetta runner: recompose hop limit (1) exceeded');
       }
-      if (cacheKey && second.status === 200) {
-        const stored = new Response(second.clone().body, second);
-        stored.headers.set(RENDER_CONTROL_HEADER, second.headers.get('cache-control') ?? '');
-        stored.headers.set('Cache-Control', CACHE_STORE_CONTROL);
-        waitUntil(this.htmlCache!.put(cacheKey, stored).catch(() => undefined));
-      }
       return second;
     }
-    if (cacheKey && first.status === 200 && !first.headers.has(RECOMPOSE_HEADER)) {
-      // the stored copy carries its own freshness; the client's copy keeps the headers the render
-      // chose. put() reads the whole body — it must not hold the streamed answer back, so the
-      // host finishes it after the answer left
-      const stored = new Response(first.clone().body, first);
-      stored.headers.set(RENDER_CONTROL_HEADER, first.headers.get('cache-control') ?? '');
-      stored.headers.set('Cache-Control', CACHE_STORE_CONTROL);
-      waitUntil(this.htmlCache!.put(cacheKey, stored).catch(() => undefined));
-    }
     if (!first.headers.has(RECOMPOSE_HEADER)) return first;
-
-    // phase 2: reported modules are UNTRUSTED — validate names/size, same profile,
-    // hop = 1 (a second recompose request is a refusal, not a third composition)
+    // the tar recomposition: reported modules are UNTRUSTED — validate names/size, same profile
     let extra: Record<string, TWorkerModule>;
     try {
       extra = this.parseRecompose(new Uint8Array(await first.arrayBuffer()));
     } catch (e) {
       return text(502, `mosetta runner: bad recompose payload (${msg(e)})`);
     }
-    const second = await this.runIsolate(verdict.isolate, replay(true), resolver, selector, epoch, registry, granting, extra, timing, content);
+    const second = await this.runIsolate(iso, replay({ ...flags, recomposed: true }), resolver, selector, epoch, registry, granting, extra, timing, content);
     if (second.headers.has(RECOMPOSE_HEADER)) {
       return text(502, 'mosetta runner: recompose hop limit (1) exceeded');
     }
@@ -518,9 +524,81 @@ export class RenderWorker {
   }
 
   /**
+   * The SITE's composition for a request (ADR-0053): the project's engine — the one an address
+   * was handed over to, else the root most published pages use — and the closure of what its
+   * pages and the prefabs name. A preview of a project with nothing published yet takes the
+   * engine of its own draft's root.
+   */
+  private async siteFor(
+    manager: ProviderManager,
+    selector: string,
+    epoch: string,
+    generation: string | null,
+    registry: readonly IProvider[],
+    preview: boolean,
+    engine: string | null,
+    url: URL,
+  ): Promise<IIsolateInstruction | Response> {
+    const [snap, roots] = await Promise.all([this.catalogFor(manager, selector, epoch), this.rootsFor(manager, selector, generation)]);
+    const chosen = engine ?? defaultEngineOf(roots) ?? (preview ? await this.previewEngine(manager, url) : null);
+    if (!chosen) return text(404, 'mosetta runner: nothing is published here');
+    return siteInstruction({ engine: chosen, preview, set: siteSet(roots, snap, chosen), registry, snap });
+  }
+
+  /** the public catalog, parsed once per code epoch: the site's set and its isolate's slices */
+  private async catalogFor(manager: ProviderManager, selector: string, epoch: string): Promise<ICatalogSnapshot> {
+    const kept = this.siteCatalogs.get(selector);
+    if (kept && kept.epoch === epoch) return kept.snap;
+    let entities: ICatalogEntity[] = [];
+    const handle = manager.pick('public-code', 'get');
+    try {
+      const res = handle ? await handle.get('modules.json') : null;
+      const parsed: unknown = res?.ok ? await res.json() : [];
+      if (Array.isArray(parsed)) entities = parsed as ICatalogEntity[];
+    } catch {
+      entities = []; // unreachable: a site without siblings — its pages learn what they need
+    }
+    const catalog = catalogOf(entities);
+    const snap: ICatalogSnapshot = { entities, catalog, graph: graphOf(catalog) };
+    this.siteCatalogs.set(selector, { epoch, snap });
+    if (this.siteCatalogs.size > 8) this.siteCatalogs.delete(this.siteCatalogs.keys().next().value!);
+    return snap;
+  }
+
+  /** the project's roots, kept for the content generation they were read at (none known — read anew) */
+  private async rootsFor(manager: ProviderManager, selector: string, generation: string | null): Promise<IRootsFile> {
+    const kept = this.siteRoots.get(selector);
+    if (generation && kept && kept.generation === generation) return kept.roots;
+    const get = manager.pick('content', 'get');
+    const list = manager.pick('content', 'list');
+    if (!get || !list) return { v: 1, pages: {}, prefabs: {} };
+    const roots = await rootsOf({ get: (key) => get.get(key), list: (prefix) => list.list(prefix) });
+    if (generation) {
+      this.siteRoots.set(selector, { generation, roots });
+      if (this.siteRoots.size > 8) this.siteRoots.delete(this.siteRoots.keys().next().value!);
+    }
+    return roots;
+  }
+
+  /** the engine of a previewed draft's own root (a project with nothing published names none) */
+  private async previewEngine(manager: ProviderManager, url: URL): Promise<string | null> {
+    const target = parsePreviewToken(url.searchParams.get('previewToken') ?? '');
+    const get = manager.pick('content', 'get');
+    if (!target || !get) return null;
+    try {
+      const res = await get.get(previewDocPath(target));
+      if (!res.ok) return null;
+      const doc = (await res.json()) as { reference?: unknown; root?: { reference?: unknown } };
+      return ssrFullIdOf(target.kind === 'prefabs' ? doc.root?.reference : doc.reference);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * The content's GENERATION MARKER (`generation.json`, rewritten by every publish and deletion),
    * conditionally: its ETag, or null when the store keeps none (dev) or cannot be read — then no
-   * verdict is kept or reused.
+   * answer is kept or reused.
    */
   private async generationFor(manager: ProviderManager, selector: string): Promise<string | null> {
     const handle = manager.pick('content', 'conditionalGet');
@@ -536,37 +614,6 @@ export class RenderWorker {
     } catch {
       return null;
     }
-  }
-
-  /**
-   * Where a verdict is kept: the request's address under the project, the code's generation and
-   * the content's — a verdict is a pure function of the three for the verdicts kept (a live page,
-   * an action). No generation known → none.
-   */
-  private verdictKeyFor(request: Request, selector: string, epoch: string, generation: string | null): Request | null {
-    if (!this.htmlCache || !generation) return null;
-    const url = new URL(request.url);
-    const key = new URL(`https://verdicts.mosetta.invalid/${encodeURIComponent(this.scope)}/${encodeURIComponent(url.host)}${url.pathname}`);
-    url.searchParams.forEach((value, name) => key.searchParams.append(`q.${name}`, value));
-    key.searchParams.set('selector', selector);
-    key.searchParams.set('epoch', epoch);
-    key.searchParams.set('generation', generation);
-    return new Request(key.toString(), { method: 'GET' });
-  }
-
-  private async keptVerdict(key: Request): Promise<TWireVerdict | null> {
-    try {
-      const hit = await this.htmlCache!.match(key);
-      return hit ? parseWireVerdict(JSON.parse(await hit.text())) : null;
-    } catch {
-      return null; // an unreadable copy — the router answers again
-    }
-  }
-
-  // awaited: a small body, and a put left running after the answer may be cut off with it
-  private async keepVerdict(key: Request, wire: string): Promise<void> {
-    const stored = new Response(wire, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': CACHE_STORE_CONTROL } });
-    await this.htmlCache!.put(key, stored).catch(() => undefined);
   }
 
   // GET + a cache + a live-page cacheId → the key is the request URL plus the revision and the
@@ -651,7 +698,7 @@ export class RenderWorker {
    * artifacts stale, and an artifact rebuild invalidated all page isolates. Now the signal is
    * taken from where it actually lives — the provider's two catalogs, each via a conditional ETag
    * request:
-   * - the private aggregate (`modules.json` of private code): router and ssr descriptors;
+   * - the private aggregate (`modules.json` of private code): server and ssr descriptors;
    * - the public catalog (`modules.json` of public code): the entities and their integrities a
    *   page ships in its envelope. A browser-only module (an editor panel, a client block) is
    *   absent from the private aggregate, so a deploy that changes only it would leave the
@@ -691,62 +738,6 @@ export class RenderWorker {
     }
   }
 
-  // The active router: config.json is RUNTIME data of the CONTENT store —
-  // present → follow its ref (formula path modules/<full-id>/<full-id>.js in provider-private);
-  // absent → the DEFAULT policy: the well-known defaultRouter.js alias of the DEFAULT
-  // DISTRIBUTIVE (the provider the content store pairs with — selector header /
-  // DEFAULT_PROVIDER_ORIGIN). A broken ref is a loud fetch error (502 upstream), not a silent
-  // fallback.
-  private async routerFor(
-    selector: string,
-    registry: readonly IProvider[],
-    resolver: StoreResolver,
-    manager: ProviderManager,
-    epoch: string,
-    grant: TCapabilityGrant,
-  ) {
-    let cached = this.routers.get(selector);
-    if (!cached || cached.epoch !== epoch) {
-      let path = 'defaultRouter.js';
-      const content = manager.pick('content', 'get');
-      const cfgRes = content ? await content.get('config.json').catch(() => null) : null;
-      if (cfgRes?.ok) {
-        const cfg = (await cfgRes.json().catch(() => null)) as { router?: unknown } | null;
-        if (typeof cfg?.router === 'string' && /^[A-Za-z0-9_.-]+$/.test(cfg.router)) {
-          path = `modules/${cfg.router}/${cfg.router}.js`;
-        }
-      }
-      const ref = { store: 'provider-private' as const, path };
-      // the code and its descriptor travel at once — two requests, one wait
-      const [code, described] = await Promise.all([this.artifact(resolver.locate(ref)!, epoch), this.describe(ref, resolver, epoch)]);
-      if (code === null) throw new Error(`${path} could not be fetched`);
-      // private catalog: a known descriptor means delivery MUST match its SRI
-      if (described?.integrity && (await sriOf(code)) !== described.integrity) {
-        throw new Error(`integrity mismatch: ${described.id} does not match the catalog descriptor`);
-      }
-      cached = { epoch, code, isolateName: `router:${this.scope}|${selector}:${epoch}` };
-      this.routers.set(selector, cached);
-      if (this.routers.size > 8) this.routers.delete(this.routers.keys().next().value!);
-    }
-    const { code, isolateName } = cached;
-    return this.loader!
-      .get(isolateName, () => ({
-        compatibilityDate: COMPAT_DATE,
-        compatibilityFlags: COMPAT_FLAGS,
-        mainModule: 'index.js',
-        modules: { 'index.js': UNIVERSAL_GLUE_SOURCE, [ISOLATE_ENTRY_MODULE]: code },
-        // The router READS: routes, documents, the project config — its providers are the
-        // registry as an isolate may see it (web entries + read-only capabilities), the stubs next
-        // to them. No key enters the isolate (ADR-0046). PROVIDER_ORIGIN is the single-origin
-        // derivation input and the address for actions (DevContentTransport).
-        env: (() => {
-          const view = capabilityView(registry, 'read', grant);
-          return { PROVIDER_ORIGIN: publicBaseOf(registry), PROVIDERS: view.providers, ...view.bindings };
-        })(),
-      }))
-      .getEntrypoint();
-  }
-
   private async runIsolate(
     iso: IIsolateInstruction,
     request: Request,
@@ -764,8 +755,7 @@ export class RenderWorker {
     extraKey: string | null = null,
   ): Promise<Response> {
     if (Object.prototype.hasOwnProperty.call(iso.modules, 'index.js')) return text(502, 'mosetta runner: "index.js" is reserved for the glue');
-    if (Object.prototype.hasOwnProperty.call(iso.modules, PAGE_MODULE)) return text(502, `mosetta runner: "${PAGE_MODULE}" is reserved for the page's document`);
-    // modules reported by recomposition override neither the glue nor the verdict's explicit
+    // modules reported by recomposition override neither the glue nor the instruction's explicit
     // names; composition identity includes their hash — same config → warm isolate
     let suffix = '';
     if (extraModules && extraKey !== null) {
@@ -825,6 +815,7 @@ export class RenderWorker {
           ...(site ? {
             [COMPOSED_ENV]: Object.keys(composedModules).filter((n) => n.endsWith('.js')).map((n) => n.slice(0, -'.js'.length)),
             [CONTENT_GENERATION_ENV]: content,
+            [SITE_ENGINE_ENV]: engineOf(iso.cacheId),
           } : {}),
         },
       };
@@ -840,9 +831,9 @@ export class RenderWorker {
   }
 
   /**
-   * The verdict's modules with the glue, fetched AT ONCE — every module's code and its descriptor
+   * The instruction's modules with the glue, fetched AT ONCE — every module's code and its descriptor
    * in parallel (an SSR closure names dozens): the delivery integrity check, then the set's assets.
-   * A failure is the answer for the request — the first one in the verdict's order.
+   * A failure is the answer for the request — the first one in the instruction's order.
    */
   private async compose(iso: IIsolateInstruction, resolver: StoreResolver, epoch: string): Promise<Record<string, TWorkerModule> | Response> {
     const fetched = await Promise.all(Object.entries(iso.modules).map(async ([name, ref]) => {
@@ -866,17 +857,10 @@ export class RenderWorker {
         if (missing) return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name: missing, store: ref.store });
       }
     }
-    // the page's document, as a module beside the code (the env it used to ride in is bounded —
-    // 1 MiB on Cloudflare — and a long page in many languages is past it); the glue imports it
-    // and hands it to the entry as `env.PAGE`. JSON is a JS expression (ES2019), as it is
-    if (iso.data && Object.prototype.hasOwnProperty.call(iso.data, 'PAGE')) {
-      modules[PAGE_MODULE] = `export default ${JSON.stringify((iso.data as { PAGE: unknown }).PAGE)};\n`;
-    }
     return modules;
   }
 
-  // Descriptor for a formula-shaped ref modules/<id>/<id>.js (co-located json) or for the
-  // well-known defaultRouter.js alias (an aggregate entry with a wellKnown pointer). A missing
+  // Descriptor for a formula-shaped ref modules/<id>/<id>.js (co-located json). A missing
   // descriptor is not an error: a provider without a catalog composes as before, unchecked.
   private async describe(ref: IModuleRef, resolver: StoreResolver, epoch: string): Promise<IPrivateDescriptor | null> {
     if (ref.store !== 'provider-private') return null;
@@ -886,17 +870,6 @@ export class RenderWorker {
         const located = resolver.locate({ store: 'provider-private', path: `modules/${m[1]}/${m[1]}.json` });
         const raw = located ? await this.artifact(located, epoch) : null;
         return raw === null ? null : asDescriptor(JSON.parse(raw));
-      }
-      if (ref.path === 'defaultRouter.js') {
-        const located = resolver.locate({ store: 'provider-private', path: 'modules.json' });
-        const raw = located ? await this.artifact(located, epoch) : null;
-        if (raw === null) return null;
-        const list = JSON.parse(raw) as unknown[];
-        if (!Array.isArray(list)) return null;
-        const hit = list.find((d) => (d as { wellKnown?: unknown })?.wellKnown === 'defaultRouter.js') as
-          { wellKnownIntegrity?: unknown; integrity?: unknown } | undefined;
-        // the alias has its own bytes (different map comment) — its SRI lives in wellKnownIntegrity
-        return hit ? asDescriptor({ ...hit, integrity: hit.wellKnownIntegrity ?? hit.integrity }) : null;
       }
     } catch { /* catalog broken/unreadable — compose without it, like a provider with no catalog */ }
     return null;
@@ -913,7 +886,7 @@ export class RenderWorker {
   ): Promise<string | null> {
     for (const asset of described.assets ?? []) {
       if (!asset.endsWith('.wasm')) continue;
-      if (modules[asset] !== undefined) continue; // an explicit verdict name wins
+      if (modules[asset] !== undefined) continue; // an explicit instruction name wins
       const located = resolver.locate({ store: 'provider-private', path: `modules/${described.id}/${asset}` });
       const bytes = located ? await this.artifactBytes(located, epoch) : null;
       if (!bytes) return `${described.id}/${asset}`;

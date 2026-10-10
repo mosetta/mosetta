@@ -155,7 +155,9 @@ describe('shell as a degenerate ssr module', () => {
     // without credentials the request is unsigned — the mock accepts it as-is
     const env = {
       PROVIDERS: [{ publicBase: 'http://prov:4321/' }],
+      SITE: true,
       PREVIEW: true,
+      COMPOSED: [],
       CONTENT_PROVIDER: { name: 't', store: 'content', intent: 'read', connector: { transport: 's3', endpoint: `${origin}__mosetta__/`, bucket: 'content' } },
     };
 
@@ -169,6 +171,56 @@ describe('shell as a degenerate ssr module', () => {
     expect((await ssr.fetch(new Request('http://render:3000/?previewToken=home.draft-nosuch'), env)).status, 'unknown draft → 404').toBe(404);
     expect((await ssr.fetch(new Request('http://render:3000/?previewToken=zzz'), env)).status, 'malformed token → 400').toBe(400);
     previewServer.close();
+  });
+
+  // THE SITE (ADR-0053): what the router used to answer is the site's now — the robots, the
+  // sitemap, a stranger's 404, a deleted page's 410 — and a page of another root's engine is
+  // handed back to the runner instead of rendered here
+  it('the site answers robots, the sitemap, 404 and 410 itself, and hands a page of another engine over', async () => {
+    // a sitemap names the pages the server renders
+    const HOME = { id: 'home', reference: '_ns_renderfx_t_component_n_main_v_0_0_1', pattern: '/', ssr: true, meta: { date: '2026-10-01' }, children: [] };
+    const SIDE = { id: 'side', reference: '_ns_other_t_component_n_root_v_1', pattern: '/side', children: [] };
+    const docs = { 'pages/home/versions/1.json': HOME, 'pages/side/versions/1.json': SIDE };
+    const keys = [`pages/published/${encodeURIComponent('/')}~home~1`, `pages/published/${encodeURIComponent('/side')}~side~1`, `pages/gone/${encodeURIComponent('/old/post')}`];
+    const store = http.createServer((req, res) => {
+      const url = new URL(req.url, 'http://x');
+      const key = url.pathname.replace(/^\/content\//, '');
+      if (url.searchParams.has('prefix')) {
+        const prefix = url.searchParams.get('prefix') ?? '';
+        const Contents = keys.filter((k) => k.startsWith(prefix)).map((Key) => ({ Key, Size: 0, ETag: `"${Key}"` }));
+        return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ Name: 'content', Prefix: prefix, IsTruncated: false, Contents }));
+      }
+      if (docs[key]) return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(docs[key]));
+      res.writeHead(404).end('NoSuchKey');
+    });
+    await new Promise((r) => store.listen(0, '127.0.0.1', r));
+    const content = `http://127.0.0.1:${store.address().port}/`;
+    const env = {
+      PROVIDERS: [{ publicBase: 'http://prov:4321/' }],
+      SITE: true,
+      COMPOSED: [],
+      SITE_ENGINE: '_ns_renderfx_t_ssr_n_main_v_0_0_1',
+      CONTENT_PROVIDER: { name: 't', store: 'content', intent: 'read', connector: { transport: 's3', endpoint: content, bucket: 'content' } },
+    };
+    const site = (p, headers = {}) => ssr.fetch(new Request(`http://render:3000${p}`, { headers: { 'x-mosetta-public-origin': 'https://site.example', ...headers } }), env);
+    try {
+      const robots = await site('/robots.txt');
+      expect(robots.status).toBe(200);
+      expect(await robots.text()).toContain('Sitemap: https://site.example/sitemap.xml');
+      const sitemap = await (await site('/sitemap.xml')).text();
+      expect(sitemap, 'the live pages, under the public origin').toContain('<loc>https://site.example/</loc>');
+      expect((await site('/nowhere')).status, 'a stranger is a 404').toBe(404);
+      const gone = await site('/old/post');
+      expect(gone.status, 'a page deleted while live is a 410').toBe(410);
+      expect(await gone.text()).toContain('This page is gone');
+      expect((await site('/')).status, 'a page of this site\'s engine renders here').toBe(200);
+      const other = await site('/side');
+      expect(other.status, 'a page of another root\'s engine is handed over').toBe(421);
+      expect(other.headers.get('x-mosetta-site-engine')).toBe('_ns_other_t_ssr_n_root_v_1');
+      expect((await site('/side', { 'x-mosetta-site-engine': '_ns_other_t_ssr_n_root_v_1' })).status, 'a request handed over already renders, whatever').toBe(200);
+    } finally {
+      store.close();
+    }
   });
 
   it('lets a custom ssr grain override the default', async () => {

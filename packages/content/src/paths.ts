@@ -41,7 +41,7 @@ export const PUBLISHED_PREFIX = 'pages/published/';
 
 /**
  * GONE markers: `pages/gone/<encoded pattern>` — a route whose page was deleted while live. The
- * router answers such an address 410 Gone (a search engine drops it at once, where a 404 is
+ * site answers such an address 410 Gone (a search engine drops it at once, where a 404 is
  * retried for weeks). Written when a live page is deleted, removed when a page is published at
  * the route again; kept forever otherwise.
  */
@@ -66,7 +66,7 @@ export function parseGoneKey(key: string): string | null {
   }
 }
 
-/** the project's content config: the active router, the languages */
+/** the project's content config: the languages, the namespace */
 export const CONFIG_PATH = 'config.json';
 
 /** a listing entry: everything route matching needs — no document read required */
@@ -79,7 +79,7 @@ export interface IPublishedRoute {
 /**
  * Whether a route would take addresses that belong to a FROZEN page's route. A frozen page that
  * answers for a whole subtree (`/workbench/{...rest}` — the workbench shell) owns everything
- * under its base: a literal beats a rest in the router, so a page published at `/workbench/pages`
+ * under its base: a literal beats a rest in the route table, so a page published at `/workbench/pages`
  * would stand in front of the shell's own address. A frozen route without a tail owns itself
  * alone. The candidate's query requirements do not matter: the path is what collides.
  */

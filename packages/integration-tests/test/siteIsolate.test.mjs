@@ -22,6 +22,7 @@ const FALLBACK = '_ns_editorapp_t_component_n_fallback_v_0_0_1';
 const HEADING = '_ns_mosetta-ui_t_component_n_heading_v_0_0_1';
 const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
 const OUTLET = '_ns_mosetta-ui_t_component_n_outlet_v_0_0_1';
+const EDITOR_ROOT = '_ns_mosetta-editor_t_component_n_page_v_0_0_1';
 const VERSIONS = { shared: { react: { singleton: true }, 'react-dom': { singleton: true }, scheduler: { singleton: true }, '@mosetta/di': { singleton: true }, '@mosetta/runtime': { singleton: true } } };
 
 function publish(contentRoot, kind, name, doc) {
@@ -59,6 +60,18 @@ describe('the site isolate', () => {
       id: 'sitewb', reference: MAIN, pattern: '/site-wb', fallback: FALLBACK, ssr: true, settings: { versions: VERSIONS },
       children: [{ id: 'wb', reference: '_ns_mosetta-editor_t_prefab_n_workbench_v_live', children: [] }],
     });
+    // a page on ANOTHER ROOT — the editor's page root, whose generated ssr facet is another engine:
+    // the site of the fixture's root (two pages use it) hands it over
+    publish(contentRoot, 'pages', 'editorroot', {
+      id: 'editorroot', reference: EDITOR_ROOT, pattern: '/editor-root', ssr: true, settings: { versions: VERSIONS },
+      children: [{ id: 'h', reference: HEADING, settings: { text: 'On the editor root', level: 1 }, children: [] }],
+    });
+    // a DRAFT of the framed page, for the site's preview
+    fs.mkdirSync(path.join(contentRoot, 'pages', 'framed', 'drafts'), { recursive: true });
+    fs.writeFileSync(path.join(contentRoot, 'pages', 'framed', 'drafts', 'draft-preview1.json'), JSON.stringify({
+      id: 'framed', reference: MAIN, pattern: '/framed', fallback: FALLBACK, ssr: true, settings: { versions: VERSIONS },
+      children: [{ id: 'd', reference: TEXT, settings: { text: 'Only in the draft' }, children: [] }],
+    }));
     dev = await startDev({ ...nodeBinding, root, contentRoot, port: await freePort(), typecheck: false });
   }, 120_000);
 
@@ -105,5 +118,31 @@ describe('the site isolate', () => {
     expect(second.headers.get('server-timing') ?? '', 'learned once, in place from then on').not.toContain('recompose');
     // and the other pages of the site are still served (by the site with what it learned)
     expect((await get('/framed')).status).toBe(200);
+  });
+
+  it('a page of another root\'s engine is handed over to that engine\'s site, and keeps being served there', async () => {
+    for (let i = 0; i < 2; i++) {
+      const res = await get('/editor-root');
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html, 'rendered on its own root').toContain(`"reference":"${EDITOR_ROOT}"`);
+      expect(html, 'by the server').toContain('On the editor root');
+    }
+    expect((await get('/framed')).status, 'the main engine\'s pages are still its own').toBe(200);
+  });
+
+  it('the preview of a draft is the site\'s too: read per request, never the live page', async () => {
+    const res = await get('/framed?previewToken=framed.draft-preview1');
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html, 'the preview mark').toContain('window.__mosettaPreview=true');
+    expect(html, 'the draft, server-rendered').toContain('Only in the draft');
+    expect(html, 'not the live page').not.toContain('Inside the frame');
+  });
+
+  it('the robots are the site\'s answer', async () => {
+    const res = await get('/robots.txt');
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('Sitemap:');
   });
 });

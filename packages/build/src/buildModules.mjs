@@ -191,7 +191,7 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
     && mtimeStamp(fileSystem, prologCache.watchFiles) === prologCache.stamp) return prologCache;
   // livereload is BUILD knowledge: the dev prolog itself listens to the provider's SSE
   // (the dev provider's /__mosetta__/reload endpoint, base — from the envelope), prod is clean
-  // by construction; the cross-cutting machinery (verdicts/env/shells) knows nothing about dev
+  // by construction; the cross-cutting machinery (runner/env/shells) knows nothing about dev
   // mode. The guard — one subscription per realm (as many prologs as script facets).
   // The page's dev companions: SSE reload and the ERROR OVERLAY. The overlay lives here rather
   // than as a distributive module precisely because it is needed when the build is BROKEN: there

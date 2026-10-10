@@ -105,3 +105,10 @@ export function isIndexable(pattern: string, doc: { ssr?: unknown; meta?: { noin
   if (!doc || doc.ssr !== true || doc.meta?.noindex === true) return false;
   return !pattern.includes('{') && !pattern.includes('?') && !pattern.startsWith('/_');
 }
+
+/** how long a site's robots, sitemap and gone answers may be kept */
+export const SEO_CACHE_CONTROL = 'public, max-age=300';
+
+/** a page deleted while live: its route answers 410 with this — engines drop it instead of retrying */
+export const GONE_HTML = '<!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Gone</title></head>'
+  + '<body><h1>This page is gone</h1><p>It was removed and will not come back.</p></body></html>';
