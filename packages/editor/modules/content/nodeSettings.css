@@ -195,7 +195,8 @@
   font: var(--mosetta-wb-font-sm)/1.4 ui-sans-serif, system-ui, sans-serif;
 }
 
-.settings__picker-search-field {
+/* scoped under the picker, like the block picker's: the shared field's `flex: 1` must not win a tie */
+.settings__picker .settings__picker-search-field {
   flex: none;
   width: 100%;
 }

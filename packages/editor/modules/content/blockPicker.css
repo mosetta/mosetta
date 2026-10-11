@@ -8,8 +8,11 @@
   font-size: var(--mosetta-wb-font);
 }
 
-/* the search field wrapper takes the input's place in the column; the input fills it */
-.block-picker__search-field {
+/* the search field wrapper takes the input's place in the column; the input fills it. Scoped
+   under the picker: the shared field's own rule (`.search-field { flex: 1 }`, searchField.css)
+   comes along in every module that uses it, and whichever sheet loads last would win a tie —
+   stretching the field to fill the picker, the search adrift in the middle */
+.block-picker > .block-picker__search-field {
   flex: none;
   margin: 0 8px 6px;
 }
