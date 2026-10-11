@@ -34,7 +34,7 @@ import type { IPathMatch } from '../pagesPanel/pagesSearch';
 import './workbenchScale.css';
 import './blockPicker.css';
 import { SearchField } from './searchField';
-import { useDisabledDistributions } from './distributions';
+import { useDisabledDistributions } from './disconnected';
 
 interface IComponentModuleShape {
   defaultSettings?: () => Record<string, unknown>;

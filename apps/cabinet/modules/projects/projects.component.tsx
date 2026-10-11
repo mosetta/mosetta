@@ -176,7 +176,7 @@ function SiteDistributions({ site, distributions, onAccount }: { site: IProject;
     <details className="cab-card__more cab-distributions"
              data-test-id="site-distributions">
       <summary>{`Distributions · ${distributions.length - disabled.filter((n) => distributions.some((d) => d.namespace === n)).length} of ${distributions.length} connected`}</summary>
-      <p>Turning one off takes its blocks off every page of this site at once, and the editor stops offering them. Turn it back on to bring them back.</p>
+      <p>Turning one off takes its blocks off every page of this site at once — published or previewed — and the editor stops offering them. The pages keep them: the editor marks each one, to delete or to keep until you turn the distribution back on.</p>
       <ul className="cab-distributions__list">
         {distributions.map((d) => {
           const on = !disabled.includes(d.namespace);

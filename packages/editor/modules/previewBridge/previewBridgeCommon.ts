@@ -39,6 +39,9 @@ export function previewBridgeIdOf({ namespace, version }: IModuleReference): str
  */
 export const LANDING_NODE_ID = '__mosettaLanding';
 
+/** what a stand-in (standIn.ts) carries: the reference of the block it stands for */
+export const STAND_IN_ATTRIBUTE = 'data-mosetta-stand-in';
+
 /** where a block is about to go: the node, its slot, the position among that slot's children */
 export interface ILandingPlace {
   readonly parentId: string;

@@ -6,13 +6,14 @@
 // A component facet, not a page-level script, on purpose: the agent then arrives, loads and dies
 // through the very protocol it serves — one code path for every module of a page.
 import { defineComponentModule, markInternalModule } from '@mosetta/react';
-import { useComponent, usePreviewType, PALETTE_PREVIEW, useSettings } from '@mosetta/react';
+import { useComponent, usePreviewType, PALETTE_PREVIEW, useSettings, parseReference } from '@mosetta/react';
 import { useDi } from '@mosetta/react';
 import { PAGE_MANAGER_TOKEN, REF_VIEWS_TOKEN } from '@mosetta/runtime/client';
 import { useEffect, useRef } from 'react';
 import { PreviewAgent, withAgentNode } from './previewAgent';
 import { withLanding } from './landing';
-import { previewBridgeIdOf } from './previewBridgeCommon';
+import { withStandIns } from './standIn';
+import { previewBridgeIdOf, STAND_IN_ATTRIBUTE } from './previewBridgeCommon';
 import type { ILandingPlace } from './previewBridgeCommon';
 
 /**
@@ -28,7 +29,7 @@ function BridgeAbout() {
   );
 }
 
-function BridgeLive() {
+function BridgeLive({ disconnected }: { disconnected: readonly string[] }) {
   // the page MANAGER is how a new tree reaches a mounted application: the editor sends the tree
   // it holds, this puts it where the root component reads from, and react does the rest
   const pageManager = useDi(PAGE_MANAGER_TOKEN);
@@ -41,8 +42,10 @@ function BridgeLive() {
 
   useEffect(() => {
     const agent = new PreviewAgent({
+      // the editor's tree names a disconnected distribution's blocks as they are: here they stand
+      // in, as in the server's first render (standIn.ts)
       applyPage: (page) => pageManager.setCurrentPage(
-        withLanding(withAgentNode(pageManager.getCurrentPage(), page, self), landing.current, self),
+        withLanding(withStandIns(withAgentNode(pageManager.getCurrentPage(), page, self), disconnected, self), landing.current, self),
       ),
       applyLanding: (at) => {
         landing.current = at;
@@ -52,8 +55,42 @@ function BridgeLive() {
     });
     agent.start();
     return () => agent.stop();
-  }, [pageManager, views, self]);
+  }, [pageManager, views, self, disconnected]);
   return null;
+}
+
+/**
+ * A STAND-IN for a block whose distribution the project disconnected (standIn.ts): the site shows
+ * nothing there, the editor shows this — the block's name and why it is not on the site. Which
+ * distribution it was, by its title, the editor's settings say (the realm knows no titles).
+ */
+function StandIn({ reference }: { reference: string }) {
+  let name = reference;
+  try {
+    ({ name } = parseReference(reference));
+  } catch {
+    // a reference that is no module's (a prefab's): shown as it is
+  }
+  return (
+    <div {...{ [STAND_IN_ATTRIBUTE]: reference }}
+         style={{
+           display: 'flex',
+           flexDirection: 'column',
+           gap: '4px',
+           boxSizing: 'border-box',
+           minHeight: '64px',
+           padding: '12px 16px',
+           border: '1px dashed #a1a1aa',
+           borderRadius: '6px',
+           background: 'repeating-linear-gradient(135deg, #fafafa 0 8px, #f4f4f5 8px 16px)',
+           color: '#52525b',
+           font: '13px/1.45 ui-sans-serif, system-ui, sans-serif',
+           justifyContent: 'center',
+         }}>
+      <strong style={{ color: '#27272a', fontWeight: 600 }}>{name}</strong>
+      <span>Its distribution is disconnected from this project — the site does not show this block.</span>
+    </div>
+  );
 }
 
 /**
@@ -79,14 +116,17 @@ function LandingSpace() {
   );
 }
 
+const NONE: readonly string[] = [];
+
 // By the preview's TYPE, never the flag: a FULL-APP preview (the canvas realm) is exactly where
 // this module WORKS — branching on useIsPreviewMode() would turn the agent into a description
 // card at its own workplace. Only a palette specimen means there is no realm to serve.
 function BridgeComponent() {
-  const { landing } = useSettings<{ landing?: boolean }>();
+  const { landing, standIn, disconnected } = useSettings<{ landing?: boolean; standIn?: string; disconnected?: readonly string[] }>();
   const type = usePreviewType();
   if (landing) return <LandingSpace />;
-  return type === PALETTE_PREVIEW ? <BridgeAbout /> : <BridgeLive />;
+  if (standIn) return <StandIn reference={standIn} />;
+  return type === PALETTE_PREVIEW ? <BridgeAbout /> : <BridgeLive disconnected={disconnected ?? NONE} />;
 }
 
 export default markInternalModule(defineComponentModule({

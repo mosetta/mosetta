@@ -84,6 +84,23 @@
   background: #fde047;
 }
 
+/* a block of a DISCONNECTED distribution: still in the page, left out by the site — its name
+   struck through, a small amber "off" beside it (disconnected.ts) */
+.tree-view__node--off .tree-view__label {
+  color: #a1a1aa;
+  text-decoration: line-through;
+}
+
+.tree-view__off {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: var(--mosetta-wb-font-xs);
+  line-height: 16px;
+}
+
 /* a slot's section title (the default one included) — the children under it live in that slot.
    Not a node, but a DOOR and a selectable one: plain click selects it, Ctrl passes to children */
 .tree-view__slot {

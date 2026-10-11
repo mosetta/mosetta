@@ -16,7 +16,7 @@
 // uses, and renders it INTO #root of the shell stream. A page without ssr on its root → the
 // degenerate case: the empty-#root shell (the client renders).
 // Any server-render failure degrades to the shell too — SSR is an optimization, never a 500.
-import { requestedEditorBridge, withEditorBridge } from '../editorBridge';
+import { editorStandIn, requestedEditorBridge, withEditorBridge } from '../editorBridge';
 import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
 import { CONFIG_PATH, versionPath } from '@mosetta/content/paths';
 import { DEFAULT_LANGUAGES, languageOfPath, metaInLanguage, parseLanguages } from '@mosetta/content/i18n';
@@ -609,11 +609,14 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         // a prefab previews as a page whose root is its own
         const read = (await res.json()) as unknown;
         const draftDoc = (target.kind === 'prefabs' ? prefabAsPage(read as IPrefabDoc) : read) as IModuleTreeNodeDoc;
-        const expanded = withoutDistributions((await expandUnits(draftDoc, liveUnit)).doc, env?.DISABLED_NAMESPACES ?? []);
+        // a disconnected distribution's blocks leave a plain preview; the EDITOR's one shows a
+        // placeholder where each stood, for the author to see what the site leaves out
+        const disabled = env?.DISABLED_NAMESPACES ?? [];
+        const bridgeId = requestedEditorBridge(previewUrl, catalog);
+        const expanded = withoutDistributions((await expandUnits(draftDoc, liveUnit)).doc, disabled, bridgeId ? editorStandIn(bridgeId) : undefined);
         const stored = await enrichArticleLists(expanded, articles) as unknown as IPage;
         const route = routeOf(stored.pattern, previewUrl, languages);
-        const bridgeId = requestedEditorBridge(previewUrl, catalog);
-        return { doc: bridgeId ? withEditorBridge(stored, bridgeId) : stored, route, languages };
+        return { doc: bridgeId ? withEditorBridge(stored, bridgeId, disabled) : stored, route, languages };
       };
 
       /** a preview rendered: `link` links its closure (the app of its root), or the shell alone */

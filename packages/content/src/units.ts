@@ -371,13 +371,23 @@ export const namespaceOfReference = (reference: string): string | null => /^_ns_
  * (or prefab) is authored under one of `namespaces` leaves, with what it holds. The site renders
  * what is left, on the server and in the browser alike — the browser gets this very document, so
  * it never asks for a disconnected block. Untouched branches keep their identity.
+ *
+ * With `standIn`, such a node is not dropped but REPLACED by what it returns — the editor's preview
+ * shows a placeholder where the block stood, so the author sees it and can take it out.
  */
-export function withoutDistributions<T extends IModuleTreeNodeDoc>(doc: T, namespaces: readonly string[]): T {
+export function withoutDistributions<T extends IModuleTreeNodeDoc>(
+  doc: T,
+  namespaces: readonly string[],
+  standIn?: (node: IModuleTreeNodeDoc) => IModuleTreeNodeDoc,
+): T {
   if (!namespaces.length) return doc;
   const off = new Set(namespaces);
+  const isOff = (node: IModuleTreeNodeDoc) => off.has(namespaceOfReference(node.reference) ?? '');
   const prune = <N extends IModuleTreeNodeDoc>(node: N): N => {
     const children = node.children ?? [];
-    const kept = children.filter((child) => !off.has(namespaceOfReference(child.reference) ?? '')).map(prune);
+    const kept = standIn
+      ? children.map((child) => (isOff(child) ? standIn(child) : prune(child)))
+      : children.filter((child) => !isOff(child)).map(prune);
     return kept.length === children.length && kept.every((child, i) => child === children[i]) ? node : { ...node, children: kept };
   };
   return prune(doc);

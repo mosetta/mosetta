@@ -36,6 +36,7 @@ import type { IRefOption } from './refsEditing';
 import { OpenFieldsForm, PrefabInstanceForm } from './prefabFields';
 import { useFeedPrefabTrees, useProjectPrefabs } from './projectPrefabs';
 import { isPartId, openInPrefab, prefabPartOf } from './prefabParts';
+import { disconnectedOf, useDisconnection } from './disconnected';
 import type { IPrefabPart } from './prefabParts';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
 import { useFeedThemeVariables } from './themeVariables';
@@ -454,6 +455,45 @@ function PrefabPartNotice({ session, part }: { session: EditingSession; part: IP
   );
 }
 
+/**
+ * A block of a distribution the project DISCONNECTED (ADR-0059): the site leaves it out, so its
+ * form would set what nobody sees. What is left to do with it is said instead — take it out, or
+ * connect the distribution again where the project's settings are.
+ */
+function DisconnectedNotice({ session, nodeId, title, readOnly, platformOrigin }: {
+  session: EditingSession; nodeId: string; title: string; readOnly: boolean; platformOrigin: string | null;
+}) {
+  return (
+    <div className="settings__part settings__part--off"
+         data-test-id="settings-disconnected"
+         data-disconnected={title}>
+      <p className="settings__part-text">
+        <b>{title}</b> is disconnected from this project, so the site does not show this block — not
+        on the page, not in its previews. Delete it, or connect {title} again in the project’s settings.
+      </p>
+      <div className="settings__part-actions">
+        {readOnly ? null : (
+          <button type="button"
+                  className="settings__part-action settings__part-action--main"
+                  data-test-id="settings-disconnected-delete"
+                  onClick={() => session.removeNode(nodeId)}>
+            Delete the block
+          </button>
+        )}
+        {platformOrigin ? (
+          <a className="settings__part-action"
+             data-test-id="settings-disconnected-settings"
+             href={`${platformOrigin}/`}
+             target="_blank"
+             rel="noreferrer">
+            Project settings ↗
+          </a>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 /** how long the form's markup must hold still to count as arrived — a part of it loading on its own would change it again */
 const FORM_SETTLE_MS = 150;
 /** a form that draws nothing — or very late — is shown as it is after this */
@@ -563,7 +603,10 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
     ? catalog.serverData.components
     : [];
   const entry = shown ? components.find((c) => c.id === shown.reference) : undefined;
-  const hosted = Boolean(shown && state.doc && (part || shown.id !== state.doc.id) && entry?.hasEditor);
+  // a block of a disconnected distribution has no form to show: the site leaves it out
+  const disconnection = useDisconnection();
+  const offNamespace = node && state.doc && node.id !== state.doc.id ? disconnectedOf(node.reference, disconnection.disabled) : null;
+  const hosted = Boolean(shown && state.doc && (part || shown.id !== state.doc.id) && entry?.hasEditor && !offNamespace);
 
   // the root that will mount the form: the block's own library ships one → it renders its own
   // blocks and their forms; otherwise ours
@@ -690,6 +733,23 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
         <Section tab="main">
           <PageMetaForm session={session}
                         meta={state.doc.meta ?? {}} />
+        </Section>
+      </div>
+    );
+  }
+  if (offNamespace) {
+    const distributions = catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.distributions ?? [] : [];
+    return (
+      <div className="settings"
+           data-test-id="settings"
+           data-settings-disconnected={node.id}
+           data-settings-draft={anchorDraft}>
+        <Section tab="main">
+          <DisconnectedNotice session={session}
+                              nodeId={node.id}
+                              title={distributions.find((d) => d.namespace === offNamespace)?.title ?? offNamespace}
+                              readOnly={state.revision !== null}
+                              platformOrigin={disconnection.platformOrigin} />
         </Section>
       </div>
     );

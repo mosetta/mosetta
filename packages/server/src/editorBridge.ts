@@ -45,15 +45,36 @@ export function requestedEditorBridge(url: URL, catalog: Readonly<Record<string,
  * of the server render entirely (the effective-ssr walk prunes the branch, so the module is not
  * even linked into the isolate) — the agent is browser-only by nature, and the client's hydration
  * gate fills the hole after mount.
+ *
+ * `disconnected` names the distributions the project disconnected: the agent stands in for their
+ * blocks in every tree the editor sends it, as the server did in this one (editorStandIn).
  */
-export function withEditorBridge(doc: IPage, bridgeId: string): IPage {
+export function withEditorBridge(doc: IPage, bridgeId: string, disconnected: readonly string[] = []): IPage {
   const children = [...((doc.children as unknown[] | undefined) ?? [])];
   children.push({
     id: EDITOR_BRIDGE_NODE_ID,
     reference: bridgeId,
-    settings: {},
+    settings: disconnected.length ? { disconnected } : {},
     children: [],
     ssr: false,
   });
   return { ...doc, children };
+}
+
+/**
+ * What an EDITABLE preview shows where a block of a disconnected distribution stands: the agent's
+ * own module, saying so — under the block's id, so the editor frames and selects it like the
+ * block itself. Browser-only like the agent; what the block held goes with it.
+ */
+export function editorStandIn(bridgeId: string): (node: { id: string; reference: string; slot?: string }) => {
+  id: string; reference: string; slot?: string; settings: Record<string, unknown>; children: []; ssr: false;
+} {
+  return (node) => ({
+    id: node.id,
+    reference: bridgeId,
+    ...(node.slot !== undefined ? { slot: node.slot } : {}),
+    settings: { standIn: node.reference },
+    children: [],
+    ssr: false,
+  });
 }

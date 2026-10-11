@@ -6,6 +6,9 @@ import { actionInstruction, disabledDistributionsOf, siteInstruction, siteSet } 
 import type { ICatalogSnapshot } from '../../server/src/siteComposition';
 import { catalogOf, graphOf } from '../../server/src/scriptEntries';
 import { withoutDistributions } from '../../content/src/units';
+import { editorStandIn, EDITOR_BRIDGE_NODE_ID, withEditorBridge } from '../../server/src/editorBridge';
+import { withStandIns } from '../../editor/modules/previewBridge/standIn';
+import type { IPage } from '../../server/src/types';
 import type { IModuleTreeNodeDoc } from '../../content/src/model';
 
 const ROOT = '_ns_mosetta-editor_t_component_n_page_v_0_0_1';
@@ -69,5 +72,36 @@ describe('disconnected distributions', () => {
     expect(pruned.children[1].children).toEqual([]);
     expect(pruned.children[0]).toBe(kept);
     expect(withoutDistributions(doc, []), 'nothing off: the very document').toBe(doc);
+  });
+
+  // the EDITOR's preview keeps the place: a placeholder of the agent's own module under the
+  // block's very id — the author sees what the site leaves out, selects it, takes it away
+  const BRIDGE = '_ns_mosetta-editor_t_component_n_previewBridge_v_0_0_1';
+  const childrenOf = (doc: IPage): IModuleTreeNodeDoc[] => (doc as unknown as IModuleTreeNodeDoc).children;
+  const page = (): IModuleTreeNodeDoc => ({
+    id: 'page',
+    reference: ROOT,
+    children: [
+      { id: 'a', reference: TEXT, children: [] },
+      { id: 'slides', reference: SLIDER, slot: 'aside', children: [{ id: 'inner', reference: TEXT, children: [] }] },
+    ],
+  });
+
+  it('the editable preview stands in for their blocks, under their ids, in their slots', () => {
+    const shown = withoutDistributions(page(), ['mosetta-blog'], editorStandIn(BRIDGE));
+    expect(shown.children.map((c) => c.id)).toEqual(['a', 'slides']);
+    expect(shown.children[1]).toEqual({ id: 'slides', reference: BRIDGE, slot: 'aside', settings: { standIn: SLIDER }, children: [], ssr: false });
+    // the agent learns what is off: it stands in alike for every tree the editor sends it later
+    const attached = withEditorBridge(shown as unknown as IPage, BRIDGE, ['mosetta-blog']);
+    const agent = childrenOf(attached).find((c) => c.id === EDITOR_BRIDGE_NODE_ID);
+    expect(agent?.settings).toEqual({ disconnected: ['mosetta-blog'] });
+    expect(childrenOf(withEditorBridge(shown as unknown as IPage, BRIDGE)).at(-1)?.settings, 'nothing off: the agent as ever').toEqual({});
+  });
+
+  it('the agent stands in for them in a tree the editor sends, as the server did', () => {
+    const sent = page() as unknown as Parameters<typeof withStandIns>[0];
+    const shown = withStandIns(sent, ['mosetta-blog'], BRIDGE) as unknown as IModuleTreeNodeDoc;
+    expect(shown.children[1]).toEqual(withoutDistributions(page(), ['mosetta-blog'], editorStandIn(BRIDGE)).children[1]);
+    expect(withStandIns(sent, [], BRIDGE), 'nothing off: the very tree').toBe(sent);
   });
 });

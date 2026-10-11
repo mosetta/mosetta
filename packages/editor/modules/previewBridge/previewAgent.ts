@@ -20,6 +20,7 @@ import {
   ISlotBox,
   PREVIEW_HELLO,
   PREVIEW_PROTOCOL_VERSION,
+  STAND_IN_ATTRIBUTE,
   TPreviewCommand,
   TPreviewEvent,
 } from './previewBridgeCommon';
@@ -86,7 +87,9 @@ function boxOf(element: Element, range: Range): INodeBox | null {
   if (!rect.width && !rect.height) return null; // renders nothing — nothing to outline
   return {
     id,
-    reference: element.className.trim(),
+    // a stand-in (standIn.ts) is the agent's own module, but to the editor it is the block it
+    // stands for — the outline names that one
+    reference: element.firstElementChild?.getAttribute(STAND_IN_ATTRIBUTE) ?? element.className.trim(),
     depth: depthOf(element),
     x: rect.x,
     y: rect.y,

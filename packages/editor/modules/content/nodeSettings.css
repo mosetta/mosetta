@@ -357,3 +357,40 @@
 .settings__part-action--main:hover {
   background: #4338ca;
 }
+
+/* a link among the plaque's actions reads like its buttons */
+a.settings__part-action {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  text-decoration: none;
+}
+
+/* A block of a DISCONNECTED distribution: the same plaque, in a warning's colours (disconnected.ts) */
+.settings__part--off {
+  border-color: #fcd34d;
+  background: #fffbeb;
+}
+
+.settings__part--off .settings__part-text {
+  color: #92400e;
+}
+
+.settings__part--off .settings__part-action {
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.settings__part--off .settings__part-action:hover {
+  border-color: #f59e0b;
+}
+
+.settings__part--off .settings__part-action--main {
+  border-color: #b45309;
+  background: #b45309;
+  color: #ffffff;
+}
+
+.settings__part--off .settings__part-action--main:hover {
+  background: #92400e;
+}
