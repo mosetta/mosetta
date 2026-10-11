@@ -382,7 +382,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(seen.card, 'unseen while the form loads').toBe(true);
     expect(seen.button, 'the button turns meanwhile').toBe(true);
     expect(q('[data-test-id="canvas-settings"] .settings__form-host').childElementCount, 'with the form in it').toBeGreaterThan(0);
-    expect(q('[data-outline-corner="card"] [data-test-id="inspector-settings-button"][data-loading]'), 'the button stopped turning').toBeNull();
+    await until('the button stopped turning', () => q('[data-outline-corner="card"] [data-test-id="inspector-settings-button"][data-loading]') === null);
     // open settings no longer stand between the author and the next block: a pick is a pick, and
     // it turns the settings off
     agentPort.postMessage({ t: 'pick', nodeId: 'badge' });

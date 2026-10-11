@@ -21,7 +21,7 @@
 // TABS: the settings come in sections that name their tab (settingsTabs.ts) — Main, Styles, Other.
 // The popover shows one tab at a time, and the tab bar only when there is more than one; the
 // author's last pick is the tab every popover after opens on, where the block has it.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { EditingSession, IEditingState } from '@mosetta/content';
 import { NodeSettings } from '../content/nodeSettings';
 import type { IPopoverPlacement, ISeam } from './popoverPlacement';
@@ -86,8 +86,9 @@ export function SettingsPopover({ session, state, hidden, placement, size, onRes
   // the form on its way: unseen until it arrives (a block without a form arrives at once — the
   // first layout effect says so before anything is painted)
   const [loading, setLoading] = useState(true);
-  useEffect(() => onLoading?.(loading), [loading, onLoading]);
-  useEffect(() => () => onLoading?.(false), [onLoading]);
+  // told in the same commit — the button stops turning as the card appears, not a tick later
+  useLayoutEffect(() => onLoading?.(loading), [loading, onLoading]);
+  useLayoutEffect(() => () => onLoading?.(false), [onLoading]);
   // the tabs the sections fill, and the one the author picked last
   const [tabs, setTabs] = useState<readonly TSettingsTab[]>([]);
   const [wishedTab, setWishedTab] = useState<TSettingsTab>(() => readSettingsTab(storageOrNull()));
