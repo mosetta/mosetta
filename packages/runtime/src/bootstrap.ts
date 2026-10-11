@@ -167,33 +167,71 @@ async function run(): Promise<IStartResult> {
     }
     return seen;
   };
+  // A stylesheet IN PLACE: applied, or given up on. A module must not render before its css is —
+  // the shell declares the first page's (render-blocking in the head), but a module loaded later
+  // (the editor's tree and canvas, a hosted form, a lazy block) rendered raw for as long as its css
+  // took to arrive: unstyled buttons, icons blown up to the width of the screen. A sheet that
+  // fails, or never answers, does not hold the page hostage — it is given up on after a while.
+  const STYLESHEET_PATIENCE_MS = 5000;
+  const sheetReady = (link: HTMLLinkElement): Promise<void> => {
+    if (link.sheet) return Promise.resolve(); // applied already (a cross-origin sheet still has one)
+    return new Promise<void>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const done = (): void => {
+        clearTimeout(timer);
+        link.removeEventListener('load', done);
+        link.removeEventListener('error', done);
+        resolve();
+      };
+      timer = setTimeout(done, STYLESHEET_PATIENCE_MS);
+      link.addEventListener('load', done);
+      link.addEventListener('error', done);
+    });
+  };
   // the SHELL declares the css of the whole non-lazy tree — compare by the
-  // RESOLVED url (the DOM `href` property is absolute even for relative SSG attributes)
-  const injectCssOnce = (href: string): void => {
+  // RESOLVED url (the DOM `href` property is absolute even for relative SSG attributes). A sheet the
+  // shell declared is not waited for: it was render-blocking in the head, so it is applied — or it
+  // failed, and a failed one never says so again (waiting would hold every boot for the patience).
+  // A sheet THIS loader put in is waited for by everyone who needs it.
+  const injected = new Map<string, Promise<void>>();
+  const injectCssOnce = (href: string): Promise<void> => {
+    const ours = injected.get(href);
+    if (ours) return ours;
     for (const existing of document.querySelectorAll('link[rel="stylesheet"]')) {
-      if ((existing as HTMLLinkElement).href === href) return;
+      if ((existing as HTMLLinkElement).href === href) return Promise.resolve();
     }
     const link = document.createElement('link');
     link.rel = 'stylesheet';
     link.href = href;
+    const ready = sheetReady(link);
+    injected.set(href, ready);
     document.head.appendChild(link);
+    return ready;
   };
-  const cssInjected = new Set<string>();
-  const ensureCss = async (ref: string, pb: string): Promise<void> => {
-    if (cssInjected.has(ref)) return;
-    cssInjected.add(ref);
-    const closure = await closureOf(ref, pb);
-    // cascade order: dependency-entity css before the module's own (the module overrides)
-    const inject = (pkgLayer: boolean): void => {
-      for (const [id, e] of closure) {
-        if (id.startsWith(DEP_PREFIX) !== pkgLayer) continue;
-        for (const a of e?.assets ?? []) {
-          if (a.endsWith('.css')) injectCssOnce(artifactUrl(id, a, pb));
+  // one promise per module: whoever asks again waits for the same sheets
+  const cssReady = new Map<string, Promise<void>>();
+  const ensureCss = (ref: string, pb: string): Promise<void> => {
+    const known = cssReady.get(ref);
+    if (known) return known;
+    const ready = (async () => {
+      const closure = await closureOf(ref, pb);
+      // cascade order: dependency-entity css before the module's own (the module overrides) —
+      // the links go into the head in that order, and are waited for together
+      const sheets: Promise<void>[] = [];
+      const inject = (pkgLayer: boolean): void => {
+        for (const [id, e] of closure) {
+          if (id.startsWith(DEP_PREFIX) !== pkgLayer) continue;
+          for (const a of e?.assets ?? []) {
+            if (a.endsWith('.css')) sheets.push(injectCssOnce(artifactUrl(id, a, pb)));
+          }
         }
-      }
-    };
-    inject(true);
-    inject(false);
+      };
+      inject(true);
+      inject(false);
+      await Promise.all(sheets);
+    })().catch(() => undefined); // a closure that cannot be read styles nothing — the module still loads
+    cssReady.set(ref, ready);
+    return ready;
   };
   // load every referenced module from ITS provider via the SAFE loader. load() never rejects, so
   // Promise.all can't blow up — a failed module lands as { error } inside its IModule and is isolated
@@ -222,15 +260,16 @@ async function run(): Promise<IStartResult> {
   };
   await prepare(tree);
 
-  // holder for the React layer — same IModule shape; loadModule enables later dynamic/lazy loads
-  // (and pulls the module's stylesheet along — fire-and-forget, css is not render-blocking)
+  // holder for the React layer — same IModule shape; loadModule enables later dynamic/lazy loads.
+  // A module loaded so is READY only with its stylesheets in place: the code and the css are
+  // fetched side by side, and the module is handed over once both are (its Suspense boundary, or
+  // whoever awaits it, waits that long — never renders it raw)
   const providerOf = (ref: string): string => refBases.get(ref) || base;
   const holder: IModulesHolder = {
     getModule: (ref: string): IModule | undefined => loader.get(ref),
     loadModule: (ref: string, pb?: string): Promise<IModule> => {
       const target = pb || providerOf(ref);
-      void ensureCss(ref, target);
-      return loader.load(ref, target);
+      return Promise.all([ensureCss(ref, target), loader.load(ref, target)]).then(([, loaded]) => loaded);
     },
     prepare,
   };

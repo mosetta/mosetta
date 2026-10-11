@@ -96,4 +96,19 @@ describe('client navigation e2e', () => {
     const hydration = errors.filter((e) => /hydrat/i.test(e));
     expect(hydration, 'no hydration complaints along the way').toEqual([]);
   });
+
+  it('a module loaded later is handed over with its stylesheets applied — never rendered raw', async () => {
+    // the kit's button stands on neither page: its css (the kit's button and base sheets) is not in
+    // the document — the case of the editor's tree and canvas, mounted after the page booted
+    const BUTTON = '_ns_mosetta-ui_t_component_n_button_v_0_0_1';
+    const sheets = () => [...win.document.querySelectorAll('link[rel="stylesheet"]')];
+    const before = new Set(sheets());
+    const loaded = await win.__mosettaModules__.loadModule(BUTTON);
+    expect(loaded.error, 'the module loaded').toBeUndefined();
+    const added = sheets().filter((link) => !before.has(link));
+    expect(added.length, 'its stylesheets were put in').toBeGreaterThan(0);
+    // the loader hands the module over only once its css is in place — whoever renders it next
+    // renders it styled
+    expect(added.filter((link) => link.sheet === null).map((link) => link.href), 'all of them applied by then').toEqual([]);
+  });
 });
