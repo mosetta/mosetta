@@ -302,3 +302,54 @@
 .settings__section {
   display: contents;
 }
+
+/* A PREFAB's own block, selected on a page: a plaque over its read-only settings — whose block it
+   is, why it is not changed here, and the ways on (prefabParts.ts) */
+.settings__part {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 2px 0 8px;
+  padding: 8px 10px;
+  border: 1px solid #c7d2fe;
+  border-radius: 6px;
+  background: #eef2ff;
+}
+
+.settings__part-text {
+  margin: 0;
+  color: #3730a3;
+  font-size: var(--mosetta-wb-font-sm);
+}
+
+.settings__part-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.settings__part-action {
+  height: var(--mosetta-wb-icon-box);
+  padding: 0 10px;
+  border: 1px solid #c7d2fe;
+  border-radius: 5px;
+  background: #ffffff;
+  color: #3730a3;
+  font: inherit;
+  font-size: var(--mosetta-wb-font-sm);
+  cursor: pointer;
+}
+
+.settings__part-action:hover {
+  border-color: #818cf8;
+}
+
+.settings__part-action--main {
+  border-color: #4f46e5;
+  background: #4f46e5;
+  color: #ffffff;
+}
+
+.settings__part-action--main:hover {
+  background: #4338ca;
+}

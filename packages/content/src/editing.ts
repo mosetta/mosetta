@@ -16,6 +16,7 @@ import {
   IPageMetaWords,
   IPrefabField,
 } from './model';
+import { unitOwnerOf } from './units';
 
 /**
  * Where the next block goes, as picked in the preview: a place inside a parent's slot, at a
@@ -467,8 +468,9 @@ export class EditingSession {
   /** the pointer moved over a node (or off every node) — ephemeral, disturbs no mode */
   hoverNode(id: string | null): void {
     const { doc, hoveredNodeId } = this.state;
-    // ids the draft no longer knows (an edit landed after the frame rendered) read as "nothing"
-    const next = id && doc && findNodeDoc(doc, id) ? id : null;
+    // ids the draft no longer knows (an edit landed after the frame rendered) read as "nothing";
+    // a prefab's block (`<prefabNode>/<block>`) is known while its prefab node is
+    const next = id && doc && findNodeDoc(doc, unitOwnerOf(id) ?? id) ? id : null;
     if (next === hoveredNodeId) return;
     this.set({ ...this.state, hoveredNodeId: next });
   }
@@ -750,6 +752,8 @@ export class EditingSession {
     if (!doc) return;
     const node: IModuleTreeNodeDoc = { id: nextNodeId(doc), reference, settings, children: [] };
     const parentId = insertionPoint?.parentId ?? selectedNodeId ?? doc.id;
+    // a prefab's block selected (seen, not edited) holds no children of the page's
+    if (!findNodeDoc(doc, parentId)) return;
     const at = insertionPoint ? { slot: insertionPoint.slot, index: insertionPoint.index } : undefined;
     this.mutate({ type: 'insert', nodeId: node.id, reference }, insertChildInDoc(doc, parentId, node, at), {
       selectedNodeId: node.id,
@@ -832,7 +836,8 @@ export class EditingSession {
       const starts = pickedRegionStarts(doc, multiSelectedIds);
       next = starts.length ? allAfter(starts[starts.length - 1]) : null;
     } else if (selectedNodeId && selectedNodeId !== doc.id) {
-      next = allAfter(selectedNodeId);
+      // a prefab's block selected: the paste lands after its prefab, the page's own block
+      next = allAfter(unitOwnerOf(selectedNodeId) ?? selectedNodeId);
     }
     if (next === null) {
       next = doc;
@@ -877,7 +882,8 @@ export class EditingSession {
 
   removeNode(id: string): void {
     const { doc, selectedNodeId, insertionPoint } = this.state;
-    if (!doc || doc.id === id) return;
+    // the root stays; a prefab's block is the prefab's — not the page's to remove
+    if (!doc || doc.id === id || !findNodeDoc(doc, id)) return;
     const next = removeNodeFromDoc(doc, id);
     this.mutate({ type: 'remove', nodeId: id }, next, {
       selectedNodeId: selectedNodeId === id ? doc.id : selectedNodeId,
@@ -931,9 +937,10 @@ export class EditingSession {
       ...this.state,
       doc: next,
       // a selection whose node is gone falls back to the root; NO selection stays none — grabbing
-      // the root here would drag the blue mode over an active yellow one
-      selectedNodeId: selectedNodeId ? (findNodeDoc(next, selectedNodeId) ? selectedNodeId : next.id) : null,
-      hoveredNodeId: this.state.hoveredNodeId && findNodeDoc(next, this.state.hoveredNodeId)
+      // the root here would drag the blue mode over an active yellow one. A prefab's block stays
+      // while its prefab node does
+      selectedNodeId: selectedNodeId ? (findNodeDoc(next, unitOwnerOf(selectedNodeId) ?? selectedNodeId) ? selectedNodeId : next.id) : null,
+      hoveredNodeId: this.state.hoveredNodeId && findNodeDoc(next, unitOwnerOf(this.state.hoveredNodeId) ?? this.state.hoveredNodeId)
         ? this.state.hoveredNodeId
         : null,
       multiSelectedIds: multiSelectedIds.filter((node) => findNodeDoc(next, node) !== null),

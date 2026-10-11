@@ -1319,3 +1319,48 @@ describe('EditingSession: a step and what follows it', () => {
     expect(session.snapshot().doc!.children[0].autoBind).toBe(true);
   });
 });
+
+describe('EditingSession: a prefab\'s own block selected — seen, never edited', () => {
+  // a prefab node on the page; the preview knows its blocks as `<prefabNode>/<block>`
+  const open = () => {
+    const session = new EditingSession();
+    session.openPage('home', 'draft-abcdef', page([node('frame'), node('after')]));
+    return session;
+  };
+
+  it('is hovered and selected while its prefab node is on the page', () => {
+    const session = open();
+    session.hoverNode('frame/brand');
+    expect(session.snapshot().hoveredNodeId).toBe('frame/brand');
+    session.hoverNode('gone/brand');
+    expect(session.snapshot().hoveredNodeId, 'a block of a prefab no longer here is nothing').toBeNull();
+    session.selectNode('frame/brand');
+    expect(session.snapshot().selectedNodeId).toBe('frame/brand');
+  });
+
+  it('nothing is removed, inserted into or copied from it', () => {
+    const session = open();
+    session.selectNode('frame/brand');
+    const before = session.snapshot().doc!;
+    session.removeNode('frame/brand');
+    session.insertNode('_ns_shop_t_component_n_text_v_0_0_1', {});
+    session.removeSelection();
+    expect(session.snapshot().doc, 'no step at all').toBe(before);
+    expect(session.copySelection()).toEqual([]);
+  });
+
+  it('a paste lands after its prefab node, the page\'s own block', () => {
+    const session = open();
+    session.selectNode('frame/brand');
+    session.pasteNodes([node('pasted')]);
+    expect(session.snapshot().doc!.children.map((c) => c.id)).toEqual(['frame', 'node-1', 'after']);
+  });
+
+  it('stays selected through an undo, while its prefab node does', () => {
+    const session = open();
+    session.updateNodeSettings('after', { title: 'x' });
+    session.selectNode('frame/brand');
+    session.undo();
+    expect(session.snapshot().selectedNodeId).toBe('frame/brand');
+  });
+});

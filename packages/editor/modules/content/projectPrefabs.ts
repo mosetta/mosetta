@@ -3,11 +3,13 @@
 // shared, cached queries — the palette offers them, the tree shows their blocks read-only, an
 // instance's form reads their open fields. A library's prefab (the workbench) is not the project's:
 // nothing here knows its tree, and it is shown by its name only.
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import type { DiContainer } from '@mosetta/di';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/client';
 import { projectNamespaceOf, unitOf } from '@mosetta/content';
 import { IPrefabTree, listPagesToken, prefabTreesToken, projectConfigToken } from './contentCommon';
+import { ensurePrefabTrees } from './prefabParts';
 
 export interface IProjectPrefabs {
   /** the project's namespace — null until the config is in, or when it names none */
@@ -47,4 +49,9 @@ export function useProjectPrefabs(enabled = true): IProjectPrefabs {
       return unit && unit.namespace === namespace ? prefabs.find((p) => p.name === unit.name) ?? null : null;
     },
   }), [namespace, prefabs]);
+}
+
+/** the trees handed to the workbench's PrefabTrees — code without hooks reads a prefab's blocks there */
+export function useFeedPrefabTrees(di: DiContainer, project: IProjectPrefabs): void {
+  useEffect(() => ensurePrefabTrees(di).feed(project.treeOf), [di, project]);
 }

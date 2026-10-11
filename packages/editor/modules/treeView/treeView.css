@@ -263,13 +263,13 @@
   padding: 4px 8px;
 }
 
-/* a PREFAB's own blocks under its node: seen, not changed — quieter than the page's, and a click
-   on one selects the prefab node */
+/* a PREFAB's own blocks under its node: seen, not changed — quieter than the page's; a click on
+   one selects it to be seen, read-only (prefabParts.ts) */
 .tree-view__node--prefab {
   color: #a1a1aa;
   font-style: italic;
 }
 
-.tree-view__node--prefab:hover {
-  background: transparent;
+.tree-view__node--prefab.tree-view__node--selected {
+  color: #52525b;
 }

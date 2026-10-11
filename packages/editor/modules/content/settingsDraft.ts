@@ -15,6 +15,7 @@ import type { IRefTreeNode } from '@mosetta/runtime/client';
 import { EDITOR_VIEWS_TOKEN, SETTINGS_DRAFT_TOKEN } from '@mosetta/react';
 import type { IFieldBinding } from '@mosetta/react';
 import { ensureRefsEditing } from './refsEditing';
+import { ensurePrefabTrees, isPartId, prefabPartOf } from './prefabParts';
 
 /** the settings of a node that has none — one object, so a snapshot never changes identity */
 const NO_SETTINGS: Record<string, unknown> = {};
@@ -48,16 +49,27 @@ export function ensureSettingsDraft(di: DiContainer, asking: EditingSession): vo
   const listeners = new Set<() => void>();
   let shown: IShown | null = null;
   const refs = ensureRefsEditing(di);
-  // a provider's module arrived: what the form shows may resolve differently now
-  refs.subscribe(() => {
+  const trees = ensurePrefabTrees(di);
+  // a provider's module arrived, or a prefab's tree: what the form shows may resolve differently now
+  const changed = () => {
     shown = null;
     for (const listener of [...listeners]) listener();
-  });
+  };
+  refs.subscribe(changed);
+  trees.subscribe(changed);
 
+  /**
+   * The node the draft is about, in the document it lives in. A PREFAB's block selected on a page
+   * (prefabParts.ts) lives in the prefab's own document — its settings and the providers its
+   * references read are there — and is shown, never written (`part`).
+   */
   const current = () => {
     const now = session.snapshot();
-    const node = now.doc && now.selectedNodeId ? findNodeDoc(now.doc, now.selectedNodeId) : null;
-    return { now, node, doc: now.doc as unknown as IRefTreeNode | null };
+    const id = now.selectedNodeId;
+    const own = now.doc && id ? findNodeDoc(now.doc, id) : null;
+    const part = !own && now.doc && isPartId(id) ? prefabPartOf(now.doc, id, trees.treeOf) : null;
+    if (part) return { now, node: part.node, doc: part.prefab.doc as unknown as IRefTreeNode, part: true };
+    return { now, node: own, doc: now.doc as unknown as IRefTreeNode | null, part: false };
   };
   // the document a scope question is about: the selected node's, or — a provider named — the
   // working canvas's, with the provider's id
@@ -95,8 +107,8 @@ export function ensureSettingsDraft(di: DiContainer, asking: EditingSession): vo
       };
     },
     update: (patch: Record<string, unknown>) => {
-      const { now, node, doc } = current();
-      if (!node || !doc) return;
+      const { now, node, doc, part } = current();
+      if (!node || !doc || part) return;
       session.updateNodesSettings(refs.writePatches(doc, node.id, node.settings ?? {}, patch, now.views));
     },
     binding: (field: string): IFieldBinding => {
@@ -107,18 +119,18 @@ export function ensureSettingsDraft(di: DiContainer, asking: EditingSession): vo
       return { provider, providers: refs.reachable(doc, node.id, field) };
     },
     bind: (field: string, provider: string, key?: string) => {
-      const { now, node, doc } = current();
-      if (!node || !doc) return;
+      const { now, node, doc, part } = current();
+      if (!node || !doc || part) return;
       session.updateNodesSettings(refs.bindPatches(doc, node.id, node.settings ?? {}, field, provider, now.views, key));
     },
     unbind: (field: string) => {
-      const { node, doc } = current();
-      if (!node || !doc) return;
+      const { node, doc, part } = current();
+      if (!node || !doc || part) return;
       session.updateNodesSettings(refs.unbindPatches(doc, node.id, node.settings ?? {}, field));
     },
     bindScope: async () => {
       const start = current();
-      if (!start.node || !start.doc) return 0;
+      if (!start.node || !start.doc || start.part) return 0;
       await refs.loadAll(start.doc);
       // the author may have picked another node — or edited this document — meanwhile
       const { now, node, doc } = current();

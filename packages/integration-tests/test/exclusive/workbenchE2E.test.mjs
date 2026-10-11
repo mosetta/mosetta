@@ -398,6 +398,33 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the root is selected again', () => q('[data-node-id="sandbox"][data-selected]') !== null);
   });
 
+  it('a prefab\'s own block is picked as itself: framed by its own box, seen and never removed from here', async () => {
+    // the preview expands a prefab node into its blocks, `<prefabNode>/<block>` — the fake plays a
+    // card expanded that way (the canvas does not need the prefab's tree to frame one)
+    await connectFakePreview([], [
+      { id: 'card', reference: 'prefab', depth: 0, x: 20, y: 20, width: 300, height: 100 },
+    ]);
+    agentPort.postMessage({
+      t: 'geometry',
+      boxes: [{ id: 'card', reference: 'prefab', depth: 0, x: 20, y: 20, width: 300, height: 100 }],
+      parts: [{ id: 'card/brand', reference: '_ns_mosetta-ui_t_component_n_button_v_0_0_1', depth: 1, x: 30, y: 30, width: 80, height: 24 }],
+      slots: [],
+      viewport: { width: 800, height: 600 },
+      scroll: { x: 0, y: 0 },
+    });
+    agentPort.postMessage({ t: 'hover', nodeId: 'card', part: 'card/brand' });
+    await until('the hover frames the block, not the whole prefab', () => q('[data-test-id="inspector-hover-box"][data-outline-node="card/brand"]') !== null);
+    agentPort.postMessage({ t: 'pick', nodeId: 'card', part: 'card/brand' });
+    await until('the block is the selection', () => q('[data-test-id="inspector-select-box"][data-outline-node="card/brand"]') !== null);
+    expect(q('[data-outline-corner="card/brand"] [data-test-id="inspector-remove-button"]'), 'the prefab\'s, not the page\'s to remove').toBeNull();
+    expect(q('[data-test-id^="inspector-add-"]'), 'nothing is added next to it — it stands in the prefab').toBeNull();
+    // with Ctrl the prefab node is the unit, as before
+    agentPort.postMessage({ t: 'pick', nodeId: 'card', part: 'card/brand', ctrl: true });
+    await until('a Ctrl-pick takes the prefab node', () => q('[data-node-id="card"][data-multi-selected]') !== null);
+    click(q('[data-node-id="sandbox"]'));
+    await until('the root is selected again', () => q('[data-node-id="sandbox"][data-selected]') !== null);
+  });
+
   // the block picker lives in a popover beside the "+" that was pressed
   const picker = () => q('[data-test-id="canvas-insert-popover"]');
   const inPicker = (sel) => picker()?.querySelector(sel) ?? null;

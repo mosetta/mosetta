@@ -14,9 +14,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import type { ReactNode, RefObject } from 'react';
 import { DI_CONTAINER_TOKEN, SingleDiToken } from '@mosetta/di';
 import type { DiContainer } from '@mosetta/di';
-import { useComponent, useDi } from '@mosetta/react';
+import { useComponent, useDi, useDiOptional } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
-import { EditingSession, findNodeDoc, unitOf } from '@mosetta/content';
+import { EditingSession, editingSessionHubOf, findNodeDoc, unitOf } from '@mosetta/content';
 import type { ICatalogEntry, IEditingState, IPageMeta } from '@mosetta/content';
 import { parseLanguages } from '@mosetta/content/i18n';
 import { isRefValue, parseRef } from '@mosetta/runtime/client';
@@ -34,7 +34,10 @@ import { useMountedTree } from './useMountedTree';
 import { ensureRefsEditing } from './refsEditing';
 import type { IRefOption } from './refsEditing';
 import { OpenFieldsForm, PrefabInstanceForm } from './prefabFields';
-import { useProjectPrefabs } from './projectPrefabs';
+import { useFeedPrefabTrees, useProjectPrefabs } from './projectPrefabs';
+import { isPartId, openInPrefab, prefabPartOf } from './prefabParts';
+import type { IPrefabPart } from './prefabParts';
+import { WORKSPACE_TOKEN } from '../workbench/workspace';
 import { useFeedThemeVariables } from './themeVariables';
 import { FORM_HOST_CLASS, INSPECTOR_TAB_ATTRIBUTE, tabOf } from '../canvas/settingsTabs';
 import type { TSettingsTab } from '../canvas/settingsTabs';
@@ -415,6 +418,42 @@ function AutoBindToggle({ session, node }: { session: EditingSession; node: { id
   );
 }
 
+/**
+ * A PREFAB's own block, selected on a page: what it is, why it cannot be changed here, and the
+ * ways on — to the prefab, where it is changed, and to the prefab node, the page's own block.
+ */
+function PrefabPartNotice({ session, part }: { session: EditingSession; part: IPrefabPart }) {
+  const di = useDi(DI_CONTAINER_TOKEN);
+  const workspace = useDiOptional(WORKSPACE_TOKEN);
+  const working = editingSessionHubOf(di)?.active ?? session;
+  return (
+    <div className="settings__part"
+         data-test-id="settings-prefab-part"
+         data-prefab={part.prefab.name}>
+      <p className="settings__part-text">
+        A block of the prefab <b>{part.prefab.name}</b> — seen here, changed in the prefab: a change
+        there shows on every page that places it.
+      </p>
+      <div className="settings__part-actions">
+        {workspace ? (
+          <button type="button"
+                  className="settings__part-action settings__part-action--main"
+                  data-test-id="settings-part-open"
+                  onClick={() => openInPrefab(workspace, working, part)}>
+            Open in prefab
+          </button>
+        ) : null}
+        <button type="button"
+                className="settings__part-action"
+                data-test-id="settings-part-owner"
+                onClick={() => session.selectNode(part.owner.id)}>
+          Select the prefab
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** how long the form's markup must hold still to count as arrived — a part of it loading on its own would change it again */
 const FORM_SETTLE_MS = 150;
 /** a form that draws nothing — or very late — is shown as it is after this */
@@ -453,12 +492,14 @@ function useFormArrived(host: RefObject<HTMLElement | null>): boolean {
 }
 
 /** the block's own form, mounted, with the editor's reference pickers beside its fields */
-function HostedForm({ session, state, node, spec, header }: {
+function HostedForm({ session, state, node, spec, header, readOnly = false }: {
   session: EditingSession;
   state: IEditingState;
   node: IRefTreeNode;
   spec: Parameters<typeof useMountedTree>[0];
   header: ReactNode;
+  /** shown, not changed (a prefab's block): no reference pickers beside the fields */
+  readOnly?: boolean;
 }) {
   const { ref, failed } = useMountedTree(spec);
   const arrived = useFormArrived(ref);
@@ -480,10 +521,12 @@ function HostedForm({ session, state, node, spec, header }: {
             its main settings (settingsTabs.ts) */}
         <div ref={ref}
              className={FORM_HOST_CLASS} />
-        <FieldRefs container={area}
-                   session={session}
-                   state={state}
-                   node={node} />
+        {readOnly ? null : (
+          <FieldRefs container={area}
+                     session={session}
+                     state={state}
+                     node={node} />
+        )}
       </div>
     </>
   );
@@ -505,36 +548,83 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
   // shares the palette's cache entry (same token+input) — no extra request
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
   const project = useProjectPrefabs();
+  // the settings draft reads a prefab's blocks through these trees
+  useFeedPrefabTrees(di, project);
   const node = state.doc && state.selectedNodeId ? findNodeDoc(state.doc, state.selectedNodeId) : null;
+  // a PREFAB's own block selected on the page (prefabParts.ts): shown as its prefab holds it
+  const part = !node && state.doc && isPartId(state.selectedNodeId) ? prefabPartOf(state.doc, state.selectedNodeId, project.treeOf) : null;
+  const shown = node ?? part?.node ?? null;
   const components: readonly ICatalogEntry[] = catalog.isSuccess() && catalog.serverData.ok
     ? catalog.serverData.components
     : [];
-  const entry = node ? components.find((c) => c.id === node.reference) : undefined;
-  const hosted = Boolean(node && state.doc && node.id !== state.doc.id && entry?.hasEditor);
+  const entry = shown ? components.find((c) => c.id === shown.reference) : undefined;
+  const hosted = Boolean(shown && state.doc && (part || shown.id !== state.doc.id) && entry?.hasEditor);
 
   // the root that will mount the form: the block's own library ships one → it renders its own
   // blocks and their forms; otherwise ours
-  const rootReference = useMemo(() => (node ? formRootOf(components, node.reference, self) : null), [components, node?.reference, self.namespace, self.version]);
+  const rootReference = useMemo(() => (shown ? formRootOf(components, shown.reference, self) : null), [components, shown?.reference, self.namespace, self.version]);
 
-  const spec = useMemo(() => (hosted && node && rootReference
+  const spec = useMemo(() => (hosted && shown && rootReference && state.selectedNodeId
     ? {
       rootReference,
       tree: hostedPage(rootReference, [{
-        id: `settings-form-${node.id}`,
-        reference: node.reference.replace('_t_component_', '_t_editor_'),
+        id: `settings-form-${state.selectedNodeId}`,
+        reference: shown.reference.replace('_t_component_', '_t_editor_'),
         settings: { placement: 'settings' },
         children: [],
       }]),
     }
-    : null), [hosted, node?.id, node?.reference, rootReference]);
+    : null), [hosted, state.selectedNodeId, shown?.reference, rootReference]);
 
+  // which draft the shown selection belongs to — the anchor's identity, visible to tests
+  const anchorDraft = state.draftId ?? undefined;
+  if (state.doc && part) {
+    return (
+      <div className="settings"
+           data-test-id="settings"
+           data-settings-part={state.selectedNodeId}
+           data-settings-draft={anchorDraft}>
+        <PrefabPartNotice session={session}
+                          part={part} />
+        {/* what this page sets of the block — the fields the prefab opens (the prefab node's own
+            settings); a published revision sets nothing */}
+        <fieldset className="settings__fieldset"
+                  disabled={state.revision !== null}>
+          <Section tab="main">
+            <PrefabInstanceForm session={session}
+                                node={part.owner}
+                                prefab={part.prefab}
+                                only={part.node.id} />
+          </Section>
+        </fieldset>
+        {/* the block's own settings, as the prefab has them: shown, every control disabled */}
+        <fieldset className="settings__fieldset"
+                  disabled
+                  data-read-only>
+          {!entry ? (
+            <div className="settings__hint"
+                 data-form-loading="">Loading the catalog…</div>
+          ) : entry.hasEditor ? (
+            <HostedForm session={session}
+                        state={state}
+                        node={part.node}
+                        spec={spec}
+                        header={null}
+                        readOnly />
+          ) : (
+            <Section tab="main">
+              <div className="settings__hint">The module has no settings form</div>
+            </Section>
+          )}
+        </fieldset>
+      </div>
+    );
+  }
   if (!state.doc || !node) {
     return <div className="settings settings__hint"
                 data-test-id="settings"
                 data-settings-empty>Select a node in the Tree</div>;
   }
-  // which draft the shown selection belongs to — the anchor's identity, visible to tests
-  const anchorDraft = state.draftId ?? undefined;
   // node-level ssr flag (SSR epic stage 4): the ROOT checkbox enables server rendering of the
   // whole page; on any other node the checkbox opts its BRANCH out (ssr:false — cannot be
   // re-enabled deeper, no islands). Unchecked → the field is removed from the doc.
@@ -672,8 +762,10 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
 export function NodeSettings({ session, state }: { session: EditingSession; state: IEditingState }) {
   const readOnly = state.revision !== null;
   return (
+    // a prefab's block is shown read-only anyway, and its ways on (to the prefab, to its node)
+    // lead out of the revision — they stay pressable (its body disables the rest itself)
     <fieldset className="settings__fieldset"
-              disabled={readOnly}
+              disabled={readOnly && !isPartId(state.selectedNodeId)}
               data-read-only={readOnly || undefined}>
       <NodeSettingsBody session={session}
                         state={state} />

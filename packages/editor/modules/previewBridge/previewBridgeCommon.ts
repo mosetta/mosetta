@@ -117,6 +117,13 @@ export type TPreviewEvent
      * does not say (older) leaves the editor to its own guess.
      */
     readonly units?: readonly string[];
+    /**
+     * The PREFABS' own blocks, each under its expanded id (`<prefabNode>/<block>`) — `boxes`
+     * carries a prefab as ONE box, their union, under the prefab node; these are for the editor to
+     * frame one of them, picked to be seen (read-only). Outlets are left out: they are the page's
+     * place, not the prefab's block.
+     */
+    readonly parts?: readonly INodeBox[];
     readonly viewport: IPreviewViewport;
     /** where the page stood when this was measured — the baseline for every 'scroll' after it */
     readonly scroll: { readonly x: number; readonly y: number };
@@ -128,8 +135,10 @@ export type TPreviewEvent
   | { readonly t: 'scroll'; readonly x: number; readonly y: number }
   // ctrl carries Ctrl-or-Cmd from the source event: keyboard focus may live in EITHER realm, so
   // the editor cannot read the modifier itself for events born inside the preview
-  | { readonly t: 'hover'; readonly nodeId: string | null; readonly ctrl?: boolean }
-  | { readonly t: 'pick'; readonly nodeId: string | null; readonly ctrl?: boolean }
+  // `nodeId` names a block of the PAGE — a prefab's block reads as its prefab node; `part` adds
+  // which of the prefab's own blocks it was (`<prefabNode>/<block>`), null on the page's own
+  | { readonly t: 'hover'; readonly nodeId: string | null; readonly part?: string | null; readonly ctrl?: boolean }
+  | { readonly t: 'pick'; readonly nodeId: string | null; readonly part?: string | null; readonly ctrl?: boolean }
   /**
    * Where the pointer is over the page, at most once a frame while armed: the overlay offers a
    * place on the side of the selected block the pointer is on. Viewport coordinates, with the

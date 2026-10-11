@@ -10,6 +10,7 @@ import './treeView.css';
 import { CSSProperties, Fragment, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_SLOT } from '@mosetta/react';
 import { EditingSession, findNodeDoc, IEditingState, IModuleTreeNodeDoc, isOutletReference, unitOf } from '@mosetta/content';
+import { unitOwnerOf, UNIT_ID_SEPARATOR } from '@mosetta/content/units';
 import { useEditingSession } from '../content/useEditingSession';
 import { TooltipHost } from '../content/tooltips';
 import { useCtrlHeld } from '../content/useCtrlHeld';
@@ -61,42 +62,55 @@ const FoldIcon = (
 
 /**
  * The blocks a PREFAB brings, under its node — to be seen, not changed: they are the prefab's, and
- * change in the prefab itself. A click on one selects the prefab node. The node's own blocks (the
- * page's) sit where the prefab's OUTLET is, editable as ever.
+ * change in the prefab itself. A click on one selects it as itself, read-only — framed in the
+ * canvas, its settings shown with the way to the prefab (prefabParts.ts); the outlet is the page's
+ * place, not a block, and a click on it selects the prefab node. The node's own blocks (the page's)
+ * sit where the prefab's OUTLET is, editable as ever.
  */
-function PrefabRows({ nodes, depth, owner, session, body }: {
+function PrefabRows({ nodes, depth, owner, state, session, body }: {
   nodes: readonly IModuleTreeNodeDoc[];
   depth: number;
   owner: string;
+  state: IEditingState;
   session: EditingSession;
   body: (depth: number) => ReactNode;
 }) {
   return (
     <>
-      {nodes.map((n) => (
-        <Fragment key={n.id}>
-          <div className="tree-view__node tree-view__node--prefab"
-               data-test-id="tree-prefab-row"
-               data-prefab-block={n.id}
-               data-tooltip={isOutletReference(n.reference)
-                 ? 'Where the page\'s own blocks go inside the prefab'
-                 : 'A block of the prefab — change it in the prefab itself (the Prefabs panel)'}
-               style={{ paddingLeft: `${8 + depth * 14}px` }}
-               onClick={(e) => {
-                 e.stopPropagation();
-                 session.selectNode(owner);
-               }}>
-            <span className="tree-view__label">{shortName(n.reference)}</span>
-          </div>
-          {isOutletReference(n.reference)
-            ? body(depth)
-            : <PrefabRows nodes={n.children ?? []}
-                          depth={depth + 1}
-                          owner={owner}
-                          session={session}
-                          body={body} />}
-        </Fragment>
-      ))}
+      {nodes.map((n) => {
+        const outlet = isOutletReference(n.reference);
+        // the id the page knows the block by — the preview's expanded one
+        const partId = `${owner}${UNIT_ID_SEPARATOR}${n.id}`;
+        const selected = !outlet && state.selectedNodeId === partId;
+        const hovered = !outlet && !selected && state.hoveredNodeId === partId;
+        return (
+          <Fragment key={n.id}>
+            <div className={`tree-view__node tree-view__node--prefab${selected ? ' tree-view__node--selected' : ''}${hovered ? ' tree-view__node--hovered' : ''}`}
+                 data-test-id="tree-prefab-row"
+                 data-prefab-block={n.id}
+                 data-part-id={outlet ? undefined : partId}
+                 data-selected={selected || undefined}
+                 data-tooltip={outlet
+                   ? 'Where the page\'s own blocks go inside the prefab'
+                   : 'A block of the prefab — seen here, changed in the prefab itself'}
+                 style={{ paddingLeft: `${8 + depth * 14}px` }}
+                 onClick={(e) => {
+                   e.stopPropagation();
+                   session.selectNode(outlet ? owner : partId);
+                 }}>
+              <span className="tree-view__label">{shortName(n.reference)}</span>
+            </div>
+            {outlet
+              ? body(depth)
+              : <PrefabRows nodes={n.children ?? []}
+                            depth={depth + 1}
+                            owner={owner}
+                            state={state}
+                            session={session}
+                            body={body} />}
+          </Fragment>
+        );
+      })}
     </>
   );
 }
@@ -316,6 +330,7 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily, read
           <PrefabRows nodes={prefab.doc.children}
                       depth={depth + 1}
                       owner={node.id}
+                      state={state}
                       session={session}
                       body={body} />
           {/* no outlet: the prefab's blocks, then the node's own */}
@@ -368,9 +383,11 @@ function TreeView() {
     const here = clickedHere.current === id;
     clickedHere.current = null;
     if (!id || !root || here) return;
-    // a selection made elsewhere unfolds its way: every folded ancestor opens
+    // a selection made elsewhere unfolds its way: every folded ancestor opens — for a prefab's
+    // block, its prefab node too, which folds the prefab's rows away
+    const owner = unitOwnerOf(id);
     if (state.doc) {
-      const ancestors = ancestorsOf(state.doc, id);
+      const ancestors = owner === null ? ancestorsOf(state.doc, id) : [...ancestorsOf(state.doc, owner), owner];
       if (ancestors.some((ancestor) => foldedHere.has(ancestor))) {
         setFolded((prev) => {
           const next = new Set(prev);
@@ -379,7 +396,8 @@ function TreeView() {
         });
       }
     }
-    const row = [...root.querySelectorAll('[data-node-id]')].find((el) => el.getAttribute('data-node-id') === id);
+    const row = [...root.querySelectorAll('[data-node-id], [data-part-id]')]
+      .find((el) => (el.getAttribute('data-node-id') ?? el.getAttribute('data-part-id')) === id);
     // not every DOM scrolls (a test's) — the tree then just does not move
     row?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
   }, [state.selectedNodeId]);
@@ -415,7 +433,8 @@ function TreeView() {
       <div ref={rootRef}
            // which row a click here lands on — that selection is the tree's own, nothing to follow
            onMouseDownCapture={(e) => {
-             clickedHere.current = (e.target as Element).closest?.('[data-node-id]')?.getAttribute('data-node-id') ?? null;
+             const row = (e.target as Element).closest?.('[data-node-id], [data-part-id]');
+             clickedHere.current = row?.getAttribute('data-node-id') ?? row?.getAttribute('data-part-id') ?? null;
            }}
            className={`tree-view${ctrlHeld ? ' tree-view--ctrl' : ''}${movingId ? ' tree-view--move' : ''}`}
            data-test-id="tree"

@@ -49,11 +49,15 @@ function FieldInput({ value, fallback, onChange, testId }: {
   );
 }
 
-/** an instance of a prefab on a page: the fields it opens, and nothing else */
-export function PrefabInstanceForm({ session, node, prefab }: {
+/**
+ * An instance of a prefab on a page: the fields it opens, and nothing else. With `only` — one of
+ * the prefab's blocks, selected on the page to be seen — the fields of that block alone, or nothing.
+ */
+export function PrefabInstanceForm({ session, node, prefab, only }: {
   session: EditingSession;
   node: IModuleTreeNodeDoc;
   prefab: IPrefabTree | null;
+  only?: string;
 }) {
   if (!prefab) {
     return (
@@ -63,7 +67,8 @@ export function PrefabInstanceForm({ session, node, prefab }: {
       </div>
     );
   }
-  const fields = prefab.doc.fields ?? [];
+  const fields = (prefab.doc.fields ?? []).filter((field) => only === undefined || field.node === only);
+  if (!fields.length && only !== undefined) return null;
   if (!fields.length) {
     return (
       <div className="settings__hint"
@@ -86,7 +91,7 @@ export function PrefabInstanceForm({ session, node, prefab }: {
     <div className="settings__meta"
          data-test-id="settings-prefab-fields"
          data-prefab={prefab.name}>
-      <div className="settings__target">Prefab {prefab.name}</div>
+      <div className="settings__target">{only !== undefined ? 'This page sets' : `Prefab ${prefab.name}`}</div>
       {fields.map((field) => {
         const fallback = findNodeDoc(prefab.doc, field.node)?.settings?.[field.setting];
         return (

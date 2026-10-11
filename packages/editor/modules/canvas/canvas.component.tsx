@@ -49,6 +49,8 @@ import { useDi, useDiOptional } from '@mosetta/react';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { DOCK_TAB_TOKEN } from '@mosetta/ui';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
+import { useFeedPrefabTrees, useProjectPrefabs } from '../content/projectPrefabs';
+import { isPartId, prefabPartOf } from '../content/prefabParts';
 import {
   INodeBox,
   isPreviewHello,
@@ -134,6 +136,10 @@ interface IPreviewLink {
   /** the previewed page's own viewport — what "the right side of the page" means */
   readonly viewport: { readonly width: number; readonly height: number } | null;
   readonly hoveredId: string | null;
+  /** …and the prefab's own block under the pointer, when it is over one (prefabParts.ts) */
+  readonly hoveredPart: string | null;
+  /** the PREFABS' own blocks, each on its own — `boxes` has each prefab as one box */
+  readonly parts: readonly INodeBox[];
   /** the Ctrl/Cmd state the hover was REPORTED with — the preview realm's side of the modifier */
   readonly hoveredCtrl: boolean;
   readonly connected: boolean;
@@ -198,16 +204,17 @@ const hasRoom = (slot: ISlotBox): boolean => slot.max === 'many' || slot.filled 
  */
 function usePreviewLink(
   frameKey: string,
-  onPick: (nodeId: string | null, ctrl: boolean) => void,
-  onHover: (nodeId: string | null) => void,
+  onPick: (nodeId: string | null, ctrl: boolean, part: string | null) => void,
+  onHover: (nodeId: string | null, part: string | null) => void,
   onPointer: (x: number, y: number) => void,
 ): IPreviewLink {
   const [boxes, setBoxes] = useState<readonly INodeBox[]>([]);
+  const [parts, setParts] = useState<readonly INodeBox[]>([]);
   const [slots, setSlots] = useState<readonly ISlotBox[]>([]);
   // the prefab nodes the realm shows expanded; null until an agent says (or from one that cannot)
   const [units, setUnits] = useState<ReadonlySet<string> | null>(null);
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
-  const [hovered, setHovered] = useState<{ id: string | null; ctrl: boolean }>({ id: null, ctrl: false });
+  const [hovered, setHovered] = useState<{ id: string | null; part: string | null; ctrl: boolean }>({ id: null, part: null, ctrl: false });
   const [connected, setConnected] = useState(false);
   const [scrolling, setScrolling] = useState(false);
   const portRef = useRef<MessagePort | null>(null);
@@ -226,9 +233,10 @@ function usePreviewLink(
 
   useEffect(() => {
     setBoxes([]);
+    setParts([]);
     setSlots([]);
     setViewport(null);
-    setHovered({ id: null, ctrl: false });
+    setHovered({ id: null, part: null, ctrl: false });
     setConnected(false);
     setScrolling(false);
 
@@ -281,6 +289,7 @@ function usePreviewLink(
         slid = { x: NaN, y: NaN }; // the baseline moved — whatever is on the layer is stale
         slide(event.scroll.x, event.scroll.y);
         setBoxes(event.boxes);
+        setParts(event.parts ?? []);
         setSlots(event.slots);
         if (event.units) setUnits(new Set(event.units));
         setViewport(event.viewport);
@@ -288,12 +297,12 @@ function usePreviewLink(
       } else if (event.t === 'scroll') {
         if (slide(event.x, event.y)) scroll.moved();
       } else if (event.t === 'hover') {
-        setHovered({ id: event.nodeId, ctrl: event.ctrl ?? false });
-        hoverRef.current(event.nodeId);
+        setHovered({ id: event.nodeId, part: event.part ?? null, ctrl: event.ctrl ?? false });
+        hoverRef.current(event.nodeId, event.part ?? null);
       } else if (event.t === 'pointer') {
         // read against the measurement's own baseline — the space every box on the layer is in
         pointerRef.current(event.x + event.scroll.x - scrollBase.current.x, event.y + event.scroll.y - scrollBase.current.y);
-      } else if (event.t === 'pick') pickRef.current(event.nodeId, event.ctrl ?? false);
+      } else if (event.t === 'pick') pickRef.current(event.nodeId, event.ctrl ?? false, event.part ?? null);
     };
     const onGreeting = (event: MessageEvent): void => {
       if (!isPreviewHello(event.data) || !event.source) return;
@@ -340,6 +349,8 @@ function usePreviewLink(
     slots,
     viewport,
     hoveredId: hovered.id,
+    hoveredPart: hovered.part,
+    parts,
     hoveredCtrl: hovered.ctrl,
     connected,
     command,
@@ -1020,6 +1031,9 @@ function Canvas() {
   // a provider taking new blocks under its wing links what arrives in this canvas's document
   useEffect(() => watchArrivals(session, ensureRefsEditing(workbenchDi)), [session, workbenchDi]);
   const preview = useIsPreviewMode();
+  // the project's prefabs: a prefab's own block, picked to be seen, is found in its live tree
+  const project = useProjectPrefabs(!preview);
+  useFeedPrefabTrees(workbenchDi, project);
   // hosted in a dock? name OUR tab after the open document and report the draft's identity, so
   // "edit this draft" can find an already-open tab. Entirely optional: no dock — nothing to name
   const dockTab = useDiOptional(DOCK_TAB_TOKEN);
@@ -1042,7 +1056,7 @@ function Canvas() {
   const [hoveredAdd, setHoveredAdd] = useState<IAddPoint | null>(null);
   // a pick already IS the selection — revealing it would yank the page under the pointer
   const pickedRef = useRef<string | null>(null);
-  const onPick = useCallback((nodeId: string | null, ctrl: boolean) => {
+  const onPick = useCallback((nodeId: string | null, ctrl: boolean, part: string | null) => {
     // pointer events live INSIDE the iframe and never reach the wrapper's capture handler — the
     // agent's report is where this canvas learns it was touched, so activation happens here
     markInteractive();
@@ -1070,16 +1084,19 @@ function Canvas() {
     }
     // ids the draft no longer knows (an edit landed after the frame rendered) are dropped
     if (!findNodeDoc(doc, nodeId)) return;
-    pickedRef.current = nodeId;
-    session.selectNode(nodeId);
+    // a PREFAB's own block is picked as itself — to be seen, read-only (prefabParts.ts); its prefab
+    // node is the Ctrl mode's unit, and a click on the tree's prefab row
+    const picked = part ?? nodeId;
+    pickedRef.current = picked;
+    session.selectNode(picked);
   }, [session, markInteractive]);
 
   // hovering BORROWS the focus: pointing into this canvas makes it the active one (the tree
   // follows) for as long as the pointer stays — leaving hands the focus back to the selection
   // anchor. The hovered node also travels into the session for the tree's pale highlight.
-  const onHover = useCallback((nodeId: string | null) => {
+  const onHover = useCallback((nodeId: string | null, part: string | null) => {
     markHovered();
-    session.hoverNode(nodeId);
+    session.hoverNode(part ?? nodeId);
   }, [session, markHovered]);
 
   const pattern = (state.doc as { pattern?: string } | null)?.pattern ?? '/';
@@ -1108,7 +1125,7 @@ function Canvas() {
     if (!rect) return;
     setPointerAtEnd(axis === 'row' ? x >= rect.x + rect.width / 2 : y >= rect.y + rect.height / 2);
   }, []);
-  const { scrolling, boxes, slots, units, viewport, hoveredId, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick, onHover, onPointer);
+  const { scrolling, boxes, parts, slots, units, viewport, hoveredId, hoveredPart, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick, onHover, onPointer);
   // the modifier is watched on BOTH sides of the boundary: the preview realm stamps it on its
   // events, and these listeners catch a press that never generates one (keyboard focus stays on
   // the editor side — the agent suppresses the mousedowns that would move it)
@@ -1207,8 +1224,13 @@ function Canvas() {
   }, [slots, session]);
 
   const byId = useMemo(() => new Map(boxes.map((box) => [box.id, box])), [boxes]);
-  const selectedBox = selectedId ? byId.get(selectedId) : undefined;
-  const hoveredBox = hoveredId && hoveredId !== selectedId ? byId.get(hoveredId) : undefined;
+  // a prefab's own block, selected or under the pointer, is framed by its own box
+  const partById = useMemo(() => new Map(parts.map((box) => [box.id, box])), [parts]);
+  const boxOf = (id: string): INodeBox | undefined => byId.get(id) ?? partById.get(id);
+  const selectedBox = selectedId ? boxOf(selectedId) : undefined;
+  // with Ctrl the prefab is the unit — the frame says what a Ctrl-click would take
+  const hoveredShownId = hoveredCtrl || ctrlHeld ? hoveredId : hoveredPart ?? hoveredId;
+  const hoveredBox = hoveredShownId && hoveredShownId !== selectedId ? boxOf(hoveredShownId) : undefined;
   // The yellow mode: every picked element wears a pick box — pickedness is per element (a flat
   // set in the session). The frame is THICK where a picked region BEGINS (the element's parent
   // is not picked) and thin inside it, so what was actually clicked still reads at a glance.
@@ -1300,7 +1322,11 @@ function Canvas() {
       setPageSettingsFor(docKey);
     }
     : null;
-  const selectedNode = state.doc && selectedId ? findNodeDoc(state.doc, selectedId) : null;
+  // a prefab's own block selected: the block as its prefab holds it, under the id the page knows it by
+  const selectedPart = state.doc && isPartId(selectedId) ? prefabPartOf(state.doc, selectedId, project.treeOf) : null;
+  const selectedNode = state.doc && selectedId
+    ? findNodeDoc(state.doc, selectedId) ?? (selectedPart ? { ...selectedPart.node, id: selectedId } : null)
+    : null;
   // …and naming a place for a block is its own mode: the insert popover takes the floor. A block
   // the preview has not measured (hidden, not rendered) has no chip to open its settings from —
   // its settings are the one way to it, so they show
@@ -1684,8 +1710,8 @@ function Canvas() {
                              label={selectedBox.height >= NAME_TAG_MIN_HEIGHT
                                ? shortName(selectedBox.reference)
                                : undefined}
-                             onSettings={selectedBox.id === state.doc.id
-                               ? undefined // the page's settings live behind the bar's button
+                             onSettings={selectedBox.id === state.doc.id || selectedNode === null
+                               ? undefined // the page's settings live behind the bar's button; a library prefab's block has none to show
                                : () => setSettingsShown((shown) => !shown)}
                              settingsOpen={settingsShown}
                              settingsLoading={showSettings && settingsLoading}
@@ -1697,8 +1723,8 @@ function Canvas() {
                                                onPick={pickPlace}
                                                onHover={setHoveredAdd} />,
                              } : undefined}
-                             onRemove={selectedBox.id === state.doc.id || state.revision != null
-                               ? undefined // no page without its root; no removals in a read-only view
+                             onRemove={selectedBox.id === state.doc.id || state.revision != null || isPartId(selectedBox.id)
+                               ? undefined // no page without its root; no removals in a read-only view; a prefab's block is the prefab's
                                : () => session.removeNode(selectedBox.id)} />
                   ) : null}
                   {pickedBoxes.length === 0 && freeGhosts.map((ghost) => (

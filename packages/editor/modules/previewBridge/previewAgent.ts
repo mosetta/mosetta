@@ -48,6 +48,22 @@ function nodeIdOf(target: EventTarget | null): string | null {
   return id === null ? null : ownerOf(id);
 }
 
+/**
+ * …and WHICH of the prefab's own blocks it was — its expanded id, for the editor to show it
+ * (read-only); null over the page's own block. A prefab's outlet is the page's place, not a block
+ * of the prefab: the search goes on to the block around it.
+ */
+function partOf(target: EventTarget | null): string | null {
+  let host = target instanceof Element ? target.closest(NODE_SELECTOR) : null;
+  while (host) {
+    const id = host.getAttribute(NODE_ID_ATTRIBUTE) ?? '';
+    if (unitOwnerOf(id) === null) return null;
+    if (!isOutletReference(host.className)) return id;
+    host = host.parentElement?.closest(NODE_SELECTOR) ?? null;
+  }
+  return null;
+}
+
 function depthOf(element: Element): number {
   let depth = 0;
   for (let parent = element.parentElement; parent; parent = parent.parentElement) {
@@ -117,6 +133,9 @@ export class PreviewAgent {
   private frame: number | null = null;
 
   private hovered: string | null = null;
+
+  /** the prefab's own block under the pointer, when it is over one */
+  private hoveredPart: string | null = null;
 
   private hoveredCtrl = false;
 
@@ -259,7 +278,7 @@ export class PreviewAgent {
     event.stopPropagation();
     if (event.type === 'click') {
       const { ctrlKey, metaKey } = event as MouseEvent;
-      this.send({ t: 'pick', nodeId: nodeIdOf(event.target), ctrl: ctrlKey || metaKey });
+      this.send({ t: 'pick', nodeId: nodeIdOf(event.target), part: partOf(event.target), ctrl: ctrlKey || metaKey });
     }
   };
 
@@ -273,20 +292,23 @@ export class PreviewAgent {
       if (this.pointer) this.send({ t: 'pointer', ...this.pointer, scroll: { x: window.scrollX, y: window.scrollY } });
     });
     const nodeId = nodeIdOf(event.target);
+    const part = partOf(event.target);
     const { ctrlKey, metaKey } = event as PointerEvent;
     const ctrl = ctrlKey || metaKey;
     // the modifier changing is worth a report too — the first move after Ctrl goes down re-sends
     // the same node with the new colouring (a STATIONARY press is the editor realm's to notice:
     // its key listeners cover that, since suppressed mousedowns keep focus on the editor side)
-    if (nodeId === this.hovered && ctrl === this.hoveredCtrl) return;
+    if (nodeId === this.hovered && part === this.hoveredPart && ctrl === this.hoveredCtrl) return;
     this.hovered = nodeId;
+    this.hoveredPart = part;
     this.hoveredCtrl = ctrl;
-    this.send({ t: 'hover', nodeId, ctrl });
+    this.send({ t: 'hover', nodeId, part, ctrl });
   };
 
   private readonly onPointerLeave = (): void => {
     if (this.hovered === null) return;
     this.hovered = null;
+    this.hoveredPart = null;
     this.hoveredCtrl = false;
     this.send({ t: 'hover', nodeId: null });
   };
@@ -331,6 +353,8 @@ export class PreviewAgent {
     const unions = new Map<string, INodeBox>();
     // every prefab whose blocks stand in the DOM — a box or not — is one the realm can re-expand
     const units = new Set<string>();
+    // …and each of those blocks on its own, for the editor to frame one picked to be seen
+    const parts: INodeBox[] = [];
     for (const element of document.querySelectorAll(NODE_SELECTOR)) {
       const shownOwner = unitOwnerOf(element.getAttribute(NODE_ID_ATTRIBUTE) ?? '');
       if (shownOwner !== null) units.add(shownOwner);
@@ -341,6 +365,7 @@ export class PreviewAgent {
         boxes.push(box);
         continue;
       }
+      if (!isOutletReference(element.className)) parts.push(box);
       const known = unions.get(owner);
       if (!known) {
         unions.set(owner, { ...box, id: owner, reference: 'prefab' });
@@ -357,6 +382,7 @@ export class PreviewAgent {
       t: 'geometry',
       boxes,
       units: [...units],
+      parts,
       slots: this.measureSlots(),
       viewport: { width: window.innerWidth, height: window.innerHeight },
       scroll: { x: window.scrollX, y: window.scrollY },

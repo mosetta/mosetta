@@ -202,6 +202,38 @@ describe('preview bridge protocol (agent side, jsdom)', () => {
     expect(lastOf('pick').nodeId).toBe('node-1');
   });
 
+  it('a prefab\'s own block reads as its prefab node — and as itself beside it, framed on its own', async () => {
+    await connect();
+    // an expanded prefab: its blocks under `<prefabNode>/<block>`, the page's own block in its outlet
+    dom.window.document.body.insertAdjacentHTML('beforeend', `
+      <div data-mosetta-node="frame/header" class="_ns_shop_t_component_n_stack_v_0_0_1" data-rect="0,200,400,40">
+        <a id="brand" href="/" data-mosetta-node="frame/brand" class="_ns_shop_t_component_n_button_v_0_0_1" data-rect="0,200,100,40">Brand</a>
+      </div>
+      <div data-mosetta-node="frame/outlet" class="_ns_mosetta-ui_t_component_n_outlet_v_0_0_1" data-rect="0,240,400,100">
+        <span id="gap" data-rect="0,320,400,20"></span>
+        <p id="own" data-mosetta-node="post-title" class="_ns_shop_t_component_n_text_v_0_0_1" data-rect="0,240,400,20">Title</p>
+      </div>`);
+    await settle();
+    const geometry = lastOf('geometry');
+    expect(geometry.boxes.map((box) => box.id), 'the page sees the prefab as one block').toContain('frame');
+    expect(geometry.parts.map((box) => box.id).sort(), 'its blocks come on their own — the outlet is the page\'s place')
+      .toEqual(['frame/brand', 'frame/header']);
+
+    const click = (id) => dom.window.document.getElementById(id).dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    click('brand');
+    await settle();
+    expect(lastOf('pick')).toMatchObject({ nodeId: 'frame', part: 'frame/brand' });
+    click('own');
+    await settle();
+    expect(lastOf('pick'), 'the page\'s own block in the outlet is no part').toMatchObject({ nodeId: 'post-title', part: null });
+    click('gap');
+    await settle();
+    expect(lastOf('pick'), 'the outlet itself is not a block: the prefab around it is').toMatchObject({ nodeId: 'frame', part: null });
+    dom.window.document.getElementById('brand').dispatchEvent(new dom.window.MouseEvent('pointermove', { bubbles: true }));
+    await settle();
+    expect(lastOf('hover')).toMatchObject({ nodeId: 'frame', part: 'frame/brand' });
+  });
+
   it('a click on nothing at all is reported as nothing selected', async () => {
     await connect();
     const click = new dom.window.MouseEvent('click', { bubbles: true, cancelable: true });
