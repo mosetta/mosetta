@@ -576,31 +576,15 @@ a.canvas-view__action {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  /* the selection's own frame: square, blue, 2px — drawn edge by edge (FrameEdges), so the stretch
-     where the popover joins the block can go without one */
-  padding: 2px;
-  border: 0;
+  /* the selection's own frame: square, blue, 2px — lapping over the block's, the two share the
+     line where they meet */
+  border: 2px solid #2563eb;
   border-radius: 0;
   background: #ffffff;
   /* a shadow that falls away from the block, never across the seam */
   box-shadow: 0 14px 28px -10px #00000040;
   pointer-events: auto;
   overflow: hidden;
-}
-
-.canvas-view__settings-edge {
-  position: absolute;
-  z-index: 2;
-  background: #2563eb;
-  pointer-events: none;
-}
-
-.canvas-view__settings-edge--h {
-  height: 2px;
-}
-
-.canvas-view__settings-edge--v {
-  width: 2px;
 }
 
 /* the place under the block, riding on the seam: right in the head, before the close button */

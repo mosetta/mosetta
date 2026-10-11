@@ -369,16 +369,21 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q('[data-outline-corner="card"] [data-test-id="inspector-settings-button"]'));
     await until('the button opens them', () => q('[data-test-id="canvas-settings"]') !== null);
     // open settings no longer stand between the author and the next block: a pick is a pick, and
-    // the settings follow it
+    // it turns the settings off
     agentPort.postMessage({ t: 'pick', nodeId: 'badge' });
     await until('the next pick selected the other block at once', () => q('[data-node-id="badge"][data-selected]') !== null);
-    await until('and the settings followed it', () =>
-      q('[data-test-id="canvas-settings"] [data-test-id="canvas-settings-close"]') !== null
-      && q('[data-outline-corner="badge"] [data-test-id="inspector-settings-button"][aria-pressed="true"]') !== null);
+    expect(q('[data-test-id="canvas-settings"]'), 'the settings are off').toBeNull();
+    expect(q('[data-outline-corner="badge"] [data-test-id="inspector-settings-button"][aria-pressed="false"]')).toBeTruthy();
     // putting them away is not stepping out of the selection
+    click(q('[data-outline-corner="badge"] [data-test-id="inspector-settings-button"]'));
+    await until('opened for this one', () => q('[data-test-id="canvas-settings"]') !== null);
     click(q('[data-test-id="canvas-settings-close"]'));
     await until('the settings went away', () => q('[data-test-id="canvas-settings"]') === null);
     expect(q('[data-node-id="badge"][data-selected]'), 'the block stays selected').toBeTruthy();
+    // and nothing is remembered: back to the card, whose settings were open before — they stay off
+    agentPort.postMessage({ t: 'pick', nodeId: 'card' });
+    await until('the card is selected again', () => q('[data-node-id="card"][data-selected]') !== null);
+    expect(q('[data-test-id="canvas-settings"]'), 'off, as for any block just selected').toBeNull();
     // back to the root for the tests after this one, the way they expect the draft to start
     agentPort.postMessage({ t: 'pick', nodeId: null });
     await until('a click on nothing clears the selection', () => q('[data-node-id][data-selected]') === null);

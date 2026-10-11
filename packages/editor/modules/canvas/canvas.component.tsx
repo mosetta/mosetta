@@ -1263,10 +1263,15 @@ function Canvas() {
   const [pageSettingsFor, setPageSettingsFor] = useState<string | null>(null);
   const pageSettingsOpen = pageSettingsFor === docKey && selectedId === state.doc?.id;
   // A block's settings wait behind the button in its size chip: open beside the block they cover
-  // the page one looks at to decide where the next block goes. Once opened they FOLLOW the
-  // selection — picking another block shows its settings — until they are put away again; closing
-  // them is not stepping out of the selection either
+  // the page one looks at to decide where the next block goes. Any change of the selection turns
+  // them off — reset during the render that sees the change, so the next block never shows them for
+  // a frame; closing them is not stepping out of the selection either
   const [settingsShown, setSettingsShown] = useState(false);
+  const [settingsSelection, setSettingsSelection] = useState(selectedId);
+  if (settingsSelection !== selectedId) {
+    setSettingsSelection(selectedId);
+    setSettingsShown(false);
+  }
   useEffect(() => {
     if (selectedId !== state.doc?.id) setPageSettingsFor(null);
   }, [selectedId, state.doc?.id]);
