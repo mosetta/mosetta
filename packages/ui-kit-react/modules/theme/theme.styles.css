@@ -4,7 +4,64 @@
   display: contents;
 }
 
-/* the form: a row of theme tabs, the theme's own fields, the variables with this theme's values */
+/* THE FORM, laid out for a narrow settings card: the themes as tabs and the picked theme's own
+   fields in one row; the variables as a list, one compact row each — its swatch (or its kind), its
+   name, its value in this theme, remove — with the CSS name it is used by under the name, on one
+   line. Controls are one height (32px; 28px in the list) so the rows line up. */
+.ui-theme-editor {
+  font-size: 13px;
+  color: #18181b;
+}
+
+.ui-theme-editor__input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+  background: #ffffff;
+  color: inherit;
+  font: inherit;
+}
+
+.ui-theme-editor__input:focus,
+.ui-theme-editor__label:focus {
+  border-color: #a1a1aa;
+  outline: 2px solid rgb(37 99 235 / 18%);
+  outline-offset: 0;
+}
+
+.ui-theme-editor__input:disabled,
+.ui-theme-editor__label:disabled,
+.ui-theme-editor__icon-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ui-theme-editor__icon-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #71717a;
+  font: 16px/1 ui-sans-serif, system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.ui-theme-editor__icon-button:hover:not(:disabled) {
+  border-color: #fca5a5;
+  background: #fef2f2;
+  color: #dc2626;
+}
+
 .ui-theme-editor__tabs {
   display: flex;
   flex-wrap: wrap;
@@ -12,13 +69,21 @@
 }
 
 .ui-theme-editor__tab {
-  padding: 4px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
   border: 1px solid #e4e4e7;
   border-radius: 6px;
   background: transparent;
+  color: inherit;
   font: inherit;
-  font-size: 13px;
   cursor: pointer;
+}
+
+.ui-theme-editor__tab:hover {
+  border-color: #a1a1aa;
 }
 
 .ui-theme-editor__tab[aria-selected='true'] {
@@ -27,53 +92,188 @@
   color: #fafafa;
 }
 
-.ui-theme-editor__variable {
+/* the default theme's star on its tab */
+.ui-theme-editor__default-mark {
+  color: #f59e0b;
+  font-size: 10px;
+}
+
+/* adding: a dashed outline — a place for one more, not one of them */
+.ui-theme-editor__tab--add {
+  border-style: dashed;
+  color: #52525b;
+}
+
+.ui-theme-editor__theme {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto;
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr) 84px 32px;
   gap: 6px;
-  padding: 6px 0;
-  border-top: 1px solid #f4f4f5;
-}
-
-.ui-theme-editor__name {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.ui-theme-editor__key {
-  overflow: hidden;
-  color: #71717a;
-  font: 11px/1.4 ui-monospace, monospace;
-  text-overflow: ellipsis;
-}
-
-.ui-theme-editor__value {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-}
-
-.ui-theme-editor__swatch {
-  flex: none;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid #e4e4e7;
-  border-radius: 6px;
-  cursor: pointer;
+  margin: 8px 0 4px;
 }
 
 .ui-theme-editor__flag {
   display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 3px 0;
+  color: #3f3f46;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+/* the box sits on the first line of a text that wraps, not in the middle of it */
+.ui-theme-editor__flag > input {
+  flex: none;
+  margin: 2px 0 0;
+}
+
+.ui-theme-editor__flag--inline {
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
+  padding: 0;
+  font-size: 12px;
+}
+
+.ui-theme-editor__flag--inline > input {
+  margin: 0;
+}
+
+.ui-theme-editor__variables {
+  display: flex;
+  flex-direction: column;
+}
+
+.ui-theme-editor__variable {
+  display: grid;
+  grid-template-areas:
+    "swatch label value remove"
+    ".      key   key   ."
+    ".      extra extra .";
+  grid-template-columns: 28px minmax(0, 1fr) minmax(0, 7.5em) 24px;
+  align-items: center;
+  column-gap: 6px;
+  padding: 6px 0;
+  border-bottom: 1px solid #f4f4f5;
+}
+
+.ui-theme-editor__swatch,
+.ui-theme-editor__kind {
+  grid-area: swatch;
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+}
+
+.ui-theme-editor__swatch {
+  padding: 2px;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.ui-theme-editor__swatch::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.ui-theme-editor__swatch::-webkit-color-swatch {
+  border: 0;
+  border-radius: 4px;
+}
+
+.ui-theme-editor__swatch::-moz-color-swatch {
+  border: 0;
+  border-radius: 4px;
+}
+
+.ui-theme-editor__kind {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-style: dashed;
+  color: #71717a;
+  font: 600 11px/1 ui-sans-serif, system-ui, sans-serif;
+}
+
+/* the name reads as text, a field only under the pointer or the caret */
+.ui-theme-editor__label {
+  grid-area: label;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: 500 13px/1 ui-sans-serif, system-ui, sans-serif;
+  text-overflow: ellipsis;
+}
+
+.ui-theme-editor__label:hover {
+  border-color: #e4e4e7;
+}
+
+.ui-theme-editor__value {
+  grid-area: value;
+  height: 28px;
+  padding: 0 6px;
+  font: 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.ui-theme-editor__remove {
+  grid-area: remove;
+  width: 24px;
+  height: 24px;
+  border-color: transparent;
+  background: transparent;
+  color: #a1a1aa;
+  font-size: 15px;
+}
+
+.ui-theme-editor__key {
+  grid-area: key;
+  overflow: hidden;
+  padding-left: 7px;
+  color: #a1a1aa;
+  font: 11px/16px ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ui-theme-editor__role {
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #f4f4f5;
+  color: #71717a;
+  font: 10px/14px ui-sans-serif, system-ui, sans-serif;
+}
+
+.ui-theme-editor__extra {
+  display: flex;
+  grid-area: extra;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 4px;
+  padding-left: 6px;
+}
+
+.ui-theme-editor__kind-select {
+  width: auto;
+  height: 26px;
+  font-size: 12px;
+}
+
+.ui-theme-editor__add-variable {
+  margin-top: 8px;
 }
 
 .ui-theme-editor__hint {
+  display: block;
+  margin-top: 4px;
   color: #71717a;
   font-size: 12px;
+  line-height: 1.4;
 }

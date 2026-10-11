@@ -131,6 +131,10 @@
    marks with data-field — drawn by the editor, the form knows nothing of them. */
 .settings__form {
   position: relative;
+}
+
+/* the gutter the reference circles sit in — only for a form with a field that can have one */
+.settings__form[data-bindable] {
   padding-right: calc(var(--mosetta-wb-icon-box) + 8px);
 }
 

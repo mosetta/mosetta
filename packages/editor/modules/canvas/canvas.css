@@ -806,9 +806,13 @@ a.canvas-view__action {
 }
 
 /* A wide field (a paragraph's text) widens the card; the form's other controls keep the width the
-   author wished for (--settings-wish-width, less the card's padding and the reference gutter) —
-   a select or the styler is not stretched along with a long text */
+   author wished for (--settings-wish-width, less the card's padding and — where a field can have
+   a reference circle — its gutter) — a select or the styler is not stretched along with a long text */
 .canvas-view__settings .settings__form .dui-root > :not(:has([data-wide-field])) {
+  max-width: calc(var(--settings-wish-width, 340px) - 24px);
+}
+
+.canvas-view__settings .settings__form[data-bindable] .dui-root > :not(:has([data-wide-field])) {
   max-width: calc(var(--settings-wish-width, 340px) - 64px);
 }
 

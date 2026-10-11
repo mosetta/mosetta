@@ -4,7 +4,7 @@
 // the kit then falls back to its own look for them.
 import { useState } from 'react';
 import { BlockInspector, defineEditorModule, PageInspector, useEditorSubject, useEditorView, useSettingsDraft } from '@mosetta/react';
-import { editorForm, FormLabel, Input } from '@mosetta/ui';
+import { FormLabel } from '@mosetta/ui';
 import { cleanThemeSettings, defaultThemeSettings, THEME_ROLES, themeVariable } from '@mosetta/core';
 import type { IThemeVariable, TThemeVariableKind } from '@mosetta/core';
 import '@mosetta/ui/base.css';
@@ -102,7 +102,7 @@ function ThemeForm() {
   });
 
   return (
-    <div className="dui-root">
+    <div className="dui-root ui-theme-editor">
       <FormLabel>Themes</FormLabel>
       <div className="ui-theme-editor__tabs"
            role="tablist">
@@ -113,22 +113,27 @@ function ThemeForm() {
                   className="ui-theme-editor__tab"
                   aria-selected={t.id === theme.id}
                   data-theme-tab={t.id}
+                  title={t.id === settings.defaultTheme ? 'The default theme' : undefined}
                   onClick={() => setPicked(t.id)}>
             {t.label}
-            {t.id === settings.defaultTheme ? ' ·' : ''}
+            {t.id === settings.defaultTheme ? <span className="ui-theme-editor__default-mark"
+                                                    aria-label="default">★</span> : null}
           </button>
         ))}
         <button type="button"
-                className={editorForm.button}
+                className="ui-theme-editor__tab ui-theme-editor__tab--add"
                 data-action="add-theme"
-                onClick={addTheme}>Add a theme</button>
+                title="A new theme, starting as a copy of this one"
+                onClick={addTheme}>+ Theme</button>
       </div>
-      <div className={editorForm.row}>
-        <Input value={theme.label}
+      {/* the theme picked above: its name, light or dark, whether it is the default */}
+      <div className="ui-theme-editor__theme">
+        <input className="ui-theme-editor__input ui-theme-editor__theme-name"
+               value={theme.label}
                aria-label="Theme name"
                data-field="theme.label"
                onChange={(e) => setTheme({ label: e.target.value })} />
-        <select className={editorForm.select}
+        <select className="ui-theme-editor__input ui-theme-editor__scheme"
                 aria-label="Light or dark"
                 data-field="theme.scheme"
                 value={theme.scheme}
@@ -137,8 +142,9 @@ function ThemeForm() {
           <option value="dark">dark</option>
         </select>
         <button type="button"
-                className={editorForm.button}
+                className="ui-theme-editor__icon-button"
                 disabled={themes.length < 2}
+                title={themes.length < 2 ? 'The last theme stays' : `Remove the theme ${theme.label}`}
                 aria-label={`Remove the theme ${theme.label}`}
                 onClick={removeTheme}>×</button>
       </div>
@@ -147,91 +153,108 @@ function ThemeForm() {
                data-field="defaultTheme"
                checked={settings.defaultTheme === theme.id}
                onChange={() => update({ defaultTheme: theme.id })} />
-        The default theme
+        <span>The default theme</span>
       </label>
       <label className="ui-theme-editor__flag">
         <input type="checkbox"
                data-field="followSystem"
                checked={settings.followSystem}
                onChange={(e) => update({ followSystem: e.target.checked })} />
-        Follow the system: its light or dark picks the theme of that kind
+        <span>Follow the system: its light or dark picks the theme of that kind</span>
       </label>
       <label className="ui-theme-editor__flag">
         <input type="checkbox"
                data-field="paintPage"
                checked={settings.paintPage !== false}
                onChange={(e) => update({ paintPage: e.target.checked })} />
-        The page background follows the theme
+        <span>The page background follows the theme</span>
       </label>
-      <div className={editorForm.row}>
-        <Input value={settings.storageKey}
+
+      <FormLabel>{`Variables — values in «${theme.label}»`}</FormLabel>
+      <div className="ui-theme-editor__variables">
+        {variables.map((v) => {
+          const role = ROLE_KEYS.has(v.key);
+          return (
+            <div key={v.key}
+                 className="ui-theme-editor__variable"
+                 data-theme-variable={v.key}>
+              {v.kind === 'color' ? (
+                <input type="color"
+                       className="ui-theme-editor__swatch"
+                       aria-label={`${v.label} colour`}
+                       value={HEX.test(theme.values[v.key] ?? '') ? theme.values[v.key] : '#000000'}
+                       onChange={(e) => setValue(v.key, e.target.value)} />
+              ) : (
+                <span className="ui-theme-editor__kind"
+                      aria-hidden="true">{v.kind === 'font' ? 'Aa' : '#'}</span>
+              )}
+              <input className="ui-theme-editor__label"
+                     value={v.label}
+                     aria-label="Variable name"
+                     title={v.label}
+                     data-field={`variables.${v.key}.label`}
+                     onChange={(e) => renameVariable(v, e.target.value)} />
+              <input className="ui-theme-editor__input ui-theme-editor__value"
+                     value={theme.values[v.key] ?? ''}
+                     aria-label={`${v.label} value`}
+                     placeholder={v.kind === 'font' ? 'Inter' : v.kind === 'color' ? '#1b1f33' : '0.5rem'}
+                     data-field={`values.${v.key}`}
+                     onChange={(e) => setValue(v.key, e.target.value)} />
+              <button type="button"
+                      className="ui-theme-editor__icon-button ui-theme-editor__remove"
+                      title={role ? `Remove ${v.label} — the kit falls back to its own look for it` : `Remove ${v.label}`}
+                      aria-label={`Remove ${v.label}`}
+                      onClick={() => removeVariable(v.key)}>×</button>
+              {/* what a style names it by — a role is one every block may read */}
+              <span className="ui-theme-editor__key"
+                    title={role ? 'Every block may read it' : 'Use it in a style'}>
+                {`var(${themeVariable(v.key)})`}
+                {role ? <span className="ui-theme-editor__role">role</span> : null}
+              </span>
+              {role && v.kind !== 'font' ? null : (
+                <span className="ui-theme-editor__extra">
+                  {role ? null : (
+                    <select className="ui-theme-editor__input ui-theme-editor__kind-select"
+                            aria-label={`${v.label} kind`}
+                            value={v.kind}
+                            onChange={(e) => setVariable(v.key, { kind: e.target.value as TThemeVariableKind })}>
+                      <option value="color">colour</option>
+                      <option value="font">font</option>
+                      <option value="value">other value</option>
+                    </select>
+                  )}
+                  {v.kind === 'font' ? (
+                    <label className="ui-theme-editor__flag ui-theme-editor__flag--inline">
+                      <input type="checkbox"
+                             checked={v.google === true}
+                             onChange={(e) => setVariable(v.key, { google: e.target.checked })} />
+                      <span>Google font</span>
+                    </label>
+                  ) : null}
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <button type="button"
+              className="ui-theme-editor__tab ui-theme-editor__tab--add ui-theme-editor__add-variable"
+              data-action="add-variable"
+              onClick={addVariable}>+ Variable</button>
+
+      {/* technical: how a reader's pick is kept — rarely changed */}
+      <BlockInspector tab="other">
+        <FormLabel>Remembered as</FormLabel>
+        <input className="ui-theme-editor__input ui-theme-editor__wide"
+               value={settings.storageKey}
                aria-label="Remembered as"
                data-field="storageKey"
                onChange={(e) => update({ storageKey: slug(e.target.value) || 'site' })} />
-      </div>
-      <span className="ui-theme-editor__hint">
-        A reader's pick of theme is remembered under this name — the same name on every page
-        shares one pick.
-      </span>
-
-      <FormLabel>Variables — values in «{theme.label}»</FormLabel>
-      {variables.map((v) => (
-        <div key={v.key}
-             className="ui-theme-editor__variable"
-             data-theme-variable={v.key}>
-          <div className="ui-theme-editor__name">
-            <Input value={v.label}
-                   aria-label="Variable name"
-                   data-field={`variables.${v.key}.label`}
-                   onChange={(e) => renameVariable(v, e.target.value)} />
-            <span className="ui-theme-editor__key"
-                  title={ROLE_KEYS.has(v.key) ? 'Every block may read it' : 'Use it in a style'}>
-              {`var(${themeVariable(v.key)})`}
-              {ROLE_KEYS.has(v.key) ? ' · role' : ''}
-            </span>
-          </div>
-          <div className="ui-theme-editor__value">
-            {v.kind === 'color' ? (
-              <input type="color"
-                     className="ui-theme-editor__swatch"
-                     aria-label={`${v.label} colour`}
-                     value={HEX.test(theme.values[v.key] ?? '') ? theme.values[v.key] : '#000000'}
-                     onChange={(e) => setValue(v.key, e.target.value)} />
-            ) : null}
-            <Input value={theme.values[v.key] ?? ''}
-                   aria-label={`${v.label} value`}
-                   placeholder={v.kind === 'font' ? 'Inter' : v.kind === 'color' ? '#1b1f33' : '0.5rem'}
-                   data-field={`values.${v.key}`}
-                   onChange={(e) => setValue(v.key, e.target.value)} />
-          </div>
-          <button type="button"
-                  className={editorForm.button}
-                  aria-label={`Remove ${v.label}`}
-                  onClick={() => removeVariable(v.key)}>×</button>
-          {ROLE_KEYS.has(v.key) ? null : (
-            <select className={editorForm.select}
-                    aria-label={`${v.label} kind`}
-                    value={v.kind}
-                    onChange={(e) => setVariable(v.key, { kind: e.target.value as TThemeVariableKind })}>
-              <option value="color">colour</option>
-              <option value="font">font</option>
-              <option value="value">other value</option>
-            </select>
-          )}
-          {v.kind === 'font' ? (
-            <label className="ui-theme-editor__flag">
-              <input type="checkbox"
-                     checked={v.google === true}
-                     onChange={(e) => setVariable(v.key, { google: e.target.checked })} />
-              Google font
-            </label>
-          ) : null}
-        </div>
-      ))}
-      <button type="button"
-              className={editorForm.button}
-              data-action="add-variable"
-              onClick={addVariable}>Add a variable</button>
+        <span className="ui-theme-editor__hint">
+          A reader's pick of theme is remembered under this name — the same name on every page
+          shares one pick.
+        </span>
+      </BlockInspector>
     </div>
   );
 }

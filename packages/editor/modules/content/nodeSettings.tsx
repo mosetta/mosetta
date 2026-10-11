@@ -504,6 +504,10 @@ function HostedForm({ session, state, node, spec, header, readOnly = false }: {
   const { ref, failed } = useMountedTree(spec);
   const arrived = useFormArrived(ref);
   const area = useRef<HTMLDivElement>(null);
+  // the gutter for the reference circles is kept only where a field can have one — known from the
+  // block's declaration, before the circles are measured in (no shift when they appear)
+  const refs = ensureRefsEditing(useDi(DI_CONTAINER_TOKEN));
+  const bindable = useSyncExternalStore(refs.subscribe, () => !readOnly && refs.bindable(node.reference).length > 0);
   return (
     <>
       {header}
@@ -515,6 +519,7 @@ function HostedForm({ session, state, node, spec, header, readOnly = false }: {
       )}
       <div className="settings__form"
            ref={area}
+           data-bindable={bindable || undefined}
            data-form-loading={arrived || failed ? undefined : ''}>
         {/* the element the form's own application lives in — nothing of ours goes inside it; the
             pickers are its siblings, in the gutter to the right. What the form leaves unnamed is
