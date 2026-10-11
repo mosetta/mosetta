@@ -573,18 +573,20 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // the pointer starts nowhere: the place after the block is offered
     await until('the ghost after the block', () => q('[data-add-point="card:default:1"]') !== null);
     expect(q('[data-add-point="card:default:0"]'), 'not the one before it, at the same time').toBeNull();
+    // glued to the selection's frame: a tab hanging from its bottom edge, under the corner strip
     const ghost = q('[data-add-point="card:default:1"]');
     expect(ghost.getAttribute('aria-label')).toBe('add after heading');
-    expect(ghost.getAttribute('style'), 'across the container the block will join, just under the block')
-      .toContain('translate(20px, 142px); width: 400px; height: 24px');
-    expect(ghost.textContent, 'and wide enough to say it').toContain('Add after heading');
+    expect(ghost.closest('[data-outline-node="node-1"] .canvas-view__corner--bottom'), 'a tab on the frame\'s bottom edge').toBeTruthy();
+    expect(ghost.textContent, 'saying it — the frame names the block').toBe('+Add below');
 
-    // the pointer over the block's top half: the ghost above it instead
+    // the pointer over the block's top half: the ghost above it instead — a segment of the corner
+    // strip, beside the settings and the size, one piece with them
     agentPort.postMessage({ t: 'pointer', x: 100, y: 105, scroll: { x: 0, y: 0 } });
     await until('the ghost before the block', () => q('[data-add-point="card:default:0"]') !== null);
     expect(q('[data-add-point="card:default:1"]'), 'one side at a time').toBeNull();
-    expect(q('[data-add-point="card:default:0"]').getAttribute('style'), 'above the corner tags')
-      .toContain('translate(20px, 58px)');
+    const strip = [...q('[data-outline-corner="node-1"]').children].map((el) => el.getAttribute('data-test-id'));
+    expect(strip, 'ghost, settings, size, delete — the delete alone at the far end')
+      .toEqual(['inspector-add-before-button', 'inspector-settings-button', 'inspector-size-tip', 'inspector-remove-button']);
     agentPort.postMessage({ t: 'pointer', x: 100, y: 138, scroll: { x: 0, y: 0 } });
     await until('and back below', () => q('[data-add-point="card:default:1"]') !== null);
   });
@@ -933,17 +935,17 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 
-  it('the page\'s own ends span the page, and a picked place gets room in the preview', async () => {
+  it('the page\'s own ends hang off its first and last blocks, and a picked place gets room in the preview', async () => {
     click(q('[data-node-id="sandbox"]'));
-    // a narrow block alone on the page: its places belong to the page — a row as wide as the page,
-    // not the column of whichever block happens to stand there
+    // with nothing selected the page's ends are offered: a tag on the first block's top edge, one
+    // hanging from the last
     await connectFakePreview([], [
       { id: 'card', reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_1', depth: 0, x: 20, y: 40, width: 120, height: 60 },
     ]);
     const end = '[data-add-point="sandbox:default:1"]';
     const start = '[data-add-point="sandbox:default:0"]';
     await until('the end of the page is offered', () => q(end) !== null);
-    expect(q(end).getAttribute('style'), 'the page is 800 wide, the block 120').toContain('width: 800px');
+    expect(q(end).getAttribute('style'), 'a tag hanging from the last block').toContain('translate(20px, 100px)');
     agentPort.postMessage({ t: 'pointer', x: 50, y: 45, scroll: { x: 0, y: 0 } });
     await until('the pointer near the top offers the start instead', () => q(start) !== null && q(end) === null);
 

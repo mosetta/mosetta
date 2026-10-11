@@ -275,54 +275,79 @@ a.canvas-view__action {
   outline-offset: -1px;
 }
 
-/* GHOSTS — the places a block may go, drawn as the room it would take: a strip above or below the
-   selected block (beside it, when its neighbours stand side by side), or inside an empty slot of
-   it. Green, not the blue of hover and selection: those point at blocks that are already there,
-   this one adds one. Islands of interactivity in a layer that otherwise lets everything through,
-   and over the outlines — a place under the pointer wins over the selection. */
+/* GHOSTS — the places a block may go, as green tabs cut from the same sheet as the selection's
+   frame and tags: on top a segment of the corner strip (the strip's own rounding applies), below a
+   tab hanging from the bottom edge, left and right tabs on those edges; a free tag of its own inside
+   an empty slot or at the page's ends. Green, not the blue of the selection: those point at a block
+   that is there, this one adds one. */
 .canvas-view__ghost {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 3;
   display: flex;
-  overflow: hidden;
+  flex: none;
   box-sizing: border-box;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 0 8px;
-  border: 1px dashed #10b981;
-  border-radius: 4px;
-  background: rgb(16 185 129 / 14%);
-  color: #047857;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 0;
+  background: #059669;
+  color: #ffffff;
   font: var(--mosetta-wb-font-xs)/16px ui-sans-serif, system-ui, sans-serif;
   white-space: nowrap;
   cursor: pointer;
   pointer-events: auto;
 }
 
-.canvas-view__ghost:hover,
-.canvas-view__ghost--active {
-  border-style: solid;
-  background: rgb(16 185 129 / 28%);
-  color: #065f46;
-}
-
-/* beside a block in a row: a column of its own, too narrow for words — the tooltip carries them */
-.canvas-view__ghost--row {
-  flex-direction: column;
-  padding: 0;
+.canvas-view__ghost:hover {
+  background: #047857;
 }
 
 .canvas-view__ghost-plus {
-  font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
-.canvas-view__ghost-words {
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* free: a tag standing on its own over the page */
+.canvas-view__ghost--free {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  border-radius: 3px;
+}
+
+/* the side tabs: as tall as the block, up to a few lines, a "+" on the edge */
+.canvas-view__ghost--left,
+.canvas-view__ghost--right {
+  width: 18px;
+  padding: 0;
+}
+
+.canvas-view__ghost--left {
+  border-radius: 3px 0 0 3px;
+}
+
+.canvas-view__ghost--right {
+  border-radius: 0 3px 3px 0;
+}
+
+/* where the side tabs hang: off the block's left or right edge, halfway down */
+.canvas-view__edge {
+  position: absolute;
+  top: 50%;
+  display: flex;
+  transform: translateY(-50%);
+}
+
+.canvas-view__edge--left {
+  right: 100%;
+}
+
+.canvas-view__edge--right {
+  left: 100%;
+}
+
+/* the outline steps forward while its ghost is pointed at — the tooltip of a side tab must read */
+.canvas-view__outline:has(.canvas-view__ghost:hover) {
+  z-index: 4;
 }
 
 /* THE LANDING SPACE: the very spot a picked block goes — room the preview made for it, framed in
@@ -460,6 +485,15 @@ a.canvas-view__action {
   width: 11px;
   height: 11px;
   margin: auto;
+}
+
+/* the bottom strip: the top one's twin, hanging from the bottom edge under the same corner */
+.canvas-view__corner.canvas-view__corner--bottom {
+  top: 100%;
+}
+
+.canvas-view__corner.canvas-view__corner--bottom > * {
+  border-radius: 0 0 3px 3px;
 }
 
 /* A tooltip has to be readable, and this one hangs over the block, where the insertion control

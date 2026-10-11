@@ -17,6 +17,7 @@
 import { defineComponentModule, markInternalModule } from '@mosetta/react';
 import { useComponent, useIsPreviewMode } from '@mosetta/react';
 import { RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { ReactNode } from 'react';
 import { DEFAULT_SLOT, editingSessionHubOf, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc, unitOf } from '@mosetta/content';
 import type { ContentKind } from '@mosetta/content';
 import { useServerAction } from '@mosetta/react/server-action';
@@ -39,7 +40,7 @@ import { InsertPopover } from './insertPopover';
 import { TooltipHost } from '../content/tooltips';
 import { placePopover } from './popoverPlacement';
 import { outOfSight, scrollWatch } from './scrollWatch';
-import { axisAmong, GHOST_GAP, GHOST_SIZE, ghostBeside, type TAxis } from './ghosts';
+import { axisAmong, TAG_HEIGHT, type TAxis } from './ghosts';
 import { readPopoverSize, writePopoverSize, type IPopoverSize } from './popoverSize';
 import { ensureSettingsPanels } from '../content/nodeSettings';
 import { useDi, useDiOptional } from '@mosetta/react';
@@ -350,7 +351,7 @@ function usePreviewLink(
 // an "inspector box" — select (blue), pick (yellow — EVERY picked element wears it, the branch
 // root thick and the covered ones thin), and the hover twins. The green "child box" is not here:
 // that name belongs to the container frame an insert lights up (TargetFrame below).
-function Outline({ box, kind, label, size, onSettings, settingsOpen, onRemove, within }: {
+function Outline({ box, kind, label, size, onSettings, settingsOpen, onRemove, within, ghost }: {
   box: INodeBox;
   kind: 'hover' | 'select' | 'hover-pick' | 'pick' | 'pick-covered';
   /** the block's name — dropped on a block too short to carry it without covering itself */
@@ -363,6 +364,12 @@ function Outline({ box, kind, label, size, onSettings, settingsOpen, onRemove, w
   onRemove?: () => void;
   /** the page's viewport: a block wider than it keeps its tags INSIDE, where they can be read */
   within?: { readonly width: number };
+  /**
+   * The place next to the block, GLUED to its frame as if cut from one sheet with it: on top it is
+   * a segment of the corner strip, beside the size tag; below, a tab hanging from the bottom edge
+   * where the strip stands above; left and right, tabs on those edges.
+   */
+  ghost?: { readonly place: 'top' | 'bottom' | 'left' | 'right'; readonly node: ReactNode };
 }) {
   // a block that runs past the page's edges (a full-bleed band, an overflowing root) would carry
   // its corner tags out of sight with it — they stay at the visible edge instead
@@ -377,6 +384,7 @@ function Outline({ box, kind, label, size, onSettings, settingsOpen, onRemove, w
     setCornerWidth((prev) => (Math.abs(prev - width) < 1 ? prev : width));
   });
   const cornerFromLeft = cornerWidth > box.width && box.x + box.width - pastRight - cornerWidth < 0;
+  const cornerStyle = cornerFromLeft ? { left: `${pastLeft}px`, right: 'auto' } : pastRight ? { right: `${pastRight}px` } : undefined;
   return (
     <div className={`canvas-view__outline canvas-view__outline--${kind}`}
          data-test-id={`inspector-${kind === 'pick-covered' ? 'pick' : kind}-box`}
@@ -393,12 +401,11 @@ function Outline({ box, kind, label, size, onSettings, settingsOpen, onRemove, w
         <div ref={cornerRef}
              className="canvas-view__corner"
              data-outline-corner={box.id}
-             style={cornerFromLeft ? { left: `${pastLeft}px`, right: 'auto' } : pastRight ? { right: `${pastRight}px` } : undefined}>
-          <span className="canvas-view__tag canvas-view__tag--size"
-                data-test-id="inspector-size-tip"
-                data-outline-size>{Math.round(box.width)}×{Math.round(box.height)}</span>
+             style={cornerStyle}>
+          {ghost?.place === 'top' ? ghost.node : null}
           {/* the settings wait behind this: open, they would cover the very page one is looking at
-              to decide where the next block goes */}
+              to decide where the next block goes. Left of the size — the delete button stays at
+              the far end, alone, where a click meant for the settings cannot land on it */}
           {onSettings ? (
             <button type="button"
                     className={`canvas-view__tag-action canvas-view__tag-action--settings${settingsOpen ? ' canvas-view__tag-action--on' : ''}`}
@@ -430,6 +437,9 @@ function Outline({ box, kind, label, size, onSettings, settingsOpen, onRemove, w
               </svg>
             </button>
           ) : null}
+          <span className="canvas-view__tag canvas-view__tag--size"
+                data-test-id="inspector-size-tip"
+                data-outline-size>{Math.round(box.width)}×{Math.round(box.height)}</span>
           {onRemove ? (
             <button type="button"
                     className="canvas-view__tag-action"
@@ -448,6 +458,13 @@ function Outline({ box, kind, label, size, onSettings, settingsOpen, onRemove, w
             </button>
           ) : null}
         </div>
+      ) : null}
+      {ghost?.place === 'bottom' ? (
+        <div className="canvas-view__corner canvas-view__corner--bottom"
+             style={cornerStyle}>{ghost.node}</div>
+      ) : null}
+      {ghost?.place === 'left' || ghost?.place === 'right' ? (
+        <div className={`canvas-view__edge canvas-view__edge--${ghost.place}`}>{ghost.node}</div>
       ) : null}
     </div>
   );
@@ -526,15 +543,22 @@ interface IAddPoint {
 
 
 /**
- * A place offered on screen as a GHOST: a green strip standing where the new block would go — above
- * or below the selected block when its neighbours stand one under another, left or right of it when
- * they stand side by side; inside an empty slot of it. A "+" in a corner said nothing to authors:
- * a ghost is the shape of the answer.
+ * A place offered on screen as a GHOST: a green tab with the place's words. Next to the selected
+ * block it is GLUED to the block's frame — on top a segment of the corner strip beside the size,
+ * below a tab hanging from the bottom edge, left or right a tab on that edge (the neighbours stand
+ * side by side) — so frame, tags and ghost read as one piece. A "+" floating in a corner said
+ * nothing to authors; a tab on the edge it adds next to says where. Inside an empty slot of the
+ * block, or at the page's own ends, it is a tag of its own (`free`).
  */
+type TGhostPlace = 'top' | 'bottom' | 'left' | 'right' | 'free';
+
 interface IGhost {
   readonly point: IAddPoint;
-  readonly rect: IRect;
-  readonly axis: TAxis;
+  readonly place: TGhostPlace;
+  /** where a free ghost stands (its top-left corner) — the glued ones go wherever their frame is */
+  readonly at: { readonly x: number; readonly y: number } | null;
+  /** what it says on the tab — short: the frame it is glued to names the block */
+  readonly words: string;
   /**
    * Next to something — `start` or `end` of it: only the side the pointer is on is shown, both at
    * once crowd the block they are about. `inside` an empty slot: always shown.
@@ -542,39 +566,42 @@ interface IGhost {
   readonly side: 'start' | 'end' | 'inside';
 }
 
-/** a ghost this wide carries its words; a narrower one, its "+" and a tooltip */
-const GHOST_WORDS_MIN_WIDTH = 140;
+/** a side tab is at most this tall — a "+" on the edge, not a second frame along it */
+const SIDE_TAB_MAX_HEIGHT = 48;
 /** a block this short has no room for its name over its content — the size chip alone names it */
 const NAME_TAG_MIN_HEIGHT = 100;
 /** the insert popover's width — the search and a block's name with its provider */
 const INSERT_POPOVER_WIDTH = 320;
 
-/** a ghost: the place's words when it is wide enough to carry them, its "+" always */
-function Ghost({ ghost, active, onPick, onHover }: {
+/** a ghost's tab: a "+" and its words; on a side edge, too narrow for words — the tooltip has them */
+function GhostTab({ ghost, height, onPick, onHover }: {
   ghost: IGhost;
-  active: boolean;
+  /** a side tab's height — the block's, up to SIDE_TAB_MAX_HEIGHT */
+  height?: number;
   onPick: (at: IInsertionPoint) => void;
   onHover: (point: IAddPoint | null) => void;
 }) {
-  const { point, rect, axis } = ghost;
-  const words = `${point.title.charAt(0).toUpperCase()}${point.title.slice(1)}`;
-  const roomy = axis === 'column' && rect.width >= GHOST_WORDS_MIN_WIDTH;
+  const { point, place, at, words } = ghost;
+  const narrow = place === 'left' || place === 'right';
+  const style = place === 'free' && at
+    ? { transform: `translate(${at.x}px, ${at.y}px)` }
+    : narrow && height !== undefined ? { height: `${height}px` } : undefined;
   return (
     <button type="button"
-            className={`canvas-view__ghost canvas-view__ghost--${axis}${active ? ' canvas-view__ghost--active' : ''}`}
+            className={`canvas-view__ghost canvas-view__ghost--${place}`}
             data-test-id={point.testId}
             data-add-point={point.key}
             data-add-side={ghost.side}
-            data-add-active={active || undefined}
-            data-tooltip={roomy ? undefined : words}
+            data-add-place={place}
+            data-tooltip={narrow ? words : undefined}
             aria-label={point.title}
-            style={{ transform: `translate(${rect.x}px, ${rect.y}px)`, width: `${rect.width}px`, height: `${rect.height}px` }}
+            style={style}
             onPointerEnter={() => onHover(point)}
             onPointerLeave={() => onHover(null)}
             onClick={() => onPick(point.at)}>
       <span className="canvas-view__ghost-plus"
             aria-hidden="true">+</span>
-      {roomy ? <span className="canvas-view__ghost-words">{words}</span> : null}
+      {narrow ? null : <span className="canvas-view__ghost-words">{words}</span>}
     </button>
   );
 }
@@ -1354,56 +1381,40 @@ function Canvas() {
       const declared = liveSlots.find((s) => s.ownerId === parentId && s.slot === slotName);
       return !declared || hasRoom(declared); // the root's slot is never declared — assume room
     };
-    // the page's own places span the PAGE: the row belongs to it, and a ghost as wide as the narrow
-    // block that happens to stand there would say the new one lands in that block's column
-    const pageSpan = viewport ? { x: 0, width: viewport.width } : null;
+    const capitalized = (title: string) => `${title.charAt(0).toUpperCase()}${title.slice(1)}`;
 
     if (!selectedId || selectedId === doc.id) {
       const children = doc.children ?? [];
       const drawn = children.map((child) => byId.get(child.id)).filter((box) => box !== undefined);
       if (!drawn.length) {
-        // nothing on the page yet: one ghost across the top of it
-        return [{
-          point: pointAt(doc.id, DEFAULT_SLOT, 0, 'add the first block', 'inspector-add-child-after-button', { of: 'page' }),
-          rect: { x: 8, y: 8, width: Math.max(GHOST_WORDS_MIN_WIDTH, (viewport?.width ?? 400) - 16), height: GHOST_SIZE + 16 },
-          axis: 'column',
-          side: 'inside',
-        }];
+        // nothing on the page yet: one ghost at the top of it
+        const first = pointAt(doc.id, DEFAULT_SLOT, 0, 'add the first block', 'inspector-add-child-after-button', { of: 'page' });
+        return [{ point: first, place: 'free', at: { x: 8, y: 8 }, words: capitalized(first.title), side: 'inside' }];
       }
+      // the page's own ends: a tag on the top edge of its first block, one hanging from its last
       const first = drawn[0];
       const last = drawn[drawn.length - 1];
+      const start = pointAt(doc.id, DEFAULT_SLOT, 0, `add above ${nameOf(children[0].id)}`, 'inspector-add-child-before-button', { of: 'page' });
+      const end = pointAt(doc.id, DEFAULT_SLOT, children.length, `add below ${nameOf(children[children.length - 1].id)}`, 'inspector-add-child-after-button', { of: 'page' });
       return [
-        {
-          point: pointAt(doc.id, DEFAULT_SLOT, 0, `add above ${nameOf(children[0].id)}`, 'inspector-add-child-before-button', { of: 'page' }),
-          rect: { ...ghostBeside(first, 'column', 'start', pageSpan), y: Math.max(0, first.y - GHOST_SIZE - GHOST_GAP) },
-          axis: 'column',
-          side: 'start',
-        },
-        {
-          point: pointAt(doc.id, DEFAULT_SLOT, children.length, `add below ${nameOf(children[children.length - 1].id)}`, 'inspector-add-child-after-button', { of: 'page' }),
-          rect: ghostBeside(last, 'column', 'end', pageSpan),
-          axis: 'column',
-          side: 'end',
-        },
+        { point: start, place: 'free', at: { x: first.x, y: Math.max(0, first.y - TAG_HEIGHT) }, words: capitalized(start.title), side: 'start' },
+        { point: end, place: 'free', at: { x: last.x, y: last.y + last.height }, words: capitalized(end.title), side: 'end' },
       ];
     }
 
     const found: IGhost[] = [];
-    // inside the selected block: a ghost in each EMPTY slot, standing where the marker stands —
-    // the very point the block would land at — across the container
+    // inside the selected block: a tag in each EMPTY slot, in the top-left corner of its container
+    // (where its resting outline is) — or at its marker, the very point a block would land at
     for (const slot of liveSlots.filter((s) => s.ownerId === selectedId && hasRoom(s) && s.filled === 0)) {
       const area = drawableArea(slot);
       const inside = slotLabel(nameOf(slot.ownerId), slot.slot); // the same name the frame wears
-      const y = area ? Math.min(Math.max(slot.y, area.y), Math.max(area.y, area.y + area.height - GHOST_SIZE)) : slot.y;
-      found.push({
-        point: pointAt(slot.ownerId, slot.slot, 0, `add into ${inside}`, 'inspector-add-child-after-button'),
-        rect: { x: area?.x ?? slot.x, y, width: area ? area.width : GHOST_WORDS_MIN_WIDTH, height: GHOST_SIZE },
-        axis: 'column',
-        side: 'inside',
-      });
+      const into = pointAt(slot.ownerId, slot.slot, 0, `add into ${inside}`, 'inspector-add-child-after-button');
+      found.push({ point: into, place: 'free', at: area ? { x: area.x, y: area.y } : { x: slot.x, y: slot.y }, words: capitalized(into.title), side: 'inside' });
     }
 
-    // …and next to it: the parent's slot, at the selected block's own position and just after it
+    // …and next to it, glued to its frame: the parent's slot, at the block's own position and just
+    // after it, on the edges its neighbours say (one under another — top and bottom; side by side —
+    // left and right)
     const parent = parentOfNode(doc, selectedId);
     const box = byId.get(selectedId);
     if (parent && box) {
@@ -1411,36 +1422,17 @@ function Canvas() {
       const siblings = (parent.children ?? []).filter((child) => (child.slot ?? DEFAULT_SLOT) === slotName);
       const index = siblings.findIndex((child) => child.id === selectedId);
       if (index >= 0 && roomIn(parent.id, slotName)) {
-        const siblingBoxes = siblings.map((child) => byId.get(child.id));
-        const axis = axisAmong(siblingBoxes, index);
-        const intoPage = parent.id === doc.id;
-        const container = intoPage ? undefined : liveSlots.find((s) => s.ownerId === parent.id && s.slot === slotName);
-        const area = container ? drawableArea(container) : null;
-        // a container that draws no box of its own (`display: contents`, a layout's outlet) still
-        // has a column: as wide as the blocks in it reach
-        const drawn = siblingBoxes.filter((sibling) => sibling !== undefined);
-        const reach = drawn.length
-          ? { x: Math.min(...drawn.map((b) => b.x)), width: Math.max(...drawn.map((b) => b.x + b.width)) - Math.min(...drawn.map((b) => b.x)) }
-          : null;
-        const span = intoPage ? pageSpan : area ? { x: area.x, width: area.width } : reach;
-        const target: TAddTarget = intoPage ? { of: 'page' } : { of: 'container' };
+        const row = axisAmong(siblings.map((child) => byId.get(child.id)), index) === 'row';
+        const target: TAddTarget = parent.id === doc.id ? { of: 'page' } : { of: 'container' };
         const name = nameOf(selectedId);
-        found.push({
-          point: pointAt(parent.id, slotName, index, `add before ${name}`, 'inspector-add-before-button', target),
-          rect: ghostBeside(box, axis, 'start', span),
-          axis,
-          side: 'start',
-        });
-        found.push({
-          point: pointAt(parent.id, slotName, index + 1, `add after ${name}`, 'inspector-add-after-button', target),
-          rect: ghostBeside(box, axis, 'end', span),
-          axis,
-          side: 'end',
-        });
+        const before = pointAt(parent.id, slotName, index, `add before ${name}`, 'inspector-add-before-button', target);
+        const after = pointAt(parent.id, slotName, index + 1, `add after ${name}`, 'inspector-add-after-button', target);
+        found.push({ point: before, place: row ? 'left' : 'top', at: null, words: row ? capitalized(before.title) : 'Add above', side: 'start' });
+        found.push({ point: after, place: row ? 'right' : 'bottom', at: null, words: row ? capitalized(after.title) : 'Add below', side: 'end' });
       }
     }
     return found;
-  }, [state.doc, state.revision, selectedId, liveSlots, byId, viewport]);
+  }, [state.doc, state.revision, selectedId, liveSlots, byId]);
 
   // what the pointer's side is read against: the selected block — or the page, its blocks' span
   const sideGhost = ghosts.find((ghost) => ghost.side !== 'inside');
@@ -1453,10 +1445,13 @@ function Canvas() {
       : pageBlocks.length
         ? { x: 0, y: pageBlocks[0].y, width: viewport?.width ?? 0, height: pageBlocks[pageBlocks.length - 1].y + pageBlocks[pageBlocks.length - 1].height - pageBlocks[0].y }
         : null,
-    axis: sideGhost?.axis ?? 'column',
+    axis: sideGhost?.place === 'left' || sideGhost?.place === 'right' ? 'row' : 'column',
   };
-  // on screen: what is inside always, of the two sides only the pointer's
+  // on screen: what is inside always, of the two sides only the pointer's — the glued one goes
+  // onto the selection's frame, the free ones stand on their own
   const shownGhosts = ghosts.filter((ghost) => ghost.side === 'inside' || (ghost.side === 'end') === pointerAtEnd);
+  const gluedGhost = shownGhosts.find((ghost) => ghost.place !== 'free');
+  const freeGhosts = shownGhosts.filter((ghost) => ghost.place === 'free');
 
   // the picked place is found among ALL the ghosts, both sides — the pointer wandering to the other
   // half while the picker is open must not lose the place it named
@@ -1468,10 +1463,12 @@ function Canvas() {
   const marked = pickedAdd ?? (point ? null : hovered);
   const markedRect = marked ? rectOf(marked) : null;
   // the insert popover stands beside the place: the room made for the block once the preview has
-  // made it, the ghost that was pressed until then
+  // made it — until then the block whose ghost was pressed, or the free tag itself
   const insertPlacement = (() => {
     if (!point) return null;
-    const anchor = landingBox ?? pickedGhost?.rect ?? null;
+    const anchor = landingBox
+      ?? (pickedGhost?.place !== 'free' ? selectedBox : undefined)
+      ?? (pickedGhost?.at ? { ...pickedGhost.at, width: INSERT_POPOVER_WIDTH / 2, height: TAG_HEIGHT } : null);
     return placePopover(anchor, stageSize, { top: 44, width: INSERT_POPOVER_WIDTH, minHeight: 260 });
   })();
 
@@ -1665,17 +1662,23 @@ function Canvas() {
                                ? undefined // the page's settings live behind the bar's button
                                : () => setSettingsShown((shown) => !shown)}
                              settingsOpen={settingsShown}
+                             // the ghosts belong to the insert flow — the yellow mode holds the floor
+                             ghost={gluedGhost && gluedGhost.place !== 'free' && pickedBoxes.length === 0 ? {
+                               place: gluedGhost.place,
+                               node: <GhostTab ghost={gluedGhost}
+                                               height={Math.min(selectedBox.height, SIDE_TAB_MAX_HEIGHT)}
+                                               onPick={pickPlace}
+                                               onHover={setHoveredAdd} />,
+                             } : undefined}
                              onRemove={selectedBox.id === state.doc.id || state.revision != null
                                ? undefined // no page without its root; no removals in a read-only view
                                : () => session.removeNode(selectedBox.id)} />
                   ) : null}
-                  {/* the ghosts belong to the insert flow — the yellow mode holds the floor */}
-                  {pickedBoxes.length === 0 && shownGhosts.map((ghost) => (
-                    <Ghost key={ghost.point.key}
-                           ghost={ghost}
-                           active={isChosen(ghost.point.at)}
-                           onPick={pickPlace}
-                           onHover={setHoveredAdd} />
+                  {pickedBoxes.length === 0 && freeGhosts.map((ghost) => (
+                    <GhostTab key={ghost.point.key}
+                              ghost={ghost}
+                              onPick={pickPlace}
+                              onHover={setHoveredAdd} />
                   ))}
                 </>
               ) : null}
