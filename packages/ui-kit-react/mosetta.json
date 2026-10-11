@@ -1,4 +1,8 @@
 {
   "type": "library",
-  "namespace": "mosetta-ui"
+  "namespace": "mosetta-ui",
+  "title": "UI kit",
+  "description": "The everyday blocks of a page: text, headings, images and video, buttons and links, lists and tables, cards, sections and columns, themes.",
+  "icon": "./assets/icon.svg",
+  "cover": "./assets/cover.svg"
 }

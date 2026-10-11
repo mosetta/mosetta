@@ -6,6 +6,7 @@
 import {
   ContentKind,
   ICatalogEntry,
+  IDistributionEntry,
   IContentMeta,
   IDraftSummary,
   ILoadedContent,
@@ -127,5 +128,5 @@ export const deletePageToken = new ServerActionToken<
 // ---- catalog ----
 export const listComponentsToken = new ServerActionToken<
   { types?: string[] },
-  ContentActionResult<{ components: ICatalogEntry[] }>
+  ContentActionResult<{ components: ICatalogEntry[]; distributions?: IDistributionEntry[] }>
 >({ actionName: 'listComponents', serverModuleName: 'content', tags: ['catalog'] });

@@ -3,6 +3,11 @@
   "version": "0.0.1",
   "license": "MIT",
   "description": "mosetta-i18n distributive: the i18n block — a page's words in every language it serves. Other blocks' settings reference its values; it reads the request's language, ships visitors only theirs, and translates the missing ones through the host's translator.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/i18n-kit"
+  },
   "exports": {
     ".": "./mosetta.json"
   },

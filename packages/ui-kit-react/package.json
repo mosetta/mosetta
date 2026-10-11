@@ -2,6 +2,11 @@
   "name": "@mosetta/ui-kit-react",
   "version": "0.0.1",
   "description": "mosetta-ui distributive (react component kit): declarative protocol modules over @mosetta/ui + the dock layout module (dockview)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/ui-kit-react"
+  },
   "license": "MIT",
   "exports": {
     ".": "./mosetta.json"

@@ -249,6 +249,25 @@ export interface IModuleDescriptor {
 export interface ICatalogEntry extends IModuleDescriptor {
   /** a paired `editor`-facet module (same namespace+name+version) exists → the editor has a settings form */
   readonly hasEditor: boolean;
+  /** the block's icon (`<name>.icon.svg` beside its module), where it can be fetched; absent — none */
+  readonly iconUrl?: string;
+}
+
+/**
+ * A DISTRIBUTION as its catalog entity describes it (`mosetta.json` of its package): what it is
+ * called, what it brings, its pictures, where its source lives. `internal` — a tool's own (the
+ * editor): no blocks for authors.
+ */
+export interface IDistributionEntry {
+  readonly id: string;
+  readonly namespace: string;
+  readonly version: string;
+  readonly title: string;
+  readonly description?: string;
+  readonly source?: string;
+  readonly iconUrl?: string;
+  readonly coverUrl?: string;
+  readonly internal?: boolean;
 }
 
 // Validation primitives shared by the zod factories and any plain-JS consumer (the node provider).

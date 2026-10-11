@@ -170,6 +170,18 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
     }
     writeJs(`${PUB}/modules/${r.full}/${r.full}.js`, r.jsCode, r.map);
     r.descriptor.integrity = sriOf(`${PUB}/modules/${r.full}/${r.full}.js`);
+    // a block's ICON: `<name>.icon.svg` beside its module — shipped in the module's folder under a
+    // name of its content (a new icon is a new name: no cache keeps the old one) and named by the
+    // descriptor; the pickers show it
+    if (m.type === 'component') {
+      const iconFile = path.join(path.dirname(m.file), `${m.name}.icon.svg`);
+      watchFiles.add(iconFile);
+      if (fileSystem.exists(iconFile)) {
+        const icon = fileSystem.readFile(iconFile);
+        r.descriptor.icon = `${r.full}.icon.${contentHash(icon)}.svg`;
+        out.set(`${PUB}/modules/${r.full}/${r.descriptor.icon}`, icon);
+      }
+    }
     out.set(`${PUB}/modules/${r.full}/${r.full}.json`, JSON.stringify(r.descriptor, null, 2));
     if (r.css) out.set(`${PUB}/modules/${r.full}/${r.full}.css`, r.css);
     if (m.type === 'script') out.set(`${PUB}/modules/${r.full}/system.js`, loaderJs);
@@ -267,6 +279,31 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
     entityDescriptors.push(cssDescriptor);
     watchFiles.add(s.file);
     depRows.push({ specifier: `${s.specifier} (css)`, version: s.version, bytes: css.length });
+  }
+
+  // 3c) DISTRIBUTIONS name themselves: one entity per root that brings blocks or prefabs — its
+  // title, description, icon, cover and where its source lives. The descriptor is the root's
+  // mosetta.json; the description falls back to package.json's, the source to its `repository`
+  // (url + directory). Files ship in the entity's folder under names of their content.
+  for (const r of roots) {
+    // the APP's own prefabs are its site's content (the picker's "prefabs of this site"), not a
+    // distribution: the app counts only for blocks of its own
+    const brings = mods.some((m) => m.namespace === r.namespace)
+      || (r.dir !== root && discoverPrefabsIn(fileSystem, r.dir, () => {}).length > 0);
+    if (!brings) continue;
+    const descriptor = distributionDescriptor(fileSystem, r, (key, file) => {
+      watchFiles.add(file);
+      if (!fileSystem.exists(file)) {
+        log(`  ! ${r.namespace}: its ${key} ${path.relative(r.dir, file)} is not there — skipped`);
+        return null;
+      }
+      const bytes = fileSystem.readFile(file);
+      const name = `${key}.${contentHash(bytes)}${path.extname(file)}`;
+      out.set(`${PUB}/modules/${fullModuleName({ namespace: r.namespace, type: 'distribution', name: r.namespace, version: r.version })}/${name}`, bytes);
+      return name;
+    });
+    out.set(`${PUB}/modules/${descriptor.id}/${descriptor.id}.json`, JSON.stringify(descriptor, null, 2));
+    entityDescriptors.push(descriptor);
   }
 
   // 4) manifests + prefabs (namespaces.json is dead — namespaces derive from the catalog).
@@ -384,4 +421,52 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
     dependencies: depRows,
   };
   return { fs: out, prefabs, pages, watchFiles: [...watchFiles], watchDirs, report };
+}
+
+/** a short name of some bytes' content — what makes a shipped file's name change with it */
+function contentHash(bytes) {
+  return crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 10);
+}
+
+/** a GitHub-like repository field (`git+https://github.com/o/r.git` + directory) as a link to the folder */
+export function sourceLinkOf(repository) {
+  const url = typeof repository === 'string' ? repository : repository?.url;
+  if (typeof url !== 'string') return null;
+  const base = url.replace(/^git\+/, '').replace(/\.git$/, '').replace(/^git@github\.com:/, 'https://github.com/');
+  if (!/^https?:\/\//.test(base)) return null;
+  const directory = typeof repository === 'object' && typeof repository.directory === 'string' ? repository.directory.replace(/^\/+|\/+$/g, '') : '';
+  return directory ? `${base}/tree/HEAD/${directory}` : base;
+}
+
+/**
+ * A distribution's catalog entity: what it calls itself, from its mosetta.json (title,
+ * description, icon, cover, source) with package.json behind the description and the source.
+ * `ship(key, file)` puts a file into the entity's folder and answers its shipped name (null: none).
+ */
+export function distributionDescriptor(fileSystem, root, ship) {
+  const cfg = readConfig(fileSystem, root.dir);
+  let pkg = {};
+  try {
+    pkg = fileSystem.readJson(path.join(root.dir, 'package.json'));
+  } catch { /* a root without package.json names no description or source */ }
+  const text = (value) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
+  const files = {};
+  for (const key of ['icon', 'cover']) {
+    if (typeof cfg[key] !== 'string') continue;
+    const name = ship(key, path.join(root.dir, cfg[key]));
+    if (name) files[key] = name;
+  }
+  const descriptor = {
+    id: fullModuleName({ namespace: root.namespace, type: 'distribution', name: root.namespace, version: root.version }),
+    reference: { namespace: root.namespace, name: root.namespace, type: 'distribution', version: root.version },
+    assets: [],
+    dependencies: [],
+    title: text(cfg.title) ?? root.namespace,
+    // a tool's own distribution (the editor): carries no blocks for authors — no card, no switch
+    ...(cfg.internal === true ? { internal: true } : {}),
+    ...(text(cfg.description) ?? text(pkg.description) ? { description: text(cfg.description) ?? text(pkg.description) } : {}),
+    ...(text(cfg.source) ?? sourceLinkOf(pkg.repository) ? { source: text(cfg.source) ?? sourceLinkOf(pkg.repository) } : {}),
+    ...files,
+  };
+  return descriptor;
 }

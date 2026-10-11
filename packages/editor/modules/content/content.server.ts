@@ -12,6 +12,7 @@ import {
   createContentSchemas,
   DevContentTransport,
   ICatalogEntry,
+  IDistributionEntry,
   IModuleDescriptor,
   IModuleTreeNodeDoc,
   ILoadedContent,
@@ -85,6 +86,11 @@ class CatalogService {
     return (await res.json()) as IModuleDescriptor[];
   }
 
+  /** where a file of an entity's folder is fetched — beside the entity's own artifact */
+  private fileUrl(id: string, file: unknown): string | undefined {
+    return typeof file === 'string' && file ? `${this.base}modules/${id}/${file}` : undefined;
+  }
+
   /** palette entries: requested types (default: components), each paired with its editor facet */
   async entries(types?: string[]): Promise<ICatalogEntry[]> {
     const all = await this.descriptors();
@@ -92,7 +98,33 @@ class CatalogService {
     const wanted = new Set(types && types.length ? types : ['component']);
     return all
       .filter((d) => wanted.has(d.reference.type))
-      .map((d) => ({ ...d, hasEditor: editors.has(facetKey(d)) }));
+      .map((d) => {
+        const iconUrl = this.fileUrl(d.id, (d as { icon?: unknown }).icon);
+        return { ...d, hasEditor: editors.has(facetKey(d)), ...(iconUrl ? { iconUrl } : {}) };
+      });
+  }
+
+  /** the distributions the catalog describes — what each calls itself and its pictures */
+  async distributions(): Promise<IDistributionEntry[]> {
+    return (await this.descriptors())
+      .filter((d) => d.reference.type === 'distribution')
+      .map((d) => {
+        const own = d as unknown as { title?: unknown; description?: unknown; source?: unknown; icon?: unknown; cover?: unknown; internal?: unknown };
+        const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
+        const iconUrl = this.fileUrl(d.id, own.icon);
+        const coverUrl = this.fileUrl(d.id, own.cover);
+        return {
+          id: d.id,
+          namespace: d.reference.namespace,
+          version: d.reference.version,
+          title: text(own.title) ?? d.reference.namespace,
+          ...(text(own.description) ? { description: text(own.description) } : {}),
+          ...(text(own.source) ? { source: text(own.source) } : {}),
+          ...(iconUrl ? { iconUrl } : {}),
+          ...(coverUrl ? { coverUrl } : {}),
+          ...(own.internal === true ? { internal: true } : {}),
+        };
+      });
   }
 
   async knownReferences(): Promise<Set<string>> {
@@ -466,7 +498,7 @@ class DeletePageAction extends ContentAction<TNameInput, {}> {
 // ---- catalog ----
 
 @DiServerAction(listComponentsToken)
-class ListComponentsAction extends ContentAction<{ types?: string[] }, { components: ICatalogEntry[] }> {
+class ListComponentsAction extends ContentAction<{ types?: string[] }, { components: ICatalogEntry[]; distributions: IDistributionEntry[] }> {
   constructor(@DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService) {
     super();
   }
@@ -476,7 +508,8 @@ class ListComponentsAction extends ContentAction<{ types?: string[] }, { compone
   }
 
   protected async run({ types }: { types?: string[] }) {
-    return { components: await this.catalog.entries(types) };
+    const [components, distributions] = await Promise.all([this.catalog.entries(types), this.catalog.distributions()]);
+    return { components, distributions };
   }
 }
 

@@ -11,6 +11,8 @@
 // - a pick INSERTS at the picked place: a block's module is loaded through the holder to seed its
 //   settings from defaultSettings() (copy-on-insert — the runtime never merges settings);
 // - holding a row shows the block in a preview bubble (componentPreview.tsx);
+// - a row wears its block's ICON, a branch its distribution's icon and name (ADR-0059): a shape
+//   and a colour are found before a word is read;
 // - the blocks inserted LAST lead the list (Recently used, five of them): the same few blocks —
 //   an image, a text — are what one reaches for again and again. Kept in this browser, per site.
 import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
@@ -20,6 +22,7 @@ import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/client';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { EditingSession, ICatalogEntry, IInsertionPoint, prefabReference } from '@mosetta/content';
+import type { IDistributionEntry } from '@mosetta/content';
 import type { IModuleTreeNode } from '@mosetta/core';
 import { listComponentsToken } from './contentCommon';
 import { publishVocabulary } from './blockVocabulary';
@@ -91,6 +94,52 @@ function Lit({ text, match }: { text: string; match: IPathMatch | null }) {
   return <>{parts}</>;
 }
 
+const PrefabIcon = (
+  <svg viewBox="0 0 24 24"
+       aria-hidden="true">
+    <rect width="24"
+          height="24"
+          rx="6"
+          fill="#7c3aed" />
+    <path d="M6 7.5h12v4H6zM6 14h5v3.5H6zM13 14h5v3.5h-5z"
+          fill="none"
+          stroke="#fff"
+          strokeWidth="1.6"
+          strokeLinejoin="round" />
+  </svg>
+);
+
+/** a row's picture: the block's own icon, the prefab mark, or its initial on a quiet tile */
+function BlockIcon({ item }: { item: IPickItem }) {
+  if (item.kind === 'prefab') return <span className="block-picker__icon">{PrefabIcon}</span>;
+  const url = item.component?.iconUrl;
+  return url ? (
+    <img className="block-picker__icon"
+         src={url}
+         alt=""
+         loading="lazy"
+         draggable={false} />
+  ) : (
+    <span className="block-picker__icon block-picker__icon--initial"
+          aria-hidden="true">{item.label.slice(0, 1).toUpperCase()}</span>
+  );
+}
+
+/** a branch's words: its distribution's icon and title (its namespace and version beside), or the raw name */
+function BranchTitle({ branch, distribution }: { branch: string; distribution: IDistributionEntry | undefined }) {
+  if (!distribution) return <>{branch}</>;
+  return (
+    <>
+      {distribution.iconUrl ? <img className="block-picker__branch-icon"
+                                   src={distribution.iconUrl}
+                                   alt=""
+                                   draggable={false} /> : null}
+      <span>{distribution.title}</span>
+      <span className="block-picker__branch-id">{branch}</span>
+    </>
+  );
+}
+
 export interface IBlockPickerProps {
   readonly session: EditingSession;
   /** the place a pick inserts into; null — the rows only show, there is nowhere to put a block */
@@ -131,6 +180,11 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
 
   const components: readonly ICatalogEntry[] = specimen
     ?? (catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.components : []);
+  // what each provider calls itself — a branch shows its icon and title instead of its namespace
+  const distributions: readonly IDistributionEntry[] = !specimen && catalog.isSuccess() && catalog.serverData.ok
+    ? catalog.serverData.distributions ?? []
+    : [];
+  const distributionOf = (branch: string) => distributions.find((d) => `${d.namespace}@${d.version}` === branch);
 
   const items = useMemo((): IPickItem[] => [
     ...(specimen || editingPrefab || !project.namespace ? [] : project.prefabs.map((prefab): IPickItem => ({
@@ -266,6 +320,7 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
           }}
           onMouseLeave={dropPreview}
           onClick={point ? () => void pick(item) : undefined}>
+        <BlockIcon item={item} />
         <span className="block-picker__name"><Lit text={item.label}
                                                   match={match} /></span>
         {searching ? <span className="block-picker__branch-tag">{item.branch}</span> : null}
@@ -337,7 +392,8 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
                         strokeWidth="1.6" />
                 </svg>
               </span>
-              {branch}
+              <BranchTitle branch={branch}
+                           distribution={distributionOf(branch)} />
             </button>
             {!isCollapsed(branch) && (
               <ul className="block-picker__leaves">
