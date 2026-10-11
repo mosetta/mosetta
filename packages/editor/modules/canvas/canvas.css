@@ -530,6 +530,31 @@ a.canvas-view__action {
   background: #1e3a8a;
 }
 
+/* the settings asked for and their form still loading: the button turns while the card waits,
+   unseen, to appear whole where it stays (settingsPopover.tsx) */
+.canvas-view__tag-action--loading svg {
+  visibility: hidden;
+}
+
+.canvas-view__tag-action--loading::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 8px;
+  height: 8px;
+  margin: auto;
+  border: 1.5px solid rgb(255 255 255 / 35%);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: canvas-view-spin 0.7s linear infinite;
+}
+
+@keyframes canvas-view-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* The CANVAS TOOLS (providerChrome.tsx), unfolded by the cog of the bar: a column in the top-right
    corner of the stage, over the overlay — the page's settings and the blocks' standing controls
    (i18n's language, a theme's pick). The author's tools, not the page. */

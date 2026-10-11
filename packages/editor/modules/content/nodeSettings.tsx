@@ -415,6 +415,43 @@ function AutoBindToggle({ session, node }: { session: EditingSession; node: { id
   );
 }
 
+/** how long the form's markup must hold still to count as arrived — a part of it loading on its own would change it again */
+const FORM_SETTLE_MS = 150;
+/** a form that draws nothing — or very late — is shown as it is after this */
+const FORM_PATIENCE_MS = 4000;
+
+/**
+ * Whether the block's own form has ARRIVED in its element. Its module loads after the settings
+ * open, and until then the element is empty (the hosted root renders nothing around the tree):
+ * arrived is markup in it that held still a moment — or patience run out. The host marks the
+ * form `data-form-loading` until then; the canvas popover stays unseen meanwhile, so it does not
+ * show a half of itself in one place and the whole in another.
+ */
+function useFormArrived(host: RefObject<HTMLElement | null>): boolean {
+  const [arrived, setArrived] = useState(false);
+  useEffect(() => {
+    const element = host.current;
+    if (!element || arrived) return undefined;
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    const done = () => setArrived(true);
+    const look = () => {
+      if (settle !== undefined) clearTimeout(settle);
+      settle = element.childElementCount > 0 ? setTimeout(done, FORM_SETTLE_MS) : undefined;
+    };
+    const patience = setTimeout(done, FORM_PATIENCE_MS);
+    const view = element.ownerDocument.defaultView;
+    const watch = view?.MutationObserver ? new view.MutationObserver(look) : null;
+    watch?.observe(element, { subtree: true, childList: true, characterData: true });
+    look();
+    return () => {
+      clearTimeout(patience);
+      if (settle !== undefined) clearTimeout(settle);
+      watch?.disconnect();
+    };
+  }, [host, arrived]);
+  return arrived;
+}
+
 /** the block's own form, mounted, with the editor's reference pickers beside its fields */
 function HostedForm({ session, state, node, spec, header }: {
   session: EditingSession;
@@ -424,6 +461,7 @@ function HostedForm({ session, state, node, spec, header }: {
   header: ReactNode;
 }) {
   const { ref, failed } = useMountedTree(spec);
+  const arrived = useFormArrived(ref);
   const area = useRef<HTMLDivElement>(null);
   return (
     <>
@@ -435,7 +473,8 @@ function HostedForm({ session, state, node, spec, header }: {
         </Section>
       )}
       <div className="settings__form"
-           ref={area}>
+           ref={area}
+           data-form-loading={arrived || failed ? undefined : ''}>
         {/* the element the form's own application lives in — nothing of ours goes inside it; the
             pickers are its siblings, in the gutter to the right. What the form leaves unnamed is
             its main settings (settingsTabs.ts) */}
@@ -585,7 +624,10 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
       </Section>
     )
     : null;
-  if (!entry) return <div className="settings settings__hint">Loading the catalog…</div>;
+  if (!entry) {
+    return <div className="settings settings__hint"
+                data-form-loading="">Loading the catalog…</div>;
+  }
   if (!entry.hasEditor) {
     return (
       <div className="settings"

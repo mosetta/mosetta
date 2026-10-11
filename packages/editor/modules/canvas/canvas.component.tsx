@@ -353,7 +353,7 @@ function usePreviewLink(
 // an "inspector box" — select (blue), pick (yellow — EVERY picked element wears it, the branch
 // root thick and the covered ones thin), and the hover twins. The green "child box" is not here:
 // that name belongs to the container frame an insert lights up (TargetFrame below).
-function Outline({ box, kind, label, size, onSettings, settingsOpen, onRemove, within, ghost }: {
+function Outline({ box, kind, label, size, onSettings, settingsOpen, settingsLoading, onRemove, within, ghost }: {
   box: INodeBox;
   kind: 'hover' | 'select' | 'hover-pick' | 'pick' | 'pick-covered';
   /** the block's name — dropped on a block too short to carry it without covering itself */
@@ -362,6 +362,8 @@ function Outline({ box, kind, label, size, onSettings, settingsOpen, onRemove, w
   /** the block's settings, folded behind a button until asked for */
   onSettings?: () => void;
   settingsOpen?: boolean;
+  /** asked for and still loading: the button turns while the card waits unseen */
+  settingsLoading?: boolean;
   /** given for a block that may leave the page — the root may not, and gets no button */
   onRemove?: () => void;
   /** the page's viewport: a block wider than it keeps its tags INSIDE, where they can be read */
@@ -410,10 +412,11 @@ function Outline({ box, kind, label, size, onSettings, settingsOpen, onRemove, w
               the far end, alone, where a click meant for the settings cannot land on it */}
           {onSettings ? (
             <button type="button"
-                    className={`canvas-view__tag-action canvas-view__tag-action--settings${settingsOpen ? ' canvas-view__tag-action--on' : ''}`}
+                    className={`canvas-view__tag-action canvas-view__tag-action--settings${settingsOpen ? ' canvas-view__tag-action--on' : ''}${settingsLoading ? ' canvas-view__tag-action--loading' : ''}`}
                     data-test-id="inspector-settings-button"
                     data-action="node-settings"
-                    data-tooltip={settingsOpen ? 'Hide the block’s settings' : 'The block’s settings'}
+                    data-loading={settingsLoading || undefined}
+                    data-tooltip={settingsLoading ? 'Loading the block’s settings…' : settingsOpen ? 'Hide the block’s settings' : 'The block’s settings'}
                     aria-label={settingsOpen ? 'Hide the block’s settings' : 'The block’s settings'}
                     aria-pressed={settingsOpen ?? false}
                     onClick={onSettings}>
@@ -1225,6 +1228,9 @@ function Canvas() {
   // what the open form asks for — its height with room enough, a wide field in it
   const [popoverContent, setPopoverContent] = useState<IPopoverContent>({ height: 0, wide: false });
   const tellPopoverContent = useCallback((content: IPopoverContent) => setPopoverContent(content), []);
+  // the open settings' form still on its way — the popover waits unseen, the button turns
+  const [settingsLoading, setSettingsLoading] = useState(false);
+  const tellSettingsLoading = useCallback((loading: boolean) => setSettingsLoading(loading), []);
   // the PAGE's settings wait behind a button among the canvas tools: opening a draft selects its
   // root, and a popover docked over the page would hide the very controls one opens a draft to
   // use. Open for ONE document while its root stays selected — picking anything else closes them
@@ -1470,7 +1476,7 @@ function Canvas() {
   const gluedGhost = shownGhosts.find((ghost) => ghost.place !== 'free');
   // the popover lying under the block takes the bottom edge — the ghost below rides on the seam,
   // in the popover's head, still right under the block
-  const ghostOnSeam = showSettings && settingsSeam?.edge === 'top' && gluedGhost?.place === 'bottom' && pickedBoxes.length === 0 ? gluedGhost : undefined;
+  const ghostOnSeam = showSettings && !settingsLoading && settingsSeam?.edge === 'top' && gluedGhost?.place === 'bottom' && pickedBoxes.length === 0 ? gluedGhost : undefined;
   const freeGhosts = shownGhosts.filter((ghost) => ghost.place === 'free');
 
   // the picked place is found among ALL the ghosts, both sides — the pointer wandering to the other
@@ -1682,6 +1688,7 @@ function Canvas() {
                                ? undefined // the page's settings live behind the bar's button
                                : () => setSettingsShown((shown) => !shown)}
                              settingsOpen={settingsShown}
+                             settingsLoading={showSettings && settingsLoading}
                              // the ghosts belong to the insert flow — the yellow mode holds the floor
                              ghost={gluedGhost && gluedGhost.place !== 'free' && !ghostOnSeam && pickedBoxes.length === 0 ? {
                                place: gluedGhost.place,
@@ -1735,6 +1742,7 @@ function Canvas() {
                              size={popoverSize}
                              onResize={resizePopover}
                              onContent={tellPopoverContent}
+                             onLoading={tellSettingsLoading}
                              // putting the settings away keeps the selection: they were in the
                              // way, the block was not
                              onClose={isRootSelected ? () => setPageSettingsFor(null) : () => setSettingsShown(false)}

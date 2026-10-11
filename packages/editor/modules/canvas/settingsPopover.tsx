@@ -13,10 +13,15 @@
 // selection's square blue frame and laps over the block's own by its 2px — where the two meet (the
 // seam) they share one line, the way a tab and its panel do.
 //
+// LOADING: the block's form is its module's, loaded when the settings open. Until it has arrived
+// (the host marks it `data-form-loading`) the popover is laid out and measured but unseen, and the
+// canvas turns the settings button meanwhile (`onLoading`): the card appears once, whole, where it
+// stays — not a header in one place first and the full form in another a moment later.
+//
 // TABS: the settings come in sections that name their tab (settingsTabs.ts) — Main, Styles, Other.
 // The popover shows one tab at a time, and the tab bar only when there is more than one; the
 // author's last pick is the tab every popover after opens on, where the block has it.
-import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { EditingSession, IEditingState } from '@mosetta/content';
 import { NodeSettings } from '../content/nodeSettings';
 import type { IPopoverPlacement, ISeam } from './popoverPlacement';
@@ -54,7 +59,7 @@ export interface IPopoverContent {
   readonly wide: boolean;
 }
 
-export function SettingsPopover({ session, state, hidden, placement, size, onResize, onContent, onClose, seam, seamGhost, stage, reference }: {
+export function SettingsPopover({ session, state, hidden, placement, size, onResize, onContent, onLoading, onClose, seam, seamGhost, stage, reference }: {
   session: EditingSession;
   state: IEditingState;
   /** out of the way for a moment (the page scrolls, the block is out of sight) — kept, not closed */
@@ -64,6 +69,8 @@ export function SettingsPopover({ session, state, hidden, placement, size, onRes
   size: IPopoverSize;
   onResize(size: IPopoverSize): void;
   onContent(content: IPopoverContent): void;
+  /** whether the block's form is still on its way — the popover is unseen meanwhile */
+  onLoading?(loading: boolean): void;
   /** the settings put away — the block stays selected */
   onClose(): void;
   /** where the popover joins the block's frame — one line shared with it there */
@@ -76,6 +83,11 @@ export function SettingsPopover({ session, state, hidden, placement, size, onRes
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<IDrag | null>(null);
+  // the form on its way: unseen until it arrives (a block without a form arrives at once — the
+  // first layout effect says so before anything is painted)
+  const [loading, setLoading] = useState(true);
+  useEffect(() => onLoading?.(loading), [loading, onLoading]);
+  useEffect(() => () => onLoading?.(false), [onLoading]);
   // the tabs the sections fill, and the one the author picked last
   const [tabs, setTabs] = useState<readonly TSettingsTab[]>([]);
   const [wishedTab, setWishedTab] = useState<TSettingsTab>(() => readSettingsTab(storageOrNull()));
@@ -108,6 +120,7 @@ export function SettingsPopover({ session, state, hidden, placement, size, onRes
     if (!root || !body) return undefined;
     let told: IPopoverContent | null = null;
     const tell = () => {
+      setLoading(body.querySelector('[data-form-loading]') !== null);
       const found = tabsIn(body);
       setTabs((prev) => (prev.join('|') === found.join('|') ? prev : found));
       const showing = body.getAttribute('data-settings-tab');
@@ -123,7 +136,8 @@ export function SettingsPopover({ session, state, hidden, placement, size, onRes
     if (body.firstElementChild) resize?.observe(body.firstElementChild);
     const mutations = view?.MutationObserver ? new view.MutationObserver(tell) : null;
     // the tab shown is an attribute of the body: switching it is a change of content too
-    mutations?.observe(body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-settings-tab'] });
+    // …and so is the form's arrival
+    mutations?.observe(body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-settings-tab', 'data-form-loading'] });
     return () => {
       resize?.disconnect();
       mutations?.disconnect();
@@ -154,10 +168,12 @@ export function SettingsPopover({ session, state, hidden, placement, size, onRes
 
   return (
     <div ref={rootRef}
-         className={`canvas-view__settings${drag ? ' canvas-view__settings--resizing' : ''}${corner.vertical === 'top' ? ' canvas-view__settings--grip-top' : ''}${hidden ? ' canvas-view__settings--hidden' : ''}${seam ? ' canvas-view__settings--joined' : ''}`}
+         className={`canvas-view__settings${drag ? ' canvas-view__settings--resizing' : ''}${corner.vertical === 'top' ? ' canvas-view__settings--grip-top' : ''}${hidden || loading ? ' canvas-view__settings--hidden' : ''}${seam ? ' canvas-view__settings--joined' : ''}`}
          style={style}
          data-test-id="canvas-settings"
          data-settings-hidden={hidden || undefined}
+         data-settings-loading={loading || undefined}
+         aria-busy={loading || undefined}
          data-settings-side={placement.side}
          data-settings-seam={seam?.edge}
          // the canvas's own pointer and key handling is for the page, not for the form

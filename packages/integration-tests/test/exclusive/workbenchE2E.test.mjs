@@ -368,6 +368,13 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-test-id="canvas-settings"]'), 'no settings until asked for').toBeNull();
     click(q('[data-outline-corner="card"] [data-test-id="inspector-settings-button"]'));
     await until('the button opens them', () => q('[data-test-id="canvas-settings"]') !== null);
+    // the block's form is its module's, on its way: the card waits unseen (no header in one place
+    // first and the whole form in another later) while the button turns — then shows once, whole
+    expect(q('[data-test-id="canvas-settings"][data-settings-loading]'), 'unseen while the form loads').toBeTruthy();
+    expect(q('[data-outline-corner="card"] [data-test-id="inspector-settings-button"][data-loading]'), 'the button turns meanwhile').toBeTruthy();
+    await until('the card shows once its form arrived', () => q('[data-test-id="canvas-settings"]:not([data-settings-loading])') !== null);
+    expect(q('[data-test-id="canvas-settings"] .settings__form-host').childElementCount, 'with the form in it').toBeGreaterThan(0);
+    expect(q('[data-outline-corner="card"] [data-test-id="inspector-settings-button"][data-loading]'), 'the button stopped turning').toBeNull();
     // open settings no longer stand between the author and the next block: a pick is a pick, and
     // it turns the settings off
     agentPort.postMessage({ t: 'pick', nodeId: 'badge' });
