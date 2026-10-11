@@ -163,8 +163,11 @@
 .workbench__nav-item,
 .workbench__recent-item {
   display: flex;
+  box-sizing: border-box;
   align-items: center;
   gap: 9px;
+  /* the column's width, padding included — wider, an item stuck out past the column on the right
+     and the recent list (which scrolls, so it clips) cut its words' ellipsis off */
   width: 100%;
   padding: 6px 8px;
   border: 0;
