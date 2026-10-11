@@ -2,11 +2,14 @@
 // - `chrome` — the canvas corner: which language the author is editing. The choice is the
 //   editor's view of this provider; every text bound to i18n shows and writes that language, in
 //   the forms and in the preview.
-// - `settings` — the block's own form: the original language, what is still untranslated per
-//   language, the author's notes for the translator, and "Translate": every text a block on the
-//   page declares translatable is linked to this block, and the missing languages — the page's
-//   own title and description among them — are filled by the host's translator. The translator
-//   gets the strings in the page's order, each with what shows it, and what the page is about.
+// - `settings` — the block's own form: the languages as a grid — each with its flag, the original
+//   marked, the one being edited picked by a click, a green check where the translation is
+//   complete and a yellow triangle where it is not (a click on it translates that language) —
+//   then "Translate all", the author's notes for the translator, and, under Other, the original
+//   language. Translating links every text a block on the page declares translatable to this
+//   block, and fills the missing languages — the page's own title and description among them —
+//   by the host's translator, which gets the strings in the page's order, each with what shows
+//   it, and what the page is about.
 import { useState } from 'react';
 import {
   BlockInspector,
@@ -23,6 +26,8 @@ import type { ITranslateContext, ITranslateItem, ITranslateResponse } from '@mos
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
+import './i18n.editor.css';
+import { flagOf } from './flags';
 import { I18N_PROVIDER, missingIn, pooled } from './i18nCommon';
 import type { II18nSettings, II18nView, TByLanguage } from './i18nCommon';
 
@@ -101,20 +106,49 @@ function contextOf(page: TPage | null, instructions: string | undefined): ITrans
   return { ...(about ? { page: about } : {}), ...(instructions?.trim() ? { instructions: instructions.trim() } : {}) };
 }
 
+const CheckIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M3.5 8.5l3 3 6-7"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round" />
+  </svg>
+);
+
+const WarningIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M8 1.8l6.6 11.6H1.4z"
+          fill="currentColor" />
+    <path d="M8 6v3.6M8 11.3v.1"
+          stroke="#ffffff"
+          strokeWidth="1.6"
+          strokeLinecap="round" />
+  </svg>
+);
+
 function I18nForm() {
   const { draft, update } = useSettingsDraft<II18nSettings>();
   const scope = useProviderScope();
+  const view = useEditorView<II18nView>(I18N_PROVIDER);
   const { languages } = useLanguages();
   const [busy, setBusy] = useState(false);
+  // the languages being translated right now — their cells say so
+  const [translating, setTranslating] = useState<readonly string[]>([]);
   const [progress, setProgress] = useState<{ done: number; of: number } | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const keys = scope?.usedKeys() ?? [];
   const page = scope?.page() ?? null;
   const targets = languages.filter((l) => l !== draft.defaultLanguage);
 
-  const translate = async () => {
-    if (!scope || busy) return;
+  /** fills what is missing in `langs` — every target, or the one whose triangle was pressed */
+  const translate = async (langs: readonly string[]) => {
+    if (!scope || busy || !langs.length) return;
     setBusy(true);
+    setTranslating(langs);
     setStatus(null);
     try {
       const node = scope.node();
@@ -132,7 +166,7 @@ function I18nForm() {
       // every language's missing texts, in the page's order, cut into requests — all of them run
       // side by side (AT_ONCE at a time); what came back is written even if some failed
       const jobs: { lang: string; batch: IWork[] }[] = [];
-      for (const lang of targets) {
+      for (const lang of langs) {
         const work: IWork[] = [
           ...metaMissingIn(pageNow, lang).map((word) => ({ target: { word }, text: pageNow!.meta[word]!, role: META_WORDS.find((m) => m.word === word)!.role })),
           ...missingIn(settings, ordered.map((e) => e.key), lang).map((key) => ({ target: { key }, text: settings.values[key][settings.defaultLanguage], role: roleOf.get(key) || undefined })),
@@ -185,35 +219,84 @@ function I18nForm() {
       setStatus(String((e as Error)?.message ?? e));
     } finally {
       setBusy(false);
+      setTranslating([]);
       setProgress(null);
     }
   };
 
+  const missingOf = (lang: string) => missingIn(draft, keys, lang).length + metaMissingIn(page, lang).length;
+  // the original first, then the project's languages in their order
+  const grid = [draft.defaultLanguage, ...languages.filter((l) => l !== draft.defaultLanguage)];
+  const shown = view?.view?.lang ?? draft.defaultLanguage;
+
   return (
     <div className="dui-root"
          data-test-id="i18n-form">
-      <FormLabel>Original language</FormLabel>
-      <select className={editorForm.select}
-              data-field="defaultLanguage"
-              value={draft.defaultLanguage}
-              onChange={(e) => update({ defaultLanguage: e.target.value })}>
-        {(languages.includes(draft.defaultLanguage) ? languages : [draft.defaultLanguage, ...languages]).map((l) => <option key={l}
-                                                                                                                            value={l}>{l}</option>)}
-      </select>
-      <Text size="sm">{keys.length} linked texts</Text>
-      {targets.map((lang) => {
-        const missing = missingIn(draft, keys, lang).length + metaMissingIn(page, lang).length;
-        return (
-          <div key={lang}
-               className={editorForm.row}
-               data-i18n-lang={lang}
-               data-missing={missing}>
-            <Text size="sm">{lang}</Text>
-            <Text size="sm"
-                  tone="muted">{missing ? `${missing} untranslated` : 'complete'}</Text>
-          </div>
-        );
-      })}
+      <Text size="sm"
+            tone="muted">{keys.length} texts linked to this block</Text>
+      {/* the languages: a click picks the one the editor shows; a triangle translates its language */}
+      <div className="i18n-grid"
+           role="radiogroup"
+           aria-label="Language being edited"
+           data-test-id="i18n-grid">
+        {grid.map((lang) => {
+          const original = lang === draft.defaultLanguage;
+          const missing = original ? 0 : missingOf(lang);
+          const picked = shown === lang;
+          const busyHere = translating.includes(lang);
+          return (
+            <div key={lang}
+                 className={`i18n-cell${picked ? ' i18n-cell--picked' : ''}${original ? ' i18n-cell--original' : ''}`}
+                 data-i18n-lang={lang}
+                 data-missing={missing}
+                 data-original={original || undefined}>
+              <button type="button"
+                      role="radio"
+                      aria-checked={picked}
+                      className="i18n-cell__pick"
+                      data-test-id="i18n-pick"
+                      title={original ? `${lang} — the original; edit the page in it` : `Edit the page in ${lang}`}
+                      disabled={!view}
+                      onClick={() => view?.set(original ? null : { lang })}>
+                <span className="i18n-cell__flag"
+                      aria-hidden="true">{flagOf(lang)}</span>
+                <span className="i18n-cell__code">{lang}</span>
+              </button>
+              {original ? (
+                <span className="i18n-cell__state i18n-cell__state--original">original</span>
+              ) : busyHere ? (
+                <span className="i18n-cell__state i18n-cell__state--busy"
+                      aria-label={`Translating into ${lang}`}>translating…</span>
+              ) : missing ? (
+                <button type="button"
+                        className="i18n-cell__state i18n-cell__state--missing"
+                        data-test-id="i18n-translate-one"
+                        title={`${missing} ${missing === 1 ? 'text is' : 'texts are'} not in ${lang} yet — translate them`}
+                        aria-label={`Translate into ${lang}`}
+                        disabled={busy || !scope}
+                        onClick={() => void translate([lang])}>
+                  {WarningIcon}
+                  {missing}
+                </button>
+              ) : (
+                <span className="i18n-cell__state i18n-cell__state--done"
+                      title={`Everything is in ${lang}`}
+                      aria-label="Translated">{CheckIcon}</span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <button type="button"
+              className={editorForm.button}
+              data-test-id="i18n-translate"
+              disabled={busy || !scope || !targets.length}
+              onClick={() => void translate(targets)}>
+        {busy ? `Translating…${progress?.of ? ` ${progress.done}/${progress.of}` : ''}` : 'Translate all'}
+      </button>
+      {status ? <Text size="sm"
+                      tone="muted"
+                      data-test-id="i18n-status">{status}</Text> : null}
       <FormLabel>Notes for the translator</FormLabel>
       <textarea value={draft.instructions ?? ''}
                 rows={3}
@@ -222,16 +305,17 @@ function I18nForm() {
                 placeholder="What to keep in the original, the tone, the terms: “Keep the English example sentences in English.”"
                 style={{ font: 'inherit', fontSize: '13px', width: '100%', boxSizing: 'border-box', padding: '6px 10px', border: '1px solid #e4e4e7', borderRadius: '6px', background: 'transparent', resize: 'vertical' }}
                 onChange={(e) => update({ instructions: e.target.value || undefined })} />
-      <button type="button"
-              className={editorForm.button}
-              data-test-id="i18n-translate"
-              disabled={busy || !scope || !targets.length}
-              onClick={() => void translate()}>
-        {busy ? `Translating…${progress?.of ? ` ${progress.done}/${progress.of}` : ''}` : 'Translate'}
-      </button>
-      {status ? <Text size="sm"
-                      tone="muted"
-                      data-test-id="i18n-status">{status}</Text> : null}
+      {/* the original language changes rarely, and changes what every other one is measured by */}
+      <BlockInspector tab="other">
+        <FormLabel>Original language</FormLabel>
+        <select className={editorForm.select}
+                data-field="defaultLanguage"
+                value={draft.defaultLanguage}
+                onChange={(e) => update({ defaultLanguage: e.target.value })}>
+          {(languages.includes(draft.defaultLanguage) ? languages : [draft.defaultLanguage, ...languages]).map((l) => <option key={l}
+                                                                                                                              value={l}>{`${flagOf(l)} ${l}`}</option>)}
+        </select>
+      </BlockInspector>
     </div>
   );
 }

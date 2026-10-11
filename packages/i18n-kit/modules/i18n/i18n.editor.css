@@ -1,0 +1,104 @@
+/* The i18n block's languages, as a grid (i18n.editor.tsx): four to a row, as many rows as there
+   are languages. A cell is the language — its flag and code — and the state of its translation;
+   the whole cell picks the language the editor shows, the triangle in it translates. */
+.i18n-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+
+.i18n-cell {
+  position: relative;
+  min-height: 52px;
+  box-sizing: border-box;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.i18n-cell:hover {
+  border-color: #a1a1aa;
+}
+
+/* the language the editor shows: the selection's blue */
+.i18n-cell--picked {
+  border-color: #2563eb;
+  box-shadow: inset 0 0 0 1px #2563eb;
+  background: #eff6ff;
+}
+
+/* the whole cell is the pick; the state sits in it, over the pick */
+.i18n-cell__pick {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: #18181b;
+  font: 600 13px/18px ui-sans-serif, system-ui, sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+
+.i18n-cell__pick:disabled {
+  cursor: default;
+}
+
+.i18n-cell__flag {
+  font-size: 15px;
+  line-height: 18px;
+}
+
+.i18n-cell__state {
+  position: absolute;
+  left: 8px;
+  bottom: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font: 11px/16px ui-sans-serif, system-ui, sans-serif;
+  pointer-events: none;
+}
+
+.i18n-cell__state svg {
+  width: 14px;
+  height: 14px;
+}
+
+.i18n-cell__state--done {
+  color: #16a34a;
+}
+
+.i18n-cell__state--original {
+  color: #2563eb;
+}
+
+.i18n-cell__state--busy {
+  color: #71717a;
+}
+
+/* a triangle is a button of its own: what is missing, translated with one click */
+.i18n-cell__state--missing {
+  z-index: 1;
+  padding: 0 4px 0 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #d97706;
+  font-weight: 600;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.i18n-cell__state--missing:hover:not(:disabled) {
+  background: #fef3c7;
+}
+
+.i18n-cell__state--missing:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
