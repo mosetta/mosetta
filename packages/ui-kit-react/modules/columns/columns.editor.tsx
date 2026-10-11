@@ -40,7 +40,6 @@ export default defineEditorModule({
                  onChange={(e) => update({ stackOnMobile: e.target.checked })} />
           One under another on a phone
         </label>
-        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={COLUMNS_PARTS}
                     value={draft.styles}

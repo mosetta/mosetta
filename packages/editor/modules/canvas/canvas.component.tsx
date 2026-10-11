@@ -16,7 +16,7 @@
 // exactly this layer's coordinate space.
 import { defineComponentModule, markInternalModule } from '@mosetta/react';
 import { useComponent, useIsPreviewMode } from '@mosetta/react';
-import { Fragment, RefObject, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { DEFAULT_SLOT, editingSessionHubOf, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc, unitOf } from '@mosetta/content';
 import type { ContentKind } from '@mosetta/content';
 import { useServerAction } from '@mosetta/react/server-action';
@@ -39,6 +39,7 @@ import { InsertPopover } from './insertPopover';
 import { TooltipHost } from '../content/tooltips';
 import { placePopover } from './popoverPlacement';
 import { outOfSight, scrollWatch } from './scrollWatch';
+import { axisAmong, GHOST_GAP, GHOST_SIZE, ghostBeside, type TAxis } from './ghosts';
 import { readPopoverSize, writePopoverSize, type IPopoverSize } from './popoverSize';
 import { ensureSettingsPanels } from '../content/nodeSettings';
 import { useDi, useDiOptional } from '@mosetta/react';
@@ -49,6 +50,7 @@ import {
   INodeBox,
   isPreviewHello,
   ISlotBox,
+  LANDING_NODE_ID,
   PREVIEW_PORT,
   PREVIEW_PROTOCOL_VERSION,
   previewBridgeIdOf,
@@ -195,6 +197,7 @@ function usePreviewLink(
   frameKey: string,
   onPick: (nodeId: string | null, ctrl: boolean) => void,
   onHover: (nodeId: string | null) => void,
+  onPointer: (x: number, y: number) => void,
 ): IPreviewLink {
   const [boxes, setBoxes] = useState<readonly INodeBox[]>([]);
   const [slots, setSlots] = useState<readonly ISlotBox[]>([]);
@@ -215,6 +218,8 @@ function usePreviewLink(
   pickRef.current = onPick;
   const hoverRef = useRef(onHover);
   hoverRef.current = onHover;
+  const pointerRef = useRef(onPointer);
+  pointerRef.current = onPointer;
 
   useEffect(() => {
     setBoxes([]);
@@ -282,7 +287,10 @@ function usePreviewLink(
       } else if (event.t === 'hover') {
         setHovered({ id: event.nodeId, ctrl: event.ctrl ?? false });
         hoverRef.current(event.nodeId);
-      } else pickRef.current(event.nodeId, event.ctrl ?? false);
+      } else if (event.t === 'pointer') {
+        // read against the measurement's own baseline — the space every box on the layer is in
+        pointerRef.current(event.x + event.scroll.x - scrollBase.current.x, event.y + event.scroll.y - scrollBase.current.y);
+      } else if (event.t === 'pick') pickRef.current(event.nodeId, event.ctrl ?? false);
     };
     const onGreeting = (event: MessageEvent): void => {
       if (!isPreviewHello(event.data) || !event.source) return;
@@ -342,12 +350,15 @@ function usePreviewLink(
 // an "inspector box" — select (blue), pick (yellow — EVERY picked element wears it, the branch
 // root thick and the covered ones thin), and the hover twins. The green "child box" is not here:
 // that name belongs to the container frame an insert lights up (TargetFrame below).
-function Outline({ box, kind, label, size, onRemove, within }: {
+function Outline({ box, kind, label, size, onSettings, settingsOpen, onRemove, within }: {
   box: INodeBox;
   kind: 'hover' | 'select' | 'hover-pick' | 'pick' | 'pick-covered';
   /** the block's name — dropped on a block too short to carry it without covering itself */
   label?: string;
   size?: boolean;
+  /** the block's settings, folded behind a button until asked for */
+  onSettings?: () => void;
+  settingsOpen?: boolean;
   /** given for a block that may leave the page — the root may not, and gets no button */
   onRemove?: () => void;
   /** the page's viewport: a block wider than it keeps its tags INSIDE, where they can be read */
@@ -357,6 +368,15 @@ function Outline({ box, kind, label, size, onRemove, within }: {
   // its corner tags out of sight with it — they stay at the visible edge instead
   const pastRight = within ? Math.max(0, box.x + box.width - within.width) : 0;
   const pastLeft = Math.max(0, -box.x);
+  // …and the corner chip of a block NARROWER than the chip, near the page's left edge, would hang
+  // off that edge: it is measured, and turns to start at the block's left instead
+  const cornerRef = useRef<HTMLDivElement>(null);
+  const [cornerWidth, setCornerWidth] = useState(0);
+  useLayoutEffect(() => {
+    const width = cornerRef.current?.getBoundingClientRect().width ?? 0;
+    setCornerWidth((prev) => (Math.abs(prev - width) < 1 ? prev : width));
+  });
+  const cornerFromLeft = cornerWidth > box.width && box.x + box.width - pastRight - cornerWidth < 0;
   return (
     <div className={`canvas-view__outline canvas-view__outline--${kind}`}
          data-test-id={`inspector-${kind === 'pick-covered' ? 'pick' : kind}-box`}
@@ -370,12 +390,46 @@ function Outline({ box, kind, label, size, onRemove, within }: {
           and carries the one action that acts on the whole block. The two are one unbroken chip:
           a red button floating on its own would read as part of the page under the overlay. */}
       {size ? (
-        <div className="canvas-view__corner"
+        <div ref={cornerRef}
+             className="canvas-view__corner"
              data-outline-corner={box.id}
-             style={pastRight ? { right: `${pastRight}px` } : undefined}>
+             style={cornerFromLeft ? { left: `${pastLeft}px`, right: 'auto' } : pastRight ? { right: `${pastRight}px` } : undefined}>
           <span className="canvas-view__tag canvas-view__tag--size"
                 data-test-id="inspector-size-tip"
                 data-outline-size>{Math.round(box.width)}×{Math.round(box.height)}</span>
+          {/* the settings wait behind this: open, they would cover the very page one is looking at
+              to decide where the next block goes */}
+          {onSettings ? (
+            <button type="button"
+                    className={`canvas-view__tag-action canvas-view__tag-action--settings${settingsOpen ? ' canvas-view__tag-action--on' : ''}`}
+                    data-test-id="inspector-settings-button"
+                    data-action="node-settings"
+                    data-tooltip={settingsOpen ? 'Hide the block’s settings' : 'The block’s settings'}
+                    aria-label={settingsOpen ? 'Hide the block’s settings' : 'The block’s settings'}
+                    aria-pressed={settingsOpen ?? false}
+                    onClick={onSettings}>
+              <svg viewBox="0 0 16 16"
+                   aria-hidden="true">
+                <path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.4"
+                      strokeLinecap="round" />
+                <circle cx="10"
+                        cy="4.5"
+                        r="1.6"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.4" />
+                <circle cx="6"
+                        cy="11.5"
+                        r="1.6"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.4" />
+              </svg>
+            </button>
+          ) : null}
           {onRemove ? (
             <button type="button"
                     className="canvas-view__tag-action"
@@ -451,113 +505,90 @@ function TargetFrame({ rect, label, area }: { rect: IRect | null; label: string;
 }
 
 /**
- * What a place lights up while it is hovered or picked. A place INSIDE a container lights the
- * container. A place next to a block has no container of its own — the page root is not a rendered
- * slot at all — so it lights a band at that block's edge, roughly where the new block will appear:
- * a whole-viewport rectangle answered "somewhere on this page", which is not an answer.
+ * What a place lights up while it is pointed at: the CONTAINER the new block goes into — which
+ * block it joins is the one thing the ghost itself cannot show. The page root is no container at
+ * all (not a rendered slot): a place of the page itself lights nothing, its ghost is the answer.
  */
-type TAddTarget
-  = | { readonly of: 'container' }
-  | {
-    readonly of: 'band';
-    readonly x: number;
-    readonly y: number;
-    readonly width: number;
-    readonly height: number;
-  };
+type TAddTarget = { readonly of: 'container' } | { readonly of: 'page' };
 
 /** one place a block may go: what it says, what it would do, and what it lights up */
 interface IAddPoint {
   readonly key: string;
   readonly title: string;
-  /** the structural name (docs/code-conventions): add-child-before/after — into the block's own
-   * slot, at either end; add-before/after — next to the block, among its siblings */
+  /** the structural name (docs/code-conventions): add-child-after — into the block's own (empty)
+   * slot, or the page's first block; add-before/after — next to the block, among its siblings;
+   * add-child-before — the page's start */
   readonly testId: 'inspector-add-child-before-button' | 'inspector-add-child-after-button'
   | 'inspector-add-before-button' | 'inspector-add-after-button';
   readonly at: IInsertionPoint;
   readonly target: TAddTarget;
 }
 
-/** as tall as a label — the band stands where the block's own labels would */
-const ADD_BAND_HEIGHT = 18;
 
 /**
- * A control offering one or two of those places, anchored to a corner of what they insert into.
- * Two when a slot already holds children and takes more — then the ends are genuinely different
- * places, and one control offers both: "+ ▤ +", start on the left, end on the right.
+ * A place offered on screen as a GHOST: a green strip standing where the new block would go — above
+ * or below the selected block when its neighbours stand one under another, left or right of it when
+ * they stand side by side; inside an empty slot of it. A "+" in a corner said nothing to authors:
+ * a ghost is the shape of the answer.
  */
-interface IAddOffer {
-  readonly key: string;
+interface IGhost {
+  readonly point: IAddPoint;
+  readonly rect: IRect;
+  readonly axis: TAxis;
   /**
-   * The RIGHT edge of what the control hangs off, and its top. Always the right edge: the label
-   * unfolds leftwards, so the buttons keep their place under the pointer while it does — anchored
-   * by the left edge, the control would slide out from under the very pointer that opened it.
+   * Next to something — `start` or `end` of it: only the side the pointer is on is shown, both at
+   * once crowd the block they are about. `inside` an empty slot: always shown.
    */
-  readonly x: number;
-  readonly y: number;
-  readonly points: readonly IAddPoint[];
+  readonly side: 'start' | 'end' | 'inside';
 }
 
-/** a block this short has no room to carry a control over its content */
-const ADD_INSIDE_MIN_HEIGHT = 100;
-
-// the control hangs off a corner: a square button per place, a content glyph between a pair
-const ADD_BUTTON_SIZE = 16;
+/** a ghost this wide carries its words; a narrower one, its "+" and a tooltip */
+const GHOST_WORDS_MIN_WIDTH = 140;
+/** a block this short has no room for its name over its content — the size chip alone names it */
+const NAME_TAG_MIN_HEIGHT = 100;
 /** the insert popover's width — the search and a block's name with its provider */
 const INSERT_POPOVER_WIDTH = 320;
 
-/**
- * The offer as drawn. It sits INSIDE the top-right corner of what it inserts into, touching both
- * edges: outside, straddling the top edge, it ran into the frame's own label. Anchored by its
- * RIGHT edge, so hovering — which unfolds the name of the place inside the green — grows it
- * leftwards, into the room a page usually has, instead of pushing the button off its corner.
- */
-function InsertionOffer({ offer, chosen, onPick, onHover }: {
-  offer: IAddOffer;
-  chosen: (at: IInsertionPoint) => boolean;
+/** a ghost: the place's words when it is wide enough to carry them, its "+" always */
+function Ghost({ ghost, active, onPick, onHover }: {
+  ghost: IGhost;
+  active: boolean;
   onPick: (at: IInsertionPoint) => void;
   onHover: (point: IAddPoint | null) => void;
 }) {
-  const [hovered, setHovered] = useState<string | null>(null);
-  const pair = offer.points.length > 1;
-  const hoveredTitle = offer.points.find((point) => point.key === hovered)?.title;
+  const { point, rect, axis } = ghost;
+  const words = `${point.title.charAt(0).toUpperCase()}${point.title.slice(1)}`;
+  const roomy = axis === 'column' && rect.width >= GHOST_WORDS_MIN_WIDTH;
   return (
-    // the pointer leaves the CONTROL, not a button: crossing the glyph between a pair used to drop
-    // the hover and take the frame with it, and the three of them are one thing to point at
-    <div className="canvas-view__add"
-         data-add-offer={offer.key}
-         style={{ transform: `translate(${offer.x}px, ${offer.y}px) translateX(-100%)` }}
-         onPointerLeave={() => {
-           setHovered(null); onHover(null);
-         }}>
-      {hoveredTitle ? <span className="canvas-view__add-label"
-                            data-add-label>{hoveredTitle}</span> : null}
-      {offer.points.map((point, index) => (
-        <Fragment key={point.key}>
-          {pair && index === 1 ? (
-            /* the content that would go between the two ends. An svg, not a glyph: a character
-               sits on its own baseline and rode above the buttons whatever the box around it */
-            <span className="canvas-view__add-glyph"
-                  aria-hidden="true">
-              <svg viewBox="0 0 10 10">
-                <path d="M0.5 1.5h9M0.5 5h9M0.5 8.5h9"
-                      stroke="currentColor"
-                      strokeWidth="1.4" />
-              </svg>
-            </span>
-          ) : null}
-          <button type="button"
-                  className={`canvas-view__plus${chosen(point.at) ? ' canvas-view__plus--active' : ''}`}
-                  data-test-id={point.testId}
-                  data-add-point={point.key}
-                  data-add-active={chosen(point.at) || undefined}
-                  aria-label={point.title}
-                  onPointerEnter={() => {
-                    setHovered(point.key); onHover(point);
-                  }}
-                  onClick={() => onPick(point.at)}>+</button>
-        </Fragment>
-      ))}
+    <button type="button"
+            className={`canvas-view__ghost canvas-view__ghost--${axis}${active ? ' canvas-view__ghost--active' : ''}`}
+            data-test-id={point.testId}
+            data-add-point={point.key}
+            data-add-side={ghost.side}
+            data-add-active={active || undefined}
+            data-tooltip={roomy ? undefined : words}
+            aria-label={point.title}
+            style={{ transform: `translate(${rect.x}px, ${rect.y}px)`, width: `${rect.width}px`, height: `${rect.height}px` }}
+            onPointerEnter={() => onHover(point)}
+            onPointerLeave={() => onHover(null)}
+            onClick={() => onPick(point.at)}>
+      <span className="canvas-view__ghost-plus"
+            aria-hidden="true">+</span>
+      {roomy ? <span className="canvas-view__ghost-words">{words}</span> : null}
+    </button>
+  );
+}
+
+/**
+ * Where the picked block will LAND: the emptiness the agent made room with (LANDING_NODE_ID),
+ * framed in a colour of its own — green says which block it joins, violet says the very spot.
+ */
+function LandingFrame({ box }: { box: INodeBox }) {
+  return (
+    <div className="canvas-view__landing"
+         data-test-id="inspector-landing-box"
+         style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: `${box.width}px`, height: `${box.height}px` }}>
+      <span className="canvas-view__tag canvas-view__tag--landing">the new block lands here</span>
     </div>
   );
 }
@@ -975,9 +1006,6 @@ function Canvas() {
   const [hoveredAdd, setHoveredAdd] = useState<IAddPoint | null>(null);
   // a pick already IS the selection — revealing it would yank the page under the pointer
   const pickedRef = useRef<string | null>(null);
-  // whether the page's own settings card is open — read by the pick handler, which is created
-  // before the card's state is (the handler reads the latest through the ref)
-  const pageSettingsOpenRef = useRef(false);
   const onPick = useCallback((nodeId: string | null, ctrl: boolean) => {
     // pointer events live INSIDE the iframe and never reach the wrapper's capture handler — the
     // agent's report is where this canvas learns it was touched, so activation happens here
@@ -995,15 +1023,11 @@ function Canvas() {
       if (nodeId && findNodeDoc(doc, nodeId)) session.toggleMultiSelect(nodeId);
       return;
     }
-    // a click that landed on no block — or on the page itself, its root, which has no card of its
-    // own here — means "never mind": the page background is how one steps back out of a selection.
-    // So does ANY click away from the block whose CARD is open: the first click on the page closes
-    // it (as a click away closes any popover), the next one picks — the author clicking away from
-    // a form must not land in another block's. The root counts only with its settings card open:
-    // a freshly opened document selects its root, and that shows no card to close first
-    const selected = session.snapshot().selectedNodeId;
-    const cardOpen = selected !== null && (selected !== doc.id || pageSettingsOpenRef.current);
-    if (!nodeId || nodeId === doc.id || (cardOpen && nodeId !== selected)) {
+    // a click that landed on no block — or on the page itself, its root — means "never mind": the
+    // page background is how one steps back out of a selection. Any block is picked at once, open
+    // settings or not: they wait behind a button now and follow the selection (Canvas below), so
+    // there is no card a click away would have to close first
+    if (!nodeId || nodeId === doc.id) {
       pickedRef.current = null;
       session.selectNode(null);
       return;
@@ -1038,7 +1062,17 @@ function Canvas() {
   const previewHref = typeof window === 'undefined'
     ? `${pattern}?previewToken=${previewToken}`
     : new URL(`${pattern}?previewToken=${previewToken}`, window.location.origin).href;
-  const { scrolling, boxes, slots, units, viewport, hoveredId, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick, onHover);
+  // Which side of the selection — or of the page, with nothing selected — the pointer is on: the
+  // ghost offered is the one on that side. The pointer reports every frame; only a FLIP of the side
+  // re-renders (setState with the same value is dropped), the geometry is read through a ref
+  const [pointerAtEnd, setPointerAtEnd] = useState(true);
+  const sideRef = useRef<{ rect: IRect | null; axis: TAxis }>({ rect: null, axis: 'column' });
+  const onPointer = useCallback((x: number, y: number) => {
+    const { rect, axis } = sideRef.current;
+    if (!rect) return;
+    setPointerAtEnd(axis === 'row' ? x >= rect.x + rect.width / 2 : y >= rect.y + rect.height / 2);
+  }, []);
+  const { scrolling, boxes, slots, units, viewport, hoveredId, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick, onHover, onPointer);
   // the modifier is watched on BOTH sides of the boundary: the preview realm stamps it on its
   // events, and these listeners catch a press that never generates one (keyboard focus stays on
   // the editor side — the agent suppresses the mousedowns that would move it)
@@ -1067,6 +1101,18 @@ function Canvas() {
   unitsRef.current = units;
   const fitsRealm = (): boolean => docRefs.every((reference) => bootedRefs.current.has(reference))
     && (unitsRef.current === null || docUnits.every((id) => unitsRef.current!.has(id)));
+
+  /**
+   * The place a block is about to go gets ROOM in the preview — the agent splices a little emptiness
+   * into its copy of the page, and the overlay frames it (LandingFrame). Declared before the live
+   * composition below: when the block lands, the place is spent in the same update as the tree
+   * changes, and the room goes away before the block arrives.
+   */
+  const landingPoint = state.insertionPoint;
+  useEffect(() => {
+    if (!connected) return;
+    command({ t: 'landing', at: landingPoint ? { parentId: landingPoint.parentId, slot: landingPoint.slot, index: landingPoint.index } : null });
+  }, [connected, landingPoint?.parentId, landingPoint?.slot, landingPoint?.index, command]);
 
   /**
      * LIVE COMPOSITION: the tree the editor holds goes straight into the preview's page manager and
@@ -1189,7 +1235,11 @@ function Canvas() {
   const openChromeNode = chromes.find((node) => node.id === openChrome) ?? null;
   const [pageSettingsFor, setPageSettingsFor] = useState<string | null>(null);
   const pageSettingsOpen = pageSettingsFor === docKey && selectedId === state.doc?.id;
-  pageSettingsOpenRef.current = pageSettingsOpen;
+  // A block's settings wait behind the button in its size chip: open beside the block they cover
+  // the page one looks at to decide where the next block goes. Once opened they FOLLOW the
+  // selection — picking another block shows its settings — until they are put away again; closing
+  // them is not stepping out of the selection either
+  const [settingsShown, setSettingsShown] = useState(false);
   useEffect(() => {
     if (selectedId !== state.doc?.id) setPageSettingsFor(null);
   }, [selectedId, state.doc?.id]);
@@ -1207,9 +1257,13 @@ function Canvas() {
     }
     : null;
   const selectedNode = state.doc && selectedId ? findNodeDoc(state.doc, selectedId) : null;
-  // …and naming a place for a block is its own mode: the insert popover takes the floor
+  // …and naming a place for a block is its own mode: the insert popover takes the floor. A block
+  // the preview has not measured (hidden, not rendered) has no chip to open its settings from —
+  // its settings are the one way to it, so they show
+  const isRootSelected = selectedNode !== null && selectedNode.id === state.doc?.id;
+  const settingsAsked = isRootSelected ? pageSettingsOpen : settingsShown || selectedBox === undefined;
   const showSettings = !preview && panelCount === 0 && selectedNode !== null && inspecting && !state.insertionPoint
-    && state.multiSelectedIds.length === 0 && !state.movingNodeId;
+    && state.multiSelectedIds.length === 0 && !state.movingNodeId && settingsAsked;
   const stageSize = viewport ?? { width: stageRef.current?.clientWidth ?? 800, height: stageRef.current?.clientHeight ?? 600 };
   // a block the preview has not measured (hidden, not yet rendered) still has settings: docked
   // the page's settings open in the stage's top-right corner; any other block's beside the block
@@ -1234,47 +1288,52 @@ function Canvas() {
   };
   const hoverCtrl = hoveredCtrl || ctrlHeld;
   const point = state.insertionPoint;
-  // A picked place takes its control off the screen, and an unpicked one puts it back — neither
+  // A picked place takes its ghost off the screen, and an unpicked one puts it back — neither
   // sends the pointer anywhere, so a hover from before would survive both and keep drawing a
   // frame nobody is pointing at. It looked exactly like a place that would not let go.
   useEffect(() => setHoveredAdd(null), [point]);
   const isChosen = (at: IInsertionPoint) => point?.parentId === at.parentId && point.slot === at.slot && point.index === at.index;
-  // pressing "+" NAMES the place, and the insert popover opens beside it with the blocks that
+  // pressing a ghost NAMES the place, and the insert popover opens beside it with the blocks that
   // can go there. Pressing the chosen one again takes the choice back.
   const pickPlace = (at: IInsertionPoint) => {
     session.setInsertionPoint(isChosen(at) ? null : at);
   };
-    // what a place takes on screen: its container, or the band it drew for itself
+  // the room the agent made where the block will land (LANDING_NODE_ID) — a child the document
+  // does not have, so the slot it stands in counts it off again
+  const landingBox = point ? byId.get(LANDING_NODE_ID) : undefined;
+  const liveSlots = useMemo(() => (point && landingBox
+    ? slots.map((slot) => (slot.ownerId === point.parentId && slot.slot === point.slot ? { ...slot, filled: Math.max(0, slot.filled - 1) } : slot))
+    : slots), [slots, point, landingBox]);
+  // what a place lights up on screen: the container it joins — the page's own places light nothing
   const rectOf = (add: IAddPoint): IRect | null => {
-    if (add.target.of === 'band') {
-      const { x, y, width, height } = add.target;
-      return { x, y, width, height };
-    }
-    const slot = slots.find((s) => s.ownerId === add.at.parentId && s.slot === add.at.slot);
+    if (add.target.of !== 'container') return null;
+    const slot = liveSlots.find((s) => s.ownerId === add.at.parentId && s.slot === add.at.slot);
     return slot ? drawableArea(slot) : null;
   };
   const nameOf = (nodeId: string) => {
     const box = byId.get(nodeId);
     return box ? shortName(box.reference) : nodeId;
   };
-    /**
-     * Where a block may go RIGHT NOW. Offers follow the selection instead of covering the page:
-     *
-     * - a selected block offers its own places (top-right corner of each slot's container, both
-     *   ends at once when the slot already holds children) and the two next to itself, above and
-     *   below, so a sibling can land without selecting the parent first;
-     * - with nothing selected — or the page root selected, which is the same thing — the offers are
-     *   the page's own ends: before the first block and after the last, one if the page is empty.
-     *
-     * The page root is a special case throughout: its children are rendered by the root component
-     * itself, not through `useChildren`, so no marker is ever planted for it and its geometry comes
-     * from the children's own boxes.
-     */
-  const addOffers = useMemo((): IAddOffer[] => {
+  /**
+   * Where a block may go RIGHT NOW, as ghosts. They follow the selection instead of covering the
+   * page:
+   *
+   * - a selected block offers the places next to it, in its parent's slot — before and after it,
+   *   along the way its neighbours run (axisAmong); the pointer's side decides which is shown;
+   * - …and the inside of each EMPTY slot it opens. A slot that holds blocks already is reached
+   *   through them: select its first or last block and add next to it;
+   * - with nothing selected — or the page root selected, which is the same thing — the page's own
+   *   ends: before the first block and after the last (the pointer's side again), or a single ghost
+   *   on an empty page.
+   *
+   * The page root is a special case throughout: its children are rendered by the root component
+   * itself, not through `useChildren`, so no marker is ever planted for it and its geometry comes
+   * from the children's own boxes.
+   */
+  const ghosts = useMemo((): IGhost[] => {
     const doc = state.doc;
     if (!doc) return [];
     if (state.revision != null) return []; // a revision takes no blocks — no places to offer
-    const offers: IAddOffer[] = [];
     const pointAt = (
       parentId: string,
       slotName: string,
@@ -1287,83 +1346,61 @@ function Canvas() {
       title,
       testId,
       // the title travels WITH the pick: whoever answers it (the palette) repeats the same
-      // relative words the "+" spoke, instead of translating the place back into node ids
+      // relative words the ghost spoke, instead of translating the place back into node ids
       at: { parentId, slot: slotName, index, label: title },
       target,
     });
-      // A place next to a block, when there is no container to light up — the page root is not a
-      // rendered slot — stands at that block's edge, as thick as a label. It spans the PAGE, not
-      // the block it stands next to: the row belongs to the page, and a band as wide as the narrow
-      // button that happens to be first said the new block would land in that button's column.
-      // Above the FIRST block there may be no room left: a band drawn off the top of the page takes
-      // its own label with it, out of the frame and under the action bar. It stays inside instead.
-    const band = (box: INodeBox, y: number): TAddTarget => ({
-      of: 'band',
-      x: viewport ? 0 : box.x,
-      y,
-      width: viewport ? viewport.width : box.width,
-      height: ADD_BAND_HEIGHT,
-    });
-    const bandBefore = (box: INodeBox): TAddTarget => band(box, Math.max(0, box.y - ADD_BAND_HEIGHT));
-    const bandAfter = (box: INodeBox): TAddTarget => band(box, box.y + box.height);
     const roomIn = (parentId: string, slotName: string) => {
-      const declared = slots.find((s) => s.ownerId === parentId && s.slot === slotName);
+      const declared = liveSlots.find((s) => s.ownerId === parentId && s.slot === slotName);
       return !declared || hasRoom(declared); // the root's slot is never declared — assume room
     };
+    // the page's own places span the PAGE: the row belongs to it, and a ghost as wide as the narrow
+    // block that happens to stand there would say the new one lands in that block's column
+    const pageSpan = viewport ? { x: 0, width: viewport.width } : null;
 
     if (!selectedId || selectedId === doc.id) {
       const children = doc.children ?? [];
       const drawn = children.map((child) => byId.get(child.id)).filter((box) => box !== undefined);
       if (!drawn.length) {
-        // nothing on the page yet: a single offer, parked at the top-left of the preview
-        const first = pointAt(doc.id, DEFAULT_SLOT, 0, 'add the first block', 'inspector-add-child-after-button');
-        return [{ key: 'page', x: ADD_BUTTON_SIZE + 8, y: 8, points: [first] }];
+        // nothing on the page yet: one ghost across the top of it
+        return [{
+          point: pointAt(doc.id, DEFAULT_SLOT, 0, 'add the first block', 'inspector-add-child-after-button', { of: 'page' }),
+          rect: { x: 8, y: 8, width: Math.max(GHOST_WORDS_MIN_WIDTH, (viewport?.width ?? 400) - 16), height: GHOST_SIZE + 16 },
+          axis: 'column',
+          side: 'inside',
+        }];
       }
       const first = drawn[0];
       const last = drawn[drawn.length - 1];
-      // These two places belong to the PAGE, not to the blocks they happen to sit next to, so
-      // they hang off the page's own right side — where every other control lives. Hung off the
-      // first block's edge instead, they land wherever that block happens to end: a narrow one
-      // at the top of the page puts the control in the far corner, with its label unfolding off
-      // the screen. The block's edge is the fallback for a preview that has not reported a
-      // viewport yet.
-      const pageRight = viewport?.width ?? Math.max(first.x + first.width, last.x + last.width);
-      // the page's own ends are far apart on screen, so they stay two separate controls
-      offers.push({
-        key: 'page:start',
-        x: pageRight,
-        y: first.y,
-        points: [pointAt(doc.id, DEFAULT_SLOT, 0, `add above ${nameOf(children[0].id)}`, 'inspector-add-child-before-button', bandBefore(first))],
-      });
-      offers.push({
-        key: 'page:end',
-        x: pageRight,
-        y: last.y + last.height,
-        points: [pointAt(
-          doc.id,
-          DEFAULT_SLOT,
-          children.length,
-          `add below ${nameOf(children[children.length - 1].id)}`,
-          'inspector-add-child-after-button',
-          bandAfter(last),
-        )],
-      });
-      return offers;
+      return [
+        {
+          point: pointAt(doc.id, DEFAULT_SLOT, 0, `add above ${nameOf(children[0].id)}`, 'inspector-add-child-before-button', { of: 'page' }),
+          rect: { ...ghostBeside(first, 'column', 'start', pageSpan), y: Math.max(0, first.y - GHOST_SIZE - GHOST_GAP) },
+          axis: 'column',
+          side: 'start',
+        },
+        {
+          point: pointAt(doc.id, DEFAULT_SLOT, children.length, `add below ${nameOf(children[children.length - 1].id)}`, 'inspector-add-child-after-button', { of: 'page' }),
+          rect: ghostBeside(last, 'column', 'end', pageSpan),
+          axis: 'column',
+          side: 'end',
+        },
+      ];
     }
 
-    // inside the selected block: one control per slot, on the top-right corner of its container.
-    // A slot that already holds children and takes more offers BOTH ends — the two are different
-    // places, and reaching the start otherwise means selecting the first child first.
-    for (const slot of slots.filter((s) => s.ownerId === selectedId && hasRoom(s))) {
-      const anchor = drawableArea(slot) ?? { x: slot.x, y: slot.y, width: 0 };
+    const found: IGhost[] = [];
+    // inside the selected block: a ghost in each EMPTY slot, standing where the marker stands —
+    // the very point the block would land at — across the container
+    for (const slot of liveSlots.filter((s) => s.ownerId === selectedId && hasRoom(s) && s.filled === 0)) {
+      const area = drawableArea(slot);
       const inside = slotLabel(nameOf(slot.ownerId), slot.slot); // the same name the frame wears
-      const ends = slot.filled > 0
-        ? [
-          pointAt(slot.ownerId, slot.slot, 0, `add to start of ${inside}`, 'inspector-add-child-before-button'),
-          pointAt(slot.ownerId, slot.slot, slot.filled, `add to end of ${inside}`, 'inspector-add-child-after-button'),
-        ]
-        : [pointAt(slot.ownerId, slot.slot, 0, `add into ${inside}`, 'inspector-add-child-after-button')];
-      offers.push({ key: `slot:${slot.ownerId}:${slot.slot}`, x: anchor.x + anchor.width, y: anchor.y, points: ends });
+      const y = area ? Math.min(Math.max(slot.y, area.y), Math.max(area.y, area.y + area.height - GHOST_SIZE)) : slot.y;
+      found.push({
+        point: pointAt(slot.ownerId, slot.slot, 0, `add into ${inside}`, 'inspector-add-child-after-button'),
+        rect: { x: area?.x ?? slot.x, y, width: area ? area.width : GHOST_WORDS_MIN_WIDTH, height: GHOST_SIZE },
+        axis: 'column',
+        side: 'inside',
+      });
     }
 
     // …and next to it: the parent's slot, at the selected block's own position and just after it
@@ -1374,54 +1411,73 @@ function Canvas() {
       const siblings = (parent.children ?? []).filter((child) => (child.slot ?? DEFAULT_SLOT) === slotName);
       const index = siblings.findIndex((child) => child.id === selectedId);
       if (index >= 0 && roomIn(parent.id, slotName)) {
-        // BOTH neighbours from one control, the way a filled slot offers both of its ends: which
-        // side of the block a place is on is what the words say, and words do not need the
-        // layout guessed at.
-        // A slot of a real block lights the CONTAINER the child will land in — the honest
-        // answer. Only the page root, which is no container at all, falls back to a band.
+        const siblingBoxes = siblings.map((child) => byId.get(child.id));
+        const axis = axisAmong(siblingBoxes, index);
         const intoPage = parent.id === doc.id;
+        const container = intoPage ? undefined : liveSlots.find((s) => s.ownerId === parent.id && s.slot === slotName);
+        const area = container ? drawableArea(container) : null;
+        // a container that draws no box of its own (`display: contents`, a layout's outlet) still
+        // has a column: as wide as the blocks in it reach
+        const drawn = siblingBoxes.filter((sibling) => sibling !== undefined);
+        const reach = drawn.length
+          ? { x: Math.min(...drawn.map((b) => b.x)), width: Math.max(...drawn.map((b) => b.x + b.width)) - Math.min(...drawn.map((b) => b.x)) }
+          : null;
+        const span = intoPage ? pageSpan : area ? { x: area.x, width: area.width } : reach;
+        const target: TAddTarget = intoPage ? { of: 'page' } : { of: 'container' };
         const name = nameOf(selectedId);
-        // A short block cannot carry a control over its own content — half of it would be
-        // covered, and the corner is crowded already. It goes under the block instead, keeping
-        // the same right edge, so nothing about it moves except which side of the line it is on.
-        const roomInside = box.height >= ADD_INSIDE_MIN_HEIGHT;
-        offers.push({
-          key: `beside:${selectedId}`,
-          x: box.x + box.width,
-          y: roomInside ? box.y : box.y + box.height,
-          points: [
-            pointAt(parent.id, slotName, index, `add before ${name}`, 'inspector-add-before-button',
-              intoPage ? bandBefore(box) : { of: 'container' }),
-            pointAt(parent.id, slotName, index + 1, `add after ${name}`, 'inspector-add-after-button',
-              intoPage ? bandAfter(box) : { of: 'container' }),
-          ],
+        found.push({
+          point: pointAt(parent.id, slotName, index, `add before ${name}`, 'inspector-add-before-button', target),
+          rect: ghostBeside(box, axis, 'start', span),
+          axis,
+          side: 'start',
+        });
+        found.push({
+          point: pointAt(parent.id, slotName, index + 1, `add after ${name}`, 'inspector-add-after-button', target),
+          rect: ghostBeside(box, axis, 'end', span),
+          axis,
+          side: 'end',
         });
       }
     }
-    return offers;
-  }, [state.doc, selectedId, slots, byId, viewport]);
+    return found;
+  }, [state.doc, state.revision, selectedId, liveSlots, byId, viewport]);
 
-  // the picked place is found among the same offers, so what it lights up is what the "+" that
-  // was pressed promised — the two can never describe different places
-  const points = addOffers.flatMap((offer) => offer.points);
-  const pickedAdd = point ? points.find((add) => isChosen(add.at)) : undefined;
-  // a hover only counts while its control is still on screen: pressing a "+" takes the control
-  // away without a pointer-leave, and a hover left behind would freeze a frame on the overlay
-  const hovered = hoveredAdd && points.some((add) => add.key === hoveredAdd.key) ? hoveredAdd : null;
+  // what the pointer's side is read against: the selected block — or the page, its blocks' span
+  const sideGhost = ghosts.find((ghost) => ghost.side !== 'inside');
+  const pageBlocks = !selectedId || selectedId === state.doc?.id
+    ? (state.doc?.children ?? []).map((child) => byId.get(child.id)).filter((box) => box !== undefined)
+    : [];
+  sideRef.current = {
+    rect: selectedId && selectedId !== state.doc?.id
+      ? (selectedBox ?? null)
+      : pageBlocks.length
+        ? { x: 0, y: pageBlocks[0].y, width: viewport?.width ?? 0, height: pageBlocks[pageBlocks.length - 1].y + pageBlocks[pageBlocks.length - 1].height - pageBlocks[0].y }
+        : null,
+    axis: sideGhost?.axis ?? 'column',
+  };
+  // on screen: what is inside always, of the two sides only the pointer's
+  const shownGhosts = ghosts.filter((ghost) => ghost.side === 'inside' || (ghost.side === 'end') === pointerAtEnd);
+
+  // the picked place is found among ALL the ghosts, both sides — the pointer wandering to the other
+  // half while the picker is open must not lose the place it named
+  const pickedGhost = point ? ghosts.find((ghost) => isChosen(ghost.point.at)) : undefined;
+  const pickedAdd = pickedGhost?.point;
+  // a hover only counts while its ghost is still on screen: pressing one takes it away without a
+  // pointer-leave, and a hover left behind would freeze a frame on the overlay
+  const hovered = hoveredAdd && shownGhosts.some((ghost) => ghost.point.key === hoveredAdd.key) ? hoveredAdd : null;
   const marked = pickedAdd ?? (point ? null : hovered);
-  // the insert popover stands beside the control whose "+" was pressed — the whole control (a
-  // pair of ends is one thing to point at), right-anchored the way it is drawn
+  const markedRect = marked ? rectOf(marked) : null;
+  // the insert popover stands beside the place: the room made for the block once the preview has
+  // made it, the ghost that was pressed until then
   const insertPlacement = (() => {
     if (!point) return null;
-    const offer = pickedAdd ? addOffers.find((candidate) => candidate.points.includes(pickedAdd)) : undefined;
-    const width = offer ? offer.points.length * ADD_BUTTON_SIZE + (offer.points.length > 1 ? ADD_BUTTON_SIZE : 0) : 0;
-    const anchor = offer ? { x: offer.x - width, y: offer.y, width, height: ADD_BUTTON_SIZE } : null;
+    const anchor = landingBox ?? pickedGhost?.rect ?? null;
     return placePopover(anchor, stageSize, { top: 44, width: INSERT_POPOVER_WIDTH, minHeight: 260 });
   })();
 
   // every place the SELECTED block offers, filled ones included: "what can go inside this block"
   // is the question a selection asks, and a slot with children is still a place
-  const restingSlots = marked ? [] : slots
+  const restingSlots = marked ? [] : liveSlots
     .filter((slot) => slot.ownerId === selectedId)
     .map((slot) => ({ slot, area: drawableArea(slot) }))
     .filter((entry): entry is { slot: ISlotBox; area: NonNullable<ISlotBox['area']> } => entry.area !== null);
@@ -1559,14 +1615,17 @@ function Canvas() {
             <div className="canvas-view__layer"
                  ref={overlayRef}>
               {/* inspector off: the page is the visitor's for a moment, and nothing is drawn on it */}
-              {inspecting && marked ? (
-              /* picked: everything else steps back, so the one green frame on screen is the
-                   answer to "where will it land" — and the palette wears the same frame.
-                   Hovered: the same frame, shown before the click rather than after it. */
-                <TargetFrame rect={rectOf(marked)}
+              {inspecting && marked && marked.target.of === 'container' ? (
+              /* picked: everything else steps back, so the green frame on screen answers "which
+                   block does it join" — and the palette wears the same frame. Hovered: the same
+                   frame, shown before the click rather than after it. A place of the page itself
+                   lights nothing: the page is no container, its ghost is the answer */
+                <TargetFrame rect={markedRect}
                              area={`${marked.at.parentId}:${marked.at.slot}`}
                              label={slotLabel(nameOf(marked.at.parentId), marked.at.slot)} />
               ) : null}
+              {/* …and the very spot, once the preview has made room for it */}
+              {inspecting && point && landingBox ? <LandingFrame box={landingBox} /> : null}
               {inspecting && !point ? (
                 <>
                   {restingSlots.map(({ slot, area }) => (
@@ -1599,20 +1658,24 @@ function Canvas() {
                              kind="select"
                              size
                              within={stageSize}
-                             label={selectedBox.height >= ADD_INSIDE_MIN_HEIGHT
+                             label={selectedBox.height >= NAME_TAG_MIN_HEIGHT
                                ? shortName(selectedBox.reference)
                                : undefined}
+                             onSettings={selectedBox.id === state.doc.id
+                               ? undefined // the page's settings live behind the bar's button
+                               : () => setSettingsShown((shown) => !shown)}
+                             settingsOpen={settingsShown}
                              onRemove={selectedBox.id === state.doc.id || state.revision != null
                                ? undefined // no page without its root; no removals in a read-only view
                                : () => session.removeNode(selectedBox.id)} />
                   ) : null}
-                  {/* the "+" controls belong to the insert flow — the yellow mode holds the floor */}
-                  {pickedBoxes.length === 0 && addOffers.map((offer) => (
-                    <InsertionOffer key={offer.key}
-                                    offer={offer}
-                                    chosen={isChosen}
-                                    onPick={pickPlace}
-                                    onHover={setHoveredAdd} />
+                  {/* the ghosts belong to the insert flow — the yellow mode holds the floor */}
+                  {pickedBoxes.length === 0 && shownGhosts.map((ghost) => (
+                    <Ghost key={ghost.point.key}
+                           ghost={ghost}
+                           active={isChosen(ghost.point.at)}
+                           onPick={pickPlace}
+                           onHover={setHoveredAdd} />
                   ))}
                 </>
               ) : null}
@@ -1641,7 +1704,7 @@ function Canvas() {
                             publish.start!({ name: state.pageName, draftId: state.draftId, kind: state.kind, title });
                           }} />
           ) : null}
-          {showSettings && selectedNode && (selectedNode.id !== state.doc?.id || pageSettingsOpen) ? (
+          {showSettings && selectedNode ? (
             <SettingsPopover session={session}
                              state={state}
                              hidden={settingsAway}
@@ -1649,6 +1712,9 @@ function Canvas() {
                              size={popoverSize}
                              onResize={resizePopover}
                              onContent={tellPopoverContent}
+                             // putting the settings away keeps the selection: they were in the
+                             // way, the block was not
+                             onClose={isRootSelected ? () => setPageSettingsFor(null) : () => setSettingsShown(false)}
                              stage={stageSize}
                              reference={selectedNode.reference} />
           ) : null}

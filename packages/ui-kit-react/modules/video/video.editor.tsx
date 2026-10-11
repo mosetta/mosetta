@@ -90,7 +90,6 @@ export default defineEditorModule({
         {flag('loop', 'Play in a loop')}
         {flag('muted', 'Muted')}
         {flag('rounded', 'Rounded corners')}
-        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={VIDEO_PARTS}
                     value={draft.styles}

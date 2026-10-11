@@ -45,7 +45,6 @@ export default defineEditorModule({
         {flag('filterByCategory', 'Show only the category the reader chose (?category=)')}
         <Text size="sm"
               tone="muted">Entries come from the published pages' own title, description, cover, date and category.</Text>
-        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={ARTICLE_LIST_PARTS}
                     value={draft.styles}

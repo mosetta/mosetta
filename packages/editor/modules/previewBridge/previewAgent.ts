@@ -14,6 +14,7 @@ import type { IModuleTreeNode, IPage } from '@mosetta/core';
 import { expandUnitsFrom, isOutletReference, unitOwnerOf } from '@mosetta/content/units';
 import type { IModuleTreeNodeDoc } from '@mosetta/content/units';
 import {
+  ILandingPlace,
   INodeBox,
   isPreviewPortOffer,
   ISlotBox,
@@ -100,6 +101,8 @@ export function withAgentNode(current: IPage, next: IPage, agentReference: strin
 export interface IPreviewAgentOptions {
   /** what a live tree update does in this realm — in practice the page manager's setCurrentPage */
   readonly applyPage?: (page: IPage) => void;
+  /** where a block is about to go, or nowhere — the landing space follows (withLanding) */
+  readonly applyLanding?: (at: ILandingPlace | null) => void;
   /** what new provider views do in this realm — in practice the application's views store */
   readonly applyViews?: (views: Readonly<Record<string, unknown>>) => void;
 }
@@ -116,6 +119,11 @@ export class PreviewAgent {
   private hovered: string | null = null;
 
   private hoveredCtrl = false;
+
+  /** the pointer's latest position, sent at most once a frame */
+  private pointer: { x: number; y: number } | null = null;
+
+  private pointerFrame: number | null = null;
 
   private readonly range = document.createRange();
 
@@ -154,6 +162,7 @@ export class PreviewAgent {
     this.unwatchSlots = null;
     this.detachDocument();
     if (this.frame !== null) cancelAnimationFrame(this.frame);
+    if (this.pointerFrame !== null) cancelAnimationFrame(this.pointerFrame);
     this.port?.close();
     this.port = null;
   }
@@ -190,6 +199,9 @@ export class PreviewAgent {
       // the re-render lands after this turn, so the measurement worth reporting is the one the
       // mutation observer takes then; this one keeps a layout-only change from going unnoticed
       this.options.applyPage?.(command.page);
+      this.schedule();
+    } else if (command.t === 'landing') {
+      this.options.applyLanding?.(command.at);
       this.schedule();
     } else if (command.t === 'reveal') {
       // scanned rather than selected: node ids come from a content document — any string at all,
@@ -253,6 +265,13 @@ export class PreviewAgent {
 
   private readonly onPointerMove = (event: Event): void => {
     if (!this.armed) return;
+    const { clientX, clientY } = event as PointerEvent;
+    this.pointer = { x: clientX, y: clientY };
+    // the position goes out once a frame, however many moves arrive in it
+    this.pointerFrame ??= requestAnimationFrame(() => {
+      this.pointerFrame = null;
+      if (this.pointer) this.send({ t: 'pointer', ...this.pointer, scroll: { x: window.scrollX, y: window.scrollY } });
+    });
     const nodeId = nodeIdOf(event.target);
     const { ctrlKey, metaKey } = event as PointerEvent;
     const ctrl = ctrlKey || metaKey;

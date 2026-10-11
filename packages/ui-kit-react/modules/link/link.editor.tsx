@@ -45,7 +45,6 @@ export default defineEditorModule({
           <option value="prefix">this address or anything under it</option>
           <option value="never">never mark it current</option>
         </select>
-        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={LINK_PARTS}
                     value={draft.styles}

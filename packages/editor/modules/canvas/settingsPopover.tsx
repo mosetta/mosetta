@@ -8,11 +8,29 @@
 // form with a wide field (a paragraph's text, `data-wide-field`) widens the card for it — the
 // popover tells the canvas what its content asks for (`onContent`), the canvas places it. The
 // rest of the form keeps the wished width (canvas.css), so a wide text does not stretch a select.
+//
+// TABS: the settings come in sections that name their tab (settingsTabs.ts) — Main, Styles, Other.
+// The popover shows one tab at a time, and the tab bar only when there is more than one; the
+// author's last pick is the tab every popover after opens on, where the block has it.
 import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import type { EditingSession, IEditingState } from '@mosetta/content';
 import { NodeSettings } from '../content/nodeSettings';
 import type { IPopoverPlacement } from './popoverPlacement';
 import { DEFAULT_POPOVER_SIZE, gripCornerOf, resizeBox, type IPopoverSize, type IResizedBox } from './popoverSize';
+import { readSettingsTab, SETTINGS_TABS, shownTab, tabOf, tabsIn, writeSettingsTab, type TSettingsTab } from './settingsTabs';
+
+/**
+ * The localStorage of the WINDOW this renders in — not the bare global, which in a host running the
+ * tree in another realm (a test's jsdom window) is someone else's — or null where reading it throws
+ * (blocked site data, sandboxing).
+ */
+function storageOrNull(): Storage | null {
+  try {
+    return typeof window === 'undefined' ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
 
 const nameOf = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
 
@@ -32,7 +50,7 @@ export interface IPopoverContent {
   readonly wide: boolean;
 }
 
-export function SettingsPopover({ session, state, hidden, placement, size, onResize, onContent, stage, reference }: {
+export function SettingsPopover({ session, state, hidden, placement, size, onResize, onContent, onClose, stage, reference }: {
   session: EditingSession;
   state: IEditingState;
   /** out of the way for a moment (the page scrolls, the block is out of sight) — kept, not closed */
@@ -42,12 +60,22 @@ export function SettingsPopover({ session, state, hidden, placement, size, onRes
   size: IPopoverSize;
   onResize(size: IPopoverSize): void;
   onContent(content: IPopoverContent): void;
+  /** the settings put away — the block stays selected */
+  onClose(): void;
   stage: { width: number; height: number };
   reference: string;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<IDrag | null>(null);
+  // the tabs the sections fill, and the one the author picked last
+  const [tabs, setTabs] = useState<readonly TSettingsTab[]>([]);
+  const [wishedTab, setWishedTab] = useState<TSettingsTab>(() => readSettingsTab(storageOrNull()));
+  const tab = shownTab(tabs, wishedTab);
+  const pickTab = (next: TSettingsTab) => {
+    setWishedTab(next);
+    writeSettingsTab(storageOrNull(), next);
+  };
   const place = drag?.placement ?? placement;
   const corner = gripCornerOf(place);
   // the wished height is the least one; more content grows the card, up to the room there is
@@ -64,14 +92,19 @@ export function SettingsPopover({ session, state, hidden, placement, size, onRes
   };
 
   // what the content asks for, told whenever it changes: the height it would take with room (the
-  // card's own chrome plus the whole scrolled body) and whether a wide field is in it
+  // card's own chrome plus the whole scrolled body) and whether a wide field is on the tab shown —
+  // and which tabs its sections fill, as the mounted form comes and changes
   useLayoutEffect(() => {
     const root = rootRef.current;
     const body = bodyRef.current;
     if (!root || !body) return undefined;
     let told: IPopoverContent | null = null;
     const tell = () => {
-      const next = { height: root.offsetHeight - body.clientHeight + body.scrollHeight, wide: body.querySelector('[data-wide-field]') !== null };
+      const found = tabsIn(body);
+      setTabs((prev) => (prev.join('|') === found.join('|') ? prev : found));
+      const showing = body.getAttribute('data-settings-tab');
+      const wide = [...body.querySelectorAll('[data-wide-field]')].some((field) => !showing || tabOf(field) === showing);
+      const next = { height: root.offsetHeight - body.clientHeight + body.scrollHeight, wide };
       if (told && told.wide === next.wide && Math.abs(told.height - next.height) < 2) return;
       told = next;
       onContent(next);
@@ -81,7 +114,8 @@ export function SettingsPopover({ session, state, hidden, placement, size, onRes
     const resize = view?.ResizeObserver ? new view.ResizeObserver(tell) : null;
     if (body.firstElementChild) resize?.observe(body.firstElementChild);
     const mutations = view?.MutationObserver ? new view.MutationObserver(tell) : null;
-    mutations?.observe(body, { subtree: true, childList: true });
+    // the tab shown is an attribute of the body: switching it is a change of content too
+    mutations?.observe(body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-settings-tab'] });
     return () => {
       resize?.disconnect();
       mutations?.disconnect();
@@ -125,14 +159,34 @@ export function SettingsPopover({ session, state, hidden, placement, size, onRes
         <button type="button"
                 className="canvas-view__settings-action"
                 data-test-id="canvas-settings-close"
-                data-tooltip="Close the settings — the block is deselected"
+                data-tooltip="Put the settings away — the block stays selected"
                 aria-label="Close settings"
-                onClick={() => session.selectNode(null)}>
+                onClick={onClose}>
           ×
         </button>
       </div>
+      {tabs.length > 1 ? (
+        <div className="canvas-view__settings-tabs"
+             role="tablist"
+             aria-label="Settings">
+          {SETTINGS_TABS.filter((entry) => tabs.includes(entry.id)).map((entry) => (
+            <button key={entry.id}
+                    type="button"
+                    role="tab"
+                    className={`canvas-view__settings-tab${entry.id === tab ? ' canvas-view__settings-tab--on' : ''}`}
+                    data-test-id="canvas-settings-tab"
+                    data-tab={entry.id}
+                    data-tooltip={entry.hint}
+                    aria-selected={entry.id === tab}
+                    onClick={() => pickTab(entry.id)}>
+              {entry.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <div ref={bodyRef}
-           className="canvas-view__settings-body">
+           className="canvas-view__settings-body"
+           data-settings-tab={tab}>
         <NodeSettings session={session}
                       state={state} />
       </div>

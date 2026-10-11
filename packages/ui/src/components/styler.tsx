@@ -145,8 +145,10 @@ export function StylerForm({ parts, value, onChange, variables = NO_VARIABLES }:
   const groups = [...new Set(remaining.map((p) => p.group))];
 
   return (
+    // the styles of a block's parts: in an editor's settings, the Styles tab (data-inspector-tab)
     <div className="dui:flex dui:flex-col dui:gap-2"
-         data-styler>
+         data-styler
+         data-inspector-tab="styles">
       {parts.length > 1 && (
         <div className="dui:flex dui:flex-wrap dui:gap-1"
              role="tablist"

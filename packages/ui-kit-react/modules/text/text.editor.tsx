@@ -37,7 +37,6 @@ export default defineEditorModule({
           {(['sm', 'default', 'lg'] as const).map((s) => <option key={s}
                                                                  value={s}>{s}</option>)}
         </select>
-        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={TEXT_PARTS}
                     value={draft.styles}

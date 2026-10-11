@@ -297,3 +297,7 @@
   opacity: 0.75;
 }
 
+/* a section of the editor's own settings: a tab's mark (settingsTabs.ts), no box of its own */
+.settings__section {
+  display: contents;
+}

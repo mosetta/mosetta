@@ -36,6 +36,14 @@ import type { IRefOption } from './refsEditing';
 import { OpenFieldsForm, PrefabInstanceForm } from './prefabFields';
 import { useProjectPrefabs } from './projectPrefabs';
 import { useFeedThemeVariables } from './themeVariables';
+import { FORM_HOST_CLASS, INSPECTOR_TAB_ATTRIBUTE, tabOf } from '../canvas/settingsTabs';
+import type { TSettingsTab } from '../canvas/settingsTabs';
+
+/** a section of the editor's own settings, under the tab of the popover it belongs to */
+function Section({ tab, children }: { tab: TSettingsTab; children: ReactNode }) {
+  return <div {...{ [INSPECTOR_TAB_ATTRIBUTE]: tab }}
+              className="settings__section">{children}</div>;
+}
 
 /**
  * The page's own words: title, description, cover and date. They ride in the document (versioned
@@ -133,13 +141,16 @@ function useFieldBoxes(container: RefObject<HTMLElement | null>, fields: readonl
       setBoxes([]);
       return undefined;
     }
+    // the popover's tab shown (settingsTabs.ts): a field on another tab is out of sight, and so is its circle
+    const tabbed = root.closest('[data-settings-tab]');
     const measure = () => {
       const origin = root.getBoundingClientRect();
+      const showing = tabbed?.getAttribute('data-settings-tab') ?? null;
       const next: IFieldBox[] = [];
       for (const field of fields) {
         // a selector would have to quote the field's name; scanning is simpler and cannot misfire
         const element = [...root.querySelectorAll('[data-field]')].find((el) => el.getAttribute('data-field') === field);
-        if (!element) continue;
+        if (!element || (showing && tabOf(element) !== showing)) continue;
         const rect = element.getBoundingClientRect();
         next.push({ field, top: rect.top - origin.top, left: rect.left - origin.left, width: rect.width, height: rect.height });
       }
@@ -156,9 +167,12 @@ function useFieldBoxes(container: RefObject<HTMLElement | null>, fields: readonl
     mutations?.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
     const resize = view?.ResizeObserver ? new view.ResizeObserver(measure) : null;
     resize?.observe(root);
+    const switches = tabbed && view?.MutationObserver ? new view.MutationObserver(measure) : null;
+    if (tabbed) switches?.observe(tabbed, { attributes: true, attributeFilter: ['data-settings-tab'] });
     return () => {
       mutations?.disconnect();
       resize?.disconnect();
+      switches?.disconnect();
     };
   }, [container, key]);
   return boxes;
@@ -388,14 +402,18 @@ function HostedForm({ session, state, node, spec, header }: {
     <>
       {header}
       {failed && (
-        <div className="settings__hint"
-             data-host-failed>Could not render this form</div>
+        <Section tab="main">
+          <div className="settings__hint"
+               data-host-failed>Could not render this form</div>
+        </Section>
       )}
       <div className="settings__form"
            ref={area}>
         {/* the element the form's own application lives in — nothing of ours goes inside it; the
-            pickers are its siblings, in the gutter to the right */}
-        <div ref={ref} />
+            pickers are its siblings, in the gutter to the right. What the form leaves unnamed is
+            its main settings (settingsTabs.ts) */}
+        <div ref={ref}
+             className={FORM_HOST_CLASS} />
         <FieldRefs container={area}
                    session={session}
                    state={state}
@@ -457,17 +475,19 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
   const flags = node as { ssr?: boolean };
   const isRoot = node.id === state.doc.id;
   const ssrToggle = (
-    <label className="settings__ssr">
-      <input type="checkbox"
-             data-test-id="settings-ssr-toggle"
-             data-settings-ssr={node.id}
-             checked={isRoot ? flags.ssr === true : flags.ssr === false}
-             onChange={(e) => session.setNodeSsr(
-               node.id,
-               e.target.checked ? (isRoot ? true : false) : undefined,
-             )} />
-      {isRoot ? 'Render the page on the server (SSR)' : 'Disable server rendering for this branch'}
-    </label>
+    <Section tab="other">
+      <label className="settings__ssr">
+        <input type="checkbox"
+               data-test-id="settings-ssr-toggle"
+               data-settings-ssr={node.id}
+               checked={isRoot ? flags.ssr === true : flags.ssr === false}
+               onChange={(e) => session.setNodeSsr(
+                 node.id,
+                 e.target.checked ? (isRoot ? true : false) : undefined,
+               )} />
+        {isRoot ? 'Render the page on the server (SSR)' : 'Disable server rendering for this branch'}
+      </label>
+    </Section>
   );
   if (isRoot) {
     // the root's block: the catalog's page roots (stamped isRoot by the build) and the editor's
@@ -482,28 +502,34 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
            data-test-id="settings"
            data-settings-root
            data-settings-draft={anchorDraft}>
-        <label className="settings__root">
-          <span className="settings__root-label">{state.kind === 'prefabs' ? 'Frame' : 'Root component'}</span>
-          <select className="settings__root-select"
-                  data-test-id="settings-root-select"
-                  value={node.reference}
-                  onChange={(e) => session.setRootReference(e.target.value)}>
-            {roots.map((root) => (
-              <option key={root.id}
-                      value={root.id}>
-                {root.label}
-              </option>
-            ))}
-          </select>
-          <span className="settings__root-hint">
-            {state.kind === 'prefabs'
-              ? 'What the prefab previews inside here; on a page, only its blocks are placed'
-              : 'The block the whole page renders inside — its shell, styles and scripts'}
-          </span>
-        </label>
+        {/* a page's root is a technicality next to its words (Other); a prefab's frame is what
+            the prefab is shown in, its first question (Main) */}
+        <Section tab={state.kind === 'prefabs' ? 'main' : 'other'}>
+          <label className="settings__root">
+            <span className="settings__root-label">{state.kind === 'prefabs' ? 'Frame' : 'Root component'}</span>
+            <select className="settings__root-select"
+                    data-test-id="settings-root-select"
+                    value={node.reference}
+                    onChange={(e) => session.setRootReference(e.target.value)}>
+              {roots.map((root) => (
+                <option key={root.id}
+                        value={root.id}>
+                  {root.label}
+                </option>
+              ))}
+            </select>
+            <span className="settings__root-hint">
+              {state.kind === 'prefabs'
+                ? 'What the prefab previews inside here; on a page, only its blocks are placed'
+                : 'The block the whole page renders inside — its shell, styles and scripts'}
+            </span>
+          </label>
+        </Section>
         {ssrToggle}
-        <PageMetaForm session={session}
-                      meta={state.doc.meta ?? {}} />
+        <Section tab="main">
+          <PageMetaForm session={session}
+                        meta={state.doc.meta ?? {}} />
+        </Section>
       </div>
     );
   }
@@ -514,17 +540,23 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
            data-test-id="settings"
            data-settings-prefab={node.id}
            data-settings-draft={anchorDraft}>
-        <PrefabInstanceForm session={session}
-                            node={node}
-                            prefab={project.treeOf(node.reference)} />
+        <Section tab="main">
+          <PrefabInstanceForm session={session}
+                              node={node}
+                              prefab={project.treeOf(node.reference)} />
+        </Section>
       </div>
     );
   }
   // in a prefab, a block's settings can be opened to the pages that place it
   const openFields = state.kind === 'prefabs'
-    ? <OpenFieldsForm session={session}
-                      doc={state.doc}
-                      node={node} />
+    ? (
+      <Section tab="other">
+        <OpenFieldsForm session={session}
+                        doc={state.doc}
+                        node={node} />
+      </Section>
+    )
     : null;
   if (!entry) return <div className="settings settings__hint">Loading the catalog…</div>;
   if (!entry.hasEditor) {
@@ -533,7 +565,9 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
            data-no-editor={node.reference}
            data-settings-draft={anchorDraft}>
         {ssrToggle}
-        <div className="settings__hint">The module has no settings form</div>
+        <Section tab="main">
+          <div className="settings__hint">The module has no settings form</div>
+        </Section>
         {openFields}
       </div>
     );

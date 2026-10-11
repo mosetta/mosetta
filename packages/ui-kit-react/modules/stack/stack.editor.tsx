@@ -68,7 +68,6 @@ export default defineEditorModule({
                 value={draft.align}
                 options={['start', 'center', 'end', 'stretch'] as const}
                 onPick={(align) => update({ align })} />
-        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={STACK_PARTS}
                     value={draft.styles}

@@ -163,21 +163,36 @@ export function useEditorPlacement(): TEditorPlacement {
 }
 
 /**
+ * The TAB a section of a block's settings belongs to. The editor keeps the catalog — `main` (what
+ * the block is: its content, its options), `styles` (how it looks), `other` (everything else) —
+ * and shows one tab at a time; a name it does not know lands under `other`. Unnamed content is
+ * `main`. Read by the host off the DOM, as this attribute.
+ */
+export type TInspectorTab = 'main' | 'styles' | 'other' | (string & {});
+
+export const INSPECTOR_TAB_ATTRIBUTE = 'data-inspector-tab';
+
+/**
  * WHERE an editor facet's parts go, said by wrapping them — the facet renders all of them, the
  * host shows each where it belongs:
  *
  *   return <>
  *     <BlockInspector><I18nForm /></BlockInspector>          // the selected block's settings
+ *     <BlockInspector tab="other"><Advanced /></BlockInspector> // …under a tab of their own
  *     <PageInspector><LanguageSwitch /></PageInspector>      // the canvas tools, over the page
  *   </>;
  *
  * Unwrapped content is the block's settings, as it always was. The host mounts the facet in each
  * place on its own — a block's form exists while the block is selected, the page's controls for as
  * long as the canvas tools are out — and asks for the page's part only of a module that declares
- * `editorChrome`.
+ * `editorChrome`. A `tab` puts the section under that tab of the settings (no box of its own: the
+ * wrapper is `display: contents`).
  */
-export function BlockInspector({ children }: { children?: ReactNode }) {
-  return useEditorPlacement() === 'settings' ? createElement(Fragment, null, children) : null;
+export function BlockInspector({ tab, children }: { tab?: TInspectorTab; children?: ReactNode }) {
+  if (useEditorPlacement() !== 'settings') return null;
+  return tab
+    ? createElement('div', { [INSPECTOR_TAB_ATTRIBUTE]: tab, style: { display: 'contents' } }, children)
+    : createElement(Fragment, null, children);
 }
 
 export function PageInspector({ children }: { children?: ReactNode }) {

@@ -37,7 +37,6 @@ export default defineEditorModule({
           <option value="bulleted">bulleted</option>
           <option value="ordered">numbered</option>
         </select>
-        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={LIST_PARTS}
                     value={draft.styles}

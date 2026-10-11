@@ -32,6 +32,20 @@ export function previewBridgeIdOf({ namespace, version }: IModuleReference): str
   return `_ns_${namespace}_t_component_n_${PREVIEW_BRIDGE_NAME}_v_${version}`;
 }
 
+/**
+ * The id of the LANDING SPACE: a little emptiness the agent puts into its own copy of the page
+ * where a block is about to go, so the overlay can frame the very spot (`landing` below). Outside
+ * the `node-<n>` space the editor hands out, like the agent's own node; no document ever holds it.
+ */
+export const LANDING_NODE_ID = '__mosettaLanding';
+
+/** where a block is about to go: the node, its slot, the position among that slot's children */
+export interface ILandingPlace {
+  readonly parentId: string;
+  readonly slot: string;
+  readonly index: number;
+}
+
 /** the agent's greeting (window-level, iframe → embedder) */
 export const PREVIEW_HELLO = 'mosetta:preview-hello';
 
@@ -115,7 +129,13 @@ export type TPreviewEvent
   // ctrl carries Ctrl-or-Cmd from the source event: keyboard focus may live in EITHER realm, so
   // the editor cannot read the modifier itself for events born inside the preview
   | { readonly t: 'hover'; readonly nodeId: string | null; readonly ctrl?: boolean }
-  | { readonly t: 'pick'; readonly nodeId: string | null; readonly ctrl?: boolean };
+  | { readonly t: 'pick'; readonly nodeId: string | null; readonly ctrl?: boolean }
+  /**
+   * Where the pointer is over the page, at most once a frame while armed: the overlay offers a
+   * place on the side of the selected block the pointer is on. Viewport coordinates, with the
+   * page's scroll at that moment — the editor reads them against the measurement's own baseline.
+   */
+  | { readonly t: 'pointer'; readonly x: number; readonly y: number; readonly scroll: { readonly x: number; readonly y: number } };
 
 /** editor → agent */
 export type TPreviewCommand
@@ -131,4 +151,10 @@ export type TPreviewCommand
    * Only ever sent while the MODULE SET is unchanged: a block of a type this realm never loaded
    * cannot appear by re-rendering, and that case rebuilds the frame instead.
    */
-  | { readonly t: 'page'; readonly page: IPage };
+  | { readonly t: 'page'; readonly page: IPage }
+  /**
+   * Make room where a block is about to go — or take the room away (null). The agent splices its
+   * landing space into the tree it renders (and into every tree that arrives while the place
+   * stands); the measurement after reports it like any node, under LANDING_NODE_ID.
+   */
+  | { readonly t: 'landing'; readonly at: ILandingPlace | null };

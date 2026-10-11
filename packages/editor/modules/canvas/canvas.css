@@ -275,72 +275,67 @@ a.canvas-view__action {
   outline-offset: -1px;
 }
 
-/* the insertion points: islands of interactivity in a layer that otherwise lets everything through */
-/* The control sits INSIDE the top-right corner of what it inserts into, touching both edges: its
-   top corners stay square so it meets the frame's border and its label instead of crossing them.
-   The right is where page content usually thins out — the left corner covered text far too often.
-   Green, not the blue of hover and selection: those point at blocks that are already there, this
-   one adds one. */
-.canvas-view__add {
+/* GHOSTS — the places a block may go, drawn as the room it would take: a strip above or below the
+   selected block (beside it, when its neighbours stand side by side), or inside an empty slot of
+   it. Green, not the blue of hover and selection: those point at blocks that are already there,
+   this one adds one. Islands of interactivity in a layer that otherwise lets everything through,
+   and over the outlines — a place under the pointer wins over the selection. */
+.canvas-view__ghost {
   position: absolute;
   top: 0;
   left: 0;
   z-index: 3;
   display: flex;
   overflow: hidden;
+  box-sizing: border-box;
   align-items: center;
-  border-radius: 0 0 4px 4px;
-  background: #059669;
-  opacity: 0.55;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 1px dashed #10b981;
+  border-radius: 4px;
+  background: rgb(16 185 129 / 14%);
+  color: #047857;
+  font: var(--mosetta-wb-font-xs)/16px ui-sans-serif, system-ui, sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
   pointer-events: auto;
 }
 
-/* the name of the place, unfolded inside the green: no second box floating next to the control,
-   and nothing for the frame's own labels to collide with */
-.canvas-view__add-label {
-  padding: 0 6px 0 8px;
-  color: #ffffff;
-  font: var(--mosetta-wb-font-xs)/16px ui-sans-serif, system-ui, sans-serif;
-  white-space: nowrap;
+.canvas-view__ghost:hover,
+.canvas-view__ghost--active {
+  border-style: solid;
+  background: rgb(16 185 129 / 28%);
+  color: #065f46;
 }
 
-/* under the pointer it turns the brighter green of the frame it is about to draw — the control
-   and the place it marks are one thing, so they are one colour */
-.canvas-view__add:hover {
-  background: #10b981;
-  opacity: 1;
-}
-
-/* a square inscribed in the circle this used to be; the container carries the rounding now */
-.canvas-view__plus {
-  width: 16px;
-  height: 16px;
+/* beside a block in a row: a column of its own, too narrow for words — the tooltip carries them */
+.canvas-view__ghost--row {
+  flex-direction: column;
   padding: 0;
-  border: 0;
-  background: none;
-  color: #ffffff;
-  font: 13px/16px ui-sans-serif, system-ui, sans-serif;
-  cursor: pointer;
 }
 
-.canvas-view__plus--active {
-  background: rgb(255 255 255 / 30%);
+.canvas-view__ghost-plus {
+  font-size: 14px;
+  font-weight: 600;
 }
 
-/* what sits between a pair of ends: the content that would go between them */
-.canvas-view__add-glyph {
-  display: flex;
-  width: 14px;
-  height: 16px;
-  align-items: center;
-  justify-content: center;
-  color: rgb(255 255 255 / 70%);
+.canvas-view__ghost-words {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.canvas-view__add-glyph svg {
-  display: block;
-  width: 10px;
-  height: 10px;
+/* THE LANDING SPACE: the very spot a picked block goes — room the preview made for it, framed in
+   violet (green says which block it joins, violet says where exactly) */
+.canvas-view__landing {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  box-sizing: border-box;
+  border: 2px dashed #7c3aed;
+  border-radius: 4px;
+  background: rgb(124 58 237 / 10%);
 }
 
 .canvas-view__slot-area {
@@ -482,6 +477,23 @@ a.canvas-view__action {
 /* a place wears the same two corners as a block, in the colour of the frame around it */
 .canvas-view__tag--slot {
   background: #10b981;
+}
+
+.canvas-view__tag--landing {
+  background: #7c3aed;
+}
+
+/* the block's settings, folded behind the chip: blue like the chip, pressed while they are out */
+.canvas-view__tag-action--settings {
+  background: #2563eb;
+}
+
+.canvas-view__tag-action--settings:hover {
+  background: #1d4ed8;
+}
+
+.canvas-view__tag-action--on {
+  background: #1e3a8a;
 }
 
 /* The CANVAS TOOLS (providerChrome.tsx), unfolded by the cog of the bar: a column in the top-right
@@ -651,6 +663,49 @@ a.canvas-view__action {
   min-height: 0;
   overflow: auto;
   padding: 4px 12px 12px;
+}
+
+/* The settings' TABS (settingsTabs.ts): a row under the head, the one shown underlined */
+.canvas-view__settings-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 8px;
+  border-bottom: 1px solid #f4f4f5;
+}
+
+.canvas-view__settings-tab {
+  margin-bottom: -1px;
+  padding: 6px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #71717a;
+  font: var(--mosetta-wb-font-sm)/1.4 ui-sans-serif, system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.canvas-view__settings-tab:hover {
+  color: #18181b;
+}
+
+.canvas-view__settings-tab--on {
+  border-bottom-color: #2563eb;
+  color: #18181b;
+  font-weight: 600;
+}
+
+/* One tab at a time: the sections named for the others step aside — on Other, everything the
+   catalog does not know as Main or Styles stays (a section's own name the catalog lacks) */
+.canvas-view__settings-body[data-settings-tab="main"] [data-inspector-tab]:not([data-inspector-tab="main"]),
+.canvas-view__settings-body[data-settings-tab="styles"] [data-inspector-tab]:not([data-inspector-tab="styles"]),
+.canvas-view__settings-body[data-settings-tab="other"] [data-inspector-tab]:is([data-inspector-tab="main"], [data-inspector-tab="styles"]) {
+  display: none !important;
+}
+
+/* …and what a block's form leaves unnamed is its main settings: away on every other tab. An element
+   steps aside when it is outside every named section and holds none of them */
+.canvas-view__settings-body:not([data-settings-tab="main"]) .settings__form-host :not([data-inspector-tab], [data-inspector-tab] *):not(:has([data-inspector-tab])) {
+  display: none !important;
 }
 
 /* the page's own settings, folded: a button in the corner until asked for */

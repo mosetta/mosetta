@@ -27,7 +27,6 @@ export default defineEditorModule({
                  onChange={(e) => update({ header: e.target.checked })} />
           The first row names the columns
         </label>
-        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={TABLE_PARTS}
                     value={draft.styles}

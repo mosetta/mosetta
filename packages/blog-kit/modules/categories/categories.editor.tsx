@@ -1,6 +1,6 @@
 import { defineEditorModule, useThemeVariables } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
-import { FormLabel, StylerForm, Text } from '@mosetta/ui';
+import { StylerForm, Text } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
@@ -26,7 +26,6 @@ export default defineEditorModule({
       <div className="dui-root">
         <Text size="sm"
               tone="muted">Put a Category block inside for each category — and one with an empty key for everything.</Text>
-        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={CATEGORIES_PARTS}
                     value={draft.styles}

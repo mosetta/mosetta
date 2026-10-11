@@ -46,7 +46,6 @@ export default defineEditorModule({
                data-field="systemLabel"
                placeholder="System"
                onChange={(e) => update({ systemLabel: e.target.value })} />
-        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={THEME_SWITCH_PARTS}
                     value={draft.styles}

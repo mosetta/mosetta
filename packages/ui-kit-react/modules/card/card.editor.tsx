@@ -53,7 +53,6 @@ export default defineEditorModule({
         <Input value={draft.description}
                data-field="description"
                onChange={(e) => update({ description: e.target.value })} />
-        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={CARD_PARTS}
                     value={draft.styles}

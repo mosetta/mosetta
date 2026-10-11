@@ -24,7 +24,6 @@ export default defineEditorModule({
                data-field="key"
                placeholder="empty: every article"
                onChange={(e) => update({ key: e.target.value.toLowerCase() })} />
-        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={CATEGORY_PARTS}
                     value={draft.styles}

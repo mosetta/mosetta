@@ -30,7 +30,6 @@ export default defineEditorModule({
         <Input value={draft.separator}
                data-field="separator"
                onChange={(e) => update({ separator: e.target.value })} />
-        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={LANGUAGES_PARTS}
                     value={draft.styles}

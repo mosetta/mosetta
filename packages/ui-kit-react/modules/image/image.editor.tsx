@@ -65,7 +65,6 @@ export default defineEditorModule({
                  onChange={(e) => update({ rounded: e.target.checked })} />
           Rounded corners
         </label>
-        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={IMAGE_PARTS}
                     value={draft.styles}

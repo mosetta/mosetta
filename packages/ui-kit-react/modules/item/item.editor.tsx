@@ -29,7 +29,6 @@ export default defineEditorModule({
                      data-field="text"
                      focusOnMount
                      onValueChange={(text) => update({ text })} />
-        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={ITEM_PARTS}
                     value={draft.styles}

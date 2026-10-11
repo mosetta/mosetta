@@ -34,7 +34,6 @@ export default defineEditorModule({
           {LEVELS.map((l) => <option key={l}
                                      value={l}>H{l}</option>)}
         </select>
-        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={HEADING_PARTS}
                     value={draft.styles}

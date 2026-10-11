@@ -33,7 +33,6 @@ export default defineEditorModule({
                data-field="cite"
                placeholder="who said it (optional)"
                onChange={(e) => update({ cite: e.target.value })} />
-        <FormLabel>Styles</FormLabel>
         <StylerForm variables={themeVariables}
                     parts={QUOTE_PARTS}
                     value={draft.styles}

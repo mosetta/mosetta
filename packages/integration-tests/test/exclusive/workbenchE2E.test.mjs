@@ -356,18 +356,29 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-canvas="sandbox"] .canvas-view__overlay'), 'selection overlay layer present').toBeTruthy();
   });
 
-  it('a freshly opened document selects its root, and the FIRST click in the inspector picks a block', async () => {
-    // the root is selected (its settings have no card open), so a click on a block is a pick — not
-    // the click-away that closes a card first (the second click used to be the one that picked)
+  it('a freshly opened document selects its root, and every click in the inspector picks a block', async () => {
     expect(q('[data-node-id="sandbox"][data-selected]'), 'the root is the selection to start with').toBeTruthy();
-    await connectFakePreview([]);
+    await connectFakePreview([], [
+      { id: 'card', reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_1', depth: 0, x: 20, y: 20, width: 300, height: 100 },
+      { id: 'badge', reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_1', depth: 1, x: 30, y: 60, width: 100, height: 30 },
+    ]);
     agentPort.postMessage({ t: 'pick', nodeId: 'card' });
     await until('the first pick selected the block', () => q('[data-node-id="card"][data-selected]') !== null);
-    // a click away from the open card closes it first — the rule stands for a block's card
+    // the settings wait behind the button in the size chip: the block is picked, nothing covers the page
+    expect(q('[data-test-id="canvas-settings"]'), 'no settings until asked for').toBeNull();
+    click(q('[data-outline-corner="card"] [data-test-id="inspector-settings-button"]'));
+    await until('the button opens them', () => q('[data-test-id="canvas-settings"]') !== null);
+    // open settings no longer stand between the author and the next block: a pick is a pick, and
+    // the settings follow it
     agentPort.postMessage({ t: 'pick', nodeId: 'badge' });
-    await until('the click away closed the card', () => q('[data-node-id][data-selected]') === null);
-    agentPort.postMessage({ t: 'pick', nodeId: 'badge' });
-    await until('the next pick selected the other block', () => q('[data-node-id="badge"][data-selected]') !== null);
+    await until('the next pick selected the other block at once', () => q('[data-node-id="badge"][data-selected]') !== null);
+    await until('and the settings followed it', () =>
+      q('[data-test-id="canvas-settings"] [data-test-id="canvas-settings-close"]') !== null
+      && q('[data-outline-corner="badge"] [data-test-id="inspector-settings-button"][aria-pressed="true"]') !== null);
+    // putting them away is not stepping out of the selection
+    click(q('[data-test-id="canvas-settings-close"]'));
+    await until('the settings went away', () => q('[data-test-id="canvas-settings"]') === null);
+    expect(q('[data-node-id="badge"][data-selected]'), 'the block stays selected').toBeTruthy();
     // back to the root for the tests after this one, the way they expect the draft to start
     agentPort.postMessage({ t: 'pick', nodeId: null });
     await until('a click on nothing clears the selection', () => q('[data-node-id][data-selected]') === null);
@@ -549,24 +560,33 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 
-  it('a slot that already holds children offers both of its ends in one control', async () => {
-    click(q('[data-node-id="card"]'));
+  it('a selected block offers a ghost on the pointer\'s side, and its filled slots none of their own', async () => {
+    click(q('[data-node-id="node-1"]'));
+    // node-1 is the card's only block; the card's slot holds it, so the card offers no ghost
+    // inside — the place next to node-1 is how its ends are reached
     await connectFakePreview([
-      { ownerId: 'card', slot: 'default', max: 'many', min: 0, filled: 2, x: 40, y: 60, area: { x: 20, y: 40, width: 200, height: 80 } },
+      { ownerId: 'card', slot: 'default', max: 'many', min: 0, filled: 1, x: 40, y: 160, area: { x: 20, y: 40, width: 400, height: 200 } },
+    ], [
+      { id: 'card', reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_1', depth: 0, x: 20, y: 40, width: 400, height: 200 },
+      { id: 'node-1', reference: HEADING, depth: 1, x: 40, y: 100, width: 200, height: 40 },
     ]);
-    await until('both ends of the filled slot are offered', () =>
-      q('[data-add-point="card:default:0"]') !== null && q('[data-add-point="card:default:2"]') !== null);
-    // one control, two places: reaching the start otherwise means selecting the first child first
-    expect(q('[data-add-offer="slot:card:default"]').querySelectorAll('[data-add-point]'))
-      .toHaveLength(2);
-    // each end says which one it is and of what — the same words the control unfolds on hover
-    // (react synthesises pointer-enter from events jsdom does not produce, so the wording is
-    // pinned where it also lives: the accessible name)
-    expect(q('[data-add-point="card:default:0"]').getAttribute('aria-label'))
-      .toBe('add to start of card#default');
-    expect(q('[data-add-point="card:default:2"]').getAttribute('aria-label'))
-      .toBe('add to end of card#default');
-    click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
+    // the pointer starts nowhere: the place after the block is offered
+    await until('the ghost after the block', () => q('[data-add-point="card:default:1"]') !== null);
+    expect(q('[data-add-point="card:default:0"]'), 'not the one before it, at the same time').toBeNull();
+    const ghost = q('[data-add-point="card:default:1"]');
+    expect(ghost.getAttribute('aria-label')).toBe('add after heading');
+    expect(ghost.getAttribute('style'), 'across the container the block will join, just under the block')
+      .toContain('translate(20px, 142px); width: 400px; height: 24px');
+    expect(ghost.textContent, 'and wide enough to say it').toContain('Add after heading');
+
+    // the pointer over the block's top half: the ghost above it instead
+    agentPort.postMessage({ t: 'pointer', x: 100, y: 105, scroll: { x: 0, y: 0 } });
+    await until('the ghost before the block', () => q('[data-add-point="card:default:0"]') !== null);
+    expect(q('[data-add-point="card:default:1"]'), 'one side at a time').toBeNull();
+    expect(q('[data-add-point="card:default:0"]').getAttribute('style'), 'above the corner tags')
+      .toContain('translate(20px, 58px)');
+    agentPort.postMessage({ t: 'pointer', x: 100, y: 138, scroll: { x: 0, y: 0 } });
+    await until('and back below', () => q('[data-add-point="card:default:1"]') !== null);
   });
 
   it('action bar: restart builds a fresh frame, full screen covers everything', async () => {
@@ -655,12 +675,12 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     agentPort.postMessage({ t: 'pick', nodeId: null });
     agentPort.postMessage({ t: 'pick', nodeId: 'card' });
     await until('the ordinary selection is blue', () => q('[data-test-id="inspector-select-box"][data-outline-node="card"]') !== null);
-    // …a click away from the selected block closes its card instead of opening another block's:
-    // the next click picks
+    // …another block is picked at once: settings wait behind a button now, so there is no card a
+    // click away would have to close first
     agentPort.postMessage({ t: 'pick', nodeId: 'node-1' });
-    await until('a click away steps out of the selection', () => q('[data-test-id="inspector-select-box"]') === null);
+    await until('a click on another block picks it', () => q('[data-test-id="inspector-select-box"][data-outline-node="node-1"]') !== null);
     agentPort.postMessage({ t: 'pick', nodeId: 'card' });
-    await until('the next click picks', () => q('[data-test-id="inspector-select-box"][data-outline-node="card"]') !== null);
+    await until('and back', () => q('[data-test-id="inspector-select-box"][data-outline-node="card"]') !== null);
     agentPort.postMessage({ t: 'pick', nodeId: 'card' });
     await new Promise((r) => setTimeout(r, 50));
     expect(q('[data-test-id="inspector-select-box"][data-outline-node="card"]'), 'a click on the selected block keeps it').not.toBeNull();
@@ -913,26 +933,43 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 
-  it('the page\'s own ends hang off the page, not off whatever block sits at the top', async () => {
+  it('the page\'s own ends span the page, and a picked place gets room in the preview', async () => {
     click(q('[data-node-id="sandbox"]'));
-    // a narrow first block: hung off ITS right edge, the control lands in the far top corner with
-    // its label unfolding off the screen — the place belongs to the page, so it takes the page's side
+    // a narrow block alone on the page: its places belong to the page — a row as wide as the page,
+    // not the column of whichever block happens to stand there
     await connectFakePreview([], [
-      { id: 'card', reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_1', depth: 0, x: 20, y: 0, width: 120, height: 60 },
+      { id: 'card', reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_1', depth: 0, x: 20, y: 40, width: 120, height: 60 },
     ]);
-    await until('the page offers its ends', () => q('[data-add-offer="page:start"]') !== null);
-    const anchorOf = (key) => Number(/translate\((-?[\d.]+)px/.exec(q(`[data-add-offer="${key}"]`).getAttribute('style'))[1]);
-    expect(anchorOf('page:start'), 'the viewport\'s right side (800), not the block\'s (140)').toBe(800);
-    expect(anchorOf('page:end'), 'both ends of the page share that side').toBe(800);
+    const end = '[data-add-point="sandbox:default:1"]';
+    const start = '[data-add-point="sandbox:default:0"]';
+    await until('the end of the page is offered', () => q(end) !== null);
+    expect(q(end).getAttribute('style'), 'the page is 800 wide, the block 120').toContain('width: 800px');
+    agentPort.postMessage({ t: 'pointer', x: 50, y: 45, scroll: { x: 0, y: 0 } });
+    await until('the pointer near the top offers the start instead', () => q(start) !== null && q(end) === null);
 
-    // and the band the place lights up spans the page's own width — a row of the page, not the
-    // column of whichever block it stands next to
-    click(q('[data-add-point="sandbox:default:0"]'));
-    await until('the place is marked', () => q('[data-slot-target]') !== null);
-    expect(q('[data-slot-target]').getAttribute('style'), 'the page is 800 wide, the block 120')
-      .toContain('width: 800px');
+    // picking it NAMES the place, and the preview is asked to make room right there
+    click(q(start));
+    await until('the agent is asked for room', () => agentCommands.some((command) => command.t === 'landing'
+      && command.at?.parentId === 'sandbox' && command.at.slot === 'default' && command.at.index === 0));
+    expect(q('[data-slot-target]'), 'the page is no container: nothing green, the ghost said where').toBeNull();
+    // the room arrives with the next measurement, as a node of its own — framed in violet
+    agentPort.postMessage({
+      t: 'geometry',
+      boxes: [
+        { id: '__mosettaLanding', reference: 'bridge', depth: 0, x: 0, y: 40, width: 800, height: 48 },
+        { id: 'card', reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_1', depth: 0, x: 20, y: 88, width: 120, height: 60 },
+      ],
+      slots: [],
+      viewport: { width: 800, height: 600 },
+      scroll: { x: 0, y: 0 },
+    });
+    await until('the very spot is framed', () => q('[data-test-id="inspector-landing-box"]') !== null);
+    expect(q('[data-test-id="inspector-landing-box"]').getAttribute('style')).toContain('translate(0px, 40px); width: 800px; height: 48px');
+
     agentPort.postMessage({ t: 'pick', nodeId: null });
-    await until('the place is taken back', () => q('[data-slot-target]') === null);
+    await until('the place is taken back, and the room with it', () =>
+      q('[data-test-id="inspector-landing-box"]') === null
+      && agentCommands.filter((command) => command.t === 'landing').at(-1)?.at === null);
     click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 
@@ -999,6 +1036,25 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('ssr:false persisted by autosave', () => savedNode()?.ssr === false);
     q('[data-settings-ssr="node-1"]').click();
     await until('unchecking removes the field', () => savedNode() && !('ssr' in savedNode()));
+  });
+
+  it('settings come in tabs: what the block is, how it looks, everything else', async () => {
+    await connectFakePreview([]);
+    await until('settings form mounted', () => q('[data-settings-form="node-1"] textarea[data-field="text"]') !== null);
+    const settings = () => q('[data-test-id="canvas-settings"]');
+    const tabs = () => [...settings().querySelectorAll('[data-test-id="canvas-settings-tab"]')].map((tab) => tab.getAttribute('data-tab'));
+    // the form leaves its fields unnamed (Main), the kit's styler names its own (Styles), the
+    // editor's server-rendering flag is under Other — the editor's catalog, in its order
+    await until('the three tabs the sections fill', () => tabs().join() === 'main,styles,other');
+    expect(q('[data-settings-form="node-1"] [data-styler]').getAttribute('data-inspector-tab')).toBe('styles');
+    expect(q('[data-settings-ssr="node-1"]').closest('[data-inspector-tab]').getAttribute('data-inspector-tab')).toBe('other');
+    const shown = () => settings().querySelector('.canvas-view__settings-body').getAttribute('data-settings-tab');
+    expect(shown(), 'the main tab first').toBe('main');
+    click(settings().querySelector('[data-test-id="canvas-settings-tab"][data-tab="styles"]'));
+    await until('the styles tab shows', () => shown() === 'styles');
+    expect(dom.window.localStorage.getItem('mosetta:settings-tab'), 'and is the tab the next settings open on').toBe('styles');
+    click(settings().querySelector('[data-test-id="canvas-settings-tab"][data-tab="main"]'));
+    await until('back on main, for the tests after this one', () => shown() === 'main');
   });
 
   it('Ctrl+Z steps the draft back, Ctrl+Shift+Z forward — and a form field keeps its own keys', async () => {
