@@ -38,7 +38,7 @@ import { SettingsPopover } from './settingsPopover';
 import type { IPopoverContent } from './settingsPopover';
 import { InsertPopover } from './insertPopover';
 import { TooltipHost } from '../content/tooltips';
-import { placePopover } from './popoverPlacement';
+import { placePopover, seamOf } from './popoverPlacement';
 import { outOfSight, scrollWatch } from './scrollWatch';
 import { axisAmong, TAG_HEIGHT, type TAxis } from './ghosts';
 import { readPopoverSize, writePopoverSize, type IPopoverSize } from './popoverSize';
@@ -1304,7 +1304,13 @@ function Canvas() {
       top: 8,
       width: popoverContent.wide ? Math.max(popoverSize.width, wideFieldWidth(stageRef.current, stageSize.width)) : popoverSize.width,
       contentHeight: popoverContent.height,
+      // laid AGAINST the block — over its frame's 2px, so the two join into one piece (seamOf) —
+      // and above it clear of the corner tags, which stay where they are
+      gap: -2,
+      gapAbove: TAG_HEIGHT,
     });
+  // where the popover joins the selection's frame: no border of its own there
+  const settingsSeam = !pageSettingsOpen && selectedBox ? seamOf(settingsPlacement, selectedBox) : null;
   // the card steps out of the way while the page scrolls (it stands where the block no longer is)
   // and while its block is out of sight — it comes back where the block is once both are over.
   // Hidden, not closed: the form keeps its focus, its open picker, what is being typed
@@ -1451,6 +1457,9 @@ function Canvas() {
   // onto the selection's frame, the free ones stand on their own
   const shownGhosts = ghosts.filter((ghost) => ghost.side === 'inside' || (ghost.side === 'end') === pointerAtEnd);
   const gluedGhost = shownGhosts.find((ghost) => ghost.place !== 'free');
+  // the popover lying under the block takes the bottom edge — the ghost below rides on the seam,
+  // in the popover's head, still right under the block
+  const ghostOnSeam = showSettings && settingsSeam?.edge === 'top' && gluedGhost?.place === 'bottom' && pickedBoxes.length === 0 ? gluedGhost : undefined;
   const freeGhosts = shownGhosts.filter((ghost) => ghost.place === 'free');
 
   // the picked place is found among ALL the ghosts, both sides — the pointer wandering to the other
@@ -1663,7 +1672,7 @@ function Canvas() {
                                : () => setSettingsShown((shown) => !shown)}
                              settingsOpen={settingsShown}
                              // the ghosts belong to the insert flow — the yellow mode holds the floor
-                             ghost={gluedGhost && gluedGhost.place !== 'free' && pickedBoxes.length === 0 ? {
+                             ghost={gluedGhost && gluedGhost.place !== 'free' && !ghostOnSeam && pickedBoxes.length === 0 ? {
                                place: gluedGhost.place,
                                node: <GhostTab ghost={gluedGhost}
                                                height={Math.min(selectedBox.height, SIDE_TAB_MAX_HEIGHT)}
@@ -1718,6 +1727,10 @@ function Canvas() {
                              // putting the settings away keeps the selection: they were in the
                              // way, the block was not
                              onClose={isRootSelected ? () => setPageSettingsFor(null) : () => setSettingsShown(false)}
+                             seam={settingsSeam}
+                             seamGhost={ghostOnSeam ? <GhostTab ghost={ghostOnSeam}
+                                                                onPick={pickPlace}
+                                                                onHover={setHoveredAdd} /> : null}
                              stage={stageSize}
                              reference={selectedNode.reference} />
           ) : null}

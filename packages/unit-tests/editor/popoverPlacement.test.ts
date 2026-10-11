@@ -1,7 +1,7 @@
 // Where the settings popover goes: beside the block on the roomier side, never over it; above or
 // below when the sides are too narrow; docked in the corner when nothing fits.
 import { describe, expect, it } from 'vitest';
-import { placePopover } from '../../editor/modules/canvas/popoverPlacement';
+import { placePopover, seamOf } from '../../editor/modules/canvas/popoverPlacement';
 
 const stage = { width: 1200, height: 800 };
 
@@ -41,5 +41,27 @@ describe('placePopover: a tall form', () => {
     expect(tall.y + tall.maxHeight).toBe(792);
     expect(placePopover(low, stage, { contentHeight: 5000, top: 44 }).y, 'taller than the stage: from the top').toBe(44);
     expect(placePopover({ x: 100, y: 100, width: 300, height: 100 }, stage, { contentHeight: 300 }).y, 'room enough: level with the block').toBe(100);
+  });
+});
+
+describe('a popover laid against its block', () => {
+  const stage = { width: 1200, height: 800 };
+
+  it('laps over the frame below and beside, and stands clear of the corner tags above', () => {
+    const joined = { gap: -2, gapAbove: 18 };
+    expect(placePopover({ x: 0, y: 100, width: 1200, height: 80 }, stage, joined), 'flush with a block at the very edge')
+      .toMatchObject({ side: 'below', x: 0, y: 178 });
+    expect(placePopover({ x: 0, y: 600, width: 1200, height: 80 }, stage, joined)).toMatchObject({ side: 'above', y: 582, fromBottom: true });
+    expect(placePopover({ x: 100, y: 200, width: 300, height: 100 }, stage, joined)).toMatchObject({ side: 'right', x: 398 });
+  });
+
+  it('joins it along the stretch of its edge that runs by the frame', () => {
+    const block = { x: 100, y: 200, width: 300, height: 100 };
+    expect(seamOf({ x: 50, y: 298, width: 340, maxHeight: 400, fromBottom: false, side: 'below' }, block), 'below, a little to the left')
+      .toEqual({ edge: 'top', from: 50, to: 340 });
+    expect(seamOf({ x: 398, y: 150, width: 340, maxHeight: 600, fromBottom: false, side: 'right' }, block), 'beside, a little higher')
+      .toEqual({ edge: 'left', from: 50, to: 150 });
+    expect(seamOf({ x: 0, y: 182, width: 340, maxHeight: 180, fromBottom: true, side: 'above' }, block), 'above the tags: apart').toBeNull();
+    expect(seamOf({ x: 852, y: 8, width: 340, maxHeight: 700, fromBottom: false, side: 'dock' }, block), 'docked: apart').toBeNull();
   });
 });

@@ -9,13 +9,18 @@
 // popover tells the canvas what its content asks for (`onContent`), the canvas places it. The
 // rest of the form keeps the wished width (canvas.css), so a wide text does not stretch a select.
 //
+// ONE PIECE WITH THE SELECTION: laid against the block (popoverPlacement.ts), the popover wears the
+// selection's square blue frame, and along the stretch where it joins the block's frame (the seam)
+// it draws none — its body covers the frame's edge there, so the two read as one shape. A popover
+// docked in the corner, or above the block's tags, is a frame of its own all round.
+//
 // TABS: the settings come in sections that name their tab (settingsTabs.ts) — Main, Styles, Other.
 // The popover shows one tab at a time, and the tab bar only when there is more than one; the
 // author's last pick is the tab every popover after opens on, where the block has it.
-import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { EditingSession, IEditingState } from '@mosetta/content';
 import { NodeSettings } from '../content/nodeSettings';
-import type { IPopoverPlacement } from './popoverPlacement';
+import type { IPopoverPlacement, ISeam } from './popoverPlacement';
 import { DEFAULT_POPOVER_SIZE, gripCornerOf, resizeBox, type IPopoverSize, type IResizedBox } from './popoverSize';
 import { readSettingsTab, SETTINGS_TABS, shownTab, tabOf, tabsIn, writeSettingsTab, type TSettingsTab } from './settingsTabs';
 
@@ -50,7 +55,29 @@ export interface IPopoverContent {
   readonly wide: boolean;
 }
 
-export function SettingsPopover({ session, state, hidden, placement, size, onResize, onContent, onClose, stage, reference }: {
+/** the popover's frame, edge by edge: whole, but for the seam — two stretches around it */
+function FrameEdges({ seam }: { seam: ISeam | null | undefined }) {
+  const along = (edge: 'top' | 'bottom' | 'left' | 'right') => {
+    const vertical = edge === 'left' || edge === 'right';
+    const base: CSSProperties = vertical ? { [edge]: 0, top: 0, bottom: 0 } : { [edge]: 0, left: 0, right: 0 };
+    if (seam?.edge !== edge) return [<span key={edge}
+                                           className={`canvas-view__settings-edge canvas-view__settings-edge--${vertical ? 'v' : 'h'}`}
+                                           style={base} />];
+    const head: CSSProperties = vertical ? { [edge]: 0, top: 0, height: `${seam.from}px` } : { [edge]: 0, left: 0, width: `${seam.from}px` };
+    const tail: CSSProperties = vertical ? { [edge]: 0, top: `${seam.to}px`, bottom: 0 } : { [edge]: 0, left: `${seam.to}px`, right: 0 };
+    return [
+      <span key={`${edge}-head`}
+            className={`canvas-view__settings-edge canvas-view__settings-edge--${vertical ? 'v' : 'h'}`}
+            style={head} />,
+      <span key={`${edge}-tail`}
+            className={`canvas-view__settings-edge canvas-view__settings-edge--${vertical ? 'v' : 'h'}`}
+            style={tail} />,
+    ];
+  };
+  return <>{[...along('top'), ...along('right'), ...along('bottom'), ...along('left')]}</>;
+}
+
+export function SettingsPopover({ session, state, hidden, placement, size, onResize, onContent, onClose, seam, seamGhost, stage, reference }: {
   session: EditingSession;
   state: IEditingState;
   /** out of the way for a moment (the page scrolls, the block is out of sight) — kept, not closed */
@@ -62,6 +89,10 @@ export function SettingsPopover({ session, state, hidden, placement, size, onRes
   onContent(content: IPopoverContent): void;
   /** the settings put away — the block stays selected */
   onClose(): void;
+  /** where the popover joins the block's frame — no border of its own there */
+  seam?: ISeam | null;
+  /** the place under the block, when the popover lies there: it rides on the seam, in the head */
+  seamGhost?: ReactNode;
   stage: { width: number; height: number };
   reference: string;
 }) {
@@ -146,16 +177,19 @@ export function SettingsPopover({ session, state, hidden, placement, size, onRes
 
   return (
     <div ref={rootRef}
-         className={`canvas-view__settings${drag ? ' canvas-view__settings--resizing' : ''}${corner.vertical === 'top' ? ' canvas-view__settings--grip-top' : ''}${hidden ? ' canvas-view__settings--hidden' : ''}`}
+         className={`canvas-view__settings${drag ? ' canvas-view__settings--resizing' : ''}${corner.vertical === 'top' ? ' canvas-view__settings--grip-top' : ''}${hidden ? ' canvas-view__settings--hidden' : ''}${seam ? ' canvas-view__settings--joined' : ''}`}
          style={style}
          data-test-id="canvas-settings"
          data-settings-hidden={hidden || undefined}
          data-settings-side={placement.side}
+         data-settings-seam={seam?.edge}
          // the canvas's own pointer and key handling is for the page, not for the form
          onMouseDown={(e) => e.stopPropagation()}>
+      <FrameEdges seam={drag ? null : seam} />
       <div className="canvas-view__settings-head">
         <span className="canvas-view__settings-name">{nameOf(reference)}</span>
         <span className="canvas-view__settings-id">{state.selectedNodeId}</span>
+        {seamGhost ? <span className="canvas-view__settings-seam-ghost">{seamGhost}</span> : null}
         <button type="button"
                 className="canvas-view__settings-action"
                 data-test-id="canvas-settings-close"
