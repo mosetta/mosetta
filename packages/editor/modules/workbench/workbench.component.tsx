@@ -15,6 +15,18 @@ import { basePathOf, parseWorkbenchPath, pathOfView, TWorkbenchView } from './wo
 import { IRecentEntry, readRecent, subscribeRecent } from './recent';
 import { IProjectInfo, useProjectInfo } from './projectInfo';
 
+const BackIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M9.5 3.5L5 8l4.5 4.5M5.5 8H13"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+          strokeLinejoin="round" />
+  </svg>
+);
+
 const HomeIcon = (
   <svg viewBox="0 0 16 16"
        aria-hidden="true">
@@ -151,6 +163,17 @@ function Sidebar({ view, base, compact, pinned, recent, project, onCompact, onPi
          data-test-id="workbench-sidebar"
          data-compact={compact || undefined}
          data-pinned={pinned || undefined}>
+      {/* the way back to the platform: every project of this person, the dashboard they came from */}
+      {project.platformOrigin ? (
+        <a className="workbench__back"
+           href={project.platformOrigin}
+           data-test-id="workbench-all-projects"
+           data-tooltip={compact ? 'All projects' : undefined}
+           aria-label="All projects">
+          {BackIcon}
+          <span className="workbench__nav-label">All projects</span>
+        </a>
+      ) : null}
       <div className="workbench__sidebar-head">
         <Link className="workbench__project"
               href={pathTo('home')}

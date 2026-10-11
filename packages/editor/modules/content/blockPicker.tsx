@@ -10,7 +10,9 @@
 //   matched letters lit. Arrows walk the list, Enter inserts, Escape gives up;
 // - a pick INSERTS at the picked place: a block's module is loaded through the holder to seed its
 //   settings from defaultSettings() (copy-on-insert — the runtime never merges settings);
-// - holding a row shows the block in a preview bubble (componentPreview.tsx).
+// - holding a row shows the block in a preview bubble (componentPreview.tsx);
+// - the blocks inserted LAST lead the list (Recently used, five of them): the same few blocks —
+//   an image, a text — are what one reaches for again and again. Kept in this browser, per site.
 import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { MODULES_HOLDER_TOKEN } from '@mosetta/runtime/client';
 import { useDi, useLocalStorageKey } from '@mosetta/react';
@@ -45,6 +47,13 @@ const PREVIEW_DELAY_MS = 200;
 
 /** the branch the site's own prefabs fold under — first of all */
 const PREFABS_BRANCH = 'prefabs of this site';
+
+/** the branch of the blocks inserted last — above everything */
+const RECENT_BRANCH = 'recently used';
+
+/** what was inserted last, newest first — a habit of this browser, never content */
+export const RECENT_BLOCKS_KEY = 'mosetta-editor:recent-blocks';
+const RECENT_BLOCKS = 5;
 
 /** one thing the picker offers */
 interface IPickItem {
@@ -101,6 +110,7 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
   const project = useProjectPrefabs(!specimen);
   const editingPrefab = session.snapshot().kind === 'prefabs';
   const collapsed = useLocalStorageKey<string[]>(COLLAPSED_KEY, []);
+  const recent = useLocalStorageKey<string[]>(RECENT_BLOCKS_KEY, []);
   const [term, setTerm] = useState('');
   const [active, setActive] = useState(0);
   const [preview, setPreview] = useState<IPreviewTarget | null>(null);
@@ -155,6 +165,13 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
   // a specimen shows every branch open and remembers nothing: the fold is the REAL workbench's
   const isCollapsed = (branch: string) => !specimen && collapsed.value.includes(branch);
   const groups = new Map<string, IPickItem[]>();
+  // the blocks used last first — those still offered (a block that left the catalog is skipped);
+  // each a row of its own here, beside its place in its provider's branch
+  const recentItems = specimen ? [] : recent.value
+    .map((key) => items.find((item) => item.key === key))
+    .filter((item): item is IPickItem => item !== undefined)
+    .map((item): IPickItem => ({ ...item, branch: RECENT_BRANCH }));
+  if (recentItems.length) groups.set(RECENT_BRANCH, recentItems);
   for (const item of items) groups.set(item.branch, [...(groups.get(item.branch) ?? []), item]);
   // the rows the keyboard walks: the ranked list, or every row of an open branch
   const visible: IPickItem[] = searching
@@ -207,6 +224,7 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
   const pick = async (item: IPickItem | undefined) => {
     if (!item || !point || !session.snapshot().doc) return;
     dropPreview();
+    if (!specimen) recent.setValue([item.key, ...recent.value.filter((key) => key !== item.key)].slice(0, RECENT_BLOCKS));
     // placed LIVE: the node names the prefab; its blocks come from its published revision
     if (item.kind === 'prefab') {
       session.insertNode(item.key, {});
@@ -238,6 +256,7 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
       <li key={item.key}
           className={`block-picker__item${index === activeIndex ? ' block-picker__item--active' : ''}${point ? '' : ' block-picker__item--inert'}`}
           data-active={index === activeIndex || undefined}
+          data-recent={item.branch === RECENT_BRANCH || undefined}
           {...(item.kind === 'prefab'
             ? { 'data-test-id': 'palette-prefab-row', 'data-prefab': item.label }
             : { 'data-test-id': 'palette-item-row', 'data-component': item.key, 'data-has-editor': item.component!.hasEditor })}

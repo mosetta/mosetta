@@ -498,6 +498,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
   it('block picker: a provider branch folds away, and remembers being folded', async () => {
     await openPicker();
+    // the block inserted last leads the list — the few blocks one reaches for again and again
+    expect(inPicker(`[data-branch="recently used"] [data-component="${HEADING}"][data-recent]`), 'the heading just inserted is first').toBeTruthy();
+    expect(inPicker('[data-branch]').getAttribute('data-branch'), 'above every other branch').toBe('recently used');
     const branch = '[data-branch="mosetta-ui@0.0.1"]';
     expect(inPicker(`${branch} [data-component="${HEADING}"]`), 'the branch starts open').toBeTruthy();
     click(inPicker(`${branch} [data-action="toggle-branch"]`));

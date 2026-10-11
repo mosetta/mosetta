@@ -109,6 +109,37 @@
   white-space: nowrap;
 }
 
+/* the way back to the platform's projects list — quiet, above the project it leaves */
+.workbench__back {
+  display: flex;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  color: var(--wb-muted);
+  font-size: var(--mosetta-wb-font-sm);
+  text-decoration: none;
+}
+
+.workbench__back:hover {
+  background: #efeff1;
+  color: var(--wb-ink);
+}
+
+.workbench__back svg {
+  flex: none;
+  width: var(--mosetta-wb-icon);
+  height: var(--mosetta-wb-icon);
+}
+
+.workbench__sidebar--compact .workbench__back {
+  justify-content: center;
+  padding: 6px 0;
+}
+
 .workbench__nav {
   display: flex;
   flex-direction: column;

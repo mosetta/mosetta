@@ -15,6 +15,8 @@ export interface IProjectInfo {
   readonly signedIn: { readonly via: string; readonly login: string } | null;
   /** the platform's sign-in service — where signing out happens; null on a dev server */
   readonly authOrigin: string | null;
+  /** the platform's own site (the projects list) — the way back from a project; null on a dev server */
+  readonly platformOrigin: string | null;
   /** the description came from the platform (false: made up from the address bar) */
   readonly described: boolean;
 }
@@ -25,6 +27,7 @@ const fromLocation = (): IProjectInfo => ({
   pages: [],
   signedIn: null,
   authOrigin: null,
+  platformOrigin: null,
   described: false,
 });
 
@@ -44,6 +47,7 @@ export function useProjectInfo(): IProjectInfo {
           pages: Array.isArray(body.pages) ? body.pages : [],
           signedIn: body.signedIn && typeof body.signedIn.login === 'string' ? body.signedIn : null,
           authOrigin: typeof body.authOrigin === 'string' ? body.authOrigin : null,
+          platformOrigin: typeof body.platformOrigin === 'string' ? body.platformOrigin : null,
           described: true,
         });
       })
