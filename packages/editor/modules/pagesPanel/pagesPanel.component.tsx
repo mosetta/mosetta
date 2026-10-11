@@ -32,7 +32,8 @@ import { SearchField } from '../content/searchField';
 import { noticesOf } from '../content/editingNotices';
 import { PublishModal } from '../content/publishModal';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
-import { basePathOf, IOpenDoc, kindOfSegment, parseWorkbenchPath, pathOfView } from '../workbench/workbenchAddress';
+import { basePathOf, DISTRIBUTIONS_SEGMENT, IOpenDoc, kindOfSegment, parseWorkbenchPath, pathOfView } from '../workbench/workbenchAddress';
+import { DistributionsView } from '../content/distributions';
 import { fittingTags, groupKeyOf, IPathMatch, nameFromPattern, rankPaths } from './pagesSearch';
 import { buildRouteTree, IRouteTreeNode } from './routeTree';
 
@@ -1601,7 +1602,7 @@ function NoSuchList({ asked }: { asked: string }) {
   return (
     <div className="pages-panel pages-panel--none"
          data-test-id="pages-panel-none">
-      <p>There is no list called “{asked}” — the workbench has pages and prefabs.</p>
+      <p>There is no list called “{asked}” — the workbench has pages, prefabs and distributions.</p>
       <p>
         <Link href={`${base}/pages`}>The pages</Link>
         {' · '}
@@ -1621,7 +1622,11 @@ function PagesPanel() {
   const located = kindParam && !route && typeof window !== 'undefined'
     ? parseWorkbenchPath(window.location.pathname, basePathOf(null, window.location.pathname), new URLSearchParams(window.location.search))
     : null;
-  const asked = typeof named === 'string' ? named : Array.isArray(named) ? named.join('/') : located && located.view !== 'home' ? located.kind : undefined;
+  const asked = typeof named === 'string' ? named : Array.isArray(named) ? named.join('/')
+    : located && (located.view === 'list' || located.view === 'editor') ? located.kind
+      : located?.view === 'distributions' ? DISTRIBUTIONS_SEGMENT : undefined;
+  // the list page also shows where the blocks come from (ADR-0059): `/workbench/distributions`
+  if (!ownKind && asked === DISTRIBUTIONS_SEGMENT) return <DistributionsView />;
   const kind: ContentKind | null = ownKind ?? (asked === undefined ? 'pages' : kindOfSegment(asked));
   if (kind === null) return <NoSuchList asked={asked ?? ''} />;
   const words = kind === 'prefabs' ? PREFAB_WORDS : PAGE_WORDS;

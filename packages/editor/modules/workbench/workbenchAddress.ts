@@ -47,7 +47,12 @@ export interface IOpenDoc {
 export type TWorkbenchView
   = | { readonly view: 'home' }
   | { readonly view: 'list'; readonly kind: ContentKind }
-  | ({ readonly view: 'editor' } & IOpenDoc);
+  | ({ readonly view: 'editor' } & IOpenDoc)
+  // the distributions the blocks come from (ADR-0059) — the list page shows them
+  | { readonly view: 'distributions' };
+
+/** the address segment of the distributions view: `/workbench/distributions` */
+export const DISTRIBUTIONS_SEGMENT = 'distributions';
 
 /** what the editor's address says: the document in front, every open tab, the tree's width */
 export interface IEditorAddress {
@@ -102,6 +107,7 @@ export function pathOfView(base: string, view: TWorkbenchView): { pathname: stri
   const root = base === '/' ? '' : base;
   if (view.view === 'home') return { pathname: root || '/', version: {} };
   if (view.view === 'list') return { pathname: `${root}/${KIND_SEGMENT[view.kind]}`, version: {} };
+  if (view.view === 'distributions') return { pathname: `${root}/${DISTRIBUTIONS_SEGMENT}`, version: {} };
   const version: Record<string, string> = view.draftId !== undefined
     ? { [DRAFT_PARAM]: view.draftId }
     : view.revision !== undefined ? { [REVISION_PARAM]: String(view.revision) } : {};
@@ -147,6 +153,7 @@ export function parseWorkbenchPath(pathname: string, base: string, query: URLSea
   if (baseSegments.some((segment, i) => segments[i] !== segment)) return { view: 'home' };
   const [section, page, ...rest] = segments.slice(baseSegments.length);
   if (!section) return { view: 'home' };
+  if (section === DISTRIBUTIONS_SEGMENT && !page) return { view: 'distributions' };
   const kind = kindOfSegment(section);
   if (!kind || rest.length > 0) return { view: 'home' };
   if (!page) return { view: 'list', kind };

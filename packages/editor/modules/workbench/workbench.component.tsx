@@ -27,6 +27,17 @@ const BackIcon = (
   </svg>
 );
 
+const DistributionsIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M8 2.2l5.3 2.9v5.8L8 13.8l-5.3-2.9V5.1zM2.7 5.1L8 8l5.3-2.9M8 8v5.8"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3"
+          strokeLinejoin="round" />
+  </svg>
+);
+
 const HomeIcon = (
   <svg viewBox="0 0 16 16"
        aria-hidden="true">
@@ -157,7 +168,9 @@ function Sidebar({ view, base, compact, pinned, recent, project, onCompact, onPi
     ? `${project.authOrigin}/logout?return=${encodeURIComponent(`${window.location.origin}/`)}`
     : null;
   const name = projectNameOf(project.host);
-  const pathTo = (target: 'home' | ContentKind): string => pathOfView(base, target === 'home' ? { view: 'home' } : { view: 'list', kind: target }).pathname;
+  const pathTo = (target: 'home' | 'distributions' | ContentKind): string => pathOfView(base, target === 'home' || target === 'distributions'
+    ? { view: target }
+    : { view: 'list', kind: target }).pathname;
   return (
     <nav className={`workbench__sidebar${compact ? ' workbench__sidebar--compact' : ''}`}
          data-test-id="workbench-sidebar"
@@ -236,6 +249,13 @@ function Sidebar({ view, base, compact, pinned, recent, project, onCompact, onPi
                  icon={PrefabsIcon}
                  tooltip={compact ? 'Prefabs' : undefined}>
           Prefabs
+        </NavItem>
+        <NavItem active={view.view === 'distributions'}
+                 href={pathTo('distributions')}
+                 testId="workbench-nav-distributions"
+                 icon={DistributionsIcon}
+                 tooltip={compact ? 'Distributions' : undefined}>
+          Distributions
         </NavItem>
       </div>
       {recent.length > 0 && !compact ? (
@@ -326,7 +346,7 @@ function Shell() {
       <div className="workbench"
            data-test-id="workbench"
            data-view={view.view}
-           data-kind={view.view === 'home' ? undefined : view.kind}>
+           data-kind={view.view === 'list' || view.view === 'editor' ? view.kind : undefined}>
         <Sidebar view={view}
                  base={base}
                  compact={compact}

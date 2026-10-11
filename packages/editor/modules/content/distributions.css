@@ -1,0 +1,202 @@
+/* THE DISTRIBUTIONS (distributions.tsx): a grid of cards — cover, icon, title, what it brings —
+   and, one opened, a wall of its blocks' live previews, Pinterest-like (columns, each card as tall
+   as its block). */
+.distributions {
+  box-sizing: border-box;
+  padding: 24px 28px 40px;
+  color: #18181b;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: var(--mosetta-wb-font);
+}
+
+.distributions--note {
+  color: #71717a;
+}
+
+.distributions__header {
+  margin-bottom: 20px;
+}
+
+.distributions__heading {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 650;
+}
+
+.distributions__lead {
+  max-width: 640px;
+  margin: 6px 0 0;
+  color: #52525b;
+  line-height: 1.5;
+}
+
+.distributions__cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 16px;
+}
+
+.distributions__card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid #e4e4e7;
+  border-radius: 12px;
+  background: #ffffff;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.distributions__card:hover {
+  border-color: #d4d4d8;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 8%);
+}
+
+/* the cover keeps its own proportions: a landscape picture, 16:9 */
+.distributions__cover {
+  display: block;
+  aspect-ratio: 16 / 9;
+  background: linear-gradient(135deg, #e4e4e7, #f4f4f5);
+}
+
+.distributions__cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.distributions__card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px 14px;
+}
+
+.distributions__card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.distributions__icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+
+.distributions__icon--large {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+}
+
+.distributions__title {
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.distributions__description {
+  color: #52525b;
+  line-height: 1.45;
+}
+
+.distributions__meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 0;
+  color: #a1a1aa;
+  font-size: var(--mosetta-wb-font-xs);
+}
+
+.distributions__source {
+  color: #2563eb;
+  text-decoration: none;
+}
+
+.distributions__source:hover {
+  text-decoration: underline;
+}
+
+.distributions__back {
+  margin: 0 0 14px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #52525b;
+  font: inherit;
+  cursor: pointer;
+}
+
+.distributions__back:hover {
+  color: #18181b;
+}
+
+.distributions__header-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+/* the wall: columns, each card as tall as its block — the eye runs down a column of shapes */
+.distributions__wall {
+  column-width: 260px;
+  column-gap: 16px;
+}
+
+.distributions__specimen {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 0 16px;
+  overflow: hidden;
+  border: 1px solid #e4e4e7;
+  border-radius: 12px;
+  background: #ffffff;
+  break-inside: avoid;
+}
+
+.distributions__specimen-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #f4f4f5;
+}
+
+.distributions__block-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+
+.distributions__block-name {
+  font-weight: 600;
+}
+
+/* the block itself: laid out at the stage's width, scaled to the card's */
+.distributions__specimen-view {
+  position: relative;
+  overflow: hidden;
+  padding: 0;
+  pointer-events: none;
+}
+
+.distributions__stage {
+  padding: 16px;
+  box-sizing: border-box;
+  transform-origin: 0 0;
+}
+
+.distributions__no-preview {
+  padding: 18px 12px;
+  color: #a1a1aa;
+  font-size: var(--mosetta-wb-font-xs);
+}

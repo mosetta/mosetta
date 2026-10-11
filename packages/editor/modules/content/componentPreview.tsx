@@ -102,7 +102,7 @@ type TPlan
  * Everything here is data and module loading — no rendering of anyone else's UI, no mounting:
  * the spec goes to `useMountedTree`, which owns the application.
  */
-function usePreviewPlan(target: IPreviewTarget | null, self: { namespace: string; version: string }): TPlan {
+export function usePreviewPlan(target: IPreviewTarget | null, self: { namespace: string; version: string }): TPlan {
   const holder = useDi(MODULES_HOLDER_TOKEN);
   const [plan, setPlan] = useState<TPlan>({ status: 'looking' });
 

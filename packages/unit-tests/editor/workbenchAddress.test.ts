@@ -40,6 +40,13 @@ describe('workbench address', () => {
       .toEqual({ view: 'editor', kind: 'pages', page: 'home' });
   });
 
+  it('the distributions have an address of their own — the opened one rides the query', () => {
+    expect(parseWorkbenchPath('/workbench/distributions', '/workbench', query('?distribution=mosetta-ui'))).toEqual({ view: 'distributions' });
+    expect(pathOfView('/workbench', { view: 'distributions' })).toEqual({ pathname: '/workbench/distributions', version: {} });
+    // a distribution is no document: a name after it is nothing known
+    expect(parseWorkbenchPath('/workbench/distributions/mosetta-ui', '/workbench', query(''))).toEqual({ view: 'home' });
+  });
+
   it('an address that names nothing known is Home', () => {
     expect(parseWorkbenchPath('/workbench/things', '/workbench', query(''))).toEqual({ view: 'home' });
     expect(parseWorkbenchPath('/workbench/pages/home/extra', '/workbench', query(''))).toEqual({ view: 'home' });
