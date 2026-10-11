@@ -1,6 +1,6 @@
 // The registry in memory — for unit tests and anything that needs a registry without a database.
 // Single-threaded JS makes every operation atomic by construction.
-import { asPublicOrigin, normalizeUser, projectPrefix, subdomainIssue, userKey } from './model';
+import { asDisabledDistributions, asPublicOrigin, normalizeUser, projectPrefix, subdomainIssue, userKey } from './model';
 import type { IMember, IMembership, IProjectRecord, IUserRecord, IUserRef, TProjectStatus, TRole } from './model';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
 
@@ -59,6 +59,7 @@ export class MemoryRegistry implements IProjectRegistry {
       storage: input.storage ?? { bucket: null, prefix: projectPrefix(id) },
       createdAt: this.now(),
       publicOrigin: null,
+      disabledDistributions: [],
     };
     this.projects.set(id, project);
     this.memberships.set(id, new Map([[userKey(owner), { user: owner, role: 'owner' }]]));
@@ -77,6 +78,14 @@ export class MemoryRegistry implements IProjectRegistry {
     const value = origin === null ? null : asPublicOrigin(origin);
     if (!project || (origin !== null && value === null)) return Promise.resolve(false);
     this.projects.set(id, { ...project, publicOrigin: value });
+    return Promise.resolve(true);
+  }
+
+  setDisabledDistributions(id: string, namespaces: readonly string[]): Promise<boolean> {
+    const project = this.projects.get(id);
+    const value = asDisabledDistributions(namespaces);
+    if (!project || value === null) return Promise.resolve(false);
+    this.projects.set(id, { ...project, disabledDistributions: value });
     return Promise.resolve(true);
   }
 

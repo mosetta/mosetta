@@ -7,7 +7,7 @@
 // The SQL is the subset SQLite and Postgres share: `?` placeholders (a Postgres wrapper numbers
 // them), `INSERT … SELECT … WHERE`, `ON CONFLICT … DO UPDATE/NOTHING`, text timestamps, ids made
 // by the application. Nothing D1-specific. The schema is in ../migrations (plain SQL files).
-import { asPublicOrigin, normalizeUser, projectPrefix, subdomainIssue } from './model';
+import { asDisabledDistributions, asPublicOrigin, normalizeUser, projectPrefix, subdomainIssue } from './model';
 import type {
   IMember,
   IMembership,
@@ -44,6 +44,7 @@ interface IProjectRow {
   created_at: string;
   public_origin: string | null;
   namespace: string | null;
+  disabled_distributions: string | null;
 }
 
 interface IUserRow {
@@ -53,7 +54,18 @@ interface IUserRow {
   created_at: string;
 }
 
-const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.mode, p.storage_bucket, p.storage_prefix, p.created_at, p.public_origin, p.namespace';
+const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.mode, p.storage_bucket, p.storage_prefix, p.created_at, p.public_origin, p.namespace, p.disabled_distributions';
+
+/** the kept JSON list back as namespaces — anything unreadable reads as none */
+function disabledOf(text: string | null): string[] {
+  if (!text) return [];
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return Array.isArray(parsed) ? asDisabledDistributions(parsed) ?? [] : [];
+  } catch {
+    return [];
+  }
+}
 
 const projectOf = (row: IProjectRow): IProjectRecord => ({
   id: row.id,
@@ -64,6 +76,7 @@ const projectOf = (row: IProjectRow): IProjectRecord => ({
   storage: { bucket: row.storage_bucket, prefix: row.storage_prefix },
   createdAt: row.created_at,
   publicOrigin: row.public_origin ?? null,
+  disabledDistributions: disabledOf(row.disabled_distributions),
 });
 
 const userOf = (row: IUserRow): IUserRecord => ({
@@ -133,7 +146,7 @@ export class SqlRegistry implements IProjectRegistry {
     }
     return {
       ok: true,
-      project: { id, subdomain: input.subdomain, namespace: input.namespace ?? input.subdomain, status: input.status ?? 'provisioning', mode: input.mode ?? 'shared', storage, createdAt, publicOrigin: null },
+      project: { id, subdomain: input.subdomain, namespace: input.namespace ?? input.subdomain, status: input.status ?? 'provisioning', mode: input.mode ?? 'shared', storage, createdAt, publicOrigin: null, disabledDistributions: [] },
     };
   }
 
@@ -145,6 +158,13 @@ export class SqlRegistry implements IProjectRegistry {
     const value = origin === null ? null : asPublicOrigin(origin);
     if (origin !== null && value === null) return false;
     return changed(await this.db.prepare('UPDATE projects SET public_origin = ? WHERE id = ?').bind(value, id).run()) > 0;
+  }
+
+  async setDisabledDistributions(id: string, namespaces: readonly string[]): Promise<boolean> {
+    const value = asDisabledDistributions(namespaces);
+    if (value === null) return false;
+    return changed(await this.db.prepare('UPDATE projects SET disabled_distributions = ? WHERE id = ?')
+      .bind(value.length ? JSON.stringify(value) : null, id).run()) > 0;
   }
 
   async listFor(user: IUserRef): Promise<IMembership[]> {

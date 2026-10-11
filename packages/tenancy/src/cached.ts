@@ -67,6 +67,12 @@ export class CachedRegistry implements IProjectRegistry {
     return result;
   }
 
+  async setDisabledDistributions(id: string, namespaces: readonly string[]): Promise<boolean> {
+    const result = await this.inner.setDisabledDistributions(id, namespaces);
+    this.cache.clear();
+    return result;
+  }
+
   listFor(user: IUserRef): Promise<IMembership[]> {
     return this.inner.listFor(user);
   }

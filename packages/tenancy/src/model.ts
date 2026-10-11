@@ -51,6 +51,17 @@ export interface IProjectRecord {
   /** where the pages are published when not at the project's own site (a client's domain
    *  proxying them) — canonical addresses and the sitemap name it; absent: the site itself */
   readonly publicOrigin?: string | null;
+  /** the distributions the project has disconnected, by namespace — none: every one is connected */
+  readonly disabledDistributions?: readonly string[];
+}
+
+/** a distribution namespace as the catalog names it */
+const NAMESPACE_RE = /^[a-z][a-z0-9-]{0,62}$/;
+
+/** the disconnected namespaces as they are kept: well-formed, each once, in order; null — not a list */
+export function asDisabledDistributions(namespaces: readonly unknown[]): string[] | null {
+  if (!namespaces.every((n): n is string => typeof n === 'string' && NAMESPACE_RE.test(n))) return null;
+  return [...new Set(namespaces as string[])].sort();
 }
 
 export type TRole = 'owner' | 'editor';

@@ -362,3 +362,23 @@ export function pageAsPrefab(page: IPageDoc): IPrefabDoc {
     ...(redo ? { redo } : {}),
   };
 }
+
+/** the namespace a module or prefab reference is authored under (`_ns_<namespace>_t_…`), or null */
+export const namespaceOfReference = (reference: string): string | null => /^_ns_(.+?)_t_/.exec(reference)?.[1] ?? null;
+
+/**
+ * A document without the blocks of DISCONNECTED distributions (ADR-0059): every node whose module
+ * (or prefab) is authored under one of `namespaces` leaves, with what it holds. The site renders
+ * what is left, on the server and in the browser alike — the browser gets this very document, so
+ * it never asks for a disconnected block. Untouched branches keep their identity.
+ */
+export function withoutDistributions<T extends IModuleTreeNodeDoc>(doc: T, namespaces: readonly string[]): T {
+  if (!namespaces.length) return doc;
+  const off = new Set(namespaces);
+  const prune = <N extends IModuleTreeNodeDoc>(node: N): N => {
+    const children = node.children ?? [];
+    const kept = children.filter((child) => !off.has(namespaceOfReference(child.reference) ?? '')).map(prune);
+    return kept.length === children.length && kept.every((child, i) => child === children[i]) ? node : { ...node, children: kept };
+  };
+  return prune(doc);
+}

@@ -26,7 +26,7 @@ import { PublishedPagesRepository } from '../PagesRepository';
 import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
 import type { IRouteMatch } from '@mosetta/core';
-import { contentPrefabLoader, expandUnits, prefabAsPage, prefabLoader, projectNamespaceOf } from '@mosetta/content/units';
+import { contentPrefabLoader, expandUnits, prefabAsPage, prefabLoader, projectNamespaceOf, withoutDistributions } from '@mosetta/content/units';
 import { enrichArticleLists } from '@mosetta/content/articleLists';
 import type { IPageMeta } from '@mosetta/content/articleLists';
 import { parsePublishedKey, PUBLISHED_PREFIX } from '@mosetta/content/paths';
@@ -130,6 +130,11 @@ export interface ISsrIsolateEnv {
   readonly CONTENT_PROVIDER?: unknown;
   /** THE SITE (ADR-0052): this isolate renders every live page of the project, reading content itself */
   readonly SITE?: boolean;
+  /**
+   * The distributions the project DISCONNECTED (ADR-0059): their blocks leave every page before it
+   * renders — the browser gets the pruned document too, and never asks for them.
+   */
+  readonly DISABLED_NAMESPACES?: readonly string[];
   /** the module ids composed into this isolate (the runner's word) — what a page lacks is asked for */
   readonly COMPOSED?: readonly string[];
   /** the ssr facet this site is composed with: a page of another root's facet is handed over */
@@ -388,7 +393,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
    * A page of the site as it renders: the document, its prefabs live, its article lists filled.
    * Kept while the generation is vouched for — a publish changes the prefabs and the lists too.
    */
-  const sitePage = (repo: PublishedPagesRepository, base: string, name: string, rev: number, vouched: boolean): Promise<IPage | null> => {
+  const sitePage = (repo: PublishedPagesRepository, base: string, name: string, rev: number, vouched: boolean, disabled: readonly string[]): Promise<IPage | null> => {
     const key = `${name}@${rev}`;
     const kept = vouched ? sitePages.get(key) : undefined;
     if (kept) {
@@ -403,7 +408,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       sitePrefabs ??= prefabLoader(base);
       const library = sitePrefabs;
       const expanded = await expandUnits(stored as unknown as IModuleTreeNodeDoc, (unit) => (unit.namespace === namespace ? repo.prefab(unit.name) : library(unit)));
-      return await enrichArticleLists(expanded.doc, repo) as unknown as IPage;
+      return await enrichArticleLists(withoutDistributions(expanded.doc, disabled), repo) as unknown as IPage;
     })();
     if (vouched) {
       // kept once built, by the size of its document; a page larger than half the budget is
@@ -604,7 +609,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         // a prefab previews as a page whose root is its own
         const read = (await res.json()) as unknown;
         const draftDoc = (target.kind === 'prefabs' ? prefabAsPage(read as IPrefabDoc) : read) as IModuleTreeNodeDoc;
-        const expanded = (await expandUnits(draftDoc, liveUnit)).doc;
+        const expanded = withoutDistributions((await expandUnits(draftDoc, liveUnit)).doc, env?.DISABLED_NAMESPACES ?? []);
         const stored = await enrichArticleLists(expanded, articles) as unknown as IPage;
         const route = routeOf(stored.pattern, previewUrl, languages);
         const bridgeId = requestedEditorBridge(previewUrl, catalog);
@@ -730,7 +735,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           if (wasHere) return new Response(GONE_HTML, { status: 410, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': SEO_CACHE_CONTROL } });
           return new Response('site: no page at this address', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
         }
-        const page = await sitePage(repo, base, resolved.route.name, resolved.route.rev, generation !== null);
+        const page = await sitePage(repo, base, resolved.route.name, resolved.route.rev, generation !== null, env?.DISABLED_NAMESPACES ?? []);
         if (!page) return new Response(`site: page ${resolved.route.name}/${resolved.route.rev} not found`, { status: 404 });
         const handOver = otherEngine(page);
         if (handOver) return handOver;

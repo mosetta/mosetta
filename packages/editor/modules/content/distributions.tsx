@@ -10,9 +10,35 @@ import { useServerAction } from '@mosetta/react/server-action';
 import { useComponent } from '@mosetta/react';
 import type { ICatalogEntry, IDistributionEntry } from '@mosetta/content';
 import { listComponentsToken } from './contentCommon';
+import { PROJECT_INFO_PATH } from '../workbench/projectInfo';
 import { usePreviewPlan } from './componentPreview';
 import { useMountedTree } from './useMountedTree';
 import './distributions.css';
+
+/** the project's disconnected distributions, asked once per page — a change in the cabinet shows on reload */
+let disabledAsked: Promise<readonly string[]> | null = null;
+
+/**
+ * The distributions the project DISCONNECTED (ADR-0059) — the editor offers their blocks no more.
+ * The project's description says (`/__mosetta__/project`); a host without one disconnects nothing.
+ */
+export function useDisabledDistributions(): readonly string[] {
+  const [disabled, setDisabled] = useState<readonly string[]>([]);
+  useEffect(() => {
+    disabledAsked ??= fetch(PROJECT_INFO_PATH, { headers: { accept: 'application/json' } })
+      .then(async (res) => (res.ok ? (await res.json()) as { disabledDistributions?: unknown } : null))
+      .then((body) => (Array.isArray(body?.disabledDistributions) ? body.disabledDistributions.filter((n): n is string => typeof n === 'string') : []))
+      .catch(() => []);
+    let alive = true;
+    void disabledAsked.then((value) => {
+      if (alive && value.length) setDisabled(value);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return disabled;
+}
 
 /** the address parameter naming the distribution opened */
 export const DISTRIBUTION_PARAM = 'distribution';
@@ -159,9 +185,11 @@ function SpecimenCard({ component, libraryRoot }: { component: ICatalogEntry; li
 export function DistributionsView() {
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
   const [opened, open] = useOpened();
+  const disabled = useDisabledDistributions();
   const components: readonly ICatalogEntry[] = catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.components : [];
+  // a disconnected distribution is not this site's any more: no card
   const distributions = (catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.distributions ?? [] : [])
-    .filter((d) => !d.internal && blocksOf(components, d).length > 0);
+    .filter((d) => !d.internal && !disabled.includes(d.namespace) && blocksOf(components, d).length > 0);
   const libraryRootOf = (d: IDistributionEntry) => components.find((c) => c.isRoot
     && c.reference.namespace === d.namespace && c.reference.version === d.version)?.id;
 

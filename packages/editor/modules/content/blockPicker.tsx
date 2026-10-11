@@ -34,6 +34,7 @@ import type { IPathMatch } from '../pagesPanel/pagesSearch';
 import './workbenchScale.css';
 import './blockPicker.css';
 import { SearchField } from './searchField';
+import { useDisabledDistributions } from './distributions';
 
 interface IComponentModuleShape {
   defaultSettings?: () => Record<string, unknown>;
@@ -178,8 +179,12 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
     if (previewTimer.current !== null) clearTimeout(previewTimer.current);
   }, []);
 
+  // a distribution the project disconnected offers its blocks no more (ADR-0059)
+  const disabled = useDisabledDistributions();
   const components: readonly ICatalogEntry[] = specimen
-    ?? (catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.components : []);
+    ?? (catalog.isSuccess() && catalog.serverData.ok
+      ? catalog.serverData.components.filter((c) => !disabled.includes(c.reference.namespace))
+      : []);
   // what each provider calls itself — a branch shows its icon and title instead of its namespace
   const distributions: readonly IDistributionEntry[] = !specimen && catalog.isSuccess() && catalog.serverData.ok
     ? catalog.serverData.distributions ?? []

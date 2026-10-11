@@ -13,8 +13,11 @@ import {
   UNIVERSAL_GLUE_SOURCE,
 } from '@mosetta/router/core';
 import { artifactPath, closureHash, ssrFullIdOf } from './router/closure';
-import { ACTION_ROUTE_PREFIX, actionInstruction, CACHE_KEY_PARAM, defaultEngineOf, normalizedSiteUrl, rootsOf, RootsUnreadable, SITE_PREFIX, SITE_PREVIEW_PREFIX, siteInstruction, siteSet } from './siteComposition';
+import { ACTION_ROUTE_PREFIX, actionInstruction, CACHE_KEY_PARAM, defaultEngineOf, disabledDistributionsOf, normalizedSiteUrl, rootsOf, RootsUnreadable, SITE_PREFIX, SITE_PREVIEW_PREFIX, siteInstruction, siteSet } from './siteComposition';
 import type { ICatalogSnapshot } from './siteComposition';
+
+// the header a host names a project's disconnected distributions in (ADR-0059) — read per request
+export { DISABLED_DISTRIBUTIONS_HEADER } from './siteComposition';
 import { catalogOf, graphOf } from './scriptEntries';
 import type { ICatalogEntity } from './scriptEntries';
 import type { IRootsFile } from '@mosetta/content/roots';
@@ -484,13 +487,15 @@ export class RenderWorker {
     const url = action ? asked : normalizedSiteUrl(asked, await this.ignoredQueryFor(manager, selector, generation));
     const preview = url.searchParams.has('previewToken');
     const address = `${this.scope}|${selector}:${epoch}:${preview ? 'preview' : 'live'}:${url.pathname}`;
+    // the distributions this project disconnected — the platform's Worker says, per request
+    const disabled = disabledDistributionsOf(request.headers);
     let iso: IIsolateInstruction;
     if (action) {
-      const instruction = actionInstruction(url.pathname, registry);
+      const instruction = actionInstruction(url.pathname, registry, disabled);
       if (instruction instanceof Response) return instruction;
       iso = instruction;
     } else {
-      const site = await timing.measure('route', () => this.siteFor(manager, selector, epoch, generation, registry, preview, this.engines.get(address) ?? null, url));
+      const site = await timing.measure('route', () => this.siteFor(manager, selector, epoch, generation, registry, preview, this.engines.get(address) ?? null, url, disabled));
       if (site instanceof Response) return site;
       iso = site;
     }
@@ -532,7 +537,7 @@ export class RenderWorker {
       if (!isEngineId(next)) return text(502, `mosetta runner: bad engine hand-over (${next})`);
       this.engines.set(address, next);
       if (this.engines.size > ARTIFACT_LRU * 8) this.engines.delete(this.engines.keys().next().value!);
-      const handed = await this.siteFor(manager, selector, epoch, generation, registry, preview, next, url);
+      const handed = await this.siteFor(manager, selector, epoch, generation, registry, preview, next, url, disabledDistributionsOf(request.headers));
       if (handed instanceof Response) return handed;
       iso = handed;
       engine = next;
@@ -658,12 +663,13 @@ export class RenderWorker {
     preview: boolean,
     engine: string | null,
     url: URL,
+    disabled: readonly string[] = [],
   ): Promise<IIsolateInstruction | Response> {
     const [snap, roots] = await Promise.all([this.catalogFor(manager, selector, epoch), this.rootsFor(manager, selector, generation)]);
     if (!roots) return text(503, 'mosetta runner: the content store did not answer — try again');
     const chosen = engine ?? defaultEngineOf(roots) ?? (preview ? await this.previewEngine(manager, url) : null);
     if (!chosen) return text(404, 'mosetta runner: nothing is published here');
-    return siteInstruction({ engine: chosen, preview, set: siteSet(roots, snap, chosen), registry, snap });
+    return siteInstruction({ engine: chosen, preview, set: siteSet(roots, snap, chosen, disabled), registry, snap, disabled });
   }
 
   /** the public catalog, parsed once per code epoch: the site's set and its isolate's slices */

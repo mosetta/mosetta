@@ -464,6 +464,8 @@ export function distributionDescriptor(fileSystem, root, ship) {
     title: text(cfg.title) ?? root.namespace,
     // a tool's own distribution (the editor): carries no blocks for authors — no card, no switch
     ...(cfg.internal === true ? { internal: true } : {}),
+    // the distribution others are built on (the UI kit): always connected, no switch
+    ...(cfg.base === true ? { base: true } : {}),
     ...(text(cfg.description) ?? text(pkg.description) ? { description: text(cfg.description) ?? text(pkg.description) } : {}),
     ...(text(cfg.source) ?? sourceLinkOf(pkg.repository) ? { source: text(cfg.source) ?? sourceLinkOf(pkg.repository) } : {}),
     ...files,

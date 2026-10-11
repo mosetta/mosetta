@@ -40,6 +40,8 @@ export interface IProjectRegistry {
   setStatus(id: string, status: TProjectStatus): Promise<boolean>;
   /** the project's public origin (an https origin), or null for its own site; false — no such project or not an origin */
   setPublicOrigin(id: string, origin: string | null): Promise<boolean>;
+  /** the namespaces the project disconnects (an empty list connects every one); false — no such project or not namespaces */
+  setDisabledDistributions(id: string, namespaces: readonly string[]): Promise<boolean>;
 
   /** the projects a person is a member of, with their role, newest first */
   listFor(user: IUserRef): Promise<IMembership[]>;

@@ -268,6 +268,8 @@ export interface IDistributionEntry {
   readonly iconUrl?: string;
   readonly coverUrl?: string;
   readonly internal?: boolean;
+  /** the distribution others are built on (the UI kit): always connected */
+  readonly base?: boolean;
 }
 
 // Validation primitives shared by the zod factories and any plain-JS consumer (the node provider).

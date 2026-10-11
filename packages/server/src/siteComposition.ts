@@ -23,6 +23,26 @@ export const SITE_PREFIX = 'site:';
 export const SITE_PREVIEW_PREFIX = 'site-preview:';
 /** where server actions are called: `/api/server-action/<module full id>/<action>` */
 export const ACTION_ROUTE_PREFIX = '/api/server-action/';
+
+/**
+ * The distributions a project has DISCONNECTED (ADR-0059), as the platform's Worker names them on
+ * each request — comma-separated namespaces. Per request, not per runner: the runner is kept warm
+ * per project, the setting changes under it. Anything else set it is dropped by the Worker.
+ */
+export const DISABLED_DISTRIBUTIONS_HEADER = 'x-mosetta-disabled-distributions';
+
+/** the header's namespaces — well-formed, each once, in order; none when absent */
+export function disabledDistributionsOf(headers: Headers): string[] {
+  const raw = headers.get(DISABLED_DISTRIBUTIONS_HEADER);
+  if (!raw) return [];
+  return [...new Set(raw.split(',').map((n) => n.trim()).filter((n) => /^[a-z][a-z0-9-]{0,62}$/.test(n)))].sort();
+}
+
+/** a module of a disconnected distribution: authored under one of the namespaces */
+const disconnected = (id: string, disabled: readonly string[]): boolean => {
+  const namespace = /^_ns_(.+?)_t_/.exec(id)?.[1];
+  return namespace !== undefined && disabled.includes(namespace);
+};
 /** the runner's own parameter in an edge key — never anyone's to send */
 export const CACHE_KEY_PARAM = '__mosetta_rev';
 /** the platform's own parameters: never taken off an address, whatever a project lists */
@@ -147,19 +167,22 @@ export function defaultEngineOf(roots: IRootsFile): string | null {
  * page that names it learns what is missing by recomposition). Named by the set, its entities'
  * integrity included.
  */
-export function siteSet(roots: IRootsFile, snap: ICatalogSnapshot, engine: string): { siblings: Record<string, IModuleRef>; hash: string } {
+export function siteSet(roots: IRootsFile, snap: ICatalogSnapshot, engine: string, disabled: readonly string[] = []): { siblings: Record<string, IModuleRef>; hash: string } {
   const own: IRootsFile = {
     ...roots,
     pages: Object.fromEntries(Object.entries(roots.pages).filter(([, entry]) => ssrFullIdOf(entry.root) === engine)),
   };
+  // a disconnected distribution's modules are not composed: its blocks leave the pages (the site
+  // prunes them) and nothing asks for them
   const closure = resolveClosure(referencesOfRoots(own), snap.graph)
-    .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id) && snap.catalog[id] !== undefined);
+    .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id) && snap.catalog[id] !== undefined && !disconnected(id, disabled));
   const siblings: Record<string, IModuleRef> = {};
   for (const id of closure) {
     const integrity = snap.catalog[id]?.integrity;
     siblings[`${id}.js`] = { store: 'provider-public', path: artifactPath(id), ...(integrity ? { integrity } : {}) };
   }
-  return { siblings, hash: closureHash(closure.map((id) => `${id}|${snap.catalog[id]?.integrity ?? ''}`)) };
+  // named by what is disconnected too: a site composed before a distribution went off is another site
+  return { siblings, hash: closureHash([...closure.map((id) => `${id}|${snap.catalog[id]?.integrity ?? ''}`), ...disabled.map((n) => `off:${n}`)]) };
 }
 
 /** the registry as an isolate may name it: web entries as they are, the rest by capability */
@@ -170,11 +193,18 @@ export function capabilityRefs(registry: readonly IProvider[]): IProvider[] {
 }
 
 /** a server action: its module by the path; a malformed path is answered at once */
-export function actionInstruction(pathname: string, registry: readonly IProvider[]): IIsolateInstruction | Response {
+export function actionInstruction(pathname: string, registry: readonly IProvider[], disabled: readonly string[] = []): IIsolateInstruction | Response {
   const [fullId, actionName] = pathname.slice(ACTION_ROUTE_PREFIX.length).split('/').filter(Boolean);
   if (!fullId || !actionName || !/^[A-Za-z0-9_.-]+$/.test(fullId)) {
     return new Response(JSON.stringify({ error: { code: 'BAD_SERVER_ACTION_ROUTE' } }), {
       status: 400,
+      headers: { 'content-type': 'application/json; charset=utf-8' },
+    });
+  }
+  // a disconnected distribution's actions answer no more, like its blocks render no more
+  if (disconnected(fullId, disabled)) {
+    return new Response(JSON.stringify({ error: { code: 'DISTRIBUTION_DISCONNECTED' } }), {
+      status: 404,
       headers: { 'content-type': 'application/json; charset=utf-8' },
     });
   }
@@ -193,8 +223,10 @@ export function siteInstruction(opts: {
   set: { siblings: Record<string, IModuleRef>; hash: string };
   registry: readonly IProvider[];
   snap: ICatalogSnapshot;
+  /** the distributions the project disconnected — the site prunes their blocks from its pages */
+  disabled?: readonly string[];
 }): IIsolateInstruction {
-  const { engine, preview, set, registry, snap } = opts;
+  const { engine, preview, set, registry, snap, disabled = [] } = opts;
   const content = capabilityRefs(registry).find((p) => p.store === 'content');
   return {
     cacheId: `${preview ? SITE_PREVIEW_PREFIX : SITE_PREFIX}${engine}:${set.hash}`,
@@ -208,6 +240,7 @@ export function siteInstruction(opts: {
       ...(content ? { CONTENT_PROVIDER: content } : {}),
       SITE: true,
       ...(preview ? { PREVIEW: true } : {}),
+      ...(disabled.length ? { DISABLED_NAMESPACES: [...disabled] } : {}),
     },
   };
 }

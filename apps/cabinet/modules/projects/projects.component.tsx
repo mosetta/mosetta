@@ -28,6 +28,18 @@ interface IProject {
   readonly mode: 'shared' | 'dedicated';
   readonly role: 'owner' | 'editor';
   readonly publicOrigin: string | null;
+  /** the distributions it disconnected, by namespace */
+  readonly disabledDistributions?: readonly string[];
+}
+
+/** a distribution of the platform — what a site's owner connects or disconnects */
+interface IDistribution {
+  readonly namespace: string;
+  readonly title: string;
+  readonly description?: string;
+  readonly iconUrl?: string;
+  /** the one the others are built on: always connected */
+  readonly base: boolean;
 }
 
 interface IAccount {
@@ -36,6 +48,7 @@ interface IAccount {
   readonly owned: number;
   readonly projectsDomain: string;
   readonly projects: readonly IProject[];
+  readonly distributions?: readonly IDistribution[];
 }
 
 type TLoad = { state: 'loading' } | { state: 'signed-out' } | { state: 'failed'; message: string } | { state: 'ready'; account: IAccount };
@@ -48,6 +61,9 @@ const PROBLEMS: Record<string, string> = {
   SEED_FAILED: 'The site was created but its pages were not written — create it again with the same address',
   CROSS_ORIGIN: 'The request was refused',
   SIGN_IN_REQUIRED: 'Sign in again',
+  OWNER_ONLY: 'Only an owner of the site connects distributions',
+  UNKNOWN_DISTRIBUTION: 'The platform has no such distribution',
+  BASE_DISTRIBUTION: 'The UI kit stays connected — the others are built on it',
 };
 
 const STATUS_LABEL: Record<IProject['status'], string> = {
@@ -128,7 +144,75 @@ function Loading() {
   );
 }
 
-function SiteCard({ site }: { site: IProject }) {
+/**
+ * The distributions a site is built with, its owner's to choose (ADR-0059). Disconnecting one has
+ * its consequences at once: the editor offers its blocks no more, and its blocks leave every page
+ * of the site — the card says so before the switch is turned.
+ */
+function SiteDistributions({ site, distributions, onAccount }: { site: IProject; distributions: readonly IDistribution[]; onAccount: (account: IAccount) => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const disabled = site.disabledDistributions ?? [];
+  const toggle = async (namespace: string, on: boolean) => {
+    setBusy(namespace);
+    setProblem(null);
+    const next = on ? disabled.filter((n) => n !== namespace) : [...disabled, namespace];
+    try {
+      const res = await fetch(`${API}/${encodeURIComponent(site.id)}/distributions`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ disabled: next }),
+      });
+      const body = (await res.json()) as { account?: IAccount; error?: { code: string; message?: string } };
+      if (res.ok && body.account) onAccount(body.account);
+      else setProblem(PROBLEMS[body.error?.code ?? ''] ?? `The change was not saved (${res.status})`);
+    } catch (e) {
+      setProblem(`The change was not saved — ${String((e as Error).message ?? e)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <details className="cab-card__more cab-distributions"
+             data-test-id="site-distributions">
+      <summary>{`Distributions · ${distributions.length - disabled.filter((n) => distributions.some((d) => d.namespace === n)).length} of ${distributions.length} connected`}</summary>
+      <p>Turning one off takes its blocks off every page of this site at once, and the editor stops offering them. Turn it back on to bring them back.</p>
+      <ul className="cab-distributions__list">
+        {distributions.map((d) => {
+          const on = !disabled.includes(d.namespace);
+          return (
+            <li key={d.namespace}
+                className="cab-distributions__item"
+                data-distribution={d.namespace}>
+              {d.iconUrl ? <img className="cab-distributions__icon"
+                                src={d.iconUrl}
+                                alt="" /> : null}
+              <span className="cab-distributions__words">
+                <span className="cab-distributions__title">{d.title}</span>
+                {d.description ? <span className="cab-distributions__description">{d.description}</span> : null}
+              </span>
+              <label className="cab-switch"
+                     title={d.base ? 'The others are built on it — it stays connected' : on ? 'Disconnect' : 'Connect'}>
+                <input type="checkbox"
+                       role="switch"
+                       data-test-id="site-distribution-switch"
+                       checked={on}
+                       disabled={d.base || busy !== null}
+                       onChange={(e) => void toggle(d.namespace, e.target.checked)} />
+                <span className="cab-switch__track"
+                      aria-hidden="true" />
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      {problem ? <p className="cab-distributions__problem"
+                    role="alert">{problem}</p> : null}
+    </details>
+  );
+}
+
+function SiteCard({ site, distributions, onAccount }: { site: IProject; distributions: readonly IDistribution[]; onAccount: (account: IAccount) => void }) {
   const live = site.status === 'active';
   const published = site.publicOrigin ? site.publicOrigin.replace(/^https:\/\//, '') : null;
   return (
@@ -157,6 +241,12 @@ function SiteCard({ site }: { site: IProject }) {
              href={`https://${site.host}/`}>Open the site</a>
         </div>
       )}
+      {/* its distributions: a shared site's, its owner's to choose — a dedicated one has its own code */}
+      {site.role === 'owner' && site.mode === 'shared' && distributions.length ? (
+        <SiteDistributions site={site}
+                           distributions={distributions}
+                           onAccount={onAccount} />
+      ) : null}
       <details className="cab-card__more">
         <summary>Serve it on your own domain</summary>
         <p>Put these rules in the Vercel project of your domain: the blog paths are then served by this site while every address stays yours.</p>
@@ -279,7 +369,9 @@ export default defineComponentModule<Record<string, never>>({
                 ? (
                   <div className="cab-grid">
                     {account.projects.map((site) => <SiteCard key={site.id}
-                                                              site={site} />)}
+                                                              site={site}
+                                                              distributions={account.distributions ?? []}
+                                                              onAccount={onCreated} />)}
                   </div>
                 )
                 : <p className="cab-quiet">No sites yet — create the first one above.</p>)}
