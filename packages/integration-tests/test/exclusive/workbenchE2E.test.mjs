@@ -1505,6 +1505,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     const button = () => frontCanvas().querySelector('[data-test-id="canvas-publish-button"]');
     await until('the bar offers Publish, enabled once the draft is saved', () => button() !== null && !button().disabled);
     expect(frontCanvas().querySelector('[data-test-id="canvas-readonly-badge"]'), 'no read-only badge on a draft').toBeNull();
+    // …a draft's badge instead: which draft, and that its edits are on disk
+    expect(frontCanvas().querySelector('[data-test-id="canvas-draft-badge"]').textContent).toMatch(/^draft [a-z]+-[a-z]+ — saved$/);
+    expect(button().querySelector('svg'), 'Publish wears its icon').toBeTruthy();
     click(button());
     const dialog = () => dom.window.document.querySelector('[data-test-id="publish-modal"]');
     await until('the bar asks the publication\'s name too', () => dialog() !== null);
@@ -1519,8 +1522,17 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(meta.live, 'live flipped on disk').toBe(3);
     expect(meta.names[3], 'named by the offered words').toBe(offered);
     expect(fs.existsSync(path.join(contentRoot, 'pages', 'sandbox', 'drafts', `${otherId}.json`)), 'the draft became the version').toBe(false);
-    click(tabs()[0].querySelector('[data-test-id="workbench-tab-close"]'));
-    await until('the tab closed', () => tabs().length === 0);
+    // the revision's way back to editing, right in the bar: a draft of it, opened in a tab beside
+    const newDraft = () => frontCanvas().querySelector('[data-test-id="canvas-new-draft-button"]');
+    expect(newDraft(), 'a revision offers a draft of itself').toBeTruthy();
+    click(newDraft());
+    await until('the draft opened beside the revision', () => tabs().length === 2
+      && frontCanvas().querySelector('[data-test-id="canvas-draft-badge"]') !== null);
+    while (tabs().length) {
+      const before = tabs().length;
+      click(tabs()[0].querySelector('[data-test-id="workbench-tab-close"]'));
+      await until('a tab closed', () => tabs().length < before);
+    }
   });
 
   it('preview realm: the workbench inside a preview is a stub — no canvases, no iframes', async () => {

@@ -22,7 +22,7 @@ import { DEFAULT_SLOT, editingSessionHubOf, findNodeDoc, IInsertionPoint, IModul
 import type { ContentKind } from '@mosetta/content';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/client';
-import { listPagesToken, publishPageToken } from '../content/contentCommon';
+import { createPageDraftToken, listPagesToken, publishPageToken } from '../content/contentCommon';
 import { PublishModal } from '../content/publishModal';
 import '../content/workbenchScale.css';
 import './canvas.css';
@@ -704,6 +704,41 @@ const LinkIcon = (
   </svg>
 );
 
+/** what the bar says about the version open: a draft (its name, whether its edits are on disk), or a published revision */
+type TVersionBadge
+  = | { readonly kind: 'draft'; readonly name: string; readonly saving: boolean }
+  | { readonly kind: 'revision'; readonly rev: number };
+
+/** a published revision's way to an edit: a fresh draft of it, opened beside it */
+interface INewDraftControl {
+  readonly busy: boolean;
+  readonly onNewDraft: () => void;
+}
+
+const PublishIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M8 10.5V2.8M4.8 5.8L8 2.6l3.2 3.2M3 9.5v2.7c0 .7.5 1.2 1.2 1.2h7.6c.7 0 1.2-.5 1.2-1.2V9.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round" />
+  </svg>
+);
+
+const NewDraftIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M9.5 2.5H4.2c-.7 0-1.2.5-1.2 1.2v8.6c0 .7.5 1.2 1.2 1.2h7.6c.7 0 1.2-.5 1.2-1.2V6M8 6.5v5M5.5 9h5M12.8 1.6l1.6 1.6-3.9 3.9-2 .4.4-2z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3"
+          strokeLinecap="round"
+          strokeLinejoin="round" />
+  </svg>
+);
+
 /** the draft's way to the site: shown while a draft is open, quiet while it is being saved */
 interface IPublishControl {
   readonly busy: boolean;
@@ -712,7 +747,7 @@ interface IPublishControl {
   readonly onPublish: () => void;
 }
 
-function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen, onPageSettings, readonlyLabel, canCut, canCopy, canPaste, canUndo, canRedo, previewHref, onShare, publish, onRestart, onFullscreen, onInspecting, onCut, onCopy, onPaste, onUndo, onRedo }: {
+function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen, onPageSettings, version, newDraft, canCut, canCopy, canPaste, canUndo, canRedo, previewHref, onShare, publish, onRestart, onFullscreen, onInspecting, onCut, onCopy, onPaste, onUndo, onRedo }: {
   inspecting: boolean;
   /** the standing controls the page's blocks bring — a button each, the open one's card in the corner */
   chromes: readonly IChromeNode[];
@@ -721,8 +756,10 @@ function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen
   pageSettingsOpen: boolean;
   /** toggles the page's own settings; null where there are none (a prefab) */
   onPageSettings: (() => void) | null;
-  /** non-null puts the bar in the read-only mood: the badge says WHY nothing can be edited */
-  readonlyLabel: string | null;
+  /** the version open — a revision puts the bar in the read-only mood, the badge says WHY nothing can be edited */
+  version: TVersionBadge | null;
+  /** a revision's way to a draft of it; null where there is none (a draft open, a frozen page) */
+  newDraft: INewDraftControl | null;
   canCut: boolean;
   canCopy: boolean;
   canPaste: boolean;
@@ -853,12 +890,37 @@ function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen
           </button>
         );
       })}
-      {readonlyLabel ? (
+      {version?.kind === 'revision' ? (
         <span className="canvas-view__readonly"
               data-test-id="canvas-readonly-badge"
-              data-tooltip="A published revision is immutable — duplicate it into a draft to change it">
-          {readonlyLabel}
+              data-tooltip="A published revision is immutable — make a draft of it to change it">
+          {`published r${version.rev} — read-only`}
         </span>
+      ) : null}
+      {/* …and a draft says which one it is, and whether its edits are on disk yet */}
+      {version?.kind === 'draft' ? (
+        <span className={`canvas-view__readonly canvas-view__readonly--draft${version.saving ? ' canvas-view__readonly--saving' : ''}`}
+              data-test-id="canvas-draft-badge"
+              data-saving={version.saving || undefined}
+              data-tooltip={version.saving
+                ? 'Saving your edits — a draft saves by itself'
+                : 'A draft: your edits are saved by themselves; Publish makes it the page readers get'}>
+          <span className="canvas-view__save-dot"
+                aria-hidden="true" />
+          {`draft ${version.name} — ${version.saving ? 'saving…' : 'saved'}`}
+        </span>
+      ) : null}
+      {newDraft ? (
+        <button type="button"
+                className="canvas-view__new-draft"
+                data-test-id="canvas-new-draft-button"
+                data-action="new-draft"
+                disabled={newDraft.busy}
+                data-tooltip="Make a draft of this revision to change it — it opens beside this one"
+                onClick={newDraft.onNewDraft}>
+          {NewDraftIcon}
+          {newDraft.busy ? 'Making a draft…' : 'New draft'}
+        </button>
       ) : null}
       {publish ? (
         <button type="button"
@@ -870,6 +932,7 @@ function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen
                   ? 'Wait a moment — the draft is being saved'
                   : 'Publish this draft — it becomes the live revision readers get'}
                 onClick={publish.onPublish}>
+          {PublishIcon}
           {publish.busy ? 'Publishing…' : 'Publish'}
         </button>
       ) : null}
@@ -1284,9 +1347,25 @@ function Canvas() {
   const [publishAsk, setPublishAsk] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
   const listing = useServerAction({ token: listPagesToken, input: { kind: state.kind } });
-  const liveOfPage = listing.isSuccess() && listing.serverData.ok
-    ? listing.serverData.pages.find((page) => page.name === state.pageName)?.meta.live ?? null
+  const listedPage = listing.isSuccess() && listing.serverData.ok
+    ? listing.serverData.pages.find((page) => page.name === state.pageName) ?? null
     : null;
+  const liveOfPage = listedPage?.meta.live ?? null;
+  // a page the platform froze takes no drafts (its revision is a live reference, changed by deploys)
+  const pageLocked = listedPage?.meta.locked === true;
+  // A REVISION's way to an edit: a fresh draft of it, opened in a tab beside — like the pages list's
+  // "New draft"; without the workbench's tabs, in this canvas
+  const createDraft = useServerAction({ token: createPageDraftToken, start: EServerActionStart.START_MANUAL });
+  const tabs = useDiOptional(WORKSPACE_TOKEN);
+  useEffect(() => {
+    if (!createDraft.isSuccess() || !createDraft.serverData.ok || state.pageName === null) return;
+    const { draftId, page } = createDraft.serverData;
+    if (tabs) tabs.open({ kind: state.kind, page: state.pageName, draftId }, page);
+    else session.openPage(state.pageName, draftId, page, state.kind);
+  }, [createDraft]);
+  useEffect(() => {
+    if (createDraft.isSuccess() && !createDraft.serverData.ok) notices?.show('refuse', 'Could not make a draft of this revision');
+  }, [createDraft]);
   useEffect(() => {
     const asked = publishingRef.current;
     if (!asked || publish.isLoading()) return;
@@ -1581,9 +1660,15 @@ function Canvas() {
                    onChrome={(id) => setOpenChrome((open) => (open === id ? null : id))}
                    pageSettingsOpen={pageSettingsOpen}
                    onPageSettings={openPageSettings}
-                   readonlyLabel={state.revision != null
-                     ? `published r${state.revision} — read-only`
-                     : null}
+                   version={state.revision != null
+                     ? { kind: 'revision', rev: state.revision }
+                     : state.draftId !== null
+                       ? { kind: 'draft', name: (state.doc as { title?: string } | null)?.title ?? state.draftId.slice(0, 8), saving: state.dirty }
+                       : null}
+                   newDraft={state.revision != null && state.pageName !== null && !pageLocked ? {
+                     busy: createDraft.isLoading(),
+                     onNewDraft: () => createDraft.start!({ name: state.pageName!, fromRev: state.revision!, kind: state.kind }),
+                   } : null}
                    canCut={state.revision == null && session.copySelection().length > 0}
                    canCopy={session.copySelection().length > 0}
                    canPaste={state.revision == null && state.doc !== null
