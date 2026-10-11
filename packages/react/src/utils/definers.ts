@@ -1,5 +1,5 @@
 import type { IModuleTreeNode } from '@mosetta/core';
-import type { IMountPreview, IRefProviderDeclaration, ISsrRenderChannel } from '@mosetta/runtime/client';
+import type { IMountPreview, IRefProviderDeclaration, ISsrRenderChannel, TBindableType } from '@mosetta/runtime/client';
 import type { Constructable, DiContainer } from '@mosetta/di';
 import type { FC } from 'react';
 
@@ -17,9 +17,13 @@ export interface IComponentModule<TSettings> extends IWithComponent {
   readonly provides?: IRefProviderDeclaration<TSettings>;
   /**
    * The settings of this block that MAY hold a reference instead of a literal — the visible
-   * contract a provider's editor relies on when it binds a page's fields (i18n binds the texts).
+   * contract a provider's editor relies on when it binds a page's fields — each with the TYPE of
+   * what it holds: `{ text: 'text', href: 'url' }`. A provider of that type is offered for the
+   * field and takes it under its wing in bulk or automatically (i18n links the texts, never an
+   * address). The list form (`['text']`) still works: settings of no declared type, bindable by
+   * hand only.
    */
-  readonly bindable?: readonly (keyof TSettings & string)[];
+  readonly bindable?: readonly (keyof TSettings & string)[] | Readonly<Partial<Record<keyof TSettings & string, TBindableType>>>;
   /**
    * This block's editor facet has a part for the PAGE (`<PageInspector>` — i18n's language, a
    * theme's pick for the canvas): the editor mounts it among the canvas tools, with the node's

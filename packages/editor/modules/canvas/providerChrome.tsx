@@ -30,7 +30,7 @@ function ProviderChrome({ node, rootReference }: { node: IChromeNode; rootRefere
     tree: hostedPage(rootReference, [{
       id: `chrome-${node.id}`,
       reference: node.reference.replace('_t_component_', '_t_editor_'),
-      settings: { placement: 'chrome', subject: node.settings },
+      settings: { placement: 'chrome', subject: node.settings, subjectId: node.id },
       children: [],
     }]),
   }), [node.id, node.reference, subject, rootReference]);

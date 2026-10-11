@@ -10,16 +10,19 @@
 //   block, and fills the missing languages — the page's own title and description among them —
 //   by the host's translator, which gets the strings in the page's order, each with what shows
 //   it, and what the page is about.
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import {
   BlockInspector,
   defineEditorModule,
   PageInspector,
+  useEditorSubject,
+  useEditorSubjectId,
   useEditorView,
   useProjectConfig,
   useProviderScope,
   useSettingsDraft,
 } from '@mosetta/react';
+import type { IProviderScope } from '@mosetta/react';
 import { editorForm, FormLabel, Text } from '@mosetta/ui';
 import { parseLanguages, TRANSLATE_PATH } from '@mosetta/content/i18n';
 import type { ITranslateContext, ITranslateItem, ITranslateResponse } from '@mosetta/content/i18n';
@@ -43,21 +46,18 @@ function useLanguages() {
   return parseLanguages(useProjectConfig());
 }
 
-function LanguageSwitch() {
-  const view = useEditorView<II18nView>(I18N_PROVIDER);
-  const { languages, defaultLanguage } = useLanguages();
-  if (!view || languages.length < 2) return null;
-  return (
-    <select aria-label="Language being edited"
-            data-test-id="i18n-language"
-            value={view.view?.lang ?? ''}
-            onChange={(e) => view.set(e.target.value ? { lang: e.target.value } : null)}
-            style={{ font: 'inherit', border: 0, backgroundColor: 'transparent' }}>
-      <option value="">{defaultLanguage} · original</option>
-      {languages.filter((l) => l !== defaultLanguage).map((l) => <option key={l}
-                                                                         value={l}>{l}</option>)}
-    </select>
-  );
+const noSubscription = () => () => undefined;
+
+/**
+ * Re-reads the scope whenever the document changes — a block placed, a text edited anywhere in
+ * it: the counts of what is untranslated follow every edit, not only this block's own.
+ */
+function useScopeRevision(scope: IProviderScope | null): string {
+  return useSyncExternalStore(scope?.subscribe ?? noSubscription, () => {
+    if (!scope) return '';
+    const page = scope.page();
+    return `${scope.usedKeys().join('\n')}\u0000${JSON.stringify(page?.meta ?? null)}`;
+  });
 }
 
 /** the page's own words a translation fills, with what they are to a reader */
@@ -106,6 +106,60 @@ function contextOf(page: TPage | null, instructions: string | undefined): ITrans
   return { ...(about ? { page: about } : {}), ...(instructions?.trim() ? { instructions: instructions.trim() } : {}) };
 }
 
+/**
+ * What is missing where: per language, the scope's texts — and the page's own words — not in it
+ * yet; and how many texts lack at least one language (one new text is one, not one per language).
+ */
+function missingByLanguage(settings: II18nSettings, keys: readonly string[], page: TPage | null, langs: readonly string[]): { byLang: Record<string, number>; texts: number } {
+  const texts = new Set<string>();
+  const byLang = Object.fromEntries(langs.map((lang) => {
+    const missing = [...missingIn(settings, keys, lang), ...metaMissingIn(page, lang).map((word) => `meta:${word}`)];
+    for (const key of missing) texts.add(key);
+    return [lang, missing.length];
+  }));
+  return { byLang, texts: texts.size };
+}
+
+function LanguageSwitch() {
+  const view = useEditorView<II18nView>(I18N_PROVIDER);
+  const { languages, defaultLanguage } = useLanguages();
+  const subject = useEditorSubject<II18nSettings>();
+  const scope = useProviderScope(useEditorSubjectId() ?? undefined);
+  useScopeRevision(scope);
+  if (!view || languages.length < 2) return null;
+  // what is missing where: a warning beside the switch, and on each language in it
+  const { byLang: missing, texts } = subject && scope
+    ? missingByLanguage(subject, scope.usedKeys(), scope.page(), languages.filter((l) => l !== defaultLanguage))
+    : { byLang: {} as Record<string, number>, texts: 0 };
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+      <select aria-label="Language being edited"
+              data-test-id="i18n-language"
+              value={view.view?.lang ?? ''}
+              onChange={(e) => view.set(e.target.value ? { lang: e.target.value } : null)}
+              style={{ font: 'inherit', border: 0, backgroundColor: 'transparent' }}>
+        <option value="">{`${flagOf(defaultLanguage)} ${defaultLanguage} · original`}</option>
+        {languages.filter((l) => l !== defaultLanguage).map((l) => (
+          <option key={l}
+                  value={l}>{`${flagOf(l)} ${l}${missing[l] ? ` · ⚠ ${missing[l]}` : ''}`}</option>
+        ))}
+      </select>
+      {texts ? (
+        <span data-test-id="i18n-missing-badge"
+              title={`${texts} ${texts === 1 ? 'text is' : 'texts are'} not translated into every language — the i18n block's settings list them`}
+              style={{ color: '#d97706', fontWeight: 600, whiteSpace: 'nowrap' }}>⚠ {texts}</span>
+      ) : null}
+    </span>
+  );
+}
+
+/** the flags of the languages a text lacks — a few, then how many more: a row, not a wall of flags */
+const FLAGS_SHOWN = 4;
+const flagsOf = (langs: readonly string[]): string => [
+  ...langs.slice(0, FLAGS_SHOWN).map((lang) => flagOf(lang)),
+  ...(langs.length > FLAGS_SHOWN ? [`+${langs.length - FLAGS_SHOWN}`] : []),
+].join(' ');
+
 const CheckIcon = (
   <svg viewBox="0 0 16 16"
        aria-hidden="true">
@@ -140,6 +194,9 @@ function I18nForm() {
   const [translating, setTranslating] = useState<readonly string[]>([]);
   const [progress, setProgress] = useState<{ done: number; of: number } | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  // the list of what is untranslated, under the grid — open or folded
+  const [listOpen, setListOpen] = useState(false);
+  useScopeRevision(scope);
   const keys = scope?.usedKeys() ?? [];
   const page = scope?.page() ?? null;
   const targets = languages.filter((l) => l !== draft.defaultLanguage);
@@ -225,6 +282,19 @@ function I18nForm() {
   };
 
   const missingOf = (lang: string) => missingIn(draft, keys, lang).length + metaMissingIn(page, lang).length;
+  // what is untranslated, text by text: what shows it, its words, the languages it lacks — the
+  // page's own title and description among them
+  const untranslated: { key: string; role: string; nodes: readonly string[]; text: string; langs: string[] }[] = [];
+  if (scope) {
+    for (const entry of scope.outline()) {
+      const langs = targets.filter((lang) => missingIn(draft, [entry.key], lang).length > 0);
+      if (langs.length) untranslated.push({ key: entry.key, role: entry.role, nodes: entry.nodes ?? [], text: draft.values?.[entry.key]?.[draft.defaultLanguage] ?? '', langs });
+    }
+    for (const { word } of META_WORDS) {
+      const langs = targets.filter((lang) => metaMissingIn(page, lang).includes(word));
+      if (langs.length) untranslated.push({ key: `meta:${word}`, role: `page · ${word}`, nodes: [], text: page?.meta[word] ?? '', langs });
+    }
+  }
   // the original first, then the project's languages in their order
   const grid = [draft.defaultLanguage, ...languages.filter((l) => l !== draft.defaultLanguage)];
   const shown = view?.view?.lang ?? draft.defaultLanguage;
@@ -233,7 +303,7 @@ function I18nForm() {
     <div className="dui-root"
          data-test-id="i18n-form">
       <Text size="sm"
-            tone="muted">{keys.length} texts linked to this block</Text>
+            tone="muted">{`${keys.length} ${keys.length === 1 ? 'text' : 'texts'} linked to this block`}</Text>
       {/* the languages: a click picks the one the editor shows; a triangle translates its language */}
       <div className="i18n-grid"
            role="radiogroup"
@@ -287,6 +357,38 @@ function I18nForm() {
           );
         })}
       </div>
+      {untranslated.length ? (
+        <div className="i18n-untranslated">
+          <button type="button"
+                  className="i18n-untranslated__chip"
+                  data-test-id="i18n-untranslated"
+                  aria-expanded={listOpen}
+                  onClick={() => setListOpen((open) => !open)}>
+            {WarningIcon}
+            {`${untranslated.length} ${untranslated.length === 1 ? 'text' : 'texts'} not translated`}
+          </button>
+          {listOpen ? (
+            <div className="i18n-untranslated__card">
+              <ul className="i18n-untranslated__list"
+                  data-test-id="i18n-untranslated-list"
+                  onPointerLeave={() => scope?.hover(null)}>
+                {untranslated.map((item) => (
+                  <li key={item.key}
+                      className="i18n-untranslated__item"
+                      data-untranslated-key={item.key}
+                      // pointing at a text lights up the block that shows it, in the tree and the canvas
+                      onPointerEnter={() => scope?.hover(item.nodes[0] ?? null)}>
+                    <span className="i18n-untranslated__role">{item.role}</span>
+                    <span className="i18n-untranslated__text">{item.text || '—'}</span>
+                    <span className="i18n-untranslated__langs"
+                          title={`Not in ${item.langs.join(', ')} yet`}>{flagsOf(item.langs)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       <button type="button"
               className={editorForm.button}
               data-test-id="i18n-translate"

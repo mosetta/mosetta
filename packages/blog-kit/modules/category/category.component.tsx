@@ -23,7 +23,7 @@ export default defineComponentModule<ICategorySettings>({
     );
   },
   // may be linked to a provider (i18n) instead of holding the text itself
-  bindable: ['label'],
+  bindable: { label: 'text' },
   defaultSettings() {
     return { label: 'All articles', key: '' };
   },

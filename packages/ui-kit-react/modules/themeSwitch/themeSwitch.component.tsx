@@ -51,7 +51,7 @@ export default defineComponentModule<IThemeSwitchSettings>({
     );
   },
   // may be linked to a provider (i18n) instead of holding the words itself
-  bindable: ['systemLabel'],
+  bindable: { systemLabel: 'text' },
   defaultSettings() {
     return { look: 'buttons', showSystem: true, systemLabel: 'System' };
   },

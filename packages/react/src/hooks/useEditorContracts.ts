@@ -62,22 +62,34 @@ export interface IProviderScope {
   outline(): readonly IScopeEntry[];
   /** the PAGE around the provider: its meta and the way to write its words in other languages; null — no page (a prefab) */
   page(): { meta: IPageMetaShape; setWords(byLang: Readonly<Record<string, IPageMetaWordsShape>>): void } | null;
+  /** told whenever the document changes — a block placed, a text edited anywhere in the scope */
+  subscribe(listener: () => void): () => void;
+  /** light a node up in the editor (a list pointing at what reads a value); null — none */
+  hover(nodeId: string | null): void;
 }
 
-export function useProviderScope(): IProviderScope | null {
+/**
+ * A PROVIDER's reach over its scope: in its own settings form, the provider the form is about;
+ * with `providerId`, that provider node — a provider's chrome among the canvas tools, standing
+ * beside whatever is selected. Null when the host offers none.
+ */
+export function useProviderScope(providerId?: string): IProviderScope | null {
   const contract = useDraftContract();
   if (!contract?.bindScope || !contract.usedKeys || !contract.node) return null;
   const { pageMeta, setPageMetaWords } = contract;
+  const usedKeys = contract.usedKeys;
   return {
     bindScope: contract.bindScope,
-    usedKeys: contract.usedKeys,
+    usedKeys: () => usedKeys(providerId),
     settings: contract.snapshot,
     node: contract.node,
-    outline: () => contract.outline?.() ?? [],
+    outline: () => contract.outline?.(providerId) ?? [],
     page: () => {
-      const meta = pageMeta?.() ?? null;
+      const meta = pageMeta?.(providerId) ?? null;
       return meta && setPageMetaWords ? { meta, setWords: setPageMetaWords } : null;
     },
+    subscribe: contract.subscribe,
+    hover: (nodeId) => contract.hover?.(nodeId),
   };
 }
 
@@ -149,6 +161,11 @@ export function useThemeVariables(): readonly IStyleVariable[] {
 /** what a `chrome` mount is about: the settings of the node whose control it is */
 export function useEditorSubject<TSettings>(): TSettings | null {
   return useSettings<{ subject?: TSettings }>().subject ?? null;
+}
+
+/** …and that node's id — what a chrome asks its provider scope about (useProviderScope(id)) */
+export function useEditorSubjectId(): string | null {
+  return useSettings<{ subjectId?: string }>().subjectId ?? null;
 }
 
 /**

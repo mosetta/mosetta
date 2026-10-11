@@ -1,7 +1,7 @@
 // References in settings: the value shape, and where a reference finds its provider — lexically,
 // by the document, whatever order things render in.
 import { describe, expect, it } from 'vitest';
-import { documentOf, findRefProvider, instanceRefProviders, isRefValue, parseRef, reachableRefProviders, resolveRefs } from '../../runtime/src/client/refs';
+import { bindableFields, canBind, documentOf, findRefProvider, instanceRefProviders, isRefValue, parseRef, reachableRefProviders, resolveRefs } from '../../runtime/src/client/refs';
 import type { IRefProviderDeclaration, IRefTreeNode } from '../../runtime/src/client/refs';
 
 const I18N = '_ns_i18n_t_component_n_i18n_v_1';
@@ -93,5 +93,24 @@ describe('instance addressing', () => {
     const root = n('home', BOX, [n('n1/prices', TABLE), n('n1/t', TEXT), n('prices', TABLE), n('body', TEXT)]);
     expect(findRefProvider(root, 'n1/t', '#prices', decl)?.node.id).toBe('n1/prices');
     expect(findRefProvider(root, 'body', '#prices', decl)?.node.id).toBe('prices');
+  });
+});
+
+describe('typed bindings', () => {
+  it('a declaration lists fields, with their types or without', () => {
+    expect(bindableFields(['text', 'label'])).toEqual([{ field: 'text', type: null }, { field: 'label', type: null }]);
+    expect(bindableFields({ text: 'text', href: 'url' })).toEqual([{ field: 'text', type: 'text' }, { field: 'href', type: 'url' }]);
+    expect(bindableFields(undefined)).toEqual([]);
+  });
+
+  it('by hand: what does not contradict; in bulk and automatically: only the same type, named on both sides', () => {
+    expect(canBind('text', 'text', true)).toBe(true);
+    expect(canBind('url', 'text', true)).toBe(false);
+    expect(canBind(null, 'text', true)).toBe(true);
+    expect(canBind('text', undefined, true)).toBe(true);
+    expect(canBind('text', 'text', false)).toBe(true);
+    expect(canBind(null, 'text', false)).toBe(false);
+    expect(canBind('text', undefined, false)).toBe(false);
+    expect(canBind('url', 'text', false)).toBe(false);
   });
 });

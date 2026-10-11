@@ -89,6 +89,12 @@ export interface IModuleTreeNodeDoc {
   /** effective-ssr flag (SSR epic): true on the ROOT enables server rendering; false opts a
    * branch out (not re-enablable deeper — no islands); absent → inherit */
   readonly ssr?: boolean;
+  /**
+   * A PROVIDER that takes new blocks under its wing: a block placed in its reach (inserted,
+   * pasted) gets its bindable fields of the provider's type linked to it at once. The editor's
+   * business — no renderer reads it.
+   */
+  readonly autoBind?: boolean;
 }
 
 // What was done to a page tree — the unit the draft's history is made of. One entry per mutation,

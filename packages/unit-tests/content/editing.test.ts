@@ -1271,3 +1271,51 @@ describe('EditingSession: the page\'s words in other languages', () => {
     expect('i18n' in (session.snapshot().doc?.meta ?? {})).toBe(false);
   });
 });
+
+describe('EditingSession: a step and what follows it', () => {
+  const open = () => {
+    const session = new EditingSession();
+    session.openPage('home', 'draft-abcdef', page([{ ...node('i18n'), settings: { values: {} } }]));
+    return session;
+  };
+
+  it('links folded into an insert: one step, one undo takes the block and its links back', () => {
+    const session = open();
+    session.insertNode('_ns_shop_t_component_n_text_v_0_0_1', { text: 'Hello' });
+    const doc = session.snapshot().doc!;
+    const step = doc.history!.at(-1)!.action;
+    const fresh = doc.children[1].id;
+    expect(session.amendStep(step, [
+      { nodeId: 'i18n', patch: { values: { k: { en: 'Hello' } } } },
+      { nodeId: fresh, patch: { text: { $ref: 'i18n/k' } } },
+    ])).toBe(true);
+    const amended = session.snapshot().doc!;
+    expect(amended.history, 'no step of its own').toHaveLength(1);
+    expect(amended.children[0].settings).toEqual({ values: { k: { en: 'Hello' } } });
+    expect(amended.children[1].settings).toEqual({ text: { $ref: 'i18n/k' } });
+
+    session.undo();
+    expect(session.snapshot().doc!.children.map((c) => c.id)).toEqual(['i18n']);
+    expect(session.snapshot().doc!.children[0].settings, 'the provider as before the insert').toEqual({ values: {} });
+  });
+
+  it('the author did something meanwhile: the links are a step of their own', () => {
+    const session = open();
+    session.insertNode('_ns_shop_t_component_n_text_v_0_0_1', { text: 'Hello' });
+    const step = session.snapshot().doc!.history!.at(-1)!.action;
+    session.updateNodeSettings('i18n', { notes: 'typed' });
+    expect(session.amendStep(step, [{ nodeId: 'i18n', patch: { values: { k: { en: 'Hello' } } } }])).toBe(false);
+    expect(session.snapshot().doc!.history).toHaveLength(3);
+    expect(session.snapshot().doc!.children[0].settings).toMatchObject({ values: { k: { en: 'Hello' } } });
+  });
+
+  it('the switch is a node flag, an undoable step; off leaves no trace', () => {
+    const session = open();
+    session.setNodeAutoBind('i18n', true);
+    expect(session.snapshot().doc!.children[0].autoBind).toBe(true);
+    session.setNodeAutoBind('i18n', false);
+    expect('autoBind' in session.snapshot().doc!.children[0]).toBe(false);
+    session.undo();
+    expect(session.snapshot().doc!.children[0].autoBind).toBe(true);
+  });
+});

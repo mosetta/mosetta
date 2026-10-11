@@ -32,7 +32,7 @@ function I18nComponent() {
 
 export default defineComponentModule<II18nSettings>({
   Component: I18nComponent,
-  provides: { name: I18N_PROVIDER, refs: i18nRefs },
+  provides: { name: I18N_PROVIDER, refs: i18nRefs, type: 'text' },
   defaultSettings() {
     return { defaultLanguage: 'en', values: {} };
   },

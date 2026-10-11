@@ -10,7 +10,7 @@
 // the settings the block declares `bindable` — the Unity object-picker circle: grey for a value
 // written here, blue for a value taken from a provider; a click lists what the reachable providers
 // hand out. The form knows nothing of them.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { DI_CONTAINER_TOKEN, SingleDiToken } from '@mosetta/di';
 import type { DiContainer } from '@mosetta/di';
@@ -367,7 +367,7 @@ function FieldRefs({ container, session, state, node }: {
               <RefPicker top={box.top + box.height + 4}
                          field={box.field}
                          current={bound}
-                         options={refs.options(doc, node.id, views)}
+                         options={refs.options(doc, node.id, views, box.field)}
                          shown={bound ? refs.read(doc, node.id, value as { $ref: string }, {}) : value}
                          onPick={(name, key) => apply(refs.bindPatches(doc, node.id, settings, box.field, name, views, key))}
                          onCreate={(name) => apply(refs.bindPatches(doc, node.id, settings, box.field, name, views))}
@@ -385,6 +385,33 @@ function FieldRefs({ container, session, state, node }: {
         );
       })}
     </>
+  );
+}
+
+/**
+ * For a block that hands out values it can keep new ones of (a provider with `create` — i18n):
+ * whether it takes NEW blocks under its wing — every block placed in its reach from now on gets
+ * its fields of the provider's type linked to it at once (autoBind.ts), nothing to press.
+ */
+function AutoBindToggle({ session, node }: { session: EditingSession; node: { id: string; reference: string; autoBind?: boolean } }) {
+  const di = useDi(DI_CONTAINER_TOKEN);
+  const refs = ensureRefsEditing(di);
+  // the provider's declaration is module code: known once its module is in (the refs say when)
+  const keeps = useSyncExternalStore(refs.subscribe, () => refs.canKeep(node.reference)?.type ?? (refs.canKeep(node.reference) ? '' : null));
+  if (keeps === null) return null;
+  const what = keeps ? `${keeps} fields` : 'fields';
+  return (
+    <Section tab="main">
+      <label className="settings__ssr"
+             title={`Blocks placed in this block's reach get their ${what} linked to it at once — a text is counted, and translated, from its first moment`}>
+        <input type="checkbox"
+               data-test-id="settings-auto-bind"
+               data-settings-auto-bind={node.id}
+               checked={node.autoBind === true}
+               onChange={(e) => session.setNodeAutoBind(node.id, e.target.checked)} />
+        {`Link new blocks' ${what} to this block`}
+      </label>
+    </Section>
   );
 }
 
@@ -582,7 +609,13 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
                   state={state}
                   node={node}
                   spec={spec}
-                  header={ssrToggle} />
+                  header={(
+                    <>
+                      {ssrToggle}
+                      <AutoBindToggle session={session}
+                                      node={node} />
+                    </>
+                  )} />
       {openFields}
     </div>
   );

@@ -18,7 +18,7 @@ export default defineComponentModule<ITextSettings>({
                  size={size}><Inline text={text} /></Text>;
   },
   // may be linked to a provider (i18n) instead of holding the text itself
-  bindable: ['text'],
+  bindable: { text: 'text' },
   defaultSettings() {
     return {
       text: 'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.',

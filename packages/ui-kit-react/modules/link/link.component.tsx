@@ -32,7 +32,7 @@ export default defineComponentModule<ILinkSettings>({
     );
   },
   // may be linked to a provider (i18n) instead of holding the text itself
-  bindable: ['text'],
+  bindable: { text: 'text' },
   defaultSettings() {
     return { text: 'Link', href: '/', newTab: false, language: '', currentWhen: 'exact' };
   },

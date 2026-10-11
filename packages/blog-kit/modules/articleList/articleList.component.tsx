@@ -84,7 +84,7 @@ export default defineComponentModule<IArticleListSettings>({
     );
   },
   // may be linked to a provider (i18n) instead of holding the text itself
-  bindable: ['readMore'],
+  bindable: { readMore: 'text' },
   defaultSettings() {
     return { prefix: '/blog/', limit: 50, readMore: 'Read more →', showDate: true, coverBackdrop: true, filterByCategory: true };
   },

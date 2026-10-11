@@ -28,7 +28,7 @@ export default defineComponentModule<ICardSettings>({
     );
   },
   // may be linked to a provider (i18n) instead of holding the text itself
-  bindable: ['title', 'description'],
+  bindable: { title: 'text', description: 'text' },
   defaultSettings() {
     return { title: 'Card', description: 'A short description under the title.' };
   },

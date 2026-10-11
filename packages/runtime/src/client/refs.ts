@@ -80,6 +80,49 @@ export interface IRefProviderDeclaration<TSettings = Record<string, unknown>> {
   readonly name: string;
   readonly addressedBy?: 'name' | 'id';
   readonly refs: IRefAdapter<TSettings>;
+  /**
+   * The TYPE of the values it hands out (`'text'` — words a person reads: i18n). A field declared
+   * bindable with a type is offered only providers of that type, and only such fields are linked
+   * to it in bulk or automatically (bindableFields, canBind). Absent: a provider of anything.
+   */
+  readonly type?: TBindableType;
+}
+
+/**
+ * What a setting holds, as far as references go — the tag that matches a field to the providers
+ * that can feed it: `'text'` (words a person reads, translatable), or a kind of the provider's
+ * own naming (`'url'`, `'image'`, …).
+ */
+export type TBindableType = 'text' | (string & {});
+
+/**
+ * Which settings of a block may be references, as its module declares them (`bindable`): a map
+ * of setting → type, or — the first form, kept working — a list of settings of no declared type.
+ */
+export type TBindableDeclaration = readonly string[] | Readonly<Record<string, TBindableType>>;
+
+/** one bindable setting and its type — null for a setting declared without one */
+export interface IBindableField {
+  readonly field: string;
+  readonly type: TBindableType | null;
+}
+
+/** a module's bindable declaration as fields with their types */
+export function bindableFields(declaration: TBindableDeclaration | undefined): IBindableField[] {
+  if (!declaration) return [];
+  if (Array.isArray(declaration)) return (declaration as readonly string[]).map((field) => ({ field, type: null }));
+  return Object.entries(declaration as Readonly<Record<string, TBindableType>>).map(([field, type]) => ({ field, type }));
+}
+
+/**
+ * Whether a field may be bound to a provider. `manual` — the author picking one in a field's
+ * picker: anything not known to differ (a side without a type takes any). Otherwise — linking in
+ * bulk or automatically, nobody looking at each field: both sides must SAY the same type, so a
+ * provider of words never takes an address, a colour or a count.
+ */
+export function canBind(fieldType: TBindableType | null, providerType: TBindableType | undefined, manual: boolean): boolean {
+  if (manual) return !fieldType || !providerType || fieldType === providerType;
+  return fieldType !== null && providerType !== undefined && fieldType === providerType;
 }
 
 /** the part of a tree node the lookup reads */

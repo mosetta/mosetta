@@ -16,7 +16,7 @@ export default defineComponentModule<IImageSettings>({
                 alt={alt} />;
   },
   // may be linked to a provider (i18n) instead of holding the text itself
-  bindable: ['alt'],
+  bindable: { alt: 'text' },
   defaultSettings() {
     // a real sample, not an empty placeholder: the hmac-pinned picsum URL is stable, and the
     // dimensions (200×300) ride in the URL itself

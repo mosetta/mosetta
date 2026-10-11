@@ -33,6 +33,8 @@ export interface IScopeEntry {
   readonly key: string;
   /** the block and its setting: `heading · text` */
   readonly role: string;
+  /** the nodes that read it — where to point the author (a host that does not tell leaves it out) */
+  readonly nodes?: readonly string[];
 }
 
 /** a page's words about itself, in one language */
@@ -63,15 +65,25 @@ export interface ISettingsDraftContract<TSettings = Record<string, unknown>> {
    * reference to it. Resolves with how many fields were bound.
    */
   bindScope?(): Promise<number>;
-  /** for a PROVIDER's own form: the keys of its values that some block in its scope references */
-  usedKeys?(): readonly string[];
+  /**
+   * For a PROVIDER's own form: the keys of its values that some block in its scope references.
+   * `providerId` names another provider node than the one the draft is about — a provider's
+   * chrome in the canvas, which lives beside whatever is selected: the node of the page in the
+   * canvas being worked in, wherever the last pick happened.
+   */
+  usedKeys?(providerId?: string): readonly string[];
   /**
    * For a PROVIDER's own form: the keys its scope references, in the page's order, each with what
    * reads it (`heading · text`) — what a translator is told about each string
    */
-  outline?(): readonly IScopeEntry[];
-  /** the meta of the page being edited — null when the document is no page (a prefab) */
-  pageMeta?(): IPageMetaShape | null;
+  outline?(providerId?: string): readonly IScopeEntry[];
+  /** a node pointed at from a form (a list of what reads a value): the editor lights it up; null — none */
+  hover?(nodeId: string | null): void;
+  /**
+   * The meta of the page being edited — null when the document is no page (a prefab). With
+   * `providerId` (a provider's chrome asking): the page in the canvas being worked in.
+   */
+  pageMeta?(providerId?: string): IPageMetaShape | null;
   /** the page's title and description in other languages, by language code — one undoable step */
   setPageMetaWords?(byLang: Readonly<Record<string, IPageMetaWordsShape>>): void;
   /** the id of the node the draft is about right now — a long operation checks it did not move */

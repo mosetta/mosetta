@@ -42,6 +42,8 @@ export function createContentSchemas(z: typeof Z) {
     // effective-ssr flag (SSR epic stage 4) — zod strips unknown keys, so the field MUST be
     // declared or every save silently loses it
     ssr: z.boolean().optional(),
+    // a provider that links new blocks' fields of its type at once (the editor's, see the model)
+    autoBind: z.boolean().optional(),
   }));
 
   // what a page says about itself (head tags, list entries): declared so a save keeps it

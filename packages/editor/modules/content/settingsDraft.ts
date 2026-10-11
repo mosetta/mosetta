@@ -40,7 +40,11 @@ const sameValues = (a: Record<string, unknown>, b: Record<string, unknown>): boo
  */
 export function ensureSettingsDraft(di: DiContainer, asking: EditingSession): void {
   if (di.hasByToken(SETTINGS_DRAFT_TOKEN)) return;
-  const session = editingSessionHubOf(di)?.selection ?? asking;
+  const hub = editingSessionHubOf(di);
+  const session = hub?.selection ?? asking;
+  // a provider's chrome asks about the page in the canvas being worked in — the ACTIVE one; the
+  // last pick may live in another canvas, with another page
+  const working = hub?.active ?? asking;
   const listeners = new Set<() => void>();
   let shown: IShown | null = null;
   const refs = ensureRefsEditing(di);
@@ -54,6 +58,13 @@ export function ensureSettingsDraft(di: DiContainer, asking: EditingSession): vo
     const now = session.snapshot();
     const node = now.doc && now.selectedNodeId ? findNodeDoc(now.doc, now.selectedNodeId) : null;
     return { now, node, doc: now.doc as unknown as IRefTreeNode | null };
+  };
+  // the document a scope question is about: the selected node's, or — a provider named — the
+  // working canvas's, with the provider's id
+  const scopeOf = (providerId?: string): { doc: IRefTreeNode | null; id: string | null } => {
+    if (providerId) return { doc: working.snapshot().doc, id: providerId };
+    const { node, doc } = current();
+    return { doc, id: node?.id ?? null };
   };
 
   di.registerValueOfToken(SETTINGS_DRAFT_TOKEN, {
@@ -75,9 +86,12 @@ export function ensureSettingsDraft(di: DiContainer, asking: EditingSession): vo
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       const off = session.subscribe(listener);
+      // the working canvas too: a chrome follows its page, the form its selection
+      const offWorking = working !== session ? working.subscribe(listener) : () => undefined;
       return () => {
         listeners.delete(listener);
         off();
+        offWorking();
       };
     },
     update: (patch: Record<string, unknown>) => {
@@ -90,7 +104,7 @@ export function ensureSettingsDraft(di: DiContainer, asking: EditingSession): vo
       if (!node || !doc) return { provider: null, providers: [] };
       const value = node.settings?.[field];
       const provider = isRefValue(value) ? value.$ref.split('/')[0] : null;
-      return { provider, providers: refs.reachable(doc, node.id) };
+      return { provider, providers: refs.reachable(doc, node.id, field) };
     },
     bind: (field: string, provider: string, key?: string) => {
       const { now, node, doc } = current();
@@ -113,16 +127,18 @@ export function ensureSettingsDraft(di: DiContainer, asking: EditingSession): vo
       session.updateNodesSettings(patches);
       return bound;
     },
-    usedKeys: () => {
-      const { node, doc } = current();
-      return node && doc ? refs.usedKeys(doc, node.id) : [];
+    // the provider asked about: the node selected — or another named (a provider's chrome)
+    usedKeys: (providerId?: string) => {
+      const { doc, id } = scopeOf(providerId);
+      return id && doc ? refs.usedKeys(doc, id) : [];
     },
-    outline: () => {
-      const { node, doc } = current();
-      return node && doc ? refs.outline(doc, node.id) : [];
+    outline: (providerId?: string) => {
+      const { doc, id } = scopeOf(providerId);
+      return id && doc ? refs.outline(doc, id) : [];
     },
-    pageMeta: () => {
-      const { now } = current();
+    hover: (nodeId: string | null) => session.hoverNode(nodeId),
+    pageMeta: (providerId?: string) => {
+      const now = providerId ? working.snapshot() : current().now;
       // a prefab says nothing about itself — it has no meta to translate
       return now.kind === 'pages' ? now.doc?.meta ?? {} : null;
     },

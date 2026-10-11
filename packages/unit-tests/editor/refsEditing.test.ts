@@ -8,11 +8,17 @@ import type { IModulesHolder, IRefTreeNode } from '@mosetta/runtime/client';
 const I18N = '_ns_mosetta-i18n_t_component_n_i18n_v_0_0_1';
 const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
 const BOX = '_ns_mosetta-ui_t_component_n_stack_v_0_0_1';
+const LINK = '_ns_mosetta-ui_t_component_n_link_v_0_0_1';
+const LEGACY = '_ns_acme_t_component_n_badge_v_0_0_1';
 
 const modules: Record<string, unknown> = {
-  [I18N]: { provides: { name: 'i18n', refs: i18nRefs } },
-  [TEXT]: { bindable: ['text'] },
+  [I18N]: { provides: { name: 'i18n', refs: i18nRefs, type: 'text' } },
+  [TEXT]: { bindable: { text: 'text' } },
   [BOX]: {},
+  // a field of another type: never i18n's — not offered, not taken
+  [LINK]: { bindable: { text: 'text', href: 'url' } },
+  // a declaration without types: bindable by hand, never in bulk
+  [LEGACY]: { bindable: ['label'] },
 };
 const holder: IModulesHolder = {
   getModule: (reference: string) => ({ reference, module: modules[reference] }) as never,
@@ -76,7 +82,72 @@ describe('RefsEditing', () => {
         { id: 'box', reference: BOX, settings: { label: { $ref: 'i18n/t1' } }, children: [{ id: 'b', reference: TEXT, settings: { text: { $ref: 'i18n/t2' } }, children: [] }] },
       ],
     };
-    expect(refs.outline(tree, 'i18n')).toEqual([{ key: 't2', role: 'text · text' }, { key: 't1', role: 'stack · label' }]);
+    expect(refs.outline(tree, 'i18n')).toEqual([
+      { key: 't2', role: 'text · text', nodes: ['a', 'b'] },
+      { key: 't1', role: 'stack · label', nodes: ['box'] },
+    ]);
+  });
+});
+
+describe('typed bindings', () => {
+  const refs = new RefsEditing(holder);
+  const tree = (): IRefTreeNode => ({
+    id: 'root',
+    reference: BOX,
+    children: [
+      { id: 'i18n', reference: I18N, settings: { defaultLanguage: 'en', values: {} }, children: [] },
+      { id: 'link', reference: LINK, settings: { text: 'Docs', href: '/docs' }, children: [] },
+      { id: 'badge', reference: LEGACY, settings: { label: 'New' }, children: [] },
+    ],
+  });
+
+  it('a field is offered only the providers of its type; an untyped one, any', () => {
+    expect(refs.options(tree(), 'link', {}, 'text').map((o) => o.name)).toEqual(['i18n']);
+    expect(refs.options(tree(), 'link', {}, 'href'), 'a url is no text to translate').toEqual([]);
+    expect(refs.reachable(tree(), 'link', 'href')).toEqual([]);
+    expect(refs.reachable(tree(), 'badge', 'label'), 'without a type the author decides').toEqual(['i18n']);
+  });
+
+  it('binding the scope takes the fields of the provider\'s type only', () => {
+    const { patches, bound } = refs.bindScopePatches(tree(), 'i18n', {});
+    expect(bound).toBe(1);
+    expect(patches[1]).toEqual({ nodeId: 'link', patch: { text: { $ref: 'i18n/link' } } });
+  });
+});
+
+describe('auto-binding', () => {
+  const refs = new RefsEditing(holder);
+  const tree = (autoBind: boolean): IRefTreeNode => ({
+    id: 'root',
+    reference: BOX,
+    children: [
+      { id: 'i18n', reference: I18N, settings: { defaultLanguage: 'en', values: {} }, children: [], ...(autoBind ? { autoBind } : {}) },
+      { id: 'old', reference: TEXT, settings: { text: 'Already here' }, children: [] },
+      { id: 'box', reference: BOX, children: [
+        { id: 'fresh', reference: TEXT, settings: { text: 'Hello' }, children: [] },
+        { id: 'empty', reference: TEXT, settings: { text: '  ' }, children: [] },
+        { id: 'link', reference: LINK, settings: { text: 'Docs', href: '/docs' }, children: [] },
+      ] },
+    ],
+  });
+
+  it('a provider that takes new blocks links the arrived ones\' fields of its type, in one go', () => {
+    const patches = refs.autoBindPatches(tree(true), ['box'], {});
+    expect(patches).toEqual([
+      { nodeId: 'i18n', patch: { defaultLanguage: 'en', values: { fresh: { en: 'Hello' }, link: { en: 'Docs' } } } },
+      { nodeId: 'fresh', patch: { text: { $ref: 'i18n/fresh' } } },
+      { nodeId: 'link', patch: { text: { $ref: 'i18n/link' } } },
+    ]);
+  });
+
+  it('nothing without the switch, nothing for blocks that were already there', () => {
+    expect(refs.autoBindPatches(tree(false), ['box'], {})).toEqual([]);
+    expect(refs.autoBindPatches(tree(true), ['gone'], {})).toEqual([]);
+  });
+
+  it('what may keep new blocks: a provider able to create values, with its type', () => {
+    expect(refs.canKeep(I18N)).toEqual({ type: 'text' });
+    expect(refs.canKeep(TEXT)).toBeNull();
   });
 });
 

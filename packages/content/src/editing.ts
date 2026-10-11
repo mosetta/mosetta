@@ -306,6 +306,16 @@ export function setNodeSsrInDoc(doc: IPageDoc, id: string, ssr: boolean | undefi
   }) as IPageDoc;
 }
 
+/** node-level `autoBind` flag: a provider linking new blocks' fields at once; false removes the field */
+export function setNodeAutoBindInDoc(doc: IPageDoc, id: string, on: boolean): IPageDoc {
+  return transformNode(doc, id, (n) => {
+    const next = { ...n };
+    if (on) (next as { autoBind?: boolean }).autoBind = true;
+    else delete (next as { autoBind?: boolean }).autoBind;
+    return next;
+  }) as IPageDoc;
+}
+
 export function removeNodeFromDoc(doc: IPageDoc, id: string): IPageDoc {
   if (doc.id === id) return doc; // the root is the page itself — not removable
   return transformNode(doc, id, () => null) as IPageDoc;
@@ -697,6 +707,31 @@ export class EditingSession {
     const { doc } = this.state;
     if (!doc || doc.reference === reference) return;
     this.mutate({ type: 'settings', nodeId: doc.id }, { ...doc, reference });
+  }
+
+  /** a provider takes new blocks under its wing — or stops (node-level `autoBind`) */
+  setNodeAutoBind(id: string, on: boolean): void {
+    if (!this.state.doc) return;
+    this.mutate({ type: 'settings', nodeId: id }, setNodeAutoBindInDoc(this.state.doc, id, on));
+  }
+
+  /**
+   * Settings changes that FOLLOW the step just made, folded into it — an insert and the links its
+   * block gets from a provider are one edit, one Ctrl+Z. Folded only while that step is still the
+   * last one (`action`, as recorded); otherwise — the author did something meanwhile — they become
+   * a step of their own. Answers whether they were folded in.
+   */
+  amendStep(action: IPageAction, patches: readonly { readonly nodeId: string; readonly patch: Record<string, unknown> }[]): boolean {
+    const { doc } = this.state;
+    if (!doc || !patches.length || this.state.revision !== null) return false;
+    const last = doc.history?.[doc.history.length - 1]?.action;
+    if (!last || last.type !== action.type || last.nodeId !== action.nodeId) {
+      this.updateNodesSettings(patches);
+      return false;
+    }
+    const next = patches.reduce((acc, { nodeId, patch }) => updateNodeSettingsInDoc(acc, nodeId, patch), doc);
+    this.set({ ...this.state, doc: next, dirty: true });
+    return true;
   }
 
   /** toggle the node-level ssr flag (root: enable page SSR; deeper: opt the branch out) */

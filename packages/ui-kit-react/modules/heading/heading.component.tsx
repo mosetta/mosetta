@@ -16,7 +16,7 @@ export default defineComponentModule<IHeadingSettings>({
                     level={level}><Inline text={text} /></Heading>;
   },
   // may be linked to a provider (i18n) instead of holding the text itself
-  bindable: ['text'],
+  bindable: { text: 'text' },
   defaultSettings() {
     return { text: 'Heading', level: 2 };
   },

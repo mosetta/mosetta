@@ -30,7 +30,7 @@ import { useCanvasEditingSession } from '../content/useEditingSession';
 import { useCtrlHeld } from '../content/useCtrlHeld';
 import { parseBlocks, serializeBlocks } from '../content/editingClipboard';
 import { blocksLabel, noticesOf } from '../content/editingNotices';
-import { ensureEditorViews } from '../content/settingsDraft';
+import { ensureEditorViews, ensureSettingsDraft } from '../content/settingsDraft';
 import { useFeedProjectConfig } from '../content/projectConfig';
 import { ChromeCard, chromeFaceOf, PageSettingsIcon, useChromeNodes } from './providerChrome';
 import type { IChromeNode } from './chromeNodes';
@@ -43,6 +43,8 @@ import { outOfSight, scrollWatch } from './scrollWatch';
 import { axisAmong, TAG_HEIGHT, type TAxis } from './ghosts';
 import { readPopoverSize, writePopoverSize, type IPopoverSize } from './popoverSize';
 import { ensureSettingsPanels } from '../content/nodeSettings';
+import { ensureRefsEditing } from '../content/refsEditing';
+import { watchArrivals } from '../content/autoBind';
 import { useDi, useDiOptional } from '@mosetta/react';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { DOCK_TAB_TOKEN } from '@mosetta/ui';
@@ -1006,10 +1008,14 @@ function Canvas() {
   const { session, state, markInteractive, markHovered, markLeft } = useCanvasEditingSession();
   const workbenchDi = useDi(DI_CONTAINER_TOKEN);
   const notices = noticesOf(workbenchDi);
-  // a provider's chrome in this canvas reads and sets the author's views, and reads the project's
-  // config — both exposed by the workbench, fed here too so the canvas does not need the panel
+  // a provider's chrome in this canvas reads and sets the author's views, reads the project's
+  // config and its own scope (what of it is untranslated) — all exposed by the workbench, fed here
+  // too so the canvas does not need the panel or an opened settings popover
   ensureEditorViews(workbenchDi, session);
+  ensureSettingsDraft(workbenchDi, session);
   useFeedProjectConfig();
+  // a provider taking new blocks under its wing links what arrives in this canvas's document
+  useEffect(() => watchArrivals(session, ensureRefsEditing(workbenchDi)), [session, workbenchDi]);
   const preview = useIsPreviewMode();
   // hosted in a dock? name OUR tab after the open document and report the draft's identity, so
   // "edit this draft" can find an already-open tab. Entirely optional: no dock — nothing to name
