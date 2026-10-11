@@ -6,14 +6,23 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { JSDOM } from 'jsdom';
+import jsdom from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDev } from '../../cli/src/dev.mjs';
 import { freePort } from './harness/freePort.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
+const { JSDOM, requestInterceptor } = jsdom;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
+
+// The kit's table sheets arrive late, the way a sheet from a far CDN does: its code is in long
+// before its css — the moment the editor's canvas used to be drawn raw
+const SLOW_SHEET = /table[^/]*\.css/;
+const slowSheets = requestInterceptor(async (request) => {
+  if (SLOW_SHEET.test(request.url)) await new Promise((resolve) => setTimeout(resolve, 400));
+  // nothing returned: the request goes on as usual — only later
+});
 
 describe('client navigation e2e', () => {
   let dev = null;
@@ -40,7 +49,7 @@ describe('client navigation e2e', () => {
     fs.cpSync(path.join(root, 'pages'), path.join(contentRoot, 'pages'), { recursive: true });
     dev = await startDev({ ...nodeBinding, root, contentRoot, port: await freePort(), typecheck: false });
     dom = await JSDOM.fromURL(`${dev.origin}/nav/a`, {
-      resources: 'usable',
+      resources: { interceptors: [slowSheets] },
       runScripts: 'dangerously',
       pretendToBeVisual: true,
       beforeParse(w) {
@@ -111,4 +120,24 @@ describe('client navigation e2e', () => {
     // renders it styled
     expect(added.filter((link) => link.sheet === null).map((link) => link.href), 'all of them applied by then').toEqual([]);
   });
+
+  it('a module is not seen before its stylesheets are in place — not even by a render that comes early', async () => {
+    // the trap the editor's canvas fell into: its code was in, its sheet on the way, and a render
+    // retried by a neighbour's sheet arriving found it through getModule and drew it raw
+    const TABLE = '_ns_mosetta-ui_t_component_n_table_v_0_0_1';
+    const holder = win.__mosettaModules__;
+    const sheets = () => [...win.document.querySelectorAll('link[rel="stylesheet"]')];
+    const before = new Set(sheets());
+    const loading = holder.loadModule(TABLE);
+    expect(holder.loadModule(TABLE), 'one promise while it is on its way').toBe(loading);
+    // watch it the way a render would: the first moment getModule shows it, its sheets are applied
+    let seenRaw = null;
+    while (!holder.getModule(TABLE)) await new Promise((r) => setTimeout(r, 0));
+    const added = sheets().filter((link) => !before.has(link));
+    expect(added.length, 'its sheets were in the document when it became visible').toBeGreaterThan(0);
+    seenRaw = added.filter((link) => link.sheet === null).map((link) => link.href);
+    expect(seenRaw, 'and none of them still on the way').toEqual([]);
+    expect((await loading).error, 'and it loaded').toBeUndefined();
+  });
 });
+

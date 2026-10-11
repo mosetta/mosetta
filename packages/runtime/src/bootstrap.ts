@@ -237,6 +237,11 @@ async function run(): Promise<IStartResult> {
   // Promise.all can't blow up — a failed module lands as { error } inside its IModule and is isolated
   // later by the React error boundary (→ fallback for that subtree only).
   const loader = createModuleLoader(System, (ref: string, pb: string) => artifactUrl(ref, ref + '.js', pb));
+  // What the React layer may see: a module HANDED OVER — loaded, with its stylesheets in place. The
+  // loader holds a module the moment its code is in, and a render in between (a Suspense boundary
+  // retried because a neighbour's sheets arrived first) found it there and drew it raw: the
+  // editor's canvas, with its icons the width of the screen, while its sheet was still on the way.
+  const handedOver = new Set<string>();
 
   // A page's tree made ready in this realm: the first one at boot, every later one on a
   // client-side move (ADR-0051). Its catalog slice joins the realm's; the css of its eager
@@ -257,19 +262,32 @@ async function run(): Promise<IStartResult> {
     await Promise.all(eager.map(([ref, pb]) => ensureCss(ref, pb)));
     for (const [ref] of eager) loader.forget(ref);
     await Promise.all(eager.map(([ref, pb]) => loader.load(ref, pb)));
+    for (const [ref] of eager) handedOver.add(ref); // their css was awaited above
   };
   await prepare(tree);
 
   // holder for the React layer — same IModule shape; loadModule enables later dynamic/lazy loads.
   // A module loaded so is READY only with its stylesheets in place: the code and the css are
-  // fetched side by side, and the module is handed over once both are (its Suspense boundary, or
-  // whoever awaits it, waits that long — never renders it raw)
+  // fetched side by side, and the module is handed over once both are — getModule does not show
+  // it before (its Suspense boundary, or whoever awaits it, waits that long — never renders it
+  // raw). One promise per module while it is on its way: Suspense gets the same one every render.
   const providerOf = (ref: string): string => refBases.get(ref) || base;
+  const handing = new Map<string, Promise<IModule>>();
   const holder: IModulesHolder = {
-    getModule: (ref: string): IModule | undefined => loader.get(ref),
+    getModule: (ref: string): IModule | undefined => (handedOver.has(ref) ? loader.get(ref) : undefined),
     loadModule: (ref: string, pb?: string): Promise<IModule> => {
+      const ready = handedOver.has(ref) ? loader.get(ref) : undefined;
+      if (ready) return Promise.resolve(ready);
+      const pending = handing.get(ref);
+      if (pending) return pending;
       const target = pb || providerOf(ref);
-      return Promise.all([ensureCss(ref, target), loader.load(ref, target)]).then(([, loaded]) => loaded);
+      const handover = Promise.all([ensureCss(ref, target), loader.load(ref, target)]).then(([, loaded]) => {
+        handedOver.add(ref);
+        handing.delete(ref);
+        return loaded;
+      });
+      handing.set(ref, handover);
+      return handover;
     },
     prepare,
   };
