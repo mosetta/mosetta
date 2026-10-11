@@ -424,6 +424,12 @@ a.canvas-view__action {
   white-space: nowrap;
 }
 
+/* the name inside the chip (no room for it on its own over the frame): a shade apart from the
+   size and the buttons it leads */
+.canvas-view__corner .canvas-view__tag--name {
+  background: #1d4ed8;
+}
+
 /* the size of the selected block, in the corner opposite its name */
 .canvas-view__tag--size {
   right: -2px;

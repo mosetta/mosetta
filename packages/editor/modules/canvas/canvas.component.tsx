@@ -360,6 +360,9 @@ function usePreviewLink(
   };
 }
 
+/** the least room between the name over a frame's left end and the chip over its right end */
+const NAME_TAG_GAP = 8;
+
 // The INSPECTOR's vocabulary (docs/code-conventions: structural naming): every rect it draws is
 // an "inspector box" — select (blue), pick (yellow — EVERY picked element wears it, the branch
 // root thick and the covered ones thin), and the hover twins. The green "child box" is not here:
@@ -393,12 +396,23 @@ function Outline({ box, kind, label, size, onSettings, settingsOpen, settingsLoa
   // …and the corner chip of a block NARROWER than the chip, near the page's left edge, would hang
   // off that edge: it is measured, and turns to start at the block's left instead
   const cornerRef = useRef<HTMLDivElement>(null);
+  // the NAME is always shown: on its own over the frame's left end while the strip above has room
+  // for it beside the chip, otherwise as the chip's first segment (a narrow or short block alike) —
+  // measured: the chip without the name, and the name, whichever place it took
+  const nameRef = useRef<HTMLSpanElement>(null);
+  const chipNameRef = useRef<HTMLSpanElement>(null);
   const [cornerWidth, setCornerWidth] = useState(0);
+  const [nameWidth, setNameWidth] = useState(0);
   useLayoutEffect(() => {
-    const width = cornerRef.current?.getBoundingClientRect().width ?? 0;
+    const chipName = chipNameRef.current?.getBoundingClientRect().width ?? 0;
+    const width = (cornerRef.current?.getBoundingClientRect().width ?? 0) - chipName;
+    const name = chipName || (nameRef.current?.getBoundingClientRect().width ?? 0);
     setCornerWidth((prev) => (Math.abs(prev - width) < 1 ? prev : width));
+    setNameWidth((prev) => (Math.abs(prev - name) < 1 ? prev : name));
   });
-  const cornerFromLeft = cornerWidth > box.width && box.x + box.width - pastRight - cornerWidth < 0;
+  const nameInChip = Boolean(label && size) && nameWidth > 0 && cornerWidth + nameWidth + NAME_TAG_GAP > box.width - pastLeft - pastRight;
+  const chipWidth = cornerWidth + (nameInChip ? nameWidth : 0);
+  const cornerFromLeft = chipWidth > box.width && box.x + box.width - pastRight - chipWidth < 0;
   const cornerStyle = cornerFromLeft ? { left: `${pastLeft}px`, right: 'auto' } : pastRight ? { right: `${pastRight}px` } : undefined;
   return (
     <div className={`canvas-view__outline canvas-view__outline--${kind}`}
@@ -406,9 +420,10 @@ function Outline({ box, kind, label, size, onSettings, settingsOpen, settingsLoa
          data-outline={kind}
          data-outline-node={box.id}
          style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: `${box.width}px`, height: `${box.height}px` }}>
-      {label ? <span className="canvas-view__tag"
-                     data-test-id="inspector-name-tip"
-                     style={pastLeft ? { left: `${pastLeft - 2}px` } : undefined}>{label}</span> : null}
+      {label && !nameInChip ? <span ref={nameRef}
+                                    className="canvas-view__tag"
+                                    data-test-id="inspector-name-tip"
+                                    style={pastLeft ? { left: `${pastLeft - 2}px` } : undefined}>{label}</span> : null}
       {/* The other corner answers the other question a selection raises: how big is this thing —
           and carries the one action that acts on the whole block. The two are one unbroken chip:
           a red button floating on its own would read as part of the page under the overlay. */}
@@ -417,6 +432,9 @@ function Outline({ box, kind, label, size, onSettings, settingsOpen, settingsLoa
              className="canvas-view__corner"
              data-outline-corner={box.id}
              style={cornerStyle}>
+          {nameInChip ? <span ref={chipNameRef}
+                              className="canvas-view__tag canvas-view__tag--name"
+                              data-test-id="inspector-name-tip">{label}</span> : null}
           {ghost?.place === 'top' ? ghost.node : null}
           {/* the settings wait behind this: open, they would cover the very page one is looking at
               to decide where the next block goes. Left of the size — the delete button stays at
@@ -584,8 +602,6 @@ interface IGhost {
 
 /** a side tab is at most this tall — a "+" on the edge, not a second frame along it */
 const SIDE_TAB_MAX_HEIGHT = 48;
-/** a block this short has no room for its name over its content — the size chip alone names it */
-const NAME_TAG_MIN_HEIGHT = 100;
 /** the insert popover's width — the search and a block's name with its provider */
 const INSERT_POPOVER_WIDTH = 320;
 
@@ -1707,9 +1723,7 @@ function Canvas() {
                              kind="select"
                              size
                              within={stageSize}
-                             label={selectedBox.height >= NAME_TAG_MIN_HEIGHT
-                               ? shortName(selectedBox.reference)
-                               : undefined}
+                             label={shortName(selectedBox.reference)}
                              onSettings={selectedBox.id === state.doc.id || selectedNode === null
                                ? undefined // the page's settings live behind the bar's button; a library prefab's block has none to show
                                : () => setSettingsShown((shown) => !shown)}

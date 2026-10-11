@@ -366,13 +366,21 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the first pick selected the block', () => q('[data-node-id="card"][data-selected]') !== null);
     // the settings wait behind the button in the size chip: the block is picked, nothing covers the page
     expect(q('[data-test-id="canvas-settings"]'), 'no settings until asked for').toBeNull();
+    // the block's form is its module's, on its way: the card waits unseen (no header in one place
+    // first and the whole form in another later) while the button turns — then shows once, whole.
+    // Watched as it happens: a loaded module makes the wait short, a busy run makes polls late
+    const seen = { card: false, button: false };
+    const watch = new dom.window.MutationObserver(() => {
+      if (q('[data-test-id="canvas-settings"][data-settings-loading]')) seen.card = true;
+      if (q('[data-outline-corner="card"] [data-test-id="inspector-settings-button"][data-loading]')) seen.button = true;
+    });
+    watch.observe(rootEl, { subtree: true, childList: true, attributes: true });
     click(q('[data-outline-corner="card"] [data-test-id="inspector-settings-button"]'));
     await until('the button opens them', () => q('[data-test-id="canvas-settings"]') !== null);
-    // the block's form is its module's, on its way: the card waits unseen (no header in one place
-    // first and the whole form in another later) while the button turns — then shows once, whole
-    expect(q('[data-test-id="canvas-settings"][data-settings-loading]'), 'unseen while the form loads').toBeTruthy();
-    expect(q('[data-outline-corner="card"] [data-test-id="inspector-settings-button"][data-loading]'), 'the button turns meanwhile').toBeTruthy();
     await until('the card shows once its form arrived', () => q('[data-test-id="canvas-settings"]:not([data-settings-loading])') !== null);
+    watch.disconnect();
+    expect(seen.card, 'unseen while the form loads').toBe(true);
+    expect(seen.button, 'the button turns meanwhile').toBe(true);
     expect(q('[data-test-id="canvas-settings"] .settings__form-host').childElementCount, 'with the form in it').toBeGreaterThan(0);
     expect(q('[data-outline-corner="card"] [data-test-id="inspector-settings-button"][data-loading]'), 'the button stopped turning').toBeNull();
     // open settings no longer stand between the author and the next block: a pick is a pick, and
