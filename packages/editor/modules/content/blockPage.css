@@ -228,6 +228,7 @@
 
 .block-page__settings-foot {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 10px 14px;
   border-top: 1px solid #f4f4f5;
@@ -247,6 +248,18 @@
 
 .block-page__action:hover:not(:disabled) {
   border-color: #a1a1aa;
+}
+
+/* the copy an author wants: the block, to paste on a page */
+.block-page__action--main {
+  border-color: #18181b;
+  background: #18181b;
+  color: #ffffff;
+}
+
+.block-page__action--main:hover:not(:disabled) {
+  border-color: #3f3f46;
+  background: #3f3f46;
 }
 
 .block-page__action:disabled {

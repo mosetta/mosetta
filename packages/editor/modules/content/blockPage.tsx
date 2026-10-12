@@ -4,8 +4,9 @@
 //
 // The PLAYGROUND is the form's own store (blockVariants.ts) behind a door of its own: the form is
 // mounted with a parent container that holds that store and the project's config, nothing else —
-// no references to bind, no media to upload, no document. Whatever is turned here stays here;
-// "Copy as variant" hands the developer what to paste into the facet's `variants`.
+// no references to bind, no media to upload, no document. Whatever is turned here stays here —
+// unless taken away: "Copy block" puts the block, as it stands, on the editor's clipboard (a paste
+// on a page places it), "Copy as variant" hands the developer what to paste into `variants`.
 //
 // The stage, the form and every specimen are mounted applications (ADR-0034), the way the picker's
 // preview and the settings popover are: the same root, the same `previewServices`.
@@ -24,6 +25,8 @@ import { useFeedProjectConfig } from './projectConfig';
 import { useMountedTree } from './useMountedTree';
 import { useSeen } from './scaledStage';
 import { framed, frameOf, PlaygroundDraft, specimensOf, variantSource } from './blockVariants';
+import { serializeBlocks } from './editingClipboard';
+import { noticesOf } from './editingNotices';
 import type { ISpecimen, IVariantFrame } from './blockVariants';
 import { FORM_HOST_CLASS, SETTINGS_TABS, shownTab, tabsIn } from '../canvas/settingsTabs';
 import type { TSettingsTab } from '../canvas/settingsTabs';
@@ -31,6 +34,9 @@ import './blockPage.css';
 
 /** how long "Copied" stands on the button */
 const COPIED_MS = 1600;
+
+/** what went to the clipboard last: the block (to paste on a page), or its settings as code */
+type TCopied = 'block' | 'variant' | null;
 
 type TFacets
   = | { readonly status: 'looking' }
@@ -108,15 +114,17 @@ function VariantCard({ specimen, spec, picked, onPick }: { specimen: ISpecimen; 
  * The block's settings form, always open — the popover's own frame, tabs and all, around the form
  * mounted behind the playground's door.
  */
-function PlaygroundSettings({ name, form, hasEditor, failed, changed, onReset, onCopy, copied }: {
+function PlaygroundSettings({ name, form, hasEditor, failed, changed, onReset, onCopyBlock, onCopyVariant, copied }: {
   name: string;
   form: React.MutableRefObject<HTMLDivElement | null>;
   hasEditor: boolean;
   failed: boolean;
   changed: boolean;
   onReset: () => void;
-  onCopy: () => void;
-  copied: boolean;
+  onCopyBlock: () => void;
+  onCopyVariant: () => void;
+  /** which copy just went to the clipboard — its button says so for a moment */
+  copied: TCopied;
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [tabs, setTabs] = useState<readonly TSettingsTab[]>([]);
@@ -179,11 +187,18 @@ function PlaygroundSettings({ name, form, hasEditor, failed, changed, onReset, o
           Reset
         </button>
         <button type="button"
+                className="block-page__action block-page__action--main"
+                data-test-id="block-copy-block"
+                title="Copy the block as it stands here — paste it on a page (Ctrl+V)"
+                onClick={onCopyBlock}>
+          {copied === 'block' ? 'Copied' : 'Copy block'}
+        </button>
+        <button type="button"
                 className="block-page__action"
                 data-test-id="block-copy-variant"
-                title="Copy these settings as an entry of the editor facet's `variants`"
-                onClick={onCopy}>
-          {copied ? 'Copied' : 'Copy as variant'}
+                title="For the block's developer: these settings as code — an entry of its editor facet's `variants`"
+                onClick={onCopyVariant}>
+          {copied === 'variant' ? 'Copied' : 'Copy as variant'}
         </button>
       </div>
     </aside>
@@ -252,16 +267,30 @@ export function BlockPage({ component, distribution, components, libraryRoot, on
 
   const stageFrame = useRef<HTMLElement>(null);
   const changed = current !== undefined && JSON.stringify(settings) !== JSON.stringify(current.settings);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<TCopied>(null);
   useEffect(() => {
     if (!copied) return undefined;
-    const timer = setTimeout(() => setCopied(false), COPIED_MS);
+    const timer = setTimeout(() => setCopied(null), COPIED_MS);
     return () => clearTimeout(timer);
   }, [copied]);
-  const copy = () => {
+  const notices = noticesOf(di);
+  // a browser may refuse the page its clipboard — said, not swallowed
+  const refused = () => notices?.show('refuse', 'The browser did not let the page write the clipboard');
+  // the BLOCK, as it stands here, in the editor's own clipboard envelope — a paste on a page puts
+  // it there (renumbered), the way a block copied from another page arrives
+  const copyBlock = () => {
+    if (!current) return;
+    const block = { id: 'copied-block', reference: component.id, settings, children: [...current.children] };
+    void navigator.clipboard?.writeText(serializeBlocks([block])).then(() => {
+      setCopied('block');
+      notices?.show('copy', 'Copied the block — paste it on a page');
+    }, refused);
+  };
+  // …and its settings as CODE, for the block's developer: an entry of the facet's `variants`
+  const copyVariant = () => {
     if (!defaults || !current) return;
     const text = variantSource(changed || picked === 0 ? 'New variant' : current.name, settings, defaults);
-    void window.navigator.clipboard?.writeText(text).then(() => setCopied(true), () => undefined);
+    void navigator.clipboard?.writeText(text).then(() => setCopied('variant'), refused);
   };
 
   return (
@@ -307,7 +336,8 @@ export function BlockPage({ component, distribution, components, libraryRoot, on
                             failed={formFailed}
                             changed={changed}
                             onReset={() => current && draft.reset(current.settings)}
-                            onCopy={copy}
+                            onCopyBlock={copyBlock}
+                            onCopyVariant={copyVariant}
                             copied={copied} />
         {specimens.length ? (
           <section className="block-page__variants-frame">

@@ -296,6 +296,19 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('a variant picked goes to the stage and the form', () => q('[data-test-id="block-stage"] h1')?.textContent === 'The page title'
       && form().value === 'The page title');
     expect(q('[data-test-id="block-changed"]'), 'as declared').toBeNull();
+    // taken away as a BLOCK: the editor's own clipboard envelope — what a paste on a page places
+    let clipText = '';
+    for (const nav of [dom.window.navigator, globalThis.navigator]) {
+      Object.defineProperty(nav, 'clipboard', { configurable: true, value: { writeText: (text) => { clipText = text; return Promise.resolve(); } } });
+    }
+    click(q('[data-test-id="block-copy-block"]'));
+    await until('the block on the clipboard', () => clipText.includes('mosetta:blocks'));
+    const [copiedBlock] = JSON.parse(clipText).blocks;
+    expect(copiedBlock.reference, 'the block itself').toBe(HEADING);
+    expect(copiedBlock.settings, 'as it stands on the stage').toMatchObject({ text: 'The page title', level: 1 });
+    // …or as code, for its developer
+    click(q('[data-test-id="block-copy-variant"]'));
+    await until('the variant as code', () => clipText.startsWith('{\n  name: "Level 1"'));
     click(q('[data-test-id="block-page-back"]'));
     await until('back to the wall', () => q('[data-test-id="distributions"][data-opened="mosetta-ui"]') !== null);
     click(q('[data-test-id="distributions-back"]'));
