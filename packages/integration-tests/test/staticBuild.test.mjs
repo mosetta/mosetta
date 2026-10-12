@@ -63,7 +63,7 @@ describe('static publish (stage 4, SSG)', () => {
     expect(/<link rel="preload" as="script" href="modules\/[^"]*react-dom_client[^"]*" integrity="sha256-[^"]+" crossorigin="anonymous">/.test(home),
       'transitive dependency (react-dom/client via runtime/react) preloaded (flat layout)').toBeTruthy();
     const HELLO_CMP = '_ns_renderfx_t_component_n_hello_v_0_0_1';
-    expect(new RegExp(`<link rel="stylesheet" href="modules/${HELLO_CMP}/${HELLO_CMP}\\.css(\\?v=[^"]+)?">`).test(home),
+    expect(new RegExp(`<link rel="stylesheet" href="modules/${HELLO_CMP}/${HELLO_CMP}\\.css(\\?v=[^"]+)?" crossorigin="anonymous">`).test(home),
       'styled tree module declared as a stylesheet in the SSG shell').toBeTruthy();
     // the landing page has no action-calling modules → ZERO server-action artifacts in
     // its declared closure (the slice self-wires from useServerAction and ships only with users)

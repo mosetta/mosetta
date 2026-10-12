@@ -87,8 +87,10 @@ function shellElement(request: IShellRequest) {
       // via script injection → classic-script destination, `as="script"`)…
       // SRI: cross-origin integrity requires CORS → crossorigin=anonymous
       ...boot.preloadPaths.map((l) => createElement('link', { rel: 'preload', as: 'script', href: `${base}${l.path}`, ...(l.integrity ? { integrity: l.integrity, crossOrigin: 'anonymous' } : {}) })),
-      // …and the css of EVERY styled non-lazy tree module — client-rendered parts included
-      ...boot.stylePaths.map((l) => createElement('link', { rel: 'stylesheet', href: `${base}${l.path}`, ...(l.integrity ? { integrity: l.integrity, crossOrigin: 'anonymous' } : {}) })),
+      // …and the css of EVERY styled non-lazy tree module — client-rendered parts included; fetched
+      // with CORS, hash or not, so the copy the browser keeps carries the CDN's CORS headers and a
+      // later CORS read of the same file is answered from it
+      ...boot.stylePaths.map((l) => createElement('link', { rel: 'stylesheet', href: `${base}${l.path}`, crossOrigin: 'anonymous', ...(l.integrity ? { integrity: l.integrity } : {}) })),
       headTagsElement(request),
       // the flag must exist BEFORE any boot script runs — ModuleTreeRoot reads it to wrap the tree
       // in ProvidePreview (the whole iframe realm is a preview)

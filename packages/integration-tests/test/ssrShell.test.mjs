@@ -138,6 +138,11 @@ describe('shell as a degenerate ssr module', () => {
       html.includes(`<link rel="stylesheet" href="${origin}modules/_ns_renderfx_t_component_n_hello_v_0_0_1/_ns_renderfx_t_component_n_hello_v_0_0_1.css"`),
       'styled non-lazy module gets a shell stylesheet (not just the ssr closure)',
     ).toBe(true);
+    // …fetched with CORS though it has no hash: the copy the browser keeps carries the CORS headers
+    expect(
+      /<link rel="stylesheet" href="[^"]*_ns_renderfx_t_component_n_hello_v_0_0_1\.css" crossorigin="anonymous"\/?>/.test(html),
+      'a stylesheet without a hash is fetched with CORS too',
+    ).toBe(true);
   });
 
   it('renders the preview shell: per-request draft fetch, mark, 404/400 paths', async () => {

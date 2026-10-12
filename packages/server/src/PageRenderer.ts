@@ -33,8 +33,12 @@ export class ShellRenderer implements IPageRenderer {
     const envelope = { ...(view.doc as object), catalog: catalogSlice(view.doc, view.catalog) };
     // SRI: cross-origin integrity requires CORS → crossorigin=anonymous
     const sri = (l: { integrity?: string }): string => (l.integrity ? ` integrity="${l.integrity}" crossorigin="anonymous"` : '');
+    // a stylesheet is fetched with CORS whether it has a hash or not: the copy the browser keeps then
+    // carries the CDN's CORS headers, and a later CORS read of the same file (the editor's modules
+    // tool) is answered from it instead of failing on a copy kept without them
+    const sheet = (l: { integrity?: string }): string => (l.integrity ? sri(l) : ' crossorigin="anonymous"');
     const links = boot.preloadPaths.map((l) => `\n<link rel="preload" as="script" href="${base}${l.path}"${sri(l)}>`).join('')
-      + boot.stylePaths.map((l) => `\n<link rel="stylesheet" href="${base}${l.path}"${sri(l)}>`).join('');
+      + boot.stylePaths.map((l) => `\n<link rel="stylesheet" href="${base}${l.path}"${sheet(l)}>`).join('');
     const bootTags = `\n<script id="pageContent" type="application/json">${safeJson(envelope)}</script>`
       + (boot.scriptEntries
         ? `\n<script src="${base}${boot.loaderPath}"></script>`
