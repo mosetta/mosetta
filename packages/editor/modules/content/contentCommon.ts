@@ -8,6 +8,7 @@ import {
   ICatalogEntry,
   IDistributionEntry,
   IContentMeta,
+  ILibraryPrefabEntry,
   IDraftSummary,
   ILoadedContent,
   ILoadedDraft,
@@ -128,5 +129,5 @@ export const deletePageToken = new ServerActionToken<
 // ---- catalog ----
 export const listComponentsToken = new ServerActionToken<
   { types?: string[] },
-  ContentActionResult<{ components: ICatalogEntry[]; distributions?: IDistributionEntry[] }>
+  ContentActionResult<{ components: ICatalogEntry[]; distributions?: IDistributionEntry[]; prefabs?: ILibraryPrefabEntry[] }>
 >({ actionName: 'listComponents', serverModuleName: 'content', tags: ['catalog'] });

@@ -29,8 +29,14 @@ export interface IOutdatedNode {
 export function outdatedNodes(doc: IModuleTreeNodeDoc | null, versions: ICatalogVersions, disabled: readonly string[] = []): IOutdatedNode[] {
   if (!doc) return [];
   const found: IOutdatedNode[] = [];
+  // a tool's own blocks (the editor's page root) follow the framework the page runs on — no
+  // update to offer on every page whenever the tool is released
+  const tool = (reference: string) => {
+    const at = versions.upgradeOf(reference);
+    return at !== null && versions.distribution(at.namespace, at.toVersion)?.internal === true;
+  };
   const walk = (node: IModuleTreeNodeDoc) => {
-    const upgrade = disconnectedOf(node.reference, disabled) ? null : versions.upgradeOf(node.reference);
+    const upgrade = disconnectedOf(node.reference, disabled) || tool(node.reference) ? null : versions.upgradeOf(node.reference);
     if (upgrade) found.push({ nodeId: node.id, settings: node.settings ?? {}, upgrade });
     for (const child of node.children ?? []) walk(child);
   };

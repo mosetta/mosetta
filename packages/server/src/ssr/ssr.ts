@@ -32,6 +32,8 @@ import type { IPageMeta } from '@mosetta/content/articleLists';
 import { parsePublishedKey, PUBLISHED_PREFIX } from '@mosetta/content/paths';
 import type { IModuleTreeNodeDoc, IPrefabDoc, IUnitRef, IUnitSource } from '@mosetta/content/units';
 import { collectBrowserBoot, catalogOf, catalogSlice, graphOf } from '../scriptEntries';
+import { alignPage } from '../versionAlignment';
+import type { IAlignedPage } from '../versionAlignment';
 import { collectSsrRefs, resolveClosure, isCssEntityId, isRuntimeSubstitutedId, ssrFullIdOf } from '../router/closure';
 import type { TCatalog } from '../scriptEntries';
 import type { IBrowserBoot } from '../scriptEntries';
@@ -438,8 +440,12 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       // agreement with the isolate's map is guaranteed by construction
       // the same set the ROUTER composed as siblings: css has no js artifact, and the react
       // family is provided by this runtime — its artifacts are neither composed nor linked
-      const linkIdsOf = (doc: IPage): string[] => resolveClosure(collectSsrRefs(doc as { ssr?: unknown }), graph)
+      // over the page's ALIGNED graph (versionAlignment.ts): the framework's packages at the
+      // version its rule resolved to — the copy the linker remaps every edge to
+      const linkIdsOf = (view: IAlignedPage<IPage>): string[] => resolveClosure(collectSsrRefs(view.doc as { ssr?: unknown }), view.graph)
         .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id));
+      /** the page made to run one copy of each shared package: its rule resolved, its catalog's edges led by it */
+      const aligned = (doc: IPage): IAlignedPage<IPage> => alignPage(doc, catalog, graph);
       const render = async (options: IShellOptions) => {
         // the head channel is PER RENDER — the isolate is cached and serves requests
         // concurrently, so no globals
@@ -498,20 +504,21 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       // no facet in the provider's manifest → a shell WITHOUT boot scripts (visible SSR markup,
       // no hydration)
       // unified catalog: boot and the envelope slice come from the instruction's snapshot
-      const bootOf = (doc: IPage): { boot: IBrowserBoot; slice: TCatalog } => {
-        const boot = collectBrowserBoot(doc, catalog);
+      const bootOf = (view: IAlignedPage<IPage>): { boot: IBrowserBoot; slice: TCatalog } => {
+        const boot = collectBrowserBoot(view.doc, view.catalog);
         if (!boot.scriptEntries && !warnedNoBoot) {
           warnedNoBoot = true;
           console.warn('[mosetta ssr] page root has no script facet — the page ships without boot scripts and will not hydrate');
         }
-        return { boot, slice: catalogSlice(doc, catalog) };
+        return { boot, slice: catalogSlice(view.doc, view.catalog) };
       };
 
       // A LIVE page rendered — the html, or its document (ADR-0051): `link` links the page's
       // closure and answers its root's app (a page's isolate links once, the site links more)
       /** `partial` — the closure is linked without modules the isolate could not get */
-      const renderLive = async (page: IPage, languages: ILanguages, link: (ids: readonly string[]) => Promise<ILinkedClosure>, partial = false): Promise<Response> => {
-        const { boot, slice } = bootOf(page);
+      const renderLive = async (view: IAlignedPage<IPage>, languages: ILanguages, link: (ids: readonly string[]) => Promise<ILinkedClosure>, partial = false): Promise<Response> => {
+        const page = view.doc;
+        const { boot, slice } = bootOf(view);
         const url = new URL(request.url);
         const route = routeOf(page.pattern, url, languages);
         const lang = route.lang ?? languages.defaultLanguage;
@@ -542,7 +549,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
             headers: { 'content-type': 'application/json; charset=utf-8', 'x-mosetta-document': '1' },
           });
         }
-        const linkIds = linkIdsOf(page);
+        const linkIds = linkIdsOf(view);
         if (linkIds.length) {
           // SERVER RENDER (effective-ssr): link the closure, render Component into #root.
           // Failures — linking OR rendering — degrade to the empty shell (client renders).
@@ -620,15 +627,16 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       };
 
       /** a preview rendered: `link` links its closure (the app of its root), or the shell alone */
-      const renderPreview = async (preview: { doc: IPage; route: IRouteMatch; languages: ILanguages }, link: ((ids: readonly string[]) => Promise<ILinkedClosure>) | null): Promise<Response> => {
-        const { doc, route, languages } = preview;
-        const { boot: previewBoot, slice: previewSlice } = bootOf(doc); // the DOC is per-request
+      const renderPreview = async (preview: { view: IAlignedPage<IPage>; route: IRouteMatch; languages: ILanguages }, link: ((ids: readonly string[]) => Promise<ILinkedClosure>) | null): Promise<Response> => {
+        const { view, route, languages } = preview;
+        const doc = view.doc;
+        const { boot: previewBoot, slice: previewSlice } = bootOf(view); // the DOC is per-request
         const previewShell = (ssrRendered: boolean): IShellOptions => ({
           envelope: { ...doc, meta: metaInLanguage((doc as { meta?: IPageMeta }).meta, route.lang ?? languages.defaultLanguage), route, hostBase: base, ssrRendered, catalog: previewSlice },
           preview: true, boot: previewBoot, app: null,
           seo: seoHeadTags({ publicOrigin: '', pathname: '/', lang: '', languages, meta: undefined, preview: true }),
         });
-        const ids = link ? linkIdsOf(doc) : [];
+        const ids = link ? linkIdsOf(view) : [];
         if (link && ids.length) {
           try {
             const closure = await link(ids);
@@ -664,8 +672,9 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         };
         /** the page's closure, linked — or the ids this map lacks, asked of the runner */
         let partial = false;
-        const linkOrAsk = (doc: IPage): Response | ((ids: readonly string[]) => Promise<ILinkedClosure>) => {
-          const wanted = linkIdsOf(doc);
+        const linkOrAsk = (view: IAlignedPage<IPage>): Response | ((ids: readonly string[]) => Promise<ILinkedClosure>) => {
+          const doc = view.doc;
+          const wanted = linkIdsOf(view);
           // a replayed request that still lacks something (an id with no artifact) renders without
           // it: the nodes degrade, the page does not fail
           const missing = wanted.filter((id) => !composed.has(id) && catalog[id] !== undefined);
@@ -695,9 +704,10 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           if (preview instanceof Response) return preview;
           const handOver = otherEngine(preview.doc);
           if (handOver) return handOver;
-          const link = linkOrAsk(preview.doc);
+          const view = aligned(preview.doc);
+          const link = linkOrAsk(view);
           if (link instanceof Response) return link;
-          return renderPreview(preview, link);
+          return renderPreview({ view, route: preview.route, languages: preview.languages }, link);
         }
 
         // the content's generation, as the runner read it for this request: the same one keeps
@@ -742,16 +752,17 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         if (!page) return new Response(`site: page ${resolved.route.name}/${resolved.route.rev} not found`, { status: 404 });
         const handOver = otherEngine(page);
         if (handOver) return handOver;
-        const link = linkOrAsk(page);
+        const view = aligned(page);
+        const link = linkOrAsk(view);
         if (link instanceof Response) return link;
-        return renderLive(page, languages, link, partial);
+        return renderLive(view, languages, link, partial);
       }
 
       // live page: the doc is an isolate-level constant (env), the collection version keys the cacheId
       if (env?.PAGE && env.PREVIEW !== true) {
-        const page = env.PAGE;
-        const pageMeta = page as { settings?: { versions?: unknown }; reference?: unknown };
-        return renderLive(page, env.LANGUAGES ?? DEFAULT_LANGUAGES, (ids) => (linked ??= linkClosure(binding, { base, ids, versions: pageMeta.settings?.versions, rootRef: pageMeta.reference })));
+        const view = aligned(env.PAGE);
+        const pageMeta = view.doc as { settings?: { versions?: unknown }; reference?: unknown };
+        return renderLive(view, env.LANGUAGES ?? DEFAULT_LANGUAGES, (ids) => (linked ??= linkClosure(binding, { base, ids, versions: pageMeta.settings?.versions, rootRef: pageMeta.reference })));
       }
 
       // nothing else is rendered: a site (live pages, previews) or a page handed over directly

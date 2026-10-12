@@ -2,7 +2,7 @@
 // published before its artifacts lets a page pin bytes that are not uploaded yet. And what goes up
 // at all: the release plan.
 import { describe, expect, it } from 'vitest';
-import { conflictMessage, releasePlan, uploadPhases } from '../../cli/src/deploy.mjs';
+import { conflictMessage, frameworkFreeShape, releasePlan, settleRebuilds, uploadPhases } from '../../cli/src/deploy.mjs';
 import { nextVersion } from '../../cli/src/version.mjs';
 
 const f = (key) => ({ file: `/dist/${key}`, key });
@@ -92,6 +92,29 @@ describe('release plan', () => {
     const distribution = (title) => ({ id: '_ns_acme-ui_t_distribution_n_acme-ui_v_1_0_0', reference: { namespace: 'acme-ui', name: 'acme-ui', type: 'distribution', version: '1.0.0' }, title, assets: [] });
     expect(releasePlan([distribution('Acme UI')], [{ ...distribution('Acme UI') }]).conflicts).toEqual([]);
     expect(releasePlan([distribution('Acme UI')], [distribution('Acme kit')]).conflicts.map((c) => c.release)).toEqual(['acme-ui@1.0.0']);
+  });
+});
+
+describe('a rebuild for a new framework is no new version', () => {
+  const button = '_ns_acme-ui_t_component_n_button_v_1_0_0';
+  const code = (framework) => `System.register(["_ns_package_t_package_n_a_mosetta_react_v_${framework}","_ns_package_t_package_n_react_v_19_2_0"], function(){ /* the button */ });`;
+
+  it('the framework\'s versions are left out of the shape; anything else stays', () => {
+    expect(frameworkFreeShape(code('0_0_1'))).toBe(frameworkFreeShape(code('0_0_2')));
+    expect(frameworkFreeShape(code('0_0_1').replace('19_2_0', '19_3_0')), 'another react is another block').not.toBe(frameworkFreeShape(code('0_0_1')));
+  });
+
+  it('a conflict that differs only in the framework stays as deployed; a real change is still refused', async () => {
+    const plan = releasePlan(
+      [{ id: button, reference: { namespace: 'acme-ui', type: 'component', version: '1.0.0' }, integrity: 'sha-old' }],
+      [{ id: button, reference: { namespace: 'acme-ui', type: 'component', version: '1.0.0' }, integrity: 'sha-new' }],
+    );
+    const rebuilt = await settleRebuilds(plan, async () => code('0_0_1'), async () => code('0_0_2'));
+    expect(rebuilt.conflicts).toEqual([]);
+    expect(rebuilt.rebuilt).toEqual([button]);
+    expect(rebuilt.catalog[0].integrity, 'the catalog names the deployed bytes').toBe('sha-old');
+    const changed = await settleRebuilds(plan, async () => code('0_0_1'), async () => code('0_0_2').replace('the button', 'a new button'));
+    expect(changed.conflicts.map((c) => c.release)).toEqual(['acme-ui@1.0.0']);
   });
 });
 

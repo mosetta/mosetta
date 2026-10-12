@@ -317,15 +317,28 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   // dependencies.json: a script facet's presence = a `_t_script_` entity in the catalog, css
   // lives in the entity's assets, the graph is the descriptor edges. One fetch for
   // shell/runner/editor.
-  const entityCatalog = [...moduleResults.map((r) => r.descriptor), ...entityDescriptors];
-  out.set(`${PUB}/modules.json`, JSON.stringify(entityCatalog, null, 2));
-
   // prefabs = reusable templates (all roots); pages = routed/servable trees (app root only — they are
   // the application's pages, not a library's). Both stored per-file; the render path reads PAGES.
   // a prefab is filed under its AUTHOR — the root's namespace — so two libraries may name theirs
   // alike; a page embeds one as `_ns_<namespace>_t_prefab_n_<name>_v_live`
-  const prefabs = roots.flatMap((r) => discoverPrefabsIn(fileSystem, r.dir, log).map((p) => ({ ...p, namespace: r.namespace })));
-  for (const p of prefabs) out.set(`${PUB}/prefabs/${p.namespace}/${p.name}.json`, JSON.stringify(p.json, null, 2));
+  const prefabs = roots.flatMap((r) => discoverPrefabsIn(fileSystem, r.dir, log).map((p) => ({ ...p, namespace: r.namespace, library: r.dir !== root, version: r.version })));
+  // a library's prefab is LIVE — taken at its current form wherever it is placed — and it names the
+  // blocks of the distributions built with it at the versions they are built at now, whatever
+  // version its file was written at
+  const builtVersions = new Map(roots.map((r) => [r.namespace, r.version]));
+  for (const p of prefabs) out.set(`${PUB}/prefabs/${p.namespace}/${p.name}.json`, JSON.stringify(atBuiltVersions(p.json, builtVersions), null, 2));
+  // …and the catalog names it, so the editor can offer it beside its distribution's blocks
+  for (const p of prefabs.filter((q) => q.library)) {
+    entityDescriptors.push({
+      id: fullModuleName({ namespace: p.namespace, type: 'prefab', name: p.name, version: p.version }),
+      reference: { namespace: p.namespace, name: p.name, type: 'prefab', version: p.version },
+      assets: [],
+      dependencies: [],
+    });
+  }
+
+  const entityCatalog = [...moduleResults.map((r) => r.descriptor), ...entityDescriptors];
+  out.set(`${PUB}/modules.json`, JSON.stringify(entityCatalog, null, 2));
   const pages = discoverPagesIn(fileSystem, root, log);
   for (const pg of pages) out.set(`${PUB}/pages/${pg.name}.json`, JSON.stringify(pg.json, null, 2));
 
@@ -476,6 +489,29 @@ export function distributionDescriptor(fileSystem, root, ship) {
     ...files,
   };
   return descriptor;
+}
+
+/** a module reference with a version (not a live prefab): its namespace, the rest, its version */
+const VERSIONED_REFERENCE_RE = /^_ns_(.+?)(_t_[a-z][A-Za-z0-9]*_n_.+)_v_(\d+(?:_\d+)*)$/;
+
+/**
+ * A library prefab's tree with every block of a distribution built with it at that distribution's
+ * version now (`versions`: namespace → X.Y.Z) — a prefab written when its kit was 0.0.1 names the
+ * kit's blocks at 0.0.1, and is shipped live with the kit at 0.0.2. Other references stay.
+ */
+export function atBuiltVersions(json, versions) {
+  const visit = (node) => {
+    if (!node || typeof node !== 'object') return node;
+    const match = typeof node.reference === 'string' ? VERSIONED_REFERENCE_RE.exec(node.reference) : null;
+    const version = match ? versions.get(match[1]) : undefined;
+    const reference = version ? `_ns_${match[1]}${match[2]}_v_${version.replace(/[^a-zA-Z0-9]/g, '_')}` : node.reference;
+    return {
+      ...node,
+      ...(reference !== node.reference ? { reference } : {}),
+      ...(Array.isArray(node.children) ? { children: node.children.map(visit) } : {}),
+    };
+  };
+  return json && typeof json === 'object' && json.root ? { ...json, root: visit(json.root) } : json;
 }
 
 /** the most a version's notes may say in the catalog — what a window has room for */

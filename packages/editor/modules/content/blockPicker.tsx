@@ -22,7 +22,7 @@ import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/client';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { compareVersions, EditingSession, ICatalogEntry, IInsertionPoint, prefabReference } from '@mosetta/content';
-import type { IDistributionEntry } from '@mosetta/content';
+import type { IDistributionEntry, ILibraryPrefabEntry } from '@mosetta/content';
 import type { IModuleTreeNode } from '@mosetta/core';
 import { listComponentsToken } from './contentCommon';
 import { publishVocabulary } from './blockVocabulary';
@@ -77,6 +77,8 @@ interface IPickItem {
   readonly branch: string;
   readonly component?: ICatalogEntry;
   readonly prefab?: IPrefabTree;
+  /** a prefab a LIBRARY brings: placed live, in its distribution's branch */
+  readonly library?: ILibraryPrefabEntry;
 }
 
 /** the label with the matched letters lit */
@@ -224,6 +226,15 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
   const distributions: readonly IDistributionEntry[] = !specimen && catalog.isSuccess() && catalog.serverData.ok
     ? catalog.serverData.distributions ?? []
     : [];
+  // the prefabs the libraries bring — one each, whatever versions of its distribution are deployed:
+  // a library prefab is LIVE, the page always takes its current form
+  // (a tool's own — the editor's workbench — is no prefab for authors)
+  const libraryPrefabs: readonly ILibraryPrefabEntry[] = useMemo(() => {
+    const all = !specimen && catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.prefabs ?? [] : [];
+    const internal = new Set(distributions.filter((d) => d.internal).map((d) => d.namespace));
+    const seen = new Set<string>();
+    return all.filter((p) => !disabled.includes(p.namespace) && !internal.has(p.namespace) && !seen.has(p.reference) && Boolean(seen.add(p.reference)));
+  }, [catalog, specimen, disabled, distributions]);
   // every version deployed stays in the catalog: a branch is a distribution, offering ONE version
   // of it — the latest, unless the author chose another (ADR-0061)
   const versions = useMemo(() => catalogVersions(components, distributions), [components, distributions]);
@@ -258,7 +269,15 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
       branch: c.reference.namespace,
       component: c,
     })),
-  ], [components, project, specimen, editingPrefab]);
+    ...(editingPrefab ? [] : libraryPrefabs.map((p): IPickItem => ({
+      key: p.reference,
+      kind: 'prefab',
+      label: p.name,
+      text: p.name,
+      branch: p.namespace,
+      library: p,
+    }))),
+  ], [components, project, specimen, editingPrefab, libraryPrefabs]);
   // the rows of the versions on offer — the recent list keeps a block at whatever version it was
   const shown = useMemo(() => items.filter((item) => !item.component || offered(item.component)), [items, chosen, versions]);
 
@@ -377,6 +396,9 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
         <BlockIcon item={item} />
         <span className="block-picker__name"><Lit text={item.label}
                                                   match={match} /></span>
+        {/* a library's prefab is placed live — it says so beside its name */}
+        {item.library ? <span className="block-picker__branch-tag"
+                              title="Placed live: the page always takes this prefab's current form">live</span> : null}
         {/* a search is flat; a recent block at another version than its branch offers says which */}
         {searching || (item.branch === RECENT_BRANCH && item.component && !offered(item.component))
           ? <span className="block-picker__branch-tag">{tagOf(item)}</span>

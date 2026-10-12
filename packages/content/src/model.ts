@@ -254,6 +254,19 @@ export interface ICatalogEntry extends IModuleDescriptor {
 }
 
 /**
+ * A PREFAB a library brings (the catalog names it beside its distribution's blocks): placed on a
+ * page, it is LIVE — `reference` names no version, the page always takes its current form.
+ */
+export interface ILibraryPrefabEntry {
+  readonly namespace: string;
+  readonly name: string;
+  /** the distribution version that brought it */
+  readonly version: string;
+  /** what a page names to place it: `_ns_<namespace>_t_prefab_n_<name>_v_live` */
+  readonly reference: string;
+}
+
+/**
  * A DISTRIBUTION as its catalog entity describes it (`mosetta.json` of its package): what it is
  * called, what it brings, its pictures, where its source lives. `internal` — a tool's own (the
  * editor): no blocks for authors.

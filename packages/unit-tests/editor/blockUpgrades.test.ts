@@ -99,3 +99,15 @@ describe('the page\'s outdated blocks', () => {
     });
   });
 });
+
+describe('a tool\'s own blocks', () => {
+  it('are offered no update — the editor\'s page root follows the framework the page runs on', () => {
+    const tool = catalogVersions(
+      [entry('editor', 'page', '0.0.1', { isRoot: true }), entry('editor', 'page', '0.0.2', { isRoot: true })],
+      [{ ...distribution('editor', '0.0.1'), internal: true }, { ...distribution('editor', '0.0.2'), internal: true }],
+    );
+    const doc: IModuleTreeNodeDoc = { id: 'home', reference: ref('editor', 'page', '0.0.1'), children: [] };
+    expect(tool.upgradeOf(doc.reference), 'a newer version is there').not.toBeNull();
+    expect(outdatedNodes(doc, tool)).toEqual([]);
+  });
+});

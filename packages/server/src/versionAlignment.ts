@@ -1,0 +1,130 @@
+// THE FRAMEWORK ON A PAGE (ADR-0061). Every block is built against some version of the framework's
+// packages and names it in its graph (`…_n_a_mosetta_di_v_0_0_1`); a page must run ONE copy of each
+// of them — two copies of the react binding are two sets of contexts, and a block of one never
+// finds the providers of the other. Which copy is the page's RULE: `settings.versions.shared` of its
+// root, over the default — every package of the `@mosetta/*` family a singleton at the HIGHEST
+// version any graph of the page names. A block built with a newer framework (an update, an insert,
+// the updater block) lifts the whole page to it; nothing outside the page's graphs is consulted.
+//
+// The rule is RESOLVED here, before anything reads the page: a wildcard (`@mosetta/*`) becomes a rule
+// per package the page uses, `highest` becomes a version. The page leaves with that concrete rule —
+// the browser's resolver and the isolate's linker remap every edge by it, as they always did — and
+// with a catalog whose edges already lead where the rule says: the closure, the preloads, the
+// integrities and the linked set are the aligned ones, computed by the very same functions.
+import { compareVersions } from '@mosetta/content/versions';
+import { normalizeSpecifier, normalizeVersion, parseDependencyFullId } from '@mosetta/runtime/naming';
+import type { TDependencyGraph } from './router/closure';
+import { catalogSlice, graphOf } from './scriptEntries';
+import type { ICatalogEntity, TCatalog } from './scriptEntries';
+
+interface IRule {
+  readonly singleton?: boolean;
+  /** a version, or `highest` — the highest any graph of the page names */
+  readonly version?: string;
+  readonly pin?: string;
+}
+
+type TShared = Readonly<Record<string, IRule>>;
+
+/** what a page that says nothing about the framework gets: one copy of each package, the newest the page needs */
+export const DEFAULT_SHARED: TShared = { '@mosetta/*': { singleton: true, version: 'highest' } };
+
+const HIGHEST = 'highest';
+
+/** a wildcard key (`@scope/*`) → the normalized prefix its packages share, or null */
+const prefixOf = (key: string): string | null => (key.endsWith('/*') ? normalizeSpecifier(key.slice(0, -1)) : null);
+
+interface IVersioned {
+  readonly settings?: { readonly versions?: { readonly shared?: TShared } & Record<string, unknown> } & Record<string, unknown>;
+}
+
+/** a page made to run one copy of each shared package: its rule resolved, its catalog's edges led by it */
+export interface IAlignedPage<TDoc> {
+  readonly doc: TDoc;
+  readonly catalog: TCatalog;
+  readonly graph: TDependencyGraph;
+}
+
+/**
+ * The page's rule resolved against the packages its graphs name. What the browser and the linker
+ * get is the page's own rule, wildcards and `highest` taken out — and, for each package the page
+ * actually has to SETTLE (its graphs name several versions, or the page pins another), a concrete
+ * rule under the page's own key for it (or its normalized specifier). A page whose blocks agree
+ * keeps its rule exactly as written: its neighbours, built alike, share the realm on a client-side
+ * move. `remap` — each id of a settled package at another version → the rule's id.
+ */
+export function resolveRule(shared: TShared | undefined, packageIds: Iterable<string>): { shared: Record<string, IRule>; remap: Map<string, string> } {
+  const rules: Record<string, IRule> = { ...DEFAULT_SHARED, ...(shared ?? {}) };
+  const wildcards = Object.entries(rules).flatMap(([key, rule]) => {
+    const prefix = prefixOf(key);
+    return prefix ? [{ prefix, rule }] : [];
+  });
+  const ownKeyOf = new Map(Object.keys(rules).filter((key) => !prefixOf(key)).map((key) => [normalizeSpecifier(key), key]));
+  // the versions of each package the page's graphs name
+  const versions = new Map<string, Set<string>>();
+  for (const id of packageIds) {
+    const parsed = parseDependencyFullId(id);
+    if (!parsed) continue;
+    versions.set(parsed.normSpecifier, (versions.get(parsed.normSpecifier) ?? new Set()).add(parsed.normVersion));
+  }
+  // the page's own rule as it is — but a `highest` is no version a resolver can load
+  const resolved: Record<string, IRule> = {};
+  for (const [key, rule] of Object.entries(rules)) {
+    if (prefixOf(key)) continue;
+    const { version, pin, ...rest } = rule;
+    resolved[key] = { ...rest, ...(version && version !== HIGHEST ? { version } : {}), ...(pin && pin !== HIGHEST ? { pin } : {}) };
+  }
+  const remap = new Map<string, string>();
+  for (const [specifier, seen] of versions) {
+    const own = ownKeyOf.get(specifier);
+    const wildcard = wildcards.find((w) => specifier.startsWith(w.prefix))?.rule;
+    if (!own && !wildcard) continue;
+    // the package's own rule over the family's: `@mosetta/di: { singleton: true }` keeps the
+    // family's `highest`, a version of its own wins
+    const rule: IRule = { ...(wildcard ?? {}), ...(own ? rules[own] : {}) };
+    const wanted = rule.pin ?? rule.version;
+    const version = wanted === HIGHEST ? [...seen].sort((a, b) => compareVersions(b, a))[0] : wanted;
+    if (!version) continue;
+    const target = normalizeVersion(version);
+    const settled = [...seen].filter((at) => at !== target);
+    if (!settled.length) continue;
+    for (const at of settled) remap.set(`_ns_package_t_package_n_${specifier}_v_${at}`, `_ns_package_t_package_n_${specifier}_v_${target}`);
+    const { version: _version, pin: _pin, ...rest } = rule;
+    resolved[own ?? specifier] = { ...rest, version: version.replace(/_/g, '.') };
+  }
+  return { shared: resolved, remap };
+}
+
+/** the catalog with every edge led by the remaps — memoized per catalog and remap set */
+const alignedCatalogs = new WeakMap<TCatalog, Map<string, { catalog: TCatalog; graph: TDependencyGraph }>>();
+
+function alignedCatalog(catalog: TCatalog, remap: ReadonlyMap<string, string>): { catalog: TCatalog; graph: TDependencyGraph } {
+  const key = JSON.stringify([...remap].sort());
+  let byRemap = alignedCatalogs.get(catalog);
+  if (!byRemap) alignedCatalogs.set(catalog, (byRemap = new Map()));
+  const known = byRemap.get(key);
+  if (known) return known;
+  const led: Record<string, ICatalogEntity> = {};
+  for (const [id, entity] of Object.entries(catalog)) {
+    const dependencies = entity.dependencies?.map((dep) => remap.get(dep) ?? dep);
+    led[id] = dependencies ? { ...entity, dependencies } : entity;
+  }
+  const made = { catalog: led, graph: graphOf(led) };
+  byRemap.set(key, made);
+  return made;
+}
+
+/**
+ * THE PAGE ALIGNED: its rule resolved against the packages its graphs name, written on the render
+ * copy of its root (what the browser and the linker read), and the catalog its closure is computed
+ * over, with the edges led by the rule. A page that needs no remap keeps its catalog as it is.
+ */
+export function alignPage<TDoc>(doc: TDoc, catalog: TCatalog, graph: TDependencyGraph = graphOf(catalog)): IAlignedPage<TDoc> {
+  const page = doc as unknown as IVersioned;
+  const packages = Object.keys(catalogSlice(doc, catalog)).filter((id) => parseDependencyFullId(id) !== null);
+  const { shared, remap } = resolveRule(page.settings?.versions?.shared, packages);
+  const versions = { ...(page.settings?.versions ?? {}), shared };
+  const aligned = { ...page, settings: { ...(page.settings ?? {}), versions } } as unknown as TDoc;
+  if (!remap.size) return { doc: aligned, catalog, graph };
+  return { doc: aligned, ...alignedCatalog(catalog, remap) };
+}

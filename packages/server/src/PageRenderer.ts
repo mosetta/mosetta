@@ -1,4 +1,5 @@
 import { collectBrowserBoot, catalogOf, catalogSlice } from './scriptEntries';
+import { alignPage } from './versionAlignment';
 import type { IPage, IPageRenderer, IRenderOptions } from './types';
 
 // embed JSON safely inside <script> (prevent </script> / <!-- breakout)
@@ -26,9 +27,10 @@ export class ShellRenderer implements IPageRenderer {
 
     // the unified catalog: boot tags/preloads/styles come from it; the page's closure slice
     // travels IN THE ENVELOPE — the browser runtime handles loading with the same structure
-    const cat = catalogOf(catalog);
-    const boot = collectBrowserBoot(page, cat);
-    const envelope = { ...(page as object), catalog: catalogSlice(page, cat) };
+    // …over the page ALIGNED (versionAlignment.ts): one copy of each framework package, its rule resolved
+    const view = alignPage(page, catalogOf(catalog));
+    const boot = collectBrowserBoot(view.doc, view.catalog);
+    const envelope = { ...(view.doc as object), catalog: catalogSlice(view.doc, view.catalog) };
     // SRI: cross-origin integrity requires CORS → crossorigin=anonymous
     const sri = (l: { integrity?: string }): string => (l.integrity ? ` integrity="${l.integrity}" crossorigin="anonymous"` : '');
     const links = boot.preloadPaths.map((l) => `\n<link rel="preload" as="script" href="${base}${l.path}"${sri(l)}>`).join('')

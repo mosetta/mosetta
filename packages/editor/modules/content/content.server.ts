@@ -13,6 +13,7 @@ import {
   DevContentTransport,
   ICatalogEntry,
   IDistributionEntry,
+  ILibraryPrefabEntry,
   IModuleDescriptor,
   IModuleTreeNodeDoc,
   ILoadedContent,
@@ -21,6 +22,7 @@ import {
   IPrefabDoc,
   pageAsPrefab,
   prefabAsPage,
+  prefabReference,
   publishedFormOf,
 } from '@mosetta/content';
 import type { ContentKind } from '@mosetta/content';
@@ -102,6 +104,18 @@ class CatalogService {
         const iconUrl = this.fileUrl(d.id, (d as { icon?: unknown }).icon);
         return { ...d, hasEditor: editors.has(facetKey(d)), ...(iconUrl ? { iconUrl } : {}) };
       });
+  }
+
+  /** the prefabs the libraries bring — placed LIVE, by a reference that names no version */
+  async libraryPrefabs(): Promise<ILibraryPrefabEntry[]> {
+    return (await this.descriptors())
+      .filter((d) => d.reference.type === 'prefab')
+      .map((d) => ({
+        namespace: d.reference.namespace,
+        name: d.reference.name,
+        version: d.reference.version,
+        reference: prefabReference(d.reference.namespace, d.reference.name),
+      }));
   }
 
   /** the distributions the catalog describes — what each calls itself and its pictures */
@@ -500,7 +514,7 @@ class DeletePageAction extends ContentAction<TNameInput, {}> {
 // ---- catalog ----
 
 @DiServerAction(listComponentsToken)
-class ListComponentsAction extends ContentAction<{ types?: string[] }, { components: ICatalogEntry[]; distributions: IDistributionEntry[] }> {
+class ListComponentsAction extends ContentAction<{ types?: string[] }, { components: ICatalogEntry[]; distributions: IDistributionEntry[]; prefabs: ILibraryPrefabEntry[] }> {
   constructor(@DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService) {
     super();
   }
@@ -510,8 +524,8 @@ class ListComponentsAction extends ContentAction<{ types?: string[] }, { compone
   }
 
   protected async run({ types }: { types?: string[] }) {
-    const [components, distributions] = await Promise.all([this.catalog.entries(types), this.catalog.distributions()]);
-    return { components, distributions };
+    const [components, distributions, prefabs] = await Promise.all([this.catalog.entries(types), this.catalog.distributions(), this.catalog.libraryPrefabs()]);
+    return { components, distributions, prefabs };
   }
 }
 

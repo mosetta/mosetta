@@ -83,6 +83,36 @@ export function releasePlan(existing, built) {
   return { catalog: [...held.values()], fresh, same, kept, conflicts };
 }
 
+/** a framework package's id in code — its version is the page's business (aligned at run time) */
+const FRAMEWORK_DEPENDENCY_RE = /(_ns_package_t_package_n_a_mosetta_[A-Za-z0-9_.-]*?)_v_[0-9_]+/g;
+
+/**
+ * A module's code with the versions of the FRAMEWORK packages it names left out: a page runs one
+ * copy of each framework package, the newest its blocks need (the server aligns them), so a block
+ * rebuilt only because a new framework came out is the same block — not a new version of it.
+ */
+export function frameworkFreeShape(code) {
+  return String(code).replace(FRAMEWORK_DEPENDENCY_RE, '$1_v_*');
+}
+
+/**
+ * The conflicts that are only a rebuild for a new framework: the code the store holds and the code
+ * built differ in nothing but the framework's versions. Those modules stay as deployed — moved from
+ * `conflicts` to `rebuilt`; the catalog keeps naming the deployed bytes.
+ * @param readStored (id) → the deployed module's code, or null
+ * @param readBuilt (id) → this build's code, or null
+ */
+export async function settleRebuilds(plan, readStored, readBuilt) {
+  const conflicts = [];
+  const rebuilt = [];
+  for (const conflict of plan.conflicts) {
+    const [stored, built] = await Promise.all([readStored(conflict.id), readBuilt(conflict.id)]);
+    if (stored !== null && built !== null && frameworkFreeShape(stored) === frameworkFreeShape(built)) rebuilt.push(conflict.id);
+    else conflicts.push(conflict);
+  }
+  return { ...plan, conflicts, rebuilt };
+}
+
 /** what a version bump is asked of: a distribution (`mosetta-ui@0.0.1`) or a package of its own */
 function releaseOf(entity) {
   const ref = entity.reference ?? {};
@@ -196,14 +226,33 @@ export async function deploy(root, { registryFile, content = false, forceContent
       return Array.isArray(value) ? value : [];
     };
     const builtCatalog = (side) => JSON.parse(fs.readFileSync(path.join(dist, side, CATALOG_KEY), 'utf8'));
+    // a module that differs from the deployed one in nothing but the framework's versions stays as
+    // deployed: a rebuild for a new framework is no new version of the block
+    const codeOf = (side, handle) => ({
+      stored: async (id) => {
+        const res = await handle.get(`modules/${id}/${id}.js`);
+        return res.ok ? res.text() : null;
+      },
+      built: async (id) => {
+        const file = path.join(dist, side, 'modules', id, `${id}.js`);
+        return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+      },
+    });
+    const settle = async (side, store) => {
+      const handle = need(store);
+      const plan = releasePlan(await readCatalog(handle), builtCatalog(side));
+      const code = codeOf(side, handle);
+      return settleRebuilds(plan, code.stored, code.built);
+    };
     const plans = {
-      public: releasePlan(await readCatalog(need('public-code')), builtCatalog('public')),
-      private: releasePlan(await readCatalog(need('private-code')), builtCatalog('private')),
+      public: await settle('public', 'public-code'),
+      private: await settle('private', 'private-code'),
     };
     const conflicts = [...plans.public.conflicts, ...plans.private.conflicts];
     const releases = (plan) => [...new Set([...plan.fresh].map((id) => plan.catalog.find((e) => e.id === id)?.reference)
       .filter((ref) => ref && ref.type !== 'package').map((ref) => `${ref.namespace}@${ref.version}`))];
-    log(`release: new ${releases(plans.public).join(', ') || 'nothing'}; ${plans.public.same.length} module(s) as deployed, ${plans.public.kept.length} published package(s) kept as first deployed`);
+    log(`release: new ${releases(plans.public).join(', ') || 'nothing'}; ${plans.public.same.length} module(s) as deployed, `
+      + `${plans.public.rebuilt.length} rebuilt only for a new framework (kept as deployed), ${plans.public.kept.length} published package(s) kept as first deployed`);
     if (conflicts.length) throw new Error(conflictMessage(conflicts, path.basename(file)));
     if (dryRun) return { dryRun: true, fresh: releases(plans.public), conflicts: [] };
 
