@@ -1244,9 +1244,18 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the tool mounted over the stage', () => q(`${canvas} [data-test-id="canvas-tool"] [data-test-id="page-modules"]`) !== null);
     await until('the page read and weighed', () => q(`${canvas} [data-test-id="page-modules"]:not([data-busy])`) !== null
       && Number(q(`${canvas} [data-test-id="page-modules-first-visit"]`)?.getAttribute('data-bytes')) > 0);
-    expect(q(`${canvas} [data-test-id="page-modules-block"][data-module^="_ns_mosetta-ui_t_component_n_heading_v_"]`),
-      'the page\'s heading, as a module').not.toBeNull();
-    expect(q(`${canvas} [data-test-id="page-modules-package"]`), 'and the packages it runs on').not.toBeNull();
+    // a tree by package: the kit, opened on its blocks; a block, opened on its dependencies
+    const kit = `${canvas} [data-test-id="page-modules-group"][data-group^="mosetta-ui@"]`;
+    expect(q(`${kit} [data-test-id="page-modules-module"]`), 'a package comes folded').toBeNull();
+    click(q(`${kit} [data-test-id="page-modules-toggle"]`));
+    const heading = `${kit} [data-test-id="page-modules-module"][data-module^="_ns_mosetta-ui_t_component_n_heading_v_"]`;
+    await until('the kit opened on its blocks', () => q(heading) !== null);
+    click(q(`${heading} [data-test-id="page-modules-toggle"]`));
+    await until('the heading opened on its dependencies', () => q(`${heading} [data-test-id="page-modules-dep"]`) !== null);
+    expect(q(`${canvas} [data-test-id="page-modules-group"][data-kind="package"]`), 'and the packages it runs on').not.toBeNull();
+    // the rules behind a row of their own
+    click(q(`${canvas} [data-test-id="page-modules-rules"] [data-test-id="page-modules-toggle"]`));
+    await until('the rules opened', () => q(`${canvas} [data-test-id="page-modules-rule"][data-built-in]`) !== null);
     expect(q(`${canvas} [data-test-id="page-modules-rule"][data-built-in]`).getAttribute('data-rule'), 'the built-in rule').toBe('@mosetta/*');
 
     // a rule of the page: a step of the draft, saved like any other

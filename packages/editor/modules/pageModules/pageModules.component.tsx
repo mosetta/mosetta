@@ -1,21 +1,23 @@
 // THE MODULES OF A PAGE (ADR-0062) — an editor tool: what the document open in the canvas makes a
-// reader's browser fetch, as modules. It reads the canvas's clean preview (the page as the server
-// serves it, no editor in it): the blocks and the packages with their versions and sizes, the
-// edges a rule took over crossed out, the page's images and the fonts its styles name; at the
-// bottom the weight by kind, the first visit and the repeat one. Above, the page's version rules:
-// the built-in one, and the page's own — set and removed as steps of the draft.
+// reader's browser fetch, as a TREE by package. It reads the canvas's clean preview (the page as
+// the server serves it, no editor in it). A package first — a distribution (`mosetta-ui 0.0.1`) or
+// a package (`react 19.2.0`) — with what it weighs on the page; opened, its modules (the blocks, the
+// entries) and theirs; a module opened, its dependencies, the ones a rule took over crossed out —
+// and a dependency opens the same way, into its own. Then the page's images and fonts. At the foot,
+// the first visit and the repeat one, each opening into its kinds. Above, the page's version rules.
 //
 // Sizes are what the files weigh as fetched (from the browser's cache — the canvas fetched them);
 // gzip is a real gzip made here, for text only: images and fonts are compressed already.
 import { defineComponentModule, markInternalModule, useDiOptional } from '@mosetta/react';
 import type { IEditingState } from '@mosetta/content';
-import { FormEvent, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { CANVAS_TOOL_TOKEN } from '../canvas/canvasTools';
 import type { ICanvasToolContext } from '../canvas/canvasTools';
 import {
   addWeights, BUILT_IN_RULES, describeRule, formatBytes, isText, markUnusedFonts, pageModules, pageRulesOf, readFontFaces, readServedPage, readStylesheet, versionsOf, weightOf, withRule,
 } from './servedPage';
-import type { ICatalogItem, IDependencyEdge, IFileSize, IFontFace, IModuleRow, IServedFile, IWeight, TFileKind } from './servedPage';
+import type { ICatalogItem, IDependencyEdge, IFileSize, IFontFace, IModuleRow, IPackageGroup, IServedFile, IWeight, TFileKind } from './servedPage';
 import './pageModules.css';
 
 interface IMeasured {
@@ -111,67 +113,199 @@ function Weight({ weight, testId, quiet }: { weight: IWeight; testId?: string; q
     <span className={`page-modules__weight${quiet ? ' page-modules__weight--quiet' : ''}`}
           data-test-id={testId}
           data-bytes={weight.bytes}>
-      {formatBytes(weight.bytes)}
-      <span className="page-modules__gzip">{weight.gzip === null ? '' : ` · ${formatBytes(weight.gzip)} gz`}</span>
+      <span className="page-modules__bytes">{formatBytes(weight.bytes)}</span>
+      <span className="page-modules__gzip">{weight.gzip === null ? '' : `${formatBytes(weight.gzip)} gz`}</span>
     </span>
   );
 }
 
-function Dependency({ edge }: { edge: IDependencyEdge }) {
+const ChevronIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M6 3.5L10.5 8 6 12.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round" />
+  </svg>
+);
+
+/**
+ * One line of the tree — its chevron (when it opens), what it is, what it weighs — and, open, what
+ * is under it. `open` null: nothing to open.
+ */
+function TreeRow({ depth, open, onToggle, name, meta, weight, weightTestId, quiet, testId, data, children }: {
+  depth: number;
+  open: boolean | null;
+  onToggle?: () => void;
+  name: ReactNode;
+  meta?: ReactNode;
+  weight?: IWeight;
+  weightTestId?: string;
+  quiet?: boolean;
+  testId?: string;
+  data?: Record<string, string | undefined>;
+  children?: ReactNode;
+}) {
   return (
-    <span className={`page-modules__dep${edge.lower ? ' page-modules__dep--lower' : ''}${edge.given === null ? ' page-modules__dep--absent' : ''}`}
-          data-test-id="page-modules-dep"
-          data-dep={edge.label}
-          data-crossed={edge.crossed || undefined}
+    <div className={`page-modules__node${quiet ? ' page-modules__node--quiet' : ''}`}
+         data-test-id={testId}
+         {...data}>
+      <div className="page-modules__line"
+           style={{ '--depth': depth } as CSSProperties}
+           onClick={open === null ? undefined : onToggle}>
+        {open === null ? <span className="page-modules__opener page-modules__opener--none" /> : (
+          <button type="button"
+                  className={`page-modules__opener${open ? ' page-modules__opener--open' : ''}`}
+                  data-test-id="page-modules-toggle"
+                  aria-expanded={open}
+                  aria-label={open ? 'Fold' : 'Unfold'}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onToggle?.();
+                  }}>
+            {ChevronIcon}
+          </button>
+        )}
+        <span className="page-modules__name">{name}</span>
+        <span className="page-modules__meta">{meta}</span>
+        {weight ? <Weight weight={weight}
+                          testId={weightTestId}
+                          quiet={quiet} /> : null}
+      </div>
+      {open ? children : null}
+    </div>
+  );
+}
+
+/** what the rows of the tree share: where an edge leads, the sizes, which rows are open */
+interface ITree {
+  readonly byId: ReadonlyMap<string, IModuleRow>;
+  readonly sizes: ReadonlyMap<string, IFileSize>;
+  isOpen(key: string): boolean;
+  toggle(key: string): void;
+}
+
+const kindsOf = (files: readonly IServedFile[]): string => [...new Set(files.map((file) => KIND_LABELS[file.kind].toLowerCase()))].join(' + ');
+
+function VersionOf({ edge }: { edge: IDependencyEdge }) {
+  if (edge.given === null) return <span className="page-modules__version page-modules__version--absent">{`${edge.asked} · not fetched up front`}</span>;
+  if (!edge.crossed) return <span className="page-modules__version">{edge.asked}</span>;
+  return (
+    <span className={`page-modules__version page-modules__version--crossed${edge.lower ? ' page-modules__version--lower' : ''}`}
           data-tooltip={edge.lower
             ? `Asks for ${edge.asked}; the page gives it an older ${edge.given} — a rule pins it lower`
-            : edge.crossed
-              ? `Asks for ${edge.asked}; the page runs ${edge.given} — one copy for the whole page`
-              : edge.given === null ? 'Not fetched up front' : undefined}>
-      {edge.label}
-      {' '}
-      {edge.crossed ? (
-        <>
-          <s>{edge.asked}</s>
-          {` → ${edge.given}`}
-        </>
-      ) : edge.asked}
+            : `Asks for ${edge.asked}; the page runs ${edge.given} — one copy for the whole page`}>
+      <s>{edge.asked}</s>
+      {` → ${edge.given}`}
     </span>
   );
 }
 
-function ModuleRow({ row, sizes }: { row: IModuleRow; sizes: ReadonlyMap<string, IFileSize> }) {
-  const kinds = [...new Set(row.files.map((file) => file.kind))].map((kind) => KIND_LABELS[kind].toLowerCase()).join(' + ');
+/** a dependency: what it asked for and what loads; opened, the dependencies of what loads */
+function DependencyNode({ edge, depth, path, ancestors, tree }: { edge: IDependencyEdge; depth: number; path: string; ancestors: readonly string[]; tree: ITree }) {
+  const target = edge.loadedId ? tree.byId.get(edge.loadedId) : undefined;
+  const key = `${path}>${edge.id}`;
+  // a dependency already open above leads in a circle — it does not open again
+  const openable = Boolean(target && target.dependencies.length && !ancestors.includes(target.id));
+  const open = openable ? tree.isOpen(key) : null;
   return (
-    <div className="page-modules__row"
-         data-test-id={row.kind === 'block' ? 'page-modules-block' : 'page-modules-package'}
-         data-module={row.id}>
-      <div className="page-modules__what">
-        <span className="page-modules__name">{row.title}</span>
-        <span className="page-modules__meta">
-          {row.namespace ? `${row.namespace}@${row.version}` : row.version}
-          {kinds ? ` · ${kinds}` : ''}
-          {row.usedBy.length ? ` · for ${row.usedBy.join(', ')}` : ''}
-        </span>
-        {row.dependencies.length ? (
-          <div className="page-modules__deps">
-            {row.dependencies.map((edge) => <Dependency key={edge.id}
-                                                        edge={edge} />)}
-          </div>
-        ) : null}
-      </div>
-      <Weight weight={weightOf(row.files, sizes)} />
-    </div>
+    <TreeRow depth={depth}
+             open={open}
+             onToggle={() => tree.toggle(key)}
+             name={edge.label}
+             meta={<VersionOf edge={edge} />}
+             weight={target ? weightOf(target.files, tree.sizes) : undefined}
+             testId="page-modules-dep"
+             data={{ 'data-dep': edge.label, 'data-crossed': edge.crossed ? '' : undefined, 'data-lower': edge.lower ? '' : undefined }}>
+      {target?.dependencies.map((next) => <DependencyNode key={next.id}
+                                                          edge={next}
+                                                          depth={depth + 1}
+                                                          path={key}
+                                                          ancestors={[...ancestors, target.id]}
+                                                          tree={tree} />)}
+    </TreeRow>
+  );
+}
+
+/** a module of a package: a block, an entry; opened, its dependencies */
+function ModuleNode({ row, tree }: { row: IModuleRow; tree: ITree }) {
+  const key = `m|${row.id}`;
+  return (
+    <TreeRow depth={1}
+             open={row.dependencies.length ? tree.isOpen(key) : null}
+             onToggle={() => tree.toggle(key)}
+             name={row.title}
+             meta={kindsOf(row.files)}
+             weight={weightOf(row.files, tree.sizes)}
+             testId="page-modules-module"
+             data={{ 'data-module': row.id, 'data-kind': row.kind }}>
+      {row.dependencies.map((edge) => <DependencyNode key={edge.id}
+                                                      edge={edge}
+                                                      depth={2}
+                                                      path={key}
+                                                      ancestors={[row.id]}
+                                                      tree={tree} />)}
+    </TreeRow>
   );
 }
 
 const fileName = (url: string): string => decodeURIComponent(new URL(url).pathname.split('/').pop() ?? url);
 
-function Rules({ tool, state, catalog, specifiers }: {
+/** a package of the page: a distribution or a package, what it weighs here; opened, its modules */
+function GroupNode({ group, tree }: { group: IPackageGroup; tree: ITree }) {
+  const key = `g|${group.key}`;
+  const files = group.modules.flatMap((row) => row.files);
+  const noun = group.kind === 'distribution' ? 'block' : 'module';
+  return (
+    <TreeRow depth={0}
+             open={tree.isOpen(key)}
+             onToggle={() => tree.toggle(key)}
+             name={group.name}
+             meta={`${group.version} · ${group.modules.length} ${noun}${group.modules.length === 1 ? '' : 's'}`}
+             weight={weightOf(files, tree.sizes)}
+             testId="page-modules-group"
+             data={{ 'data-group': group.key, 'data-kind': group.kind }}>
+      {group.modules.map((row) => <ModuleNode key={row.id}
+                                              row={row}
+                                              tree={tree} />)}
+    </TreeRow>
+  );
+}
+
+/** files of no module, by kind — the loader, the page's images, the fonts its styles declare */
+function FilesNode({ name, files, counted, tree, meta }: { name: string; files: readonly IServedFile[]; counted: readonly IServedFile[]; tree: ITree; meta: string }) {
+  const key = `f|${name}`;
+  return (
+    <TreeRow depth={0}
+             open={tree.isOpen(key)}
+             onToggle={() => tree.toggle(key)}
+             name={name}
+             meta={meta}
+             weight={weightOf(counted, tree.sizes)}
+             testId="page-modules-files"
+             data={{ 'data-files': name }}>
+      {files.map((file) => (
+        <TreeRow key={file.url}
+                 depth={1}
+                 open={null}
+                 name={fileName(file.url)}
+                 meta={file.unused ? 'the text does not use it — not fetched' : file.lazy ? 'when it comes into view' : KIND_LABELS[file.kind]}
+                 weight={weightOf([file], tree.sizes)}
+                 quiet={file.unused}
+                 testId="page-modules-asset" />
+      ))}
+    </TreeRow>
+  );
+}
+
+function Rules({ tool, state, catalog, specifiers, tree }: {
   tool: ICanvasToolContext;
   state: IEditingState;
   catalog: readonly ICatalogItem[];
   specifiers: readonly string[];
+  tree: ITree;
 }) {
   const doc = state.doc;
   const own = pageRulesOf(doc?.settings);
@@ -203,87 +337,95 @@ function Rules({ tool, state, catalog, specifiers }: {
     setVersion('');
     setError(null);
   };
+  const count = Object.keys(own).length;
   return (
     <section className="page-modules__section"
              data-test-id="page-modules-rules">
-      <h3 className="page-modules__heading">Rules</h3>
-      {Object.entries(BUILT_IN_RULES).map(([name, rule]) => (
-        <div key={name}
-             className="page-modules__rule"
-             data-test-id="page-modules-rule"
-             data-rule={name}
-             data-built-in>
-          <code className="page-modules__key">{name}</code>
-          <span className="page-modules__rule-text">{describeRule(rule)}</span>
-          <span className="page-modules__tag">built in</span>
-        </div>
-      ))}
-      {Object.entries(own).map(([name, rule]) => (
-        <div key={name}
-             className="page-modules__rule"
-             data-test-id="page-modules-rule"
-             data-rule={name}>
-          <code className="page-modules__key">{name}</code>
-          <span className="page-modules__rule-text">{describeRule(rule)}</span>
+      <TreeRow depth={0}
+               open={tree.isOpen('rules')}
+               onToggle={() => tree.toggle('rules')}
+               name="Rules"
+               meta={`which version of a package the page runs · built in${count ? ` + ${count} of this page` : ''}`}>
+        <div className="page-modules__rules">
+          {Object.entries(BUILT_IN_RULES).map(([name, rule]) => (
+            <div key={name}
+                 className="page-modules__rule"
+                 data-test-id="page-modules-rule"
+                 data-rule={name}
+                 data-built-in>
+              <code className="page-modules__key">{name}</code>
+              <span className="page-modules__rule-text">{describeRule(rule)}</span>
+              <span className="page-modules__tag">built in</span>
+            </div>
+          ))}
+          {Object.entries(own).map(([name, rule]) => (
+            <div key={name}
+                 className="page-modules__rule"
+                 data-test-id="page-modules-rule"
+                 data-rule={name}>
+              <code className="page-modules__key">{name}</code>
+              <span className="page-modules__rule-text">{describeRule(rule)}</span>
+              {editable ? (
+                <button type="button"
+                        className="page-modules__link"
+                        data-test-id="page-modules-rule-remove"
+                        onClick={() => set(name, null)}>
+                  Remove
+                </button>
+              ) : <span className="page-modules__tag page-modules__tag--quiet">this page</span>}
+            </div>
+          ))}
           {editable ? (
-            <button type="button"
-                    className="page-modules__link"
-                    data-test-id="page-modules-rule-remove"
-                    onClick={() => set(name, null)}>
-              Remove
-            </button>
-          ) : <span className="page-modules__tag page-modules__tag--quiet">this page</span>}
+            <form className="page-modules__add"
+                  data-test-id="page-modules-rule-add"
+                  onSubmit={add}>
+              <input className="page-modules__input"
+                     data-test-id="page-modules-rule-key"
+                     list="page-modules-specifiers"
+                     placeholder="@mosetta/di or @scope/*"
+                     value={key}
+                     aria-label="Package"
+                     onChange={(event) => {
+                       setKey(event.target.value);
+                       setVersion('');
+                       setError(null);
+                     }} />
+              <datalist id="page-modules-specifiers">
+                {specifiers.map((name) => <option key={name}
+                                                  value={name} />)}
+              </datalist>
+              <select className="page-modules__input"
+                      data-test-id="page-modules-rule-mode"
+                      value={wildcard ? 'highest' : mode}
+                      disabled={wildcard}
+                      aria-label="Which version"
+                      onChange={(event) => setMode(event.target.value === 'exact' ? 'exact' : 'highest')}>
+                <option value="highest">one copy, the newest asked</option>
+                <option value="exact">one copy, exactly</option>
+              </select>
+              {mode === 'exact' && !wildcard ? (
+                <select className="page-modules__input"
+                        data-test-id="page-modules-rule-version"
+                        value={version || versions[0] || ''}
+                        aria-label="Version"
+                        onChange={(event) => setVersion(event.target.value)}>
+                  {versions.length ? versions.map((v) => <option key={v}
+                                                                 value={v}>{v}</option>) : <option value="">no versions known</option>}
+                </select>
+              ) : null}
+              <button type="submit"
+                      className="page-modules__button"
+                      data-test-id="page-modules-rule-submit">
+                Add rule
+              </button>
+              {error ? <span className="page-modules__error"
+                             role="alert">{error}</span> : null}
+            </form>
+          ) : (
+            <p className="page-modules__note">A published revision — make a draft of it to change its rules.</p>
+          )}
         </div>
-      ))}
-      {editable ? (
-        <form className="page-modules__add"
-              data-test-id="page-modules-rule-add"
-              onSubmit={add}>
-          <input className="page-modules__input"
-                 data-test-id="page-modules-rule-key"
-                 list="page-modules-specifiers"
-                 placeholder="@mosetta/di or @scope/*"
-                 value={key}
-                 aria-label="Package"
-                 onChange={(event) => {
-                   setKey(event.target.value);
-                   setVersion('');
-                   setError(null);
-                 }} />
-          <datalist id="page-modules-specifiers">
-            {specifiers.map((name) => <option key={name}
-                                              value={name} />)}
-          </datalist>
-          <select className="page-modules__input"
-                  data-test-id="page-modules-rule-mode"
-                  value={wildcard ? 'highest' : mode}
-                  disabled={wildcard}
-                  aria-label="Which version"
-                  onChange={(event) => setMode(event.target.value === 'exact' ? 'exact' : 'highest')}>
-            <option value="highest">one copy, the newest asked</option>
-            <option value="exact">one copy, exactly</option>
-          </select>
-          {mode === 'exact' && !wildcard ? (
-            <select className="page-modules__input"
-                    data-test-id="page-modules-rule-version"
-                    value={version || versions[0] || ''}
-                    aria-label="Version"
-                    onChange={(event) => setVersion(event.target.value)}>
-              {versions.length ? versions.map((v) => <option key={v}
-                                                             value={v}>{v}</option>) : <option value="">no versions known</option>}
-            </select>
-          ) : null}
-          <button type="submit"
-                  className="page-modules__button"
-                  data-test-id="page-modules-rule-submit">
-            Add rule
-          </button>
-          {error ? <span className="page-modules__error"
-                         role="alert">{error}</span> : null}
-        </form>
-      ) : (
-        <p className="page-modules__note">A published revision — make a draft of it to change its rules.</p>
-      )}
+      </TreeRow>
     </section>
   );
 }
@@ -313,24 +455,45 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
   }, [tool, state.savedCount, asked]);
 
   const catalogById = useMemo(() => new Map((measured?.catalog ?? []).map((item) => [item.id, item])), [measured]);
-  // the fonts the text never asks for are declared, not fetched: what the preview fetched tells
+  // the fonts the text never asks for are declared, not fetched: the faces the preview loaded tell
   const files = useMemo(() => (measured ? markUnusedFonts(measured.files, measured.faces, tool.loadedFonts()) : []), [measured, tool]);
   const counted = useMemo(() => files.filter((file) => !file.unused), [files]);
   const modules = useMemo(() => (measured ? pageModules(files, catalogById) : null), [measured, files, catalogById]);
-  const specifiers = useMemo(() => [...new Set((modules?.packages ?? []).map((row) => row.title))].sort(), [modules]);
-  const sizes = measured?.sizes ?? new Map<string, IFileSize>();
-  const packages = useMemo(() => [...(modules?.packages ?? [])]
-    .sort((a, b) => weightOf(b.files, sizes).bytes - weightOf(a.files, sizes).bytes), [modules, sizes]);
-  const byKind = (['js', 'css', 'image', 'font'] as const).map((kind) => ({
+  const sizes = useMemo(() => measured?.sizes ?? new Map<string, IFileSize>(), [measured]);
+  const specifiers = useMemo(() => [...new Set([...(modules?.byId.values() ?? [])].filter((row) => row.kind === 'package').map((row) => row.title))].sort(), [modules]);
+  // the distributions as the page names them, then the packages, the heaviest first
+  const groups = useMemo(() => {
+    const all = modules?.groups ?? [];
+    const weight = (group: IPackageGroup) => weightOf(group.modules.flatMap((row) => row.files), sizes).bytes;
+    return [...all.filter((g) => g.kind === 'distribution'), ...all.filter((g) => g.kind === 'package').sort((x, y) => weight(y) - weight(x))];
+  }, [modules, sizes]);
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
+  const toggle = useCallback((key: string) => setOpened((was) => {
+    const next = new Set(was);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  }), []);
+  const tree: ITree = { byId: modules?.byId ?? new Map(), sizes, isOpen: (key) => opened.has(key), toggle };
+  const byKind = (['js', 'css', 'font', 'image'] as const).map((kind) => ({
     kind,
     weight: weightOf(counted.filter((file) => file.kind === kind), sizes),
     used: counted.filter((file) => file.kind === kind).length,
     declared: files.filter((file) => file.kind === kind).length,
-  }));
+  })).filter(({ declared }) => declared > 0);
   // a file the browser could not read for us (refused, gone) is in no sum — said, not hidden
   const unread = counted.filter((file) => !sizes.has(file.url)).length;
   const html: IWeight = measured ? { count: 1, bytes: measured.html.bytes, gzip: measured.html.gzip } : { count: 0, bytes: 0, gzip: 0 };
   const first = addWeights(html, weightOf(counted, sizes));
+  const assets = modules?.assets ?? [];
+  const assetGroups = [
+    { name: 'Loader', meta: 'loads the modules', kind: 'js' as const },
+    { name: 'Stylesheets', meta: 'of no module', kind: 'css' as const },
+    { name: 'Images', meta: 'of the page', kind: 'image' as const },
+    { name: 'Fonts', meta: 'its styles declare', kind: 'font' as const },
+    { name: 'Other files', meta: '', kind: 'other' as const },
+  ].map((group) => ({ ...group, files: assets.filter((file) => file.kind === group.kind) }))
+    .filter((group) => group.files.length);
 
   return (
     <div className="page-modules"
@@ -367,73 +530,82 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
         <Rules tool={tool}
                state={state}
                catalog={measured?.catalog ?? []}
-               specifiers={specifiers} />
+               specifiers={specifiers}
+               tree={tree} />
         {failure ? <p className="page-modules__error"
                       role="alert">{`Could not read the page: ${failure}`}</p> : null}
-        {modules ? (
-          <>
-            <section className="page-modules__section">
-              <h3 className="page-modules__heading">{`Blocks · ${modules.blocks.length}`}</h3>
-              {modules.blocks.map((row) => <ModuleRow key={row.id}
-                                                      row={row}
-                                                      sizes={sizes} />)}
-            </section>
-            <section className="page-modules__section">
-              <h3 className="page-modules__heading">{`Packages · ${packages.length} — one copy each, shared by the blocks`}</h3>
-              {packages.map((row) => <ModuleRow key={row.id}
-                                                row={row}
-                                                sizes={sizes} />)}
-            </section>
-            {modules.assets.length ? (
-              <section className="page-modules__section">
-                <h3 className="page-modules__heading">Files of no module — the loader, images, fonts</h3>
-                {modules.assets.map((file) => (
-                  <div key={file.url}
-                       className="page-modules__row"
-                       data-test-id="page-modules-asset">
-                    <div className="page-modules__what">
-                      <span className="page-modules__name">{fileName(file.url)}</span>
-                      <span className="page-modules__meta">
-                        {KIND_LABELS[file.kind]}
-                        {file.lazy ? ' · when it comes into view' : ''}
-                        {file.unused ? ' · declared, the text does not use it — not fetched' : ''}
-                      </span>
-                    </div>
-                    <Weight weight={weightOf([file], sizes)}
-                            quiet={file.unused} />
-                  </div>
-                ))}
-              </section>
-            ) : null}
-          </>
-        ) : null}
+        <section className="page-modules__section page-modules__section--tree">
+          <div className="page-modules__columns"
+               aria-hidden="true">
+            <span>package · version</span>
+            <span className="page-modules__bytes">size</span>
+            <span className="page-modules__gzip">gzip</span>
+          </div>
+          {groups.map((group) => <GroupNode key={group.key}
+                                            group={group}
+                                            tree={tree} />)}
+          {assetGroups.map((group) => {
+            const used = group.files.filter((file) => !file.unused);
+            return (
+              <FilesNode key={group.name}
+                         name={group.name}
+                         files={group.files}
+                         counted={used}
+                         tree={tree}
+                         meta={`${group.meta}${group.meta ? ' · ' : ''}${used.length === group.files.length ? group.files.length : `${used.length} of ${group.files.length} used`}`} />
+            );
+          })}
+        </section>
       </div>
       <footer className="page-modules__sum"
               data-test-id="page-modules-sum">
-        {byKind.filter(({ declared }) => declared > 0).map(({ kind, weight, used, declared }) => (
-          <div key={kind}
-               className="page-modules__cell"
-               data-kind={kind}>
-            <span className="page-modules__cell-label">{`${KIND_LABELS[kind]} · ${used === declared ? used : `${used} of ${declared}`}`}</span>
-            <Weight weight={weight} />
-          </div>
-        ))}
-        <div className="page-modules__cell"
-             data-kind="html">
-          <span className="page-modules__cell-label">HTML</span>
-          <Weight weight={html} />
-        </div>
-        <div className="page-modules__cell page-modules__cell--total"
-             data-tooltip="Everything a new visitor fetches for this page">
-          <span className="page-modules__cell-label">First visit</span>
-          <Weight weight={first}
-                  testId="page-modules-first-visit" />
-        </div>
-        <div className="page-modules__cell"
-             data-tooltip="Modules never change under their address: the browser keeps them, a return fetches the HTML">
-          <span className="page-modules__cell-label">Repeat visit</span>
-          <Weight weight={html} />
-        </div>
+        <TreeRow depth={0}
+                 open={tree.isOpen('visit|first')}
+                 onToggle={() => tree.toggle('visit|first')}
+                 name="First visit"
+                 meta="everything a new visitor fetches"
+                 weight={first}
+                 weightTestId="page-modules-first-visit"
+                 testId="page-modules-visit"
+                 data={{ 'data-visit': 'first' }}>
+          {byKind.map(({ kind, weight, used, declared }) => (
+            <TreeRow key={kind}
+                     depth={1}
+                     open={null}
+                     name={KIND_LABELS[kind]}
+                     meta={used === declared ? `${used} file${used === 1 ? '' : 's'}` : `${used} of ${declared} — the rest the text does not use`}
+                     weight={weight}
+                     testId="page-modules-kind"
+                     data={{ 'data-kind': kind }} />
+          ))}
+          <TreeRow depth={1}
+                   open={null}
+                   name="HTML"
+                   meta="the page itself"
+                   weight={html}
+                   testId="page-modules-kind"
+                   data={{ 'data-kind': 'html' }} />
+        </TreeRow>
+        <TreeRow depth={0}
+                 open={tree.isOpen('visit|repeat')}
+                 onToggle={() => tree.toggle('visit|repeat')}
+                 name="Repeat visit"
+                 meta="the HTML; the rest comes from the browser's cache"
+                 weight={html}
+                 weightTestId="page-modules-repeat-visit"
+                 testId="page-modules-visit"
+                 data={{ 'data-visit': 'repeat' }}>
+          <TreeRow depth={1}
+                   open={null}
+                   name="HTML"
+                   meta="the page itself"
+                   weight={html} />
+          <TreeRow depth={1}
+                   open={null}
+                   name={byKind.map(({ kind }) => KIND_LABELS[kind]).join(', ')}
+                   meta="never change under their address: kept by the browser"
+                   weight={{ count: 0, bytes: 0, gzip: 0 }} />
+        </TreeRow>
       </footer>
     </div>
   );

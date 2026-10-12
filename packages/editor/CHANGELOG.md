@@ -1,5 +1,12 @@
 # @mosetta/editor
 
+## 0.0.6
+
+- Modules of this page reads as a tree by package: a distribution or a package with what it weighs
+  on the page, opening on its blocks or entries, each opening on its dependencies — and a
+  dependency on its own. The rules fold behind a row; the first visit and the repeat one open
+  into their kinds; sizes stand in aligned columns.
+
 ## 0.0.5
 
 - Modules of this page: a file the page loaded without CORS (a stylesheet's link, a script) is

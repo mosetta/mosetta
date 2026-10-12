@@ -220,31 +220,47 @@ export interface IDependencyEdge {
   readonly crossed: boolean;
   /** …and it is OLDER than the one asked for */
   readonly lower: boolean;
+  /** the module the page loads for it — what opening the edge shows; null when it loads none */
+  readonly loadedId: string | null;
 }
 
+/** a module the page fetches */
 export interface IModuleRow {
   readonly id: string;
   readonly kind: 'block' | 'package';
-  /** a block's name (with its facet when not the component), a package's specifier */
+  /** a block's name (with its facet when not the component), a package entry's specifier */
   readonly title: string;
-  /** where a block comes from (`mosetta-ui`); null for a package */
-  readonly namespace: string | null;
   readonly version: string;
   /** what of it the page fetches */
   readonly files: readonly IServedFile[];
   readonly dependencies: readonly IDependencyEdge[];
-  /** a package: the modules that ask for it */
-  readonly usedBy: readonly string[];
+}
+
+/** the modules of one package: a distribution's blocks (`mosetta-ui@0.0.1`), a package's entries (`react@19.2.0`) */
+export interface IPackageGroup {
+  readonly key: string;
+  readonly kind: 'distribution' | 'package';
+  readonly name: string;
+  readonly version: string;
+  readonly modules: readonly IModuleRow[];
 }
 
 export interface IPageModules {
-  readonly blocks: readonly IModuleRow[];
-  readonly packages: readonly IModuleRow[];
-  /** files of no module: the page's images, the loader, fonts and images its styles name */
+  /** the distributions first, then the packages — each as the page first names it */
+  readonly groups: readonly IPackageGroup[];
+  /** every module of the page, by id — where an edge leads */
+  readonly byId: ReadonlyMap<string, IModuleRow>;
+  /** files of no module: the loader, the page's images, fonts and images its styles name */
   readonly assets: readonly IServedFile[];
 }
 
-/** the modules of the page — what it fetches, by module, with each module's edges */
+/** the package an entry belongs to: `@scope/name` of `@scope/name/sub`, `name` of `name/sub` */
+export function packageNameOf(specifier: string): string {
+  const parts = specifier.split('/');
+  return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+}
+
+/** the modules of the page, by package — what it fetches, with each module's edges */
 export function pageModules(files: readonly IServedFile[], catalog: ReadonlyMap<string, ICatalogItem>): IPageModules {
   const byModule = new Map<string, IServedFile[]>();
   const assets: IServedFile[] = [];
@@ -256,20 +272,13 @@ export function pageModules(files: readonly IServedFile[], catalog: ReadonlyMap<
       assets.push(file);
     }
   }
-  // the loaded version of each package, by its normalized specifier
+  // the loaded version of each package entry, by its normalized specifier
   const loaded = new Map<string, string>();
   for (const id of byModule.keys()) {
     const parts = packagePartsOf(id);
     if (parts) loaded.set(parts.specifier, parts.version);
   }
   const labelOf = (id: string): string => catalog.get(id)?.reference.specifier ?? packagePartsOf(id)?.specifier ?? id;
-  const titleOf = (id: string): string => {
-    const parts = packagePartsOf(id);
-    if (parts) return labelOf(id);
-    const match = MODULE_ID_RE.exec(id);
-    if (!match) return id;
-    return match[2] === 'component' ? match[3] : `${match[3]} · ${match[2]}`;
-  };
   const edgesOf = (id: string): IDependencyEdge[] => (catalog.get(id)?.dependencies ?? []).flatMap((dep) => {
     const parts = packagePartsOf(dep);
     if (!parts) return [];
@@ -282,33 +291,26 @@ export function pageModules(files: readonly IServedFile[], catalog: ReadonlyMap<
       given: given === null ? null : dotted(given),
       crossed,
       lower: crossed && compareVersions(given, parts.version) < 0,
+      loadedId: given === null ? null : `${PACKAGE_PREFIX}${parts.specifier}_v_${given}`,
     }];
   });
-  const usedBy = new Map<string, Set<string>>();
-  for (const id of byModule.keys()) {
-    for (const dep of catalog.get(id)?.dependencies ?? []) {
-      const parts = packagePartsOf(dep);
-      if (parts) usedBy.set(parts.specifier, (usedBy.get(parts.specifier) ?? new Set()).add(titleOf(id)));
-    }
-  }
-  const blocks: IModuleRow[] = [];
-  const packages: IModuleRow[] = [];
+  const groups = new Map<string, { key: string; kind: 'distribution' | 'package'; name: string; version: string; modules: IModuleRow[] }>();
+  const byId = new Map<string, IModuleRow>();
   for (const [id, own] of byModule) {
     const parts = packagePartsOf(id);
     const match = MODULE_ID_RE.exec(id);
-    const row: IModuleRow = {
-      id,
-      kind: parts ? 'package' : 'block',
-      title: titleOf(id),
-      namespace: parts ? null : match?.[1] ?? null,
-      version: dotted(parts?.version ?? match?.[4] ?? ''),
-      files: own,
-      dependencies: edgesOf(id),
-      usedBy: parts ? [...(usedBy.get(parts.specifier) ?? [])].sort() : [],
-    };
-    (parts ? packages : blocks).push(row);
+    const version = dotted(parts?.version ?? match?.[4] ?? '');
+    const title = parts ? labelOf(id) : match ? (match[2] === 'component' ? match[3] : `${match[3]} · ${match[2]}`) : id;
+    const row: IModuleRow = { id, kind: parts ? 'package' : 'block', title, version, files: own, dependencies: edgesOf(id) };
+    byId.set(id, row);
+    const name = parts ? packageNameOf(title) : match?.[1] ?? id;
+    const key = `${name}@${version}`;
+    const group = groups.get(key) ?? { key, kind: parts ? 'package' as const : 'distribution' as const, name, version, modules: [] };
+    group.modules.push(row);
+    groups.set(key, group);
   }
-  return { blocks, packages, assets };
+  const all = [...groups.values()];
+  return { groups: [...all.filter((g) => g.kind === 'distribution'), ...all.filter((g) => g.kind === 'package')], byId, assets };
 }
 
 // ---- the sums ----------------------------------------------------------------------------------

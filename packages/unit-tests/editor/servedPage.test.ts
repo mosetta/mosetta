@@ -2,7 +2,7 @@
 // what each module asked for against what the page loads, the sums and the page's rules.
 import { describe, expect, it } from 'vitest';
 import {
-  BUILT_IN_RULES, describeRule, formatBytes, markUnusedFonts, pageModules, pageRulesOf, readFontFaces, readServedPage, readStylesheet, versionsOf, weightOf, withRule,
+  BUILT_IN_RULES, describeRule, formatBytes, markUnusedFonts, packageNameOf, pageModules, pageRulesOf, readFontFaces, readServedPage, readStylesheet, versionsOf, weightOf, withRule,
 } from '../../editor/modules/pageModules/servedPage';
 import type { ICatalogItem, IFileSize } from '../../editor/modules/pageModules/servedPage';
 import { DEFAULT_SHARED } from '../../server/src/versionAlignment';
@@ -101,27 +101,33 @@ describe('the fonts the text uses', () => {
   });
 });
 
-describe('the page\'s modules', () => {
+describe('the page\'s modules, by package', () => {
   const { files } = readServedPage(html, 'https://site.example/');
   const modules = pageModules(files, catalog);
+  const titles = (rows: readonly { title: string }[]) => rows.map((m) => m.title);
 
-  it('blocks and packages apart; the loader and media are no module\'s', () => {
-    expect(modules.blocks.map((b) => [b.title, b.namespace, b.version, b.files.length])).toEqual([['heading', 'kit', '0.0.1', 2]]);
-    expect(modules.packages.map((p) => [p.title, p.version, p.usedBy])).toEqual([
-      ['@mosetta/react', '0.0.2', ['@mosetta/ui', 'heading']],
-      ['@mosetta/ui', '0.0.1', ['heading']],
-      ['@mosetta/di', '0.0.2', ['@mosetta/react', 'heading']],
+  it('a distribution\'s blocks and a package\'s entries, distributions first; the loader and media are no module\'s', () => {
+    expect(modules.groups.map((g) => [g.key, g.kind, titles(g.modules)])).toEqual([
+      ['kit@0.0.1', 'distribution', ['heading']],
+      ['@mosetta/react@0.0.2', 'package', ['@mosetta/react']],
+      ['@mosetta/ui@0.0.1', 'package', ['@mosetta/ui']],
+      ['@mosetta/di@0.0.2', 'package', ['@mosetta/di']],
     ]);
+    expect(modules.groups[0].modules[0].files.map((f) => f.kind), 'the block\'s script and its style').toEqual(['js', 'css']);
     expect(modules.assets.map((a) => a.kind), 'the loader, then the cover').toEqual(['js', 'image']);
   });
 
-  it('an asked version taken over by another is crossed; an older one than asked is a warning', () => {
-    const [heading] = modules.blocks;
-    expect(heading.dependencies.map((d) => [d.label, d.asked, d.given, d.crossed, d.lower])).toEqual([
-      ['@mosetta/react', '0.0.1', '0.0.2', true, false],
-      ['@mosetta/ui', '0.0.1', '0.0.1', false, false],
-      ['@mosetta/di', '0.0.3', '0.0.2', true, true],
+  it('an asked version taken over by another is crossed, an older one than asked is a warning; each edge leads to what loads', () => {
+    expect(modules.byId.get(HEADING)?.dependencies.map((d) => [d.label, d.asked, d.given, d.crossed, d.lower, d.loadedId])).toEqual([
+      ['@mosetta/react', '0.0.1', '0.0.2', true, false, REACT_2],
+      ['@mosetta/ui', '0.0.1', '0.0.1', false, false, UI],
+      ['@mosetta/di', '0.0.3', '0.0.2', true, true, DI_2],
     ]);
+    expect(modules.byId.get(REACT_2)?.dependencies.map((d) => d.loadedId), 'a package\'s own edges open the same way').toEqual([DI_2]);
+  });
+
+  it('an entry belongs to its package', () => {
+    expect(['@mosetta/ui/css/base.css', 'react/jsx-runtime', 'react-dom', '@scope/x'].map(packageNameOf)).toEqual(['@mosetta/ui', 'react', 'react-dom', '@scope/x']);
   });
 });
 
