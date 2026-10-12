@@ -4,7 +4,9 @@
 // lost its turn — to a newer show, a cancel or a dispose — mounts nothing, no matter when its
 // modules arrive.
 import { describe, expect, it } from 'vitest';
-import { HOST_FALLBACK, MountedTree } from '../../editor/modules/content/mountedTree';
+import { hostedPage, hostFallbackOf, MountedTree } from '../../editor/modules/content/mountedTree';
+
+const HOST_FALLBACK = hostFallbackOf({ namespace: 'mosetta-editor', version: '0_0_2' });
 import type { IMountSpec } from '../../editor/modules/content/mountedTree';
 import type { IModulesHolder, IMountPreview } from '../../runtime/src/client/tokens';
 import type { IModuleTreeNode } from '../../core/src/core';
@@ -56,7 +58,7 @@ function fakeHolder(modules: Record<string, unknown>): IModulesHolder & { asked:
 }
 
 const element = () => ({}) as HTMLElement;
-const tree = (id: string): IModuleTreeNode => ({ id, reference: 'root', children: [] });
+const tree = (id: string): IModuleTreeNode => ({ ...hostedPage('root', [], HOST_FALLBACK), id });
 const spec = (rootReference: string, id: string): IMountSpec => ({ rootReference, tree: tree(id) });
 
 describe('MountedTree', () => {
@@ -96,6 +98,7 @@ describe('MountedTree', () => {
     const mounted = new MountedTree(holder);
     await mounted.show(spec('root', 'page'), element);
     expect(holder.asked).toContain(HOST_FALLBACK);
+    expect(HOST_FALLBACK, 'the editor\'s own fallback, at the editor\'s version').toBe('_ns_mosetta-editor_t_component_n_hostFallback_v_0_0_2');
   });
 
   it('a different root — a provider on another binding — starts a new application', async () => {

@@ -29,7 +29,7 @@ import { ensureEditorViews, ensureSettingsDraft } from './settingsDraft';
 import { useFeedProjectConfig } from './projectConfig';
 import { formRootOf } from './formRoot';
 import { ensureMediaUpload } from './mediaUpload';
-import { hostedPage } from './mountedTree';
+import { hostedPage, hostFallbackOf } from './mountedTree';
 import { useMountedTree } from './useMountedTree';
 import { ensureRefsEditing } from './refsEditing';
 import type { IRefOption } from './refsEditing';
@@ -620,9 +620,9 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
         reference: shown.reference.replace('_t_component_', '_t_editor_'),
         settings: { placement: 'settings' },
         children: [],
-      }]),
+      }], hostFallbackOf(self)),
     }
-    : null), [hosted, state.selectedNodeId, shown?.reference, rootReference]);
+    : null), [hosted, state.selectedNodeId, shown?.reference, rootReference, self.namespace, self.version]);
 
   // which draft the shown selection belongs to — the anchor's identity, visible to tests
   const anchorDraft = state.draftId ?? undefined;

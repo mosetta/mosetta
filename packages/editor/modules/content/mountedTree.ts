@@ -12,8 +12,11 @@ import type { IModulesHolder, IMountPreview } from '@mosetta/runtime/client';
 import type { IMountHandle, IRootComponentModule } from '@mosetta/react';
 import type { IModuleTreeNode } from '@mosetta/core';
 
-/** what a HOST shows in place of anything it mounted that failed to render */
-export const HOST_FALLBACK = '_ns_mosetta-editor_t_component_n_hostFallback_v_0_0_1';
+/**
+ * What a HOST shows in place of anything it mounted that failed to render: the editor's own
+ * fallback, at the editor's own version (`editor` — its reference, as `useComponent` names it).
+ */
+export const hostFallbackOf = (editor: { namespace: string; version: string }): string => `_ns_${editor.namespace}_t_component_n_hostFallback_v_${editor.version}`;
 
 export interface IMountSpec {
   /** the root module that will mount this tree — its binding is what actually renders */
@@ -23,15 +26,21 @@ export interface IMountSpec {
   readonly preview?: IMountPreview;
 }
 
-/** the synthetic page a host mounts: its root, its fallback, and the subject inside */
-export function hostedPage(rootReference: string, children: readonly IModuleTreeNode[]): IModuleTreeNode {
+/** the synthetic page a host mounts: its root, its fallback (hostFallbackOf), and the subject inside */
+export function hostedPage(rootReference: string, children: readonly IModuleTreeNode[], fallback: string): IModuleTreeNode {
   return {
     id: '__hosted',
     reference: rootReference,
     children: children as IModuleTreeNode[],
-    ...{ pattern: '/', fallback: HOST_FALLBACK },
+    ...{ pattern: '/', fallback },
   };
 }
+
+/** the fallback a hosted page names, if any */
+const fallbackOf = (tree: IModuleTreeNode): string | null => {
+  const named = (tree as { fallback?: unknown }).fallback;
+  return typeof named === 'string' ? named : null;
+};
 
 export async function loadModule(holder: IModulesHolder, reference: string) {
   const loaded = holder.loadModule ? await holder.loadModule(reference) : holder.getModule(reference);
@@ -89,9 +98,10 @@ export class MountedTree {
     try {
       // the fallback rides along: the tree renderer reads it from the holder WITHOUT loading
       // (it must not throw while handling an error), so it has to be there before anything fails
+      const fallback = fallbackOf(spec.tree);
       [root] = await Promise.all([
         loadModule(this.holder, spec.rootReference),
-        loadModule(this.holder, HOST_FALLBACK),
+        fallback ? loadModule(this.holder, fallback) : undefined,
       ]);
     } catch (caught) {
       if (turn !== this.turn) return false;

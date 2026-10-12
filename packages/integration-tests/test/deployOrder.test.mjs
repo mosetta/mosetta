@@ -1,7 +1,9 @@
 // deploy upload order: every artifact before the catalogs, the private aggregate last. A catalog
-// published before its artifacts lets a page pin bytes that are not uploaded yet.
+// published before its artifacts lets a page pin bytes that are not uploaded yet. And what goes up
+// at all: the release plan.
 import { describe, expect, it } from 'vitest';
-import { uploadPhases } from '../../cli/src/deploy.mjs';
+import { conflictMessage, releasePlan, uploadPhases } from '../../cli/src/deploy.mjs';
+import { nextVersion } from '../../cli/src/version.mjs';
 
 const f = (key) => ({ file: `/dist/${key}`, key });
 
@@ -29,5 +31,76 @@ describe('deploy upload phases', () => {
     const [artifacts, , catalog] = uploadPhases([f('modules.json'), f('x.js')], []);
     expect(artifacts.cacheControl).toBe('public, max-age=300');
     expect(catalog.cacheControl).toBe('no-cache');
+  });
+});
+
+// THE RELEASE PLAN: a deployed version never takes new bytes — and the catalog keeps every version
+// deployed, so pages naming an older one keep rendering (ADR-0061)
+describe('release plan', () => {
+  const mod = (name, version, integrity) => ({
+    id: `_ns_acme-ui_t_component_n_${name}_v_${version.replace(/\./g, '_')}`,
+    reference: { namespace: 'acme-ui', name, type: 'component', version },
+    integrity,
+  });
+  const pkg = (name, version, integrity, local = false) => ({
+    id: `_ns_package_t_package_n_${name}_v_${version.replace(/\./g, '_')}`,
+    reference: { type: 'package', specifier: name, version },
+    integrity,
+    ...(local ? { local: true } : {}),
+  });
+
+  it('a store never deployed to takes everything', () => {
+    const built = [mod('button', '1.0.0', 'sha-a'), pkg('react', '19.2.0', 'sha-r')];
+    const plan = releasePlan([], built);
+    expect([...plan.fresh]).toEqual(built.map((e) => e.id));
+    expect(plan.catalog).toEqual(built);
+    expect(plan.conflicts).toEqual([]);
+  });
+
+  it('the same bytes again: nothing to upload, nothing refused', () => {
+    const deployed = [mod('button', '1.0.0', 'sha-a')];
+    const plan = releasePlan(deployed, [mod('button', '1.0.0', 'sha-a')]);
+    expect(plan.fresh.size).toBe(0);
+    expect(plan.same).toEqual([deployed[0].id]);
+  });
+
+  it('a new version goes up BESIDE the deployed one — the catalog names both', () => {
+    const plan = releasePlan([mod('button', '1.0.0', 'sha-a')], [mod('button', '1.0.1', 'sha-b')]);
+    expect([...plan.fresh]).toEqual([mod('button', '1.0.1', 'sha-b').id]);
+    expect(plan.catalog.map((e) => e.reference.version)).toEqual(['1.0.0', '1.0.1']);
+  });
+
+  it('new bytes under a deployed version are refused — the distribution, or a package of its own sources', () => {
+    const plan = releasePlan(
+      [mod('button', '1.0.0', 'sha-a'), pkg('@acme/kit-core', '1.0.0', 'sha-c', true)],
+      [mod('button', '1.0.0', 'sha-NEW'), pkg('@acme/kit-core', '1.0.0', 'sha-NEW', true)],
+    );
+    expect(plan.conflicts.map((c) => c.release)).toEqual(['acme-ui@1.0.0', 'package @acme/kit-core@1.0.0']);
+    const message = conflictMessage(plan.conflicts, 'providers.json');
+    expect(message).toContain('acme-ui@1.0.0: mosetta version patch --package acme-ui');
+    expect(message).toContain('package @acme/kit-core@1.0.0: release a new version of the package');
+  });
+
+  it('a published package with other bytes under its version (another build tool): the first copy stays', () => {
+    const plan = releasePlan([pkg('react', '19.2.0', 'sha-r')], [pkg('react', '19.2.0', 'sha-r2')]);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.kept).toEqual([pkg('react', '19.2.0', 'sha-r').id]);
+    expect(plan.catalog[0].integrity, 'the catalog names the bytes the store holds').toBe('sha-r');
+  });
+
+  it('what a release says about itself is part of it: other words under a deployed version are refused', () => {
+    const distribution = (title) => ({ id: '_ns_acme-ui_t_distribution_n_acme-ui_v_1_0_0', reference: { namespace: 'acme-ui', name: 'acme-ui', type: 'distribution', version: '1.0.0' }, title, assets: [] });
+    expect(releasePlan([distribution('Acme UI')], [{ ...distribution('Acme UI') }]).conflicts).toEqual([]);
+    expect(releasePlan([distribution('Acme UI')], [distribution('Acme kit')]).conflicts.map((c) => c.release)).toEqual(['acme-ui@1.0.0']);
+  });
+});
+
+describe('mosetta version', () => {
+  it('raises X.Y.Z at its level', () => {
+    expect(nextVersion('0.0.1', 'patch')).toBe('0.0.2');
+    expect(nextVersion('0.4.7', 'minor')).toBe('0.5.0');
+    expect(nextVersion('1.4.7', 'major')).toBe('2.0.0');
+    expect(() => nextVersion('1.0.0-rc.1', 'patch')).toThrow(/not X\.Y\.Z/);
+    expect(() => nextVersion('1.0.0', 'huge')).toThrow(/patch, minor, major/);
   });
 });

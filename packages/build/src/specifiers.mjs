@@ -41,7 +41,9 @@ export function resolveSpecifier(fileSystem, resolver, specifier, fromDir, log =
   let kind;
   if (FRAMEWORK_SPECIFIERS.has(specifier)) {
     resolvedFile = resolver.resolveFramework(specifier);
-    version = '0.0.1';
+    // the version of the runtime the tool brings — a new runtime is a new artifact, never new bytes
+    // under an old name
+    version = packageVersionOf(fileSystem, resolvedFile);
     kind = 'framework';
   } else if (BUILTINS.has(specifier)) {
     const shim = SHIMS[specifier];

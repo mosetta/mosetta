@@ -4,7 +4,14 @@
 import { DiService } from '@mosetta/di';
 import { EDITING_SESSION_TOKEN, EditingSession, IPageDoc } from '@mosetta/content';
 
-const editorRef = (name: string) => `_ns_mosetta-editor_t_component_n_${name}_v_0_0_1`;
+/**
+ * The editor's version, as this very module's address names it: a module is served under its full
+ * id (`…/modules/_ns_mosetta-editor_t_editor_n_treeView_v_0_0_2/…`), and every module of the editor
+ * shares the editor's version. Read from sources (a test) there is no such address: `0_0_1`.
+ */
+const EDITOR_VERSION = /\/modules\/_ns_mosetta-editor_t_[a-z]+_n_[A-Za-z0-9]+_v_([A-Za-z0-9_]+)\//.exec(import.meta.url)?.[1] ?? '0_0_1';
+
+const editorRef = (name: string) => `_ns_mosetta-editor_t_component_n_${name}_v_${EDITOR_VERSION}`;
 
 // References are the editor's OWN modules: present in every workbench catalog, so a settings
 // form's entry lookup resolves. A branch, a named slot and a selection — enough for every panel

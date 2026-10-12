@@ -3,6 +3,7 @@ import path from 'node:path';
 import { startDev } from '../src/dev.mjs';
 import { staticBuild } from '../src/staticBuild.mjs';
 import { deploy } from '../src/deploy.mjs';
+import { raiseVersion } from '../src/version.mjs';
 import { runTypecheck } from '../src/typecheck.mjs';
 import { NodeFileSystem } from '../src/host/nodeFileSystem.mjs';
 import { frameworkFileOf } from '../src/scanner.mjs';
@@ -68,14 +69,31 @@ switch (cmd) {
       process.exitCode = 1;
       break;
     }
-    const summary = await deploy(root, {
-      registryFile: opt('--registry', target ? path.join(root, '.mosetta', `providers.${target}.json`) : undefined),
-      content: flag('--content') || flag('--force-content'),
-      forceContent: flag('--force-content'),
-    });
-    sectionLog('cli')(`deploy: ${JSON.stringify(summary)}`);
+    try {
+      const summary = await deploy(root, {
+        registryFile: opt('--registry', target ? path.join(root, '.mosetta', `providers.${target}.json`) : undefined),
+        content: flag('--content') || flag('--force-content'),
+        forceContent: flag('--force-content'),
+        dryRun: flag('--dry-run'),
+      });
+      sectionLog('cli')(`deploy: ${JSON.stringify(summary)}`);
+    } catch (e) {
+      // a refused release is an answer, not a crash: said plainly, exit code set
+      sectionLog('cli')(e.message);
+      process.exitCode = 1;
+    }
     break;
   }
+  case 'version':
+    // a deployed version never changes: a change ships under a new one — `mosetta version patch
+    // --package mosetta-ui` raises it in the distribution's package.json
+    try {
+      raiseVersion(root, { target: opt('--package', undefined), level: args[1] });
+    } catch (e) {
+      sectionLog('cli')(`version: ${e.message}`);
+      process.exitCode = 1;
+    }
+    break;
   default:
-    sectionLog('cli')('usage: mosetta <dev|build|deploy> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--registry <file> | --target <name>] [--content|--force-content]');
+    sectionLog('cli')('usage: mosetta <dev|build|deploy|version> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--registry <file> | --target <name>] [--content|--force-content] [--dry-run]; mosetta version <patch|minor|major> [--package <namespace|name>]');
 }

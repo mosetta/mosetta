@@ -11,5 +11,6 @@ export * from './units';
 export * from './articleLists';
 export * from './media';
 export * from './i18n';
+export * from './versions';
 export * from './names';
 export * from './roots';

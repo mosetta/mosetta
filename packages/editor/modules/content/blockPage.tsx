@@ -18,13 +18,13 @@ import type { IMountPreview } from '@mosetta/runtime/client';
 import type { ICatalogEntry, IDistributionEntry } from '@mosetta/content';
 import { editorReferenceOf, previewMountFor, previewRootOf } from './componentPreview';
 import type { IComponentFacet, IEditorFacet } from './componentPreview';
-import { hostedPage, loadModule } from './mountedTree';
+import { hostedPage, hostFallbackOf, loadModule } from './mountedTree';
 import type { IMountSpec } from './mountedTree';
 import { formRootOf } from './formRoot';
 import { useFeedProjectConfig } from './projectConfig';
 import { useMountedTree } from './useMountedTree';
 import { useSeen } from './scaledStage';
-import { framed, frameOf, PlaygroundDraft, specimensOf, variantSource } from './blockVariants';
+import { atOwnVersion, framed, frameOf, PlaygroundDraft, specimensOf, variantSource } from './blockVariants';
 import { serializeBlocks } from './editingClipboard';
 import { noticesOf } from './editingNotices';
 import type { ISpecimen, IVariantFrame } from './blockVariants';
@@ -56,7 +56,8 @@ function useBlockFacets(component: ICatalogEntry): TFacets {
           loadModule(holder, component.id),
         ]);
         const defaults = (block?.module as IComponentFacet | undefined)?.defaultSettings?.() ?? {};
-        if (alive) setFacets({ status: 'ready', editor: editor?.module as IEditorFacet | undefined, defaults });
+        const facet = editor?.module as IEditorFacet | undefined;
+        if (alive) setFacets({ status: 'ready', editor: facet ? atOwnVersion(facet, component.id) : undefined, defaults });
       } catch {
         if (alive) setFacets({ status: 'failed' });
       }
@@ -68,9 +69,9 @@ function useBlockFacets(component: ICatalogEntry): TFacets {
   return facets;
 }
 
-/** the block, holding what it holds, in its frame, as the root mounts it */
-function specimenSpec(root: string, frame: IVariantFrame | null, reference: string, specimen: Pick<ISpecimen, 'settings' | 'children'>, preview: IMountPreview): IMountSpec {
-  return { rootReference: root, tree: hostedPage(root, framed(frame, reference, specimen)), preview };
+/** the block, holding what it holds, in its frame, as the root mounts it (`fallback`: hostFallbackOf) */
+function specimenSpec(root: string, frame: IVariantFrame | null, reference: string, specimen: Pick<ISpecimen, 'settings' | 'children'>, preview: IMountPreview, fallback: string): IMountSpec {
+  return { rootReference: root, tree: hostedPage(root, framed(frame, reference, specimen), fallback), preview };
 }
 
 /**
@@ -246,27 +247,29 @@ export function BlockPage({ component, distribution, components, libraryRoot, on
     setPrimed(true);
   }, [current, draft]);
 
+  // what fails to render is said in the editor's words, at the editor's own version
+  const fallback = hostFallbackOf(self);
   const declared = typeof editor?.preview === 'object' ? editor.preview.reference : undefined;
   const root = declared ?? libraryRoot ?? previewRootOf(self);
   const preview = useMemo(() => previewMountFor(editor, editor?.previewServices), [editor]);
   const frame = useMemo(() => frameOf(component.id, editor), [component.id, editor]);
   const stageSpec = useMemo(
-    () => (primed && current ? specimenSpec(root, frame, component.id, { settings, children: current.children }, preview) : null),
-    [primed, current, root, frame, component.id, settings, preview],
+    () => (primed && current ? specimenSpec(root, frame, component.id, { settings, children: current.children }, preview, fallback) : null),
+    [primed, current, root, frame, component.id, settings, preview, fallback],
   );
   const { ref: stage, failed: stageFailed } = useMountedTree(stageSpec);
   const variantSpecs = useMemo(
-    () => specimens.map((specimen) => specimenSpec(root, frame, component.id, specimen, preview)),
-    [specimens, root, frame, component.id, preview],
+    () => specimens.map((specimen) => specimenSpec(root, frame, component.id, specimen, preview, fallback)),
+    [specimens, root, frame, component.id, preview, fallback],
   );
 
   const formRoot = useMemo(() => formRootOf(components, component.id, self), [components, component.id, self]);
   const formSpec = useMemo(() => (primed && component.hasEditor
     ? {
       rootReference: formRoot,
-      tree: hostedPage(formRoot, [{ id: 'playground-form', reference: editorReferenceOf(component.id), settings: { placement: 'settings' }, children: [] }]),
+      tree: hostedPage(formRoot, [{ id: 'playground-form', reference: editorReferenceOf(component.id), settings: { placement: 'settings' }, children: [] }], fallback),
     }
-    : null), [primed, component.hasEditor, component.id, formRoot]);
+    : null), [primed, component.hasEditor, component.id, formRoot, fallback]);
   const { ref: form, failed: formFailed } = useMountedTree(formSpec, door);
 
   const stageFrame = useRef<HTMLElement>(null);

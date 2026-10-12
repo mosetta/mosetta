@@ -224,7 +224,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
     const [specifier, importerDir] = queue.shift();
     const resolved = resolveSpecifier(fileSystem, resolver, specifier, importerDir, log);
     if (!resolved) continue;
-    const { full, resolvedFile, kind } = resolved;
+    const { full, resolvedFile, kind, version } = resolved;
     if (seen.has(full)) continue;
     seen.add(full);
 
@@ -236,13 +236,17 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
     });
     addWatch(res.watchFiles);
     writeJs(`${PUB}/modules/${full}/${full}.js`, res.jsCode, res.map);
-    const depVersion = (/_v_([\d_]+)$/.exec(full)?.[1] ?? '').replace(/_/g, '.');
+    const depVersion = version;
     const depDescriptor = {
       id: full,
       reference: { type: 'package', specifier, version: depVersion },
       assets: [],
       dependencies: res.imports,
       integrity: sriOf(`${PUB}/modules/${full}/${full}.js`),
+      // built from the distribution's OWN sources (a workspace package), not a published one: new
+      // bytes under its version are a change that needs a new version — a published package's
+      // bytes may differ by build tooling alone, and its first deployed copy stands (deploy.mjs)
+      ...(fileSystem.realPath(resolvedFile).split(/[\\/]/).includes('node_modules') ? {} : { local: true }),
     };
     out.set(`${PUB}/modules/${full}/${full}.json`, JSON.stringify(depDescriptor, null, 2));
     entityDescriptors.push(depDescriptor);

@@ -14,7 +14,7 @@ import { useComponent, useDi } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
 import type { ICatalogEntry, IModuleTreeNodeDoc } from '@mosetta/content';
 import { listComponentsToken } from '../content/contentCommon';
-import { hostedPage } from '../content/mountedTree';
+import { hostedPage, hostFallbackOf } from '../content/mountedTree';
 import { useMountedTree } from '../content/useMountedTree';
 import { formRootOf } from '../content/formRoot';
 import { ensureRefsEditing } from '../content/refsEditing';
@@ -23,6 +23,7 @@ import type { IChromeNode } from './chromeNodes';
 import { useProjectPrefabs } from '../content/projectPrefabs';
 
 function ProviderChrome({ node, rootReference }: { node: IChromeNode; rootReference: string }) {
+  const fallback = hostFallbackOf(useComponent().reference);
   // the node is rebuilt on every render of the tools: the mount follows what it IS
   const subject = JSON.stringify(node.settings);
   const spec = useMemo(() => ({
@@ -32,8 +33,8 @@ function ProviderChrome({ node, rootReference }: { node: IChromeNode; rootRefere
       reference: node.reference.replace('_t_component_', '_t_editor_'),
       settings: { placement: 'chrome', subject: node.settings, subjectId: node.id },
       children: [],
-    }]),
-  }), [node.id, node.reference, subject, rootReference]);
+    }], fallback),
+  }), [node.id, node.reference, subject, rootReference, fallback]);
   const { ref, failed } = useMountedTree(spec);
   if (failed) return null;
   return <div ref={ref}

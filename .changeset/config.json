@@ -2,7 +2,25 @@
   "$schema": "https://unpkg.com/@changesets/config@3.1.4/schema.json",
   "changelog": "@changesets/cli/changelog",
   "commit": false,
-  "fixed": [["@mosetta/*"]],
+  "fixed": [
+    [
+      "@mosetta/build",
+      "@mosetta/cli",
+      "@mosetta/cloudflare",
+      "@mosetta/content",
+      "@mosetta/core",
+      "@mosetta/di",
+      "@mosetta/provider",
+      "@mosetta/react",
+      "@mosetta/router",
+      "@mosetta/runtime",
+      "@mosetta/server",
+      "@mosetta/server-action",
+      "@mosetta/tar",
+      "@mosetta/tenancy",
+      "@mosetta/ui"
+    ]
+  ],
   "linked": [],
   "access": "public",
   "baseBranch": "main",

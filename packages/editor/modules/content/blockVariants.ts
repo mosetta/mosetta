@@ -12,6 +12,8 @@
 // document: what is turned in the playground stays there.
 import type { IModuleTreeNode } from '@mosetta/core';
 import type { IBlockVariant, ISettingsDraftContract, TPreviewSpec } from '@mosetta/react';
+import { namespaceOfReference } from '@mosetta/content/units';
+import { versionOfReference, withVersion } from '@mosetta/content';
 
 export interface ISpecimen {
   readonly name: string;
@@ -29,6 +31,28 @@ export interface IVariantSource {
 }
 
 export const DEFAULT_VARIANT = 'Default';
+
+/**
+ * A facet's own trees AT ITS OWN VERSION: a distribution's preview and variants name its blocks
+ * with the version they were written at (`…_n_text_v_0_0_1`), and the facet of a later version
+ * still says so. Every block of the facet's own distribution is read at the facet's version; a
+ * block of another distribution keeps the version written.
+ */
+export function atOwnVersion<T extends IVariantSource>(facet: T, reference: string): T {
+  const namespace = namespaceOfReference(reference);
+  const version = versionOfReference(reference);
+  if (!namespace || !version) return facet;
+  const own = (nodes: readonly IModuleTreeNode[]): IModuleTreeNode[] => nodes.map((node) => ({
+    ...node,
+    reference: namespaceOfReference(node.reference) === namespace ? withVersion(node.reference, version) : node.reference,
+    children: own(node.children ?? []),
+  }));
+  return {
+    ...facet,
+    ...(typeof facet.preview === 'object' ? { preview: { ...facet.preview, children: own(facet.preview.children) } } : {}),
+    ...(facet.variants ? { variants: facet.variants.map((variant) => (variant.children ? { ...variant, children: own(variant.children) } : variant)) } : {}),
+  };
+}
 
 /** the block's node in a tree the page mounts, when no preview frame names one */
 export const SPECIMEN_ID = '__specimen';

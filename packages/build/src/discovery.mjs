@@ -22,6 +22,17 @@ function readPkg(fileSystem, root) {
   return fileSystem.readJson(path.join(root, 'package.json'));
 }
 
+/** a distribution's version: plain X.Y.Z — a release is immutable, and its id must name it exactly */
+const RELEASE_VERSION_RE = /^\d+\.\d+\.\d+$/;
+
+/** the version a distribution is built under, or a build error saying what it must be */
+export function releaseVersionOf(version, namespace, dir) {
+  if (typeof version !== 'string' || !RELEASE_VERSION_RE.test(version)) {
+    throw new Error(`distribution ${namespace} (${dir}): version "${version}" is not X.Y.Z — a deployed version never changes, and its module ids must name it exactly (pre-releases are not supported)`);
+  }
+  return version;
+}
+
 /**
  * Distributive roots = the app itself (if type library) + `libraries` + `devLibraries` (dev only).
  * Each: { dir, namespace, version, isDev }.
@@ -32,7 +43,7 @@ export function discoverRoots(fileSystem, root, { resolver, includeDev = true, l
   const roots = [];
 
   if (cfg.type === 'library') {
-    roots.push({ dir: root, namespace: cfg.namespace, version: pkg.version, isDev: false });
+    roots.push({ dir: root, namespace: cfg.namespace, version: releaseVersionOf(pkg.version, cfg.namespace, root), isDev: false });
   }
 
   const resolveLib = (lib, isDev) => {
@@ -51,7 +62,7 @@ export function discoverRoots(fileSystem, root, { resolver, includeDev = true, l
     }
     const libCfg = readConfig(fileSystem, dir);
     const libPkg = readPkg(fileSystem, dir);
-    return { dir, namespace: libCfg.namespace, version: libPkg.version, isDev };
+    return { dir, namespace: libCfg.namespace, version: releaseVersionOf(libPkg.version, libCfg.namespace, dir), isDev };
   };
 
   for (const lib of cfg.libraries || []) {

@@ -26,9 +26,10 @@ import { PALETTE_PREVIEW, useComponent } from '@mosetta/react';
 import { useDi } from '@mosetta/react';
 import { moduleScopeClass } from '@mosetta/react';
 import type { IEditorModule, IPreviewTree, TPreviewSpec } from '@mosetta/react';
-import { hostedPage, loadModule } from './mountedTree';
+import { hostedPage, hostFallbackOf, loadModule } from './mountedTree';
 import type { IMountSpec } from './mountedTree';
 import { useMountedTree } from './useMountedTree';
+import { atOwnVersion } from './blockVariants';
 import './componentPreview.css';
 
 /** the bubble grows with its content, between these */
@@ -111,7 +112,7 @@ export function usePreviewPlan(target: IPreviewTarget | null, self: { namespace:
     let alive = true;
     if (!target) return undefined;
     if (target.tree) {
-      setPlan({ status: 'ready', spec: { rootReference: target.tree.rootReference, tree: hostedPage(target.tree.rootReference, target.tree.children), preview: PALETTE_MOUNT } });
+      setPlan({ status: 'ready', spec: { rootReference: target.tree.rootReference, tree: hostedPage(target.tree.rootReference, target.tree.children, hostFallbackOf(self)), preview: PALETTE_MOUNT } });
       return undefined;
     }
     if (!target.hasEditor) {
@@ -125,7 +126,9 @@ export function usePreviewPlan(target: IPreviewTarget | null, self: { namespace:
           loadModule(holder, editorReferenceOf(target.reference)),
           loadModule(holder, target.reference),
         ]);
-        const facet = editor?.module as IEditorFacet | undefined;
+        const loaded = editor?.module as IEditorFacet | undefined;
+        // the facet's own blocks at the facet's own version — the preview was written at some earlier one
+        const facet = loaded ? atOwnVersion(loaded, target.reference) : undefined;
         const spec = facet?.preview;
         if (!spec) {
           if (alive) setPlan({ status: 'none' });
@@ -148,8 +151,9 @@ export function usePreviewPlan(target: IPreviewTarget | null, self: { namespace:
             status: 'ready',
             spec: {
               rootReference,
-              tree: hostedPage(rootReference, declared.children),
-              preview: previewMountFor(facet, facet?.previewServices),
+              tree: hostedPage(rootReference, declared.children, hostFallbackOf(self)),
+              // keyed by the LOADED facet: its identity is what keeps one application across rows
+              preview: previewMountFor(loaded, loaded?.previewServices),
             },
           });
         }

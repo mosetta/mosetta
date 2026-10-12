@@ -3,6 +3,7 @@
 // hand (registered here when it arrives), and the page itself — a document that already shows a
 // mosetta-ui block names the version to use. Neither → the paste is declined with a hint.
 import { DiContainer, SingleDiToken } from '@mosetta/di';
+import { compareVersions } from '@mosetta/content';
 import type { ICatalogEntry, IModuleTreeNodeDoc } from '@mosetta/content';
 import type { IBlockVocabulary } from './pasteText';
 
@@ -27,7 +28,8 @@ export function vocabularyFromCatalog(entries: readonly ICatalogEntry[]): IBlock
     names[e.reference.name as keyof IBlockVocabulary] = e.id;
     byVersion.set(e.reference.version, names);
   }
-  for (const version of [...byVersion.keys()].sort().reverse()) {
+  // the latest first — as versions, not as strings (0.0.10 is after 0.0.9)
+  for (const version of [...byVersion.keys()].sort((a, b) => compareVersions(b, a))) {
     const names = byVersion.get(version)!;
     if (NAMES.every((name) => names[name])) return names as IBlockVocabulary;
   }
