@@ -36,7 +36,11 @@ const fileSystem = new NodeFileSystem();
 // installation, where @mosetta/router, @mosetta/server and react are declared.
 // Computed HERE and passed down — the builder must not derive its own location.
 const frameworkDir = packageDirOf(fileSystem, frameworkFileOf('@mosetta/build'));
-const engine = await loadEngine(root, { mode: cmd === 'build' ? 'production' : 'development', log: sectionLog('cli') });
+// only the commands that build need the engine — a wasm service left running keeps the others
+// from exiting cleanly
+const engine = cmd === 'build' || cmd === 'dev'
+  ? await loadEngine(root, { mode: cmd === 'build' ? 'production' : 'development', log: sectionLog('cli') })
+  : null;
 
 switch (cmd) {
   case 'build':

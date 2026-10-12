@@ -249,8 +249,10 @@ export async function deploy(root, { registryFile, content = false, forceContent
       private: await settle('private', 'private-code'),
     };
     const conflicts = [...plans.public.conflicts, ...plans.private.conflicts];
+    // a distribution by its namespace; a package (js or css) by its specifier — once each
     const releases = (plan) => [...new Set([...plan.fresh].map((id) => plan.catalog.find((e) => e.id === id)?.reference)
-      .filter((ref) => ref && ref.type !== 'package').map((ref) => `${ref.namespace}@${ref.version}`))];
+      .filter(Boolean)
+      .map((ref) => (ref.namespace ? `${ref.namespace}@${ref.version}` : `${ref.specifier}@${ref.version}`)))];
     log(`release: new ${releases(plans.public).join(', ') || 'nothing'}; ${plans.public.same.length} module(s) as deployed, `
       + `${plans.public.rebuilt.length} rebuilt only for a new framework (kept as deployed), ${plans.public.kept.length} published package(s) kept as first deployed`);
     if (conflicts.length) throw new Error(conflictMessage(conflicts, path.basename(file)));
