@@ -1,5 +1,12 @@
 # @mosetta/editor
 
+## 0.0.5
+
+- Modules of this page: a file the page loaded without CORS (a stylesheet's link, a script) is
+  measured past the browser's cache, where its copy lacks the CDN's CORS headers; the fonts are
+  counted by the faces the preview loaded — the ones its text uses — and a file that could not be
+  read is said in the head.
+
 ## 0.0.4
 
 - Editor tools: a block in the workbench shell's `tools` slot gets a button on the canvas bar and

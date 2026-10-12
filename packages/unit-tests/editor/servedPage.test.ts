@@ -2,7 +2,7 @@
 // what each module asked for against what the page loads, the sums and the page's rules.
 import { describe, expect, it } from 'vitest';
 import {
-  BUILT_IN_RULES, describeRule, formatBytes, markUnusedFonts, pageModules, pageRulesOf, readServedPage, readStylesheet, versionsOf, weightOf, withRule,
+  BUILT_IN_RULES, describeRule, formatBytes, markUnusedFonts, pageModules, pageRulesOf, readFontFaces, readServedPage, readStylesheet, versionsOf, weightOf, withRule,
 } from '../../editor/modules/pageModules/servedPage';
 import type { ICatalogItem, IFileSize } from '../../editor/modules/pageModules/servedPage';
 import { DEFAULT_SHARED } from '../../server/src/versionAlignment';
@@ -67,15 +67,37 @@ describe('the served page', () => {
 });
 
 describe('the fonts the text uses', () => {
-  const fonts = readStylesheet('@font-face{src:url(a.woff2),url(a.woff)} @font-face{src:url(b.woff2)} .x{background:url(i.png)}', `${CDN}/t/t.css`);
+  const css = [
+    '@font-face{font-family:\'Inter\';font-style:normal;font-weight:400;src:url(latin.woff2) format("woff2"),url(latin.woff) format("woff");unicode-range:U+0000-00FF, U+0131}',
+    '@font-face{font-family:\'Inter\';font-style:normal;font-weight:400;src:url(cyrillic.woff2) format("woff2");unicode-range:U+0400-045F}',
+    '@font-face{font-family:"Inter";font-weight:bold;src:url(bold.woff2)}',
+    '.x{background:url(i.png)}',
+  ].join('\n');
+  const at = `${CDN}/t/t.css`;
+  const files = readStylesheet(css, at);
+  const faces = readFontFaces(css, at);
+  const nameOf = (url: string) => url.split('/').pop();
 
-  it('a font the preview never fetched is declared, not fetched; images are not fonts', () => {
-    const marked = markUnusedFonts(fonts, [`${CDN}/t/a.woff2?x=1`, 'not an address']);
-    expect(marked.map((f) => [f.url.split('/').pop(), f.unused ?? false])).toEqual([['a.woff2', false], ['a.woff', true], ['b.woff2', true], ['i.png', false]]);
+  it('a stylesheet\'s faces: family, weight, style, the range made canonical, its files in order', () => {
+    expect(faces.map((f) => [f.family, f.weight, f.style, f.unicodeRange, f.urls.map(nameOf)])).toEqual([
+      ['\'Inter\'', '400', 'normal', '0-ff,131', ['latin.woff2', 'latin.woff']],
+      ['\'Inter\'', '400', 'normal', '400-45f', ['cyrillic.woff2']],
+      ['"Inter"', 'bold', 'normal', '0-10ffff', ['bold.woff2']],
+    ]);
   });
 
-  it('with no word from the preview every font counts — at most', () => {
-    expect(markUnusedFonts(fonts, []).some((f) => f.unused)).toBe(false);
+  it('a face the preview loaded counts by its first file; other formats and faces never fetched', () => {
+    const loaded = [{ family: 'Inter', weight: '400', style: 'normal', unicodeRange: 'U+0-FF, U+131' }];
+    expect(markUnusedFonts(files, faces, loaded).map((f) => [f.url.split('/').pop(), f.unused ?? false])).toEqual([
+      ['latin.woff2', false], ['latin.woff', true], ['cyrillic.woff2', true], ['bold.woff2', true], ['i.png', false],
+    ]);
+    expect(markUnusedFonts(files, faces, [{ family: 'Inter', weight: '700', style: 'normal', unicodeRange: 'U+0-10FFFF' }])
+      .filter((f) => !f.unused && f.kind === 'font').map((f) => f.url.split('/').pop()), 'bold is 700').toEqual(['bold.woff2']);
+  });
+
+  it('with no word from the preview each face counts once — at most', () => {
+    expect(markUnusedFonts(files, faces, []).filter((f) => !f.unused && f.kind === 'font').map((f) => f.url.split('/').pop()))
+      .toEqual(['latin.woff2', 'cyrillic.woff2', 'bold.woff2']);
   });
 });
 

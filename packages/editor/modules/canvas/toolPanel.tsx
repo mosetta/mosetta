@@ -33,12 +33,12 @@ export function ToolPanel({ node, instance, session, previewHref, frame, onClose
     di.registerValueOfToken(CANVAS_TOOL_TOKEN, {
       session,
       previewHref: () => href.current,
-      fetchedByPreview: () => {
+      loadedFonts: () => {
         try {
-          const entries = frame.current?.contentWindow?.performance.getEntriesByType('resource') ?? [];
-          return entries.map((entry) => entry.name);
+          const fonts = frame.current?.contentWindow?.document.fonts;
+          return fonts ? [...fonts].filter((face) => face.status === 'loaded').map(({ family, weight, style, unicodeRange }) => ({ family, weight, style, unicodeRange })) : [];
         } catch {
-          return []; // a frame of another origin keeps its timing to itself
+          return []; // a frame of another origin keeps its document to itself
         }
       },
       close: () => close.current(),

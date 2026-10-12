@@ -31,10 +31,10 @@ export interface ICanvasToolContext {
   /** the document as a reader gets it — the canvas's preview address without the editor's agent */
   previewHref(): string;
   /**
-   * the addresses the canvas's preview has fetched so far (its resource timing) — which of the
-   * fonts a page declares its text actually uses; empty where the frame cannot be read
+   * the font faces the canvas's preview has loaded (its `document.fonts`) — which of the fonts a
+   * page declares its text actually uses; empty where the frame cannot be read
    */
-  fetchedByPreview(): readonly string[];
+  loadedFonts(): readonly { family: string; weight: string; style: string; unicodeRange: string }[];
   /** put the tool away */
   close(): void;
 }

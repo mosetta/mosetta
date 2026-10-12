@@ -13,15 +13,17 @@ import { FormEvent, useEffect, useMemo, useState, useSyncExternalStore } from 'r
 import { CANVAS_TOOL_TOKEN } from '../canvas/canvasTools';
 import type { ICanvasToolContext } from '../canvas/canvasTools';
 import {
-  addWeights, BUILT_IN_RULES, describeRule, formatBytes, isText, markUnusedFonts, pageModules, pageRulesOf, readServedPage, readStylesheet, versionsOf, weightOf, withRule,
+  addWeights, BUILT_IN_RULES, describeRule, formatBytes, isText, markUnusedFonts, pageModules, pageRulesOf, readFontFaces, readServedPage, readStylesheet, versionsOf, weightOf, withRule,
 } from './servedPage';
-import type { ICatalogItem, IDependencyEdge, IFileSize, IModuleRow, IServedFile, IWeight, TFileKind } from './servedPage';
+import type { ICatalogItem, IDependencyEdge, IFileSize, IFontFace, IModuleRow, IServedFile, IWeight, TFileKind } from './servedPage';
 import './pageModules.css';
 
 interface IMeasured {
   readonly files: readonly IServedFile[];
   readonly sizes: ReadonlyMap<string, IFileSize>;
   readonly html: IFileSize;
+  /** the font faces the page's stylesheets declare */
+  readonly faces: readonly IFontFace[];
   readonly catalog: readonly ICatalogItem[];
   readonly at: Date;
 }
@@ -72,15 +74,24 @@ async function measurePage(pageUrl: string, signal: AbortSignal): Promise<IMeasu
   const catalog = module ? await catalogAt(`${module.url.slice(0, module.url.indexOf('/modules/') + 1)}modules.json`) : [];
   const sizes = new Map<string, IFileSize>();
   const files = [...served.files];
+  const faces: IFontFace[] = [];
+  // a file the page loaded without CORS (a stylesheet's <link>, a <script>) sits in the browser's
+  // cache without the CDN's CORS headers, and a CORS fetch of it fails there: asked again past the cache
+  const fetchFile = (url: string): Promise<Response> => fetch(url, { signal }).catch((error: unknown) => {
+    if (signal.aborted) throw error;
+    return fetch(url, { signal, cache: 'no-store' });
+  });
   const measure = async (file: IServedFile): Promise<void> => {
     try {
-      const got = await fetch(file.url, { signal });
+      const got = await fetchFile(file.url);
       if (!got.ok) return;
       const bytes = await got.arrayBuffer();
       sizes.set(file.url, { bytes: bytes.byteLength, gzip: isText(file) ? await gzipped(bytes) : null });
       // a stylesheet fetches in its turn what its url()s name
       if (file.kind === 'css') {
-        for (const more of readStylesheet(new TextDecoder().decode(bytes), file.url)) {
+        const css = new TextDecoder().decode(bytes);
+        faces.push(...readFontFaces(css, file.url));
+        for (const more of readStylesheet(css, file.url)) {
           if (!files.some((known) => known.url === more.url)) files.push(more);
         }
       }
@@ -90,7 +101,7 @@ async function measurePage(pageUrl: string, signal: AbortSignal): Promise<IMeasu
   };
   await inTurns(served.files, measure);
   await inTurns(files.slice(served.files.length), measure);
-  return { files, sizes, html, catalog, at: new Date() };
+  return { files, sizes, html, faces, catalog, at: new Date() };
 }
 
 const KIND_LABELS: Readonly<Record<TFileKind, string>> = { js: 'JS', css: 'CSS', image: 'Images', font: 'Fonts', other: 'Other' };
@@ -303,7 +314,7 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
 
   const catalogById = useMemo(() => new Map((measured?.catalog ?? []).map((item) => [item.id, item])), [measured]);
   // the fonts the text never asks for are declared, not fetched: what the preview fetched tells
-  const files = useMemo(() => (measured ? markUnusedFonts(measured.files, tool.fetchedByPreview()) : []), [measured, tool]);
+  const files = useMemo(() => (measured ? markUnusedFonts(measured.files, measured.faces, tool.loadedFonts()) : []), [measured, tool]);
   const counted = useMemo(() => files.filter((file) => !file.unused), [files]);
   const modules = useMemo(() => (measured ? pageModules(files, catalogById) : null), [measured, files, catalogById]);
   const specifiers = useMemo(() => [...new Set((modules?.packages ?? []).map((row) => row.title))].sort(), [modules]);
@@ -313,8 +324,11 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
   const byKind = (['js', 'css', 'image', 'font'] as const).map((kind) => ({
     kind,
     weight: weightOf(counted.filter((file) => file.kind === kind), sizes),
+    used: counted.filter((file) => file.kind === kind).length,
     declared: files.filter((file) => file.kind === kind).length,
   }));
+  // a file the browser could not read for us (refused, gone) is in no sum — said, not hidden
+  const unread = counted.filter((file) => !sizes.has(file.url)).length;
   const html: IWeight = measured ? { count: 1, bytes: measured.html.bytes, gzip: measured.html.gzip } : { count: 0, bytes: 0, gzip: 0 };
   const first = addWeights(html, weightOf(counted, sizes));
 
@@ -328,7 +342,9 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
               data-test-id="page-modules-status">
           {state.dirty
             ? 'saving — the numbers follow the saved draft'
-            : busy ? 'reading the page…' : measured ? `as a reader gets it · ${measured.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+            : busy ? 'reading the page…' : measured
+              ? `as a reader gets it · ${measured.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${unread ? ` · ${unread} file(s) could not be read` : ''}`
+              : ''}
         </span>
         <button type="button"
                 className="page-modules__action"
@@ -394,11 +410,11 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
       </div>
       <footer className="page-modules__sum"
               data-test-id="page-modules-sum">
-        {byKind.filter(({ declared }) => declared > 0).map(({ kind, weight, declared }) => (
+        {byKind.filter(({ declared }) => declared > 0).map(({ kind, weight, used, declared }) => (
           <div key={kind}
                className="page-modules__cell"
                data-kind={kind}>
-            <span className="page-modules__cell-label">{`${KIND_LABELS[kind]} · ${weight.count === declared ? weight.count : `${weight.count} of ${declared}`}`}</span>
+            <span className="page-modules__cell-label">{`${KIND_LABELS[kind]} · ${used === declared ? used : `${used} of ${declared}`}`}</span>
             <Weight weight={weight} />
           </div>
         ))}

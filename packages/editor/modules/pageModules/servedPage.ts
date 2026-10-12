@@ -125,22 +125,72 @@ export function readStylesheet(css: string, cssUrl: string): IServedFile[] {
   return [...files.values()];
 }
 
-/**
- * The fonts a page's styles declare, against what its preview fetched: a browser fetches the fonts
- * its text needs — one format of a face, the subsets its characters fall in — never the rest. With
- * no word from the preview (nothing fetched to compare with) every font counts: at most.
- */
-export function markUnusedFonts(files: readonly IServedFile[], fetched: readonly string[]): IServedFile[] {
-  if (!fetched.length) return [...files];
-  const seen = new Set<string>();
-  for (const address of fetched) {
-    try {
-      seen.add(fileKey(new URL(address)));
-    } catch {
-      // not an address — nothing to compare with
+/** a font face a stylesheet declares: what it is for, and its files in the order a browser tries them */
+export interface IFontFace {
+  readonly family: string;
+  readonly weight: string;
+  readonly style: string;
+  /** canonical: `0-ff,131` */
+  readonly unicodeRange: string;
+  readonly urls: readonly string[];
+}
+
+/** a face the page's document has loaded (`document.fonts`, status loaded) */
+export interface ILoadedFont {
+  readonly family: string;
+  readonly weight: string;
+  readonly style: string;
+  readonly unicodeRange: string;
+}
+
+const FULL_RANGE = 'U+0-10FFFF';
+
+/** `U+0000-00FF, U+0131, U+4??` and `U+0-FF,U+131` alike → `0-ff,131,400-4ff` */
+function canonicalRange(range: string): string {
+  return (range.trim() || FULL_RANGE).split(',').map((token) => {
+    const body = token.trim().replace(/^u\+/i, '');
+    if (body.includes('?')) {
+      return `${parseInt(body.replace(/\?/g, '0'), 16).toString(16)}-${parseInt(body.replace(/\?/g, 'f'), 16).toString(16)}`;
     }
+    const [from, to] = body.split('-').map((hex) => parseInt(hex, 16).toString(16));
+    return to && to !== from ? `${from}-${to}` : from;
+  }).join(',');
+}
+
+const canonicalWeight = (weight: string): string => ({ normal: '400', bold: '700' }[weight.trim().toLowerCase()] ?? weight.trim().toLowerCase());
+const canonicalFamily = (family: string): string => family.trim().replace(/^["']|["']$/g, '').toLowerCase();
+const faceKey = (face: ILoadedFont): string => [canonicalFamily(face.family), canonicalWeight(face.weight), (face.style || 'normal').trim().toLowerCase(), canonicalRange(face.unicodeRange)].join('|');
+
+/** the font faces a stylesheet declares */
+export function readFontFaces(css: string, cssUrl: string): IFontFace[] {
+  const faces: IFontFace[] = [];
+  for (const [, body] of css.matchAll(/@font-face\s*\{([^}]*)\}/gi)) {
+    const descriptor = (name: string): string => new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([^;]*)`, 'i').exec(body)?.[1]?.trim() ?? '';
+    const urls = readStylesheet(descriptor('src'), cssUrl).filter((file) => file.kind === 'font').map((file) => file.url);
+    if (!urls.length) continue;
+    faces.push({
+      family: descriptor('font-family'),
+      weight: descriptor('font-weight') || '400',
+      style: descriptor('font-style') || 'normal',
+      unicodeRange: canonicalRange(descriptor('unicode-range')),
+      urls,
+    });
   }
-  return files.map((file) => (file.kind === 'font' && !seen.has(fileKey(new URL(file.url))) ? { ...file, unused: true } : file));
+  return faces;
+}
+
+/**
+ * The fonts the page's styles declare, against the faces its preview loaded: a browser fetches a
+ * face its text needs — the first format of it it can read — and never the others, nor the faces
+ * (weights, character subsets) the text does not ask for. With no word from the preview every
+ * face counts once: at most.
+ */
+export function markUnusedFonts(files: readonly IServedFile[], faces: readonly IFontFace[], loaded: readonly ILoadedFont[]): IServedFile[] {
+  const loadedKeys = new Set(loaded.map(faceKey));
+  const fetched = new Set(faces
+    .filter((face) => !loadedKeys.size || loadedKeys.has(faceKey(face)))
+    .map((face) => fileKey(new URL(face.urls[0]))));
+  return files.map((file) => (file.kind === 'font' && !fetched.has(fileKey(new URL(file.url))) ? { ...file, unused: true } : file));
 }
 
 // ---- the modules -------------------------------------------------------------------------------
