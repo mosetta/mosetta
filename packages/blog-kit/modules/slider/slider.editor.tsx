@@ -13,7 +13,7 @@ const picture = (id: string, seed: number) => ({
   settings: { src: `https://picsum.photos/seed/${seed}/480/320`, alt: `Sample ${seed}`, rounded: true },
 });
 
-export default defineEditorModule({
+export default defineEditorModule<ISliderSettings>({
   // an empty strip is invisible — the specimen slides three sample pictures
   preview: {
     children: [{
@@ -21,6 +21,11 @@ export default defineEditorModule({
       children: [picture('s1', 11), picture('s2', 12), picture('s3', 13)],
     }],
   },
+  // the block's states worth seeing side by side — its page in the workbench shows each live
+  variants: [
+    { name: 'Low strip', settings: { height: 120 } },
+    { name: 'Tall', settings: { height: 320 } },
+  ],
   Component() {
     const { draft, update } = useSettingsDraft<ISliderSettings>();
     return (

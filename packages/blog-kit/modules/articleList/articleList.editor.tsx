@@ -8,8 +8,14 @@ import '@mosetta/ui/form.css';
 import '@mosetta/ui/styler.css';
 import { ARTICLE_LIST_PARTS, IArticleListSettings } from './articleListCommon';
 
-export default defineEditorModule({
+export default defineEditorModule<IArticleListSettings>({
   preview: 'self',
+  // the block's states worth seeing side by side — its page in the workbench shows each live
+  variants: [
+    { name: 'Without dates', settings: { showDate: false } },
+    { name: 'Plain covers', description: 'The cover as it is, no blurred backdrop', settings: { coverBackdrop: false } },
+    { name: 'No “Read more”', description: 'The title and the cover lead to the article', settings: { readMore: '' } },
+  ],
   Component() {
     const { draft, update } = useSettingsDraft<IArticleListSettings>();
     const themeVariables = useThemeVariables();

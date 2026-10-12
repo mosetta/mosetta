@@ -2,9 +2,10 @@
 // title, what it brings and where its source lives — and, opened, its blocks as a wall of LIVE
 // previews in the manner of Pinterest: each card shows the block as its editor facet declares it
 // (the same `preview` the picker's bubble shows), mounted only once the card comes into sight.
+// A block's card opens the block's own page (blockPage.tsx, ADR-0060): its playground and variants.
 //
 // The workbench's list page shows this at `/workbench/distributions`; the distribution opened is
-// the address's `?distribution=` — a shallow move, Back closes it.
+// the address's `?distribution=`, the block `&block=` — shallow moves, Back goes back up.
 import { useEffect, useRef, useState } from 'react';
 import { useServerAction } from '@mosetta/react/server-action';
 import { useComponent } from '@mosetta/react';
@@ -12,31 +13,41 @@ import type { ICatalogEntry, IDistributionEntry } from '@mosetta/content';
 import { listComponentsToken } from './contentCommon';
 import { useDisabledDistributions } from './disconnected';
 import { usePreviewPlan } from './componentPreview';
-import { useMountedTree } from './useMountedTree';
+import { STAGE_WIDTH, useScaledStage, useSeen } from './scaledStage';
+import { BlockPage } from './blockPage';
 import './distributions.css';
 
-/** the address parameter naming the distribution opened */
+/** the address parameters naming the distribution opened, and the block */
 export const DISTRIBUTION_PARAM = 'distribution';
+export const BLOCK_PARAM = 'block';
 
-/** the width a specimen is laid out at — the card shows it scaled to its own width */
-const STAGE_WIDTH = 520;
+interface IOpened {
+  readonly distribution: string | null;
+  readonly block: string | null;
+}
 
-const readOpened = (): string | null => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get(DISTRIBUTION_PARAM));
+const readOpened = (): IOpened => {
+  if (typeof window === 'undefined') return { distribution: null, block: null };
+  const search = new URLSearchParams(window.location.search);
+  return { distribution: search.get(DISTRIBUTION_PARAM), block: search.get(BLOCK_PARAM) };
+};
 
-/** the distribution opened, kept in the address — Back and a shared link find it again */
-function useOpened(): [string | null, (namespace: string | null) => void] {
-  const [opened, setOpened] = useState<string | null>(readOpened);
+/** what is opened, kept in the address — Back and a shared link find it again */
+function useOpened(): [IOpened, (next: IOpened) => void] {
+  const [opened, setOpened] = useState<IOpened>(readOpened);
   useEffect(() => {
     const follow = () => setOpened(readOpened());
     window.addEventListener('popstate', follow);
     return () => window.removeEventListener('popstate', follow);
   }, []);
-  const open = (namespace: string | null) => {
+  const open = (next: IOpened) => {
     const url = new URL(window.location.href);
-    if (namespace) url.searchParams.set(DISTRIBUTION_PARAM, namespace);
-    else url.searchParams.delete(DISTRIBUTION_PARAM);
+    for (const [param, value] of [[DISTRIBUTION_PARAM, next.distribution], [BLOCK_PARAM, next.block]] as const) {
+      if (value) url.searchParams.set(param, value);
+      else url.searchParams.delete(param);
+    }
     window.history.pushState(window.history.state, '', url);
-    setOpened(namespace);
+    setOpened(next);
   };
   return [opened, open];
 }
@@ -89,62 +100,41 @@ function DistributionCard({ distribution, blocks, onOpen }: { distribution: IDis
 }
 
 /**
- * One block, shown live: its declared preview mounted once the card is in sight (a wall of
- * applications all mounted at once would be paid for blocks nobody scrolls to), laid out at a
- * stage width and scaled to the card's.
+ * One block, shown live: its declared preview mounted once the card is in sight, laid out at a
+ * stage width and scaled to the card's. The card opens the block's page.
  */
-function SpecimenCard({ component, libraryRoot }: { component: ICatalogEntry; libraryRoot: string | undefined }) {
+function SpecimenCard({ component, libraryRoot, onOpen }: { component: ICatalogEntry; libraryRoot: string | undefined; onOpen: () => void }) {
   const self = useComponent().reference;
   const cardRef = useRef<HTMLDivElement>(null);
-  const [seen, setSeen] = useState(false);
-  useEffect(() => {
-    const card = cardRef.current;
-    if (!card || seen) return undefined;
-    const view = card.ownerDocument.defaultView;
-    if (!view?.IntersectionObserver) {
-      setSeen(true);
-      return undefined;
-    }
-    const watch = new view.IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
-    }, { rootMargin: '200px' });
-    watch.observe(card);
-    return () => watch.disconnect();
-  }, [seen]);
+  const seen = useSeen(cardRef);
   const [target] = useState(() => ({ reference: component.id, hasEditor: component.hasEditor, libraryRoot, anchor: { top: 0, left: 0, right: 0 } }));
   const plan = usePreviewPlan(seen ? target : null, self);
-  const { ref: stage, failed } = useMountedTree(plan.status === 'ready' ? plan.spec : null);
-  // the stage's laid-out height, scaled — the card takes what its block takes
-  const [scale, setScale] = useState(0.5);
-  const [height, setHeight] = useState(0);
-  useEffect(() => {
-    const card = cardRef.current;
-    const element = stage.current;
-    if (!card || !element || typeof ResizeObserver === 'undefined') return undefined;
-    const measure = () => {
-      const next = Math.min(1, card.clientWidth / STAGE_WIDTH);
-      setScale(next);
-      setHeight(element.scrollHeight * next);
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    observer.observe(card);
-    measure();
-    return () => observer.disconnect();
-  }, [stage, plan.status]);
+  const { stage, failed, scale, height } = useScaledStage(cardRef, plan.status === 'ready' ? plan.spec : null);
   const none = plan.status === 'none' || plan.status === 'failed' || (plan.status === 'ready' && failed);
+  // a card, not a <button>: the block inside renders buttons and links of its own
   return (
     <div ref={cardRef}
          className="distributions__specimen"
+         role="link"
+         tabIndex={0}
          data-test-id="distribution-block"
          data-component={component.id}
-         data-specimen={plan.status}>
+         data-specimen={plan.status}
+         onClick={onOpen}
+         onKeyDown={(e) => {
+           if (e.key === 'Enter' || e.key === ' ') {
+             e.preventDefault();
+             onOpen();
+           }
+         }}>
       <div className="distributions__specimen-head">
         {component.iconUrl ? <img className="distributions__block-icon"
                                   src={component.iconUrl}
                                   alt=""
                                   draggable={false} /> : null}
         <span className="distributions__block-name">{component.reference.name}</span>
+        <span className="distributions__specimen-open"
+              aria-hidden="true">Open ›</span>
       </div>
       <div className="distributions__specimen-view"
            style={{ height: none ? undefined : `${Math.max(48, height)}px` }}>
@@ -174,7 +164,18 @@ export function DistributionsView() {
   if (catalog.isError() || (catalog.isSuccess() && !catalog.serverData.ok)) {
     return <div className="distributions distributions--note">Could not read the catalog</div>;
   }
-  const shown = opened ? distributions.find((d) => d.namespace === opened) : undefined;
+  const shown = opened.distribution ? distributions.find((d) => d.namespace === opened.distribution) : undefined;
+  const block = shown && opened.block ? blocksOf(components, shown).find((c) => c.reference.name === opened.block) : undefined;
+  if (shown && block) {
+    return (
+      <BlockPage key={block.id}
+                 component={block}
+                 distribution={shown}
+                 components={components}
+                 libraryRoot={libraryRootOf(shown)}
+                 onBack={() => open({ distribution: shown.namespace, block: null })} />
+    );
+  }
   if (shown) {
     const blocks = blocksOf(components, shown);
     return (
@@ -185,7 +186,7 @@ export function DistributionsView() {
           <button type="button"
                   className="distributions__back"
                   data-test-id="distributions-back"
-                  onClick={() => open(null)}>← All distributions</button>
+                  onClick={() => open({ distribution: null, block: null })}>← All distributions</button>
           <div className="distributions__header-main">
             {shown.iconUrl ? <img className="distributions__icon distributions__icon--large"
                                   src={shown.iconUrl}
@@ -205,7 +206,8 @@ export function DistributionsView() {
           {blocks.map((c) => (
             <SpecimenCard key={c.id}
                           component={c}
-                          libraryRoot={libraryRootOf(shown)} />
+                          libraryRoot={libraryRootOf(shown)}
+                          onOpen={() => open({ distribution: shown.namespace, block: c.reference.name })} />
           ))}
         </div>
       </div>
@@ -223,7 +225,7 @@ export function DistributionsView() {
           <DistributionCard key={d.id}
                             distribution={d}
                             blocks={blocksOf(components, d).length}
-                            onOpen={() => open(d.namespace)} />
+                            onOpen={() => open({ distribution: d.namespace, block: null })} />
         ))}
       </div>
     </div>

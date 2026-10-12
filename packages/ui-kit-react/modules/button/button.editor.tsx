@@ -8,9 +8,19 @@ import '@mosetta/ui/form.css';
 import '@mosetta/ui/styler.css';
 import { IButtonSettings, BUTTON_PARTS } from './buttonCommon';
 
-export default defineEditorModule({
+export default defineEditorModule<IButtonSettings>({
   // stands on its own with its default settings — the common preview says everything
   preview: 'self',
+  // the block's states worth seeing side by side — its page in the workbench shows each live
+  variants: [
+    { name: 'Secondary', settings: { text: 'Secondary', variant: 'secondary' } },
+    { name: 'Outline', settings: { text: 'Outline', variant: 'outline' } },
+    { name: 'Ghost', description: 'No frame until pointed at — for quiet actions', settings: { text: 'Ghost', variant: 'ghost' } },
+    { name: 'Destructive', description: 'For an action that removes something', settings: { text: 'Delete', variant: 'destructive' } },
+    { name: 'Link', description: 'Reads as a link, stands as a button', settings: { text: 'Read more', variant: 'link' } },
+    { name: 'Small', settings: { text: 'Small', size: 'sm' } },
+    { name: 'Large', settings: { text: 'Get started', size: 'lg' } },
+  ],
   Component() {
     const { draft, update } = useSettingsDraft<IButtonSettings>();
     const themeVariables = useThemeVariables();

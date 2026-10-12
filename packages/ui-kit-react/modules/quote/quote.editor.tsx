@@ -8,7 +8,7 @@ import '@mosetta/ui/form.css';
 import '@mosetta/ui/styler.css';
 import { IQuoteSettings, QUOTE_PARTS } from './quoteCommon';
 
-export default defineEditorModule({
+export default defineEditorModule<IQuoteSettings>({
   // an empty quote renders as an empty bar — the specimen quotes a line
   preview: {
     children: [{
@@ -23,6 +23,10 @@ export default defineEditorModule({
       }],
     }],
   },
+  // the block's states worth seeing side by side — its page in the workbench shows each live
+  variants: [
+    { name: 'Without attribution', settings: { cite: '' } },
+  ],
   Component() {
     const { draft, update } = useSettingsDraft<IQuoteSettings>();
     const themeVariables = useThemeVariables();

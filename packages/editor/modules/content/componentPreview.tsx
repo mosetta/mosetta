@@ -56,7 +56,7 @@ export interface IPreviewTarget {
   readonly tree?: { readonly rootReference: string; readonly children: readonly IModuleTreeNode[] };
 }
 
-const editorReferenceOf = (reference: string) => reference.replace('_t_component_', '_t_editor_');
+export const editorReferenceOf = (reference: string) => reference.replace('_t_component_', '_t_editor_');
 
 /** the mount option every specimen gets: "you are a palette preview" (IMountOptions.preview) */
 const PALETTE_MOUNT: IMountPreview = { type: PALETTE_PREVIEW };
@@ -68,7 +68,7 @@ const PALETTE_MOUNT: IMountPreview = { type: PALETTE_PREVIEW };
  */
 const previewByFacet = new WeakMap<object, IMountPreview>();
 
-function previewMountFor(facet: object | undefined, services: IEditorModule['previewServices']): IMountPreview {
+export function previewMountFor(facet: object | undefined, services: IEditorModule['previewServices']): IMountPreview {
   if (!facet || !services?.length) return PALETTE_MOUNT;
   let declared = previewByFacet.get(facet);
   if (!declared) {
@@ -79,15 +79,16 @@ function previewMountFor(facet: object | undefined, services: IEditorModule['pre
 }
 
 /** the editor's own root — every root can host, so this is simply ours (ADR-0034 §5) */
-const previewRootOf = ({ namespace, version }: { namespace: string; version: string }) => `_ns_${namespace}_t_component_n_page_v_${version}`;
+export const previewRootOf = ({ namespace, version }: { namespace: string; version: string }) => `_ns_${namespace}_t_component_n_page_v_${version}`;
 
-interface IComponentFacet {
+export interface IComponentFacet {
   defaultSettings?: () => Record<string, unknown>;
 }
 
-interface IEditorFacet {
+export interface IEditorFacet {
   preview?: TPreviewSpec;
   previewServices?: IEditorModule['previewServices'];
+  variants?: IEditorModule['variants'];
 }
 
 type TPlan

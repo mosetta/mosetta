@@ -12,9 +12,15 @@ import { IHeadingSettings, HEADING_PARTS } from './headingCommon';
 
 const LEVELS = [1, 2, 3, 4] as const;
 
-export default defineEditorModule({
+export default defineEditorModule<IHeadingSettings>({
   // stands on its own with its default settings — the common preview says everything
   preview: 'self',
+  // the block's states worth seeing side by side — its page in the workbench shows each live
+  variants: [
+    { name: 'Level 1', description: 'The page title — one per page', settings: { text: 'The page title', level: 1 } },
+    { name: 'Level 3', settings: { text: 'A part of a section', level: 3 } },
+    { name: 'Level 4', settings: { text: 'A small heading', level: 4 } },
+  ],
   Component() {
     const { draft, update } = useSettingsDraft<IHeadingSettings>();
     const themeVariables = useThemeVariables();

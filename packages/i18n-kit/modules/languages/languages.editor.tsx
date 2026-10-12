@@ -8,8 +8,13 @@ import '@mosetta/ui/form.css';
 import '@mosetta/ui/styler.css';
 import { ILanguagesSettings, LANGUAGES_PARTS } from './languagesCommon';
 
-export default defineEditorModule({
+export default defineEditorModule<ILanguagesSettings>({
   preview: 'self',
+  // the block's states worth seeing side by side — its page in the workbench shows each live
+  variants: [
+    { name: 'Native names', description: 'Each language named in itself', settings: { names: 'native' } },
+    { name: 'Separated by bars', settings: { separator: ' | ' } },
+  ],
   Component() {
     const { draft, update } = useSettingsDraft<ILanguagesSettings>();
     const themeVariables = useThemeVariables();

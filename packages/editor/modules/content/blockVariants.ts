@@ -1,0 +1,140 @@
+// A block's VARIANTS as the block's page shows them (ADR-0060), and the PLAYGROUND's settings —
+// plain logic, no react: what the page lists, and the store its form writes into.
+//
+// The list always starts with "Default" — the block as it is placed: its default settings, or, when
+// its `preview` is a tree holding the block, the settings and contents shown there. The variants its
+// editor facet declares follow, each over the defaults; one that names no contents holds Default's.
+// Where the preview shows the block INSIDE something (an item in a list, a theme switch in a theme),
+// every variant is shown in that very frame.
+//
+// The store is the contract a block's form already speaks (SETTINGS_DRAFT_TOKEN: a snapshot, a
+// subscription, a shallow update) — over nothing but itself. No references, no uploads, no
+// document: what is turned in the playground stays there.
+import type { IModuleTreeNode } from '@mosetta/core';
+import type { IBlockVariant, ISettingsDraftContract, TPreviewSpec } from '@mosetta/react';
+
+export interface ISpecimen {
+  readonly name: string;
+  readonly description?: string;
+  /** the block's whole settings: its defaults with the variant's over them */
+  readonly settings: Record<string, unknown>;
+  /** what the block holds */
+  readonly children: readonly IModuleTreeNode[];
+}
+
+/** what the page needs of a block's editor facet */
+export interface IVariantSource {
+  readonly preview?: TPreviewSpec;
+  readonly variants?: readonly IBlockVariant[];
+}
+
+export const DEFAULT_VARIANT = 'Default';
+
+/** the block's node in a tree the page mounts, when no preview frame names one */
+export const SPECIMEN_ID = '__specimen';
+
+/** the block's node in a preview tree: the first one of its module, anywhere in it */
+function blockIn(nodes: readonly IModuleTreeNode[], reference: string): IModuleTreeNode | undefined {
+  for (const node of nodes) {
+    if (node.reference === reference) return node;
+    const inner = blockIn(node.children ?? [], reference);
+    if (inner) return inner;
+  }
+  return undefined;
+}
+
+/** what the preview shows around the block — its tree, and which node of it is the block */
+export interface IVariantFrame {
+  readonly children: readonly IModuleTreeNode[];
+  readonly nodeId: string;
+}
+
+/** the frame the facet's preview puts the block in, or null — the block stands alone */
+export function frameOf(reference: string, facet: IVariantSource | undefined): IVariantFrame | null {
+  if (typeof facet?.preview !== 'object') return null;
+  const node = blockIn(facet.preview.children, reference);
+  return node ? { children: facet.preview.children, nodeId: node.id } : null;
+}
+
+/** the tree to mount: the specimen in its frame — or alone */
+export function framed(frame: IVariantFrame | null, reference: string, specimen: Pick<ISpecimen, 'settings' | 'children'>): IModuleTreeNode[] {
+  const own = (id: string): IModuleTreeNode => ({ id, reference, settings: specimen.settings, children: [...specimen.children] });
+  if (!frame) return [own(SPECIMEN_ID)];
+  const place = (nodes: readonly IModuleTreeNode[]): IModuleTreeNode[] => nodes.map((node) => (node.id === frame.nodeId
+    ? { ...own(node.id), ...(node.slot !== undefined ? { slot: node.slot } : {}) }
+    : { ...node, children: place(node.children ?? []) }));
+  return place(frame.children);
+}
+
+/** the variants of the block `reference`, Default first */
+export function specimensOf(reference: string, facet: IVariantSource | undefined, defaults: Record<string, unknown>): ISpecimen[] {
+  const shown = typeof facet?.preview === 'object' ? blockIn(facet.preview.children, reference) : undefined;
+  const base: ISpecimen = {
+    name: DEFAULT_VARIANT,
+    settings: { ...defaults, ...(shown?.settings ?? {}) },
+    children: shown?.children ?? [],
+  };
+  const declared = (facet?.variants ?? [])
+    .filter((variant) => typeof variant?.name === 'string' && variant.name.trim() !== '' && variant.name !== DEFAULT_VARIANT)
+    .map((variant): ISpecimen => ({
+      name: variant.name,
+      ...(variant.description ? { description: variant.description } : {}),
+      settings: { ...defaults, ...(variant.settings ?? {}) },
+      children: variant.children ?? base.children,
+    }));
+  return [base, ...declared];
+}
+
+/**
+ * What the playground's settings differ in from the defaults — the `settings` of a variant that
+ * would show them. A setting the defaults do not have is kept; one equal to its default is not.
+ */
+export function settingsOver(settings: Record<string, unknown>, defaults: Record<string, unknown>): Record<string, unknown> {
+  const over: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(settings)) {
+    if (JSON.stringify(value) !== JSON.stringify(defaults[key])) over[key] = value;
+  }
+  return over;
+}
+
+/** the playground's settings as an entry of `variants`, ready to paste into an editor facet */
+export function variantSource(name: string, settings: Record<string, unknown>, defaults: Record<string, unknown>): string {
+  return `{\n  name: ${JSON.stringify(name)},\n  settings: ${JSON.stringify(settingsOver(settings, defaults), null, 2).replace(/\n/g, '\n  ')},\n},`;
+}
+
+/**
+ * The playground's settings: a store over itself, in the shape a block's form reads
+ * (`useSettingsDraft`). `reset` puts a variant in — the form and the stage follow.
+ */
+export class PlaygroundDraft implements ISettingsDraftContract {
+  private settings: Record<string, unknown>;
+
+  private readonly listeners = new Set<() => void>();
+
+  constructor(settings: Record<string, unknown>) {
+    this.settings = settings;
+  }
+
+  snapshot = (): Record<string, unknown> => this.settings;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  update = (patch: Record<string, unknown>): void => {
+    this.settings = { ...this.settings, ...patch };
+    this.notify();
+  };
+
+  reset(settings: Record<string, unknown>): void {
+    this.settings = settings;
+    this.notify();
+  }
+
+  private notify(): void {
+    for (const listener of [...this.listeners]) listener();
+  }
+}

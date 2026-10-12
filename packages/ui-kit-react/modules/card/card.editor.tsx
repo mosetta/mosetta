@@ -12,7 +12,7 @@ import { ICardSettings, CARD_PARTS } from './cardCommon';
 const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
 const BUTTON = '_ns_mosetta-ui_t_component_n_button_v_0_0_1';
 
-export default defineEditorModule({
+export default defineEditorModule<ICardSettings>({
   // an empty card says nothing about being a container — the specimen fills both named slots
   preview: {
     children: [{
@@ -40,6 +40,21 @@ export default defineEditorModule({
       ],
     }],
   },
+  // the block's states worth seeing side by side — its page in the workbench shows each live
+  variants: [
+    { name: 'Without a description', settings: { description: '' } },
+    {
+      name: 'Text only',
+      description: 'No action in the footer',
+      settings: { title: 'Did you know?', description: '' },
+      children: [{
+        id: 'card-note',
+        reference: TEXT,
+        settings: { text: 'Present perfect links the past to now: *I have lost my keys* — they are still lost.', tone: 'default', size: 'default' },
+        children: [],
+      }],
+    },
+  ],
   Component() {
     const { draft, update } = useSettingsDraft<ICardSettings>();
     const themeVariables = useThemeVariables();

@@ -274,6 +274,30 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(new dom.window.URLSearchParams(dom.window.location.search).get('distribution'), 'the opened one in the address').toBe('mosetta-ui');
     await until('the heading shown live, as its editor facet declares it', () =>
       q(`[data-test-id="distribution-block"][data-component="${HEADING}"][data-specimen="ready"] .distributions__stage`)?.textContent.length > 0);
+
+    // a block's card opens its page: the block live, its own form beside it, its variants below
+    click(q(`[data-test-id="distribution-block"][data-component="${HEADING}"]`));
+    const form = () => q('[data-test-id="block-settings-form"] textarea[data-field="text"]');
+    await until('the heading\'s page, its form mounted', () =>
+      q(`[data-test-id="block-page"][data-component="${HEADING}"][data-block-page="ready"]`) !== null && form() !== null);
+    expect(new dom.window.URLSearchParams(dom.window.location.search).get('block'), 'the block in the address').toBe('heading');
+    await until('the heading on the stage', () => q('[data-test-id="block-stage"]')?.textContent.includes('Heading'));
+    expect([...rootEl.querySelectorAll('[data-test-id="block-variant"]')].map((v) => v.getAttribute('data-variant')), 'Default, then what the facet declares')
+      .toEqual(['Default', 'Level 1', 'Level 3', 'Level 4']);
+    await until('every variant live', () => q('[data-test-id="block-variant"][data-variant="Level 4"] .block-page__variant-stage')?.textContent === 'A small heading');
+    // the playground: what the form changes, the stage shows — and nothing else hears of it
+    const setText = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set;
+    setText.call(form(), 'Played with');
+    form().dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    await until('the stage follows the form', () => q('[data-test-id="block-stage"]').textContent.includes('Played with'));
+    expect(q('[data-test-id="block-changed"]'), 'the variant marked changed').toBeTruthy();
+    expect(q('[data-test-id="block-reset"]').disabled, 'something to reset').toBe(false);
+    click(q('[data-test-id="block-variant"][data-variant="Level 1"]'));
+    await until('a variant picked goes to the stage and the form', () => q('[data-test-id="block-stage"] h1')?.textContent === 'The page title'
+      && form().value === 'The page title');
+    expect(q('[data-test-id="block-changed"]'), 'as declared').toBeNull();
+    click(q('[data-test-id="block-page-back"]'));
+    await until('back to the wall', () => q('[data-test-id="distributions"][data-opened="mosetta-ui"]') !== null);
     click(q('[data-test-id="distributions-back"]'));
     await until('back to the cards', () => q('[data-test-id="distributions"]:not([data-opened])') !== null);
     goPages();

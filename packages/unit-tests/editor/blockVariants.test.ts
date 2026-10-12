@@ -1,0 +1,85 @@
+// A block's VARIANTS as its page lists them, and the PLAYGROUND's settings store (ADR-0060).
+import { describe, expect, it, vi } from 'vitest';
+import {
+  DEFAULT_VARIANT,
+  framed,
+  frameOf,
+  PlaygroundDraft,
+  settingsOver,
+  SPECIMEN_ID,
+  specimensOf,
+  variantSource,
+} from '../../editor/modules/content/blockVariants';
+
+const BUTTON = '_ns_mosetta-ui_t_component_n_button_v_0_0_1';
+const LIST = '_ns_mosetta-ui_t_component_n_list_v_0_0_1';
+const ITEM = '_ns_mosetta-ui_t_component_n_item_v_0_0_1';
+const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
+const defaults = { text: 'Button', variant: 'default', size: 'default' };
+
+describe('block variants', () => {
+  it('Default comes first, the declared ones follow over the defaults', () => {
+    const specimens = specimensOf(BUTTON, {
+      preview: 'self',
+      variants: [
+        { name: 'Ghost', description: 'quiet', settings: { variant: 'ghost' } },
+        { name: 'Large', settings: { size: 'lg' } },
+      ],
+    }, defaults);
+    expect(specimens.map((s) => s.name)).toEqual([DEFAULT_VARIANT, 'Ghost', 'Large']);
+    expect(specimens[0].settings).toEqual(defaults);
+    expect(specimens[1]).toEqual({ name: 'Ghost', description: 'quiet', settings: { ...defaults, variant: 'ghost' }, children: [] });
+  });
+
+  it('a nameless variant, or one named Default, is not listed twice', () => {
+    const specimens = specimensOf(BUTTON, { variants: [{ name: '' }, { name: DEFAULT_VARIANT }, { name: 'Ok' }] }, defaults);
+    expect(specimens.map((s) => s.name)).toEqual([DEFAULT_VARIANT, 'Ok']);
+  });
+
+  it('Default is the block as its preview tree shows it; a variant without contents holds Default\'s', () => {
+    const shown = { id: 'item', reference: ITEM, settings: { text: 'List item' }, children: [] };
+    const preview = { children: [{ id: 'list', reference: LIST, settings: { ordered: false }, children: [shown] }] };
+    const [base, long] = specimensOf(ITEM, { preview, variants: [{ name: 'Long', settings: { text: 'A long one' } }] }, { text: '' });
+    expect(base.settings).toEqual({ text: 'List item' });
+    expect(long.children).toBe(base.children);
+  });
+
+  it('a block the preview shows inside something is shown in that frame', () => {
+    const preview = { children: [{ id: 'list', reference: LIST, settings: { ordered: false }, children: [{ id: 'item', reference: ITEM, slot: 'items', settings: { text: 'x' }, children: [] }] }] };
+    const frame = frameOf(ITEM, { preview });
+    expect(frame?.nodeId).toBe('item');
+    const tree = framed(frame, ITEM, { settings: { text: 'Mine' }, children: [] });
+    expect(tree).toEqual([{ id: 'list', reference: LIST, settings: { ordered: false }, children: [{ id: 'item', reference: ITEM, slot: 'items', settings: { text: 'Mine' }, children: [] }] }]);
+    // standing alone: the block is the tree
+    expect(frameOf(BUTTON, { preview: 'self' })).toBeNull();
+    const child = { id: 'c', reference: TEXT, settings: {}, children: [] };
+    expect(framed(null, BUTTON, { settings: defaults, children: [child] })).toEqual([{ id: SPECIMEN_ID, reference: BUTTON, settings: defaults, children: [child] }]);
+  });
+
+  it('copied as a variant: only what differs from the defaults', () => {
+    const settings = { ...defaults, variant: 'ghost', styles: { root: { color: 'red' } } };
+    expect(settingsOver(settings, defaults)).toEqual({ variant: 'ghost', styles: { root: { color: 'red' } } });
+    const source = variantSource('Ghost', settings, defaults);
+    expect(source.startsWith('{\n  name: "Ghost",\n  settings: {')).toBe(true);
+    expect(source).toContain('"variant": "ghost"');
+    expect(source.trimEnd().endsWith('},')).toBe(true);
+  });
+});
+
+describe('the playground', () => {
+  it('a store over itself: a shallow update, a reset, a snapshot that keeps its identity', () => {
+    const draft = new PlaygroundDraft({ text: 'a', size: 'sm' });
+    const heard = vi.fn();
+    const off = draft.subscribe(heard);
+    const first = draft.snapshot();
+    expect(draft.snapshot(), 'nothing changed: the very object').toBe(first);
+    draft.update({ text: 'b' });
+    expect(draft.snapshot()).toEqual({ text: 'b', size: 'sm' });
+    draft.reset({ text: 'c' });
+    expect(draft.snapshot()).toEqual({ text: 'c' });
+    expect(heard).toHaveBeenCalledTimes(2);
+    off();
+    draft.update({ text: 'd' });
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+});

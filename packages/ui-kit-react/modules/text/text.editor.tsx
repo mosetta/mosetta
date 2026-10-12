@@ -8,9 +8,16 @@ import '@mosetta/ui/styler.css';
 import '@mosetta/ui/inline-field.css';
 import { ITextSettings, TEXT_PARTS } from './textCommon';
 
-export default defineEditorModule({
+export default defineEditorModule<ITextSettings>({
   // stands on its own with its default settings — the common preview says everything
   preview: 'self',
+  // the block's states worth seeing side by side — its page in the workbench shows each live
+  variants: [
+    { name: 'Muted', description: 'For what is said aside: hints, captions', settings: { text: 'Prices include VAT.', tone: 'muted', size: 'sm' } },
+    { name: 'Destructive', settings: { text: 'This cannot be undone.', tone: 'destructive' } },
+    { name: 'Large', description: 'A lead paragraph', settings: { text: 'Learn to speak with confidence — one conversation at a time.', size: 'lg' } },
+    { name: 'Inline markup', description: '**bold**, *italic*, `code` and [links](/) inside the text', settings: { text: 'Say **I have been** for an *experience*, and use `past simple` with a [finished time](/).' } },
+  ],
   Component() {
     const { draft, update } = useSettingsDraft<ITextSettings>();
     const themeVariables = useThemeVariables();

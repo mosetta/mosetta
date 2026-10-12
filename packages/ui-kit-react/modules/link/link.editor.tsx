@@ -8,8 +8,12 @@ import '@mosetta/ui/form.css';
 import '@mosetta/ui/styler.css';
 import { ILinkSettings, LINK_PARTS } from './linkCommon';
 
-export default defineEditorModule({
+export default defineEditorModule<ILinkSettings>({
   preview: 'self',
+  // the block's states worth seeing side by side — its page in the workbench shows each live
+  variants: [
+    { name: 'New tab', description: 'Leaves the site in a tab of its own', settings: { text: 'Documentation ↗', href: 'https://example.com', newTab: true } },
+  ],
   Component() {
     const { draft, update } = useSettingsDraft<ILinkSettings>();
     const themeVariables = useThemeVariables();

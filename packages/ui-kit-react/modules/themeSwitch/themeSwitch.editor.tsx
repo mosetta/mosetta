@@ -11,7 +11,7 @@ import { IThemeSwitchSettings, THEME_SWITCH_PARTS } from './themeSwitchCommon';
 /** siblings of the SAME distribution at the SAME version — a preview tree names full references */
 const UI = (name: string) => `_ns_mosetta-ui_t_component_n_${name}_v_0_0_1`;
 
-export default defineEditorModule({
+export default defineEditorModule<IThemeSwitchSettings>({
   // a switch outside a theme switches nothing: the specimen sits inside one
   preview: {
     children: [{
@@ -21,6 +21,11 @@ export default defineEditorModule({
       children: [{ id: 'switch', reference: UI('themeSwitch'), settings: { look: 'buttons', showSystem: true, systemLabel: 'System' }, children: [] }],
     }],
   },
+  // the block's states worth seeing side by side — its page in the workbench shows each live
+  variants: [
+    { name: 'Toggle', description: 'One button that moves to the next theme', settings: { look: 'toggle' } },
+    { name: 'Without “System”', settings: { showSystem: false } },
+  ],
   Component() {
     const { draft, update } = useSettingsDraft<IThemeSwitchSettings>();
     const themeVariables = useThemeVariables();

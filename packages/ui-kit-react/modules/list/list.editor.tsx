@@ -10,7 +10,7 @@ import { IListSettings, LIST_PARTS } from './listCommon';
 const ITEM = '_ns_mosetta-ui_t_component_n_item_v_0_0_1';
 const item = (id: string, text: string) => ({ id, reference: ITEM, settings: { text }, children: [] });
 
-export default defineEditorModule({
+export default defineEditorModule<IListSettings>({
   // an empty list renders as nothing — the specimen shows three items
   preview: {
     children: [{
@@ -24,6 +24,10 @@ export default defineEditorModule({
       ],
     }],
   },
+  // the block's states worth seeing side by side — its page in the workbench shows each live
+  variants: [
+    { name: 'Ordered', description: 'Numbered: for steps', settings: { ordered: true } },
+  ],
   Component() {
     const { draft, update } = useSettingsDraft<IListSettings>();
     const themeVariables = useThemeVariables();

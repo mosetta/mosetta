@@ -160,6 +160,28 @@
   border-radius: 12px;
   background: #ffffff;
   break-inside: avoid;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+/* a block's card opens its page (blockPage.tsx) */
+.distributions__specimen:hover,
+.distributions__specimen:focus-visible {
+  border-color: #d4d4d8;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 8%);
+}
+
+.distributions__specimen-open {
+  margin-left: auto;
+  color: #a1a1aa;
+  font-size: var(--mosetta-wb-font-xs);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.distributions__specimen:hover .distributions__specimen-open,
+.distributions__specimen:focus-visible .distributions__specimen-open {
+  opacity: 1;
 }
 
 .distributions__specimen-head {

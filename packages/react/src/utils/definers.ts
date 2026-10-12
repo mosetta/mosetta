@@ -51,7 +51,26 @@ export interface IPreviewTree {
   readonly children: readonly IModuleTreeNode[];
 }
 
-export interface IEditorModule extends IWithComponent {
+/**
+ * One named state of a block worth seeing — "Primary", "Without a description", "Three columns".
+ * The workbench shows every variant of a block side by side, live, on the block's own page, and
+ * opens any of them in its playground (the block's real settings form, nothing saved).
+ */
+export interface IBlockVariant<TSettings = Record<string, unknown>> {
+  /** what the variant is called, short */
+  readonly name: string;
+  /** a sentence on what it is for */
+  readonly description?: string;
+  /** settings over the block's `defaultSettings()` */
+  readonly settings?: Partial<TSettings>;
+  /**
+   * What the block holds — a container's blocks, each in its slot. Left out: what the Default
+   * variant holds (the block as `preview` declares it, or nothing).
+   */
+  readonly children?: readonly IModuleTreeNode[];
+}
+
+export interface IEditorModule<TSettings = Record<string, unknown>> extends IWithComponent {
   readonly preview?: TPreviewSpec;
   /**
    * DI services that arrange the SPECIMEN's environment so the LIVE component can render — a
@@ -60,6 +79,11 @@ export interface IEditorModule extends IWithComponent {
    * these mock its surroundings, never its markup.
    */
   readonly previewServices?: readonly Constructable[];
+  /**
+   * The block's VARIANTS — its states worth seeing side by side, as data. "Default" (the block as
+   * it is placed) needs no entry: it always comes first.
+   */
+  readonly variants?: readonly IBlockVariant<TSettings>[];
 }
 
 export interface IFallbackModule<TSettings> extends IComponentModule<TSettings> {
@@ -135,7 +159,7 @@ export function defineComponentModule<TSettings>(module: IComponentModule<TSetti
   return module;
 }
 
-export function defineEditorModule(module: IEditorModule) {
+export function defineEditorModule<TSettings = Record<string, unknown>>(module: IEditorModule<TSettings>) {
   return module;
 }
 

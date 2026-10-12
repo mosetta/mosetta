@@ -7,8 +7,12 @@ import '@mosetta/ui/styler.css';
 import { ITableSettings, TABLE_PARTS } from './tableCommon';
 import './table.styles.css';
 
-export default defineEditorModule({
+export default defineEditorModule<ITableSettings>({
   preview: 'self',
+  // the block's states worth seeing side by side — its page in the workbench shows each live
+  variants: [
+    { name: 'Without a header row', settings: { header: false } },
+  ],
   Component() {
     const { draft, update } = useSettingsDraft<ITableSettings>();
     const themeVariables = useThemeVariables();

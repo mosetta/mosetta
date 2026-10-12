@@ -9,9 +9,13 @@ import '@mosetta/ui/form.css';
 import '@mosetta/ui/styler.css';
 import { IImageSettings, IMAGE_PARTS } from './imageCommon';
 
-export default defineEditorModule({
+export default defineEditorModule<IImageSettings>({
   // stands on its own with its default settings — the common preview says everything
   preview: 'self',
+  // the block's states worth seeing side by side — its page in the workbench shows each live
+  variants: [
+    { name: 'Square corners', settings: { rounded: false } },
+  ],
   Component() {
     const { draft, update } = useSettingsDraft<IImageSettings>();
     const themeVariables = useThemeVariables();

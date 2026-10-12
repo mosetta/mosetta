@@ -34,7 +34,7 @@ const line = (id: string, text: string) => ({
   children: [],
 });
 
-export default defineEditorModule({
+export default defineEditorModule<IStackSettings>({
   // an empty stack renders as nothing — the specimen shows the default layout doing its job
   preview: {
     children: [{
@@ -48,6 +48,13 @@ export default defineEditorModule({
       ],
     }],
   },
+  // the block's states worth seeing side by side — its page in the workbench shows each live
+  variants: [
+    { name: 'Horizontal', settings: { direction: 'horizontal' } },
+    { name: 'Centered', settings: { align: 'center' } },
+    { name: 'Tight', description: 'A small gap', settings: { gap: 'sm' } },
+    { name: 'No gap', settings: { gap: 'none' } },
+  ],
   Component() {
     const { draft, update } = useSettingsDraft<IStackSettings>();
     const themeVariables = useThemeVariables();
