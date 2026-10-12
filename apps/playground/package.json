@@ -16,6 +16,7 @@
     "@mosetta/core": "workspace:*",
     "@mosetta/di": "workspace:*",
     "@mosetta/editor": "workspace:*",
+    "@mosetta/framework": "workspace:*",
     "@mosetta/i18n-kit": "workspace:*",
     "@mosetta/react": "workspace:*",
     "@mosetta/runtime": "workspace:*",

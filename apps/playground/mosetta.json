@@ -5,6 +5,7 @@
     "@mosetta/ui-kit-react",
     "@mosetta/editor",
     "@mosetta/blog-kit",
-    "@mosetta/i18n-kit"
+    "@mosetta/i18n-kit",
+    "@mosetta/framework"
   ]
 }

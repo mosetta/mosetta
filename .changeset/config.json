@@ -10,6 +10,7 @@
       "@mosetta/content",
       "@mosetta/core",
       "@mosetta/di",
+      "@mosetta/framework",
       "@mosetta/provider",
       "@mosetta/react",
       "@mosetta/router",

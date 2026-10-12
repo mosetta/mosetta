@@ -1,0 +1,27 @@
+{
+  "name": "@mosetta/framework",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "mosetta-framework distributive: the framework itself as a block. The updater draws nothing — placed on a page, it brings the framework of its version, and every block there runs on it.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/framework"
+  },
+  "exports": {
+    ".": "./mosetta.json"
+  },
+  "dependencies": {
+    "@mosetta/react": "workspace:*",
+    "@mosetta/ui": "workspace:*",
+    "@types/react": "*",
+    "react": "*",
+    "typescript": "*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
