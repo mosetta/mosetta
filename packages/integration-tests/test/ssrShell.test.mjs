@@ -112,7 +112,7 @@ describe('shell as a degenerate ssr module', () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     const loader = `${origin}modules/${SCRIPTS[0]}/system.js`;
-    expect(html.includes(`<script src="${loader}">`), 'loader from the ROOT script facet folder (immutable URL, no ?v=)').toBe(true);
+    expect(html.includes(`<script src="${loader}" crossorigin="anonymous">`), 'loader from the ROOT script facet folder (immutable URL, no ?v=), fetched with CORS').toBe(true);
     expect(html.includes(`type="systemjs-module" src="${origin}modules/${SCRIPTS[0]}/${SCRIPTS[0]}.js"`), 'root script facet entry tag').toBe(true);
     expect(html.includes(`type="systemjs-module" src="${origin}modules/${SCRIPTS[1]}/${SCRIPTS[1]}.js"`), 'child script facet entry tag').toBe(true);
     expect(html.includes('_ns_x_t_script_n_hero_v_1'), 'module without a listed facet emits no entry').toBe(false);

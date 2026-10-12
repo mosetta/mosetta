@@ -320,7 +320,8 @@ function bootTailHtml(envelope: TEnvelope, boot: IBrowserBoot): string {
   const base = envelope.hostBase;
   const tags = [`<script id="pageContent" type="application/json">${safeJson(envelope)}</script>`];
   if (boot.loaderPath) {
-    tags.push(`<script src="${attr(`${base}${boot.loaderPath}`)}"></script>`);
+    // with CORS, like the stylesheets: the copy the browser keeps answers a later CORS read
+    tags.push(`<script src="${attr(`${base}${boot.loaderPath}`)}" crossorigin="anonymous"></script>`);
     for (const path of boot.entryPaths) tags.push(`<script type="systemjs-module" src="${attr(`${base}${path}`)}"></script>`);
   }
   return tags.join('');

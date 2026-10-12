@@ -41,7 +41,7 @@ export class ShellRenderer implements IPageRenderer {
       + boot.stylePaths.map((l) => `\n<link rel="stylesheet" href="${base}${l.path}"${sheet(l)}>`).join('');
     const bootTags = `\n<script id="pageContent" type="application/json">${safeJson(envelope)}</script>`
       + (boot.scriptEntries
-        ? `\n<script src="${base}${boot.loaderPath}"></script>`
+        ? `\n<script src="${base}${boot.loaderPath}" crossorigin="anonymous"></script>`
           + boot.entryPaths.map((path) => `\n<script type="systemjs-module" src="${base}${path}"></script>`).join('')
         : '');
 
