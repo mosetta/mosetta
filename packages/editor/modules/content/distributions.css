@@ -2,6 +2,10 @@
    and, one opened, a wall of its blocks' live previews, Pinterest-like (columns, each card as tall
    as its block). */
 .distributions {
+  /* the workbench's main area is a frame of the window's height: the view scrolls inside it */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   box-sizing: border-box;
   padding: 24px 28px 40px;
   color: #18181b;

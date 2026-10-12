@@ -1,6 +1,11 @@
 /* THE BLOCK'S PAGE (blockPage.tsx): the block live on a stage, its settings form always open beside
    it, and its variants as a wall of live specimens below. */
 .block-page {
+  /* the workbench's main area is a frame of the window's height: the page scrolls inside it (the
+     settings stick to its top meanwhile) */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   box-sizing: border-box;
   padding: 24px 28px 40px;
   color: #18181b;
@@ -60,21 +65,38 @@
   font-size: var(--mosetta-wb-font-sm);
 }
 
-/* the stage and the settings side by side; under each other where there is no room */
+/* the stage with the variants under it, the settings beside both — a column of the page's whole
+   height, so they stay in sight down to the last variant (Storybook's controls); where there is no
+   room, one under another: the stage, the settings, the variants */
 .block-page__main {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 16px;
+  grid-template-rows: auto 1fr;
+  grid-template-areas:
+    "stage settings"
+    "variants settings";
+  gap: 16px 16px;
   align-items: start;
 }
 
 @media (max-width: 900px) {
   .block-page__main {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    grid-template-areas:
+      "stage"
+      "settings"
+      "variants";
+  }
+
+  .block-page__settings {
+    position: static;
+    max-height: none;
   }
 }
 
 .block-page__stage-frame {
+  grid-area: stage;
   min-width: 0;
   overflow: hidden;
   border: 1px solid #e4e4e7;
@@ -128,6 +150,7 @@
 
 /* the settings: the popover's frame, standing — sticky while the page scrolls */
 .block-page__settings {
+  grid-area: settings;
   position: sticky;
   top: 16px;
   display: flex;
@@ -232,7 +255,9 @@
 }
 
 .block-page__variants-frame {
-  margin-top: 28px;
+  grid-area: variants;
+  min-width: 0;
+  margin-top: 12px;
 }
 
 .block-page__variants-title {

@@ -309,34 +309,34 @@ export function BlockPage({ component, distribution, components, libraryRoot, on
                             onReset={() => current && draft.reset(current.settings)}
                             onCopy={copy}
                             copied={copied} />
+        {specimens.length ? (
+          <section className="block-page__variants-frame">
+            <h2 className="block-page__variants-title">
+              Variants
+              <span className="block-page__variants-count">{specimens.length}</span>
+            </h2>
+            {specimens.length === 1 ? (
+              <p className="block-page__variants-hint">
+                The block declares no variants of its own. Its editor facet can list them — see “Copy as variant”.
+              </p>
+            ) : null}
+            <div className="block-page__variants">
+              {specimens.map((specimen, index) => (
+                <VariantCard key={specimen.name}
+                             specimen={specimen}
+                             spec={variantSpecs[index]}
+                             picked={index === picked}
+                             onPick={() => {
+                               if (index === picked) draft.reset(specimen.settings);
+                               setPicked(index);
+                               // the stage is where the pick shows: into sight, if it is not
+                               stageFrame.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+                             }} />
+              ))}
+            </div>
+          </section>
+        ) : null}
       </div>
-      {specimens.length ? (
-        <section className="block-page__variants-frame">
-          <h2 className="block-page__variants-title">
-            Variants
-            <span className="block-page__variants-count">{specimens.length}</span>
-          </h2>
-          {specimens.length === 1 ? (
-            <p className="block-page__variants-hint">
-              The block declares no variants of its own. Its editor facet can list them — see “Copy as variant”.
-            </p>
-          ) : null}
-          <div className="block-page__variants">
-            {specimens.map((specimen, index) => (
-              <VariantCard key={specimen.name}
-                           specimen={specimen}
-                           spec={variantSpecs[index]}
-                           picked={index === picked}
-                           onPick={() => {
-                             if (index === picked) draft.reset(specimen.settings);
-                             setPicked(index);
-                             // the stage is where the pick shows: into sight, if it is not
-                             stageFrame.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
-                           }} />
-            ))}
-          </div>
-        </section>
-      ) : null}
     </div>
   );
 }
