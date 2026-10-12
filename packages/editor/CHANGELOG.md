@@ -1,5 +1,13 @@
 # @mosetta/editor
 
+## 0.0.8
+
+- Modules of this page measures a file once per window — an address names one content for good —
+  so opening it again asks for the page alone; a font the text does not use is no longer fetched
+  to be weighed, only listed. The refresh button reads the catalog anew.
+- The page root's server render declares every stylesheet with CORS (`crossorigin`), so the copy
+  a browser keeps can be read by the tool.
+
 ## 0.0.7
 
 - Modules of this page orders every level of its tree by the column clicked — name, size or gzip,

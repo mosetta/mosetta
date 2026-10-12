@@ -19,7 +19,7 @@ import type { ICanvasToolContext } from '../canvas/canvasTools';
 import {
   addWeights, BUILT_IN_RULES, describeRule, formatBytes, isText, markUnusedFonts, nextOrder, ordered, pageModules, pageRulesOf, shareHue, readFontFaces, readServedPage, readStylesheet, versionsOf, weightOf, withRule,
 } from './servedPage';
-import type { ICatalogItem, IDependencyEdge, IFileSize, IFontFace, IModuleRow, IOrder, IPackageGroup, IServedFile, IWeight, TFileKind } from './servedPage';
+import type { ICatalogItem, IDependencyEdge, IFileSize, IFontFace, ILoadedFont, IModuleRow, IOrder, IPackageGroup, IServedFile, IWeight, TFileKind } from './servedPage';
 import './pageModules.css';
 
 interface IMeasured {
@@ -67,8 +67,47 @@ async function inTurns<T>(items: readonly T[], work: (item: T) => Promise<void>,
   await Promise.all(Array.from({ length: Math.min(width, items.length) }, lane));
 }
 
-/** the page as the server serves it, every file it fetches measured */
-async function measurePage(pageUrl: string, signal: AbortSignal): Promise<IMeasured> {
+/** what a file weighs — and a stylesheet's text, read for its fonts and images */
+interface IMeasure {
+  readonly size: IFileSize;
+  readonly text?: string;
+}
+
+/**
+ * Each file measured ONCE per window: an address names one content for good (the version in the
+ * module's name, the content hash in `?v=`), so opening the tool again asks for the page and
+ * nothing else — after an edit, for what the edit brought. A file that could not be read is asked
+ * again next time.
+ */
+const measures = new Map<string, Promise<IMeasure | null>>();
+
+function measureFile(file: IServedFile): Promise<IMeasure | null> {
+  const known = measures.get(file.url);
+  if (known) return known;
+  const made = (async (): Promise<IMeasure | null> => {
+    // a copy the browser kept from a load without CORS (an old one, the loader's <script>) fails a
+    // CORS read: asked again past the cache
+    const got = await fetch(file.url).catch(() => fetch(file.url, { cache: 'no-store' }));
+    if (!got.ok) return null;
+    const bytes = await got.arrayBuffer();
+    return {
+      size: { bytes: bytes.byteLength, gzip: isText(file) ? await gzipped(bytes) : null },
+      ...(file.kind === 'css' ? { text: new TextDecoder().decode(bytes) } : {}),
+    };
+  })().catch(() => null);
+  measures.set(file.url, made);
+  void made.then((measure) => {
+    if (!measure) measures.delete(file.url);
+  });
+  return made;
+}
+
+/**
+ * The page as the server serves it, every file it fetches measured. The fonts its styles declare
+ * are matched with the faces the preview loaded first: one the text does not use is never fetched
+ * here either — it is listed, not weighed.
+ */
+async function measurePage(pageUrl: string, signal: AbortSignal, loadedFonts: () => readonly ILoadedFont[]): Promise<IMeasured> {
   const res = await fetch(pageUrl, { credentials: 'same-origin', signal });
   if (!res.ok) throw new Error(`the preview answered ${res.status}`);
   const page = await res.arrayBuffer();
@@ -77,34 +116,25 @@ async function measurePage(pageUrl: string, signal: AbortSignal): Promise<IMeasu
   const module = served.files.find((file) => file.moduleId);
   const catalog = module ? await catalogAt(`${module.url.slice(0, module.url.indexOf('/modules/') + 1)}modules.json`) : [];
   const sizes = new Map<string, IFileSize>();
-  const files = [...served.files];
   const faces: IFontFace[] = [];
-  // a file the page loaded without CORS (a stylesheet's <link>, a <script>) sits in the browser's
-  // cache without the CDN's CORS headers, and a CORS fetch of it fails there: asked again past the cache
-  const fetchFile = (url: string): Promise<Response> => fetch(url, { signal }).catch((error: unknown) => {
-    if (signal.aborted) throw error;
-    return fetch(url, { signal, cache: 'no-store' });
-  });
-  const measure = async (file: IServedFile): Promise<void> => {
-    try {
-      const got = await fetchFile(file.url);
-      if (!got.ok) return;
-      const bytes = await got.arrayBuffer();
-      sizes.set(file.url, { bytes: bytes.byteLength, gzip: isText(file) ? await gzipped(bytes) : null });
-      // a stylesheet fetches in its turn what its url()s name
-      if (file.kind === 'css') {
-        const css = new TextDecoder().decode(bytes);
-        faces.push(...readFontFaces(css, file.url));
-        for (const more of readStylesheet(css, file.url)) {
-          if (!files.some((known) => known.url === more.url)) files.push(more);
-        }
-      }
-    } catch (error) {
-      if (signal.aborted) throw error;
+  const named: IServedFile[] = [];
+  await inTurns(served.files, async (file) => {
+    const measure = await measureFile(file);
+    if (!measure) return;
+    sizes.set(file.url, measure.size);
+    if (measure.text === undefined) return;
+    // a stylesheet fetches in its turn what its url()s name
+    faces.push(...readFontFaces(measure.text, file.url));
+    for (const more of readStylesheet(measure.text, file.url)) {
+      if (!served.files.some((known) => known.url === more.url) && !named.some((known) => known.url === more.url)) named.push(more);
     }
-  };
-  await inTurns(served.files, measure);
-  await inTurns(files.slice(served.files.length), measure);
+  });
+  if (signal.aborted) throw new DOMException('the page is read again', 'AbortError');
+  const files = markUnusedFonts([...served.files, ...named], faces, loadedFonts());
+  await inTurns(files.slice(served.files.length).filter((file) => !file.unused), async (file) => {
+    const measure = await measureFile(file);
+    if (measure) sizes.set(file.url, measure.size);
+  });
   return { files, sizes, html, faces, catalog, at: new Date() };
 }
 
@@ -321,8 +351,9 @@ function FilesNode({ name, files, counted, tree, meta }: { name: string; files: 
                  open={null}
                  name={fileName(file.url)}
                  meta={file.unused ? 'the text does not use it — not fetched' : file.lazy ? 'when it comes into view' : KIND_LABELS[file.kind]}
-                 weight={weightOf([file], tree.sizes)}
-                 share={file.unused ? undefined : tree.shareOf(weightOf([file], tree.sizes))}
+                 // a font the text does not use is never fetched — listed, not weighed
+                 weight={tree.sizes.has(file.url) ? weightOf([file], tree.sizes) : undefined}
+                 share={tree.sizes.has(file.url) && !file.unused ? tree.shareOf(weightOf([file], tree.sizes)) : undefined}
                  quiet={file.unused}
                  testId="page-modules-asset" />
       ))}
@@ -470,7 +501,7 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
   useEffect(() => {
     const abort = new AbortController();
     setBusy(true);
-    measurePage(new URL(tool.previewHref(), window.location.href).href, abort.signal)
+    measurePage(new URL(tool.previewHref(), window.location.href).href, abort.signal, () => tool.loadedFonts())
       .then((done) => {
         setMeasured(done);
         setFailure(null);
@@ -485,8 +516,8 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
   }, [tool, state.savedCount, asked]);
 
   const catalogById = useMemo(() => new Map((measured?.catalog ?? []).map((item) => [item.id, item])), [measured]);
-  // the fonts the text never asks for are declared, not fetched: the faces the preview loaded tell
-  const files = useMemo(() => (measured ? markUnusedFonts(measured.files, measured.faces, tool.loadedFonts()) : []), [measured, tool]);
+  // the fonts the text never asks for are marked: declared, not fetched
+  const files = useMemo(() => measured?.files ?? [], [measured]);
   const counted = useMemo(() => files.filter((file) => !file.unused), [files]);
   const modules = useMemo(() => (measured ? pageModules(files, catalogById) : null), [measured, files, catalogById]);
   const sizes = useMemo(() => measured?.sizes ?? new Map<string, IFileSize>(), [measured]);
@@ -554,7 +585,11 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
                 data-test-id="page-modules-refresh"
                 data-tooltip="Read the page again"
                 aria-label="Read the page again"
-                onClick={() => setAsked((n) => n + 1)}>
+                onClick={() => {
+                  // the catalog may have grown (a deploy); the files never change
+                  catalogs.clear();
+                  setAsked((n) => n + 1);
+                }}>
           ↻
         </button>
         <button type="button"
