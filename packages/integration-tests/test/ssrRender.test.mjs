@@ -13,6 +13,7 @@ import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from '../../build/src/build.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
+import { editorId } from './harness/editorVersion.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const APP = '_ns_renderfx_t_component_n_main_v_0_0_1';
@@ -233,7 +234,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
   // only when the provider offers that entity: the URL shared with observers stays the honest
   // page, and a production distributive without the editor has nothing to attach even if asked.
   it('attaches the editor agent to an editable preview, and to nothing else', async () => {
-    const BRIDGE = '_ns_mosetta-editor_t_component_n_previewBridge_v_0_0_1';
+    const BRIDGE = editorId('component', 'previewBridge');
     const draft = { ...PAGE, id: 'prev' };
     contentSrv = http.createServer((req, res) => {
       if (new URL(req.url, 'http://x').pathname === '/content/pages/prev/drafts/draft-eight8.json') {

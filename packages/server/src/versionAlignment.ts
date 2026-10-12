@@ -114,12 +114,73 @@ function alignedCatalog(catalog: TCatalog, remap: ReadonlyMap<string, string>): 
   return made;
 }
 
+const MODULE_REFERENCE_RE = /^(_ns_(.+?)_t_[a-z][A-Za-z0-9]*_n_.+)_v_([A-Za-z0-9_]+)$/;
+
+/** each catalog's tools, led to their latest — computed once per catalog */
+const toolLeads = new WeakMap<TCatalog, (reference: unknown) => unknown>();
+
 /**
- * THE PAGE ALIGNED: its rule resolved against the packages its graphs name, written on the render
- * copy of its root (what the browser and the linker read), and the catalog its closure is computed
- * over, with the edges led by the rule. A page that needs no remap keeps its catalog as it is.
+ * TOOLS are always their latest (ADR-0046, ADR-0061): a block of an INTERNAL distribution — the
+ * editor's page root a page is rendered in (and so the server render's engine, its ssr facet), its
+ * fallback — is no content of the page, and the page names it at whatever version it was created
+ * with. `leadTool(reference)` answers the latest version of such a module the catalog has; any
+ * other reference — every content block — as it is.
  */
-export function alignPage<TDoc>(doc: TDoc, catalog: TCatalog, graph: TDependencyGraph = graphOf(catalog)): IAlignedPage<TDoc> {
+export function toolLeadOf(catalog: TCatalog): (reference: unknown) => unknown {
+  const known = toolLeads.get(catalog);
+  if (known) return known;
+  const tools = new Set<string>();
+  const latest = new Map<string, { version: string; id: string }>();
+  for (const [id, entity] of Object.entries(catalog)) {
+    const reference = (entity as { reference?: { type?: string; namespace?: string } }).reference;
+    if (reference?.type === 'distribution' && (entity as { internal?: unknown }).internal === true && reference.namespace) tools.add(reference.namespace);
+    const match = MODULE_REFERENCE_RE.exec(id);
+    if (!match || match[2] === 'package') continue;
+    const at = latest.get(match[1]);
+    if (!at || compareVersions(match[3], at.version) > 0) latest.set(match[1], { version: match[3], id });
+  }
+  const lead = (reference: unknown): unknown => {
+    if (typeof reference !== 'string' || !tools.size) return reference;
+    const match = MODULE_REFERENCE_RE.exec(reference);
+    // a facet the catalog does not list (an ssr engine) follows its component's latest
+    if (!match || !tools.has(match[2])) return reference;
+    const facet = /_t_([a-z][A-Za-z0-9]*)_n_/.exec(reference)?.[1];
+    const id = latest.get(match[1])?.id ?? (facet && facet !== 'component'
+      ? latest.get(match[1].replace(`_t_${facet}_n_`, '_t_component_n_'))?.id.replace('_t_component_n_', `_t_${facet}_n_`)
+      : undefined);
+    return id ?? reference;
+  };
+  toolLeads.set(catalog, lead);
+  return lead;
+}
+
+/** the document with its tools — the root, its fallback, any tool block — at their latest */
+export function withLatestTools<TDoc>(doc: TDoc, catalog: TCatalog): TDoc {
+  const lead = toolLeadOf(catalog);
+  let changed = false;
+  const visit = (node: Record<string, unknown>): Record<string, unknown> => {
+    const reference = lead(node.reference);
+    const fallback = 'fallback' in node ? lead(node.fallback) : undefined;
+    const children = Array.isArray(node.children) ? (node.children as Record<string, unknown>[]).map(visit) : undefined;
+    const same = reference === node.reference && fallback === node.fallback
+      && (!children || children.every((child, i) => child === (node.children as unknown[])[i]));
+    if (same) return node;
+    changed = true;
+    return { ...node, reference, ...('fallback' in node ? { fallback } : {}), ...(children ? { children } : {}) };
+  };
+  const led = visit(doc as unknown as Record<string, unknown>);
+  return changed ? led as unknown as TDoc : doc;
+}
+
+/**
+ * THE PAGE ALIGNED: its tools at their latest, its rule resolved against the packages its graphs
+ * name, written on the render copy of its root (what the browser and the linker read), and the
+ * catalog its closure is computed over, with the edges led by the rule. A page that needs no remap
+ * keeps its catalog as it is.
+ */
+export function alignPage<TDoc>(given: TDoc, catalog: TCatalog, graph: TDependencyGraph = graphOf(catalog)): IAlignedPage<TDoc> {
+  // the tools first: what they are at decides which packages the page's graphs name
+  const doc = withLatestTools(given, catalog);
   const page = doc as unknown as IVersioned;
   const packages = Object.keys(catalogSlice(doc, catalog)).filter((id) => parseDependencyFullId(id) !== null);
   const { shared, remap } = resolveRule(page.settings?.versions?.shared, packages);

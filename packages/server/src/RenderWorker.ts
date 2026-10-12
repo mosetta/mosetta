@@ -13,13 +13,14 @@ import {
   UNIVERSAL_GLUE_SOURCE,
 } from '@mosetta/router/core';
 import { artifactPath, closureHash, ssrFullIdOf } from './router/closure';
-import { ACTION_ROUTE_PREFIX, actionInstruction, CACHE_KEY_PARAM, defaultEngineOf, disabledDistributionsOf, normalizedSiteUrl, rootsOf, RootsUnreadable, SITE_PREFIX, SITE_PREVIEW_PREFIX, siteInstruction, siteSet } from './siteComposition';
+import { ACTION_ROUTE_PREFIX, actionInstruction, CACHE_KEY_PARAM, defaultEngineOf, disabledDistributionsOf, normalizedSiteUrl, rootsAtLatestTools, rootsOf, RootsUnreadable, SITE_PREFIX, SITE_PREVIEW_PREFIX, siteInstruction, siteSet } from './siteComposition';
+import { toolLeadOf } from './versionAlignment';
 import type { ICatalogSnapshot } from './siteComposition';
 
 // the header a host names a project's disconnected distributions in (ADR-0059) — read per request
 export { DISABLED_DISTRIBUTIONS_HEADER } from './siteComposition';
 import { catalogOf, graphOf } from './scriptEntries';
-import type { ICatalogEntity } from './scriptEntries';
+import type { ICatalogEntity, TCatalog } from './scriptEntries';
 import type { IRootsFile } from '@mosetta/content/roots';
 import { versionedUrl } from '@mosetta/runtime/resolver';
 import { ignoredQueryOf } from '@mosetta/content/queryPolicy';
@@ -665,9 +666,11 @@ export class RenderWorker {
     url: URL,
     disabled: readonly string[] = [],
   ): Promise<IIsolateInstruction | Response> {
-    const [snap, roots] = await Promise.all([this.catalogFor(manager, selector, epoch), this.rootsFor(manager, selector, generation)]);
-    if (!roots) return text(503, 'mosetta runner: the content store did not answer — try again');
-    const chosen = engine ?? defaultEngineOf(roots) ?? (preview ? await this.previewEngine(manager, url) : null);
+    const [snap, written] = await Promise.all([this.catalogFor(manager, selector, epoch), this.rootsFor(manager, selector, generation)]);
+    if (!written) return text(503, 'mosetta runner: the content store did not answer — try again');
+    // the pages' tools at their latest: the engine is the newest editor's, whatever root a page names
+    const roots = rootsAtLatestTools(written, snap.catalog);
+    const chosen = engine ?? defaultEngineOf(roots) ?? (preview ? await this.previewEngine(manager, url, snap.catalog) : null);
     if (!chosen) return text(404, 'mosetta runner: nothing is published here');
     return siteInstruction({ engine: chosen, preview, set: siteSet(roots, snap, chosen, disabled), registry, snap, disabled });
   }
@@ -761,7 +764,7 @@ export class RenderWorker {
   }
 
   /** the engine of a previewed draft's own root (a project with nothing published names none) */
-  private async previewEngine(manager: ProviderManager, url: URL): Promise<string | null> {
+  private async previewEngine(manager: ProviderManager, url: URL, catalog: TCatalog): Promise<string | null> {
     const target = parsePreviewToken(url.searchParams.get('previewToken') ?? '');
     const get = manager.pick('content', 'get');
     if (!target || !get) return null;
@@ -769,7 +772,7 @@ export class RenderWorker {
       const res = await get.get(previewDocPath(target));
       if (!res.ok) return null;
       const doc = (await res.json()) as { reference?: unknown; root?: { reference?: unknown } };
-      return ssrFullIdOf(target.kind === 'prefabs' ? doc.root?.reference : doc.reference);
+      return ssrFullIdOf(toolLeadOf(catalog)(target.kind === 'prefabs' ? doc.root?.reference : doc.reference));
     } catch {
       return null;
     }

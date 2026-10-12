@@ -13,13 +13,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { freePort } from './harness/freePort.mjs';
 import { startDev } from '../../cli/src/dev.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
+import { editorId } from './harness/editorVersion.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'editorapp');
-const FULL = '_ns_mosetta-editor_t_server_n_content_v_0_0_1';
+const FULL = editorId('server', 'content');
 
-const APP_REF = '_ns_mosetta-editor_t_component_n_page_v_0_0_1';
-const CMP_REF = '_ns_mosetta-editor_t_component_n_treeView_v_0_0_1';
+const APP_REF = editorId('component', 'page');
+const CMP_REF = editorId('component', 'treeView');
 const UNKNOWN_REF = '_ns_nowhere_t_component_n_ghost_v_9_9_9';
 
 describe('editor content API e2e (real workerd)', () => {
@@ -77,16 +78,16 @@ describe('editor content API e2e (real workerd)', () => {
     // hasEditor=true; modules without a facet (the canvas — the preview-recursion breaker,
     // deliberately unpreviewable) stay false
     const byFull = new Map(catalog.components.map((c) => [c.id, c]));
-    expect(byFull.get('_ns_mosetta-editor_t_component_n_canvas_v_0_0_1')?.hasEditor,
+    expect(byFull.get(editorId('component', 'canvas'))?.hasEditor,
       'no editor facet (canvas) → hasEditor=false').toBe(false);
     // the build stamps the tooling's own blocks off the definer they imported: the editor's
     // panels are `internal` (the picker leaves them out), a page root is `isRoot`, a plain block
     // carries neither (absent, not false)
-    expect(byFull.get('_ns_mosetta-editor_t_component_n_canvas_v_0_0_1')?.internal,
+    expect(byFull.get(editorId('component', 'canvas'))?.internal,
       'markInternalModule → internal').toBe(true);
-    expect(byFull.get('_ns_mosetta-editor_t_component_n_hostFallback_v_0_0_1')?.internal,
+    expect(byFull.get(editorId('component', 'hostFallback'))?.internal,
       'a marked fallback module → internal too').toBe(true);
-    expect(byFull.get('_ns_mosetta-editor_t_component_n_page_v_0_0_1')?.isRoot,
+    expect(byFull.get(editorId('component', 'page'))?.isRoot,
       'defineRootComponentModule → isRoot').toBe(true);
     expect('internal' in byFull.get('_ns_mosetta-ui_t_component_n_heading_v_0_0_1'),
       'a plain block is not marked').toBe(false);
@@ -95,7 +96,7 @@ describe('editor content API e2e (real workerd)', () => {
     expect(uiHeading.hasEditor, 'editor facet shipped → hasEditor=true (pairing positive)').toBe(true);
     const scripts = await ok('listComponents', { types: ['script'] });
     expect(
-      scripts.components.some((c) => c.id === '_ns_mosetta-editor_t_script_n_page_v_0_0_1'),
+      scripts.components.some((c) => c.id === editorId('script', 'page')),
       'type filter works (script facets — the app type is gone)',
     ).toBe(true);
   });

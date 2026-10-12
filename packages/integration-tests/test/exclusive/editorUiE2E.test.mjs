@@ -16,10 +16,16 @@ import { createModuleLoader } from '@mosetta/runtime/module-loader';
 import { freePort } from '../harness/freePort.mjs';
 import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
+import { editorId } from '../harness/editorVersion.mjs';
+import { withLatestTools } from '../../../server/src/versionAlignment';
+import { catalogOf } from '../../../server/src/scriptEntries';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..', 'fixtures', 'editorapp');
 const distro = path.join(root, 'dist', 'public');
+
+/** the page as the server hands it over: its tools (the editor's root and shell) at their latest */
+const asServed = (page) => withLatestTools(page, catalogOf(JSON.parse(fs.readFileSync(path.join(distro, 'modules.json'), 'utf8'))));
 const require = createRequire(import.meta.url);
 
 describe('editor UI e2e (browser → useServerAction → workerd → provider → disk)', () => {
@@ -65,7 +71,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
       reference: '_ns_editorapp_t_component_n_main_v_0_0_1',
       pattern: '/seed',
       fallback: '_ns_editorapp_t_component_n_fallback_v_0_0_1',
-      children: [{ id: marker, reference: '_ns_mosetta-editor_t_component_n_treeView_v_0_0_1', children: [] }],
+      children: [{ id: marker, reference: editorId('component', 'treeView'), children: [] }],
     });
     fs.mkdirSync(path.join(contentRoot, 'pages', 'seed', 'versions'), { recursive: true });
     fs.mkdirSync(path.join(contentRoot, 'pages', 'seed', 'drafts'), { recursive: true });
@@ -89,7 +95,8 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
       nodeFetch(typeof input === 'string' && input.startsWith('/') ? `${WORKER_ORIGIN}${input}` : input, init);
 
     // the dev workbench page (devOnly) — main.app root with the workbench shell
-    const page = JSON.parse(fs.readFileSync(path.join(distro, 'pages', 'draft.json'), 'utf8'));
+    // mounted here, past the server: led the way the server leads it (versionAlignment.ts)
+    const page = asServed(JSON.parse(fs.readFileSync(path.join(distro, 'pages', 'draft.json'), 'utf8')));
 
     dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
       url: `${WORKER_ORIGIN}/draft`,
@@ -169,12 +176,12 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     const select = rootEl.querySelector('[data-test-id="settings-root-select"]');
     const roots = [...select.querySelectorAll('option')].map((el) => el.value);
     expect(roots.includes('_ns_editorapp_t_component_n_main_v_0_0_1'), 'the app\'s own root, stamped by the build').toBe(true);
-    expect(roots.includes('_ns_mosetta-editor_t_component_n_page_v_0_0_1'), 'and the editor\'s generic page root').toBe(true);
+    expect(roots.includes(editorId('component', 'page')), 'and the editor\'s generic page root').toBe(true);
     expect(select.value, 'the app\'s own root is the default').toBe('_ns_editorapp_t_component_n_main_v_0_0_1');
     // and it can be swapped — the children stay, the step is undoable
-    Object.getOwnPropertyDescriptor(dom.window.HTMLSelectElement.prototype, 'value').set.call(select, '_ns_mosetta-editor_t_component_n_page_v_0_0_1');
+    Object.getOwnPropertyDescriptor(dom.window.HTMLSelectElement.prototype, 'value').set.call(select, editorId('component', 'page'));
     select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
-    await until('the draft\'s root changed', () => rootEl.querySelector('[data-test-id="settings-root-select"]')?.value === '_ns_mosetta-editor_t_component_n_page_v_0_0_1');
+    await until('the draft\'s root changed', () => rootEl.querySelector('[data-test-id="settings-root-select"]')?.value === editorId('component', 'page'));
     click(rootEl.querySelector('[data-test-id="workbench-nav-pages"]'));
     await until('back on the list', () => rootEl.querySelector('[data-test-id="workbench"]').getAttribute('data-view') === 'list');
   });

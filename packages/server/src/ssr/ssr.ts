@@ -702,9 +702,10 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         if (env.PREVIEW === true) {
           const preview = await readPreview(new ProviderHandle(contentProvider));
           if (preview instanceof Response) return preview;
-          const handOver = otherEngine(preview.doc);
-          if (handOver) return handOver;
+          // the engine by the root at its latest (a tool) — the same one the runner chose by
           const view = aligned(preview.doc);
+          const handOver = otherEngine(view.doc);
+          if (handOver) return handOver;
           const link = linkOrAsk(view);
           if (link instanceof Response) return link;
           return renderPreview({ view, route: preview.route, languages: preview.languages }, link);
@@ -750,9 +751,9 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         }
         const page = await sitePage(repo, base, resolved.route.name, resolved.route.rev, generation !== null, env?.DISABLED_NAMESPACES ?? []);
         if (!page) return new Response(`site: page ${resolved.route.name}/${resolved.route.rev} not found`, { status: 404 });
-        const handOver = otherEngine(page);
-        if (handOver) return handOver;
         const view = aligned(page);
+        const handOver = otherEngine(view.doc);
+        if (handOver) return handOver;
         const link = linkOrAsk(view);
         if (link instanceof Response) return link;
         return renderLive(view, languages, link, partial);

@@ -13,6 +13,7 @@ import { startDev } from '../../cli/src/dev.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { freePort } from './harness/freePort.mjs';
 import { signedFetch } from './harness/sign.mjs';
+import { editorId } from './harness/editorVersion.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'editorapp');
@@ -22,7 +23,7 @@ const FALLBACK = '_ns_editorapp_t_component_n_fallback_v_0_0_1';
 const HEADING = '_ns_mosetta-ui_t_component_n_heading_v_0_0_1';
 const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
 const OUTLET = '_ns_mosetta-ui_t_component_n_outlet_v_0_0_1';
-const EDITOR_ROOT = '_ns_mosetta-editor_t_component_n_page_v_0_0_1';
+const EDITOR_ROOT = editorId('component', 'page');
 const VERSIONS = { shared: { react: { singleton: true }, 'react-dom': { singleton: true }, scheduler: { singleton: true }, '@mosetta/di': { singleton: true }, '@mosetta/runtime': { singleton: true } } };
 
 function publish(contentRoot, kind, name, doc) {

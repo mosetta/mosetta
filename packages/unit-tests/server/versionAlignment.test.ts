@@ -1,9 +1,10 @@
 // THE FRAMEWORK ON A PAGE (ADR-0061): one copy of each `@mosetta/*` package, at the highest version
 // any graph of the page names — unless the page's own rule says another.
 import { describe, expect, it } from 'vitest';
-import { alignPage, resolveRule } from '../../server/src/versionAlignment';
+import { alignPage, resolveRule, withLatestTools } from '../../server/src/versionAlignment';
 import { catalogOf, catalogSlice, collectBrowserBoot } from '../../server/src/scriptEntries';
 import { resolveClosure } from '../../server/src/router/closure';
+import { defaultEngineOf, rootsAtLatestTools } from '../../server/src/siteComposition';
 
 const pkg = (name: string, version: string) => `_ns_package_t_package_n_${name}_v_${version}`;
 const DI1 = pkg('a_mosetta_di', '0_0_1');
@@ -74,5 +75,38 @@ describe('the framework on a page', () => {
     const pinned = resolveRule({ '@mosetta/di': { singleton: true, version: '0.0.1' } }, [DI1, DI2]);
     expect(pinned.shared['@mosetta/di']).toEqual({ singleton: true, version: '0.0.1' });
     expect(pinned.remap.get(DI2), 'pinned down by the page').toBe(DI1);
+  });
+});
+
+describe('tools are always their latest', () => {
+  const tools = catalogOf([
+    { id: '_ns_mosetta-editor_t_distribution_n_mosetta-editor_v_0_0_1', reference: { type: 'distribution', namespace: 'mosetta-editor' }, internal: true },
+    { id: '_ns_mosetta-editor_t_component_n_page_v_0_0_1', dependencies: [] },
+    { id: '_ns_mosetta-editor_t_component_n_page_v_0_0_2', dependencies: [] },
+    { id: '_ns_mosetta-editor_t_component_n_hostFallback_v_0_0_2', dependencies: [] },
+    { id: '_ns_kit_t_component_n_button_v_0_0_1', dependencies: [] },
+    { id: '_ns_kit_t_component_n_button_v_0_0_2', dependencies: [] },
+  ]);
+
+  it('the editor\'s page root and fallback at the latest the catalog has; content blocks keep their version', () => {
+    const doc = {
+      id: 'home',
+      reference: '_ns_mosetta-editor_t_component_n_page_v_0_0_1',
+      fallback: '_ns_mosetta-editor_t_component_n_hostFallback_v_0_0_1',
+      children: [{ id: 'b', reference: '_ns_kit_t_component_n_button_v_0_0_1', children: [] }],
+    };
+    const led = withLatestTools(doc, tools);
+    expect(led.reference).toBe('_ns_mosetta-editor_t_component_n_page_v_0_0_2');
+    expect(led.fallback, 'even a version no longer in the catalog').toBe('_ns_mosetta-editor_t_component_n_hostFallback_v_0_0_2');
+    expect(led.children[0], 'a content block, exactly as placed').toBe(doc.children[0]);
+    expect(withLatestTools(led, tools), 'already at the latest: the very document').toBe(led);
+  });
+
+  it('the runner picks the site\'s engine by the root at its latest — the newest editor renders every page', () => {
+    const roots = { v: 1 as const, pages: { home: { root: '_ns_mosetta-editor_t_component_n_page_v_0_0_1', refs: ['_ns_mosetta-editor_t_component_n_page_v_0_0_1', '_ns_kit_t_component_n_button_v_0_0_1'] } }, prefabs: {} };
+    const led = rootsAtLatestTools(roots, tools);
+    expect(led.pages.home.root).toBe('_ns_mosetta-editor_t_component_n_page_v_0_0_2');
+    expect(led.pages.home.refs).toEqual(['_ns_mosetta-editor_t_component_n_page_v_0_0_2', '_ns_kit_t_component_n_button_v_0_0_1']);
+    expect(defaultEngineOf(led)).toBe('_ns_mosetta-editor_t_ssr_n_page_v_0_0_2');
   });
 });

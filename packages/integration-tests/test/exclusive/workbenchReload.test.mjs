@@ -18,10 +18,13 @@ import { createModuleLoader } from '@mosetta/runtime/module-loader';
 import { freePort } from '../harness/freePort.mjs';
 import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
+import { withLatestTools } from '../../../server/src/versionAlignment';
+import { catalogOf } from '../../../server/src/scriptEntries';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..', 'fixtures', 'editorapp');
 const distro = path.join(root, 'dist', 'public');
+const asServed = (page) => withLatestTools(page, catalogOf(JSON.parse(fs.readFileSync(path.join(distro, 'modules.json'), 'utf8'))));
 const require = createRequire(import.meta.url);
 const HOLDER = '__mosettaModules__';
 
@@ -69,7 +72,7 @@ describe('workbench reload (open canvases survive it)', () => {
   function pageFor(pathname) {
     const [, , kind, name] = pathname.split('/');
     const file = name ? 'draftEditor' : kind ? 'draftList' : 'draft';
-    return JSON.parse(fs.readFileSync(path.join(distro, 'pages', `${file}.json`), 'utf8'));
+    return asServed(JSON.parse(fs.readFileSync(path.join(distro, 'pages', `${file}.json`), 'utf8')));
   }
 
   async function mountWorkbench() {
@@ -114,7 +117,7 @@ describe('workbench reload (open canvases survive it)', () => {
     globalThis.fetch = (input, init) =>
       nodeFetch(typeof input === 'string' && input.startsWith('/') ? `${WORKER_ORIGIN}${input}` : input, init);
 
-    page = JSON.parse(fs.readFileSync(path.join(distro, 'pages', 'draft.json'), 'utf8'));
+    page = asServed(JSON.parse(fs.readFileSync(path.join(distro, 'pages', 'draft.json'), 'utf8')));
     dom = new JSDOM('<!doctype html><html><body></body></html>', {
       url: `${WORKER_ORIGIN}/draft`,
       pretendToBeVisual: true,

@@ -9,13 +9,14 @@ import type { IProvider } from '@mosetta/provider';
 import { CATALOG_MODULE, CATALOG_MODULE_ENV, ISOLATE_ENTRY_MODULE } from '@mosetta/router/core';
 import type { IIsolateInstruction, IModuleRef } from '@mosetta/router/core';
 import { EMPTY_ROOTS, parseRoots, referencesOfRoots, ROOTS_PATH, rootsEntryOf, withRootsEntry } from '@mosetta/content/roots';
-import type { IRootsFile } from '@mosetta/content/roots';
+import type { IRootsEntry, IRootsFile } from '@mosetta/content/roots';
 import { parsePublishedKey, PUBLISHED_PREFIX } from '@mosetta/content/paths';
 import { isIgnoredQuery } from '@mosetta/content/queryPolicy';
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
 import { artifactPath, closureHash, isCssEntityId, isRuntimeSubstitutedId, resolveClosure, ssrFullIdOf } from './router/closure';
 import type { TDependencyGraph } from './router/closure';
 import type { ICatalogEntity, TCatalog } from './scriptEntries';
+import { toolLeadOf } from './versionAlignment';
 
 /** the live site of a project: every page, one isolate per engine and set */
 export const SITE_PREFIX = 'site:';
@@ -143,6 +144,21 @@ export async function rootsOf(source: IRootsSource): Promise<IRootsFile> {
     else await res.body?.cancel();
   }
   return file;
+}
+
+/**
+ * The roots file with its TOOLS at their latest (versionAlignment.ts): a page's root is the editor's
+ * page block at whatever version it was created with, and the site renders it — and picks its
+ * engine — at the latest the catalog has, like every other tool. Content references stay.
+ */
+export function rootsAtLatestTools(roots: IRootsFile, catalog: TCatalog): IRootsFile {
+  const lead = toolLeadOf(catalog);
+  const entries = (of: Readonly<Record<string, IRootsEntry>>) => Object.fromEntries(Object.entries(of).map(([name, entry]) => [name, {
+    ...entry,
+    ...(entry.root ? { root: lead(entry.root) as string } : {}),
+    refs: entry.refs.map((ref) => lead(ref) as string),
+  }]));
+  return { ...roots, pages: entries(roots.pages), prefabs: entries(roots.prefabs) };
 }
 
 /** the engine of the site: the ssr facet of the root most of the published pages use */

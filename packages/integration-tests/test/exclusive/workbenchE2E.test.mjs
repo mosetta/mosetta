@@ -24,10 +24,16 @@ import { createModuleLoader } from '@mosetta/runtime/module-loader';
 import { freePort } from '../harness/freePort.mjs';
 import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
+import { editorId } from '../harness/editorVersion.mjs';
+import { withLatestTools } from '../../../server/src/versionAlignment';
+import { catalogOf } from '../../../server/src/scriptEntries';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..', 'fixtures', 'editorapp');
 const distro = path.join(root, 'dist', 'public');
+
+/** the page as the server hands it over: its tools (the editor's root and shell) at their latest */
+const asServed = (page) => withLatestTools(page, catalogOf(JSON.parse(fs.readFileSync(path.join(distro, 'modules.json'), 'utf8'))));
 const require = createRequire(import.meta.url);
 const HEADING = '_ns_mosetta-ui_t_component_n_heading_v_0_0_1';
 const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
@@ -196,7 +202,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     globalThis.fetch = (input, init) =>
       nodeFetch(typeof input === 'string' && input.startsWith('/') ? `${WORKER_ORIGIN}${input}` : input, init);
 
-    page = JSON.parse(fs.readFileSync(path.join(distro, 'pages', 'draft.json'), 'utf8'));
+    // mounted here, past the server: led the way the server leads it (versionAlignment.ts)
+    page = asServed(JSON.parse(fs.readFileSync(path.join(distro, 'pages', 'draft.json'), 'utf8')));
     assert.ok(JSON.stringify(page).includes('_t_component_n_workbench_'), 'the fixture page holds the workbench shell');
 
     dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -408,7 +415,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // matched in parts: jsdom's selector engine does not handle "&" inside an exact attribute match
     await until('canvas shows the preview iframe', () =>
       q(`[data-canvas="sandbox"] iframe[data-preview-src^="/sandbox?previewToken=sandbox.${draftId}"]`
-        + '[data-preview-src$="editorBridge=_ns_mosetta-editor_t_component_n_previewBridge_v_0_0_1"]') !== null);
+        + `[data-preview-src$="editorBridge=${editorId('component', 'previewBridge')}"]`) !== null);
     // and the pointer-transparent overlay it draws selection on, still empty (no agent report yet)
     expect(q('[data-canvas="sandbox"] .canvas-view__overlay'), 'selection overlay layer present').toBeTruthy();
   });
@@ -610,7 +617,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(bubble().getAttribute('data-component-preview')).toBe(HEADING);
     // …and it is inside a scope host of the module that shows it: a module's css is scoped to its
     // class, and markup portalled onto the body would otherwise arrive with no styles at all
-    expect(bubble().closest('._ns_mosetta-editor_t_component_n_canvas_v_0_0_1'),
+    expect(bubble().closest(`.${editorId('component', 'canvas')}`),
       'the portal carries the module scope its css is written against').toBeTruthy();
 
     // the SAME application serves the next row — the tree is handed over, not mounted again
@@ -644,11 +651,11 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       'a fallback IS ui like any other, and stays').toBeTruthy();
     // the tooling's own blocks (markInternalModule — the editor's panels and its fallback) stay
     // out too, whatever definer made them
-    expect(inPicker('[data-component="_ns_mosetta-editor_t_component_n_canvas_v_0_0_1"]'),
+    expect(inPicker(`[data-component="${editorId('component', 'canvas')}"]`),
       'the editor\'s canvas is no block to place').toBeNull();
-    expect(inPicker('[data-component="_ns_mosetta-editor_t_component_n_workbench_v_0_0_1"]'),
+    expect(inPicker(`[data-component="${editorId('component', 'workbench')}"]`),
       'nor is the workbench shell').toBeNull();
-    expect(inPicker('[data-component="_ns_mosetta-editor_t_component_n_hostFallback_v_0_0_1"]'),
+    expect(inPicker(`[data-component="${editorId('component', 'hostFallback')}"]`),
       'nor is the editor\'s own fallback — a marked fallback stays out like a marked component').toBeNull();
     await closePicker();
   });
@@ -1624,7 +1631,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       id: 'meta',
       reference: page.reference,
       pattern: '/meta',
-      children: [{ id: 'meta-shell', reference: '_ns_mosetta-editor_t_component_n_workbench_v_0_0_1', children: [] }],
+      children: [{ id: 'meta-shell', reference: editorId('component', 'workbench'), children: [] }],
     } });
     await until('the shell stands as a stub inside the preview', () => previewRootEl.querySelector('[data-workbench-preview-stub]') !== null);
     expect(previewRootEl.querySelectorAll('iframe').length, 'no nested preview iframe').toBe(0);
