@@ -2,7 +2,7 @@
 // what each module asked for against what the page loads, the sums and the page's rules.
 import { describe, expect, it } from 'vitest';
 import {
-  BUILT_IN_RULES, describeRule, formatBytes, markUnusedFonts, packageNameOf, pageModules, pageRulesOf, readFontFaces, readServedPage, readStylesheet, versionsOf, weightOf, withRule,
+  BUILT_IN_RULES, describeRule, formatBytes, markUnusedFonts, nextOrder, ordered, packageNameOf, pageModules, pageRulesOf, shareHue, readFontFaces, readServedPage, readStylesheet, versionsOf, weightOf, withRule,
 } from '../../editor/modules/pageModules/servedPage';
 import type { ICatalogItem, IFileSize } from '../../editor/modules/pageModules/servedPage';
 import { DEFAULT_SHARED } from '../../server/src/versionAlignment';
@@ -144,6 +144,35 @@ describe('the sums', () => {
 
   it('bytes as people read them', () => {
     expect([formatBytes(650), formatBytes(4300), formatBytes(342812), formatBytes(5 * 1024 * 1024)]).toEqual(['650 B', '4.2 KB', '335 KB', '5.0 MB']);
+  });
+});
+
+describe('the order and the bars', () => {
+  const rows = [
+    { name: 'react-dom', weight: { count: 2, bytes: 177000, gzip: 56000 } },
+    { name: '@mosetta/ui', weight: { count: 4, bytes: 23900, gzip: 8600 } },
+    { name: 'Theme', weight: { count: 1, bytes: 7600, gzip: 9000 } },
+    { name: 'outlet', weight: { count: 1, bytes: 967, gzip: null } },
+  ];
+  const names = (order: Parameters<typeof ordered>[1]) => ordered(rows, order, (r) => r.name, (r) => r.weight).map((r) => r.name);
+
+  it('a column orders its own way first, a second click the other way', () => {
+    expect(nextOrder(null, 'size')).toEqual({ by: 'size', descending: true });
+    expect(nextOrder(null, 'name')).toEqual({ by: 'name', descending: false });
+    expect(nextOrder({ by: 'size', descending: true }, 'size')).toEqual({ by: 'size', descending: false });
+    expect(nextOrder({ by: 'size', descending: false }, 'name')).toEqual({ by: 'name', descending: false });
+  });
+
+  it('by name regardless of case and scope sign, by size, by gzip (bytes where none); no order keeps the page\'s', () => {
+    expect(names(null)).toEqual(['react-dom', '@mosetta/ui', 'Theme', 'outlet']);
+    expect(names({ by: 'name', descending: false })).toEqual(['@mosetta/ui', 'outlet', 'react-dom', 'Theme']);
+    expect(names({ by: 'size', descending: true })).toEqual(['react-dom', '@mosetta/ui', 'Theme', 'outlet']);
+    expect(names({ by: 'size', descending: false })).toEqual(['outlet', 'Theme', '@mosetta/ui', 'react-dom']);
+    expect(names({ by: 'gzip', descending: true })).toEqual(['react-dom', 'Theme', '@mosetta/ui', 'outlet']);
+  });
+
+  it('the bar goes from green to red as the share grows, red from a third of the page', () => {
+    expect([shareHue(0), shareHue(0.165), shareHue(0.33), shareHue(0.9), shareHue(-1)]).toEqual([120, 60, 0, 0, 120]);
   });
 });
 

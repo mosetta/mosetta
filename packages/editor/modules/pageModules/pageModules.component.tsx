@@ -5,6 +5,8 @@
 // entries) and theirs; a module opened, its dependencies, the ones a rule took over crossed out —
 // and a dependency opens the same way, into its own. Then the page's images and fonts. At the foot,
 // the first visit and the repeat one, each opening into its kinds. Above, the page's version rules.
+// Every level orders by the column clicked (name, size, gzip); behind each row a bar shows the share
+// of the first visit it weighs — green for a crumb, red for a third of the page.
 //
 // Sizes are what the files weigh as fetched (from the browser's cache — the canvas fetched them);
 // gzip is a real gzip made here, for text only: images and fonts are compressed already.
@@ -15,9 +17,9 @@ import type { CSSProperties, ReactNode } from 'react';
 import { CANVAS_TOOL_TOKEN } from '../canvas/canvasTools';
 import type { ICanvasToolContext } from '../canvas/canvasTools';
 import {
-  addWeights, BUILT_IN_RULES, describeRule, formatBytes, isText, markUnusedFonts, pageModules, pageRulesOf, readFontFaces, readServedPage, readStylesheet, versionsOf, weightOf, withRule,
+  addWeights, BUILT_IN_RULES, describeRule, formatBytes, isText, markUnusedFonts, nextOrder, ordered, pageModules, pageRulesOf, shareHue, readFontFaces, readServedPage, readStylesheet, versionsOf, weightOf, withRule,
 } from './servedPage';
-import type { ICatalogItem, IDependencyEdge, IFileSize, IFontFace, IModuleRow, IPackageGroup, IServedFile, IWeight, TFileKind } from './servedPage';
+import type { ICatalogItem, IDependencyEdge, IFileSize, IFontFace, IModuleRow, IOrder, IPackageGroup, IServedFile, IWeight, TFileKind } from './servedPage';
 import './pageModules.css';
 
 interface IMeasured {
@@ -135,7 +137,7 @@ const ChevronIcon = (
  * One line of the tree — its chevron (when it opens), what it is, what it weighs — and, open, what
  * is under it. `open` null: nothing to open.
  */
-function TreeRow({ depth, open, onToggle, name, meta, weight, weightTestId, quiet, testId, data, children }: {
+function TreeRow({ depth, open, onToggle, name, meta, weight, weightTestId, share, quiet, testId, data, children }: {
   depth: number;
   open: boolean | null;
   onToggle?: () => void;
@@ -143,6 +145,8 @@ function TreeRow({ depth, open, onToggle, name, meta, weight, weightTestId, quie
   meta?: ReactNode;
   weight?: IWeight;
   weightTestId?: string;
+  /** the share of the first visit it weighs — the bar behind the row; none: no bar */
+  share?: number;
   quiet?: boolean;
   testId?: string;
   data?: Record<string, string | undefined>;
@@ -152,8 +156,11 @@ function TreeRow({ depth, open, onToggle, name, meta, weight, weightTestId, quie
     <div className={`page-modules__node${quiet ? ' page-modules__node--quiet' : ''}`}
          data-test-id={testId}
          {...data}>
-      <div className="page-modules__line"
-           style={{ '--depth': depth } as CSSProperties}
+      <div className={`page-modules__line${share === undefined ? '' : ' page-modules__line--bar'}`}
+           style={{
+             '--depth': depth,
+             ...(share === undefined ? {} : { '--share': `${Math.min(100, share * 100).toFixed(2)}%`, '--hue': shareHue(share) }),
+           } as CSSProperties}
            onClick={open === null ? undefined : onToggle}>
         {open === null ? <span className="page-modules__opener page-modules__opener--none" /> : (
           <button type="button"
@@ -183,9 +190,14 @@ function TreeRow({ depth, open, onToggle, name, meta, weight, weightTestId, quie
 interface ITree {
   readonly byId: ReadonlyMap<string, IModuleRow>;
   readonly sizes: ReadonlyMap<string, IFileSize>;
+  readonly order: IOrder | null;
   isOpen(key: string): boolean;
   toggle(key: string): void;
+  /** the share of the first visit a weight is */
+  shareOf(weight: IWeight): number;
 }
+
+const NOTHING: IWeight = { count: 0, bytes: 0, gzip: 0 };
 
 const kindsOf = (files: readonly IServedFile[]): string => [...new Set(files.map((file) => KIND_LABELS[file.kind].toLowerCase()))].join(' + ');
 
@@ -203,6 +215,14 @@ function VersionOf({ edge }: { edge: IDependencyEdge }) {
   );
 }
 
+/** a module's edges in the tree's order — weighed by what loads for each */
+function edgesInOrder(edges: readonly IDependencyEdge[], tree: ITree): IDependencyEdge[] {
+  return ordered(edges, tree.order, (edge) => edge.label, (edge) => {
+    const target = edge.loadedId ? tree.byId.get(edge.loadedId) : undefined;
+    return target ? weightOf(target.files, tree.sizes) : NOTHING;
+  });
+}
+
 /** a dependency: what it asked for and what loads; opened, the dependencies of what loads */
 function DependencyNode({ edge, depth, path, ancestors, tree }: { edge: IDependencyEdge; depth: number; path: string; ancestors: readonly string[]; tree: ITree }) {
   const target = edge.loadedId ? tree.byId.get(edge.loadedId) : undefined;
@@ -210,21 +230,23 @@ function DependencyNode({ edge, depth, path, ancestors, tree }: { edge: IDepende
   // a dependency already open above leads in a circle — it does not open again
   const openable = Boolean(target && target.dependencies.length && !ancestors.includes(target.id));
   const open = openable ? tree.isOpen(key) : null;
+  const weight = target ? weightOf(target.files, tree.sizes) : undefined;
   return (
     <TreeRow depth={depth}
              open={open}
              onToggle={() => tree.toggle(key)}
              name={edge.label}
              meta={<VersionOf edge={edge} />}
-             weight={target ? weightOf(target.files, tree.sizes) : undefined}
+             weight={weight}
+             share={weight ? tree.shareOf(weight) : undefined}
              testId="page-modules-dep"
              data={{ 'data-dep': edge.label, 'data-crossed': edge.crossed ? '' : undefined, 'data-lower': edge.lower ? '' : undefined }}>
-      {target?.dependencies.map((next) => <DependencyNode key={next.id}
-                                                          edge={next}
-                                                          depth={depth + 1}
-                                                          path={key}
-                                                          ancestors={[...ancestors, target.id]}
-                                                          tree={tree} />)}
+      {target && open ? edgesInOrder(target.dependencies, tree).map((next) => <DependencyNode key={next.id}
+                                                                                              edge={next}
+                                                                                              depth={depth + 1}
+                                                                                              path={key}
+                                                                                              ancestors={[...ancestors, target.id]}
+                                                                                              tree={tree} />) : null}
     </TreeRow>
   );
 }
@@ -232,21 +254,24 @@ function DependencyNode({ edge, depth, path, ancestors, tree }: { edge: IDepende
 /** a module of a package: a block, an entry; opened, its dependencies */
 function ModuleNode({ row, tree }: { row: IModuleRow; tree: ITree }) {
   const key = `m|${row.id}`;
+  const open = row.dependencies.length ? tree.isOpen(key) : null;
+  const weight = weightOf(row.files, tree.sizes);
   return (
     <TreeRow depth={1}
-             open={row.dependencies.length ? tree.isOpen(key) : null}
+             open={open}
              onToggle={() => tree.toggle(key)}
              name={row.title}
              meta={kindsOf(row.files)}
-             weight={weightOf(row.files, tree.sizes)}
+             weight={weight}
+             share={tree.shareOf(weight)}
              testId="page-modules-module"
              data={{ 'data-module': row.id, 'data-kind': row.kind }}>
-      {row.dependencies.map((edge) => <DependencyNode key={edge.id}
-                                                      edge={edge}
-                                                      depth={2}
-                                                      path={key}
-                                                      ancestors={[row.id]}
-                                                      tree={tree} />)}
+      {open ? edgesInOrder(row.dependencies, tree).map((edge) => <DependencyNode key={edge.id}
+                                                                                 edge={edge}
+                                                                                 depth={2}
+                                                                                 path={key}
+                                                                                 ancestors={[row.id]}
+                                                                                 tree={tree} />) : null}
     </TreeRow>
   );
 }
@@ -256,20 +281,22 @@ const fileName = (url: string): string => decodeURIComponent(new URL(url).pathna
 /** a package of the page: a distribution or a package, what it weighs here; opened, its modules */
 function GroupNode({ group, tree }: { group: IPackageGroup; tree: ITree }) {
   const key = `g|${group.key}`;
-  const files = group.modules.flatMap((row) => row.files);
+  const weight = weightOf(group.modules.flatMap((row) => row.files), tree.sizes);
   const noun = group.kind === 'distribution' ? 'block' : 'module';
+  const open = tree.isOpen(key);
   return (
     <TreeRow depth={0}
-             open={tree.isOpen(key)}
+             open={open}
              onToggle={() => tree.toggle(key)}
              name={group.name}
              meta={`${group.version} · ${group.modules.length} ${noun}${group.modules.length === 1 ? '' : 's'}`}
-             weight={weightOf(files, tree.sizes)}
+             weight={weight}
+             share={tree.shareOf(weight)}
              testId="page-modules-group"
              data={{ 'data-group': group.key, 'data-kind': group.kind }}>
-      {group.modules.map((row) => <ModuleNode key={row.id}
-                                              row={row}
-                                              tree={tree} />)}
+      {open ? ordered(group.modules, tree.order, (row) => row.title, (row) => weightOf(row.files, tree.sizes)).map((row) => <ModuleNode key={row.id}
+                                                                                                                                        row={row}
+                                                                                                                                        tree={tree} />) : null}
     </TreeRow>
   );
 }
@@ -277,22 +304,25 @@ function GroupNode({ group, tree }: { group: IPackageGroup; tree: ITree }) {
 /** files of no module, by kind — the loader, the page's images, the fonts its styles declare */
 function FilesNode({ name, files, counted, tree, meta }: { name: string; files: readonly IServedFile[]; counted: readonly IServedFile[]; tree: ITree; meta: string }) {
   const key = `f|${name}`;
+  const weight = weightOf(counted, tree.sizes);
   return (
     <TreeRow depth={0}
              open={tree.isOpen(key)}
              onToggle={() => tree.toggle(key)}
              name={name}
              meta={meta}
-             weight={weightOf(counted, tree.sizes)}
+             weight={weight}
+             share={tree.shareOf(weight)}
              testId="page-modules-files"
              data={{ 'data-files': name }}>
-      {files.map((file) => (
+      {ordered(files, tree.order, (file) => fileName(file.url), (file) => weightOf([file], tree.sizes)).map((file) => (
         <TreeRow key={file.url}
                  depth={1}
                  open={null}
                  name={fileName(file.url)}
                  meta={file.unused ? 'the text does not use it — not fetched' : file.lazy ? 'when it comes into view' : KIND_LABELS[file.kind]}
                  weight={weightOf([file], tree.sizes)}
+                 share={file.unused ? undefined : tree.shareOf(weightOf([file], tree.sizes))}
                  quiet={file.unused}
                  testId="page-modules-asset" />
       ))}
@@ -461,12 +491,15 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
   const modules = useMemo(() => (measured ? pageModules(files, catalogById) : null), [measured, files, catalogById]);
   const sizes = useMemo(() => measured?.sizes ?? new Map<string, IFileSize>(), [measured]);
   const specifiers = useMemo(() => [...new Set([...(modules?.byId.values() ?? [])].filter((row) => row.kind === 'package').map((row) => row.title))].sort(), [modules]);
-  // the distributions as the page names them, then the packages, the heaviest first
+  const [order, setOrder] = useState<IOrder | null>(null);
+  // as the page names them — the distributions, then the packages, the heaviest first — until a
+  // column says otherwise
   const groups = useMemo(() => {
     const all = modules?.groups ?? [];
-    const weight = (group: IPackageGroup) => weightOf(group.modules.flatMap((row) => row.files), sizes).bytes;
-    return [...all.filter((g) => g.kind === 'distribution'), ...all.filter((g) => g.kind === 'package').sort((x, y) => weight(y) - weight(x))];
-  }, [modules, sizes]);
+    const weight = (group: IPackageGroup) => weightOf(group.modules.flatMap((row) => row.files), sizes);
+    if (order) return ordered(all, order, (group) => group.name, weight);
+    return [...all.filter((g) => g.kind === 'distribution'), ...all.filter((g) => g.kind === 'package').sort((x, y) => weight(y).bytes - weight(x).bytes)];
+  }, [modules, sizes, order]);
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const toggle = useCallback((key: string) => setOpened((was) => {
     const next = new Set(was);
@@ -474,7 +507,16 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
     else next.add(key);
     return next;
   }), []);
-  const tree: ITree = { byId: modules?.byId ?? new Map(), sizes, isOpen: (key) => opened.has(key), toggle };
+  const html: IWeight = measured ? { count: 1, bytes: measured.html.bytes, gzip: measured.html.gzip } : { count: 0, bytes: 0, gzip: 0 };
+  const first = addWeights(html, weightOf(counted, sizes));
+  const tree: ITree = {
+    byId: modules?.byId ?? new Map(),
+    sizes,
+    order,
+    isOpen: (key) => opened.has(key),
+    toggle,
+    shareOf: (weight) => (first.bytes ? weight.bytes / first.bytes : 0),
+  };
   const byKind = (['js', 'css', 'font', 'image'] as const).map((kind) => ({
     kind,
     weight: weightOf(counted.filter((file) => file.kind === kind), sizes),
@@ -483,8 +525,6 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
   })).filter(({ declared }) => declared > 0);
   // a file the browser could not read for us (refused, gone) is in no sum — said, not hidden
   const unread = counted.filter((file) => !sizes.has(file.url)).length;
-  const html: IWeight = measured ? { count: 1, bytes: measured.html.bytes, gzip: measured.html.gzip } : { count: 0, bytes: 0, gzip: 0 };
-  const first = addWeights(html, weightOf(counted, sizes));
   const assets = modules?.assets ?? [];
   const assetGroups = [
     { name: 'Loader', meta: 'loads the modules', kind: 'js' as const },
@@ -536,10 +576,20 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
                       role="alert">{`Could not read the page: ${failure}`}</p> : null}
         <section className="page-modules__section page-modules__section--tree">
           <div className="page-modules__columns"
-               aria-hidden="true">
-            <span>package · version</span>
-            <span className="page-modules__bytes">size</span>
-            <span className="page-modules__gzip">gzip</span>
+               data-test-id="page-modules-columns">
+            {([['name', 'package · version', ''], ['size', 'size', ' page-modules__bytes'], ['gzip', 'gzip', ' page-modules__gzip']] as const).map(([by, label, cell]) => (
+              <button key={by}
+                      type="button"
+                      className={`page-modules__column${cell}${order?.by === by ? ' page-modules__column--on' : ''}`}
+                      data-test-id="page-modules-order"
+                      data-order={by}
+                      data-direction={order?.by === by ? (order.descending ? 'down' : 'up') : undefined}
+                      data-tooltip={by === 'name' ? 'Order by name' : `Order by ${label}`}
+                      onClick={() => setOrder((was) => nextOrder(was, by))}>
+                {label}
+                {order?.by === by ? (order.descending ? ' ↓' : ' ↑') : ''}
+              </button>
+            ))}
           </div>
           {groups.map((group) => <GroupNode key={group.key}
                                             group={group}
@@ -575,6 +625,7 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
                      name={KIND_LABELS[kind]}
                      meta={used === declared ? `${used} file${used === 1 ? '' : 's'}` : `${used} of ${declared} — the rest the text does not use`}
                      weight={weight}
+                     share={tree.shareOf(weight)}
                      testId="page-modules-kind"
                      data={{ 'data-kind': kind }} />
           ))}
@@ -583,6 +634,7 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
                    name="HTML"
                    meta="the page itself"
                    weight={html}
+                   share={tree.shareOf(html)}
                    testId="page-modules-kind"
                    data={{ 'data-kind': 'html' }} />
         </TreeRow>

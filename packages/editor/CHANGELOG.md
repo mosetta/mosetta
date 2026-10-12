@@ -1,5 +1,11 @@
 # @mosetta/editor
 
+## 0.0.7
+
+- Modules of this page orders every level of its tree by the column clicked — name, size or gzip,
+  a second click the other way — and draws behind each row the share of the first visit it weighs:
+  green for a crumb, through yellow, red for a third of the page.
+
 ## 0.0.6
 
 - Modules of this page reads as a tree by package: a distribution or a package with what it weighs

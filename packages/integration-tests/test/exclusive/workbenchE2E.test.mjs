@@ -1253,6 +1253,14 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q(`${heading} [data-test-id="page-modules-toggle"]`));
     await until('the heading opened on its dependencies', () => q(`${heading} [data-test-id="page-modules-dep"]`) !== null);
     expect(q(`${canvas} [data-test-id="page-modules-group"][data-kind="package"]`), 'and the packages it runs on').not.toBeNull();
+    // a column orders the tree: the heaviest package first, and the other way on a second click
+    const groupBytes = () => [...rootEl.querySelectorAll(`${canvas} [data-test-id="page-modules-group"] > .page-modules__line [data-bytes]`)]
+      .map((el) => Number(el.getAttribute('data-bytes')));
+    click(q(`${canvas} [data-test-id="page-modules-order"][data-order="size"]`));
+    await until('ordered by size, the heaviest first', () => groupBytes().every((bytes, i, all) => i === 0 || all[i - 1] >= bytes));
+    click(q(`${canvas} [data-test-id="page-modules-order"][data-order="size"]`));
+    await until('…and the lightest first', () => groupBytes().every((bytes, i, all) => i === 0 || all[i - 1] <= bytes));
+    expect(q(`${canvas} [data-test-id="page-modules-group"] > .page-modules__line--bar`), 'each row draws its share behind it').not.toBeNull();
     // the rules behind a row of their own
     click(q(`${canvas} [data-test-id="page-modules-rules"] [data-test-id="page-modules-toggle"]`));
     await until('the rules opened', () => q(`${canvas} [data-test-id="page-modules-rule"][data-built-in]`) !== null);

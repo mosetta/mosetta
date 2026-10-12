@@ -360,6 +360,42 @@ export function formatBytes(bytes: number): string {
   return `${mb < 100 ? mb.toFixed(1) : Math.round(mb)} MB`;
 }
 
+// ---- the order and the bars -------------------------------------------------------------------
+
+/** how the rows of the tree are ordered — by name or weight, either way; null: as the page names them */
+export interface IOrder {
+  readonly by: 'name' | 'size' | 'gzip';
+  readonly descending: boolean;
+}
+
+/** the next order a click on a column gives: its own way first (names A→Z, weights heaviest first), then the other */
+export function nextOrder(order: IOrder | null, by: IOrder['by']): IOrder {
+  if (order?.by === by) return { by, descending: !order.descending };
+  return { by, descending: by !== 'name' };
+}
+
+/** the rows in an order; null keeps them as they are */
+export function ordered<T>(rows: readonly T[], order: IOrder | null, nameOf: (row: T) => string, weightOf: (row: T) => IWeight): T[] {
+  if (!order) return [...rows];
+  const sign = order.descending ? -1 : 1;
+  const key = (row: T): number => {
+    const weight = weightOf(row);
+    return order.by === 'gzip' ? weight.gzip ?? weight.bytes : weight.bytes;
+  };
+  return [...rows].sort((a, b) => sign * (order.by === 'name'
+    ? nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true, sensitivity: 'base' })
+    : key(a) - key(b)));
+}
+
+/**
+ * The colour of a row's bar — the share of the page it weighs: green for a crumb, through yellow,
+ * to red for a third of the page and more.
+ */
+export function shareHue(share: number): number {
+  const heavy = Math.min(1, Math.max(0, share) / 0.33);
+  return Math.round(120 * (1 - heavy));
+}
+
 // ---- the rules ---------------------------------------------------------------------------------
 
 /** a rule of the page's `settings.versions.shared` */
