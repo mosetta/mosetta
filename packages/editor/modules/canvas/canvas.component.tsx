@@ -38,6 +38,8 @@ import { useFeedProjectConfig } from '../content/projectConfig';
 import { ChromeCard, chromeFaceOf, PageSettingsIcon, useChromeNodes } from './providerChrome';
 import type { IChromeNode } from './chromeNodes';
 import { SettingsPopover } from './settingsPopover';
+import { EDITOR_TOOLS_TOKEN, toolLabelOf } from './canvasTools';
+import { ToolPanel } from './toolPanel';
 import type { IPopoverContent } from './settingsPopover';
 import { InsertPopover } from './insertPopover';
 import { TooltipHost } from '../content/tooltips';
@@ -756,12 +758,34 @@ interface IPublishControl {
   readonly onPublish: () => void;
 }
 
-function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen, onPageSettings, version, newDraft, updates, canCut, canCopy, canPaste, canUndo, canRedo, previewHref, onShare, publish, onRestart, onFullscreen, onInspecting, onCut, onCopy, onPaste, onUndo, onRedo }: {
+/** a tool of the workbench as the bar shows it */
+interface IToolFace {
+  readonly id: string;
+  readonly label: string;
+  readonly iconUrl?: string;
+}
+
+const ToolIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M3 4.5h10M3 8h10M3 11.5h6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round" />
+  </svg>
+);
+
+function ActionBar({ inspecting, chromes, openChrome, onChrome, tools, openTool, onTool, pageSettingsOpen, onPageSettings, version, newDraft, updates, canCut, canCopy, canPaste, canUndo, canRedo, previewHref, onShare, publish, onRestart, onFullscreen, onInspecting, onCut, onCopy, onPaste, onUndo, onRedo }: {
   inspecting: boolean;
   /** the standing controls the page's blocks bring — a button each, the open one's card in the corner */
   chromes: readonly IChromeNode[];
   openChrome: string | null;
   onChrome: (id: string) => void;
+  /** the workbench's tools (ADR-0062) — a button each, the open one over the stage */
+  tools: readonly IToolFace[];
+  openTool: string | null;
+  onTool: (id: string) => void;
   pageSettingsOpen: boolean;
   /** toggles the page's own settings; null where there are none (a prefab) */
   onPageSettings: (() => void) | null;
@@ -869,8 +893,8 @@ function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen
                 fill="currentColor" />
         </svg>
       </button>
-      {onPageSettings || chromes.length ? <span className="canvas-view__divider"
-                                                aria-hidden="true" /> : null}
+      {onPageSettings || chromes.length || tools.length ? <span className="canvas-view__divider"
+                                                                aria-hidden="true" /> : null}
       {onPageSettings ? (
         <button type="button"
                 className={`canvas-view__action${pageSettingsOpen ? ' canvas-view__action--on' : ''}`}
@@ -898,6 +922,25 @@ function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen
                   aria-expanded={open}
                   onClick={() => onChrome(node.id)}>
             {face.icon}
+          </button>
+        );
+      })}
+      {tools.map((tool) => {
+        const open = openTool === tool.id;
+        return (
+          <button key={tool.id}
+                  type="button"
+                  className={`canvas-view__action${open ? ' canvas-view__action--on' : ''}`}
+                  data-test-id="canvas-tool-toggle"
+                  data-action="tool"
+                  data-tool={tool.id}
+                  data-tooltip={open ? `Hide: ${tool.label.toLowerCase()}` : tool.label}
+                  aria-label={tool.label}
+                  aria-expanded={open}
+                  onClick={() => onTool(tool.id)}>
+            {tool.iconUrl ? <img className="canvas-view__tool-icon"
+                                 src={tool.iconUrl}
+                                 alt="" /> : ToolIcon}
           </button>
         );
       })}
@@ -1438,6 +1481,11 @@ function Canvas() {
   const { chromes, rootOf } = useChromeNodes(state.doc);
   const [openChrome, setOpenChrome] = useState<string | null>(null);
   const openChromeNode = chromes.find((node) => node.id === openChrome) ?? null;
+  // the workbench's tools (ADR-0062): none inside a preview of the workbench itself
+  const editorTools = useDiOptional(EDITOR_TOOLS_TOKEN);
+  const tools = preview ? [] : editorTools?.list() ?? [];
+  const [openTool, setOpenTool] = useState<string | null>(null);
+  const openToolNode = tools.find((node) => node.id === openTool) ?? null;
   const [pageSettingsFor, setPageSettingsFor] = useState<string | null>(null);
   const pageSettingsOpen = pageSettingsFor === docKey && selectedId === state.doc?.id;
   // A block's settings wait behind the button in its size chip: open beside the block they cover
@@ -1707,6 +1755,13 @@ function Canvas() {
                    chromes={chromes}
                    openChrome={openChrome}
                    onChrome={(id) => setOpenChrome((open) => (open === id ? null : id))}
+                   tools={tools.map((node) => ({
+                     id: node.id,
+                     label: toolLabelOf(node),
+                     iconUrl: upgrades.components.find((c) => c.id === node.reference)?.iconUrl,
+                   }))}
+                   openTool={openToolNode ? openToolNode.id : null}
+                   onTool={(id) => setOpenTool((open) => (open === id ? null : id))}
                    pageSettingsOpen={pageSettingsOpen}
                    onPageSettings={openPageSettings}
                    version={state.revision != null
@@ -1891,6 +1946,13 @@ function Canvas() {
           </div>
           {!preview && !fullscreen && openChromeNode ? <ChromeCard node={openChromeNode}
                                                                    rootReference={rootOf(openChromeNode)} /> : null}
+          {!fullscreen && openToolNode ? <ToolPanel key={openToolNode.id}
+                                                    node={openToolNode}
+                                                    instance={bridgeId}
+                                                    session={session}
+                                                    previewHref={previewHref}
+                                                    frame={frameRef}
+                                                    onClose={() => setOpenTool(null)} /> : null}
           {point && insertPlacement && inspecting && !fullscreen ? (
             <InsertPopover session={session}
                            point={point}

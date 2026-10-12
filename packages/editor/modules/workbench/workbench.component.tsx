@@ -3,17 +3,22 @@
 // it: whatever page of the workbench the address names (Home, a list, the editor), as the page's
 // own blocks under the shell's outlet. The shell is one block on three pages, under one node id,
 // so a move between them keeps it mounted; its links move in place through the client router.
+//
+// TOOLS (ADR-0062): the blocks in the shell's `tools` slot are not drawn here — the shell hands
+// them to the canvases below it (canvasTools.ts), each of which offers them on its bar.
 import { defineComponentModule, Link, markInternalModule } from '@mosetta/react';
-import { useChildren, useIsPreviewMode, useRoute } from '@mosetta/react';
+import { ProvideDiScope, useChildEntries, useChildren, useDi, useDiScope, useIsPreviewMode, useRoute } from '@mosetta/react';
+import { BlockScope, DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { Mosaic } from '@mosetta/ui';
 import type { ContentKind } from '@mosetta/content';
-import { ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { TooltipHost } from '../content/tooltips';
 import '../content/workbenchScale.css';
 import './workbench.css';
 import { basePathOf, parseWorkbenchPath, pathOfView, TWorkbenchView } from './workbenchAddress';
 import { IRecentEntry, readRecent, subscribeRecent } from './recent';
 import { IProjectInfo, useProjectInfo } from './projectInfo';
+import { EDITOR_TOOLS_TOKEN, toolNodesOf } from '../canvas/canvasTools';
 
 const BackIcon = (
   <svg viewBox="0 0 16 16"
@@ -316,10 +321,28 @@ const subscribeToHistory = (listen: () => void): (() => void) => {
 const readSearch = (): string => window.location.search;
 const noSearch = (): string => '';
 
+/** the shell's DI scope: the tools of its `tools` slot, read afresh by whoever asks */
+function useToolsScope() {
+  const di = useDi(DI_CONTAINER_TOKEN);
+  const parentScope = useDiScope();
+  const tools = toolNodesOf(useChildEntries().map((entry) => entry.node));
+  const held = useRef(tools);
+  held.current = tools;
+  const [scope] = useState(() => {
+    const shellScope = new BlockScope(parentScope);
+    di.registerScope(shellScope);
+    di.registerValueOfToken(EDITOR_TOOLS_TOKEN, { list: () => held.current }, shellScope);
+    return shellScope;
+  });
+  useEffect(() => () => di.disposeScope(scope), [di, scope]);
+  return scope;
+}
+
 function Shell() {
   const route = useRoute();
   const project = useProjectInfo();
   const children = useChildren({ max: 'many' });
+  const toolsScope = useToolsScope();
   // which page of the workbench shows: the address says (the route's path, else the location's)
   const pathname = route?.path ?? window.location.pathname;
   const base = basePathOf(route?.pattern ?? null, pathname);
@@ -355,10 +378,12 @@ function Shell() {
                  project={project}
                  onCompact={setCompact}
                  onPinned={onPinned} />
-        <main className="workbench__main"
-              data-test-id="workbench-main">
-          {children}
-        </main>
+        <ProvideDiScope scope={toolsScope}>
+          <main className="workbench__main"
+                data-test-id="workbench-main">
+            {children}
+          </main>
+        </ProvideDiScope>
       </div>
     </TooltipHost>
   );

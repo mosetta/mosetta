@@ -659,6 +659,30 @@ a.canvas-view__action {
 /* The CANVAS TOOLS (providerChrome.tsx), unfolded by the cog of the bar: a column in the top-right
    corner of the stage, over the overlay — the page's settings and the blocks' standing controls
    (i18n's language, a theme's pick). The author's tools, not the page. */
+/* an editor tool (ADR-0062): over the whole stage — the page, its frames, its popovers — while
+   the tree beside the canvas stays in sight; the tool draws its own head and body */
+.canvas-view__tool {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: #fff;
+}
+
+.canvas-view__tool > * {
+  flex: 1;
+  min-height: 0;
+}
+
+.canvas-view__tool-icon {
+  width: var(--mosetta-wb-icon);
+  height: var(--mosetta-wb-icon);
+  object-fit: contain;
+}
+
 .canvas-view__chrome {
   position: absolute;
   top: 8px;

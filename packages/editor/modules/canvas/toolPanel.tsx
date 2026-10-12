@@ -1,0 +1,65 @@
+// An EDITOR TOOL over the canvas (ADR-0062, canvasTools.ts): the tool's node mounted over the stage
+// — the tree beside the canvas stays in sight — in a DI scope of its own that holds what the tool
+// works on. Each canvas mounts its own copy under an id of its own: two tabs with the tool open
+// are two tools, not one node twice.
+import { ModuleTreeNodeRenderer, ProvideDiScope, useDi, useDiScope } from '@mosetta/react';
+import { BlockScope, DI_CONTAINER_TOKEN } from '@mosetta/di';
+import type { EditingSession } from '@mosetta/content';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { RefObject } from 'react';
+import { CANVAS_TOOL_TOKEN } from './canvasTools';
+import type { IToolNode } from './canvasTools';
+
+export function ToolPanel({ node, instance, session, previewHref, frame, onClose }: {
+  node: IToolNode;
+  /** the canvas's own name — the mounted node's id is the tool's and this */
+  instance: string;
+  session: EditingSession;
+  previewHref: string;
+  /** the canvas's preview frame */
+  frame: RefObject<HTMLIFrameElement | null>;
+  onClose: () => void;
+}) {
+  const di = useDi(DI_CONTAINER_TOKEN);
+  const parentScope = useDiScope();
+  // read through, so the scope made once keeps answering the current ones
+  const href = useRef(previewHref);
+  href.current = previewHref;
+  const close = useRef(onClose);
+  close.current = onClose;
+  const [scope] = useState(() => {
+    const toolScope = new BlockScope(parentScope);
+    di.registerScope(toolScope);
+    di.registerValueOfToken(CANVAS_TOOL_TOKEN, {
+      session,
+      previewHref: () => href.current,
+      fetchedByPreview: () => {
+        try {
+          const entries = frame.current?.contentWindow?.performance.getEntriesByType('resource') ?? [];
+          return entries.map((entry) => entry.name);
+        } catch {
+          return []; // a frame of another origin keeps its timing to itself
+        }
+      },
+      close: () => close.current(),
+    }, toolScope);
+    return toolScope;
+  });
+  useEffect(() => () => di.disposeScope(scope), [di, scope]);
+  const mounted = useMemo(() => ({
+    id: `${node.id}-${instance}`,
+    reference: node.reference,
+    children: [],
+    ...(node.settings ? { settings: node.settings } : {}),
+  }), [node.id, node.reference, node.settings, instance]);
+  return (
+    <div className="canvas-view__tool"
+         data-test-id="canvas-tool"
+         data-tool={node.id}>
+      <ProvideDiScope scope={scope}>
+        <ModuleTreeNodeRenderer moduleTreeNode={mounted}
+                                inheritedSsr={false} />
+      </ProvideDiScope>
+    </div>
+  );
+}
