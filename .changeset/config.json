@@ -26,5 +26,16 @@
   "access": "public",
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
-  "ignore": []
+  "ignore": [
+    "@mosetta/blog-kit",
+    "@mosetta/editor",
+    "@mosetta/i18n-kit",
+    "@mosetta/ui-kit-react",
+    "@mosetta/cabinet",
+    "@mosetta/lab",
+    "@mosetta/platform",
+    "@mosetta/playground",
+    "@mosetta/integration-tests",
+    "@mosetta/unit-tests"
+  ]
 }

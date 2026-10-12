@@ -1,7 +1,7 @@
 {
   "name": "@mosetta/react",
-  "version": "0.0.1",
-  "description": "React binding of the mosetta protocol: definers, hooks, tree renderer, DI adapter, server-action hook, startAndMount. Subpath exports only (no barrel) \u2014 each entry ships as its own dependency artifact; ./context is the internal state-singleton entry the others re-export from.",
+  "version": "0.0.2",
+  "description": "React binding of the mosetta protocol: definers, hooks, tree renderer, DI adapter, server-action hook, startAndMount. Subpath exports only (no barrel) — each entry ships as its own dependency artifact; ./context is the internal state-singleton entry the others re-export from.",
   "license": "MIT",
   "type": "commonjs",
   "exports": {

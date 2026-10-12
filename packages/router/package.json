@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/router",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "license": "MIT",
   "description": "mosetta runner-isolate protocol: the composition instruction an isolate is built from, reserved module names, control headers and the universal glue.",
   "type": "module",
