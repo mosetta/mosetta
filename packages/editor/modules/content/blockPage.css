@@ -262,6 +262,22 @@
   background: #3f3f46;
 }
 
+/* the developer's copy: a quiet text action at the end, not a button to mistake for the block's */
+.block-page__action--quiet {
+  margin-left: auto;
+  padding: 0 4px;
+  border-color: transparent;
+  background: none;
+  color: #71717a;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.block-page__action--quiet:hover:not(:disabled) {
+  border-color: transparent;
+  color: #18181b;
+}
+
 .block-page__action:disabled {
   color: #a1a1aa;
   cursor: default;

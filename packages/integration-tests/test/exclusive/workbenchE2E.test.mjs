@@ -306,7 +306,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     const [copiedBlock] = JSON.parse(clipText).blocks;
     expect(copiedBlock.reference, 'the block itself').toBe(HEADING);
     expect(copiedBlock.settings, 'as it stands on the stage').toMatchObject({ text: 'The page title', level: 1 });
-    // …or as code, for its developer
+    // …or as code, for its developer — which a page does not take for words
     click(q('[data-test-id="block-copy-variant"]'));
     await until('the variant as code', () => clipText.startsWith('{\n  name: "Level 1"'));
     click(q('[data-test-id="block-page-back"]'));
@@ -907,6 +907,14 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     dom.window.document.body.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
     await until('one undo takes the whole paste back', () => q('[data-node-id="node-2"]') === null);
     expect(notice('undo'), 'an effective undo announces itself').toBeTruthy();
+
+    // a block's variant AS CODE (the block page's "Copy as code") is no words for the page:
+    // refused, with the way to the block itself — not pasted as a paragraph of braces
+    const codePaste = new dom.window.Event('paste', { bubbles: true });
+    codePaste.clipboardData = { getData: () => '{\n  name: "Ghost",\n  settings: {\n    "variant": "ghost"\n  },\n},' };
+    dom.window.document.body.dispatchEvent(codePaste);
+    await until('the code refused, the block\'s copy named', () => notice('refuse')?.textContent.includes('Copy block'));
+    expect(q('[data-node-id="node-2"]'), 'nothing pasted').toBeNull();
 
     // CUT: the copy carries the hole, the PAGE loses the region whole — the unpicked child
     // has nowhere to stay and goes with its parent

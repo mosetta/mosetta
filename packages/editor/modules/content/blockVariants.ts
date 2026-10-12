@@ -102,6 +102,17 @@ export function variantSource(name: string, settings: Record<string, unknown>, d
   return `{\n  name: ${JSON.stringify(name)},\n  settings: ${JSON.stringify(settingsOver(settings, defaults), null, 2).replace(/\n/g, '\n  ')},\n},`;
 }
 
+/** the shape `variantSource` writes: `{ name: "…", settings: {…}, },` */
+const VARIANT_SOURCE_RE = /^\{\s*name:\s*"(?:[^"\\]|\\.)*",\s*settings:\s*\{[\s\S]*\},?\s*\},?$/;
+
+/**
+ * Whether a text is a variant AS CODE (variantSource) — which a page would take for written words
+ * and paste as a paragraph of braces. The editor's paste refuses it and points to "Copy block".
+ */
+export function isVariantSource(text: string): boolean {
+  return VARIANT_SOURCE_RE.test(text.trim());
+}
+
 /**
  * The playground's settings: a store over itself, in the shape a block's form reads
  * (`useSettingsDraft`). `reset` puts a variant in — the form and the stage follow.

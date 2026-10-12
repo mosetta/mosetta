@@ -6,7 +6,8 @@
 // mounted with a parent container that holds that store and the project's config, nothing else —
 // no references to bind, no media to upload, no document. Whatever is turned here stays here —
 // unless taken away: "Copy block" puts the block, as it stands, on the editor's clipboard (a paste
-// on a page places it), "Copy as variant" hands the developer what to paste into `variants`.
+// on a page places it), "Copy as code" hands the developer what to paste into `variants` — on a
+// dev server only, where the developer works.
 //
 // The stage, the form and every specimen are mounted applications (ADR-0034), the way the picker's
 // preview and the settings popover are: the same root, the same `previewServices`.
@@ -27,6 +28,7 @@ import { useSeen } from './scaledStage';
 import { framed, frameOf, PlaygroundDraft, specimensOf, variantSource } from './blockVariants';
 import { serializeBlocks } from './editingClipboard';
 import { noticesOf } from './editingNotices';
+import { useDisconnection } from './disconnected';
 import type { ISpecimen, IVariantFrame } from './blockVariants';
 import { FORM_HOST_CLASS, SETTINGS_TABS, shownTab, tabsIn } from '../canvas/settingsTabs';
 import type { TSettingsTab } from '../canvas/settingsTabs';
@@ -122,7 +124,8 @@ function PlaygroundSettings({ name, form, hasEditor, failed, changed, onReset, o
   changed: boolean;
   onReset: () => void;
   onCopyBlock: () => void;
-  onCopyVariant: () => void;
+  /** the developer's copy — offered only where the developer works (a dev server) */
+  onCopyVariant: (() => void) | null;
   /** which copy just went to the clipboard — its button says so for a moment */
   copied: TCopied;
 }) {
@@ -193,13 +196,16 @@ function PlaygroundSettings({ name, form, hasEditor, failed, changed, onReset, o
                 onClick={onCopyBlock}>
           {copied === 'block' ? 'Copied' : 'Copy block'}
         </button>
-        <button type="button"
-                className="block-page__action"
-                data-test-id="block-copy-variant"
-                title="For the block's developer: these settings as code — an entry of its editor facet's `variants`"
-                onClick={onCopyVariant}>
-          {copied === 'variant' ? 'Copied' : 'Copy as variant'}
-        </button>
+        {/* for the block's DEVELOPER, and quieter for it: code, not something to paste on a page */}
+        {onCopyVariant ? (
+          <button type="button"
+                  className="block-page__action block-page__action--quiet"
+                  data-test-id="block-copy-variant"
+                  title="For the block's developer: these settings as code — an entry of `variants` in its .editor.tsx. Not for pasting on a page: that is Copy block"
+                  onClick={onCopyVariant}>
+            {copied === 'variant' ? 'Copied' : 'Copy as code'}
+          </button>
+        ) : null}
       </div>
     </aside>
   );
@@ -274,6 +280,9 @@ export function BlockPage({ component, distribution, components, libraryRoot, on
     return () => clearTimeout(timer);
   }, [copied]);
   const notices = noticesOf(di);
+  // the code of a variant is the DEVELOPER's: offered on a dev server, where the person at the
+  // keyboard writes the distribution — an author on the platform has no .editor.tsx to paste into
+  const forDeveloper = useDisconnection().described === false;
   // a browser may refuse the page its clipboard — said, not swallowed
   const refused = () => notices?.show('refuse', 'The browser did not let the page write the clipboard');
   // the BLOCK, as it stands here, in the editor's own clipboard envelope — a paste on a page puts
@@ -337,7 +346,7 @@ export function BlockPage({ component, distribution, components, libraryRoot, on
                             changed={changed}
                             onReset={() => current && draft.reset(current.settings)}
                             onCopyBlock={copyBlock}
-                            onCopyVariant={copyVariant}
+                            onCopyVariant={forDeveloper ? copyVariant : null}
                             copied={copied} />
         {specimens.length ? (
           <section className="block-page__variants-frame">
@@ -347,7 +356,9 @@ export function BlockPage({ component, distribution, components, libraryRoot, on
             </h2>
             {specimens.length === 1 ? (
               <p className="block-page__variants-hint">
-                The block declares no variants of its own. Its editor facet can list them — see “Copy as variant”.
+                {forDeveloper
+                  ? 'The block declares no variants of its own. Its editor facet can list them — see “Copy as code”.'
+                  : 'The block declares no variants of its own.'}
               </p>
             ) : null}
             <div className="block-page__variants">

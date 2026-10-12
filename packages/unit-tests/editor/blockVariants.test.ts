@@ -6,6 +6,7 @@ import {
   frameOf,
   PlaygroundDraft,
   settingsOver,
+  isVariantSource,
   SPECIMEN_ID,
   specimensOf,
   variantSource,
@@ -63,6 +64,14 @@ describe('block variants', () => {
     expect(source.startsWith('{\n  name: "Ghost",\n  settings: {')).toBe(true);
     expect(source).toContain('"variant": "ghost"');
     expect(source.trimEnd().endsWith('},')).toBe(true);
+  });
+
+  it('a variant as code is told from words — a page refuses to paste it as a paragraph', () => {
+    expect(isVariantSource(variantSource('Tall', { height: 320 }, { height: 200 }))).toBe(true);
+    expect(isVariantSource(variantSource('Same', defaults, defaults)), 'no settings over the defaults').toBe(true);
+    expect(isVariantSource('{ name: "New variant", settings: { "height": 200 }, },'), 'on one line').toBe(true);
+    expect(isVariantSource('A paragraph about { name: "x", settings: {} }.')).toBe(false);
+    expect(isVariantSource('{"mosetta":"mosetta:blocks","version":1,"blocks":[]}'), 'the blocks envelope is not code').toBe(false);
   });
 });
 

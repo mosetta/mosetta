@@ -16,6 +16,7 @@ import { fieldOwnsEvent } from './editingHotkeys';
 import { blocksLabel, EditingNotices, noticesOf } from './editingNotices';
 import { vocabularyFromDoc, vocabularyOf } from './blockVocabulary';
 import { blocksFromText, hasText } from './pasteText';
+import { isVariantSource } from './blockVariants';
 
 const CLIPBOARD_MARK = 'mosetta:blocks';
 
@@ -145,6 +146,13 @@ export class EditingClipboard {
       return;
     }
     if (!hasText(text) || !this.session.snapshot().doc) return;
+    // a block's variant AS CODE (its page's "Copy as code") is for an editor facet, not for words
+    // on a page: say where the block itself is copied instead of pasting a paragraph of braces
+    if (isVariantSource(text)) {
+      event.preventDefault();
+      this.notices?.show('refuse', 'That is a variant as code, for the block’s .editor.tsx — “Copy block” copies the block itself');
+      return;
+    }
     const vocab = this.textVocabulary();
     if (!vocab) {
       // nothing to build with: say so instead of silently swallowing a paste
