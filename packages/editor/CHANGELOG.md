@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.9
+
+- The page root's server render writes the loader's script with CORS (`crossorigin`), like the
+  stylesheets: the last file a page fetched without it.
+
 ## 0.0.8
 
 - Modules of this page measures a file once per window — an address names one content for good —
