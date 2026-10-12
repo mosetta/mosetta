@@ -21,8 +21,13 @@
 // TABS: the settings come in sections that name their tab (settingsTabs.ts) — Main, Styles, Other.
 // The popover shows one tab at a time, and the tab bar only when there is more than one; the
 // author's last pick is the tab every popover after opens on, where the block has it.
+//
+// VERSION: the head names where the block comes from — its distribution and the version the page
+// names — whatever tab is shown; a newer one deployed is marked beside it (the Main tab says how to
+// move to it). A prefab is live and a tool's block runs at its latest: neither shows one.
 import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { EditingSession, IEditingState } from '@mosetta/content';
+import type { IPlacedVersion } from '../content/catalogVersions';
 import { NodeSettings } from '../content/nodeSettings';
 import type { IPopoverPlacement, ISeam } from './popoverPlacement';
 import { DEFAULT_POPOVER_SIZE, gripCornerOf, resizeBox, type IPopoverSize, type IResizedBox } from './popoverSize';
@@ -59,7 +64,7 @@ export interface IPopoverContent {
   readonly wide: boolean;
 }
 
-export function SettingsPopover({ session, state, hidden, placement, size, onResize, onContent, onLoading, onClose, seam, seamGhost, stage, reference }: {
+export function SettingsPopover({ session, state, hidden, placement, size, onResize, onContent, onLoading, onClose, seam, seamGhost, stage, reference, placed }: {
   session: EditingSession;
   state: IEditingState;
   /** out of the way for a moment (the page scrolls, the block is out of sight) — kept, not closed */
@@ -79,6 +84,8 @@ export function SettingsPopover({ session, state, hidden, placement, size, onRes
   seamGhost?: ReactNode;
   stage: { width: number; height: number };
   reference: string;
+  /** the distribution and version the block comes from, when it names one */
+  placed?: IPlacedVersion | null;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -182,6 +189,17 @@ export function SettingsPopover({ session, state, hidden, placement, size, onRes
       <div className="canvas-view__settings-head">
         <span className="canvas-view__settings-name">{nameOf(reference)}</span>
         <span className="canvas-view__settings-id">{state.selectedNodeId}</span>
+        {placed ? (
+          <span className="canvas-view__settings-version"
+                data-test-id="canvas-settings-version"
+                data-newer={placed.newer ?? undefined}
+                data-tooltip={placed.newer
+                  ? `This page uses ${placed.namespace} ${placed.version}; ${placed.newer} is out — the Main tab updates the block`
+                  : 'The distribution and version this block comes from'}>
+            {`${placed.namespace}@${placed.version}`}
+            {placed.newer ? <span className="canvas-view__settings-newer">{`↑ ${placed.newer}`}</span> : null}
+          </span>
+        ) : null}
         {seamGhost ? <span className="canvas-view__settings-seam-ghost">{seamGhost}</span> : null}
         <button type="button"
                 className="canvas-view__settings-action"

@@ -1928,7 +1928,8 @@ function Canvas() {
                                                                 onPick={pickPlace}
                                                                 onHover={setHoveredAdd} /> : null}
                              stage={stageSize}
-                             reference={selectedNode.reference} />
+                             reference={selectedNode.reference}
+                             placed={upgrades.versions.placedAt(selectedNode.reference)} />
           ) : null}
         </div>
       </div>

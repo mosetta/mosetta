@@ -814,6 +814,32 @@ a.canvas-view__action {
   color: #a1a1aa;
 }
 
+/* where the block comes from — quieter than its id, and the first to give way in a narrow card */
+.canvas-view__settings-version {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  color: #a1a1aa;
+  font-size: var(--mosetta-wb-font-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.canvas-view__settings-version::before {
+  content: "·";
+}
+
+/* a newer version deployed: the tree's mark, in the head */
+.canvas-view__settings-newer {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
 .canvas-view__settings-action {
   width: var(--mosetta-wb-icon-box);
   height: var(--mosetta-wb-icon-box);

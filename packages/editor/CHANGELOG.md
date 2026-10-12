@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.3
+
+- A block's settings name where it comes from in their head — its distribution and the version the
+  page uses (`mosetta-ui@0.0.1`), with a mark when a newer version is out.
+
 ## 0.0.2
 
 - Versions: the picker offers each distribution at its latest version, with a choice of the others;

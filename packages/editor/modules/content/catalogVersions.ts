@@ -18,6 +18,14 @@ export interface IUpgrade {
   readonly toVersion: string;
 }
 
+/** where a placed block comes from: its distribution and the version the page names */
+export interface IPlacedVersion {
+  readonly namespace: string;
+  readonly version: string;
+  /** the latest version that has the block, when it is newer than the placed one */
+  readonly newer: string | null;
+}
+
 /** what a version of a distribution says changed */
 export interface IVersionChanges {
   readonly version: string;
@@ -35,6 +43,11 @@ export interface ICatalogVersions {
   upgradeOf(reference: string): IUpgrade | null;
   /** what each version after `from` up to `to` says it changed, oldest first */
   changesBetween(namespace: string, from: string, to: string): readonly IVersionChanges[];
+  /**
+   * the distribution and version a placed block names, or null — a prefab is live (no version),
+   * and a tool's block (the editor's page root) always runs at its latest, whatever the page names
+   */
+  placedAt(reference: string): IPlacedVersion | null;
 }
 
 const NAME_RE = /_t_component_n_(.+)_v_[A-Za-z0-9_]+$/;
@@ -51,25 +64,33 @@ export function catalogVersions(components: readonly ICatalogEntry[], distributi
   for (const d of distributions) byNamespace.set(d.namespace, (byNamespace.get(d.namespace) ?? new Set()).add(d.version));
   const sorted = (versions: Set<string> | undefined) => [...(versions ?? [])].sort((a, b) => compareVersions(b, a));
   const same = (a: string, b: string) => compareVersions(a, b) === 0;
+  const upgradeOf = (reference: string): IUpgrade | null => {
+    const namespace = namespaceOfReference(reference);
+    const name = NAME_RE.exec(reference)?.[1];
+    const fromVersion = versionOfReference(reference);
+    if (!namespace || !name || !fromVersion) return null;
+    const toVersion = sorted(byBlock.get(`${namespace}/${name}`))[0];
+    if (!toVersion || compareVersions(toVersion, fromVersion) <= 0) return null;
+    return { from: reference, to: withVersion(reference, toVersion), namespace, name, fromVersion, toVersion };
+  };
 
   return {
     versions: (namespace) => sorted(byNamespace.get(namespace)),
     latest: (namespace) => sorted(byNamespace.get(namespace))[0],
     distribution: (namespace, version) => distributions.find((d) => d.namespace === namespace && same(d.version, version)),
-    upgradeOf(reference) {
-      const namespace = namespaceOfReference(reference);
-      const name = NAME_RE.exec(reference)?.[1];
-      const fromVersion = versionOfReference(reference);
-      if (!namespace || !name || !fromVersion) return null;
-      const toVersion = sorted(byBlock.get(`${namespace}/${name}`))[0];
-      if (!toVersion || compareVersions(toVersion, fromVersion) <= 0) return null;
-      return { from: reference, to: withVersion(reference, toVersion), namespace, name, fromVersion, toVersion };
-    },
+    upgradeOf,
     changesBetween(namespace, from, to) {
       return distributions
         .filter((d) => d.namespace === namespace && compareVersions(d.version, from) > 0 && compareVersions(d.version, to) <= 0)
         .sort((a, b) => compareVersions(a.version, b.version))
         .flatMap((d) => (d.changes ? [{ version: d.version, changes: d.changes }] : []));
+    },
+    placedAt(reference) {
+      const namespace = namespaceOfReference(reference);
+      const version = versionOfReference(reference);
+      if (!namespace || !version) return null;
+      if (distributions.some((d) => d.namespace === namespace && d.internal === true)) return null;
+      return { namespace, version, newer: upgradeOf(reference)?.toVersion ?? null };
     },
   };
 }

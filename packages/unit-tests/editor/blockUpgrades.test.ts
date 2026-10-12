@@ -43,6 +43,14 @@ describe('the catalog\'s versions', () => {
     expect(versions.upgradeOf('_ns_site_t_prefab_n_hero_v_live')).toBeNull();
   });
 
+  it('where a placed block comes from: its distribution and version, a newer one marked; none for a prefab or a tool', () => {
+    expect(versions.placedAt(ref('kit', 'button', '0.0.9'))).toEqual({ namespace: 'kit', version: '0.0.9', newer: '0.0.10' });
+    expect(versions.placedAt(ref('kit', 'button', '0.0.10'))).toEqual({ namespace: 'kit', version: '0.0.10', newer: null });
+    expect(versions.placedAt('_ns_site_t_prefab_n_hero_v_live'), 'a prefab is live').toBeNull();
+    const withTool = catalogVersions([...components, entry('tool', 'page', '0.0.1'), entry('tool', 'page', '0.0.2')], [...distributions, { ...distribution('tool', '0.0.2'), internal: true }]);
+    expect(withTool.placedAt(ref('tool', 'page', '0.0.1')), 'a tool runs at its latest, whatever the page names').toBeNull();
+  });
+
   it('what changed on the way, oldest first', () => {
     expect(versions.changesBetween('kit', '0.0.9', '0.0.10')).toEqual([{ version: '0.0.10', changes: 'Buttons got a ghost look.' }]);
     expect(versions.changesBetween('kit', '0.0.10', '0.0.10')).toEqual([]);
