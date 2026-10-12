@@ -48,6 +48,11 @@ export interface ICatalogVersions {
    * and a tool's block (the editor's page root) always runs at its latest, whatever the page names
    */
   placedAt(reference: string): IPlacedVersion | null;
+  /**
+   * a TOOL's block (of an internal distribution — the editor's page root, its fallback) at the
+   * latest version the catalog has, the way the server renders it; any other reference as it is
+   */
+  leadTool(reference: string): string;
 }
 
 const NAME_RE = /_t_component_n_(.+)_v_[A-Za-z0-9_]+$/;
@@ -84,6 +89,11 @@ export function catalogVersions(components: readonly ICatalogEntry[], distributi
         .filter((d) => d.namespace === namespace && compareVersions(d.version, from) > 0 && compareVersions(d.version, to) <= 0)
         .sort((a, b) => compareVersions(a.version, b.version))
         .flatMap((d) => (d.changes ? [{ version: d.version, changes: d.changes }] : []));
+    },
+    leadTool(reference) {
+      const namespace = namespaceOfReference(reference);
+      if (!namespace || !distributions.some((d) => d.namespace === namespace && d.internal === true)) return reference;
+      return upgradeOf(reference)?.to ?? reference;
     },
     placedAt(reference) {
       const namespace = namespaceOfReference(reference);

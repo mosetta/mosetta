@@ -44,6 +44,23 @@ export function outdatedNodes(doc: IModuleTreeNodeDoc | null, versions: ICatalog
   return found;
 }
 
+/**
+ * The document with its TOOLS at their latest (ADR-0061) — what the server renders and so what a
+ * preview realm holds: the page names the editor's root at the version it was made with, the
+ * realm runs the latest. A document with nothing to lead comes back as it is.
+ */
+export function withLatestTools<T extends IModuleTreeNodeDoc>(doc: T, versions: ICatalogVersions): T {
+  const visit = (node: IModuleTreeNodeDoc): IModuleTreeNodeDoc => {
+    const reference = versions.leadTool(node.reference);
+    const own = node as IModuleTreeNodeDoc & { fallback?: unknown };
+    const fallback = typeof own.fallback === 'string' ? versions.leadTool(own.fallback) : own.fallback;
+    const children = node.children.map(visit);
+    if (reference === node.reference && fallback === own.fallback && children.every((child, i) => child === node.children[i])) return node;
+    return { ...node, reference, ...(typeof own.fallback === 'string' ? { fallback } : {}), children };
+  };
+  return visit(doc) as T;
+}
+
 /** what the updates window shows of one distribution: from which versions to which, and its blocks */
 export interface IUpgradeGroup {
   readonly namespace: string;

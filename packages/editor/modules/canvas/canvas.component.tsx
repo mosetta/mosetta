@@ -26,7 +26,7 @@ import { createPageDraftToken, listPagesToken, publishPageToken } from '../conte
 import { MODULES_HOLDER_TOKEN } from '@mosetta/runtime/client';
 import { PublishModal } from '../content/publishModal';
 import { UpdatesModal, upgradeKey } from '../content/updatesModal';
-import { upgradeChanges, upgradeGroups, useUpgrades } from '../content/blockUpgrades';
+import { upgradeChanges, upgradeGroups, useUpgrades, withLatestTools } from '../content/blockUpgrades';
 import '../content/workbenchScale.css';
 import './canvas.css';
 import { useCanvasEditingSession } from '../content/useEditingSession';
@@ -1268,6 +1268,14 @@ function Canvas() {
     command({ t: 'landing', at: landingPoint ? { parentId: landingPoint.parentId, slot: landingPoint.slot, index: landingPoint.index } : null });
   }, [connected, landingPoint?.parentId, landingPoint?.slot, landingPoint?.index, command]);
 
+  // the catalog's versions: the page's blocks with newer ones (the Updates window, ADR-0061), and the
+  // tree as the preview realm runs it — the editor's own blocks (the page root) at their latest, the
+  // way the server rendered the page, not the version the document was made with. Until the catalog
+  // is known nothing is pushed: the realm holds the server's render of the same document
+  const upgrades = useUpgrades(state.doc, !preview);
+  const catalogKnown = upgrades.components.length > 0;
+  const realmDoc = useMemo(() => (state.doc && catalogKnown ? withLatestTools(state.doc, upgrades.versions) : null), [state.doc, catalogKnown, upgrades.versions]);
+
   /**
      * LIVE COMPOSITION: the tree the editor holds goes straight into the preview's page manager and
      * the application re-renders around it. No reload, so nothing the realm built up is thrown
@@ -1275,12 +1283,13 @@ function Canvas() {
      *
      * What can degrade: a block that appears this way has no server-rendered data waiting for it,
      * so its queries fetch from the client. That is a Loading flash where a reload would have shown
-     * the server's answer immediately — and the price of never reloading at all.
+     * the server's answer immediately — and the price of never reloading at all. What goes is the
+     * tree as the realm runs it (`realmDoc` above).
      */
   useEffect(() => {
-    if (!connected || !state.doc || !fitsRealm()) return;
-    command({ t: 'page', page: state.doc });
-  }, [connected, state.doc, refsKey, unitsKey, command]);
+    if (!connected || !realmDoc || !fitsRealm()) return;
+    command({ t: 'page', page: realmDoc });
+  }, [connected, realmDoc, refsKey, unitsKey, command]);
 
   // the author's views of reference providers (i18n: the language being edited) reach the
   // preview's own store — references there resolve in them, without a reload
@@ -1370,7 +1379,6 @@ function Canvas() {
   const [publishError, setPublishError] = useState<string | null>(null);
   // the page's blocks with newer versions, and the window that updates them in one step (ADR-0061)
   const holder = useDi(MODULES_HOLDER_TOKEN);
-  const upgrades = useUpgrades(state.doc, !preview);
   const upgradeGroupsOfPage = useMemo(() => upgradeGroups(upgrades.outdated, upgrades.versions), [upgrades.outdated, upgrades.versions]);
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const [updating, setUpdating] = useState(false);

@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ICatalogEntry, IDistributionEntry, IModuleTreeNodeDoc } from '../../content/src/model';
 import { catalogVersions } from '../../editor/modules/content/catalogVersions';
-import { outdatedNodes, upgradeChanges, upgradeGroups } from '../../editor/modules/content/blockUpgrades';
+import { outdatedNodes, upgradeChanges, upgradeGroups, withLatestTools } from '../../editor/modules/content/blockUpgrades';
 
 const ref = (ns: string, name: string, version: string) => `_ns_${ns}_t_component_n_${name}_v_${version.replace(/\./g, '_')}`;
 const entry = (ns: string, name: string, version: string, extra: Partial<ICatalogEntry> = {}): ICatalogEntry => ({
@@ -49,6 +49,18 @@ describe('the catalog\'s versions', () => {
     expect(versions.placedAt('_ns_site_t_prefab_n_hero_v_live'), 'a prefab is live').toBeNull();
     const withTool = catalogVersions([...components, entry('tool', 'page', '0.0.1'), entry('tool', 'page', '0.0.2')], [...distributions, { ...distribution('tool', '0.0.2'), internal: true }]);
     expect(withTool.placedAt(ref('tool', 'page', '0.0.1')), 'a tool runs at its latest, whatever the page names').toBeNull();
+  });
+
+  it('a tool\'s blocks led to their latest in a document — root, fallback, children; content blocks as written', () => {
+    const withTool = catalogVersions(
+      [...components, entry('tool', 'page', '0.0.1'), entry('tool', 'page', '0.0.3'), entry('tool', 'fallback', '0.0.3')],
+      [...distributions, { ...distribution('tool', '0.0.3'), internal: true }],
+    );
+    const doc = { id: 'home', reference: ref('tool', 'page', '0.0.1'), fallback: ref('tool', 'fallback', '0.0.1'), children: [{ id: 'b', reference: ref('kit', 'button', '0.0.9'), children: [] }] };
+    const led = withLatestTools(doc, withTool);
+    expect([led.reference, led.fallback, led.children[0].reference]).toEqual([ref('tool', 'page', '0.0.3'), ref('tool', 'fallback', '0.0.3'), ref('kit', 'button', '0.0.9')]);
+    expect(led.children[0], 'an untouched branch is the same object').toBe(doc.children[0]);
+    expect(withLatestTools(led, withTool), 'nothing to lead: the document itself').toBe(led);
   });
 
   it('what changed on the way, oldest first', () => {
