@@ -1,0 +1,141 @@
+// The page as a reader gets it (ADR-0062): the files its HTML fetches, the modules they belong to,
+// what each module asked for against what the page loads, the sums and the page's rules.
+import { describe, expect, it } from 'vitest';
+import {
+  BUILT_IN_RULES, describeRule, formatBytes, markUnusedFonts, pageModules, pageRulesOf, readServedPage, readStylesheet, versionsOf, weightOf, withRule,
+} from '../../editor/modules/pageModules/servedPage';
+import type { ICatalogItem, IFileSize } from '../../editor/modules/pageModules/servedPage';
+import { DEFAULT_SHARED } from '../../server/src/versionAlignment';
+
+const CDN = 'https://cdn.example/platform/modules';
+const at = (id: string, file = `${id}.js`) => `${CDN}/${id}/${file}?v=abc`;
+const HEADING = '_ns_kit_t_component_n_heading_v_0_0_1';
+const REACT_1 = '_ns_package_t_package_n_a_mosetta_react_v_0_0_1';
+const REACT_2 = '_ns_package_t_package_n_a_mosetta_react_v_0_0_2';
+const UI = '_ns_package_t_package_n_a_mosetta_ui_v_0_0_1';
+const DI_3 = '_ns_package_t_package_n_a_mosetta_di_v_0_0_3';
+const DI_2 = '_ns_package_t_package_n_a_mosetta_di_v_0_0_2';
+const ROOT_SCRIPT = '_ns_tool_t_script_n_page_v_0_0_3';
+
+const html = `<!doctype html><html><head>
+<link rel="preload" as="script" href="${at(HEADING)}" integrity="sha256-x" crossorigin="anonymous">
+<link rel="preload" as="script" href="${at(REACT_2)}">
+<link rel="preload" as="script" href="${at(UI)}">
+<link rel="preload" as="script" href="${at(DI_2)}">
+<link rel="stylesheet" href="${at(HEADING, `${HEADING}.css`)}">
+<link rel="icon" href="/favicon.ico">
+</head><body>
+<img src="/media/cover.webp" loading="lazy" alt="">
+<img src="data:image/png;base64,AAAA" alt="">
+<script id="pageContent" type="application/json">{"id":"home","settings":{"versions":{"shared":{"react":{"singleton":true}}}}}</script>
+<script src="${CDN}/${ROOT_SCRIPT}/system.js?v=1"></script>
+<script type="systemjs-module" src="${at(HEADING)}"></script>
+</body></html>`;
+
+const catalog = new Map<string, ICatalogItem>([
+  [HEADING, { id: HEADING, reference: { type: 'component', namespace: 'kit', name: 'heading', version: '0.0.1' }, dependencies: [REACT_1, UI, DI_3] }],
+  [REACT_2, { id: REACT_2, reference: { type: 'package', specifier: '@mosetta/react', version: '0.0.2' }, dependencies: [DI_2] }],
+  [REACT_1, { id: REACT_1, reference: { type: 'package', specifier: '@mosetta/react', version: '0.0.1' } }],
+  [UI, { id: UI, reference: { type: 'package', specifier: '@mosetta/ui', version: '0.0.1' }, dependencies: [REACT_1] }],
+  [DI_2, { id: DI_2, reference: { type: 'package', specifier: '@mosetta/di', version: '0.0.2' } }],
+  [DI_3, { id: DI_3, reference: { type: 'package', specifier: '@mosetta/di', version: '0.0.3' } }],
+]);
+
+describe('the served page', () => {
+  it('fetches each file once: preloads, styles, scripts, images — not a data URI, not the favicon', () => {
+    const { files, doc } = readServedPage(html, 'https://site.example/');
+    expect(files.map((f) => [f.kind, f.moduleId, f.lazy ?? false])).toEqual([
+      ['js', HEADING, false],
+      ['js', REACT_2, false],
+      ['js', UI, false],
+      ['js', DI_2, false],
+      ['css', HEADING, false],
+      ['js', ROOT_SCRIPT, false],
+      ['image', null, true],
+    ]);
+    expect(files[6].url).toBe('https://site.example/media/cover.webp');
+    expect(pageRulesOf(doc?.settings as Record<string, unknown>)).toEqual({ react: { singleton: true } });
+  });
+
+  it('a stylesheet\'s fonts and images, each once, relative to the stylesheet', () => {
+    const css = '@font-face{src:url("../fonts/inter.woff2") format("woff2"),url(../fonts/inter.woff2)} .a{background:url(\'hero.png\')} .b{mask:url(data:image/svg+xml,x)}';
+    expect(readStylesheet(css, `${CDN}/x/x.css`).map((f) => [f.kind, f.url])).toEqual([
+      ['font', `${CDN}/fonts/inter.woff2`],
+      ['image', `${CDN}/x/hero.png`],
+    ]);
+  });
+});
+
+describe('the fonts the text uses', () => {
+  const fonts = readStylesheet('@font-face{src:url(a.woff2),url(a.woff)} @font-face{src:url(b.woff2)} .x{background:url(i.png)}', `${CDN}/t/t.css`);
+
+  it('a font the preview never fetched is declared, not fetched; images are not fonts', () => {
+    const marked = markUnusedFonts(fonts, [`${CDN}/t/a.woff2?x=1`, 'not an address']);
+    expect(marked.map((f) => [f.url.split('/').pop(), f.unused ?? false])).toEqual([['a.woff2', false], ['a.woff', true], ['b.woff2', true], ['i.png', false]]);
+  });
+
+  it('with no word from the preview every font counts — at most', () => {
+    expect(markUnusedFonts(fonts, []).some((f) => f.unused)).toBe(false);
+  });
+});
+
+describe('the page\'s modules', () => {
+  const { files } = readServedPage(html, 'https://site.example/');
+  const modules = pageModules(files, catalog);
+
+  it('blocks and packages apart; the loader and media are no module\'s', () => {
+    expect(modules.blocks.map((b) => [b.title, b.namespace, b.version, b.files.length])).toEqual([['heading', 'kit', '0.0.1', 2]]);
+    expect(modules.packages.map((p) => [p.title, p.version, p.usedBy])).toEqual([
+      ['@mosetta/react', '0.0.2', ['@mosetta/ui', 'heading']],
+      ['@mosetta/ui', '0.0.1', ['heading']],
+      ['@mosetta/di', '0.0.2', ['@mosetta/react', 'heading']],
+    ]);
+    expect(modules.assets.map((a) => a.kind), 'the loader, then the cover').toEqual(['js', 'image']);
+  });
+
+  it('an asked version taken over by another is crossed; an older one than asked is a warning', () => {
+    const [heading] = modules.blocks;
+    expect(heading.dependencies.map((d) => [d.label, d.asked, d.given, d.crossed, d.lower])).toEqual([
+      ['@mosetta/react', '0.0.1', '0.0.2', true, false],
+      ['@mosetta/ui', '0.0.1', '0.0.1', false, false],
+      ['@mosetta/di', '0.0.3', '0.0.2', true, true],
+    ]);
+  });
+});
+
+describe('the sums', () => {
+  const { files } = readServedPage(html, 'https://site.example/');
+  const sizes = new Map<string, IFileSize>(files.map((f, i) => [f.url, { bytes: 1000 * (i + 1), gzip: 100 * (i + 1) }]));
+
+  it('text counts gzipped, an image as it is; an unmeasured file leaves the gzip open', () => {
+    expect(weightOf(files, sizes)).toEqual({ count: 7, bytes: 28000, gzip: 100 + 200 + 300 + 400 + 500 + 600 + 7000 });
+    const partial = new Map(sizes);
+    partial.set(files[0].url, { bytes: 1000, gzip: null });
+    expect(weightOf(files, partial).gzip).toBeNull();
+  });
+
+  it('bytes as people read them', () => {
+    expect([formatBytes(650), formatBytes(4300), formatBytes(342812), formatBytes(5 * 1024 * 1024)]).toEqual(['650 B', '4.2 KB', '335 KB', '5.0 MB']);
+  });
+});
+
+describe('the rules', () => {
+  it('the built-in rule is the server\'s', () => {
+    expect(BUILT_IN_RULES).toEqual(DEFAULT_SHARED);
+  });
+
+  it('read, set and removed in the root\'s settings, the rest of them kept', () => {
+    const settings = { title: 'Home', versions: { shared: { react: { singleton: true } }, other: 1 } };
+    const set = withRule(settings, '@mosetta/di', { singleton: true, version: '0.0.2' });
+    expect(set).toEqual({ versions: { shared: { react: { singleton: true }, '@mosetta/di': { singleton: true, version: '0.0.2' } }, other: 1 } });
+    expect(withRule({ ...settings, ...set }, 'react', null)).toEqual({ versions: { shared: { '@mosetta/di': { singleton: true, version: '0.0.2' } }, other: 1 } });
+    expect(withRule(undefined, 'react', { singleton: true })).toEqual({ versions: { shared: { react: { singleton: true } } } });
+  });
+
+  it('said in words; a package\'s versions the newest first', () => {
+    expect(describeRule({ singleton: true, version: 'highest' })).toBe('one copy, the newest any block asks for');
+    expect(describeRule({ singleton: true, version: '0.0.2' })).toBe('one copy, exactly 0.0.2');
+    expect(describeRule({ singleton: true })).toBe('one copy');
+    expect(versionsOf(catalog.values(), '@mosetta/di')).toEqual(['0.0.3', '0.0.2']);
+  });
+});

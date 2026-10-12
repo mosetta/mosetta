@@ -34,6 +34,16 @@
           "id": "workbench-editor",
           "reference": "_ns_mosetta-editor_t_component_n_workbenchEditor_v_0_0_1",
           "children": []
+        },
+        {
+          "id": "workbench-tool-modules",
+          "reference": "_ns_mosetta-editor_t_component_n_pageModules_v_0_0_1",
+          "slot": "tools",
+          "lazy": true,
+          "settings": {
+            "label": "Modules of this page"
+          },
+          "children": []
         }
       ]
     }

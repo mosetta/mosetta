@@ -1,5 +1,16 @@
 # @mosetta/editor
 
+## 0.0.4
+
+- Editor tools: a block in the workbench shell's `tools` slot gets a button on the canvas bar and
+  opens over the canvas, the tree still in sight; it loads when first opened.
+- Modules of this page, the first tool: what the page makes a reader's browser fetch — its blocks
+  and packages with their versions and sizes, the versions a rule took over crossed out, images and
+  the fonts the text uses; the weight by kind, gzipped, for a first visit and a repeat one; the
+  page's version rules, the built-in one and its own, added and removed as steps of the draft.
+- The preview gets the editor's own blocks (the page root) at their latest, the way the server
+  renders them, instead of the version the page was made with.
+
 ## 0.0.3
 
 - A block's settings name where it comes from in their head — its distribution and the version the

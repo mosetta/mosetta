@@ -1235,6 +1235,38 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect((await fetch('/sandbox?previewToken=sandbox.draft-nosuch')).status, 'unknown draft → 404').toBe(404);
   });
 
+  it('the modules of the page: a tool of the shell over the canvas — what a reader fetches, weighed; the page\'s rules as draft steps', async () => {
+    const canvas = '[data-canvas="sandbox"]';
+    const toggle = () => q(`${canvas} [data-test-id="canvas-tool-toggle"][data-tool="workbench-tool-modules"]`);
+    expect(toggle(), 'the shell\'s tool hangs a button on the canvas bar').not.toBeNull();
+    expect(q(`${canvas} [data-test-id="canvas-tool"]`), 'nothing over the stage until asked').toBeNull();
+    click(toggle());
+    await until('the tool mounted over the stage', () => q(`${canvas} [data-test-id="canvas-tool"] [data-test-id="page-modules"]`) !== null);
+    await until('the page read and weighed', () => q(`${canvas} [data-test-id="page-modules"]:not([data-busy])`) !== null
+      && Number(q(`${canvas} [data-test-id="page-modules-first-visit"]`)?.getAttribute('data-bytes')) > 0);
+    expect(q(`${canvas} [data-test-id="page-modules-block"][data-module^="_ns_mosetta-ui_t_component_n_heading_v_"]`),
+      'the page\'s heading, as a module').not.toBeNull();
+    expect(q(`${canvas} [data-test-id="page-modules-package"]`), 'and the packages it runs on').not.toBeNull();
+    expect(q(`${canvas} [data-test-id="page-modules-rule"][data-built-in]`).getAttribute('data-rule'), 'the built-in rule').toBe('@mosetta/*');
+
+    // a rule of the page: a step of the draft, saved like any other
+    const key = q(`${canvas} [data-test-id="page-modules-rule-key"]`);
+    const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+    setValue.call(key, '@mosetta/di');
+    key.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    click(q(`${canvas} [data-test-id="page-modules-rule-submit"]`));
+    await until('the rule listed', () => q(`${canvas} [data-test-id="page-modules-rule"][data-rule="@mosetta/di"]`) !== null);
+    const savedRules = () => JSON.parse(fs.readFileSync(draftFile, 'utf8')).settings?.versions?.shared ?? {};
+    await until('the rule saved with the draft', () => savedRules()['@mosetta/di']?.version === 'highest');
+    click(q(`${canvas} [data-test-id="page-modules-rule"][data-rule="@mosetta/di"] [data-test-id="page-modules-rule-remove"]`));
+    await until('the rule gone', () => q(`${canvas} [data-test-id="page-modules-rule"][data-rule="@mosetta/di"]`) === null);
+    await until('…and from the saved draft', () => savedRules()['@mosetta/di'] === undefined);
+
+    click(q(`${canvas} [data-test-id="page-modules-close"]`));
+    await until('the tool put away', () => q(`${canvas} [data-test-id="canvas-tool"]`) === null);
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('conflict: a foreign save breaks the chain — fork carries my copy into a fresh draft', async () => {
     // ANOTHER WRITER: bump the stored chain directly on disk — exactly the state a successful
     // save from a second tab leaves behind
