@@ -97,20 +97,30 @@ export function settingsOver(settings: Record<string, unknown>, defaults: Record
   return over;
 }
 
-/** the playground's settings as an entry of `variants`, ready to paste into an editor facet */
+/**
+ * The playground's settings as an entry of `variants`, in JSON — which is also an object literal,
+ * so it pastes into an editor facet as it is
+ */
 export function variantSource(name: string, settings: Record<string, unknown>, defaults: Record<string, unknown>): string {
-  return `{\n  name: ${JSON.stringify(name)},\n  settings: ${JSON.stringify(settingsOver(settings, defaults), null, 2).replace(/\n/g, '\n  ')},\n},`;
+  return JSON.stringify({ name, settings: settingsOver(settings, defaults) }, null, 2);
 }
 
-/** the shape `variantSource` writes: `{ name: "…", settings: {…}, },` */
-const VARIANT_SOURCE_RE = /^\{\s*name:\s*"(?:[^"\\]|\\.)*",\s*settings:\s*\{[\s\S]*\},?\s*\},?$/;
-
 /**
- * Whether a text is a variant AS CODE (variantSource) — which a page would take for written words
- * and paste as a paragraph of braces. The editor's paste refuses it and points to "Copy block".
+ * Whether a text is a VARIANT (variantSource): an object with a name and settings — which a page
+ * would take for written words and paste as a paragraph of braces. The editor's paste refuses it
+ * and points to "Copy block".
  */
 export function isVariantSource(text: string): boolean {
-  return VARIANT_SOURCE_RE.test(text.trim());
+  const trimmed = text.trim().replace(/,$/, '');
+  if (!trimmed.startsWith('{')) return false;
+  try {
+    const value = JSON.parse(trimmed) as unknown;
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+    const { name, settings } = value as { name?: unknown; settings?: unknown };
+    return typeof name === 'string' && typeof settings === 'object' && settings !== null && !Array.isArray(settings);
+  } catch {
+    return false;
+  }
 }
 
 /**

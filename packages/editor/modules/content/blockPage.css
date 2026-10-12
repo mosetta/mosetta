@@ -228,8 +228,9 @@
 
 .block-page__settings-foot {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
   padding: 10px 14px;
   border-top: 1px solid #f4f4f5;
 }
@@ -260,22 +261,6 @@
 .block-page__action--main:hover:not(:disabled) {
   border-color: #3f3f46;
   background: #3f3f46;
-}
-
-/* the developer's copy: a quiet text action at the end, not a button to mistake for the block's */
-.block-page__action--quiet {
-  margin-left: auto;
-  padding: 0 4px;
-  border-color: transparent;
-  background: none;
-  color: #71717a;
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
-}
-
-.block-page__action--quiet:hover:not(:disabled) {
-  border-color: transparent;
-  color: #18181b;
 }
 
 .block-page__action:disabled {
@@ -379,4 +364,27 @@
 
 .block-page__variant-stage {
   display: flow-root;
+}
+
+.block-page__settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* the developer's copy: a small grey link under the buttons, not a button to mistake for the block's */
+.block-page__json {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #a1a1aa;
+  font: inherit;
+  font-size: var(--mosetta-wb-font-xs);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.block-page__json:hover {
+  color: #52525b;
 }

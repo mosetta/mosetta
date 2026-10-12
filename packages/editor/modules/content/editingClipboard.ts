@@ -146,11 +146,11 @@ export class EditingClipboard {
       return;
     }
     if (!hasText(text) || !this.session.snapshot().doc) return;
-    // a block's variant AS CODE (its page's "Copy as code") is for an editor facet, not for words
-    // on a page: say where the block itself is copied instead of pasting a paragraph of braces
+    // a block's VARIANT (its page's "Copy as JSON") is for an editor facet, not words for a page:
+    // say where the block itself is copied instead of pasting a paragraph of braces
     if (isVariantSource(text)) {
       event.preventDefault();
-      this.notices?.show('refuse', 'That is a variant as code, for the block’s .editor.tsx — “Copy block” copies the block itself');
+      this.notices?.show('refuse', 'That is a block’s variant as JSON, for its .editor.tsx — “Copy block” copies the block itself');
       return;
     }
     const vocab = this.textVocabulary();

@@ -10,22 +10,16 @@ interface IDisconnection {
   readonly disabled: readonly string[];
   /** where the project's settings are — the platform's own site; null on a dev server */
   readonly platformOrigin: string | null;
-  /**
-   * Whether a platform describes the project: false on a DEV server (no description there — the
-   * person at it writes the distributions), null until known or when the asking failed
-   */
-  readonly described: boolean | null;
 }
 
-const NOTHING_OFF: IDisconnection = { disabled: [], platformOrigin: null, described: null };
+const NOTHING_OFF: IDisconnection = { disabled: [], platformOrigin: null };
 
 /** the project's description, asked once per page — a change in the cabinet shows on reload */
 let asked: Promise<IDisconnection> | null = null;
 
 /**
- * What the project disconnected, and where that is changed — and whether a platform describes the
- * project at all. The project's description says (`/__mosetta__/project`); a host without one
- * disconnects nothing.
+ * What the project disconnected, and where that is changed. The project's description says
+ * (`/__mosetta__/project`); a host without one disconnects nothing.
  */
 export function useDisconnection(): IDisconnection {
   const [known, setKnown] = useState<IDisconnection>(NOTHING_OFF);
@@ -35,12 +29,11 @@ export function useDisconnection(): IDisconnection {
       .then((body) => ({
         disabled: Array.isArray(body?.disabledDistributions) ? body.disabledDistributions.filter((n): n is string => typeof n === 'string') : [],
         platformOrigin: typeof body?.platformOrigin === 'string' ? body.platformOrigin : null,
-        described: body !== null,
       }))
       .catch(() => NOTHING_OFF);
     let alive = true;
     void asked.then((value) => {
-      if (alive && value !== NOTHING_OFF) setKnown(value);
+      if (alive && value.disabled.length) setKnown(value);
     });
     return () => {
       alive = false;

@@ -57,21 +57,19 @@ describe('block variants', () => {
     expect(framed(null, BUTTON, { settings: defaults, children: [child] })).toEqual([{ id: SPECIMEN_ID, reference: BUTTON, settings: defaults, children: [child] }]);
   });
 
-  it('copied as a variant: only what differs from the defaults', () => {
+  it('copied as a variant: only what differs from the defaults, in JSON', () => {
     const settings = { ...defaults, variant: 'ghost', styles: { root: { color: 'red' } } };
     expect(settingsOver(settings, defaults)).toEqual({ variant: 'ghost', styles: { root: { color: 'red' } } });
-    const source = variantSource('Ghost', settings, defaults);
-    expect(source.startsWith('{\n  name: "Ghost",\n  settings: {')).toBe(true);
-    expect(source).toContain('"variant": "ghost"');
-    expect(source.trimEnd().endsWith('},')).toBe(true);
+    expect(JSON.parse(variantSource('Ghost', settings, defaults))).toEqual({ name: 'Ghost', settings: { variant: 'ghost', styles: { root: { color: 'red' } } } });
   });
 
-  it('a variant as code is told from words — a page refuses to paste it as a paragraph', () => {
+  it('a variant is told from words — a page refuses to paste it as a paragraph', () => {
     expect(isVariantSource(variantSource('Tall', { height: 320 }, { height: 200 }))).toBe(true);
     expect(isVariantSource(variantSource('Same', defaults, defaults)), 'no settings over the defaults').toBe(true);
-    expect(isVariantSource('{ name: "New variant", settings: { "height": 200 }, },'), 'on one line').toBe(true);
-    expect(isVariantSource('A paragraph about { name: "x", settings: {} }.')).toBe(false);
-    expect(isVariantSource('{"mosetta":"mosetta:blocks","version":1,"blocks":[]}'), 'the blocks envelope is not code').toBe(false);
+    expect(isVariantSource('{ "name": "New variant", "settings": { "height": 200 } },'), 'on one line, a comma after').toBe(true);
+    expect(isVariantSource('A paragraph about { "name": "x", "settings": {} }.')).toBe(false);
+    expect(isVariantSource('{ "name": "x" }'), 'no settings').toBe(false);
+    expect(isVariantSource('{"mosetta":"mosetta:blocks","version":1,"blocks":[]}'), 'the blocks envelope is no variant').toBe(false);
   });
 });
 
