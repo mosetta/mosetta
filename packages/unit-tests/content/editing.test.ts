@@ -1364,3 +1364,22 @@ describe('EditingSession: a prefab\'s own block selected — seen, never edited'
     expect(session.snapshot().selectedNodeId).toBe('frame/brand');
   });
 });
+
+describe('EditingSession: blocks updated to newer versions', () => {
+  it('each node takes its new reference and settings; children stay; one undo takes it all back', () => {
+    const session = new EditingSession();
+    session.openPage('home', 'draft-abcdef', page([{ ...node('card'), settings: { title: 'Old' }, children: [node('inner')] }, node('button')]));
+    const before = session.snapshot().doc!;
+    session.upgradeNodes([
+      { nodeId: 'card', reference: '_ns_shop_t_component_n_card_v_0_0_2', settings: { title: 'Old', look: 'flat' } },
+      { nodeId: 'button', reference: '_ns_shop_t_component_n_button_v_0_0_2', settings: {} },
+    ]);
+    const after = session.snapshot().doc!;
+    expect(after.children.map((c) => c.reference)).toEqual(['_ns_shop_t_component_n_card_v_0_0_2', '_ns_shop_t_component_n_button_v_0_0_2']);
+    expect(after.children[0].settings).toEqual({ title: 'Old', look: 'flat' });
+    expect(after.children[0].children.map((c) => c.id), 'what the block holds stays').toEqual(['inner']);
+    expect(after.history, 'one step').toHaveLength(1);
+    session.undo();
+    expect(session.snapshot().doc!.children).toEqual(before.children);
+  });
+});

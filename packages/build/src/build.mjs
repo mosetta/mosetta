@@ -472,7 +472,33 @@ export function distributionDescriptor(fileSystem, root, ship) {
     ...(cfg.base === true ? { base: true } : {}),
     ...(text(cfg.description) ?? text(pkg.description) ? { description: text(cfg.description) ?? text(pkg.description) } : {}),
     ...(text(cfg.source) ?? sourceLinkOf(pkg.repository) ? { source: text(cfg.source) ?? sourceLinkOf(pkg.repository) } : {}),
+    ...(changesOf(fileSystem, root) ? { changes: changesOf(fileSystem, root) } : {}),
     ...files,
   };
   return descriptor;
+}
+
+/** the most a version's notes may say in the catalog — what a window has room for */
+const MAX_CHANGES = 4000;
+
+/**
+ * What this version says it changed: its section of the distribution's CHANGELOG.md — the lines
+ * under a heading naming the version (`## 1.2.0`, as changesets writes it), up to the next heading
+ * of that level. Nothing for a distribution without one, or a version it does not name.
+ */
+export function changesOf(fileSystem, root) {
+  const file = path.join(root.dir, 'CHANGELOG.md');
+  if (!fileSystem.exists(file)) return undefined;
+  const lines = fileSystem.readFile(file, 'utf8').split(/\r?\n/);
+  const at = lines.findIndex((line) => new RegExp(`^(#{1,3})\\s*\\[?v?${root.version.replace(/\./g, '\\.')}\\]?(\\s|$)`).test(line));
+  if (at < 0) return undefined;
+  const level = /^#+/.exec(lines[at])[0].length;
+  const section = [];
+  for (const line of lines.slice(at + 1)) {
+    const heading = /^(#+)\s/.exec(line);
+    if (heading && heading[1].length <= level) break;
+    section.push(line);
+  }
+  const notes = section.join('\n').trim();
+  return notes ? notes.slice(0, MAX_CHANGES) : undefined;
 }

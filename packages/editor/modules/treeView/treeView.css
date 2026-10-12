@@ -101,6 +101,17 @@
   line-height: 16px;
 }
 
+/* a block with a newer version (ADR-0061): its row names it, quietly blue */
+.tree-view__up {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-size: var(--mosetta-wb-font-xs);
+  line-height: 16px;
+}
+
 /* a slot's section title (the default one included) — the children under it live in that slot.
    Not a node, but a DOOR and a selectable one: plain click selects it, Ctrl passes to children */
 .tree-view__slot {

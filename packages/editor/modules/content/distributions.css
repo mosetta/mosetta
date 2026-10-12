@@ -226,3 +226,31 @@
   color: #a1a1aa;
   font-size: var(--mosetta-wb-font-xs);
 }
+
+/* the version shown, once several are deployed (ADR-0061) */
+.distributions__version {
+  padding: 0 2px;
+  border: 1px solid #e4e4e7;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #52525b;
+  font: inherit;
+}
+
+/* what the version says it changed — its CHANGELOG section, folded */
+.distributions__changes {
+  max-width: 640px;
+  margin-top: 8px;
+  color: #52525b;
+  font-size: var(--mosetta-wb-font-sm);
+}
+
+.distributions__changes summary {
+  cursor: pointer;
+}
+
+.distributions__changes pre {
+  margin: 6px 0 0;
+  font: inherit;
+  white-space: pre-wrap;
+}

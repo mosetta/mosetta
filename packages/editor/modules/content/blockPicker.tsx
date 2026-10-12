@@ -21,7 +21,7 @@ import { useDi, useLocalStorageKey } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/client';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
-import { EditingSession, ICatalogEntry, IInsertionPoint, prefabReference } from '@mosetta/content';
+import { compareVersions, EditingSession, ICatalogEntry, IInsertionPoint, prefabReference } from '@mosetta/content';
 import type { IDistributionEntry } from '@mosetta/content';
 import type { IModuleTreeNode } from '@mosetta/core';
 import { listComponentsToken } from './contentCommon';
@@ -35,6 +35,7 @@ import './workbenchScale.css';
 import './blockPicker.css';
 import { SearchField } from './searchField';
 import { useDisabledDistributions } from './disconnected';
+import { catalogVersions } from './catalogVersions';
 
 interface IComponentModuleShape {
   defaultSettings?: () => Record<string, unknown>;
@@ -51,6 +52,11 @@ const PREVIEW_DELAY_MS = 200;
 
 /** the branch the site's own prefabs fold under — first of all */
 const PREFABS_BRANCH = 'prefabs of this site';
+
+/** flat (a search) or among the recent, a row says where it comes from — and at which version */
+const tagOf = (item: { readonly branch: string; readonly component?: ICatalogEntry }): string => (item.component
+  ? `${item.component.reference.namespace}@${item.component.reference.version}`
+  : item.branch);
 
 /** the branch of the blocks inserted last — above everything */
 const RECENT_BRANCH = 'recently used';
@@ -136,8 +142,37 @@ function BranchTitle({ branch, distribution }: { branch: string; distribution: I
                                    alt=""
                                    draggable={false} /> : null}
       <span>{distribution.title}</span>
-      <span className="block-picker__branch-id">{branch}</span>
     </>
+  );
+}
+
+/**
+ * The version a branch offers (ADR-0061): the latest by default; with several deployed, a choice —
+ * a page may want a block at the version its others are at.
+ */
+function BranchVersion({ namespace, versions, chosen, onChoose }: {
+  namespace: string;
+  versions: readonly string[];
+  chosen: string | undefined;
+  onChoose: (version: string) => void;
+}) {
+  if (versions.length < 2) {
+    return <span className="block-picker__branch-id">{`${namespace}@${chosen ?? versions[0] ?? ''}`}</span>;
+  }
+  return (
+    <select className="block-picker__version"
+            data-test-id="palette-branch-version"
+            aria-label={`The version of ${namespace} to insert`}
+            value={chosen}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) => onChoose(e.target.value)}>
+      {versions.map((version, i) => (
+        <option key={version}
+                value={version}>
+          {i === 0 ? `${version} · latest` : version}
+        </option>
+      ))}
+    </select>
   );
 }
 
@@ -189,7 +224,19 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
   const distributions: readonly IDistributionEntry[] = !specimen && catalog.isSuccess() && catalog.serverData.ok
     ? catalog.serverData.distributions ?? []
     : [];
-  const distributionOf = (branch: string) => distributions.find((d) => `${d.namespace}@${d.version}` === branch);
+  // every version deployed stays in the catalog: a branch is a distribution, offering ONE version
+  // of it — the latest, unless the author chose another (ADR-0061)
+  const versions = useMemo(() => catalogVersions(components, distributions), [components, distributions]);
+  const [chosen, setChosen] = useState<Readonly<Record<string, string>>>({});
+  const versionOf = (namespace: string) => chosen[namespace] ?? versions.latest(namespace);
+  const offered = (c: ICatalogEntry) => {
+    const version = versionOf(c.reference.namespace);
+    return version === undefined || compareVersions(c.reference.version, version) === 0;
+  };
+  const distributionOf = (branch: string) => {
+    const version = versionOf(branch);
+    return version === undefined ? undefined : versions.distribution(branch, version);
+  };
 
   const items = useMemo((): IPickItem[] => [
     ...(specimen || editingPrefab || !project.namespace ? [] : project.prefabs.map((prefab): IPickItem => ({
@@ -208,18 +255,20 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
       kind: 'component',
       label: c.reference.name,
       text: c.reference.name,
-      branch: `${c.reference.namespace}@${c.reference.version}`,
+      branch: c.reference.namespace,
       component: c,
     })),
   ], [components, project, specimen, editingPrefab]);
+  // the rows of the versions on offer — the recent list keeps a block at whatever version it was
+  const shown = useMemo(() => items.filter((item) => !item.component || offered(item.component)), [items, chosen, versions]);
 
   const searching = term.trim() !== '';
   // the site's own prefabs lead a search too: they are what this site is made of
   const ranked = useMemo(() => {
     if (!searching) return [];
-    const found = rankFuzzy(items, term, (item) => item.text);
+    const found = rankFuzzy(shown, term, (item) => item.text);
     return [...found.filter((r) => r.item.kind === 'prefab'), ...found.filter((r) => r.item.kind !== 'prefab')];
-  }, [items, term, searching]);
+  }, [shown, term, searching]);
 
   // a specimen shows every branch open and remembers nothing: the fold is the REAL workbench's
   const isCollapsed = (branch: string) => !specimen && collapsed.value.includes(branch);
@@ -231,7 +280,7 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
     .filter((item): item is IPickItem => item !== undefined)
     .map((item): IPickItem => ({ ...item, branch: RECENT_BRANCH }));
   if (recentItems.length) groups.set(RECENT_BRANCH, recentItems);
-  for (const item of items) groups.set(item.branch, [...(groups.get(item.branch) ?? []), item]);
+  for (const item of shown) groups.set(item.branch, [...(groups.get(item.branch) ?? []), item]);
   // the rows the keyboard walks: the ranked list, or every row of an open branch
   const visible: IPickItem[] = searching
     ? ranked.map(({ item }) => item)
@@ -328,7 +377,10 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
         <BlockIcon item={item} />
         <span className="block-picker__name"><Lit text={item.label}
                                                   match={match} /></span>
-        {searching ? <span className="block-picker__branch-tag">{item.branch}</span> : null}
+        {/* a search is flat; a recent block at another version than its branch offers says which */}
+        {searching || (item.branch === RECENT_BRANCH && item.component && !offered(item.component))
+          ? <span className="block-picker__branch-tag">{tagOf(item)}</span>
+          : null}
       </li>
     );
   };
@@ -382,24 +434,35 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
               className="block-picker__branch"
               data-branch={branch}
               data-collapsed={isCollapsed(branch) || undefined}>
-            <button type="button"
-                    className="block-picker__branch-title"
-                    data-test-id="palette-branch-toggle"
-                    data-action="toggle-branch"
-                    aria-expanded={!isCollapsed(branch)}
-                    onClick={() => toggleBranch(branch)}>
-              <span className="block-picker__chevron"
-                    aria-hidden="true">
-                <svg viewBox="0 0 10 10">
-                  <path d="M3 1.5L6.5 5L3 8.5"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.6" />
-                </svg>
-              </span>
-              <BranchTitle branch={branch}
-                           distribution={distributionOf(branch)} />
-            </button>
+            <div className="block-picker__branch-head">
+              <button type="button"
+                      className="block-picker__branch-title"
+                      data-test-id="palette-branch-toggle"
+                      data-action="toggle-branch"
+                      aria-expanded={!isCollapsed(branch)}
+                      onClick={() => toggleBranch(branch)}>
+                <span className="block-picker__chevron"
+                      aria-hidden="true">
+                  <svg viewBox="0 0 10 10">
+                    <path d="M3 1.5L6.5 5L3 8.5"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.6" />
+                  </svg>
+                </span>
+                <BranchTitle branch={branch}
+                             distribution={distributionOf(branch)} />
+              </button>
+              {branch === RECENT_BRANCH || branch === PREFABS_BRANCH ? null : (
+                <BranchVersion namespace={branch}
+                               versions={versions.versions(branch)}
+                               chosen={versionOf(branch)}
+                               onChoose={(version) => {
+                                 dropPreview();
+                                 setChosen({ ...chosen, [branch]: version });
+                               }} />
+              )}
+            </div>
             {!isCollapsed(branch) && (
               <ul className="block-picker__leaves">
                 {list.map((item) => row(item, null))}

@@ -5,7 +5,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { build, sourceLinkOf } from '../../build/src/build.mjs';
+import { build, changesOf, sourceLinkOf } from '../../build/src/build.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -52,5 +52,14 @@ describe('distributions in the catalog', () => {
     expect(sourceLinkOf('git@github.com:o/r.git')).toBe('https://github.com/o/r');
     expect(sourceLinkOf({ url: 'ssh://example/r' }), 'not a web address: no link').toBeNull();
     expect(sourceLinkOf(undefined)).toBeNull();
+  });
+
+  it('a version says what it changed: its section of the CHANGELOG, up to the next version', () => {
+    const changelog = '# @acme/kit\n\n## 1.2.0\n\n### Minor Changes\n\n- buttons got a ghost look\n\n## 1.1.0\n\n- the first\n';
+    const fileSystem = { exists: () => true, readFile: () => changelog };
+    expect(changesOf(fileSystem, { dir: '/kit', version: '1.2.0' })).toBe('### Minor Changes\n\n- buttons got a ghost look');
+    expect(changesOf(fileSystem, { dir: '/kit', version: '1.1.0' })).toBe('- the first');
+    expect(changesOf(fileSystem, { dir: '/kit', version: '1.3.0' }), 'a version it does not name').toBeUndefined();
+    expect(changesOf({ exists: () => false }, { dir: '/kit', version: '1.2.0' }), 'no CHANGELOG').toBeUndefined();
   });
 });

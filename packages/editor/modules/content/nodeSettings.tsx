@@ -19,7 +19,7 @@ import { useServerAction } from '@mosetta/react/server-action';
 import { EditingSession, editingSessionHubOf, findNodeDoc, unitOf } from '@mosetta/content';
 import type { ICatalogEntry, IEditingState, IPageMeta } from '@mosetta/content';
 import { parseLanguages } from '@mosetta/content/i18n';
-import { isRefValue, parseRef } from '@mosetta/runtime/client';
+import { isRefValue, MODULES_HOLDER_TOKEN, parseRef } from '@mosetta/runtime/client';
 import type { IRefTreeNode } from '@mosetta/runtime/client';
 import './workbenchScale.css';
 import './nodeSettings.css';
@@ -37,6 +37,9 @@ import { OpenFieldsForm, PrefabInstanceForm } from './prefabFields';
 import { useFeedPrefabTrees, useProjectPrefabs } from './projectPrefabs';
 import { isPartId, openInPrefab, prefabPartOf } from './prefabParts';
 import { disconnectedOf, useDisconnection } from './disconnected';
+import { upgradeChanges, useUpgrades } from './blockUpgrades';
+import type { IOutdatedNode } from './blockUpgrades';
+import { noticesOf } from './editingNotices';
 import type { IPrefabPart } from './prefabParts';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
 import { useFeedThemeVariables } from './themeVariables';
@@ -456,6 +459,51 @@ function PrefabPartNotice({ session, part }: { session: EditingSession; part: IP
 }
 
 /**
+ * A block with a NEWER VERSION (ADR-0061): the page keeps the version it was placed with until the
+ * author says otherwise — here, for this block (the toolbar's Updates does a page at once). Its
+ * settings move through the new version's own `upgrade`, under its new defaults; one undoable step.
+ */
+function UpgradeLine({ session, node, readOnly }: { session: EditingSession; node: IOutdatedNode; readOnly: boolean }) {
+  const holder = useDi(MODULES_HOLDER_TOKEN);
+  const notices = noticesOf(useDi(DI_CONTAINER_TOKEN));
+  const { components } = useUpgrades(null);
+  const [busy, setBusy] = useState(false);
+  const { name, fromVersion, toVersion } = node.upgrade;
+  const update = async () => {
+    setBusy(true);
+    try {
+      session.upgradeNodes(await upgradeChanges(holder, [node], components));
+      notices?.show('publish', `Updated ${name} to ${toVersion}`);
+    } catch {
+      notices?.show('refuse', `Could not update ${name} to ${toVersion}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="settings__part settings__part--up"
+         data-test-id="settings-upgrade"
+         data-from={fromVersion}
+         data-to={toVersion}>
+      <p className="settings__part-text">
+        {`${name} ${fromVersion} → ${toVersion}`}
+      </p>
+      {readOnly ? null : (
+        <div className="settings__part-actions">
+          <button type="button"
+                  className="settings__part-action settings__part-action--main"
+                  data-test-id="settings-upgrade-button"
+                  disabled={busy}
+                  onClick={() => void update()}>
+            {busy ? 'Updating…' : `Update to ${toVersion}`}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
  * A block of a distribution the project DISCONNECTED (ADR-0059): the site leaves it out, so its
  * form would set what nobody sees. What is left to do with it is said instead — take it out, or
  * connect the distribution again where the project's settings are.
@@ -603,6 +651,16 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
     ? catalog.serverData.components
     : [];
   const entry = shown ? components.find((c) => c.id === shown.reference) : undefined;
+  // a block with a newer version says so above its form (ADR-0061)
+  const { outdated } = useUpgrades(state.doc);
+  const outdatedNode = node ? outdated.find((o) => o.nodeId === node.id) : undefined;
+  const upgradeLine = outdatedNode ? (
+    <Section tab="main">
+      <UpgradeLine session={session}
+                   node={outdatedNode}
+                   readOnly={state.revision !== null} />
+    </Section>
+  ) : null;
   // a block of a disconnected distribution has no form to show: the site leaves it out
   const disconnection = useDisconnection();
   const offNamespace = node && state.doc && node.id !== state.doc.id ? disconnectedOf(node.reference, disconnection.disabled) : null;
@@ -698,7 +756,9 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
     // own generic root, which every workbench ships — the current one is listed even if the
     // catalog does not know it (a library that left), so the select never lies
     const fallback = `_ns_${self.namespace}_t_component_n_page_v_${self.version}`;
-    const roots = components.filter((c) => c.isRoot).map((c) => ({ id: c.id, label: c.reference.name }));
+    // a root at several deployed versions is told apart by its version
+    const several = (c: ICatalogEntry) => components.some((o) => o.isRoot && o.reference.name === c.reference.name && o.reference.namespace === c.reference.namespace && o.id !== c.id);
+    const roots = components.filter((c) => c.isRoot).map((c) => ({ id: c.id, label: several(c) ? `${c.reference.name} ${c.reference.version}` : c.reference.name }));
     if (!roots.some((root) => root.id === fallback)) roots.push({ id: fallback, label: 'page (editor default)' });
     if (!roots.some((root) => root.id === node.reference)) roots.push({ id: node.reference, label: node.reference });
     return (
@@ -706,6 +766,7 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
            data-test-id="settings"
            data-settings-root
            data-settings-draft={anchorDraft}>
+        {upgradeLine}
         {/* a page's root is a technicality next to its words (Other); a prefab's frame is what
             the prefab is shown in, its first question (Main) */}
         <Section tab={state.kind === 'prefabs' ? 'main' : 'other'}>
@@ -788,6 +849,7 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
       <div className="settings"
            data-no-editor={node.reference}
            data-settings-draft={anchorDraft}>
+        {upgradeLine}
         {ssrToggle}
         <Section tab="main">
           <div className="settings__hint">The module has no settings form</div>
@@ -808,6 +870,7 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
                   spec={spec}
                   header={(
                     <>
+                      {upgradeLine}
                       {ssrToggle}
                       <AutoBindToggle session={session}
                                       node={node} />

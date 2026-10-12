@@ -84,6 +84,12 @@ export interface IEditorModule<TSettings = Record<string, unknown>> extends IWit
    * it is placed) needs no entry: it always comes first.
    */
   readonly variants?: readonly IBlockVariant<TSettings>[];
+  /**
+   * Settings written for an EARLIER version of the block (`from`, `1.2.0`), as this version reads
+   * them — called when an author updates a block on a page. Without it, the settings move as they
+   * are, and what this version added comes from its `defaultSettings()`.
+   */
+  readonly upgrade?: (settings: Record<string, unknown>, from: string) => Partial<TSettings>;
 }
 
 export interface IFallbackModule<TSettings> extends IComponentModule<TSettings> {

@@ -23,7 +23,10 @@ import type { ContentKind } from '@mosetta/content';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/client';
 import { createPageDraftToken, listPagesToken, publishPageToken } from '../content/contentCommon';
+import { MODULES_HOLDER_TOKEN } from '@mosetta/runtime/client';
 import { PublishModal } from '../content/publishModal';
+import { UpdatesModal, upgradeKey } from '../content/updatesModal';
+import { upgradeChanges, upgradeGroups, useUpgrades } from '../content/blockUpgrades';
 import '../content/workbenchScale.css';
 import './canvas.css';
 import { useCanvasEditingSession } from '../content/useEditingSession';
@@ -715,6 +718,12 @@ interface INewDraftControl {
   readonly onNewDraft: () => void;
 }
 
+/** the blocks of the page with newer versions — the chip that opens the updates window (ADR-0061) */
+interface IUpdatesControl {
+  readonly count: number;
+  readonly onOpen: () => void;
+}
+
 const PublishIcon = (
   <svg viewBox="0 0 16 16"
        aria-hidden="true">
@@ -747,7 +756,7 @@ interface IPublishControl {
   readonly onPublish: () => void;
 }
 
-function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen, onPageSettings, version, newDraft, canCut, canCopy, canPaste, canUndo, canRedo, previewHref, onShare, publish, onRestart, onFullscreen, onInspecting, onCut, onCopy, onPaste, onUndo, onRedo }: {
+function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen, onPageSettings, version, newDraft, updates, canCut, canCopy, canPaste, canUndo, canRedo, previewHref, onShare, publish, onRestart, onFullscreen, onInspecting, onCut, onCopy, onPaste, onUndo, onRedo }: {
   inspecting: boolean;
   /** the standing controls the page's blocks bring — a button each, the open one's card in the corner */
   chromes: readonly IChromeNode[];
@@ -760,6 +769,8 @@ function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen
   version: TVersionBadge | null;
   /** a revision's way to a draft of it; null where there is none (a draft open, a frozen page) */
   newDraft: INewDraftControl | null;
+  /** the page's blocks with newer versions; null where there are none, or nothing can change */
+  updates: IUpdatesControl | null;
   canCut: boolean;
   canCopy: boolean;
   canPaste: boolean;
@@ -920,6 +931,17 @@ function ActionBar({ inspecting, chromes, openChrome, onChrome, pageSettingsOpen
                 onClick={newDraft.onNewDraft}>
           {NewDraftIcon}
           {newDraft.busy ? 'Making a draft…' : 'New draft'}
+        </button>
+      ) : null}
+      {updates ? (
+        <button type="button"
+                className="canvas-view__updates"
+                data-test-id="canvas-updates-button"
+                data-action="updates"
+                data-count={updates.count}
+                data-tooltip="Some blocks of this page have newer versions — see what changed and update them"
+                onClick={updates.onOpen}>
+          {`↑ Updates · ${updates.count}`}
         </button>
       ) : null}
       {publish ? (
@@ -1346,6 +1368,25 @@ function Canvas() {
   // revision this one replaces
   const [publishAsk, setPublishAsk] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
+  // the page's blocks with newer versions, and the window that updates them in one step (ADR-0061)
+  const holder = useDi(MODULES_HOLDER_TOKEN);
+  const upgrades = useUpgrades(state.doc, !preview);
+  const upgradeGroupsOfPage = useMemo(() => upgradeGroups(upgrades.outdated, upgrades.versions), [upgrades.outdated, upgrades.versions]);
+  const [updatesOpen, setUpdatesOpen] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const runUpdates = async (selected: ReadonlySet<string>) => {
+    const nodes = upgrades.outdated.filter((node) => selected.has(upgradeKey(node.upgrade.namespace, node.upgrade.name)));
+    setUpdating(true);
+    try {
+      session.upgradeNodes(await upgradeChanges(holder, nodes, upgrades.components));
+      notices?.show('publish', blocksLabel('Updated', nodes.length));
+      setUpdatesOpen(false);
+    } catch {
+      notices?.show('refuse', 'Could not update the blocks — nothing was changed');
+    } finally {
+      setUpdating(false);
+    }
+  };
   const listing = useServerAction({ token: listPagesToken, input: { kind: state.kind } });
   const listedPage = listing.isSuccess() && listing.serverData.ok
     ? listing.serverData.pages.find((page) => page.name === state.pageName) ?? null
@@ -1665,6 +1706,10 @@ function Canvas() {
                      : state.draftId !== null
                        ? { kind: 'draft', name: (state.doc as { title?: string } | null)?.title ?? state.draftId.slice(0, 8), saving: state.dirty }
                        : null}
+                   updates={state.revision == null && state.doc !== null && upgrades.outdated.length ? {
+                     count: upgrades.outdated.length,
+                     onOpen: () => setUpdatesOpen(true),
+                   } : null}
                    newDraft={state.revision != null && state.pageName !== null && !pageLocked ? {
                      busy: createDraft.isLoading(),
                      onNewDraft: () => createDraft.start!({ name: state.pageName!, fromRev: state.revision!, kind: state.kind }),
@@ -1842,6 +1887,13 @@ function Canvas() {
             <InsertPopover session={session}
                            point={point}
                            placement={insertPlacement} />
+          ) : null}
+          {updatesOpen && upgradeGroupsOfPage.length && typeof document !== 'undefined' ? (
+            <UpdatesModal host={document}
+                          groups={upgradeGroupsOfPage}
+                          busy={updating}
+                          onCancel={() => setUpdatesOpen(false)}
+                          onConfirm={(selected) => void runUpdates(selected)} />
           ) : null}
           {publishAsk && state.draftId !== null && state.pageName !== null && typeof document !== 'undefined' ? (
             <PublishModal host={document}

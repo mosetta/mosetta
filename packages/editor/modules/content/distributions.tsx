@@ -6,30 +6,38 @@
 //
 // The workbench's list page shows this at `/workbench/distributions`; the distribution opened is
 // the address's `?distribution=`, the block `&block=` — shallow moves, Back goes back up.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useServerAction } from '@mosetta/react/server-action';
 import { useComponent } from '@mosetta/react';
+import { compareVersions } from '@mosetta/content';
 import type { ICatalogEntry, IDistributionEntry } from '@mosetta/content';
 import { listComponentsToken } from './contentCommon';
 import { useDisabledDistributions } from './disconnected';
 import { usePreviewPlan } from './componentPreview';
 import { STAGE_WIDTH, useScaledStage, useSeen } from './scaledStage';
 import { BlockPage } from './blockPage';
+import { catalogVersions } from './catalogVersions';
 import './distributions.css';
 
-/** the address parameters naming the distribution opened, and the block */
+const NO_ENTRIES: readonly ICatalogEntry[] = [];
+const NO_DISTRIBUTIONS: readonly IDistributionEntry[] = [];
+
+/** the address parameters naming the distribution opened, its version, and the block */
 export const DISTRIBUTION_PARAM = 'distribution';
+export const VERSION_PARAM = 'version';
 export const BLOCK_PARAM = 'block';
 
 interface IOpened {
   readonly distribution: string | null;
+  /** a version other than the latest, or null — the latest */
+  readonly version?: string | null;
   readonly block: string | null;
 }
 
 const readOpened = (): IOpened => {
-  if (typeof window === 'undefined') return { distribution: null, block: null };
+  if (typeof window === 'undefined') return { distribution: null, version: null, block: null };
   const search = new URLSearchParams(window.location.search);
-  return { distribution: search.get(DISTRIBUTION_PARAM), block: search.get(BLOCK_PARAM) };
+  return { distribution: search.get(DISTRIBUTION_PARAM), version: search.get(VERSION_PARAM), block: search.get(BLOCK_PARAM) };
 };
 
 /** what is opened, kept in the address — Back and a shared link find it again */
@@ -42,7 +50,7 @@ function useOpened(): [IOpened, (next: IOpened) => void] {
   }, []);
   const open = (next: IOpened) => {
     const url = new URL(window.location.href);
-    for (const [param, value] of [[DISTRIBUTION_PARAM, next.distribution], [BLOCK_PARAM, next.block]] as const) {
+    for (const [param, value] of [[DISTRIBUTION_PARAM, next.distribution], [VERSION_PARAM, next.version ?? null], [BLOCK_PARAM, next.block]] as const) {
       if (value) url.searchParams.set(param, value);
       else url.searchParams.delete(param);
     }
@@ -151,10 +159,14 @@ export function DistributionsView() {
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
   const [opened, open] = useOpened();
   const disabled = useDisabledDistributions();
-  const components: readonly ICatalogEntry[] = catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.components : [];
+  const components: readonly ICatalogEntry[] = catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.components : NO_ENTRIES;
+  const every: readonly IDistributionEntry[] = catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.distributions ?? NO_DISTRIBUTIONS : NO_DISTRIBUTIONS;
+  // every version deployed stays in the catalog (ADR-0061): a card per distribution, at its latest
+  const versions = useMemo(() => catalogVersions(components, every), [components, every]);
+  const latestOf = (d: IDistributionEntry) => compareVersions(d.version, versions.latest(d.namespace) ?? d.version) === 0;
   // a disconnected distribution is not this site's any more: no card
-  const distributions = (catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.distributions ?? [] : [])
-    .filter((d) => !d.internal && !disabled.includes(d.namespace) && blocksOf(components, d).length > 0);
+  const distributions = every
+    .filter((d) => !d.internal && !disabled.includes(d.namespace) && latestOf(d) && blocksOf(components, d).length > 0);
   const libraryRootOf = (d: IDistributionEntry) => components.find((c) => c.isRoot
     && c.reference.namespace === d.namespace && c.reference.version === d.version)?.id;
 
@@ -164,7 +176,11 @@ export function DistributionsView() {
   if (catalog.isError() || (catalog.isSuccess() && !catalog.serverData.ok)) {
     return <div className="distributions distributions--note">Could not read the catalog</div>;
   }
-  const shown = opened.distribution ? distributions.find((d) => d.namespace === opened.distribution) : undefined;
+  // the distribution opened — at the version the address names, or its latest
+  const card = opened.distribution ? distributions.find((d) => d.namespace === opened.distribution) : undefined;
+  const shown = card && opened.version ? versions.distribution(card.namespace, opened.version) ?? card : card;
+  // the latest is the address without a version
+  const atVersion = (version: string) => (card && compareVersions(version, card.version) !== 0 ? version : null);
   const block = shown && opened.block ? blocksOf(components, shown).find((c) => c.reference.name === opened.block) : undefined;
   if (shown && block) {
     return (
@@ -173,11 +189,12 @@ export function DistributionsView() {
                  distribution={shown}
                  components={components}
                  libraryRoot={libraryRootOf(shown)}
-                 onBack={() => open({ distribution: shown.namespace, block: null })} />
+                 onBack={() => open({ distribution: shown.namespace, version: atVersion(shown.version), block: null })} />
     );
   }
   if (shown) {
     const blocks = blocksOf(components, shown);
+    const deployed = versions.versions(shown.namespace);
     return (
       <div className="distributions"
            data-test-id="distributions"
@@ -196,9 +213,30 @@ export function DistributionsView() {
               <h1 className="distributions__heading">{shown.title}</h1>
               {shown.description ? <p className="distributions__lead">{shown.description}</p> : null}
               <p className="distributions__meta">
-                <span>{`${blocks.length} ${blocks.length === 1 ? 'block' : 'blocks'} · ${shown.namespace}@${shown.version}`}</span>
+                <span>{`${blocks.length} ${blocks.length === 1 ? 'block' : 'blocks'} · ${shown.namespace}`}</span>
+                {deployed.length > 1 ? (
+                  <select className="distributions__version"
+                          data-test-id="distribution-version"
+                          aria-label={`The version of ${shown.title} to show`}
+                          value={shown.version}
+                          onChange={(e) => open({ distribution: shown.namespace, version: atVersion(e.target.value), block: null })}>
+                    {deployed.map((version, i) => (
+                      <option key={version}
+                              value={version}>
+                        {i === 0 ? `${version} · latest` : version}
+                      </option>
+                    ))}
+                  </select>
+                ) : <span>{shown.version}</span>}
                 {shown.source ? <SourceLink href={shown.source} /> : null}
               </p>
+              {shown.changes ? (
+                <details className="distributions__changes"
+                         data-test-id="distribution-changes">
+                  <summary>{`What changed in ${shown.version}`}</summary>
+                  <pre>{shown.changes}</pre>
+                </details>
+              ) : null}
             </div>
           </div>
         </div>
@@ -207,7 +245,7 @@ export function DistributionsView() {
             <SpecimenCard key={c.id}
                           component={c}
                           libraryRoot={libraryRootOf(shown)}
-                          onOpen={() => open({ distribution: shown.namespace, block: c.reference.name })} />
+                          onOpen={() => open({ distribution: shown.namespace, version: atVersion(shown.version), block: c.reference.name })} />
           ))}
         </div>
       </div>

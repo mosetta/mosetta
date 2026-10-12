@@ -358,6 +358,16 @@
   background: #4338ca;
 }
 
+/* a block with a NEWER VERSION: the same plaque, in blue (blockUpgrades.ts) */
+.settings__part--up {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+}
+
+.settings__part--up .settings__part-text {
+  color: #1e40af;
+}
+
 /* a link among the plaque's actions reads like its buttons */
 a.settings__part-action {
   display: inline-flex;

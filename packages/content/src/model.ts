@@ -270,6 +270,8 @@ export interface IDistributionEntry {
   readonly internal?: boolean;
   /** the distribution others are built on (the UI kit): always connected */
   readonly base?: boolean;
+  /** what this version says it changed — its section of the distribution's CHANGELOG.md */
+  readonly changes?: string;
 }
 
 // Validation primitives shared by the zod factories and any plain-JS consumer (the node provider).

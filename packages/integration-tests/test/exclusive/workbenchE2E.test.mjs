@@ -558,20 +558,23 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // the block inserted last leads the list — the few blocks one reaches for again and again
     expect(inPicker(`[data-branch="recently used"] [data-component="${HEADING}"][data-recent]`), 'the heading just inserted is first').toBeTruthy();
     expect(inPicker('[data-branch]').getAttribute('data-branch'), 'above every other branch').toBe('recently used');
-    const branch = '[data-branch="mosetta-ui@0.0.1"]';
+    // a branch is a distribution, at the version it offers (one deployed here: no choice to make)
+    const branch = '[data-branch="mosetta-ui"]';
     expect(inPicker(`${branch} [data-component="${HEADING}"]`), 'the branch starts open').toBeTruthy();
     // found by shape and colour before a word is read: the block's icon on its row, the
     // distribution's icon and name on its branch (its namespace and version quieter beside)
     expect(inPicker(`${branch} [data-component="${HEADING}"] img.block-picker__icon`).getAttribute('src'))
       .toMatch(/_ns_mosetta-ui_t_component_n_heading_v_0_0_1\.icon\.[0-9a-f]{10}\.svg$/);
-    expect(inPicker(`${branch} .block-picker__branch-title`).textContent).toBe('UI kitmosetta-ui@0.0.1');
+    expect(inPicker(`${branch} .block-picker__branch-title`).textContent).toBe('UI kit');
+    expect(inPicker(`${branch} .block-picker__branch-id`).textContent, 'its namespace and version beside').toBe('mosetta-ui@0.0.1');
+    expect(inPicker(`${branch} [data-test-id="palette-branch-version"]`), 'one version deployed: nothing to choose').toBeNull();
     expect(inPicker(`${branch} img.block-picker__branch-icon`), 'the kit\'s own icon').toBeTruthy();
     click(inPicker(`${branch} [data-action="toggle-branch"]`));
     await until('the branch folded', () => inPicker(`${branch} [data-component="${HEADING}"]`) === null);
     expect(inPicker(`${branch}[data-collapsed]`), 'and says so').toBeTruthy();
     // an arrangement of the workbench, like the dock's own layout — never content
     expect(dom.window.localStorage.getItem('mosetta-editor:palette-collapsed'))
-      .toContain('mosetta-ui@0.0.1');
+      .toContain('mosetta-ui');
     click(inPicker(`${branch} [data-action="toggle-branch"]`));
     await until('and opens again', () => inPicker(`${branch} [data-component="${HEADING}"]`) !== null);
     await closePicker();

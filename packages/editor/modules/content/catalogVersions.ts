@@ -1,0 +1,75 @@
+// THE VERSIONS the catalog holds (ADR-0061): every version of a distribution deployed stays in it,
+// a page names its blocks exactly, and the editor offers the latest by default. Plain logic over
+// the catalog's entries — the picker, the Distributions tab, the tree's marks and the updates
+// window all read it.
+import { compareVersions, versionOfReference, withVersion } from '@mosetta/content';
+import type { ICatalogEntry, IDistributionEntry } from '@mosetta/content';
+import { namespaceOfReference } from '@mosetta/content/units';
+
+/** a block that has a newer version: where it is, and where it would go */
+export interface IUpgrade {
+  /** the reference as the page names it */
+  readonly from: string;
+  /** the same block at the latest version that has it */
+  readonly to: string;
+  readonly namespace: string;
+  readonly name: string;
+  readonly fromVersion: string;
+  readonly toVersion: string;
+}
+
+/** what a version of a distribution says changed */
+export interface IVersionChanges {
+  readonly version: string;
+  readonly changes: string;
+}
+
+export interface ICatalogVersions {
+  /** the versions of a namespace's distribution, the latest first */
+  versions(namespace: string): readonly string[];
+  /** the latest version of a namespace, or undefined for one the catalog does not know */
+  latest(namespace: string): string | undefined;
+  /** the distribution's own entry at a version (its title, icon, what changed) */
+  distribution(namespace: string, version: string): IDistributionEntry | undefined;
+  /** the newer version of the block a reference names, or null — the latest, or a prefab */
+  upgradeOf(reference: string): IUpgrade | null;
+  /** what each version after `from` up to `to` says it changed, oldest first */
+  changesBetween(namespace: string, from: string, to: string): readonly IVersionChanges[];
+}
+
+const NAME_RE = /_t_component_n_(.+)_v_[A-Za-z0-9_]+$/;
+
+export function catalogVersions(components: readonly ICatalogEntry[], distributions: readonly IDistributionEntry[]): ICatalogVersions {
+  const byNamespace = new Map<string, Set<string>>();
+  // a block's versions, by namespace and name: a block may come into a distribution later, or leave it
+  const byBlock = new Map<string, Set<string>>();
+  for (const entry of components) {
+    const { namespace, name, version } = entry.reference;
+    byNamespace.set(namespace, (byNamespace.get(namespace) ?? new Set()).add(version));
+    byBlock.set(`${namespace}/${name}`, (byBlock.get(`${namespace}/${name}`) ?? new Set()).add(version));
+  }
+  for (const d of distributions) byNamespace.set(d.namespace, (byNamespace.get(d.namespace) ?? new Set()).add(d.version));
+  const sorted = (versions: Set<string> | undefined) => [...(versions ?? [])].sort((a, b) => compareVersions(b, a));
+  const same = (a: string, b: string) => compareVersions(a, b) === 0;
+
+  return {
+    versions: (namespace) => sorted(byNamespace.get(namespace)),
+    latest: (namespace) => sorted(byNamespace.get(namespace))[0],
+    distribution: (namespace, version) => distributions.find((d) => d.namespace === namespace && same(d.version, version)),
+    upgradeOf(reference) {
+      const namespace = namespaceOfReference(reference);
+      const name = NAME_RE.exec(reference)?.[1];
+      const fromVersion = versionOfReference(reference);
+      if (!namespace || !name || !fromVersion) return null;
+      const toVersion = sorted(byBlock.get(`${namespace}/${name}`))[0];
+      if (!toVersion || compareVersions(toVersion, fromVersion) <= 0) return null;
+      return { from: reference, to: withVersion(reference, toVersion), namespace, name, fromVersion, toVersion };
+    },
+    changesBetween(namespace, from, to) {
+      return distributions
+        .filter((d) => d.namespace === namespace && compareVersions(d.version, from) > 0 && compareVersions(d.version, to) <= 0)
+        .sort((a, b) => compareVersions(a.version, b.version))
+        .flatMap((d) => (d.changes ? [{ version: d.version, changes: d.changes }] : []));
+    },
+  };
+}

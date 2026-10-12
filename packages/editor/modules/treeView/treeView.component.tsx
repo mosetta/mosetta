@@ -20,6 +20,8 @@ import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { DOCK_TAB_TOKEN } from '@mosetta/ui';
 import { useProjectPrefabs } from '../content/projectPrefabs';
 import { disconnectedOf, useDisabledDistributions } from '../content/disconnected';
+import { useUpgrades } from '../content/blockUpgrades';
+import type { IUpgrade } from '../content/catalogVersions';
 import type { IPrefabTree } from '../content/contentCommon';
 
 const shortName = (reference: string) => {
@@ -49,6 +51,8 @@ interface INodeRowProps {
   readonly onFold: (nodeId: string) => void;
   /** the distributions the project disconnected — their blocks are marked (the site leaves them out) */
   readonly off: readonly string[];
+  /** the nodes whose block has a newer version, by id — marked with it (ADR-0061) */
+  readonly upgrades: ReadonlyMap<string, IUpgrade>;
 }
 
 const FoldIcon = (
@@ -136,7 +140,7 @@ const hasOutlet = (nodes: readonly IModuleTreeNodeDoc[]): boolean => nodes.some(
 // EVERY slot with children gets its own titled section — the default one included: the outline
 // shows WHERE a node sits, always. A slot row is not a node; it is a DOOR to its children —
 // a Ctrl-click on it picks (or releases) all of them, the row lights when every one is in.
-function NodeRow({ node, depth, doc, state, session, notices, movingFamily, readOnly, prefabTreeOf, folded, onFold, off }: INodeRowProps) {
+function NodeRow({ node, depth, doc, state, session, notices, movingFamily, readOnly, prefabTreeOf, folded, onFold, off, upgrades }: INodeRowProps) {
   const movingId = state.movingNodeId;
   const children = node.children ?? [];
   const inDefaultSlot = (child: IModuleTreeNodeDoc) => !child.slot || child.slot === DEFAULT_SLOT;
@@ -244,7 +248,8 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily, read
                    prefabTreeOf={prefabTreeOf}
                    folded={folded}
                    onFold={onFold}
-                   off={off} />
+                   off={off}
+                   upgrades={upgrades} />
         </Fragment>
       ))}
       {moveZone(slot, slotChildren.length, base + 2)}
@@ -256,6 +261,7 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily, read
   const foldable = node.id !== doc.id && (sections.size > 0 || prefab !== null);
   const isFolded = foldable && folded.has(node.id);
   const disconnected = node.id === doc.id ? null : disconnectedOf(node.reference, off);
+  const upgrade = upgrades.get(node.id);
   return (
     <>
       <div className={`tree-view__node${state.selectedNodeId === node.id ? ' tree-view__node--selected' : ''}${inMulti ? ' tree-view__node--multi' : ''}${isHovered ? ' tree-view__node--hovered' : ''}${movingFamily.has(node.id) ? ' tree-view__node--moving' : ''}${disconnected ? ' tree-view__node--off' : ''}`}
@@ -300,6 +306,14 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily, read
                 : undefined}>
           {node.id === doc.id ? `${shortName(node.reference)} (root)` : shortName(node.reference)}
         </span>
+        {upgrade ? (
+          <span className="tree-view__up"
+                data-test-id="tree-outdated"
+                data-version={upgrade.toVersion}
+                data-tooltip={`${upgrade.fromVersion} here — ${upgrade.toVersion} is out: update it in its settings, or all at once from Updates`}>
+            ↑ {upgrade.toVersion}
+          </span>
+        ) : null}
         {disconnected ? (
           <span className="tree-view__off"
                 data-test-id="tree-disconnected"
@@ -363,6 +377,9 @@ function TreeView() {
   const ctrlHeld = useCtrlHeld();
   // the blocks of disconnected distributions stay in the document; their rows say the site leaves them out
   const off = useDisabledDistributions();
+  // …and a block with a newer version says so on its row (ADR-0061)
+  const { outdated } = useUpgrades(state.doc, !useIsPreviewMode());
+  const upgrades = useMemo(() => new Map(outdated.map((node) => [node.nodeId, node.upgrade])), [outdated]);
   // the tree mirrors the ACTIVE canvas's document — its tab says which one (optional: no dock,
   // no tab to name)
   const dockTab = useDiOptional(DOCK_TAB_TOKEN);
@@ -482,7 +499,8 @@ function TreeView() {
                  prefabTreeOf={project.treeOf}
                  folded={foldedHere}
                  onFold={toggleFold}
-                 off={off} />
+                 off={off}
+                 upgrades={upgrades} />
       </div>
     </TooltipHost>
   );

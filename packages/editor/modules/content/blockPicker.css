@@ -48,11 +48,23 @@
   overflow-y: auto;
 }
 
-/* One branch per provider namespace at a version — and a button, because it folds. A whole
-   provider is a lot of rows to scroll past when the block you want is in the next one. */
+/* One branch per distribution, at the version on offer — and a button, because it folds. A whole
+   provider is a lot of rows to scroll past when the block you want is in the next one. Its version
+   stands beside the button: a choice, once several are deployed (ADR-0061). */
+.block-picker__branch-head {
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+}
+
+.block-picker__branch-head:hover {
+  background: #f4f4f5;
+}
+
 .block-picker__branch-title {
   display: flex;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   align-items: center;
   gap: 4px;
   padding: 3px 10px;
@@ -65,9 +77,6 @@
   cursor: pointer;
 }
 
-.block-picker__branch-title:hover {
-  background: #f4f4f5;
-}
 
 /* points down when the branch is open, right when it is folded — the fold is the state, the
    chevron only reports it */
@@ -154,10 +163,22 @@
 }
 
 .block-picker__branch-id {
-  margin-left: 4px;
+  flex: none;
   color: #a1a1aa;
   font-size: var(--mosetta-wb-font-2xs);
   font-weight: 400;
+}
+
+.block-picker__version {
+  flex: none;
+  max-width: 120px;
+  padding: 0 2px;
+  border: 1px solid #e4e4e7;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #52525b;
+  font: inherit;
+  font-size: var(--mosetta-wb-font-2xs);
 }
 
 .block-picker__name {

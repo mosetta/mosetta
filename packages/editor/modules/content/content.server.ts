@@ -109,7 +109,7 @@ class CatalogService {
     return (await this.descriptors())
       .filter((d) => d.reference.type === 'distribution')
       .map((d) => {
-        const own = d as unknown as { title?: unknown; description?: unknown; source?: unknown; icon?: unknown; cover?: unknown; internal?: unknown; base?: unknown };
+        const own = d as unknown as { title?: unknown; description?: unknown; source?: unknown; icon?: unknown; cover?: unknown; internal?: unknown; base?: unknown; changes?: unknown };
         const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
         const iconUrl = this.fileUrl(d.id, own.icon);
         const coverUrl = this.fileUrl(d.id, own.cover);
@@ -124,6 +124,7 @@ class CatalogService {
           ...(coverUrl ? { coverUrl } : {}),
           ...(own.internal === true ? { internal: true } : {}),
           ...(own.base === true ? { base: true } : {}),
+          ...(text(own.changes) ? { changes: text(own.changes) } : {}),
         };
       });
   }

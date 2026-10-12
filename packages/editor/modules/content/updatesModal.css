@@ -1,0 +1,124 @@
+/* the updates window: a fixed overlay over the canvas, the publish dialog's sibling */
+.updates-modal__overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 10vh;
+  background: rgb(24 24 27 / 35%);
+}
+
+.updates-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(520px, calc(100vw - 32px));
+  max-height: 76vh;
+  overflow-y: auto;
+  padding: 14px 16px 16px;
+  border-radius: 8px;
+  font: var(--mosetta-wb-font, 14px)/1.45 ui-sans-serif, system-ui, sans-serif;
+  color: #27272a;
+  background: #fff;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 25%);
+}
+
+.updates-modal__title {
+  font-size: calc(var(--mosetta-wb-font, 14px) + 2px);
+  font-weight: 600;
+  color: #18181b;
+}
+
+.updates-modal__text {
+  color: #52525b;
+  font-size: var(--mosetta-wb-font-sm, 13px);
+}
+
+.updates-modal__group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+}
+
+.updates-modal__group-title {
+  font-weight: 600;
+}
+
+.updates-modal__changes {
+  color: #52525b;
+  font-size: var(--mosetta-wb-font-sm, 13px);
+}
+
+.updates-modal__changes summary {
+  cursor: pointer;
+}
+
+.updates-modal__version {
+  margin-top: 6px;
+}
+
+.updates-modal__version-name {
+  font-weight: 600;
+}
+
+.updates-modal__version pre {
+  margin: 2px 0 0;
+  font: inherit;
+  white-space: pre-wrap;
+}
+
+.updates-modal__blocks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.updates-modal__block {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.updates-modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.updates-modal__button {
+  height: calc(var(--mosetta-wb-icon-box, 24px) + 4px);
+  padding: 0 12px;
+  border: 1px solid #d4d4d8;
+  border-radius: 6px;
+  font: inherit;
+  color: #27272a;
+  background: #fff;
+  cursor: pointer;
+}
+
+.updates-modal__button:hover {
+  background: #f4f4f5;
+}
+
+.updates-modal__button--main {
+  border-color: #2563eb;
+  color: #fff;
+  background: #2563eb;
+}
+
+.updates-modal__button--main:hover {
+  border-color: #1d4ed8;
+  background: #1d4ed8;
+}
+
+.updates-modal__button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

@@ -711,6 +711,21 @@ export class EditingSession {
     this.mutate({ type: 'settings', nodeId: doc.id }, { ...doc, reference });
   }
 
+  /**
+   * Blocks moved to another version of themselves (ADR-0061) in ONE undoable step: each node takes
+   * its new reference and its settings as the new version reads them (migrated by the caller — the
+   * block's own `upgrade`, its new defaults). Children, slot and every other field stay.
+   */
+  upgradeNodes(changes: readonly { readonly nodeId: string; readonly reference: string; readonly settings: Record<string, unknown> }[]): void {
+    const { doc } = this.state;
+    if (!doc || !changes.length || this.state.revision !== null) return;
+    const next = changes.reduce(
+      (acc, { nodeId, reference, settings }) => transformNode(acc, nodeId, (n) => ({ ...n, reference, settings })) as IPageDoc,
+      doc,
+    );
+    this.mutate({ type: 'settings', nodeId: changes[0].nodeId }, next);
+  }
+
   /** a provider takes new blocks under its wing — or stops (node-level `autoBind`) */
   setNodeAutoBind(id: string, on: boolean): void {
     if (!this.state.doc) return;
