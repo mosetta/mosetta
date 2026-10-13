@@ -4,6 +4,7 @@
 //   node tools/api/secrets.mjs                     # prod: api.mosetta.org
 //   node tools/api/secrets.mjs --target stage      # stage: api.mosetta.dev (closed to ALLOWED_IPS)
 //   node tools/api/secrets.mjs --target stage --allow "203.0.113.7"
+//   node tools/api/secrets.mjs [--target stage] --check   # compose and check them, deploy nothing
 //
 // What it puts, and never prints — composed from the local store files (gitignored):
 // - PROVIDERS — the API's own stores, READ only: apps/api/.mosetta/providers[.stage].json;
@@ -71,6 +72,19 @@ if (stage) {
     if (allow.includes(':')) fail('this machine reaches out over IPv6 — pass --allow "<its /64>" as the stage bootstrap does');
   }
   secrets.ALLOWED_IPS = allow;
+}
+
+if (args.includes('--check')) {
+  // what would go, by name only: the targets, their stores, their publishers — never a value
+  const targets = JSON.parse(secrets.PUBLISH_TARGETS);
+  for (const [name, entry] of Object.entries(targets)) {
+    const stores = entry.providers.map((p) => `${p.store} ${p.connector.bucket}/${p.connector.prefix ?? ''}`).join(', ');
+    console.log(`api secrets: target ${name} — ${stores}; publishers ${entry.publishers.join(', ')}; ${entry.requireClean ? 'commits only' : 'any tree'}`);
+  }
+  const own = JSON.parse(secrets.PROVIDERS).map((p) => `${p.store} ${p.intent} ${p.connector.bucket ?? p.connector.url}`).join(', ');
+  console.log(`api secrets: own stores — ${own}`);
+  console.log(`api secrets: would put ${Object.keys(secrets).join(', ')} — nothing deployed (--check)`);
+  process.exit(0);
 }
 
 const wrangler = process.env.WRANGLER || 'wrangler';
