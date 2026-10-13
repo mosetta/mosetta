@@ -214,6 +214,19 @@ describe('release', () => {
     expect(stores.public.objects.get('modules.json').meta.cacheControl).toBe('no-cache');
   });
 
+  it('a distribution of server modules only is new in the private catalog alone — and said so', async () => {
+    const stores = { public: memoryStore(), private: memoryStore() };
+    const server = entity('data', '1.0.0', 'sha-server', 'server');
+    const files = { 'modules.json': '[]', [`modules/${server.id}/${server.id}.js`]: 'server' };
+    const result = await release(stores, {
+      catalogs: { public: [], private: [server] },
+      files: { public: ['modules.json'], private: Object.keys(files) },
+      read: async (side, key) => (side === 'private' && key in files ? text(files[key]) : side === 'public' && key === 'modules.json' ? text('[]') : null),
+    });
+    expect(result.fresh).toEqual(['acme-ui@1.0.0']);
+    expect(catalogOf(stores.private).map((e) => e.id)).toEqual([server.id]);
+  });
+
   it('the same build again writes no module file, and the catalogs over the copies it read', async () => {
     const stores = { public: memoryStore(), private: memoryStore() };
     await release(stores, distribution());

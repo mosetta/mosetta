@@ -1,5 +1,28 @@
 # @mosetta/build
 
+## 0.0.3
+
+### Patch Changes
+
+- 1330d5d: Code is published THROUGH a platform: `mosetta push` describes the build (both catalogs, every file with its SHA-256,
+  the commit it comes from), asks the platform's API for a plan and sends the files it asks for — no store key on the
+  publisher's side. The release rules check a fresh module's bytes against the catalog entry that vouches for them, on
+  either path. A runner can grant stores to server actions only (found by name), never read for its own modules — how
+  the platform's API writes code stores whose keys stay with its host; the host names the publish target in a header of
+  its own, beside the caller's identity.
+- 886c43a: The release rules live in `@mosetta/build/release`, portable, for every publisher: `mosetta deploy` runs them against a
+  provider registry, a platform can run them on its side. A release writes each catalog over exactly the copy it planned
+  from and a module file only where none is, so two deploys into one store at once can no longer drop each other's
+  entries — the one overtaken plans again. A provider write takes a condition (`ifMatch`, `ifNoneMatch: '*'`), answered
+  412 when someone else got there first.
+- Updated dependencies [1330d5d]
+- Updated dependencies [842344f]
+  - @mosetta/server@0.0.3
+  - @mosetta/server-action@0.0.3
+  - @mosetta/router@0.0.3
+  - @mosetta/runtime@0.0.3
+  - @mosetta/tar@0.0.3
+
 ## 0.0.2
 
 ### Patch Changes

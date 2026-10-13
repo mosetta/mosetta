@@ -1,8 +1,8 @@
 {
   "name": "@mosetta/build",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "license": "MIT",
-  "description": "Distribution build core: artifact graph, dependency closure, catalog. Environment-agnostic \u2014 the port and the bundling engine are supplied from outside.",
+  "description": "Distribution build core: artifact graph, dependency closure, catalog. Environment-agnostic — the port and the bundling engine are supplied from outside.",
   "type": "module",
   "exports": {
     ".": "./src/build.mjs",

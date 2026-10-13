@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.13
+
+- Built with the framework 0.0.3. Nothing of the editor itself changed: its server modules carry
+  the framework's code inside them, and that code moved (a store write may now name a condition).
+
 ## 0.0.12
 
 - Modules of this page waits up to half a minute for the preview's fonts — on a cold workbench the

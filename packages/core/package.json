@@ -1,7 +1,7 @@
 {
   "name": "@mosetta/core",
   "description": "mosetta core models: module references, node trees, pages and the application error hierarchy. Framework-agnostic.",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "license": "MIT",
   "type": "commonjs",
   "exports": {

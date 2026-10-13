@@ -27,6 +27,7 @@
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
   "ignore": [
+    "@mosetta/api",
     "@mosetta/blog-kit",
     "@mosetta/editor",
     "@mosetta/i18n-kit",

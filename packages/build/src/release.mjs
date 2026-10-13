@@ -292,13 +292,15 @@ function releasesOf(plan) {
     .map((ref) => (ref.namespace ? `${ref.namespace}@${ref.version}` : `${ref.specifier}@${ref.version}`)))];
 }
 
-/** what a plan says, for a person and for the trace of the release */
+/** what a plan says, for a person and for the trace of the release — both sides of the code */
 function summaryOf(plans) {
+  const count = (field) => plans.public[field].length + plans.private[field].length;
   return {
-    fresh: releasesOf(plans.public),
-    same: plans.public.same.length,
-    rebuilt: plans.public.rebuilt.length,
-    kept: plans.public.kept.length,
+    // a distribution of server modules only (a platform's API) is new in the private catalog alone
+    fresh: [...new Set([...releasesOf(plans.public), ...releasesOf(plans.private)])],
+    same: count('same'),
+    rebuilt: count('rebuilt'),
+    kept: count('kept'),
   };
 }
 
