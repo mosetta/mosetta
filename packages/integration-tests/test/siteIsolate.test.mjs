@@ -20,9 +20,9 @@ const root = path.join(here, 'fixtures', 'editorapp');
 
 const MAIN = '_ns_editorapp_t_component_n_main_v_0_0_1';
 const FALLBACK = '_ns_editorapp_t_component_n_fallback_v_0_0_1';
-const HEADING = '_ns_mosetta-ui_t_component_n_heading_v_0_0_1';
-const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
-const OUTLET = '_ns_mosetta-ui_t_component_n_outlet_v_0_0_1';
+const HEADING = '_ns_mosetta-ui_t_component_n_heading_v_0_0_2';
+const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_2';
+const OUTLET = '_ns_mosetta-ui_t_component_n_outlet_v_0_0_2';
 const EDITOR_ROOT = editorId('component', 'page');
 const VERSIONS = { shared: { react: { singleton: true }, 'react-dom': { singleton: true }, scheduler: { singleton: true }, '@mosetta/di': { singleton: true }, '@mosetta/runtime': { singleton: true } } };
 

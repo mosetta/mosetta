@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { build, changesOf, sourceLinkOf } from '../../build/src/build.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
+import { KIT_VERSION } from './harness/editorVersion.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
@@ -21,9 +22,9 @@ describe('distributions in the catalog', () => {
   }, 120_000);
 
   it('a library that brings blocks is an entity of its own: what it calls itself, its pictures, its source', () => {
-    const ui = catalog.find((d) => d.id === '_ns_mosetta-ui_t_distribution_n_mosetta-ui_v_0_0_1');
+    const ui = catalog.find((d) => d.id === `_ns_mosetta-ui_t_distribution_n_mosetta-ui_v_${KIT_VERSION.replace(/\./g, '_')}`);
     expect(ui).toMatchObject({
-      reference: { namespace: 'mosetta-ui', name: 'mosetta-ui', type: 'distribution', version: '0.0.1' },
+      reference: { namespace: 'mosetta-ui', name: 'mosetta-ui', type: 'distribution', version: KIT_VERSION },
       title: 'UI kit',
       source: 'https://github.com/mosetta/mosetta/tree/HEAD/packages/ui-kit-react',
     });
@@ -42,8 +43,8 @@ describe('distributions in the catalog', () => {
   });
 
   it('a block wears the icon beside its module, under a name of its content', () => {
-    const heading = catalog.find((d) => d.id === '_ns_mosetta-ui_t_component_n_heading_v_0_0_1');
-    expect(heading.icon).toMatch(/^_ns_mosetta-ui_t_component_n_heading_v_0_0_1\.icon\.[0-9a-f]{10}\.svg$/);
+    const heading = catalog.find((d) => d.id === '_ns_mosetta-ui_t_component_n_heading_v_0_0_2');
+    expect(heading.icon).toMatch(/^_ns_mosetta-ui_t_component_n_heading_v_0_0_2\.icon\.[0-9a-f]{10}\.svg$/);
     expect(String(state.fs.get(`public/modules/${heading.id}/${heading.icon}`))).toContain('<svg');
   });
 

@@ -209,7 +209,7 @@ describe('preview bridge protocol (agent side, jsdom)', () => {
       <div data-mosetta-node="frame/header" class="_ns_shop_t_component_n_stack_v_0_0_1" data-rect="0,200,400,40">
         <a id="brand" href="/" data-mosetta-node="frame/brand" class="_ns_shop_t_component_n_button_v_0_0_1" data-rect="0,200,100,40">Brand</a>
       </div>
-      <div data-mosetta-node="frame/outlet" class="_ns_mosetta-ui_t_component_n_outlet_v_0_0_1" data-rect="0,240,400,100">
+      <div data-mosetta-node="frame/outlet" class="_ns_mosetta-ui_t_component_n_outlet_v_0_0_2" data-rect="0,240,400,100">
         <span id="gap" data-rect="0,320,400,20"></span>
         <p id="own" data-mosetta-node="post-title" class="_ns_shop_t_component_n_text_v_0_0_1" data-rect="0,240,400,20">Title</p>
       </div>`);

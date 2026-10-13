@@ -89,9 +89,9 @@ describe('editor content API e2e (real workerd)', () => {
       'a marked fallback module → internal too').toBe(true);
     expect(byFull.get(editorId('component', 'page'))?.isRoot,
       'defineRootComponentModule → isRoot').toBe(true);
-    expect('internal' in byFull.get('_ns_mosetta-ui_t_component_n_heading_v_0_0_1'),
+    expect('internal' in byFull.get('_ns_mosetta-ui_t_component_n_heading_v_0_0_2'),
       'a plain block is not marked').toBe(false);
-    const uiHeading = byFull.get('_ns_mosetta-ui_t_component_n_heading_v_0_0_1');
+    const uiHeading = byFull.get('_ns_mosetta-ui_t_component_n_heading_v_0_0_2');
     expect(uiHeading, 'mosetta-ui modules joined the app catalog (libraries root)').toBeTruthy();
     expect(uiHeading.hasEditor, 'editor facet shipped → hasEditor=true (pairing positive)').toBe(true);
     const scripts = await ok('listComponents', { types: ['script'] });

@@ -18,13 +18,14 @@ import { installResolver } from '@mosetta/runtime/resolver';
 import { createModuleLoader } from '@mosetta/runtime/module-loader';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
+import { KIT_VERSION } from './harness/editorVersion.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
 const require = createRequire(import.meta.url);
 
 function UI(type, name) {
-  return `_ns_mosetta-ui_t_${type}_n_${name}_v_0_0_1`;
+  return `_ns_mosetta-ui_t_${type}_n_${name}_v_${KIT_VERSION.replace(/\./g, '_')}`;
 }
 const NAMES = ['stack', 'heading', 'text', 'button', 'card', 'image', 'video', 'theme', 'link', 'section', 'columns', 'dock', 'list', 'item', 'quote', 'outlet'];
 
