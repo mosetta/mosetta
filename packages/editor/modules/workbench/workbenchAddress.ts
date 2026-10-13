@@ -13,6 +13,8 @@
 //                                     route is what the screen shows, the name is what stays put.
 //   ?tree=<px>                      → how wide the tree column is for the document in front: a
 //                                     prefab wants a wide outline, a page a narrow one
+//   ?tool=<id>&tool-state=<text>    → the editor tool open over the document in front (ADR-0062)
+//                                     and what of it is open — the tool's own words
 //
 // The workbench is THREE pages (ADR-0051 §4): Home under `/workbench/{...rest}`, a list under
 // `/workbench/{kind}`, the editor under `/workbench/{kind}/{name}` — the base is a pattern without
@@ -24,6 +26,15 @@ export const DRAFT_PARAM = 'draft';
 export const REVISION_PARAM = 'rev';
 /** the tree column's width (px) for the document in front — a preference of this document */
 export const TREE_PARAM = 'tree';
+/** the editor tool open over the document in front, and the tool's own state */
+export const TOOL_PARAM = 'tool';
+export const TOOL_STATE_PARAM = 'tool-state';
+
+/** an editor tool open over a document: which, and what the tool says of itself */
+export interface IToolAddress {
+  readonly tool: string;
+  readonly state: string | null;
+}
 
 const KIND_SEGMENT: Record<ContentKind, string> = { pages: 'pages', prefabs: 'prefabs' };
 const ENTRY_SEPARATOR = '~';
@@ -54,11 +65,12 @@ export type TWorkbenchView
 /** the address segment of the distributions view: `/workbench/distributions` */
 export const DISTRIBUTIONS_SEGMENT = 'distributions';
 
-/** what the editor's address says: the document in front, every open tab, the tree's width */
+/** what the editor's address says: the document in front, every open tab, the tree's width, the tool open */
 export interface IEditorAddress {
   readonly doc: IOpenDoc;
   readonly open: readonly IOpenDoc[];
   readonly tree: number | null;
+  readonly tool: IToolAddress | null;
 }
 
 export function sameDoc(a: IOpenDoc, b: IOpenDoc): boolean {
@@ -180,5 +192,11 @@ export function parseEditorAddress(pathname: string, base: string, query: URLSea
   const view = parseWorkbenchPath(pathname, base, query);
   if (view.view !== 'editor') return null;
   const { view: _view, ...doc } = view;
-  return { doc, open: parseOpenDocs(query.get(OPEN_PARAM)), tree: treeOf(query) };
+  const tool = query.get(TOOL_PARAM);
+  return {
+    doc,
+    open: parseOpenDocs(query.get(OPEN_PARAM)),
+    tree: treeOf(query),
+    tool: tool ? { tool, state: query.get(TOOL_STATE_PARAM) || null } : null,
+  };
 }

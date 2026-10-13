@@ -388,6 +388,27 @@ export function ordered<T>(rows: readonly T[], order: IOrder | null, nameOf: (ro
 }
 
 /**
+ * The tool's state as the address keeps it: the order (`order:size-down`) and the key of every
+ * open row, comma-joined — `order:size-down,packages,mosetta-ui@0.0.1,mosetta-ui@0.0.1/theme`.
+ * Nothing open and no order: null.
+ */
+export function writeToolState(order: IOrder | null, opened: Iterable<string>): string | null {
+  const parts = [...(order ? [`order:${order.by}-${order.descending ? 'down' : 'up'}`] : []), ...[...opened].sort()];
+  return parts.length ? parts.join(',') : null;
+}
+
+export function readToolState(state: string | null): { order: IOrder | null; opened: Set<string> } {
+  let order: IOrder | null = null;
+  const opened = new Set<string>();
+  for (const part of (state ?? '').split(',')) {
+    const said = /^order:(name|size|gzip)-(down|up)$/.exec(part);
+    if (said) order = { by: said[1] as IOrder['by'], descending: said[2] === 'down' };
+    else if (part) opened.add(part);
+  }
+  return { order, opened };
+}
+
+/**
  * The colour of a row's bar — the share of the page it weighs: green for a crumb, through yellow,
  * to red for a third of the page and more.
  */

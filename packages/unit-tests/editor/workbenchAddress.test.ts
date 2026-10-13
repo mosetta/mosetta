@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   basePathOf,
+  parseEditorAddress,
   parseOpenDocs,
   parseWorkbenchPath,
   pathOfView,
@@ -91,5 +92,12 @@ describe('workbench address', () => {
       .toEqual([{ kind: 'pages', page: 'home', draftId: 'd1' }, { kind: 'pages', page: 'ok', revision: 7 }]);
     expect(parseOpenDocs(null)).toEqual([]);
     expect(parseOpenDocs('')).toEqual([]);
+  });
+
+  it('the editor tool open over the document in front rides the query, with its own state', () => {
+    const at = (query: string) => parseEditorAddress('/workbench/pages/home', '/workbench', new URLSearchParams(query))?.tool;
+    expect(at('draft=d1&tool=workbench-tool-modules&tool-state=order%3Asize-down%2Cpackages')).toEqual({ tool: 'workbench-tool-modules', state: 'order:size-down,packages' });
+    expect(at('draft=d1&tool=workbench-tool-modules')).toEqual({ tool: 'workbench-tool-modules', state: null });
+    expect(at('draft=d1&tool-state=packages'), 'a state without a tool is nothing').toBeNull();
   });
 });

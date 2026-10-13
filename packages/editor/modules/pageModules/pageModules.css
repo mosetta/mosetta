@@ -369,3 +369,15 @@ input.page-modules__input {
   color: #18181b;
   font-weight: 600;
 }
+
+/* the total under the list: what the rows above weigh together */
+[data-test-id="page-modules-total-row"] > .page-modules__line {
+  border-top: 1px solid #d4d4d8;
+}
+
+[data-test-id="page-modules-total-row"] > .page-modules__line .page-modules__name,
+[data-test-id="page-modules-total-row"] > .page-modules__line .page-modules__bytes,
+[data-test-id="page-modules-packages"] > .page-modules__line .page-modules__name {
+  color: #18181b;
+  font-weight: 600;
+}

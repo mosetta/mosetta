@@ -1484,7 +1484,16 @@ function Canvas() {
   // the workbench's tools (ADR-0062): none inside a preview of the workbench itself
   const editorTools = useDiOptional(EDITOR_TOOLS_TOKEN);
   const tools = preview ? [] : editorTools?.list() ?? [];
-  const [openTool, setOpenTool] = useState<string | null>(null);
+  // the tool open over this document, and what of it is open, live in the workbench's address
+  // (for the document in front): a reload, a shared link, a tab coming back open the same
+  const toolDesk = useDiOptional(WORKSPACE_TOKEN);
+  const toolTab = dockTab?.id ?? null;
+  const remembered = toolDesk && toolTab ? toolDesk.toolOf(toolTab) : null;
+  const [openTool, setOpenTool] = useState<string | null>(() => (preview ? null : remembered?.tool ?? null));
+  const toolState = useRef<string | null>(remembered?.state ?? null);
+  useEffect(() => {
+    if (toolDesk && toolTab) toolDesk.setTool(toolTab, openTool ? { tool: openTool, state: toolState.current } : null);
+  }, [toolDesk, toolTab, openTool]);
   const openToolNode = tools.find((node) => node.id === openTool) ?? null;
   const [pageSettingsFor, setPageSettingsFor] = useState<string | null>(null);
   const pageSettingsOpen = pageSettingsFor === docKey && selectedId === state.doc?.id;
@@ -1761,7 +1770,11 @@ function Canvas() {
                      iconUrl: upgrades.components.find((c) => c.id === node.reference)?.iconUrl,
                    }))}
                    openTool={openToolNode ? openToolNode.id : null}
-                   onTool={(id) => setOpenTool((open) => (open === id ? null : id))}
+                   onTool={(id) => {
+                     // another tool, or none: what was open of the last one is not its
+                     toolState.current = null;
+                     setOpenTool((open) => (open === id ? null : id));
+                   }}
                    pageSettingsOpen={pageSettingsOpen}
                    onPageSettings={openPageSettings}
                    version={state.revision != null
@@ -1952,7 +1965,17 @@ function Canvas() {
                                                     session={session}
                                                     previewHref={previewHref}
                                                     frame={frameRef}
-                                                    onClose={() => setOpenTool(null)} /> : null}
+                                                    state={{
+                                                      read: () => toolState.current,
+                                                      write: (next) => {
+                                                        toolState.current = next;
+                                                        if (toolDesk && toolTab) toolDesk.setTool(toolTab, { tool: openToolNode.id, state: next });
+                                                      },
+                                                    }}
+                                                    onClose={() => {
+                                                      toolState.current = null;
+                                                      setOpenTool(null);
+                                                    }} /> : null}
           {point && insertPlacement && inspecting && !fullscreen ? (
             <InsertPopover session={session}
                            point={point}

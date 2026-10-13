@@ -52,8 +52,11 @@ import {
   sameDoc,
   serializeOpenDocs,
   TABS_MEMORY_KEY,
+  TOOL_PARAM,
+  TOOL_STATE_PARAM,
   TREE_PARAM,
 } from './workbenchAddress';
+import type { IToolAddress } from './workbenchAddress';
 import { forgetRecent, noteRecent } from './recent';
 import { noticesOf } from '../content/editingNotices';
 
@@ -114,6 +117,12 @@ export abstract class Workspace {
 
   /** fires when the tab comes to the front; returns the unsubscribe */
   abstract onDidActivate(tabId: string, listener: () => void): () => void;
+
+  /** the editor tool open over a tab's document, and its state — the address carries the front one's */
+  abstract toolOf(tabId: string): IToolAddress | null;
+
+  /** a tab's canvas opened a tool, closed it, or the tool's state moved */
+  abstract setTool(tabId: string, tool: IToolAddress | null): void;
 
   /** the front tab's session takes the focus — after the canvases mounted (each claims it) */
   abstract focusFront(): void;
@@ -277,6 +286,9 @@ export class AddressWorkspace extends Workspace {
   private treeShown: boolean;
 
   private readonly treeWidths: Map<string, number>;
+
+  /** the tool open over each document (`kind/page`), as the address names it for the one in front */
+  private readonly tools = new Map<string, IToolAddress>();
 
   private picker: ContentKind | null = null;
 
@@ -461,6 +473,8 @@ export class AddressWorkspace extends Workspace {
     for (const doc of address.open) {
       if (!this.findTab(doc)) this.openTab(doc);
     }
+    if (address.tool) this.tools.set(docKeyOf(address.doc), address.tool);
+    else this.tools.delete(docKeyOf(address.doc));
     if (address.tree !== null) {
       const width = treeWidthOf(address.tree);
       if (width !== null) {
@@ -514,7 +528,7 @@ export class AddressWorkspace extends Workspace {
   private record(push: boolean): void {
     const url = new this.host.URL(this.host.location.href);
     const params = new this.host.URLSearchParams(url.search);
-    for (const owned of [OPEN_PARAM, DRAFT_PARAM, REVISION_PARAM, TREE_PARAM]) params.delete(owned);
+    for (const owned of [OPEN_PARAM, DRAFT_PARAM, REVISION_PARAM, TREE_PARAM, TOOL_PARAM, TOOL_STATE_PARAM]) params.delete(owned);
     const front = this.tabs.find((tab) => tab.id === this.front);
     if (!front) return;
     // the workspace outlives the editor page (its tabs wait for the way back): while another
@@ -539,6 +553,12 @@ export class AddressWorkspace extends Workspace {
     // the tree's width rides with the document in front, when it is not the default one
     const width = this.treeWidths.get(docKeyOf(doc));
     if (width !== undefined && width !== TREE_WIDTH_DEFAULT) params.set(TREE_PARAM, String(width));
+    // …and so does the tool open over it, with what of the tool is open
+    const tool = this.tools.get(docKeyOf(doc));
+    if (tool) {
+      params.set(TOOL_PARAM, tool.tool);
+      if (tool.state) params.set(TOOL_STATE_PARAM, tool.state);
+    }
     url.pathname = pathname;
     url.search = [...params].map(([key, item]) => `${queryText(key)}=${queryText(item)}`).join('&');
     if (url.href === this.host.location.href) return;
@@ -571,6 +591,24 @@ export class AddressWorkspace extends Workspace {
     if (!address) return;
     const open = address.open.length > 0 ? address.open : readRememberedTabs(this.host);
     this.locate({ ...address, open });
+  }
+
+  // ---- the tools ------------------------------------------------------------------------------
+
+  toolOf(tabId: string): IToolAddress | null {
+    const tab = this.tabs.find((candidate) => candidate.id === tabId);
+    return tab ? this.tools.get(docKeyOf(this.docOf(tab))) ?? null : null;
+  }
+
+  setTool(tabId: string, tool: IToolAddress | null): void {
+    const tab = this.tabs.find((candidate) => candidate.id === tabId);
+    if (!tab) return;
+    const key = docKeyOf(this.docOf(tab));
+    const was = this.tools.get(key);
+    if (tool ? was?.tool === tool.tool && was.state === tool.state : !was) return;
+    if (tool) this.tools.set(key, tool);
+    else this.tools.delete(key);
+    if (this.front === tabId) this.record(false);
   }
 
   // ---- the tabs -------------------------------------------------------------------------------

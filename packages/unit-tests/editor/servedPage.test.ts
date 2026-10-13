@@ -2,7 +2,7 @@
 // what each module asked for against what the page loads, the sums and the page's rules.
 import { describe, expect, it } from 'vitest';
 import {
-  BUILT_IN_RULES, describeRule, formatBytes, markUnusedFonts, nextOrder, ordered, packageNameOf, pageModules, pageRulesOf, shareHue, readFontFaces, readServedPage, readStylesheet, versionsOf, weightOf, withRule,
+  BUILT_IN_RULES, describeRule, formatBytes, markUnusedFonts, nextOrder, ordered, packageNameOf, pageModules, pageRulesOf, readFontFaces, readServedPage, readStylesheet, readToolState, shareHue, versionsOf, weightOf, withRule, writeToolState,
 } from '../../editor/modules/pageModules/servedPage';
 import type { ICatalogItem, IFileSize } from '../../editor/modules/pageModules/servedPage';
 import { DEFAULT_SHARED } from '../../server/src/versionAlignment';
@@ -169,6 +169,15 @@ describe('the order and the bars', () => {
     expect(names({ by: 'size', descending: true })).toEqual(['react-dom', '@mosetta/ui', 'Theme', 'outlet']);
     expect(names({ by: 'size', descending: false })).toEqual(['outlet', 'Theme', '@mosetta/ui', 'react-dom']);
     expect(names({ by: 'gzip', descending: true })).toEqual(['react-dom', 'Theme', '@mosetta/ui', 'outlet']);
+  });
+
+  it('the tool\'s state in the address: the order and the open rows, read back as written', () => {
+    const state = writeToolState({ by: 'size', descending: true }, new Set(['packages', 'mosetta-ui@0.0.1/theme', 'mosetta-ui@0.0.1']));
+    expect(state).toBe('order:size-down,mosetta-ui@0.0.1,mosetta-ui@0.0.1/theme,packages');
+    expect(readToolState(state)).toEqual({ order: { by: 'size', descending: true }, opened: new Set(['packages', 'mosetta-ui@0.0.1', 'mosetta-ui@0.0.1/theme']) });
+    expect(writeToolState(null, []), 'nothing to say').toBeNull();
+    expect(readToolState(null)).toEqual({ order: null, opened: new Set() });
+    expect(readToolState('order:weird-down,rules').order, 'an order it does not know is none').toBeNull();
   });
 
   it('the bar goes from green to red as the share grows, red from a third of the page', () => {

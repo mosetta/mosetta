@@ -17,7 +17,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { CANVAS_TOOL_TOKEN } from '../canvas/canvasTools';
 import type { ICanvasToolContext } from '../canvas/canvasTools';
 import {
-  addWeights, BUILT_IN_RULES, describeRule, formatBytes, isText, markUnusedFonts, nextOrder, ordered, pageModules, pageRulesOf, shareHue, readFontFaces, readServedPage, readStylesheet, versionsOf, weightOf, withRule,
+  addWeights, BUILT_IN_RULES, describeRule, formatBytes, isText, markUnusedFonts, nextOrder, ordered, pageModules, pageRulesOf, shareHue, readFontFaces, readServedPage, readStylesheet, readToolState, versionsOf, weightOf, withRule, writeToolState,
 } from './servedPage';
 import type { ICatalogItem, IDependencyEdge, IFileSize, IFontFace, ILoadedFont, IModuleRow, IOrder, IPackageGroup, IServedFile, IWeight, TFileKind } from './servedPage';
 import './pageModules.css';
@@ -256,7 +256,7 @@ function edgesInOrder(edges: readonly IDependencyEdge[], tree: ITree): IDependen
 /** a dependency: what it asked for and what loads; opened, the dependencies of what loads */
 function DependencyNode({ edge, depth, path, ancestors, tree }: { edge: IDependencyEdge; depth: number; path: string; ancestors: readonly string[]; tree: ITree }) {
   const target = edge.loadedId ? tree.byId.get(edge.loadedId) : undefined;
-  const key = `${path}>${edge.id}`;
+  const key = `${path}>${edge.label}`;
   // a dependency already open above leads in a circle — it does not open again
   const openable = Boolean(target && target.dependencies.length && !ancestors.includes(target.id));
   const open = openable ? tree.isOpen(key) : null;
@@ -282,12 +282,12 @@ function DependencyNode({ edge, depth, path, ancestors, tree }: { edge: IDepende
 }
 
 /** a module of a package: a block, an entry; opened, its dependencies */
-function ModuleNode({ row, tree }: { row: IModuleRow; tree: ITree }) {
-  const key = `m|${row.id}`;
+function ModuleNode({ row, group, depth, tree }: { row: IModuleRow; group: string; depth: number; tree: ITree }) {
+  const key = `${group}/${row.title}`;
   const open = row.dependencies.length ? tree.isOpen(key) : null;
   const weight = weightOf(row.files, tree.sizes);
   return (
-    <TreeRow depth={1}
+    <TreeRow depth={depth}
              open={open}
              onToggle={() => tree.toggle(key)}
              name={row.title}
@@ -298,7 +298,7 @@ function ModuleNode({ row, tree }: { row: IModuleRow; tree: ITree }) {
              data={{ 'data-module': row.id, 'data-kind': row.kind }}>
       {open ? edgesInOrder(row.dependencies, tree).map((edge) => <DependencyNode key={edge.id}
                                                                                  edge={edge}
-                                                                                 depth={2}
+                                                                                 depth={depth + 1}
                                                                                  path={key}
                                                                                  ancestors={[row.id]}
                                                                                  tree={tree} />) : null}
@@ -309,13 +309,13 @@ function ModuleNode({ row, tree }: { row: IModuleRow; tree: ITree }) {
 const fileName = (url: string): string => decodeURIComponent(new URL(url).pathname.split('/').pop() ?? url);
 
 /** a package of the page: a distribution or a package, what it weighs here; opened, its modules */
-function GroupNode({ group, tree }: { group: IPackageGroup; tree: ITree }) {
-  const key = `g|${group.key}`;
+function GroupNode({ group, depth, tree }: { group: IPackageGroup; depth: number; tree: ITree }) {
+  const key = group.key;
   const weight = weightOf(group.modules.flatMap((row) => row.files), tree.sizes);
   const noun = group.kind === 'distribution' ? 'block' : 'module';
   const open = tree.isOpen(key);
   return (
-    <TreeRow depth={0}
+    <TreeRow depth={depth}
              open={open}
              onToggle={() => tree.toggle(key)}
              name={group.name}
@@ -326,6 +326,8 @@ function GroupNode({ group, tree }: { group: IPackageGroup; tree: ITree }) {
              data={{ 'data-group': group.key, 'data-kind': group.kind }}>
       {open ? ordered(group.modules, tree.order, (row) => row.title, (row) => weightOf(row.files, tree.sizes)).map((row) => <ModuleNode key={row.id}
                                                                                                                                         row={row}
+                                                                                                                                        group={group.key}
+                                                                                                                                        depth={depth + 1}
                                                                                                                                         tree={tree} />) : null}
     </TreeRow>
   );
@@ -333,7 +335,7 @@ function GroupNode({ group, tree }: { group: IPackageGroup; tree: ITree }) {
 
 /** files of no module, by kind — the loader, the page's images, the fonts its styles declare */
 function FilesNode({ name, files, counted, tree, meta }: { name: string; files: readonly IServedFile[]; counted: readonly IServedFile[]; tree: ITree; meta: string }) {
-  const key = `f|${name}`;
+  const key = `files:${name}`;
   const weight = weightOf(counted, tree.sizes);
   return (
     <TreeRow depth={0}
@@ -522,7 +524,9 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
   const modules = useMemo(() => (measured ? pageModules(files, catalogById) : null), [measured, files, catalogById]);
   const sizes = useMemo(() => measured?.sizes ?? new Map<string, IFileSize>(), [measured]);
   const specifiers = useMemo(() => [...new Set([...(modules?.byId.values() ?? [])].filter((row) => row.kind === 'package').map((row) => row.title))].sort(), [modules]);
-  const [order, setOrder] = useState<IOrder | null>(null);
+  // what was open — the order, the open rows — comes back from the address, and goes there
+  const [said] = useState(() => readToolState(tool.readState()));
+  const [order, setOrder] = useState<IOrder | null>(said.order);
   // as the page names them — the distributions, then the packages, the heaviest first — until a
   // column says otherwise
   const groups = useMemo(() => {
@@ -531,7 +535,8 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
     if (order) return ordered(all, order, (group) => group.name, weight);
     return [...all.filter((g) => g.kind === 'distribution'), ...all.filter((g) => g.kind === 'package').sort((x, y) => weight(y).bytes - weight(x).bytes)];
   }, [modules, sizes, order]);
-  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
+  const [opened, setOpened] = useState<ReadonlySet<string>>(said.opened);
+  useEffect(() => tool.writeState(writeToolState(order, opened)), [tool, order, opened]);
   const toggle = useCallback((key: string) => setOpened((was) => {
     const next = new Set(was);
     if (next.has(key)) next.delete(key);
@@ -557,6 +562,7 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
   // a file the browser could not read for us (refused, gone) is in no sum — said, not hidden
   const unread = counted.filter((file) => !sizes.has(file.url)).length;
   const assets = modules?.assets ?? [];
+  const packagesWeight = weightOf([...(modules?.byId.values() ?? [])].flatMap((row) => row.files), sizes);
   const assetGroups = [
     { name: 'Loader', meta: 'loads the modules', kind: 'js' as const },
     { name: 'Stylesheets', meta: 'of no module', kind: 'css' as const },
@@ -626,9 +632,21 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
               </button>
             ))}
           </div>
-          {groups.map((group) => <GroupNode key={group.key}
-                                            group={group}
-                                            tree={tree} />)}
+          {/* the packages under one row: folded, it still says what all of them weigh */}
+          <TreeRow depth={0}
+                   open={tree.isOpen('packages')}
+                   onToggle={() => tree.toggle('packages')}
+                   name="Packages"
+                   meta={`${groups.length} package${groups.length === 1 ? '' : 's'} · ${modules?.byId.size ?? 0} modules`}
+                   weight={packagesWeight}
+                   weightTestId="page-modules-packages-weight"
+                   share={tree.shareOf(packagesWeight)}
+                   testId="page-modules-packages">
+            {groups.map((group) => <GroupNode key={group.key}
+                                              group={group}
+                                              depth={1}
+                                              tree={tree} />)}
+          </TreeRow>
           {assetGroups.map((group) => {
             const used = group.files.filter((file) => !file.unused);
             return (
@@ -640,13 +658,20 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
                          meta={`${group.meta}${group.meta ? ' · ' : ''}${used.length === group.files.length ? group.files.length : `${used.length} of ${group.files.length} used`}`} />
             );
           })}
+          <TreeRow depth={0}
+                   open={null}
+                   name="Total"
+                   meta="the page's files — the HTML aside"
+                   weight={weightOf(counted, sizes)}
+                   weightTestId="page-modules-total"
+                   testId="page-modules-total-row" />
         </section>
       </div>
       <footer className="page-modules__sum"
               data-test-id="page-modules-sum">
         <TreeRow depth={0}
-                 open={tree.isOpen('visit|first')}
-                 onToggle={() => tree.toggle('visit|first')}
+                 open={tree.isOpen('first-visit')}
+                 onToggle={() => tree.toggle('first-visit')}
                  name="First visit"
                  meta="everything a new visitor fetches"
                  weight={first}
@@ -674,8 +699,8 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
                    data={{ 'data-kind': 'html' }} />
         </TreeRow>
         <TreeRow depth={0}
-                 open={tree.isOpen('visit|repeat')}
-                 onToggle={() => tree.toggle('visit|repeat')}
+                 open={tree.isOpen('repeat-visit')}
+                 onToggle={() => tree.toggle('repeat-visit')}
                  name="Repeat visit"
                  meta="the HTML; the rest comes from the browser's cache"
                  weight={html}

@@ -1244,6 +1244,15 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the tool mounted over the stage', () => q(`${canvas} [data-test-id="canvas-tool"] [data-test-id="page-modules"]`) !== null);
     await until('the page read and weighed', () => q(`${canvas} [data-test-id="page-modules"]:not([data-busy])`) !== null
       && Number(q(`${canvas} [data-test-id="page-modules-first-visit"]`)?.getAttribute('data-bytes')) > 0);
+    // the packages fold under one row that still says what they weigh; a total under the list
+    const address = () => new dom.window.URLSearchParams(dom.window.location.search);
+    expect(address().get('tool'), 'the address names the tool open over the document in front').toContain('workbench-tool-modules');
+    expect(q(`${canvas} [data-test-id="page-modules-group"]`), 'the packages come folded').toBeNull();
+    expect(Number(q(`${canvas} [data-test-id="page-modules-packages-weight"]`).getAttribute('data-bytes')), 'folded, they still weigh').toBeGreaterThan(0);
+    expect(Number(q(`${canvas} [data-test-id="page-modules-total"]`).getAttribute('data-bytes')), 'the total under the list').toBeGreaterThan(0);
+    click(q(`${canvas} [data-test-id="page-modules-packages"] [data-test-id="page-modules-toggle"]`));
+    await until('the packages opened — and the address says so', () => q(`${canvas} [data-test-id="page-modules-group"]`) !== null
+      && (address().get('tool-state') ?? '').split(',').includes('packages'));
     // a tree by package: the kit, opened on its blocks; a block, opened on its dependencies
     const kit = `${canvas} [data-test-id="page-modules-group"][data-group^="mosetta-ui@"]`;
     expect(q(`${kit} [data-test-id="page-modules-module"]`), 'a package comes folded').toBeNull();
@@ -1281,6 +1290,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     click(q(`${canvas} [data-test-id="page-modules-close"]`));
     await until('the tool put away', () => q(`${canvas} [data-test-id="canvas-tool"]`) === null);
+    await until('…and out of the address', () => address().get('tool') === null && address().get('tool-state') === null);
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
   });
 

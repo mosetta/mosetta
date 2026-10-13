@@ -1,5 +1,13 @@
 # @mosetta/editor
 
+## 0.0.10
+
+- Modules of this page folds the packages under one Packages row that still says what all of them
+  weigh, and ends the list with a Total — the page's files, the HTML aside.
+- What is open of it — the tool itself, the rows, the order — rides the address of the document
+  in front (`?tool=…&tool-state=…`): a reload or a shared link opens the same, a tab coming to
+  the front brings its own.
+
 ## 0.0.9
 
 - The page root's server render writes the loader's script with CORS (`crossorigin`), like the

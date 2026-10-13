@@ -10,7 +10,7 @@ import type { RefObject } from 'react';
 import { CANVAS_TOOL_TOKEN } from './canvasTools';
 import type { IToolNode } from './canvasTools';
 
-export function ToolPanel({ node, instance, session, previewHref, frame, onClose }: {
+export function ToolPanel({ node, instance, session, previewHref, frame, state, onClose }: {
   node: IToolNode;
   /** the canvas's own name — the mounted node's id is the tool's and this */
   instance: string;
@@ -18,6 +18,8 @@ export function ToolPanel({ node, instance, session, previewHref, frame, onClose
   previewHref: string;
   /** the canvas's preview frame */
   frame: RefObject<HTMLIFrameElement | null>;
+  /** where the tool's own state is kept — the canvas hands it to the workbench's address */
+  state: { read(): string | null; write(state: string | null): void };
   onClose: () => void;
 }) {
   const di = useDi(DI_CONTAINER_TOKEN);
@@ -27,6 +29,8 @@ export function ToolPanel({ node, instance, session, previewHref, frame, onClose
   href.current = previewHref;
   const close = useRef(onClose);
   close.current = onClose;
+  const kept = useRef(state);
+  kept.current = state;
   const [scope] = useState(() => {
     const toolScope = new BlockScope(parentScope);
     di.registerScope(toolScope);
@@ -41,6 +45,8 @@ export function ToolPanel({ node, instance, session, previewHref, frame, onClose
           return []; // a frame of another origin keeps its document to itself
         }
       },
+      readState: () => kept.current.read(),
+      writeState: (next: string | null) => kept.current.write(next),
       close: () => close.current(),
     }, toolScope);
     return toolScope;

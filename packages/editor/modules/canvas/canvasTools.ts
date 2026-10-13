@@ -35,6 +35,13 @@ export interface ICanvasToolContext {
    * page declares its text actually uses; empty where the frame cannot be read
    */
   loadedFonts(): readonly { family: string; weight: string; style: string; unicodeRange: string }[];
+  /**
+   * what of the tool is open, in the tool's own words, as it said it last — the workbench keeps it
+   * in the address for the document in front, so a reload or a shared link opens the same; null:
+   * nothing said yet
+   */
+  readState(): string | null;
+  writeState(state: string | null): void;
   /** put the tool away */
   close(): void;
 }
