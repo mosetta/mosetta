@@ -2,7 +2,7 @@
 // (/__mosetta__/projects), the bar on top, the sign-in, and the settings of a site — the pages
 // are the list of sites (projects) and one site's settings (site).
 import { useCallback, useEffect, useState } from 'react';
-import { useAddToHead } from '@mosetta/react';
+import { Link, useAddToHead } from '@mosetta/react';
 import { Mosaic } from '@mosetta/ui';
 
 export const API = '/__mosetta__/projects';
@@ -60,6 +60,8 @@ export const PROBLEMS: Record<string, string> = {
   TEMPLATE_PROTECTED: 'New sites are copied from this one — it stays',
   DEDICATED_PROJECT: 'A dedicated site is retired by the platform',
   REMOVE_FAILED: 'Not everything of the site could be removed — delete it again to finish',
+  NO_SUCH_TOKEN: 'This token is already gone',
+  SIGN_IN_GONE: 'No sign-in waits under this code — it expired or was already used. Run mosetta login again',
 };
 
 /** the cabinet's icons — drawn in the text's colour */
@@ -85,6 +87,10 @@ export const ICONS = {
   settings: icon('M14.94 7.12L14.94 8.88L13.15 9.24L12.52 10.77L13.53 12.29L12.29 13.53L10.77 12.52L9.24 13.15L8.88 14.94L7.12 14.94L6.76 13.15L5.23 12.52L3.71 13.53L2.47 12.29L3.48 10.77L2.85 9.24L1.06 8.88L1.06 7.12L2.85 6.76L3.48 5.23L2.47 3.71L3.71 2.47L5.23 3.48L6.76 2.85L7.12 1.06L8.88 1.06L9.24 2.85L10.77 3.48L12.29 2.47L13.53 3.71L12.52 5.23L13.15 6.76ZM10.2 8a2.2 2.2 0 1 1-4.4 0 2.2 2.2 0 0 1 4.4 0Z'),
   /** a bin — removing */
   remove: icon('M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 9h6.6l.7-9M6.7 7v4.5M9.3 7v4.5'),
+  /** a key — access tokens */
+  key: icon('M8.4 7.6L2.5 13.5M4.5 11.5L6 13M6.2 9.8l1.5 1.5M13.5 5.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z'),
+  /** two sheets — copying */
+  copy: icon('M5.5 5.5v-2h7v7h-2M3.5 5.5h7v7h-7Z'),
 };
 
 export const STATUS_LABEL: Record<IProject['status'], string> = {
@@ -93,6 +99,9 @@ export const STATUS_LABEL: Record<IProject['status'], string> = {
   suspended: 'Suspended',
   deleting: 'Being deleted',
 };
+
+/** the person's access tokens — programs acting as them */
+export const TOKENS_PAGE = '/tokens';
 
 /** where a site's settings live in the cabinet */
 export const settingsPath = (site: Pick<IProject, 'subdomain'>, tab?: string): string => `/sites/${encodeURIComponent(site.subdomain)}${tab ? `/${tab}` : ''}`;
@@ -141,6 +150,9 @@ export function TopBar({ account, auth }: { account: IAccount | null; auth: stri
                   size={22}
                   className="cab-who__tile" />
           <span className="cab-who__login">{account.login}</span>
+          <Link className="cab-who__out"
+                data-test-id="cab-tokens-link"
+                href={TOKENS_PAGE}>Access tokens</Link>
           <a className="cab-who__out"
              href={`${auth}/logout?return=${encodeURIComponent(`${window.location.origin}/`)}`}>Sign out</a>
         </div>

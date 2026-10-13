@@ -1,0 +1,127 @@
+/* A person's access tokens and the CLI's sign-in: the list's tokens and shared pieces
+   (projects.styles.css), the settings' section (site.styles.css), and what is their own here. */
+.cab-tokens,
+.cab-cli {
+  max-width: 760px;
+}
+
+.cab-tokens__ghost {
+  min-height: 120px;
+}
+
+.cab-token-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cab-token-form__input {
+  flex: 1 1 260px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--cab-line);
+  border-radius: 10px;
+  background: var(--cab-surface);
+  color: var(--cab-ink);
+  font: inherit;
+}
+
+.cab-token-form__input:focus {
+  outline: none;
+  border-color: var(--cab-accent);
+}
+
+/* the token just made: once, selectable, with its copy button */
+.cab-token-new {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--cab-pending);
+  border-radius: 10px;
+  background: var(--cab-pending-soft);
+}
+
+.cab-token-new__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cab-token-new__value {
+  flex: 1 1 280px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--cab-line);
+  border-radius: 10px;
+  background: var(--cab-surface);
+  color: var(--cab-ink);
+  font: 13px/1.4 var(--cab-mono);
+}
+
+.cab-token-new__done {
+  align-self: flex-start;
+}
+
+.cab-tokens__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cab-token {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--cab-line);
+}
+
+.cab-token__words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cab-token__label {
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cab-token__meta {
+  color: var(--cab-muted);
+  font-size: 13px;
+}
+
+.cab-token__problem {
+  margin: 0;
+  color: var(--cab-danger);
+  font-size: 13px;
+}
+
+.cab-token__ask {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+/* the CLI's sign-in: the code large, to compare with the terminal's */
+.cab-cli__code {
+  align-self: flex-start;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: var(--cab-bare);
+  font: 600 26px/1.2 var(--cab-mono);
+  letter-spacing: 0.08em;
+}
+
+.cab-cli__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

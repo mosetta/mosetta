@@ -7,5 +7,17 @@
     "@mosetta/blog-kit",
     "@mosetta/i18n-kit",
     "@mosetta/framework"
-  ]
+  ],
+  "publish": {
+    "default": {
+      "cabinet": "https://mosetta.org",
+      "api": "https://api.mosetta.org",
+      "target": "platform"
+    },
+    "stage": {
+      "cabinet": "https://mosetta.dev",
+      "api": "https://api.mosetta.dev",
+      "target": "platform"
+    }
+  }
 }

@@ -4,6 +4,7 @@ import { startDev } from '../src/dev.mjs';
 import { staticBuild } from '../src/staticBuild.mjs';
 import { deploy } from '../src/deploy.mjs';
 import { raiseVersion } from '../src/version.mjs';
+import { forget, login, publishTargetOf } from '../src/login.mjs';
 import { runTypecheck } from '../src/typecheck.mjs';
 import { NodeFileSystem } from '../src/host/nodeFileSystem.mjs';
 import { frameworkFileOf } from '../src/scanner.mjs';
@@ -88,6 +89,21 @@ switch (cmd) {
     }
     break;
   }
+  case 'login':
+  case 'logout': {
+    // a platform's token for this CLI: approved in the browser (a code, like `gh auth login`),
+    // kept in the person's config folder per installation; --target picks mosetta.json's
+    // publish.<name> (default: publish.default), --cabinet <origin> names one outright
+    try {
+      const { cabinet } = publishTargetOf(root, opt('--target', 'default'), { cabinet: opt('--cabinet', undefined) });
+      if (cmd === 'login') await login(cabinet, { open: flag('--no-browser') ? () => undefined : undefined });
+      else sectionLog('cli')(forget(cabinet) ? `signed out of ${cabinet} here — revoke the token in the cabinet's access tokens to end it everywhere` : `not signed in to ${cabinet}`);
+    } catch (e) {
+      sectionLog('cli')(e.message);
+      process.exitCode = 1;
+    }
+    break;
+  }
   case 'version':
     // a deployed version never changes: a change ships under a new one — `mosetta version patch
     // --package mosetta-ui` raises it in the distribution's package.json
@@ -99,5 +115,5 @@ switch (cmd) {
     }
     break;
   default:
-    sectionLog('cli')('usage: mosetta <dev|build|deploy|version> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--registry <file> | --target <name>] [--content|--force-content] [--dry-run]; mosetta version <patch|minor|major> [--package <namespace|name>]');
+    sectionLog('cli')('usage: mosetta <dev|build|deploy|login|logout|version> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--registry <file> | --target <name>] [--content|--force-content] [--dry-run]; mosetta version <patch|minor|major> [--package <namespace|name>]');
 }

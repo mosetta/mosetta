@@ -5,8 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { SqlRegistry } from '../../tenancy/src/tenancy';
+import { SqlAccess, SqlRegistry } from '../../tenancy/src/tenancy';
 import type { ISqlDatabase, ISqlStatement } from '../../tenancy/src/tenancy';
+import { describeAccessContract } from './accessContract';
 import { describeRegistryContract, steppingClock } from './registryContract';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -48,3 +49,4 @@ function migrated(): DatabaseSync {
 }
 
 describeRegistryContract('SqlRegistry over SQLite', () => new SqlRegistry(d1Like(migrated()), steppingClock()));
+describeAccessContract('SqlAccess over SQLite', () => new SqlAccess(d1Like(migrated()), steppingClock()));

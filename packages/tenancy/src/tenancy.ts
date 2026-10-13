@@ -27,3 +27,6 @@ export { SqlRegistry } from './sql';
 export type { ISqlDatabase, ISqlStatement } from './sql';
 export { CachedRegistry } from './cached';
 export type { ICacheOptions } from './cached';
+export type { IAccessRegistry, IAccessToken, ICreateSignInInput, ICreateTokenInput, ISignInRequest, TSignInTake } from './access';
+export { MemoryAccess } from './memoryAccess';
+export { SqlAccess } from './sqlAccess';
