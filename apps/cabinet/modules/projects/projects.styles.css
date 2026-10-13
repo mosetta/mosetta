@@ -267,7 +267,8 @@
 
 .cab-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  /* wide enough for the two doors side by side, their icons and words — a narrower card wraps them */
+  grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -360,11 +361,6 @@
   font-weight: 600;
 }
 
-.cab-card__note {
-  margin: -4px 0 0;
-  color: var(--cab-muted);
-  font-size: 13px;
-}
 
 /* the card's corner: its settings, and removing it */
 .cab-card__corner {
@@ -408,6 +404,21 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  /* the doors at the card's foot: a row of cards keeps them on one line, whatever the card says above */
+  margin-top: auto;
+}
+
+.cab-card__actions .cab-button {
+  flex: 1 1 auto;
+}
+
+/* where the site's pages are published, under its address — a line of the head, not of the card */
+.cab-card__published {
+  overflow: hidden;
+  color: var(--cab-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---- a site's distributions: each with its icon, its words and a switch ---- */

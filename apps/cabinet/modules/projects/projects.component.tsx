@@ -144,6 +144,13 @@ function SiteCard({ site, onAccount }: { site: IProject; onAccount: (account: IA
             <span className="cab-chip">{site.role}</span>
           </div>
           <span className="cab-card__host">{site.host}</span>
+          {published ? (
+            <span className="cab-card__published">
+              Published at
+              {' '}
+              <span className="cab-mono">{published}</span>
+            </span>
+          ) : null}
         </div>
         <div className="cab-card__corner">
           <Link className="cab-icon-button"
@@ -162,9 +169,6 @@ function SiteCard({ site, onAccount }: { site: IProject; onAccount: (account: IA
         </div>
       </div>
       {!live && <p className="cab-card__status">{STATUS_LABEL[site.status]}</p>}
-      {published && (
-        <p className="cab-card__note">Published at <span className="cab-mono">{published}</span></p>
-      )}
       {live && (
         <div className="cab-card__actions">
           <a className="cab-button cab-button--primary"
