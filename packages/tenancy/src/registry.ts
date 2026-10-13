@@ -38,6 +38,11 @@ export interface IProjectRegistry {
   create(input: ICreateProjectInput): Promise<TCreateProjectResult>;
   /** false — no such project */
   setStatus(id: string, status: TProjectStatus): Promise<boolean>;
+  /**
+   * The project and its memberships gone, together — its address free again, its owner's count one
+   * less. Its content is the caller's to remove first; false — no such project.
+   */
+  remove(id: string): Promise<boolean>;
   /** the project's public origin (an https origin), or null for its own site; false — no such project or not an origin */
   setPublicOrigin(id: string, origin: string | null): Promise<boolean>;
   /** the namespaces the project disconnects (an empty list connects every one); false — no such project or not namespaces */

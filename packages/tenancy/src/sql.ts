@@ -154,6 +154,14 @@ export class SqlRegistry implements IProjectRegistry {
     return changed(await this.db.prepare('UPDATE projects SET status = ? WHERE id = ?').bind(status, id).run()) > 0;
   }
 
+  async remove(id: string): Promise<boolean> {
+    const [, project] = await this.db.batch([
+      this.db.prepare('DELETE FROM members WHERE project_id = ?').bind(id),
+      this.db.prepare('DELETE FROM projects WHERE id = ?').bind(id),
+    ]);
+    return changed(project) > 0;
+  }
+
   async setPublicOrigin(id: string, origin: string | null): Promise<boolean> {
     const value = origin === null ? null : asPublicOrigin(origin);
     if (origin !== null && value === null) return false;

@@ -73,6 +73,12 @@ export class MemoryRegistry implements IProjectRegistry {
     return Promise.resolve(true);
   }
 
+  remove(id: string): Promise<boolean> {
+    if (!this.projects.delete(id)) return Promise.resolve(false);
+    this.memberships.delete(id);
+    return Promise.resolve(true);
+  }
+
   setPublicOrigin(id: string, origin: string | null): Promise<boolean> {
     const project = this.projects.get(id);
     const value = origin === null ? null : asPublicOrigin(origin);

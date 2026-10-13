@@ -126,6 +126,22 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
       expect(await registry.bySubdomain('nothing-here')).toBeNull();
     });
 
+    it('a removed project leaves with its memberships: its address free again, its owner\'s count one less', async () => {
+      const registry = await make();
+      await registry.setProjectLimit(alice, 1);
+      const result = await registry.create({ subdomain: 'acme', owner: alice });
+      if (!result.ok) throw new Error(result.message);
+      await registry.setMember(result.project.id, bob, 'editor');
+      expect(await registry.remove(result.project.id)).toBe(true);
+      expect(await registry.byId(result.project.id)).toBeNull();
+      expect(await registry.bySubdomain('acme')).toBeNull();
+      expect(await registry.listFor(alice)).toEqual([]);
+      expect(await registry.listFor(bob)).toEqual([]);
+      expect(await registry.remove(result.project.id), 'gone already').toBe(false);
+      const again = await registry.create({ subdomain: 'acme', owner: alice });
+      expect(again.ok, 'the address and the limit free again').toBe(true);
+    });
+
     it('a public origin is an https origin or nothing; an unknown project says so', async () => {
       const registry = await make();
       await registry.setProjectLimit(alice, 1);
