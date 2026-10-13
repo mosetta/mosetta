@@ -1,0 +1,41 @@
+[
+  {
+    "name": "api-cdn",
+    "store": "public-code",
+    "intent": "read",
+    "connector": {
+      "transport": "web",
+      "url": "https://cdn.mosetta.org/api/"
+    }
+  },
+  {
+    "name": "api-cdn-upload",
+    "store": "public-code",
+    "intent": "read-write",
+    "connector": {
+      "transport": "s3",
+      "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
+      "bucket": "mosetta-cdn",
+      "prefix": "api/",
+      "credentials": {
+        "accessKeyId": "<R2_ACCESS_KEY_ID>",
+        "secretAccessKey": "<R2_SECRET_ACCESS_KEY>"
+      }
+    }
+  },
+  {
+    "name": "api-private",
+    "store": "private-code",
+    "intent": "read-write",
+    "connector": {
+      "transport": "s3",
+      "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
+      "bucket": "mosetta-private",
+      "prefix": "api/",
+      "credentials": {
+        "accessKeyId": "<R2_ACCESS_KEY_ID>",
+        "secretAccessKey": "<R2_SECRET_ACCESS_KEY>"
+      }
+    }
+  }
+]

@@ -39,6 +39,27 @@ importers:
         specifier: ^2.31.1
         version: 2.31.1(@types/node@26.1.1)
 
+  apps/api:
+    dependencies:
+      '@mosetta/build':
+        specifier: workspace:*
+        version: link:../../packages/build
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@mosetta/provider':
+        specifier: workspace:*
+        version: link:../../packages/provider
+      '@mosetta/server-action':
+        specifier: workspace:*
+        version: link:../../packages/server-action
+      '@mosetta/tar':
+        specifier: workspace:*
+        version: link:../../packages/tar
+      typescript:
+        specifier: '*'
+        version: 5.9.3
+
   apps/cabinet:
     dependencies:
       '@mosetta/content':

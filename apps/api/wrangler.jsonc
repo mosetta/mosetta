@@ -1,0 +1,51 @@
+// The platform's API: one Worker, one distribution (this app) — see README.md.
+// Secrets (tools/api/secrets.mjs puts them): PROVIDERS — the API's own stores, read only;
+// PUBLISH_TARGETS — the code stores it publishes into, with their write keys; ALLOWED_IPS on stage.
+{
+  "name": "mosetta-api",
+  "main": "../../packages/cloudflare/src/apiWorker.ts",
+  "compatibility_date": "2026-09-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "routes": [
+    { "pattern": "api.mosetta.org", "custom_domain": true }
+  ],
+  "worker_loaders": [
+    { "binding": "LOADER" }
+  ],
+  "d1_databases": [
+    {
+      "binding": "PLATFORM_DB",
+      "database_name": "mosetta-platform",
+      "database_id": "aeb6e9e8-edff-474b-b86a-3dfa3a7b8ea0",
+      "migrations_dir": "../../packages/tenancy/migrations"
+    }
+  ],
+  "vars": {
+    "API_NAMESPACE": "mosetta-api"
+  },
+  "observability": {
+    "enabled": true
+  },
+  "env": {
+    "stage": {
+      "name": "mosetta-api-stage",
+      "routes": [
+        { "pattern": "api.mosetta.dev", "custom_domain": true }
+      ],
+      "worker_loaders": [
+        { "binding": "LOADER" }
+      ],
+      "d1_databases": [
+        {
+          "binding": "PLATFORM_DB",
+          "database_name": "mosetta-platform-stage",
+          "database_id": "544f4c16-e0f9-4d06-a0ed-a0afae7f7296",
+          "migrations_dir": "../../packages/tenancy/migrations"
+        }
+      ],
+      "vars": {
+        "API_NAMESPACE": "mosetta-api"
+      }
+    }
+  }
+}
