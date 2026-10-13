@@ -4,7 +4,7 @@
 // composed with the closure of everything the published site uses (`roots.json`). Pure functions
 // of data the runner holds itself (its registry, the public catalog, the roots); no code of a
 // distribution decides where a request goes.
-import { capabilityBinding, publicBaseOf } from '@mosetta/provider';
+import { actionGrantBinding, capabilityBinding, publicBaseOf } from '@mosetta/provider';
 import type { IProvider } from '@mosetta/provider';
 import { CATALOG_MODULE, CATALOG_MODULE_ENV, ISOLATE_ENTRY_MODULE } from '@mosetta/router/core';
 import type { IIsolateInstruction, IModuleRef } from '@mosetta/router/core';
@@ -208,8 +208,16 @@ export function capabilityRefs(registry: readonly IProvider[]): IProvider[] {
     : { name: provider.name, store: provider.store, intent: provider.intent, connector: { transport: 'capability', binding: capabilityBinding(index) } }));
 }
 
-/** a server action: its module by the path; a malformed path is answered at once */
-export function actionInstruction(pathname: string, registry: readonly IProvider[], disabled: readonly string[] = []): IIsolateInstruction | Response {
+/** what the host grants server actions only, as an action may name it: by capability, found by its name */
+export function actionGrantRefs(grants: readonly IProvider[]): IProvider[] {
+  return grants.map((provider, index) => ({ name: provider.name, store: provider.store, intent: provider.intent, connector: { transport: 'capability', binding: actionGrantBinding(index) } }));
+}
+
+/**
+ * A server action: its module by the path; a malformed path is answered at once. `grants` — what
+ * the host grants actions only (stores they write on its behalf) — follow the registry.
+ */
+export function actionInstruction(pathname: string, registry: readonly IProvider[], disabled: readonly string[] = [], grants: readonly IProvider[] = []): IIsolateInstruction | Response {
   const [fullId, actionName] = pathname.slice(ACTION_ROUTE_PREFIX.length).split('/').filter(Boolean);
   if (!fullId || !actionName || !/^[A-Za-z0-9_.-]+$/.test(fullId)) {
     return new Response(JSON.stringify({ error: { code: 'BAD_SERVER_ACTION_ROUTE' } }), {
@@ -228,7 +236,7 @@ export function actionInstruction(pathname: string, registry: readonly IProvider
     cacheId: `sa:${fullId}`,
     modules: { [ISOLATE_ENTRY_MODULE]: { store: 'provider-private', path: `modules/${fullId}/${fullId}.js` } },
     // the registry by capability — the runner grants an action read-write where the store allows it
-    data: { PROVIDER_ORIGIN: publicBaseOf(registry), PROVIDERS: capabilityRefs(registry) },
+    data: { PROVIDER_ORIGIN: publicBaseOf(registry), PROVIDERS: [...capabilityRefs(registry), ...actionGrantRefs(grants)] },
   };
 }
 

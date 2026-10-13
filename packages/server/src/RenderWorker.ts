@@ -28,6 +28,7 @@ import { parsePreviewToken, previewDocPath } from './previewToken';
 import { parseTar } from '@mosetta/tar';
 import { SESSION_COOKIE } from '@mosetta/server-action/core';
 import {
+  actionGrantIndexOf,
   effectiveMode,
   parseProviders,
   ProviderManager,
@@ -305,9 +306,11 @@ const modeOfIsolate = (iso: IIsolateInstruction): ProviderIntent => (iso.cacheId
  * worth — the provider from its own registry, the mode by the kind of isolate. The data cannot
  * raise a grant: it names a store, it does not say what the stub may do.
  */
-function grantedEnv(iso: IIsolateInstruction, registry: readonly IProvider[], grant: TCapabilityGrant): Record<string, unknown> {
+function grantedEnv(iso: IIsolateInstruction, registry: readonly IProvider[], grant: TCapabilityGrant, actionGrants: readonly IProvider[] = []): Record<string, unknown> {
   const data: Record<string, unknown> = { ...(iso.data ?? {}) };
   const mode = modeOfIsolate(iso);
+  // what the host grants actions only reaches an action only — a site or a preview names it in vain
+  const grantable = mode === 'read-write' ? actionGrants : [];
   // the site runs every block of the project: what it reads is the PUBLISHED site, never a draft
   // (the preview of drafts is the editor's: the access gate keeps its address to editors)
   const published = isLiveSite(iso);
@@ -316,7 +319,8 @@ function grantedEnv(iso: IIsolateInstruction, registry: readonly IProvider[], gr
     const connector = (entry as { connector?: { transport?: unknown; binding?: unknown } } | null)?.connector;
     if (connector?.transport !== 'capability' || typeof connector.binding !== 'string') return entry;
     const index = registryIndexOf(connector.binding);
-    const provider = index === null ? undefined : registry[index];
+    const grantIndex = actionGrantIndexOf(connector.binding);
+    const provider = index !== null ? registry[index] : grantIndex !== null ? grantable[grantIndex] : undefined;
     if (!provider) return entry; // names nothing the runner holds — parses as "not granted" inside
     const granted = effectiveMode(provider, mode);
     bindings[connector.binding] ??= grant({ provider, mode: granted, ...(published ? { published: true } : {}) });
@@ -401,6 +405,9 @@ export class RenderWorker {
     // how long the provider's generation, once asked, is taken as known: two catalog requests
     // saved on every request, a deploy seen that much later. 0 — asked on every request (dev, tests)
     private readonly epochTtlMs: number = 0,
+    // what the host grants SERVER ACTIONS only — stores they write on its behalf (a platform's API
+    // publishing code), never read by the runner for its own modules; an action finds each by name
+    private readonly actionGrants: readonly IProvider[] = [],
   ) {
     // bind to globalThis — workerd is strict about method-call invocation of the global fetch
     this.fetchImpl = (fetchImpl ?? fetch).bind(globalThis);
@@ -492,7 +499,7 @@ export class RenderWorker {
     const disabled = disabledDistributionsOf(request.headers);
     let iso: IIsolateInstruction;
     if (action) {
-      const instruction = actionInstruction(url.pathname, registry, disabled);
+      const instruction = actionInstruction(url.pathname, registry, disabled, this.actionGrants);
       if (instruction instanceof Response) return instruction;
       iso = instruction;
     } else {
@@ -1015,7 +1022,7 @@ export class RenderWorker {
         mainModule: 'index.js',
         modules: composedModules,
         env: {
-          ...grantedEnv(iso, registry, grant),
+          ...grantedEnv(iso, registry, grant, this.actionGrants),
           // a site knows its own map (what a page lacks is asked for by reference) and its engine
           // (a page of another root's facet is handed over)
           ...(site ? {

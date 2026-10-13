@@ -38,6 +38,7 @@ const state = {
   hits: {}, // path → reads served
   helloIntegrity: null, // the catalog's integrity of the hello block; null — none named
   helloCode: "export default 'hello';", // what the store serves as the hello block
+  granted: null, // what an action wrote into a store granted to actions only
   // the main ENGINE: a site that answers by path — and hands /side over to the other engine
   engine: `const TAG = 'echo';
   let sideHits = 0;
@@ -168,6 +169,15 @@ describe('the runner', () => {
       }
       if (p === `${S3}pages/home/drafts/draft-one1.json`) return res.writeHead(200).end(JSON.stringify({ reference: MAIN, children: [] }));
       if (p === `${S3}pages/probe.json` && req.method === 'PUT') return res.writeHead(200).end();
+      if (p === '/grants/platform/x.txt' && req.method === 'PUT') {
+        const chunks = [];
+        req.on('data', (c) => chunks.push(c));
+        req.on('end', () => {
+          state.granted = { body: Buffer.concat(chunks).toString(), ifNoneMatch: req.headers['if-none-match'] ?? null };
+          res.writeHead(200).end();
+        });
+        return undefined;
+      }
       if (p === '/private/modules.json') {
         const etag = `"gen-${state.version}"`;
         if (req.headers['if-none-match'] === etag) return res.writeHead(304, { ETag: etag }).end();
@@ -217,6 +227,30 @@ describe('the runner', () => {
     const bad = await call('/api/server-action/onlyone', { method: 'POST' });
     expect(bad.status).toBe(400);
     expect((await bad.json()).error.code).toBe('BAD_SERVER_ACTION_ROUTE');
+  });
+
+  it('what the host grants actions only reaches an action — found by name, writing with its condition', async () => {
+    const grant = { name: 'platform:public-code', store: 'public-code', intent: 'read-write', connector: { transport: 's3', endpoint: origin, bucket: 'grants', prefix: 'platform/' } };
+    const granted = new RenderWorker(fakeLoader(), origin, undefined, null, null, '', 0, [grant]);
+    const probe = state.probe;
+    state.probe = `export default {
+      async fetch(request, env) {
+        const named = (env.PROVIDERS ?? []).find((p) => p.name === 'platform:public-code');
+        const stub = named && env[named.connector.binding];
+        const res = stub ? await stub.put('x.txt', 'bytes', { ifNoneMatch: '*' }) : null;
+        return new Response(JSON.stringify({ binding: named ? named.connector.binding : null, intent: named ? named.intent : null, status: res ? res.status : null }));
+      },
+    };`;
+    try {
+      const res = await granted.fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, { method: 'POST' }));
+      expect(await res.json()).toEqual({ binding: 'GRANT_0', intent: 'read-write', status: 200 });
+      expect(state.granted).toEqual({ body: 'bytes', ifNoneMatch: '*' });
+      // the runner without grants offers none
+      const plain = await new RenderWorker(fakeLoader(), origin).fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, { method: 'POST' }));
+      expect((await plain.json()).binding).toBeNull();
+    } finally {
+      state.probe = probe;
+    }
   });
 
   it('a preview goes to the site\'s preview twin', async () => {

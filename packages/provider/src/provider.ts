@@ -21,6 +21,8 @@ export { encodeKey, MAX_PRESIGN_SECONDS, presignUrl, signRequest, verifyPresigne
 export type { ISignedHeaders, IVerifiedRequest } from './sigv4';
 export { providersFromSingleOrigin } from './singleOrigin';
 export {
+  actionGrantBinding,
+  actionGrantIndexOf,
   capabilityBinding,
   CapabilityError,
   capabilityView,

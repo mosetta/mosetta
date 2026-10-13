@@ -133,6 +133,21 @@ export function registryIndexOf(binding: string): number | null {
   return hit ? Number(hit[1]) : null;
 }
 
+/**
+ * The env names of what a host grants SERVER ACTIONS only (`GRANT_<i>`, by position in the host's
+ * list): stores the actions write on the host's behalf — a platform's API publishing into code
+ * stores — that the runner itself never reads its modules from. An action finds such a grant by
+ * the provider's name.
+ */
+export const actionGrantBinding = (index: number): string => `GRANT_${index}`;
+const GRANT_RE = /^GRANT_(\d+)$/;
+
+/** the action-grant position a binding name stands for, or null */
+export function actionGrantIndexOf(binding: string): number | null {
+  const hit = GRANT_RE.exec(binding);
+  return hit ? Number(hit[1]) : null;
+}
+
 /** the mode an isolate gets: never more than the provider's own intent, never more than asked */
 export function effectiveMode(provider: IProvider, mode: ProviderIntent): ProviderIntent {
   return mode === 'read-write' && provider.intent === 'read-write' ? 'read-write' : 'read';
