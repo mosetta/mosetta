@@ -9,7 +9,7 @@
 // granted mode — stay on the host's side; the isolate sees five methods, no more.
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { StoreCapabilityCore } from '@mosetta/provider';
-import type { ICapabilityGrant, IListedObject, IStoreCapability, TCapabilityGrant } from '@mosetta/provider';
+import type { ICapabilityGrant, IListedObject, IPutMeta, IStoreCapability, TCapabilityGrant } from '@mosetta/provider';
 
 // how the capability reaches the store: the host may route it (the dev worker serves its own
 // origin from disk — a loopback socket per store call is the exhaustion we have already hit)
@@ -37,7 +37,7 @@ export class StoreCapability extends WorkerEntrypoint<unknown, ICapabilityGrant>
     return this.core().list(prefix);
   }
 
-  put(key: string, body: string | Uint8Array, meta?: { contentType?: string; cacheControl?: string }): Promise<Response> {
+  put(key: string, body: string | Uint8Array, meta?: IPutMeta): Promise<Response> {
     return this.core().put(key, body, meta);
   }
 

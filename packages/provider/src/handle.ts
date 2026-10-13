@@ -2,7 +2,7 @@ import { parseListing } from './listing';
 import { opsOf, stubOf } from './model';
 import { encodeKey, presignUrl, signRequest } from './sigv4';
 import type { IStoreCapability } from './capability';
-import type { IListedObject, IProvider, IS3Credentials, ProviderOp } from './model';
+import type { IListedObject, IProvider, IPutMeta, IS3Credentials, ProviderOp } from './model';
 
 // A handle is five operations over a concrete connector. The provider is a dumb pipe: mapping
 // statuses to domain errors and policy (revision rules) live with the consumer, ABOVE the
@@ -74,15 +74,19 @@ export class ProviderHandle {
   /**
    * Text or bytes. The content type and the cache policy are stored WITH the object (S3 object
    * metadata) and served back with it — that is how a CDN in front of the store learns how long
-   * an artifact may live. Both travel unsigned: S3 signs the payload hash, not the headers.
+   * an artifact may live. A condition (`If-Match` / `If-None-Match`) makes the write a 412 when
+   * someone else got there first. All of them travel unsigned: S3 signs the payload hash, not the
+   * headers — R2 honours the conditions that way (checked live).
    */
-  put(key: string, body: string | Uint8Array, meta: { contentType?: string; cacheControl?: string } = {}): Promise<Response> {
+  put(key: string, body: string | Uint8Array, meta: IPutMeta = {}): Promise<Response> {
     this.require('put');
     const stub = this.capability();
     if (stub) return stub.put(key, body, meta);
     const headers: Record<string, string> = {};
     if (meta.contentType) headers['content-type'] = meta.contentType;
     if (meta.cacheControl) headers['cache-control'] = meta.cacheControl;
+    if (meta.ifMatch) headers['if-match'] = meta.ifMatch;
+    if (meta.ifNoneMatch) headers['if-none-match'] = meta.ifNoneMatch;
     return this.send('PUT', this.urlFor(key), body, headers);
   }
 

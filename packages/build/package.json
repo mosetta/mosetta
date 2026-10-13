@@ -2,7 +2,7 @@
   "name": "@mosetta/build",
   "version": "0.0.2",
   "license": "MIT",
-  "description": "Distribution build core: artifact graph, dependency closure, catalog. Environment-agnostic — the port and the bundling engine are supplied from outside.",
+  "description": "Distribution build core: artifact graph, dependency closure, catalog. Environment-agnostic \u2014 the port and the bundling engine are supplied from outside.",
   "type": "module",
   "exports": {
     ".": "./src/build.mjs",
@@ -10,7 +10,8 @@
     "./fileSystem": "./src/fileSystem.mjs",
     "./packagesResolver": "./src/packagesResolver.mjs",
     "./scanner": "./src/scanner.mjs",
-    "./archive": "./src/archive.mjs"
+    "./archive": "./src/archive.mjs",
+    "./release": "./src/release.mjs"
   },
   "dependencies": {
     "@mosetta/router": "workspace:*",

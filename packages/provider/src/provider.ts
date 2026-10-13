@@ -3,6 +3,7 @@ export type {
   ICapabilityConnector,
   IListedObject,
   IProvider,
+  IPutMeta,
   IS3Connector,
   IS3Credentials,
   IWebConnector,

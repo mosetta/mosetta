@@ -160,6 +160,13 @@ describe('handle: connector URLs and refusal of unsupported operations', () => {
       .put('modules/a.js', 'x', { contentType: 'text/javascript', cacheControl: 'public, max-age=300' });
     expect(seen[0]['content-type']).toBe('text/javascript');
     expect(seen[0]['cache-control']).toBe('public, max-age=300');
+    // a condition rides along: the store answers 412 when someone else got there first
+    const conditional = new ProviderManager([shared], putFetch).pick('public-code', 'put')!;
+    await conditional.put('modules.json', '[]', { ifMatch: '"abc"' });
+    await conditional.put('modules/b.js', 'y', { ifNoneMatch: '*' });
+    expect(seen[1]['if-match']).toBe('"abc"');
+    expect(seen[1]['if-none-match']).toBeUndefined();
+    expect(seen[2]['if-none-match']).toBe('*');
     const keys = await handle.list('modules/');
     expect(urls[0]).toContain(`prefix=${encodeURIComponent('fluencypal/modules/')}`);
     expect(keys.map((k) => k.key), 'store-relative keys').toEqual(['modules/a.js']);

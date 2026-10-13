@@ -73,6 +73,19 @@ export interface IListedObject {
   readonly etag: string;
 }
 
+/**
+ * What a write says besides its bytes: the content type and the cache policy stored with the
+ * object, and a CONDITION — `ifMatch` (an ETag as the store gave it: written only over exactly that
+ * object) or `ifNoneMatch: '*'` (written only where nothing is). A write whose condition fails is
+ * answered 412 and changes nothing: that is how two writers of one object learn of each other.
+ */
+export interface IPutMeta {
+  readonly contentType?: string;
+  readonly cacheControl?: string;
+  readonly ifMatch?: string;
+  readonly ifNoneMatch?: '*';
+}
+
 const STORES: readonly StoreKind[] = ['content', 'public-code', 'private-code', 'media'];
 
 /** operations are derived from the connector and the intent — the provider-selection contract */

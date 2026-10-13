@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { contentTypeOf, release, ReleaseRefused } from '@mosetta/build/release';
 import { importServer } from './serverPackage.mjs';
 import { sectionLog } from './log.mjs';
 
@@ -11,136 +12,9 @@ const require = createRequire(import.meta.url);
 // the content seed to the content store. The registry is the same file the Worker gets as its
 // PROVIDERS secret: one description of the project's stores for both sides. No platform API is
 // involved — every store is reached through its provider handle, so a self-hosted S3 deploys the
-// same way as R2.
-
-const CONTENT_TYPES = {
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.map': 'application/json; charset=utf-8',
-  '.html': 'text/html; charset=utf-8',
-  '.wasm': 'application/wasm',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.avif': 'image/avif',
-  '.ico': 'image/x-icon',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.ttf': 'font/ttf',
-  '.txt': 'text/plain; charset=utf-8',
-  '.md': 'text/markdown; charset=utf-8',
-};
-const CONCURRENCY = 8;
-// Artifact names are version-qualified and a deployed version never takes new bytes (the release
-// plan below refuses it) — yet the stores still hold artifacts from the time 0.0.1 was re-deployed
-// in place, and the shell pins every artifact by SRI. Public objects keep a SHORT cache life until
-// those are gone; the edge revalidates by ETag after it.
-const PUBLIC_CACHE_CONTROL = 'public, max-age=300';
-// The catalogs name the integrity of every artifact: a stale copy makes pages pin bytes that are
-// no longer there, so they are always revalidated.
-const CATALOG_CACHE_CONTROL = 'no-cache';
-const CATALOG_KEY = 'modules.json';
-const PREFABS_PREFIX = 'prefabs/';
-
-/**
- * THE RELEASE PLAN: what the store's catalog already holds against what this build brings. A
- * deployed version is immutable — a module (or a package built from the distribution's own
- * sources) whose id is there with other bytes is a CONFLICT: the deploy is refused before anything
- * is uploaded, and the version has to go up. A published package (react) may come out of another
- * build tool with other bytes under the same version: its first deployed copy STAYS. The same bytes
- * are nothing to do. New ids are uploaded, and the catalog grows by them — the versions already
- * deployed stay in it, so pages that name them keep rendering.
- *
- * @param existing the store's catalog entities ([] for a store never deployed to)
- * @param built this build's catalog entities
- * @returns { catalog, fresh: Set<id>, same: id[], kept: id[], conflicts: { id, release }[] }
- */
-export function releasePlan(existing, built) {
-  const held = new Map(existing.map((entity) => [entity.id, entity]));
-  const fingerprint = (entity) => entity.integrity ?? stableJson(entity);
-  const fresh = new Set();
-  const same = [];
-  const kept = [];
-  const conflicts = [];
-  for (const entity of built) {
-    const there = held.get(entity.id);
-    if (!there) {
-      fresh.add(entity.id);
-      held.set(entity.id, entity);
-    } else if (fingerprint(there) === fingerprint(entity)) {
-      same.push(entity.id);
-    } else if (entity.reference?.type === 'package' && !entity.local) {
-      kept.push(entity.id);
-    } else {
-      conflicts.push({ id: entity.id, release: releaseOf(entity) });
-    }
-  }
-  return { catalog: [...held.values()], fresh, same, kept, conflicts };
-}
-
-/** a framework package's id in code — its version is the page's business (aligned at run time) */
-const FRAMEWORK_DEPENDENCY_RE = /(_ns_package_t_package_n_a_mosetta_[A-Za-z0-9_.-]*?)_v_[0-9_]+/g;
-
-/**
- * A module's code with the versions of the FRAMEWORK packages it names left out: a page runs one
- * copy of each framework package, the newest its blocks need (the server aligns them), so a block
- * rebuilt only because a new framework came out is the same block — not a new version of it.
- */
-export function frameworkFreeShape(code) {
-  return String(code).replace(FRAMEWORK_DEPENDENCY_RE, '$1_v_*');
-}
-
-/**
- * The conflicts that are only a rebuild for a new framework: the code the store holds and the code
- * built differ in nothing but the framework's versions. Those modules stay as deployed — moved from
- * `conflicts` to `rebuilt`; the catalog keeps naming the deployed bytes.
- * @param readStored (id) → the deployed module's code, or null
- * @param readBuilt (id) → this build's code, or null
- */
-export async function settleRebuilds(plan, readStored, readBuilt) {
-  const conflicts = [];
-  const rebuilt = [];
-  for (const conflict of plan.conflicts) {
-    const [stored, built] = await Promise.all([readStored(conflict.id), readBuilt(conflict.id)]);
-    if (stored !== null && built !== null && frameworkFreeShape(stored) === frameworkFreeShape(built)) rebuilt.push(conflict.id);
-    else conflicts.push(conflict);
-  }
-  return { ...plan, conflicts, rebuilt };
-}
-
-/** what a version bump is asked of: a distribution (`mosetta-ui@0.0.1`) or a package of its own */
-function releaseOf(entity) {
-  const ref = entity.reference ?? {};
-  return ref.type === 'package' ? `package ${ref.specifier}@${ref.version}` : `${ref.namespace}@${ref.version}`;
-}
-
-/** JSON with sorted keys — two descriptors with the same fields compare equal */
-function stableJson(value) {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
-  if (value && typeof value === 'object') {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(',')}}`;
-  }
-  return JSON.stringify(value);
-}
-
-/** the refusal, said once per release that has to go up — with the command that raises it */
-export function conflictMessage(conflicts, storeLabel) {
-  const releases = [...new Set(conflicts.map((c) => c.release))];
-  const commands = releases.map((release) => {
-    const [, kind, name] = /^(package )?(.+)@[^@]+$/.exec(release) ?? [];
-    return kind ? `  ${release}: release a new version of the package` : `  ${release}: mosetta version patch --package ${name}`;
-  });
-  return `deploy refused: ${storeLabel} already holds these with other bytes, and a deployed version never changes:\n`
-    + `${commands.join('\n')}\nRaise each version, build again and deploy.`;
-}
-
-/** the module folder a dist key belongs to (`modules/<id>/…`), or null for anything else */
-const moduleIdOf = (key) => /^modules\/([^/]+)\//.exec(key)?.[1] ?? null;
+// same way as R2. The code goes up by the release rules every publisher runs (@mosetta/build/release):
+// a deployed version never changes, the catalogs only grow, and two deploys at once cannot drop
+// each other's entries.
 
 function walk(dir, base = dir, out = []) {
   if (!fs.existsSync(dir)) return out;
@@ -152,26 +26,27 @@ function walk(dir, base = dir, out = []) {
   return out;
 }
 
-/**
- * The code upload, in phases: every artifact first, the catalogs last. A catalog names the
- * integrities of the artifacts — published before them, a page rendered in between pins bytes
- * that are not there yet (and a CDN caches the old bytes under the new content address). The
- * distribution's PREFABS travel with the public catalog, uncached: a page embeds a prefab live, so
- * a stale copy — or one naming modules not uploaded yet — would show in every such page. The
- * private aggregate goes very last: its new ETag tells the runner the new generation is complete.
- */
-export function uploadPhases(publicFiles, privateFiles) {
-  const isCatalog = (f) => f.key === CATALOG_KEY;
-  const isPublicCatalog = (f) => isCatalog(f) || f.key.startsWith(PREFABS_PREFIX);
-  return [
-    { label: 'public-code', store: 'public-code', files: publicFiles.filter((f) => !isPublicCatalog(f)), cacheControl: PUBLIC_CACHE_CONTROL },
-    { label: 'private-code', store: 'private-code', files: privateFiles.filter((f) => !isCatalog(f)) },
-    { label: 'public-code catalog', store: 'public-code', files: publicFiles.filter(isPublicCatalog), cacheControl: CATALOG_CACHE_CONTROL },
-    { label: 'private-code catalog', store: 'private-code', files: privateFiles.filter(isCatalog) },
-  ];
+/** the built distribution as a release reads it: both catalogs, every key, the bytes by key */
+export function builtDistribution(dist) {
+  const side = (name) => {
+    const files = walk(path.join(dist, name));
+    return { catalog: JSON.parse(fs.readFileSync(path.join(dist, name, 'modules.json'), 'utf8')), keys: files.map((f) => f.key) };
+  };
+  const pub = side('public');
+  const priv = side('private');
+  return {
+    catalogs: { public: pub.catalog, private: priv.catalog },
+    files: { public: pub.keys, private: priv.keys },
+    async read(name, key) {
+      const file = path.join(dist, name, ...key.split('/'));
+      return fs.existsSync(file) ? new Uint8Array(fs.readFileSync(file)) : null;
+    },
+  };
 }
 
-async function uploadAll(handle, files, { log, existing = null, label, cacheControl = undefined }) {
+const CONCURRENCY = 8;
+
+async function uploadAll(handle, files, { log, existing = null, label }) {
   let done = 0;
   let skipped = 0;
   const queue = [...files];
@@ -181,9 +56,7 @@ async function uploadAll(handle, files, { log, existing = null, label, cacheCont
         skipped++;
         continue;
       }
-      const body = item.body ?? new Uint8Array(fs.readFileSync(item.file));
-      const type = CONTENT_TYPES[path.extname(item.key).toLowerCase()] ?? 'application/octet-stream';
-      const res = await handle.put(item.key, body, { contentType: type, cacheControl });
+      const res = await handle.put(item.key, new Uint8Array(fs.readFileSync(item.file)), { contentType: contentTypeOf(item.key) });
       if (!res.ok) throw new Error(`${label}: put ${item.key} failed (${res.status} ${(await res.text()).slice(0, 200)})`);
       await res.arrayBuffer();
       done++;
@@ -217,69 +90,19 @@ export async function deploy(root, { registryFile, content = false, forceContent
       return handle;
     };
 
-    // the release plan of each code store: its catalog against this build's
-    const readCatalog = async (handle) => {
-      const res = await handle.get(CATALOG_KEY);
-      if (res.status === 404) return [];
-      if (!res.ok) throw new Error(`deploy: reading the store's ${CATALOG_KEY} failed (${res.status})`);
-      const value = await res.json();
-      return Array.isArray(value) ? value : [];
-    };
-    const builtCatalog = (side) => JSON.parse(fs.readFileSync(path.join(dist, side, CATALOG_KEY), 'utf8'));
-    // a module that differs from the deployed one in nothing but the framework's versions stays as
-    // deployed: a rebuild for a new framework is no new version of the block
-    const codeOf = (side, handle) => ({
-      stored: async (id) => {
-        const res = await handle.get(`modules/${id}/${id}.js`);
-        return res.ok ? res.text() : null;
-      },
-      built: async (id) => {
-        const file = path.join(dist, side, 'modules', id, `${id}.js`);
-        return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
-      },
-    });
-    const settle = async (side, store) => {
-      const handle = need(store);
-      const plan = releasePlan(await readCatalog(handle), builtCatalog(side));
-      const code = codeOf(side, handle);
-      return settleRebuilds(plan, code.stored, code.built);
-    };
-    const plans = {
-      public: await settle('public', 'public-code'),
-      private: await settle('private', 'private-code'),
-    };
-    const conflicts = [...plans.public.conflicts, ...plans.private.conflicts];
-    // a distribution by its namespace; a package (js or css) by its specifier — once each
-    const releases = (plan) => [...new Set([...plan.fresh].map((id) => plan.catalog.find((e) => e.id === id)?.reference)
-      .filter(Boolean)
-      .map((ref) => (ref.namespace ? `${ref.namespace}@${ref.version}` : `${ref.specifier}@${ref.version}`)))];
-    log(`release: new ${releases(plans.public).join(', ') || 'nothing'}; ${plans.public.same.length} module(s) as deployed, `
-      + `${plans.public.rebuilt.length} rebuilt only for a new framework (kept as deployed), ${plans.public.kept.length} published package(s) kept as first deployed`);
-    if (conflicts.length) throw new Error(conflictMessage(conflicts, path.basename(file)));
-    if (dryRun) return { dryRun: true, fresh: releases(plans.public), conflicts: [] };
-
-    // a module folder goes up only when its id is new to the store; a map or a server facet of a
-    // public module rides with it. The catalogs are written MERGED: what was deployed stays named.
-    const freshIds = new Set([...plans.public.fresh, ...plans.private.fresh]);
-    const known = new Set([...plans.public.catalog, ...plans.private.catalog].map((e) => e.id));
-    // a folder no catalog names (a server-render facet) belongs to its component
-    const ownerOf = (id) => (known.has(id) ? id : id.replace('_t_ssr_', '_t_component_'));
-    const wanted = (f) => {
-      const id = moduleIdOf(f.key);
-      if (id === null) return true;
-      const owner = ownerOf(id);
-      return freshIds.has(owner) || !known.has(owner);
-    };
-    const withCatalog = (files, plan) => files.map((f) => (f.key === CATALOG_KEY
-      ? { ...f, body: new TextEncoder().encode(JSON.stringify(plan.catalog, null, 2)) }
-      : f));
-    const summary = {};
-    for (const phase of uploadPhases(
-      withCatalog(walk(path.join(dist, 'public')).filter(wanted), plans.public),
-      withCatalog(walk(path.join(dist, 'private')).filter(wanted), plans.private),
-    )) {
-      summary[phase.label] = await uploadAll(need(phase.store), phase.files, { log, label: phase.label, cacheControl: phase.cacheControl });
+    let summary;
+    try {
+      summary = await release(
+        { public: need('public-code'), private: need('private-code') },
+        builtDistribution(dist),
+        { label: path.basename(file), dryRun, log },
+      );
+    } catch (e) {
+      // a refusal is an answer: said as it is, without the stack
+      if (e instanceof ReleaseRefused) throw new Error(e.message);
+      throw e;
     }
+    if (dryRun) return summary;
 
     if (content) {
       const handle = need('content');
@@ -312,7 +135,7 @@ export async function deploy(root, { registryFile, content = false, forceContent
       let put = 0;
       for (const key of markers) {
         if (existing?.has(key)) continue;
-        const res = await handle.put(key, '{}', { contentType: CONTENT_TYPES['.json'] });
+        const res = await handle.put(key, '{}', { contentType: contentTypeOf('marker.json') });
         if (!res.ok) throw new Error(`content: marker ${key} failed (${res.status})`);
         await res.arrayBuffer();
         put++;

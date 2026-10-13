@@ -1,8 +1,16 @@
 // deploy upload order: every artifact before the catalogs, the private aggregate last. A catalog
 // published before its artifacts lets a page pin bytes that are not uploaded yet. And what goes up
-// at all: the release plan.
+// at all: the release plan — and the release itself, against a store that keeps write conditions.
 import { describe, expect, it } from 'vitest';
-import { conflictMessage, frameworkFreeShape, releasePlan, settleRebuilds, uploadPhases } from '../../cli/src/deploy.mjs';
+import {
+  conflictMessage,
+  frameworkFreeShape,
+  release,
+  ReleaseRefused,
+  releasePlan,
+  settleRebuilds,
+  uploadPhases,
+} from '../../build/src/release.mjs';
 import { nextVersion } from '../../cli/src/version.mjs';
 
 const f = (key) => ({ file: `/dist/${key}`, key });
@@ -115,6 +123,173 @@ describe('a rebuild for a new framework is no new version', () => {
     expect(rebuilt.catalog[0].integrity, 'the catalog names the deployed bytes').toBe('sha-old');
     const changed = await settleRebuilds(plan, async () => code('0_0_1'), async () => code('0_0_2').replace('the button', 'a new button'));
     expect(changed.conflicts.map((c) => c.release)).toEqual(['acme-ui@1.0.0']);
+  });
+});
+
+// THE RELEASE against a store that keeps write conditions the way R2 does: `If-None-Match: *`
+// writes only where nothing is, `If-Match` only over exactly that copy — 412 otherwise
+describe('release', () => {
+  const text = (value) => new TextEncoder().encode(value);
+
+  function memoryStore() {
+    const objects = new Map();
+    const writes = [];
+    let generation = 0;
+    const store = {
+      objects,
+      writes,
+      /** called before every write — a test makes another release land in between */
+      beforePut: null,
+      async get(key) {
+        const object = objects.get(key);
+        if (!object) return new Response('missing', { status: 404 });
+        return new Response(object.body, { headers: { etag: object.etag } });
+      },
+      async put(key, body, meta = {}) {
+        if (store.beforePut) await store.beforePut(key);
+        const there = objects.get(key);
+        if (meta.ifNoneMatch === '*' && there) return new Response('present', { status: 412 });
+        if (meta.ifMatch && there?.etag !== meta.ifMatch) return new Response('changed', { status: 412 });
+        const etag = `"${++generation}"`;
+        objects.set(key, { body: typeof body === 'string' ? text(body) : body, etag, meta });
+        writes.push(key);
+        return new Response(null, { headers: { etag } });
+      },
+    };
+    return store;
+  }
+
+  const catalogOf = (store) => JSON.parse(new TextDecoder().decode(store.objects.get('modules.json').body));
+  const entity = (name, version, integrity, type = 'component') => ({
+    id: `_ns_acme-ui_t_${type}_n_${name}_v_${version.replace(/\./g, '_')}`,
+    reference: { namespace: 'acme-ui', name, type, version },
+    integrity,
+  });
+
+  /** a built distribution: a component (js + css), a server module, pages.json and a prefab */
+  function distribution({ version = '1.0.0', code = 'the button' } = {}) {
+    const button = entity('button', version, `sha-${code}`);
+    const server = entity('data', version, `sha-server-${code}`, 'server');
+    const files = {
+      public: {
+        'modules.json': '[]',
+        [`modules/${button.id}/${button.id}.js`]: code,
+        [`modules/${button.id}/${button.id}.css`]: '.button{}',
+        'pages.json': '[]',
+        'prefabs/acme-ui/header.json': '{}',
+      },
+      private: {
+        'modules.json': '[]',
+        [`modules/${server.id}/${server.id}.js`]: `server of ${code}`,
+      },
+    };
+    return {
+      catalogs: { public: [button], private: [server] },
+      files: { public: Object.keys(files.public), private: Object.keys(files.private) },
+      async read(side, key) {
+        return key in files[side] ? text(files[side][key]) : null;
+      },
+      ids: { button: button.id, server: server.id },
+    };
+  }
+
+  it('a store never released into takes everything: artifacts first, the private catalog last', async () => {
+    const stores = { public: memoryStore(), private: memoryStore() };
+    const build = distribution();
+    const result = await release(stores, build);
+    expect(result.fresh).toEqual(['acme-ui@1.0.0']);
+    expect(result.catalogs.public.before, 'there was no catalog').toBeNull();
+    expect(catalogOf(stores.public).map((e) => e.id)).toEqual([build.ids.button]);
+    expect(catalogOf(stores.private).map((e) => e.id)).toEqual([build.ids.server]);
+    const order = [...stores.public.writes.map((k) => `public:${k}`)];
+    expect(order.indexOf('public:modules.json'), 'the public catalog after every public artifact').toBe(order.length - 1);
+    expect(order.indexOf('public:prefabs/acme-ui/header.json')).toBe(order.length - 2);
+    expect(stores.public.objects.get('pages.json').meta.cacheControl).toBe('public, max-age=300');
+    expect(stores.public.objects.get('modules.json').meta.cacheControl).toBe('no-cache');
+  });
+
+  it('the same build again writes no module file, and the catalogs over the copies it read', async () => {
+    const stores = { public: memoryStore(), private: memoryStore() };
+    await release(stores, distribution());
+    const before = stores.public.objects.get('modules.json').etag;
+    stores.public.writes.length = 0;
+    const again = await release(stores, distribution());
+    expect(again.fresh).toEqual([]);
+    expect(stores.public.writes.filter((k) => k.startsWith('modules/')), 'no module file again').toEqual([]);
+    expect(stores.public.objects.get('modules.json').meta.ifMatch, 'written over exactly the copy read').toBe(before);
+  });
+
+  it('two releases at once: the one overtaken plans again, and the catalog names both', async () => {
+    const stores = { public: memoryStore(), private: memoryStore() };
+    await release(stores, distribution());
+    // while 1.0.1 is about to write the public catalog, 1.0.2 lands
+    let interfered = false;
+    stores.public.beforePut = async (key) => {
+      if (key !== 'modules.json' || interfered) return;
+      interfered = true;
+      stores.public.beforePut = null;
+      await release(stores, distribution({ version: '1.0.2', code: 'the third button' }));
+    };
+    const result = await release(stores, distribution({ version: '1.0.1', code: 'another button' }));
+    expect(result.attempts, 'planned again after being overtaken').toBe(2);
+    expect(catalogOf(stores.public).map((e) => e.reference.version).sort()).toEqual(['1.0.0', '1.0.1', '1.0.2']);
+    expect(catalogOf(stores.private).map((e) => e.reference.version).sort()).toEqual(['1.0.0', '1.0.1', '1.0.2']);
+  });
+
+  it('new bytes under a released version are refused before anything is written', async () => {
+    const stores = { public: memoryStore(), private: memoryStore() };
+    await release(stores, distribution());
+    stores.public.writes.length = 0;
+    const refused = release(stores, distribution({ code: 'a changed button' }), { label: 'providers.json' });
+    await expect(refused).rejects.toBeInstanceOf(ReleaseRefused);
+    await expect(refused).rejects.toThrow(/acme-ui@1\.0\.0: mosetta version patch --package acme-ui/);
+    expect(stores.public.writes).toEqual([]);
+  });
+
+  it('a module file left with other bytes (a release in flight or failed) is refused; the same bytes finish the job', async () => {
+    const leftover = { public: memoryStore(), private: memoryStore() };
+    const build = distribution();
+    const key = `modules/${build.ids.button}/${build.ids.button}.js`;
+    await leftover.public.put(key, 'someone else\'s button');
+    await expect(release(leftover, build)).rejects.toThrow(/already in the store with other bytes/);
+    expect(leftover.public.objects.has('modules.json'), 'no catalog names it').toBe(false);
+
+    const rerun = { public: memoryStore(), private: memoryStore() };
+    await rerun.public.put(key, 'the button');
+    await release(rerun, build);
+    expect(catalogOf(rerun.public).map((e) => e.id)).toEqual([build.ids.button]);
+  });
+
+  it('a weakened ETag (R2 compressing its answer) still conditions the write — by its bare value', async () => {
+    const stores = { public: memoryStore(), private: memoryStore() };
+    await release(stores, distribution());
+    for (const store of Object.values(stores)) {
+      const get = store.get;
+      store.get = async (key) => {
+        const res = await get(key);
+        const etag = res.headers.get('etag');
+        return new Response(res.body, { status: res.status, headers: etag ? { etag: `W/${etag}` } : {} });
+      };
+    }
+    const result = await release(stores, distribution({ version: '1.0.1', code: 'another button' }));
+    expect(result.attempts, 'not mistaken for another release').toBe(1);
+    expect(catalogOf(stores.public).map((e) => e.reference.version)).toEqual(['1.0.0', '1.0.1']);
+  });
+
+  it('a dry run plans and writes nothing; a store without ETags is refused', async () => {
+    const stores = { public: memoryStore(), private: memoryStore() };
+    const planned = await release(stores, distribution(), { dryRun: true });
+    expect(planned).toMatchObject({ dryRun: true, fresh: ['acme-ui@1.0.0'], conflicts: [] });
+    expect(stores.public.writes).toEqual([]);
+
+    const blind = memoryStore();
+    blind.objects.set('modules.json', { body: text('[]'), etag: '"1"' });
+    const get = blind.get;
+    blind.get = async (key) => {
+      const res = await get(key);
+      return new Response(res.body, { status: res.status });
+    };
+    await expect(release({ public: blind, private: memoryStore() }, distribution())).rejects.toThrow(/gives no ETag/);
   });
 });
 

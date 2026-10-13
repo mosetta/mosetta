@@ -11,14 +11,14 @@
 // delegates to (the entrypoint itself extends `WorkerEntrypoint` and lives with the host), and
 // `capabilityView` is how the host turns its registry into what an isolate may see.
 import { ProviderHandle } from './handle';
-import type { IListedObject, IProvider, ProviderIntent } from './model';
+import type { IListedObject, IProvider, IPutMeta, ProviderIntent } from './model';
 
 /** what an isolate may call on a store stub — the shape the host's entrypoint implements */
 export interface IStoreCapability {
   get(key: string): Promise<Response>;
   conditionalGet(key: string, etag: string | null): Promise<Response>;
   list(prefix: string): Promise<IListedObject[]>;
-  put(key: string, body: string | Uint8Array, meta?: { contentType?: string; cacheControl?: string }): Promise<Response>;
+  put(key: string, body: string | Uint8Array, meta?: IPutMeta): Promise<Response>;
   delete(key: string): Promise<Response>;
 }
 
@@ -102,7 +102,7 @@ export class StoreCapabilityCore implements IStoreCapability {
     return this.#grant.published ? listed.filter((o) => !isDraftKey(o.key)) : listed;
   }
 
-  put(key: string, body: string | Uint8Array, meta: { contentType?: string; cacheControl?: string } = {}): Promise<Response> {
+  put(key: string, body: string | Uint8Array, meta: IPutMeta = {}): Promise<Response> {
     this.#writable();
     return this.#handle.put(safeStoreKey(key), body, meta);
   }
