@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.12
+
+- Modules of this page waits up to half a minute for the preview's fonts — on a cold workbench the
+  preview comes in later than the five seconds 0.0.11 gave it.
+
 ## 0.0.11
 
 - Modules of this page opened from the address waits for the preview's document and its fonts

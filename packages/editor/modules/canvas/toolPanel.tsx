@@ -10,8 +10,8 @@ import type { RefObject } from 'react';
 import { CANVAS_TOOL_TOKEN } from './canvasTools';
 import type { IToolNode } from './canvasTools';
 
-/** how long a tool waits for the preview's fonts before it reads none */
-const FONTS_PATIENCE_MS = 5000;
+/** how long a tool waits for the preview's fonts before it reads none — a cold workbench brings its preview in seconds */
+const FONTS_PATIENCE_MS = 30_000;
 
 export function ToolPanel({ node, instance, session, previewHref, frame, state, onClose }: {
   node: IToolNode;
