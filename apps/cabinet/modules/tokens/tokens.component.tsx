@@ -22,7 +22,8 @@ interface IToken {
 
 type TList = { state: 'loading' } | { state: 'failed'; message: string } | { state: 'ready'; tokens: readonly IToken[] };
 
-const day = (iso: string): string => new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+// the cabinet speaks English: dates too, whatever the browser's language
+const day = (iso: string): string => new Date(iso).toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' });
 
 async function problemOf(res: Response, doing: string): Promise<string> {
   const body = (await res.json().catch(() => null)) as { error?: { code?: string } } | null;

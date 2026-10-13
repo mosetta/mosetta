@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/cabinet",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "private": true,
   "description": "mosetta cabinet: the platform's own tenant — a mosetta application that shows a person their projects through the public project API",
   "exports": {
