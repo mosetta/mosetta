@@ -20,6 +20,8 @@ export interface IProject {
   readonly publicOrigin: string | null;
   /** the distributions it disconnected, by namespace */
   readonly disabledDistributions?: readonly string[];
+  /** the person may remove it — its owner, a shared site, not the template */
+  readonly removable?: boolean;
 }
 
 /** a distribution of the platform — what a site's owner connects or disconnects */
@@ -54,6 +56,35 @@ export const PROBLEMS: Record<string, string> = {
   OWNER_ONLY: 'Only an owner of the site connects distributions',
   UNKNOWN_DISTRIBUTION: 'The platform has no such distribution',
   BASE_DISTRIBUTION: 'The UI kit stays connected — the others are built on it',
+  CONFIRMATION_MISMATCH: 'The name typed is not the site\'s',
+  TEMPLATE_PROTECTED: 'New sites are copied from this one — it stays',
+  DEDICATED_PROJECT: 'A dedicated site is retired by the platform',
+  REMOVE_FAILED: 'Not everything of the site could be removed — delete it again to finish',
+};
+
+/** the cabinet's icons — drawn in the text's colour */
+const icon = (path: string) => (
+  <svg className="cab-icon"
+       viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d={path}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round" />
+  </svg>
+);
+
+export const ICONS = {
+  /** a pencil — the editor */
+  editor: icon('M10.5 2.5l3 3L6 13H3v-3zM9 4l3 3'),
+  /** out of here — the site in its own tab */
+  site: icon('M9 3h4v4M13 3L7.5 8.5M11 9.5V13H3V5h3.5'),
+  /** a cog — the settings */
+  settings: icon('M8 5.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8zM8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1'),
+  /** a bin — removing */
+  remove: icon('M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 9h6.6l.7-9M6.7 7v4.5M9.3 7v4.5'),
 };
 
 export const STATUS_LABEL: Record<IProject['status'], string> = {

@@ -168,16 +168,27 @@
   background: #2449c9;
 }
 
-/* a door of lesser weight — the site's settings beside its editor and its site */
-.cab-button--quiet {
-  border-color: transparent;
-  background: transparent;
-  color: var(--cab-muted) !important;
+/* an icon in a button, before its words */
+.cab-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
 }
 
-.cab-button--quiet:hover {
-  border-color: var(--cab-line);
-  color: var(--cab-ink) !important;
+.cab-button .cab-icon {
+  margin-right: 8px;
+}
+
+/* the one action that cannot be undone */
+.cab-button--danger {
+  border-color: var(--cab-danger);
+  background: var(--cab-danger);
+  color: #fff !important;
+}
+
+.cab-button--danger:hover {
+  border-color: #a12b20;
+  background: #a12b20;
 }
 
 .cab-button:disabled {
@@ -355,6 +366,44 @@
   font-size: 13px;
 }
 
+/* the card's corner: its settings, and removing it */
+.cab-card__corner {
+  display: flex;
+  flex: none;
+  align-self: flex-start;
+  gap: 2px;
+  margin: -6px -8px 0 0;
+}
+
+.cab-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cab-muted) !important;
+  cursor: pointer;
+}
+
+.cab-icon-button .cab-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.cab-icon-button:hover {
+  background: var(--cab-bare);
+  color: var(--cab-ink) !important;
+}
+
+.cab-icon-button--danger:hover {
+  background: #fdecea;
+  color: var(--cab-danger) !important;
+}
+
 .cab-card__actions {
   display: flex;
   flex-wrap: wrap;
@@ -524,4 +573,73 @@
     transition: none;
     animation: none;
   }
+}
+
+/* ---- a window over the page: removing a site ---- */
+
+.cab-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 14vh 16px 16px;
+  background: rgb(27 31 51 / 38%);
+}
+
+.cab-modal__card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(460px, 100%);
+  padding: 22px;
+  border-radius: var(--cab-radius);
+  background: var(--cab-surface);
+  box-shadow: 0 18px 48px rgb(27 31 51 / 25%);
+}
+
+.cab-modal__title {
+  margin: 0;
+  font: 650 22px/1.2 var(--cab-display);
+  letter-spacing: -0.02em;
+}
+
+.cab-modal__text {
+  margin: 0;
+  color: var(--cab-muted);
+  font-size: 14px;
+}
+
+.cab-modal__label {
+  color: var(--cab-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.cab-modal__input {
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--cab-line);
+  border-radius: 10px;
+  color: var(--cab-ink);
+  font: 14px/1 var(--cab-mono);
+}
+
+.cab-modal__input:focus {
+  border-color: var(--cab-accent);
+  outline: none;
+}
+
+.cab-modal__problem {
+  margin: 0;
+  color: var(--cab-danger);
+  font-size: 13px;
+}
+
+.cab-modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
 }

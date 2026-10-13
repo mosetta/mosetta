@@ -8,7 +8,7 @@
 import type { ReactNode } from 'react';
 import { defineComponentModule, Link, useRouteParam } from '@mosetta/react';
 import { Mosaic } from '@mosetta/ui';
-import { DistributionSettings, DomainSettings, settingsPath, SignIn, STATUS_LABEL, TopBar, useAccount } from '../projects/cabinet';
+import { DistributionSettings, DomainSettings, ICONS, settingsPath, SignIn, STATUS_LABEL, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount, IDistribution, IProject } from '../projects/cabinet';
 import '../projects/projects.styles.css';
 import './site.styles.css';
@@ -62,9 +62,15 @@ function SiteSettings({ site, account, onAccount }: { site: IProject; account: I
         {live ? (
           <div className="cab-settings__doors">
             <a className="cab-button cab-button--primary"
-               href={`https://${site.host}/workbench`}>Open the editor</a>
+               href={`https://${site.host}/workbench`}>
+              {ICONS.editor}
+              Open the editor
+            </a>
             <a className="cab-button"
-               href={`https://${site.host}/`}>Open the site</a>
+               href={`https://${site.host}/`}>
+              {ICONS.site}
+              Open the site
+            </a>
           </div>
         ) : null}
       </div>

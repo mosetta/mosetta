@@ -10,13 +10,14 @@
 // builds pages from blocks the way a mosaic is laid from tiles; the pattern makes a site
 // recognisable at a glance and never changes while its name does not.
 //
-// A card stays COMPACT: the site, its doors (the editor, the site) and its settings — what a site
-// can be set grows (distributions, its own domain, …) on a page of its own (the site block).
-import { useCallback, useState } from 'react';
+// A card stays COMPACT: the site and its doors (the editor, the site); in its corner the settings —
+// what a site can be set grows (distributions, its own domain, …) on a page of its own (the site
+// block) — and, for its owner, removing it: a window that asks for the site's name typed again.
+import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { defineComponentModule, Link } from '@mosetta/react';
 import { Mosaic } from '@mosetta/ui';
-import { API, PROBLEMS, settingsPath, SignIn, STATUS_LABEL, TopBar, useAccount } from './cabinet';
+import { API, ICONS, PROBLEMS, settingsPath, SignIn, STATUS_LABEL, TopBar, useAccount } from './cabinet';
 import type { IAccount, IProject } from './cabinet';
 import './projects.styles.css';
 
@@ -31,9 +32,106 @@ function Loading() {
   );
 }
 
-function SiteCard({ site }: { site: IProject }) {
+/**
+ * Removing a site, asked for once more: its name typed again. Everything of it goes — its pages,
+ * drafts, prefabs and media — and its address stops answering at once.
+ */
+function RemoveSite({ site, onRemoved, onClose }: { site: IProject; onRemoved: (account: IAccount) => void; onClose: () => void }) {
+  const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const named = typed.trim().toLowerCase() === site.subdomain;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [busy, onClose]);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!named || busy) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      const res = await fetch(`${API}/${encodeURIComponent(site.id)}`, {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ confirm: typed.trim() }),
+      });
+      const body = (await res.json()) as { account?: IAccount; error?: { code: string; message?: string } };
+      if (res.ok && body.account) {
+        onRemoved(body.account);
+        return;
+      }
+      setProblem(PROBLEMS[body.error?.code ?? ''] ?? `The site was not removed (${res.status})`);
+    } catch (e) {
+      setProblem(`The site was not removed — ${String((e as Error).message ?? e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="cab-modal"
+         role="presentation"
+         onMouseDown={(event) => {
+           if (event.target === event.currentTarget && !busy) onClose();
+         }}>
+      <form className="cab-modal__card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cab-remove-title"
+            data-test-id="site-remove-dialog"
+            onSubmit={(event) => void submit(event)}>
+        <h2 id="cab-remove-title"
+            className="cab-modal__title">{`Delete ${site.subdomain}?`}</h2>
+        <p className="cab-modal__text">
+          Its pages, drafts, prefabs and media are removed, and
+          {' '}
+          <span className="cab-mono">{site.host}</span>
+          {' '}
+          stops answering at once. This cannot be undone.
+        </p>
+        <label className="cab-modal__label"
+               htmlFor="cab-remove-name">
+          Type
+          {' '}
+          <span className="cab-mono">{site.subdomain}</span>
+          {' '}
+          to confirm
+        </label>
+        <input id="cab-remove-name"
+               className="cab-modal__input"
+               data-test-id="site-remove-name"
+               value={typed}
+               disabled={busy}
+               autoComplete="off"
+               spellCheck={false}
+               autoFocus
+               onChange={(event) => setTyped(event.target.value)} />
+        {problem ? <p className="cab-modal__problem"
+                      role="alert">{problem}</p> : null}
+        <div className="cab-modal__actions">
+          <button type="button"
+                  className="cab-button"
+                  disabled={busy}
+                  onClick={onClose}>Cancel</button>
+          <button type="submit"
+                  className="cab-button cab-button--danger"
+                  data-test-id="site-remove-confirm"
+                  disabled={!named || busy}>
+            {busy ? 'Deleting…' : 'Delete the site'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function SiteCard({ site, onAccount }: { site: IProject; onAccount: (account: IAccount) => void }) {
   const live = site.status === 'active';
   const published = site.publicOrigin ? site.publicOrigin.replace(/^https:\/\//, '') : null;
+  const [removing, setRemoving] = useState(false);
   return (
     <article className="cab-card"
              data-project={site.host}>
@@ -47,24 +145,46 @@ function SiteCard({ site }: { site: IProject }) {
           </div>
           <span className="cab-card__host">{site.host}</span>
         </div>
+        <div className="cab-card__corner">
+          <Link className="cab-icon-button"
+                data-test-id="site-settings-link"
+                title="Settings"
+                aria-label={`Settings of ${site.subdomain}`}
+                href={settingsPath(site)}>{ICONS.settings}</Link>
+          {site.removable ? (
+            <button type="button"
+                    className="cab-icon-button cab-icon-button--danger"
+                    data-test-id="site-remove"
+                    title="Delete the site"
+                    aria-label={`Delete ${site.subdomain}`}
+                    onClick={() => setRemoving(true)}>{ICONS.remove}</button>
+          ) : null}
+        </div>
       </div>
       {!live && <p className="cab-card__status">{STATUS_LABEL[site.status]}</p>}
       {published && (
         <p className="cab-card__note">Published at <span className="cab-mono">{published}</span></p>
       )}
-      <div className="cab-card__actions">
-        {live && (
-          <>
-            <a className="cab-button cab-button--primary"
-               href={`https://${site.host}/workbench`}>Open the editor</a>
-            <a className="cab-button"
-               href={`https://${site.host}/`}>Open the site</a>
-          </>
-        )}
-        <Link className="cab-button cab-button--quiet"
-              data-test-id="site-settings-link"
-              href={settingsPath(site)}>Settings</Link>
-      </div>
+      {live && (
+        <div className="cab-card__actions">
+          <a className="cab-button cab-button--primary"
+             href={`https://${site.host}/workbench`}>
+            {ICONS.editor}
+            Open the editor
+          </a>
+          <a className="cab-button"
+             href={`https://${site.host}/`}>
+            {ICONS.site}
+            Open the site
+          </a>
+        </div>
+      )}
+      {removing ? <RemoveSite site={site}
+                              onClose={() => setRemoving(false)}
+                              onRemoved={(account) => {
+                                setRemoving(false);
+                                onAccount(account);
+                              }} /> : null}
     </article>
   );
 }
@@ -159,7 +279,8 @@ export default defineComponentModule<Record<string, never>>({
                 ? (
                   <div className="cab-grid">
                     {account.projects.map((site) => <SiteCard key={site.id}
-                                                              site={site} />)}
+                                                              site={site}
+                                                              onAccount={setAccount} />)}
                   </div>
                 )
                 : <p className="cab-quiet">No sites yet — create the first one above.</p>)}
