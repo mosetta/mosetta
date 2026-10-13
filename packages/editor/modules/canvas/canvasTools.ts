@@ -32,9 +32,11 @@ export interface ICanvasToolContext {
   previewHref(): string;
   /**
    * the font faces the canvas's preview has loaded (its `document.fonts`) — which of the fonts a
-   * page declares its text actually uses; empty where the frame cannot be read
+   * page declares its text actually uses — once the preview's document is in and its fonts are
+   * ready (a tool opened from the address comes before the preview); empty where the frame cannot
+   * be read or does not come in time
    */
-  loadedFonts(): readonly { family: string; weight: string; style: string; unicodeRange: string }[];
+  loadedFonts(): Promise<readonly { family: string; weight: string; style: string; unicodeRange: string }[]>;
   /**
    * what of the tool is open, in the tool's own words, as it said it last — the workbench keeps it
    * in the address for the document in front, so a reload or a shared link opens the same; null:

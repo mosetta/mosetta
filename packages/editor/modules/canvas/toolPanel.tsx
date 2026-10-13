@@ -10,6 +10,9 @@ import type { RefObject } from 'react';
 import { CANVAS_TOOL_TOKEN } from './canvasTools';
 import type { IToolNode } from './canvasTools';
 
+/** how long a tool waits for the preview's fonts before it reads none */
+const FONTS_PATIENCE_MS = 5000;
+
 export function ToolPanel({ node, instance, session, previewHref, frame, state, onClose }: {
   node: IToolNode;
   /** the canvas's own name — the mounted node's id is the tool's and this */
@@ -37,12 +40,24 @@ export function ToolPanel({ node, instance, session, previewHref, frame, state, 
     di.registerValueOfToken(CANVAS_TOOL_TOKEN, {
       session,
       previewHref: () => href.current,
-      loadedFonts: () => {
-        try {
-          const fonts = frame.current?.contentWindow?.document.fonts;
-          return fonts ? [...fonts].filter((face) => face.status === 'loaded').map(({ family, weight, style, unicodeRange }) => ({ family, weight, style, unicodeRange })) : [];
-        } catch {
-          return []; // a frame of another origin keeps its document to itself
+      loadedFonts: async () => {
+        const deadline = Date.now() + FONTS_PATIENCE_MS;
+        for (;;) {
+          let document: Document | null | undefined;
+          try {
+            document = frame.current?.contentWindow?.document;
+          } catch {
+            return []; // a frame of another origin keeps its document to itself
+          }
+          // the preview's own document, not the blank one a frame starts with
+          if (document && document.readyState === 'complete' && document.location.href !== 'about:blank') {
+            const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
+            if (!fonts) return [];
+            await fonts.ready;
+            return [...fonts].filter((face) => face.status === 'loaded').map(({ family, weight, style, unicodeRange }) => ({ family, weight, style, unicodeRange }));
+          }
+          if (Date.now() > deadline) return [];
+          await new Promise((resolve) => setTimeout(resolve, 200));
         }
       },
       readState: () => kept.current.read(),

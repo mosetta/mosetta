@@ -107,7 +107,7 @@ function measureFile(file: IServedFile): Promise<IMeasure | null> {
  * are matched with the faces the preview loaded first: one the text does not use is never fetched
  * here either — it is listed, not weighed.
  */
-async function measurePage(pageUrl: string, signal: AbortSignal, loadedFonts: () => readonly ILoadedFont[]): Promise<IMeasured> {
+async function measurePage(pageUrl: string, signal: AbortSignal, loadedFonts: () => Promise<readonly ILoadedFont[]>): Promise<IMeasured> {
   const res = await fetch(pageUrl, { credentials: 'same-origin', signal });
   if (!res.ok) throw new Error(`the preview answered ${res.status}`);
   const page = await res.arrayBuffer();
@@ -130,7 +130,8 @@ async function measurePage(pageUrl: string, signal: AbortSignal, loadedFonts: ()
     }
   });
   if (signal.aborted) throw new DOMException('the page is read again', 'AbortError');
-  const files = markUnusedFonts([...served.files, ...named], faces, loadedFonts());
+  const files = markUnusedFonts([...served.files, ...named], faces, faces.length ? await loadedFonts() : []);
+  if (signal.aborted) throw new DOMException('the page is read again', 'AbortError');
   await inTurns(files.slice(served.files.length).filter((file) => !file.unused), async (file) => {
     const measure = await measureFile(file);
     if (measure) sizes.set(file.url, measure.size);

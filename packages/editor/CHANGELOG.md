@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.11
+
+- Modules of this page opened from the address waits for the preview's document and its fonts
+  before telling the fonts the text uses — it came before them and counted every face.
+
 ## 0.0.10
 
 - Modules of this page folds the packages under one Packages row that still says what all of them
