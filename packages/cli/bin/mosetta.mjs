@@ -5,6 +5,7 @@ import { staticBuild } from '../src/staticBuild.mjs';
 import { deploy } from '../src/deploy.mjs';
 import { raiseVersion } from '../src/version.mjs';
 import { forget, login, publishTargetOf } from '../src/login.mjs';
+import { push } from '../src/push.mjs';
 import { runTypecheck } from '../src/typecheck.mjs';
 import { NodeFileSystem } from '../src/host/nodeFileSystem.mjs';
 import { frameworkFileOf } from '../src/scanner.mjs';
@@ -89,6 +90,18 @@ switch (cmd) {
     }
     break;
   }
+  case 'push': {
+    // the built distribution released THROUGH the platform's API: no store key here — the token
+    // `mosetta login` kept, the target from mosetta.json's publish.<--target|default>
+    try {
+      const release = await push(root, { target: opt('--target', 'default'), dryRun: flag('--dry-run') });
+      sectionLog('cli')(`push: ${JSON.stringify(release)}`);
+    } catch (e) {
+      sectionLog('cli')(e.message);
+      process.exitCode = 1;
+    }
+    break;
+  }
   case 'login':
   case 'logout': {
     // a platform's token for this CLI: approved in the browser (a code, like `gh auth login`),
@@ -115,5 +128,5 @@ switch (cmd) {
     }
     break;
   default:
-    sectionLog('cli')('usage: mosetta <dev|build|deploy|login|logout|version> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--registry <file> | --target <name>] [--content|--force-content] [--dry-run]; mosetta version <patch|minor|major> [--package <namespace|name>]');
+    sectionLog('cli')('usage: mosetta <dev|build|deploy|push|login|logout|version> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--registry <file> | --target <name>] [--content|--force-content] [--dry-run]; mosetta version <patch|minor|major> [--package <namespace|name>]');
 }

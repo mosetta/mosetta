@@ -1,0 +1,98 @@
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { manifestOf } from '@mosetta/build/release';
+import { writeTar } from '@mosetta/build/archive';
+import { builtDistribution } from './deploy.mjs';
+import { publishTargetOf, tokenFor } from './login.mjs';
+import { sectionLog } from './log.mjs';
+
+// `mosetta push`: the built distribution released THROUGH a platform — no store key on this machine.
+// The CLI describes the build (both catalogs, every file with its SHA-256, the commit it comes
+// from), asks the platform's API for a plan, and sends the files the plan asks for; the platform
+// checks every byte and runs the release rules on its side, writing with keys only it holds. Where
+// to push is the app's `publish` target in mosetta.json; who pushes is the token `mosetta login`
+// kept (or MOSETTA_TOKEN).
+
+/** where the build comes from, as git says — the platform keeps it with the release */
+export function provenanceOf(root) {
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  try {
+    return { commit: git('rev-parse', 'HEAD'), branch: git('rev-parse', '--abbrev-ref', 'HEAD'), dirty: git('status', '--porcelain') !== '' };
+  } catch {
+    // not a repository: the platform hears of no commit, and a target that takes commits only refuses
+    return { commit: null, branch: null, dirty: null };
+  }
+}
+
+async function answerOf(res) {
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { error: { message: text.slice(0, 300) } };
+  }
+}
+
+/** a refusal or failure of the API, said as it said it */
+function failureOf(res, body, doing) {
+  if (body?.refused) return new Error(body.refused);
+  const message = body?.error?.message ?? body?.error?.code ?? `${res.status}`;
+  if (res.status === 401) return new Error(`push: the platform did not take the token (${message}) — mosetta login`);
+  return new Error(`push: ${doing} failed — ${message}`);
+}
+
+/**
+ * @param root app root (holds dist/ after `mosetta build`, and mosetta.json with its publish targets)
+ * @param target the publish target's name in mosetta.json (`default`, `stage`)
+ */
+export async function push(root, {
+  target = 'default',
+  dryRun = false,
+  fetchImpl = fetch,
+  env = process.env,
+  dir,
+  provenance = provenanceOf(root),
+  log = sectionLog('push'),
+} = {}) {
+  const where = publishTargetOf(root, target);
+  if (!where.api || !where.target) throw new Error(`push: publish.${target} in ${path.join(root, 'mosetta.json')} names no "api" and "target"`);
+  const held = tokenFor(where.cabinet, { env, ...(dir ? { dir } : {}) });
+  if (!held) throw new Error(`push: not signed in to ${where.cabinet} — mosetta login${target === 'default' ? '' : ` --target ${target}`}`);
+  const build = builtDistribution(path.join(root, 'dist'));
+  const manifest = await manifestOf(build, provenance);
+  const base = `${new URL(where.api).origin}/v1/code/${encodeURIComponent(where.target)}`;
+  const authorization = `Bearer ${held.token}`;
+
+  const planned = await fetchImpl(`${base}/plan`, {
+    method: 'POST',
+    headers: { authorization, 'content-type': 'application/json' },
+    body: JSON.stringify(manifest),
+  });
+  const plan = await answerOf(planned);
+  if (!planned.ok) throw failureOf(planned, plan, 'planning');
+  const asked = [...plan.need.public.map((key) => ['public', key]), ...plan.need.private.map((key) => ['private', key])];
+  log(`release into "${where.target}" at ${where.api}: new ${plan.fresh.join(', ') || 'nothing'}; ${plan.same} module(s) as deployed, `
+    + `${plan.rebuilt} rebuilt only for a new framework, ${plan.kept} published package(s) kept; ${asked.length} file(s) to send`);
+  if (plan.conflicts.length) {
+    log(`${plan.conflicts.length} module(s) differ from their released copies — refused unless only the framework's versions changed: `
+      + `${[...new Set(plan.conflicts.map((c) => c.release))].join(', ')}`);
+  }
+  if (dryRun) return { dryRun: true, ...plan };
+
+  const entries = [{ name: 'release.json', data: new TextEncoder().encode(JSON.stringify(manifest)) }];
+  for (const [side, key] of asked) {
+    const data = await build.read(side, key);
+    if (data === null) throw new Error(`push: ${side} ${key} was asked for but is not in the build`);
+    entries.push({ name: `${side}/${key}`, data });
+  }
+  const pushed = await fetchImpl(`${base}/push`, {
+    method: 'POST',
+    headers: { authorization, 'content-type': 'application/x-tar' },
+    body: writeTar(entries),
+  });
+  const answer = await answerOf(pushed);
+  if (!pushed.ok || !answer.ok) throw failureOf(pushed, answer, 'pushing');
+  const { release } = answer;
+  log(`released ${release.fresh.join(', ') || 'nothing new'} into "${where.target}" (${release.uploaded.public} public, ${release.uploaded.private} private file(s)); trace ${release.id}`);
+  return release;
+}
