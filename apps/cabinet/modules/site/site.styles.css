@@ -1,0 +1,108 @@
+/* A site's settings: the site on top with its doors, the tabs, the tab's own sections. The tokens
+   and the shared pieces (buttons, chips, the switch) are the list's (projects.styles.css). */
+.cab-back {
+  display: inline-block;
+  margin-bottom: 16px;
+  color: var(--cab-muted) !important;
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.cab-back:hover {
+  color: var(--cab-ink) !important;
+}
+
+.cab-settings__ghost {
+  min-height: 240px;
+}
+
+.cab-settings__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 16px;
+  margin-bottom: 20px;
+}
+
+.cab-settings__head svg {
+  flex: none;
+}
+
+.cab-settings__head .cab-card__name {
+  font-size: 28px;
+}
+
+.cab-settings__doors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* the tabs: a row of words under the site, the open one underlined */
+.cab-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 16px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--cab-line);
+}
+
+.cab-tabs__tab {
+  padding: 10px 12px;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  color: var(--cab-muted) !important;
+  font-weight: 600;
+  font-size: 14px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.cab-tabs__tab:hover {
+  color: var(--cab-ink) !important;
+}
+
+.cab-tabs__tab--on {
+  border-bottom-color: var(--cab-accent);
+  color: var(--cab-ink) !important;
+}
+
+.cab-settings__section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 760px;
+  padding: 20px;
+  border: 1px solid var(--cab-line);
+  border-radius: var(--cab-radius);
+  background: var(--cab-surface);
+}
+
+.cab-settings__title {
+  margin: 0;
+  font: 650 20px/1.2 var(--cab-display);
+  letter-spacing: -0.01em;
+}
+
+.cab-settings__text {
+  margin: 0;
+  color: var(--cab-muted);
+  font-size: 14px;
+}
+
+.cab-settings__code {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--cab-line);
+  border-radius: 10px;
+  background: #f7f8fc;
+  color: var(--cab-ink);
+  font: 12px/1.45 var(--cab-mono);
+  resize: vertical;
+}
+
+@media (max-width: 640px) {
+  .cab-settings__doors {
+    width: 100%;
+  }
+}

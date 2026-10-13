@@ -4,5 +4,6 @@
   "libraries": [
     "@mosetta/ui-kit-react",
     "@mosetta/editor"
-  ]
+  ],
+  "internal": true
 }

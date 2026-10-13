@@ -168,6 +168,18 @@
   background: #2449c9;
 }
 
+/* a door of lesser weight — the site's settings beside its editor and its site */
+.cab-button--quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--cab-muted) !important;
+}
+
+.cab-button--quiet:hover {
+  border-color: var(--cab-line);
+  color: var(--cab-ink) !important;
+}
+
 .cab-button:disabled {
   opacity: 0.45;
   cursor: default;
@@ -349,47 +361,7 @@
   gap: 8px;
 }
 
-.cab-card__more {
-  margin-top: auto;
-  padding-top: 12px;
-  border-top: 1px solid var(--cab-line);
-  font-size: 13px;
-}
-
-.cab-card__more summary {
-  color: var(--cab-muted);
-  cursor: pointer;
-}
-
-.cab-card__more summary:hover {
-  color: var(--cab-ink);
-}
-
-.cab-card__more p {
-  margin: 10px 0 8px;
-  color: var(--cab-muted);
-}
-
-.cab-card__more textarea {
-  width: 100%;
-  padding: 10px;
-  border: 1px solid var(--cab-line);
-  border-radius: 10px;
-  background: #f7f8fc;
-  color: var(--cab-ink);
-  font: 12px/1.45 var(--cab-mono);
-  resize: vertical;
-}
-
 /* ---- a site's distributions: each with its icon, its words and a switch ---- */
-.cab-distributions {
-  margin-top: 0;
-}
-
-.cab-distributions + .cab-card__more {
-  margin-top: 0;
-}
-
 .cab-distributions__list {
   display: flex;
   flex-direction: column;
