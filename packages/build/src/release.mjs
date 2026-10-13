@@ -253,7 +253,36 @@ async function planAgainst(stores, build) {
     return fresh.has(owner) || !known.has(owner);
   };
   const files = Object.fromEntries(SIDES.map((side) => [side, build.files[side].filter((key) => key !== CATALOG_KEY && wanted(key))]));
-  return { catalogs, plans, files };
+  // the bytes a fresh module's catalog entry vouches for — its code, or a stylesheet entity's sheet
+  // — must be them (the integrity the build writes; another kind is not this build's to check)
+  const vouched = new Map();
+  for (const side of SIDES) {
+    for (const entity of plans[side].catalog) {
+      if (!plans[side].fresh.has(entity.id) || !String(entity.integrity ?? '').startsWith('sha256-')) continue;
+      const ext = entity.reference?.type === 'css' ? 'css' : 'js';
+      vouched.set(`${side}/modules/${entity.id}/${entity.id}.${ext}`, entity.integrity);
+    }
+  }
+  return { catalogs, plans, files, vouched };
+}
+
+/** what a plan asks of the build: the files to write, and the code of each conflict to settle it */
+function neededOf(plans, files) {
+  return Object.fromEntries(SIDES.map((side) => [side, [...new Set([...files[side], ...plans[side].conflicts.map((c) => moduleCodeKey(c.id))])]]));
+}
+
+/**
+ * The plan of a release against the stores as they are, said without refusing: what is new, what
+ * conflicts (a conflict the build's code was not given for may still settle as a rebuild for a
+ * new framework), and which files a release will need — a platform answers a push's plan with it.
+ */
+export async function planRelease(stores, build) {
+  const { plans, files } = await planAgainst(stores, build);
+  return {
+    ...summaryOf(plans),
+    conflicts: [...plans.public.conflicts, ...plans.private.conflicts],
+    need: neededOf(plans, files),
+  };
 }
 
 /** a distribution by its namespace, a package (js or css) by its specifier — once each */
@@ -315,7 +344,7 @@ async function putAll(store, keys, write) {
  */
 export async function release(stores, build, { label = 'the store', dryRun = false, log = () => undefined } = {}) {
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
-    const { catalogs, plans, files } = await planAgainst(stores, build);
+    const { catalogs, plans, files, vouched } = await planAgainst(stores, build);
     const summary = summaryOf(plans);
     log(`release: new ${summary.fresh.join(', ') || 'nothing'}; ${summary.same} module(s) as deployed, `
       + `${summary.rebuilt} rebuilt only for a new framework (kept as deployed), ${summary.kept} published package(s) kept as first deployed`);
@@ -336,6 +365,10 @@ export async function release(stores, build, { label = 'the store', dryRun = fal
       uploaded[side] = await putAll(stores[side], artifacts, async (key) => {
         const meta = { contentType: contentTypeOf(key), ...(cacheControl ? { cacheControl } : {}) };
         const body = await read(side, key);
+        const integrity = vouched.get(`${side}/${key}`);
+        if (integrity && integrity !== await sriOf(body)) {
+          throw new ReleaseRefused(`deploy refused: ${key} is not the bytes its catalog entry vouches for — build again`);
+        }
         if (moduleIdOf(key) !== null) return putModuleFile(stores[side], key, body, meta);
         const res = await stores[side].put(key, body, meta);
         if (!res.ok) throw new Error(`${side}-code: put ${key} failed (${await failure(res)})`);
@@ -384,4 +417,73 @@ export async function release(stores, build, { label = 'the store', dryRun = fal
     };
   }
   throw new Error(`release: other releases kept writing the catalogs — ${ATTEMPTS} attempts were not enough; deploy again`);
+}
+
+// THE PUSH — a release sent to a platform rather than written by the publisher: a manifest of the
+// build (both catalogs, every file with its size and SHA-256, where it comes from), then the files
+// the platform's plan asked for. The platform checks every byte against the manifest and runs the
+// same release rules on its side.
+
+/** the manifest's entry in a push */
+export const RELEASE_MANIFEST = 'release.json';
+
+const hexOf = (digest) => [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+export async function sha256Hex(bytes) {
+  return hexOf(await crypto.subtle.digest('SHA-256', bytes));
+}
+
+/** the subresource integrity of bytes, as a catalog names it (`sha256-<base64>`) */
+export async function sriOf(bytes) {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytesOf(bytes)));
+  return `sha256-${btoa(String.fromCharCode(...digest))}`;
+}
+
+/** a build as a push describes it — `provenance` is what the publisher says of where it comes from */
+export async function manifestOf(build, provenance = {}) {
+  const files = {};
+  for (const side of SIDES) {
+    files[side] = [];
+    for (const key of build.files[side]) {
+      const bytes = await build.read(side, key);
+      if (bytes === null) throw new Error(`push: ${side} ${key} is listed but cannot be read`);
+      files[side].push({ key, size: bytes.byteLength, sha256: await sha256Hex(bytes) });
+    }
+  }
+  return { catalogs: build.catalogs, files, provenance };
+}
+
+const isFileList = (list) => Array.isArray(list) && list.every((f) => f && typeof f.key === 'string' && Number.isInteger(f.size) && typeof f.sha256 === 'string');
+
+/** a manifest as a platform accepts it, or a refusal saying what is wrong with it */
+export function readManifest(value) {
+  const ok = value && typeof value === 'object'
+    && SIDES.every((side) => Array.isArray(value.catalogs?.[side]) && isFileList(value.files?.[side]));
+  if (!ok) throw new ReleaseRefused('push refused: the manifest is not a build\'s (catalogs and files of both sides)');
+  return { catalogs: value.catalogs, files: value.files, provenance: value.provenance && typeof value.provenance === 'object' ? value.provenance : {} };
+}
+
+/** the build a manifest names, without its bytes — what a plan is made from */
+export function describedBuild(manifest) {
+  return {
+    catalogs: manifest.catalogs,
+    files: Object.fromEntries(SIDES.map((side) => [side, manifest.files[side].map((f) => f.key)])),
+    read: async () => null,
+  };
+}
+
+/**
+ * The build a manifest names, with the bytes a push brought (`<side>/<key>` → bytes): each one the
+ * file the manifest names — its size and its SHA-256 — or the push is refused.
+ */
+export async function pushedBuild(manifest, provided) {
+  const named = new Map(SIDES.flatMap((side) => manifest.files[side].map((f) => [`${side}/${f.key}`, f])));
+  for (const [path, bytes] of provided) {
+    const file = named.get(path);
+    if (!file) throw new ReleaseRefused(`push refused: ${path} is not in the manifest`);
+    if (bytes.byteLength !== file.size || await sha256Hex(bytes) !== file.sha256) {
+      throw new ReleaseRefused(`push refused: ${path} is not the file the manifest names`);
+    }
+  }
+  return { ...describedBuild(manifest), read: async (side, key) => provided.get(`${side}/${key}`) ?? null };
 }

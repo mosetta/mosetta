@@ -4,11 +4,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   conflictMessage,
+  describedBuild,
   frameworkFreeShape,
+  manifestOf,
+  planRelease,
+  pushedBuild,
+  readManifest,
   release,
   ReleaseRefused,
   releasePlan,
   settleRebuilds,
+  sriOf,
   uploadPhases,
 } from '../../build/src/release.mjs';
 import { nextVersion } from '../../cli/src/version.mjs';
@@ -290,6 +296,80 @@ describe('release', () => {
       return new Response(res.body, { status: res.status });
     };
     await expect(release({ public: blind, private: memoryStore() }, distribution())).rejects.toThrow(/gives no ETag/);
+  });
+});
+
+// THE PUSH: a release sent to a platform — a manifest of the build, the plan the platform answers
+// with, the files it asked for — every byte checked against the manifest, and a fresh module's code
+// against the catalog entry that vouches for it
+describe('push', () => {
+  const text = (value) => new TextEncoder().encode(value);
+  function memoryStore() {
+    const objects = new Map();
+    let n = 0;
+    return {
+      objects,
+      async get(key) {
+        const o = objects.get(key);
+        return o ? new Response(o.body, { headers: { etag: o.etag } }) : new Response('missing', { status: 404 });
+      },
+      async put(key, body, meta = {}) {
+        const there = objects.get(key);
+        if (meta.ifNoneMatch === '*' && there) return new Response('present', { status: 412 });
+        if (meta.ifMatch && there?.etag !== meta.ifMatch) return new Response('changed', { status: 412 });
+        const etag = `"${++n}"`;
+        objects.set(key, { body: typeof body === 'string' ? text(body) : body, etag });
+        return new Response(null, { headers: { etag } });
+      },
+    };
+  }
+
+  async function build(code = 'the button', { vouch = code } = {}) {
+    const id = '_ns_acme-ui_t_component_n_button_v_1_0_0';
+    const files = { public: { 'modules.json': '[]', [`modules/${id}/${id}.js`]: code, [`modules/${id}/${id}.css`]: '.b{}' }, private: { 'modules.json': '[]' } };
+    const button = { id, reference: { namespace: 'acme-ui', name: 'button', type: 'component', version: '1.0.0' }, integrity: await sriOf(text(vouch)) };
+    return {
+      id,
+      catalogs: { public: [button], private: [] },
+      files: { public: Object.keys(files.public), private: Object.keys(files.private) },
+      async read(side, key) {
+        return key in files[side] ? text(files[side][key]) : null;
+      },
+    };
+  }
+
+  it('a module whose code is not what its catalog entry vouches for is refused', async () => {
+    const stores = { public: memoryStore(), private: memoryStore() };
+    await expect(release(stores, await build('the button', { vouch: 'another button' }))).rejects.toThrow(/not the bytes its catalog entry vouches for/);
+    expect(stores.public.objects.has('modules.json')).toBe(false);
+    await release(stores, await build());
+    expect(stores.public.objects.has('modules.json')).toBe(true);
+  });
+
+  it('manifest → plan → the files asked for → the same release as written directly', async () => {
+    const stores = { public: memoryStore(), private: memoryStore() };
+    const built = await build();
+    const manifest = readManifest(JSON.parse(JSON.stringify(await manifestOf(built, { commit: 'abc', dirty: false }))));
+    expect(manifest.provenance).toEqual({ commit: 'abc', dirty: false });
+    const plan = await planRelease(stores, describedBuild(manifest));
+    expect(plan.fresh).toEqual(['acme-ui@1.0.0']);
+    expect(plan.need.public.sort()).toEqual([`modules/${built.id}/${built.id}.css`, `modules/${built.id}/${built.id}.js`]);
+    const provided = new Map(await Promise.all(plan.need.public.map(async (key) => [`public/${key}`, await built.read('public', key)])));
+    const result = await release(stores, await pushedBuild(manifest, provided));
+    expect(result.fresh).toEqual(['acme-ui@1.0.0']);
+    // a conflict's code is asked for, to settle it on the platform's side
+    const again = await planRelease(stores, describedBuild(readManifest(await manifestOf(await build('a changed button'), {}))));
+    expect(again.conflicts.map((c) => c.release)).toEqual(['acme-ui@1.0.0']);
+    expect(again.need.public).toContain(`modules/${built.id}/${built.id}.js`);
+  });
+
+  it('a push brings only the manifest\'s files, each the one it names', async () => {
+    const built = await build();
+    const manifest = await manifestOf(built);
+    const key = `modules/${built.id}/${built.id}.js`;
+    await expect(pushedBuild(manifest, new Map([[`public/${key}`, text('tampered')]]))).rejects.toThrow(/is not the file the manifest names/);
+    await expect(pushedBuild(manifest, new Map([['public/extra.js', text('x')]]))).rejects.toThrow(/is not in the manifest/);
+    expect(() => readManifest({ catalogs: {}, files: {} })).toThrow(ReleaseRefused);
   });
 });
 

@@ -18,6 +18,11 @@ export const EXECUTION_ENV_TOKEN = new SingleDiToken<ExecutionEnv>('EXECUTION_EN
 // an action that cares injects CALLER_TOKEN; most never do.
 export const IDENTITY_HEADER = 'x-mosetta-identity';
 
+// WHERE a platform's API is asked to publish: the target's name and its policy, set by the host
+// once it checked the caller may publish there (and stripped from every incoming request, like the
+// identity). The API's code reads the target from here, never from the body it was sent.
+export const PUBLISH_TARGET_HEADER = 'x-mosetta-publish-target';
+
 // The boundary's own CREDENTIAL: the session cookie the platform's Worker signs and reads. Code
 // inside learns WHO through the identity header, never holds the key itself: the runner drops
 // this cookie from every request it hands an isolate, and any Set-Cookie of it from an isolate's
