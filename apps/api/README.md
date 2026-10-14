@@ -40,12 +40,14 @@ in the browser; CI passes one in `MOSETTA_TOKEN` (made under Access tokens in th
 - **the keys** — the targets' stores are granted to this distribution's actions only, as
   capabilities (`<target>:public-code`, `<target>:private-code`); the code never sees a key.
 
-The API does not publish itself: its own code is deployed by the operator with `mosetta deploy`
-(`.mosetta/providers.json`, see `providers.example.json`), never through the API.
+The API does not publish itself: its own code lives in a bucket of its own and is deployed by the
+operator with `mosetta deploy` (`.mosetta/providers.json`, see `providers.example.json`), never
+through the API.
 
-Secrets of the Worker, put by `node tools/api/secrets.mjs [--target stage]`:
+Secrets of the Worker, put with the other Workers' by `node tools/platform/secrets.mjs
+[--target stage]` from the platform's store layout (`tools/platform/layout.mjs`) and its keys:
 
-- `PROVIDERS` — the API's own stores, read only (from `.mosetta/providers[.stage].json`);
-- `PUBLISH_TARGETS` — the stores it publishes into, with their write keys and publishers (see
-  `publish-targets.example.json`);
-- `ALLOWED_IPS` — on stage, the addresses the installation serves.
+- `PROVIDERS` — the API's own stores (its own bucket), read only;
+- `PUBLISH_TARGETS` — the code buckets it publishes into, with the one key that writes code, and
+  their publishers (see `publish-targets.example.json`);
+- `ALLOWED_IPS` — on stage, the addresses the installation serves (set once, kept).

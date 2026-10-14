@@ -72,11 +72,13 @@ async function uploadAll(handle, files, { log, existing = null, label }) {
  * @param registryFile the provider registry JSON (default <root>/.mosetta/providers.json)
  * @param content also seed the content store (keys already present are kept unless forceContent)
  */
-export async function deploy(root, { registryFile, content = false, forceContent = false, dryRun = false, log = sectionLog('deploy') } = {}) {
+export async function deploy(root, { registryFile, content = false, forceContent = false, contentOnly = false, dryRun = false, log = sectionLog('deploy') } = {}) {
   const file = registryFile ?? path.join(root, '.mosetta', 'providers.json');
   if (!fs.existsSync(file)) throw new Error(`deploy: registry not found at ${file} (copy providers.example.json and fill in the credentials)`);
   const dist = path.join(root, 'dist');
-  if (!fs.existsSync(path.join(dist, 'public'))) throw new Error(`deploy: no ${dist}/public — run \`mosetta build\` first`);
+  // the content seed alone: the code is released elsewhere (`mosetta push`), the registry may name
+  // no code store this machine can write
+  if (!contentOnly && !fs.existsSync(path.join(dist, 'public'))) throw new Error(`deploy: no ${dist}/public — run \`mosetta build\` first`);
 
   // @mosetta/provider is TS source: bundled for node exactly like the server package
   const { module: provider, cleanup } = await importServer(require.resolve('@mosetta/provider'), { platform: 'node' });
@@ -90,21 +92,23 @@ export async function deploy(root, { registryFile, content = false, forceContent
       return handle;
     };
 
-    let summary;
-    try {
-      summary = await release(
-        { public: need('public-code'), private: need('private-code') },
-        builtDistribution(dist),
-        { label: path.basename(file), dryRun, log },
-      );
-    } catch (e) {
-      // a refusal is an answer: said as it is, without the stack
-      if (e instanceof ReleaseRefused) throw new Error(e.message);
-      throw e;
+    let summary = {};
+    if (!contentOnly) {
+      try {
+        summary = await release(
+          { public: need('public-code'), private: need('private-code') },
+          builtDistribution(dist),
+          { label: path.basename(file), dryRun, log },
+        );
+      } catch (e) {
+        // a refusal is an answer: said as it is, without the stack
+        if (e instanceof ReleaseRefused) throw new Error(e.message);
+        throw e;
+      }
     }
     if (dryRun) return summary;
 
-    if (content) {
+    if (content || contentOnly) {
       const handle = need('content');
       const files = [
         ...walk(path.join(root, 'pages'), root),

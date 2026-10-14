@@ -1,5 +1,5 @@
 // The platform's API: one Worker, one distribution (this app) — see README.md.
-// Secrets (tools/api/secrets.mjs puts them): PROVIDERS — the API's own stores, read only;
+// Secrets (tools/platform/secrets.mjs puts them): PROVIDERS — the API's own stores, read only;
 // PUBLISH_TARGETS — the code stores it publishes into, with their write keys; ALLOWED_IPS on stage.
 {
   "name": "mosetta-api",

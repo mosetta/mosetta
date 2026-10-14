@@ -80,6 +80,7 @@ switch (cmd) {
         registryFile: opt('--registry', target ? path.join(root, '.mosetta', `providers.${target}.json`) : undefined),
         content: flag('--content') || flag('--force-content'),
         forceContent: flag('--force-content'),
+        contentOnly: flag('--content-only'),
         dryRun: flag('--dry-run'),
       });
       sectionLog('cli')(`deploy: ${JSON.stringify(summary)}`);
@@ -128,5 +129,5 @@ switch (cmd) {
     }
     break;
   default:
-    sectionLog('cli')('usage: mosetta <dev|build|deploy|push|login|logout|version> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--registry <file> | --target <name>] [--content|--force-content] [--dry-run]; mosetta version <patch|minor|major> [--package <namespace|name>]');
+    sectionLog('cli')('usage: mosetta <dev|build|deploy|push|login|logout|version> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--registry <file> | --target <name>] [--content|--force-content|--content-only] [--dry-run]; mosetta version <patch|minor|major> [--package <namespace|name>]');
 }

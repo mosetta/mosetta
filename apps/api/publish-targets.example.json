@@ -10,9 +10,9 @@
         "connector": {
           "transport": "s3",
           "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
-          "bucket": "mosetta-cdn",
+          "bucket": "mosetta-code",
           "prefix": "platform/",
-          "credentials": { "accessKeyId": "<R2_ACCESS_KEY_ID>", "secretAccessKey": "<R2_SECRET_ACCESS_KEY>" }
+          "credentials": { "accessKeyId": "<CODE_PUBLISH_ACCESS_KEY_ID>", "secretAccessKey": "<CODE_PUBLISH_SECRET_ACCESS_KEY>" }
         }
       },
       {
@@ -22,9 +22,9 @@
         "connector": {
           "transport": "s3",
           "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
-          "bucket": "mosetta-private",
+          "bucket": "mosetta-code-private",
           "prefix": "platform/",
-          "credentials": { "accessKeyId": "<R2_ACCESS_KEY_ID>", "secretAccessKey": "<R2_SECRET_ACCESS_KEY>" }
+          "credentials": { "accessKeyId": "<CODE_PUBLISH_ACCESS_KEY_ID>", "secretAccessKey": "<CODE_PUBLISH_SECRET_ACCESS_KEY>" }
         }
       }
     ]
