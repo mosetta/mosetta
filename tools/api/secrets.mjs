@@ -97,7 +97,8 @@ let failure = null;
 try {
   const file = path.join(dir, 'secrets.json');
   fs.writeFileSync(file, JSON.stringify(secrets), { mode: 0o600 });
-  const command = ['deploy', '-c', 'wrangler.jsonc', ...(stage ? ['--env', 'stage'] : []), '--secrets-file', file];
+  // the environment named outright — prod is the top level (`--env=`), never a guess of wrangler's
+  const command = ['deploy', '-c', 'wrangler.jsonc', `--env=${stage ? 'stage' : ''}`, '--secrets-file', file];
   console.log(`api secrets: wrangler ${command.slice(0, -1).join(' ')} <file> (${Object.keys(secrets).join(', ')}; publishers ${publishers.join(', ')})`);
   const run = spawnSync(wrangler, command, { cwd: path.join(repo, 'apps/api'), stdio: 'inherit' });
   if (run.error || run.status !== 0) failure = `wrangler ${run.error ? `did not start (${run.error.code})` : `exited with ${run.status}`}`;
