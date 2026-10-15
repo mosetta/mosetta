@@ -1,5 +1,12 @@
 # @mosetta/editor
 
+## 0.0.19
+
+- Dictation works where the browser has no on-device recognition for the language: it asks first
+  and goes to the browser's own service at once (a language the device can fetch is fetched for
+  next time), and an on-device try that fails is retried there by itself. The microphone shows
+  "listening" only while the browser hears.
+
 ## 0.0.18
 
 - In the editor the Assistant's island sits exactly where the tree is: the tree's column takes the

@@ -1,7 +1,8 @@
 // DICTATION into the assistant: the browser's own speech recognition (the Web Speech API) turns
-// what the person says into text as they say it — on the device where the browser can (Chrome's
-// `processLocally`), through the browser's own service otherwise. No audio passes through the
-// platform. The language is the person's choice among the ones their browser names, remembered.
+// what the person says into text as they say it — on the device where the browser has the
+// language (Chrome's `processLocally`; a language it can fetch is fetched in the background for the
+// next time), through the browser's own service otherwise. No audio passes through the platform.
+// The language is the person's choice among the ones their browser names, remembered.
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 interface ISpeechResult {
@@ -21,12 +22,28 @@ interface ISpeechRecognition {
   processLocally?: boolean;
   onresult: ((event: ISpeechEvent) => void) | null;
   onerror: ((event: { readonly error: string }) => void) | null;
+  onaudiostart: (() => void) | null;
   onend: (() => void) | null;
   start(): void;
   stop(): void;
 }
 
-type TRecognitionClass = new () => ISpeechRecognition;
+type TRecognitionClass = (new () => ISpeechRecognition) & {
+  /** Chrome: whether the language can be recognized on the device (`available`), or fetched for it (`downloadable`) */
+  available?: (options: { langs: string[]; processLocally: boolean }) => Promise<string>;
+  install?: (options: { langs: string[]; processLocally: boolean }) => Promise<boolean>;
+};
+
+/** whether this language is recognized on the device now; one that can be fetched starts fetching for next time */
+async function onDevice(Recognition: TRecognitionClass, lang: string): Promise<boolean> {
+  if (!Recognition.available) return false;
+  try {
+    const state = await Recognition.available({ langs: [lang], processLocally: true });
+    if (state === 'available') return true;
+    if (state === 'downloadable' && Recognition.install) void Recognition.install({ langs: [lang], processLocally: true }).catch(() => false);
+  } catch { /* the browser cannot say — its service then */ }
+  return false;
+}
 
 const recognitionClass = (): TRecognitionClass | null => {
   if (typeof window === 'undefined') return null;
@@ -77,49 +94,49 @@ export function useDictation(onText: (text: string) => void, currentText: () => 
   const [listening, setListening] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const recognition = useRef<ISpeechRecognition | null>(null);
-  const local = useRef(true);
 
   const stop = useCallback((): void => {
     recognition.current?.stop();
   }, []);
 
-  const start = useCallback((): void => {
-    if (!Recognition) return;
+  const start = useCallback(async (): Promise<void> => {
+    if (!Recognition || recognition.current) return;
     const base = currentText().replace(/\s+$/, '');
-    const heard = new Recognition();
-    heard.lang = lang;
-    heard.continuous = true;
-    heard.interimResults = true;
-    // on the device where the browser offers it — the first failure of that falls back once
-    if ('processLocally' in heard && local.current) heard.processLocally = true;
-    let finals = '';
-    heard.onresult = (event) => {
-      let interim = '';
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const result = event.results[i];
-        if (result.isFinal) finals += result[0].transcript;
-        else interim += result[0].transcript;
-      }
-      const said = `${finals}${interim}`.trim();
-      onText(base && said ? `${base} ${said}` : base || said);
-    };
-    heard.onerror = (event) => {
-      if (local.current && (event.error === 'language-not-supported' || event.error === 'service-not-allowed')) {
-        local.current = false;
-        setProblem('on-device recognition is not available here — the next try uses the browser\'s service');
-        return;
-      }
-      if (event.error === 'not-allowed') setProblem('the microphone is not allowed for this site');
-      else if (event.error !== 'aborted' && event.error !== 'no-speech') setProblem(`dictation stopped: ${event.error}`);
-    };
-    heard.onend = () => {
-      setListening(false);
-      recognition.current = null;
-    };
     setProblem(null);
-    recognition.current = heard;
-    heard.start();
-    setListening(true);
+    const run = (local: boolean): void => {
+      const heard = new Recognition();
+      heard.lang = lang;
+      heard.continuous = true;
+      heard.interimResults = true;
+      if (local) heard.processLocally = true;
+      let finals = '';
+      let retry = false;
+      heard.onresult = (event) => {
+        let interim = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const result = event.results[i];
+          if (result.isFinal) finals += result[0].transcript;
+          else interim += result[0].transcript;
+        }
+        const said = `${finals}${interim}`.trim();
+        onText(base && said ? `${base} ${said}` : base || said);
+      };
+      heard.onaudiostart = () => setListening(true);
+      heard.onerror = (event) => {
+        // the device could not after all: the browser's service takes over at once
+        if (local && (event.error === 'language-not-supported' || event.error === 'service-not-allowed')) retry = true;
+        else if (event.error === 'not-allowed') setProblem('the microphone is not allowed for this site');
+        else if (event.error !== 'aborted' && event.error !== 'no-speech') setProblem(`dictation stopped: ${event.error}`);
+      };
+      heard.onend = () => {
+        recognition.current = null;
+        setListening(false);
+        if (retry) run(false);
+      };
+      recognition.current = heard;
+      heard.start();
+    };
+    run(await onDevice(Recognition, lang));
   }, [Recognition, currentText, lang, onText]);
 
   useEffect(() => () => recognition.current?.stop(), []);
@@ -130,7 +147,10 @@ export function useDictation(onText: (text: string) => void, currentText: () => 
     lang,
     langs,
     problem,
-    toggle: () => (listening ? stop() : start()),
+    toggle: () => {
+      if (listening || recognition.current) stop();
+      else void start();
+    },
     nextLang: () => {
       const next = langs[(langs.indexOf(lang) + 1) % langs.length];
       setLang(next);
