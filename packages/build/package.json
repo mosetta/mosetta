@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/build",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "license": "MIT",
   "description": "Distribution build core: artifact graph, dependency closure, catalog. Environment-agnostic — the port and the bundling engine are supplied from outside.",
   "type": "module",

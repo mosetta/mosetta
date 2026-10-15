@@ -1,5 +1,21 @@
 # @mosetta/build
 
+## 0.0.4
+
+### Patch Changes
+
+- 7577aa3: A server module named `<name>.public.ts` answers visitors of the site, not only its editors: it is built, named and
+  called like any server module, and its private descriptor says `public`. A host lets a non-editor's call on as a
+  visitor's — with no identity, limited per site, module and address, a form's size at most — and the runner answers it
+  from a public module only. Opening or closing a module under a version already released is refused.
+- Updated dependencies [7577aa3]
+- Updated dependencies [7577aa3]
+  - @mosetta/server-action@0.0.4
+  - @mosetta/server@0.0.4
+  - @mosetta/router@0.0.4
+  - @mosetta/runtime@0.0.4
+  - @mosetta/tar@0.0.4
+
 ## 0.0.3
 
 ### Patch Changes

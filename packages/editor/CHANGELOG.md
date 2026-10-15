@@ -1,5 +1,11 @@
 # @mosetta/editor
 
+## 0.0.23
+
+- Built with the framework 0.0.4: its server module carries the framework's code inside it, and that
+  code moved (an action may now ask for the project's secrets and read its request). Nothing the
+  editor does changed.
+
 ## 0.0.22
 
 - A block's settings are checked against what the block describes (its settings schema): the

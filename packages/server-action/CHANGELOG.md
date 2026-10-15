@@ -1,5 +1,19 @@
 # @mosetta/server-action
 
+## 0.0.4
+
+### Patch Changes
+
+- 7577aa3: A server action asks the project's secrets by name — `SECRETS_TOKEN` (`get(name)` → the value or null) — and reads the
+  request it answers — `REQUEST_TOKEN` (its address and headers). The host grants each server module's isolate a
+  capability for its own scopes (`/`, `/<namespace>`, `/<namespace>/<module>`, the narrowest wins); no value sits in an
+  isolate's env, and pages get none. The registry keeps a project's secrets and plain settings, sealed with AES-GCM under
+  a root key the host provides. `mosetta dev` reads them from `.mosetta/secrets.json`.
+  - @mosetta/di@0.0.4
+  - @mosetta/provider@0.0.4
+  - @mosetta/router@0.0.4
+  - @mosetta/runtime@0.0.4
+
 ## 0.0.3
 
 ### Patch Changes
