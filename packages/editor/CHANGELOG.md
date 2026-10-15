@@ -1,5 +1,22 @@
 # @mosetta/editor
 
+## 0.0.18
+
+- In the editor the Assistant's island sits exactly where the tree is: the tree's column takes the
+  island's width while it is open, so the canvas beside it stays whole.
+
+## 0.0.17
+
+- The Assistant is an island over the workbench instead of a column beside it: at the bottom over
+  Home and the lists (it folds to its input when you want the page back), over the tree in the
+  editor — the canvas stays free. ⌘J / Ctrl+J opens and closes it.
+- Its input grows with what you write, and you can dictate: the microphone writes what you say into
+  it (your browser's own speech recognition, on the device where it can); the language you dictate
+  in sits beside it.
+- It shows what it works on: the block it is about to change is selected in the canvas, a draft it
+  changes is opened if it was not, and the block it touched stays selected. It knows what you look
+  at — the page in front, its draft, the block selected — so "this block" means that one.
+
 ## 0.0.16
 
 - The Assistant's answers show a link by its address cut short (a signed preview link is long),

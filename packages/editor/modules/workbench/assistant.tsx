@@ -1,17 +1,21 @@
-// The ASSISTANT panel beside the workbench: the person writes what they want, the platform's
-// assistant does it with the editor's own content tools — as this person, on this site — and the
-// workbench follows: a draft it changes is read again into every canvas holding it (unless the
-// person has unsaved work there), a draft it opens or makes is opened, the lists are read anew.
-// While it works the workbench is frozen: edits made under it would only collide with its own.
+// The ASSISTANT of the workbench: an island over it where the person says what they want, and
+// the platform's assistant does it with the editor's own content tools — as this person, on this
+// site. Where it floats depends on the page: at the bottom over Home and the lists, over the tree
+// in the editor — never a column taking the room. The workbench follows it: a block it is about to
+// change is selected in the canvas, a draft it changed is read again into every canvas holding it
+// (unless the person has unsaved work there) with the block it touched selected, a draft it opens,
+// makes or changes elsewhere is opened, the lists are read anew. While it works the workbench is
+// frozen: edits made under it would only collide with its own. What the person sees — the page,
+// the draft, the block selected — goes with every message.
 import { useComponent, useDi } from '@mosetta/react';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { editingSessionHubOf, ensureEditingSession } from '@mosetta/content';
-import type { EditingSession, ILoadedDraft, IPageDoc } from '@mosetta/content';
+import type { ContentKind, EditingSession, ILoadedDraft, IPageDoc } from '@mosetta/content';
 import { fullServerModuleId } from '@mosetta/server-action/core';
 import { ensureServerActionClient, SERVER_DATA_MANAGER } from '@mosetta/server-action/client';
 import { useDiOptional, useRoute } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
-import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { WORKSPACE_TOKEN } from './workspace';
 import { basePathOf, pathOfView } from './workbenchAddress';
 import type { IOpenDoc } from './workbenchAddress';
@@ -24,9 +28,12 @@ import {
   EMPTY_CHAT,
   IChatState,
   IDraftTouched,
+  nodeOfCall,
   TChatItem,
+  touchedNodes,
   withUserMessage,
 } from './assistantChat';
+import { useDictation } from './dictation';
 import './assistant.css';
 
 /** the conversation, kept for this tab of this site — a reload keeps it, another tab starts its own */
@@ -133,13 +140,62 @@ const SUGGESTIONS = [
   'Copy the post at https://… into a new blog page',
 ];
 
+const MicIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <rect x="5.5"
+          y="1.8"
+          width="5"
+          height="8.4"
+          rx="2.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4" />
+    <path d="M3.2 7.6a4.8 4.8 0 0 0 9.6 0M8 12.4v2"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round" />
+  </svg>
+);
+
+const SendIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M8 13V3.5M3.8 7.4L8 3.2l4.2 4.2"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round" />
+  </svg>
+);
+
+const StopIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <rect x="4.5"
+          y="4.5"
+          width="7"
+          height="7"
+          rx="1.2"
+          fill="currentColor" />
+  </svg>
+);
+
+/** where the island floats: at the bottom over Home and the lists, over the tree in the editor */
+export type TAssistantPlacement = 'bottom' | 'tree';
+
 export interface IAssistantPanelProps {
+  readonly placement: TAssistantPlacement;
   readonly onClose: () => void;
   /** the workbench freezes while the assistant works */
   readonly onWorking: (working: boolean) => void;
 }
 
-export function AssistantPanel({ onClose, onWorking }: IAssistantPanelProps) {
+const INPUT_HEIGHT_MAX = 168;
+
+export function AssistantPanel({ placement, onClose, onWorking }: IAssistantPanelProps) {
   const di = useDi(DI_CONTAINER_TOKEN);
   const workspace = useDiOptional(WORKSPACE_TOKEN);
   const router = useDiOptional(ROUTER_TOKEN);
@@ -149,40 +205,63 @@ export function AssistantPanel({ onClose, onWorking }: IAssistantPanelProps) {
   const contentId = fullServerModuleId({ namespace: reference.namespace, version: reference.version, name: 'content' });
   const [chat, setChat] = useState<IChatState>(readChat);
   const [draft, setDraft] = useState('');
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const [working, setWorking] = useState(false);
+  // over Home and the lists the island folds to its input when the person wants the page back
+  const [folded, setFolded] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const list = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const dictation = useDictation(setDraft, () => draftRef.current);
   useEffect(() => writeChat(chat), [chat]);
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight });
-  }, [chat.items]);
+  }, [chat.items, folded]);
   useEffect(() => onWorking(working), [working, onWorking]);
+  // the field grows with what is written, up to a few lines — never dragged
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (!field) return;
+    field.style.height = 'auto';
+    field.style.height = `${Math.min(field.scrollHeight, INPUT_HEIGHT_MAX)}px`;
+  }, [draft]);
 
-  /** a draft the assistant changed, read again into every canvas that holds it unchanged */
-  const reload = useCallback(async (touched: IDraftTouched): Promise<void> => {
-    // the canvases are the workspace's tabs, each with its own session in the hub
+  /** the canvases holding a draft: the workspace's tabs, each with its own session in the hub */
+  const sessionsOn = useCallback((kind: ContentKind, name: string, draftId: string): EditingSession[] => {
     const hub = editingSessionHubOf(di);
     const tabs = workspace?.snapshot().tabs ?? [];
     const sessions: EditingSession[] = hub
       ? tabs.map((tab) => hub.peek(tab.id)).filter((session): session is EditingSession => session !== null)
       : [ensureEditingSession(di)];
-    const holding = sessions.filter((session) => {
+    return sessions.filter((session) => {
       const state = session.snapshot();
-      return state.kind === touched.kind && state.pageName === touched.name && state.draftId === touched.draftId && !state.dirty;
+      return state.kind === kind && state.pageName === name && state.draftId === draftId;
     });
-    if (!holding.length) return;
+  }, [di, workspace]);
+
+  /** a draft the assistant changed, read again into every canvas that holds it unchanged — false: none does */
+  const reload = useCallback(async (touched: IDraftTouched, select: string | null): Promise<boolean> => {
+    const holding = sessionsOn(touched.kind, touched.name, touched.draftId);
+    if (!holding.length) return false;
+    const clean = holding.filter((session) => !session.snapshot().dirty);
+    if (!clean.length) return true;
     const res = await fetch(`/api/server-action/${contentId}/loadPageDraft`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({ name: touched.name, draftId: touched.draftId, kind: touched.kind }),
     });
     const body = (await res.json().catch(() => null)) as { ok?: boolean; draft?: ILoadedDraft<IPageDoc> } | null;
-    if (!body?.ok || !body.draft) return;
-    for (const session of holding) session.openPage(touched.name, touched.draftId, body.draft.doc, touched.kind);
-  }, [contentId, di, workspace]);
+    if (!body?.ok || !body.draft) return true;
+    for (const session of clean) {
+      session.openPage(touched.name, touched.draftId, body.draft.doc, touched.kind);
+      if (select) session.selectNode(select);
+    }
+    return true;
+  }, [contentId, sessionsOn]);
 
   /**
-   * A draft the assistant made, opened: as a tab where the editor is up, else by a move to the
+   * A draft opened in front of the person: as a tab where the editor is up, else by a move to the
    * editor's page (Home and the lists have no tabs) — the way the pages list opens one
    */
   const openDraft = useCallback((doc: IOpenDoc): void => {
@@ -196,10 +275,48 @@ export function AssistantPanel({ onClose, onWorking }: IAssistantPanelProps) {
     void router.navigate(query ? `${pathname}?${query}` : pathname);
   }, [route, router, workspace]);
 
+  /** the block a tool is about to look at or change, selected where its draft is open */
+  const aboutToTouch = (name: string, args: unknown): void => {
+    const node = nodeOfCall(name, args);
+    const a = args as { name?: unknown; draftId?: unknown; kind?: unknown };
+    if (!node || typeof a.name !== 'string' || typeof a.draftId !== 'string') return;
+    for (const session of sessionsOn(a.kind === 'prefabs' ? 'prefabs' : 'pages', a.name, a.draftId)) session.selectNode(node);
+  };
+
+  /** a draft a tool changed, in front of the person: opened when new, read again where open, opened where not */
+  const follow = async (touched: IDraftTouched | null, result: string): Promise<void> => {
+    if (!touched) return;
+    const doc = { kind: touched.kind, page: touched.name, draftId: touched.draftId };
+    if (touched.fresh) {
+      openDraft(doc);
+      return;
+    }
+    const shown = await reload(touched, touchedNodes(result)[0] ?? null);
+    if (!shown) openDraft(doc);
+  };
+
+  /** what the person looks at — the page and the block selected in the canvas in front */
+  const contextNow = (): Record<string, unknown> => {
+    const active = editingSessionHubOf(di)?.active.snapshot();
+    return {
+      path: `${window.location.pathname}${window.location.search}`,
+      ...(active?.pageName ? {
+        selection: {
+          kind: active.kind,
+          page: active.pageName,
+          ...(active.draftId ? { draftId: active.draftId } : {}),
+          ...(active.selectedNodeId ? { node: active.selectedNodeId } : {}),
+        },
+      } : {}),
+    };
+  };
+
   const send = useCallback(async (text: string): Promise<void> => {
     const message = text.trim();
     if (!message || working) return;
+    if (dictation.listening) dictation.toggle();
     setDraft('');
+    setFolded(false);
     setWorking(true);
     const controller = new AbortController();
     abort.current = controller;
@@ -211,7 +328,7 @@ export function AssistantPanel({ onClose, onWorking }: IAssistantPanelProps) {
       const res = await fetch(ASSISTANT_PATH, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
-        body: JSON.stringify({ history: chat.history, input: { text: message, context: { path: `${window.location.pathname}${window.location.search}` } } }),
+        body: JSON.stringify({ history: chat.history, input: { text: message, context: contextNow() } }),
         signal: controller.signal,
       });
       if (!res.ok || !res.body) {
@@ -223,13 +340,14 @@ export function AssistantPanel({ onClose, onWorking }: IAssistantPanelProps) {
       for await (const event of chatEvents(res.body)) {
         state = chatReduce(state, event);
         setChat(state);
-        if (event.type === 'tool') calls.set(event.id, { name: event.name, args: event.args });
+        if (event.type === 'tool') {
+          calls.set(event.id, { name: event.name, args: event.args });
+          aboutToTouch(event.name, event.args);
+        }
         if (event.type === 'tool_result' && event.ok && changesContent(event.name)) {
           changed = true;
           const call = calls.get(event.id);
-          const touched = call ? draftTouched(call.name, call.args, event.text) : null;
-          if (touched?.fresh) openDraft({ kind: touched.kind, page: touched.name, draftId: touched.draftId });
-          else if (touched) void reload(touched);
+          await follow(call ? draftTouched(call.name, call.args, event.text) : null, event.text);
         }
       }
     } catch (e) {
@@ -246,16 +364,18 @@ export function AssistantPanel({ onClose, onWorking }: IAssistantPanelProps) {
         di.getByToken(SERVER_DATA_MANAGER).invalidate(['pages']);
       }
     }
-  }, [chat, di, openDraft, reload, working]);
+  }, [chat, di, dictation, openDraft, reload, sessionsOn, working]);
 
   const startOver = (): void => {
     if (working) return;
     setChat(EMPTY_CHAT);
   };
 
+  const listShown = !(placement === 'bottom' && folded);
   return (
-    <aside className="assistant"
+    <aside className={`assistant assistant--${placement}${listShown ? '' : ' assistant--folded'}`}
            data-test-id="assistant-panel"
+           data-placement={placement}
            data-working={working || undefined}>
       <div className="assistant__head">
         <span className="assistant__title">Assistant</span>
@@ -266,57 +386,96 @@ export function AssistantPanel({ onClose, onWorking }: IAssistantPanelProps) {
                 data-test-id="assistant-new"
                 disabled={working || !chat.items.length}
                 onClick={startOver}>New chat</button>
+        {placement === 'bottom' ? (
+          <button type="button"
+                  className="assistant__head-button"
+                  data-test-id="assistant-fold"
+                  aria-label={folded ? 'Show the conversation' : 'Fold to the input'}
+                  data-tooltip={folded ? 'Show the conversation' : 'Fold to the input'}
+                  onClick={() => setFolded(!folded)}>{folded ? '▴' : '▾'}</button>
+        ) : null}
         <button type="button"
                 className="assistant__head-button"
                 data-test-id="assistant-close"
                 aria-label="Close the assistant"
+                data-tooltip="Close (⌘J opens it again)"
                 onClick={onClose}>✕</button>
       </div>
-      <div className="assistant__list"
-           ref={list}>
-        {chat.items.length ? chat.items.map((item, i) => <Item key={i}
-                                                               item={item} />) : (
-          <div className="assistant__empty">
-            <p>Ask for what you want on the site — the assistant builds it in a draft you can see here, and publishes only when you say so.</p>
-            {SUGGESTIONS.map((suggestion) => (
-              <button key={suggestion}
-                      type="button"
-                      className="assistant__suggestion"
-                      onClick={() => setDraft(suggestion)}>{suggestion}</button>
-            ))}
-          </div>
-        )}
-        {working && chat.items[chat.items.length - 1]?.kind === 'user' ? <div className="assistant__thinking">Thinking…</div> : null}
-      </div>
+      {listShown ? (
+        <div className="assistant__list"
+             ref={list}>
+          {chat.items.length ? chat.items.map((item, i) => <Item key={i}
+                                                                 item={item} />) : (
+            <div className="assistant__empty">
+              <p>Ask for what you want on the site — the assistant builds it in a draft you can see here, and publishes only when you say so.</p>
+              {SUGGESTIONS.map((suggestion) => (
+                <button key={suggestion}
+                        type="button"
+                        className="assistant__suggestion"
+                        onClick={() => {
+                          setDraft(suggestion);
+                          input.current?.focus();
+                        }}>{suggestion}</button>
+              ))}
+            </div>
+          )}
+          {working && chat.items[chat.items.length - 1]?.kind === 'user' ? <div className="assistant__thinking">Thinking…</div> : null}
+        </div>
+      ) : null}
       <form className="assistant__composer"
             onSubmit={(e) => {
               e.preventDefault();
               void send(draft);
             }}>
-        <textarea className="assistant__input"
-                  data-test-id="assistant-input"
-                  value={draft}
-                  placeholder={working ? 'The assistant is working…' : 'What should change on the site?'}
-                  disabled={working}
-                  rows={3}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      void send(draft);
-                    }
-                  }} />
-        {working ? (
-          <button type="button"
-                  className="assistant__send"
-                  data-test-id="assistant-stop"
-                  onClick={() => abort.current?.abort()}>Stop</button>
-        ) : (
-          <button type="submit"
-                  className="assistant__send"
-                  data-test-id="assistant-send"
-                  disabled={!draft.trim()}>Send</button>
-        )}
+        <div className={`assistant__field${dictation.listening ? ' assistant__field--listening' : ''}`}>
+          <textarea className="assistant__input"
+                    data-test-id="assistant-input"
+                    ref={input}
+                    value={draft}
+                    rows={1}
+                    placeholder={working ? 'The assistant is working…' : dictation.listening ? 'Listening…' : 'What should change on the site?'}
+                    disabled={working}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        void send(draft);
+                      }
+                    }} />
+          <div className="assistant__actions">
+            {dictation.supported && !working ? (
+              <>
+                <button type="button"
+                        className="assistant__lang"
+                        data-test-id="assistant-dictation-lang"
+                        data-tooltip="The language you dictate in"
+                        onClick={dictation.nextLang}>{dictation.lang.split('-')[0].toUpperCase()}</button>
+                <button type="button"
+                        className={`assistant__icon${dictation.listening ? ' assistant__icon--on' : ''}`}
+                        data-test-id="assistant-dictate"
+                        aria-pressed={dictation.listening}
+                        aria-label={dictation.listening ? 'Stop dictating' : 'Dictate'}
+                        data-tooltip={dictation.listening ? 'Stop dictating' : 'Dictate — speak, the words appear here'}
+                        onClick={dictation.toggle}>{MicIcon}</button>
+              </>
+            ) : null}
+            {working ? (
+              <button type="button"
+                      className="assistant__icon assistant__icon--send"
+                      data-test-id="assistant-stop"
+                      aria-label="Stop"
+                      data-tooltip="Stop"
+                      onClick={() => abort.current?.abort()}>{StopIcon}</button>
+            ) : (
+              <button type="submit"
+                      className="assistant__icon assistant__icon--send"
+                      data-test-id="assistant-send"
+                      aria-label="Send"
+                      disabled={!draft.trim()}>{SendIcon}</button>
+            )}
+          </div>
+        </div>
+        {dictation.problem ? <div className="assistant__hint">{dictation.problem}</div> : null}
       </form>
     </aside>
   );

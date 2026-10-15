@@ -8,9 +8,12 @@ import {
   changesContent,
   draftTouched,
   EMPTY_CHAT,
+  nodeOfCall,
   toolSummary,
+  touchedNodes,
   withUserMessage,
 } from '../../editor/modules/workbench/assistantChat';
+import { dictationLanguages } from '../../editor/modules/workbench/dictation';
 import type { IChatState, TChatEvent } from '../../editor/modules/workbench/assistantChat';
 
 const stream = (text: string): ReadableStream<Uint8Array> => new ReadableStream({
@@ -62,5 +65,21 @@ describe('the assistant\'s conversation', () => {
     expect(changesContent('publish_page')).toBe(true);
     expect(changesContent('read_node')).toBe(false);
     expect(toolSummary('read_node', { name: 'home', node: 'pp-title' })).toBe('read node home · pp-title');
+  });
+
+  it('the block to select: the one a tool is about to touch, then the one an edit touched and still has', () => {
+    expect(nodeOfCall('read_node', { name: 'home', node: 'pp-title' })).toBe('pp-title');
+    expect(nodeOfCall('edit_draft', { ops: [{ op: 'remove', node: 'gone' }, { op: 'insert', parent: 'pp-column', block: {} }] })).toBe('pp-column');
+    expect(nodeOfCall('list_pages', {})).toBeNull();
+    const answer = '{\n "seq": 4,\n "done": [\n  "remove old",\n  "insert node-7 into pp-column",\n  "set pp-i18n › values.t51"\n ]}';
+    expect(touchedNodes(answer)).toEqual(['node-7', 'pp-i18n']);
+  });
+});
+
+describe('dictation', () => {
+  it('a language per primary language of the browser, as it orders them', () => {
+    expect(dictationLanguages(['en-US', 'en', 'ru-RU', 'ru'])).toEqual(['en-US', 'ru-RU']);
+    expect(dictationLanguages(['de'])).toEqual(['de']);
+    expect(dictationLanguages([])).toEqual(['en-US']);
   });
 });

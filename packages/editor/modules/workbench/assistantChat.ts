@@ -119,3 +119,27 @@ export function draftTouched(name: string, args: unknown, result: string): IDraf
   }
   return null;
 }
+
+/**
+ * The blocks an edit touched and still has — what the canvas shows selected once the edit lands:
+ * read off the edit's own account (`set <id> › …`, `insert <id> into …`, `move <id> into …`).
+ */
+export function touchedNodes(result: string): string[] {
+  const ids: string[] = [];
+  for (const m of result.matchAll(/"(?:set|unset|insert|move) ([^\s"›]+)/g)) if (!ids.includes(m[1])) ids.push(m[1]);
+  return ids;
+}
+
+/** the block a tool is about to look at or change — selected in the canvas while it works */
+export function nodeOfCall(name: string, args: unknown): string | null {
+  const a = isObject(args) ? args : {};
+  if (name === 'read_node' && typeof a.node === 'string') return a.node;
+  if (name === 'edit_draft' && Array.isArray(a.ops)) {
+    for (const op of a.ops) {
+      if (!isObject(op)) continue;
+      if (typeof op.node === 'string' && op.op !== 'remove') return op.node;
+      if (typeof op.parent === 'string') return op.parent;
+    }
+  }
+  return null;
+}

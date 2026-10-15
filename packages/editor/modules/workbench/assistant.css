@@ -1,22 +1,59 @@
 /* The assistant: a column on the right of the workbench, the full height of it. */
-/* above the content beside it: a canvas bar wider than a narrow window spills, never over the chat */
+/* The assistant: an island over the workbench, never a column taking its room. */
 .assistant {
-  position: relative;
+  position: absolute;
   z-index: 60;
   display: flex;
-  flex: none;
   flex-direction: column;
-  width: 380px;
+  box-sizing: border-box;
   min-height: 0;
-  border-left: 1px solid var(--wb-border, #e4e4e7);
+  border: 1px solid var(--wb-border, #e4e4e7);
+  border-radius: 14px;
   background: #fafafa;
+  box-shadow: 0 12px 36px rgb(24 24 27 / 16%), 0 2px 6px rgb(24 24 27 / 8%);
+}
+
+/* over Home and the lists: at the bottom, in the middle — the page stays in sight above it */
+.assistant--bottom {
+  left: 50%;
+  bottom: 16px;
+  width: min(760px, calc(100% - 32px));
+  max-height: min(62%, 600px);
+  transform: translateX(-50%);
+}
+
+/* in the editor: over the tree — the tree's column takes the island's width while it is open (the
+   tree hidden under it), so the canvas beside it stays whole */
+.workbench {
+  --assistant-tree: 360px;
+}
+
+.assistant--tree {
+  top: 46px;
+  bottom: 10px;
+  left: 8px;
+  width: calc(var(--assistant-tree) - 16px);
+}
+
+.workbench[data-assistant="tree"] .workbench__tree {
+  display: block !important;
+  width: var(--assistant-tree) !important;
+}
+
+.workbench[data-assistant="tree"] .workbench__splitter {
+  display: none;
+}
+
+.assistant--folded .assistant__head {
+  border-bottom: 0;
 }
 
 .assistant__head {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 6px;
-  padding: 10px 12px;
+  padding: 8px 10px 8px 14px;
   border-bottom: 1px solid var(--wb-border, #e4e4e7);
 }
 
@@ -195,44 +232,112 @@
 /* ---- the composer ---------------------------------------------------------------------------- */
 
 .assistant__composer {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  padding: 10px 12px 12px;
-  border-top: 1px solid var(--wb-border, #e4e4e7);
+  padding: 8px 10px 10px;
 }
 
+.assistant__field {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--wb-border, #e4e4e7);
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.assistant__field:focus-within {
+  border-color: var(--wb-blue, #2563eb);
+  box-shadow: 0 0 0 3px rgb(37 99 235 / 12%);
+}
+
+.assistant__field--listening {
+  border-color: #dc2626;
+  box-shadow: 0 0 0 3px rgb(220 38 38 / 12%);
+}
+
+/* grows with what is written (set from the panel), never dragged by a corner */
 .assistant__input {
   flex: 1;
   box-sizing: border-box;
-  min-height: 56px;
-  max-height: 200px;
-  padding: 7px 9px;
-  border: 1px solid var(--wb-border, #e4e4e7);
-  border-radius: 8px;
-  background: #ffffff;
-  font: inherit;
-  resize: vertical;
-}
-
-.assistant__input:focus {
-  border-color: var(--wb-blue, #2563eb);
-  outline: none;
-}
-
-.assistant__send {
-  padding: 7px 14px;
+  min-height: 30px;
+  max-height: 168px;
+  padding: 5px 0;
   border: 0;
-  border-radius: 8px;
-  background: var(--wb-blue, #2563eb);
-  color: #ffffff;
+  outline: none;
+  background: transparent;
   font: inherit;
+  line-height: 1.45;
+  resize: none;
+}
+
+.assistant__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.assistant__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--wb-muted, #71717a);
   cursor: pointer;
 }
 
-.assistant__send:disabled {
-  opacity: 0.4;
+.assistant__icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.assistant__icon:hover:not(:disabled) {
+  background: #f1f1f3;
+  color: var(--wb-ink, #18181b);
+}
+
+.assistant__icon--on,
+.assistant__icon--on:hover:not(:disabled) {
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.assistant__icon--send,
+.assistant__icon--send:hover:not(:disabled) {
+  background: var(--wb-blue, #2563eb);
+  color: #ffffff;
+}
+
+.assistant__icon:disabled {
+  opacity: 0.35;
   cursor: default;
+}
+
+.assistant__lang {
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--wb-muted, #71717a);
+  font: 600 10px/1.4 ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.assistant__lang:hover {
+  background: #f1f1f3;
+  color: var(--wb-ink, #18181b);
+}
+
+.assistant__hint {
+  margin: 6px 4px 0;
+  color: var(--wb-muted, #71717a);
+  font-size: 0.86em;
 }
 
 /* ---- the workbench while the assistant works: frozen, its work showing through ---------------- */

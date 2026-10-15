@@ -283,7 +283,7 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
           <button type="button"
                   className={`workbench__nav-item${assistant.open ? ' workbench__nav-item--active' : ''}`}
                   data-test-id="workbench-nav-assistant"
-                  data-tooltip={compact ? 'Assistant' : undefined}
+                  data-tooltip={compact ? 'Assistant (⌘J)' : '⌘J'}
                   aria-pressed={assistant.open}
                   onClick={assistant.onToggle}>
             <span className="workbench__nav-icon">{AssistantIcon}</span>
@@ -405,12 +405,26 @@ function Shell() {
     setAssistantOpen(false);
     writeFlag(ASSISTANT_OPEN_KEY, false);
   }, []);
+  // ⌘J / Ctrl+J opens and closes it wherever the focus is
+  const hasAssistant = project.assistant;
+  useEffect(() => {
+    if (!hasAssistant) return undefined;
+    const onKey = (e: KeyboardEvent): void => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        toggleAssistant();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [hasAssistant, toggleAssistant]);
   return (
     <TooltipHost>
       <div className="workbench"
            data-test-id="workbench"
            data-view={view.view}
-           data-kind={view.view === 'list' || view.view === 'editor' ? view.kind : undefined}>
+           data-kind={view.view === 'list' || view.view === 'editor' ? view.kind : undefined}
+           data-assistant={project.assistant && assistantOpen ? (editor ? 'tree' : 'bottom') : undefined}>
         <Sidebar view={view}
                  base={base}
                  compact={compact}
@@ -431,9 +445,11 @@ function Shell() {
                 <span className="workbench__frozen-note">The assistant is working…</span>
               </div>
             ) : null}
+            {/* an island over the page: over the tree in the editor, at the bottom elsewhere */}
+            {project.assistant && assistantOpen ? <AssistantPanel placement={editor ? 'tree' : 'bottom'}
+                                                                  onClose={closeAssistant}
+                                                                  onWorking={setAssistantWorking} /> : null}
           </main>
-          {project.assistant && assistantOpen ? <AssistantPanel onClose={closeAssistant}
-                                                                onWorking={setAssistantWorking} /> : null}
         </ProvideDiScope>
       </div>
     </TooltipHost>
