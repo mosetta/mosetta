@@ -12,7 +12,7 @@ const ENTITY_NAME_RE = /^[a-z][A-Za-z0-9]*$/;
 
 // Module types that are NOT built for the client distributive. `settings` is no module at all: a
 // block's settings schema beside it, read by the build into the block's catalog entry.
-const NON_CLIENT_TYPES = new Set(['server', 'public', 'router', 'settings']);
+const NON_CLIENT_TYPES = new Set(['server', 'router', 'settings']);
 
 // Distributive config: `mosetta.json` (the @mosetta/*
 // library packages still use the old name until the full rebrand).
@@ -117,17 +117,7 @@ export function discoverModulesIn(fileSystem, root) {
  * executed in a Worker Loader isolate — not client artifacts.
  */
 export function discoverServerModulesIn(fileSystem, root) {
-  // a PUBLIC server module (`<name>.public.ts`) is a server module whose actions visitors of the
-  // site may call, not only its editors: the same module, said so in its descriptor
-  const found = collectModules(fileSystem, root, (type) => type === 'server' || type === 'public')
-    .map((m) => (m.type === 'public' ? { ...m, type: 'server', public: true } : m));
-  const seen = new Map();
-  for (const m of found) {
-    const other = seen.get(m.name);
-    if (other) throw new Error(`mosetta: the server module ${m.name} is both ${path.basename(other.file)} and ${path.basename(m.file)} — one of them`);
-    seen.set(m.name, m);
-  }
-  return found;
+  return collectModules(fileSystem, root, (type) => type === 'server');
 }
 
 /**

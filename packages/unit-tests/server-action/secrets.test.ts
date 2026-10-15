@@ -23,6 +23,10 @@ class PeekAction extends ServerAction<{ name: string }, { value: string | null; 
     super();
   }
 
+  authorize() {
+    return true;
+  }
+
   async action({ input }: IServerActionPayload<{ name: string }>) {
     return { value: await this.secrets.get(input.name), address: this.request.headers.get('cf-connecting-ip') };
   }

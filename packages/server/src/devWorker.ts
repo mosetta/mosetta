@@ -85,6 +85,9 @@ const ctypeOf = (key: string) => CTYPES[key.slice(key.lastIndexOf('.') + 1).toLo
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
 
+/** who calls on dev: the developer at the machine, an editor of the project (as the platform says it) */
+const DEV_CALLER = JSON.stringify({ via: 'dev', login: 'developer', roles: ['editor'] });
+
 interface IFetcher {
   fetch(input: string | Request, init?: RequestInit): Promise<Response>;
 }
@@ -533,11 +536,12 @@ export default {
     const content = await handleContent(request, url, env);
     if (content) return content;
 
-    // everything else is rendering (page routes, server actions). Dev knows keys, not people:
-    // a caller identity may only come from a trust boundary, and an incoming one is stripped
-    if (request.headers.has(IDENTITY_HEADER)) {
+    // everything else is rendering (page routes, server actions). Dev is the trust boundary here,
+    // and the one at the machine is the site's developer: vouched for in the platform's words, as
+    // an editor of the project — an incoming identity is replaced, never believed
+    {
       const headers = new Headers(request.headers);
-      headers.delete(IDENTITY_HEADER);
+      headers.set(IDENTITY_HEADER, DEV_CALLER);
       request = new Request(request, { headers });
     }
     if (!worker) {

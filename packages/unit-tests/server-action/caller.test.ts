@@ -1,15 +1,14 @@
-// The caller identity: what the trust boundary verified, handed inward in one header as JSON.
-// Absent, malformed or nameless → null; a login and a strategy → a caller, with the optional
-// email — never a session token.
+// The caller: what the host vouches for, handed inward in one header as JSON — the host's own
+// words, passed through whole. Absent, malformed or not an object → null.
 import { describe, expect, it } from 'vitest';
 import { parseCaller } from '../../server-action/src/core/core';
 
 describe('parseCaller', () => {
-  it('reads a verified identity and ignores everything that is not one', () => {
-    expect(parseCaller(JSON.stringify({ via: 'github', login: 'octocat', email: 'o@x.y', token: 't.t', extra: 1 })))
-      .toEqual({ via: 'github', login: 'octocat', email: 'o@x.y' });
-    expect(parseCaller(JSON.stringify({ via: 'github', login: 'octocat' }))).toEqual({ via: 'github', login: 'octocat' });
-    for (const bad of [null, undefined, '', 'not json', '{}', JSON.stringify({ login: '' }), JSON.stringify({ login: 'x' }), JSON.stringify({ via: 'github' })]) {
+  it('passes the host\'s words through whole, and nothing that is not an object', () => {
+    expect(parseCaller(JSON.stringify({ via: 'github', login: 'octocat', roles: ['editor'], tenant: 't-1' })))
+      .toEqual({ via: 'github', login: 'octocat', roles: ['editor'], tenant: 't-1' });
+    expect(parseCaller(JSON.stringify({ sub: 'user-42', groups: ['moderators'] })), 'another host, another model').toEqual({ sub: 'user-42', groups: ['moderators'] });
+    for (const bad of [null, undefined, '', 'not json', '"octocat"', '[1]', 'null', '42']) {
       expect(parseCaller(bad), String(bad)).toBeNull();
     }
   });

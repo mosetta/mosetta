@@ -9,6 +9,10 @@ import { echoToken } from './echoCommon';
 
 @DiServerAction(echoToken)
 class EchoAction extends ServerAction<{ text: string }, { echoed: string }> {
+  authorize() {
+    return true; // a test fixture: anyone
+  }
+
   action({ input }: IServerActionPayload<{ text: string }>) {
     return Promise.resolve({ echoed: input.text });
   }

@@ -12,10 +12,12 @@ export const EXECUTION_ENV_TOKEN = new SingleDiToken<ExecutionEnv>('EXECUTION_EN
 
 // ---- who is calling ------------------------------------------------------------------------
 //
-// The identity of the person behind a request is established at the TRUST BOUNDARY (the
-// platform's Worker verifies the session) and handed inward in one header the boundary strips
-// from every incoming request before setting its own. Inside, it is a request-scoped value:
-// an action that cares injects CALLER_TOKEN; most never do.
+// Who calls is said by the HOST — the trust boundary in front of the runner (a platform's Worker
+// that verified a session, a dev server, a self-hosted gateway) — in one header it strips from every
+// incoming request before setting its own. What it says is ITS words: a platform that signs people
+// in with GitHub and keeps project roles says `{ via, login, roles }`, another host says what its
+// model has. The framework passes them through to the action and never reads them; an action that
+// cares injects CALLER_TOKEN, and every action's `authorize` gets them.
 export const IDENTITY_HEADER = 'x-mosetta-identity';
 
 // WHERE a platform's API is asked to publish: the target's name and its policy, set by the host
@@ -29,24 +31,17 @@ export const PUBLISH_TARGET_HEADER = 'x-mosetta-publish-target';
 // answer. Every other cookie is the project's own and passes both ways.
 export const SESSION_COOKIE = 'mosetta-session';
 
+/** what the host vouches for about the caller — the host's own words, unread by the framework */
 export interface ICaller {
-  /** the sign-in strategy that vouched (`github`) */
-  readonly via: string;
-  readonly login: string;
-  readonly email?: string;
+  readonly [claim: string]: unknown;
 }
 
-/** the header's JSON as a caller, or null: absent, malformed, or not naming a login */
+/** the header's JSON object as the caller, or null: absent, malformed, or not an object */
 export function parseCaller(header: string | null | undefined): ICaller | null {
   if (!header) return null;
   try {
-    const raw = JSON.parse(header) as { via?: unknown; login?: unknown; email?: unknown };
-    if (typeof raw?.login !== 'string' || !raw.login || typeof raw.via !== 'string' || !raw.via) return null;
-    return {
-      via: raw.via,
-      login: raw.login,
-      ...(typeof raw.email === 'string' ? { email: raw.email } : {}),
-    };
+    const raw: unknown = JSON.parse(header);
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as ICaller : null;
   } catch {
     return null;
   }

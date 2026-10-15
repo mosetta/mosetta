@@ -26,38 +26,6 @@ export const SITE_PREVIEW_PREFIX = 'site-preview:';
 export const ACTION_ROUTE_PREFIX = '/api/server-action/';
 
 /**
- * The caller of a server action is a VISITOR of the site, not an editor of the project — said only
- * by the host's gate (`anonymous`: nobody signed in; `not-editor`: signed in, not admitted; the
- * header arriving from anywhere else is dropped). A visitor's call reaches a module only when the
- * module is PUBLIC — `<name>.public.ts`, its descriptor in the private catalog says `public`.
- */
-export const VISITOR_HEADER = 'x-mosetta-visitor';
-export type TVisitor = 'anonymous' | 'not-editor';
-
-export const visitorOf = (headers: Headers): TVisitor | null => {
-  const value = headers.get(VISITOR_HEADER);
-  return value === 'anonymous' || value === 'not-editor' ? value : null;
-};
-
-/** the most a visitor may send to a public action — a form, not an upload */
-export const PUBLIC_BODY_MAX = 64 * 1024;
-
-/** the module an action's address names */
-export function actionModuleOf(pathname: string): string | null {
-  if (!pathname.startsWith(ACTION_ROUTE_PREFIX)) return null;
-  const [fullId] = pathname.slice(ACTION_ROUTE_PREFIX.length).split('/').filter(Boolean);
-  return fullId && /^[A-Za-z0-9_.-]+$/.test(fullId) ? fullId : null;
-}
-
-/** the answer to a visitor's call of an action that is not public — what the gate answered before public actions */
-export function visitorRefusal(visitor: TVisitor): Response {
-  const [status, code, message] = visitor === 'anonymous'
-    ? [401, 'SIGN_IN_REQUIRED', 'sign in to edit'] as const
-    : [403, 'FORBIDDEN', 'not an editor of this project'] as const;
-  return new Response(JSON.stringify({ error: { code, message } }), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
-}
-
-/**
  * The distributions a project has DISCONNECTED (ADR-0059), as the platform's Worker names them on
  * each request — comma-separated namespaces. Per request, not per runner: the runner is kept warm
  * per project, the setting changes under it. Anything else set it is dropped by the Worker.

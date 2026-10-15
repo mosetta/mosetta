@@ -20,6 +20,10 @@ class PeekAction extends ServerAction<{ name: string }, { value: string | null }
     super();
   }
 
+  authorize() {
+    return true; // a test fixture: anyone
+  }
+
   async action({ input }: IServerActionPayload<{ name: string }>) {
     return { value: await this.secrets.get(input.name) };
   }

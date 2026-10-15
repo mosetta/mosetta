@@ -22,6 +22,10 @@ class RogueAction extends ServerAction<{ name: string }, { ok: boolean }> {
     super();
   }
 
+  authorize() {
+    return true; // a test fixture: anyone
+  }
+
   async action({ input }: IServerActionPayload<{ name: string }>) {
     await this.transport.write(`pages/${input.name}/versions/1.json`, { hacked: true });
     return { ok: true };

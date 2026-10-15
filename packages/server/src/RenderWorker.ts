@@ -13,13 +13,12 @@ import {
   UNIVERSAL_GLUE_SOURCE,
 } from '@mosetta/router/core';
 import { artifactPath, closureHash, ssrFullIdOf } from './router/closure';
-import { ACTION_ROUTE_PREFIX, actionInstruction, actionModuleOf, PUBLIC_BODY_MAX, VISITOR_HEADER, visitorOf, visitorRefusal, CACHE_KEY_PARAM, defaultEngineOf, disabledDistributionsOf, normalizedSiteUrl, rootsAtLatestTools, rootsOf, RootsUnreadable, SITE_PREFIX, SITE_PREVIEW_PREFIX, siteInstruction, siteSet } from './siteComposition';
+import { ACTION_ROUTE_PREFIX, actionInstruction, CACHE_KEY_PARAM, defaultEngineOf, disabledDistributionsOf, normalizedSiteUrl, rootsAtLatestTools, rootsOf, RootsUnreadable, SITE_PREFIX, SITE_PREVIEW_PREFIX, siteInstruction, siteSet } from './siteComposition';
 import { toolLeadOf } from './versionAlignment';
 import type { ICatalogSnapshot } from './siteComposition';
 
 // the header a host names a project's disconnected distributions in (ADR-0059) — read per request
-export { DISABLED_DISTRIBUTIONS_HEADER, PUBLIC_BODY_MAX, VISITOR_HEADER } from './siteComposition';
-export type { TVisitor } from './siteComposition';
+export { DISABLED_DISTRIBUTIONS_HEADER } from './siteComposition';
 import { catalogOf, graphOf } from './scriptEntries';
 import type { ICatalogEntity, TCatalog } from './scriptEntries';
 import type { IRootsFile } from '@mosetta/content/roots';
@@ -283,7 +282,7 @@ function outward(response: Response): Response {
  */
 function inwardHeaders(from: Headers): Headers {
   const headers = new Headers(from);
-  for (const own of [RECOMPOSED_HEADER, SITE_ENGINE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSE_HEADER, CONTENT_GENERATION_HEADER, VISITOR_HEADER]) headers.delete(own);
+  for (const own of [RECOMPOSED_HEADER, SITE_ENGINE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSE_HEADER, CONTENT_GENERATION_HEADER]) headers.delete(own);
   const kept = (from.get('cookie') ?? '').split(';').map((part) => part.trim())
     .filter((part) => part && part.split('=', 1)[0].trim() !== SESSION_COOKIE);
   if (kept.length) headers.set('cookie', kept.join('; '));
@@ -399,9 +398,6 @@ export class RenderWorker {
 
   /** the public catalog parsed, per selector, for the code epoch it was read at */
   private readonly siteCatalogs = new Map<string, { epoch: string; snap: ICatalogSnapshot }>();
-
-  /** the public server modules by the private catalog, per code epoch */
-  private readonly publicModules = new Map<string, { epoch: string; ids: ReadonlySet<string> }>();
 
   /** the project's roots, per selector, for the content generation they were read at */
   private readonly siteRoots = new Map<string, { generation: string; roots: IRootsFile }>();
@@ -528,14 +524,9 @@ export class RenderWorker {
     // the distributions this project disconnected — the platform's Worker says, per request
     const disabled = disabledDistributionsOf(request.headers);
     let iso: IIsolateInstruction;
-    // a VISITOR's call (the host's gate says so): only a public module's actions answer it
-    const visitor = action ? visitorOf(request.headers) : null;
     if (action) {
       const instruction = actionInstruction(url.pathname, registry, disabled, this.actionGrants);
       if (instruction instanceof Response) return instruction;
-      if (visitor && !(await timing.measure('access', () => this.isPublicModule(manager, selector, epoch, actionModuleOf(url.pathname))))) {
-        return visitorRefusal(visitor);
-      }
       iso = instruction;
     } else {
       const site = await timing.measure('route', () => this.siteFor(manager, selector, epoch, generation, registry, preview, this.engines.get(address) ?? null, url, disabled));
@@ -545,9 +536,6 @@ export class RenderWorker {
     // the body is buffered BEFORE dispatching: a recompose response requires REPLAYING the
     // original request into a second composition — a stream cannot be replayed
     const body = request.method === 'GET' || request.method === 'HEAD' ? null : await request.arrayBuffer();
-    if (visitor && body && body.byteLength > PUBLIC_BODY_MAX) {
-      return new Response(JSON.stringify({ error: { code: 'TOO_LARGE', message: `a visitor sends at most ${PUBLIC_BODY_MAX} bytes` } }), { status: 413, headers: { 'content-type': 'application/json; charset=utf-8' } });
-    }
     // the live site is told the content generation this request was read at: it keeps what it
     // read while the generation stays the same (it is named by its code, not by the content)
     const vouched = !action && !preview ? generation : null;
@@ -718,36 +706,6 @@ export class RenderWorker {
     const chosen = engine ?? defaultEngineOf(roots) ?? (preview ? await this.previewEngine(manager, url, snap.catalog) : null);
     if (!chosen) return text(404, 'mosetta runner: nothing is published here');
     return siteInstruction({ engine: chosen, preview, set: siteSet(roots, snap, chosen, disabled), registry, snap, disabled });
-  }
-
-  /**
-   * Whether a server module is PUBLIC — its descriptor in the private catalog says so — read once
-   * per code epoch. A store that fails answers "no": a visitor is refused rather than let in.
-   */
-  private async isPublicModule(manager: ProviderManager, selector: string, epoch: string, fullId: string | null): Promise<boolean> {
-    if (!fullId) return false;
-    let held = this.publicModules.get(selector);
-    if (!held || held.epoch !== epoch) {
-      let ids: Set<string> | null = null;
-      try {
-        const res = await manager.pick('private-code', 'get')?.get('modules.json');
-        if (res?.ok) {
-          const parsed: unknown = await res.json();
-          ids = new Set((Array.isArray(parsed) ? parsed as { id?: unknown; public?: unknown }[] : [])
-            .filter((d) => d.public === true && typeof d.id === 'string').map((d) => d.id as string));
-        } else {
-          await res?.body?.cancel();
-          if (res?.status === 404) ids = new Set();
-        }
-      } catch {
-        ids = null;
-      }
-      if (ids === null) return false;
-      held = { epoch, ids };
-      this.publicModules.set(selector, held);
-      if (this.publicModules.size > 8) this.publicModules.delete(this.publicModules.keys().next().value!);
-    }
-    return held.ids.has(fullId);
   }
 
   /** the public catalog, parsed once per code epoch: the site's set and its isolate's slices */

@@ -24,6 +24,10 @@ class SavePageAction extends ServerAction<{ name: string; page?: unknown }, { sa
     super();
   }
 
+  authorize() {
+    return true; // a test fixture: anyone
+  }
+
   async action({ input }: IServerActionPayload<{ name: string; page?: unknown }>) {
     const draftId = await this.content.create('pages', input.name, input.page);
     return { saved: true, draftId };

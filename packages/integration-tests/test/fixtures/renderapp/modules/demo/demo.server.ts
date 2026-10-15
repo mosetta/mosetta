@@ -15,6 +15,10 @@ const greetToken = new ServerActionToken<{ q: string }, { answer: string }>({ ac
 
 @DiServerAction(greetToken)
 class GreetAction extends ServerAction<{ q: string }, { answer: string }> {
+  authorize() {
+    return true; // a test fixture: anyone
+  }
+
   action({ input }: IServerActionPayload<{ q: string }>) {
     return Promise.resolve({ answer: `greetings-${input.q}` });
   }

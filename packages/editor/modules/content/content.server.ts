@@ -35,6 +35,7 @@ import {
   PROVIDER_ORIGIN_TOKEN,
   ServerAction,
 } from '@mosetta/server-action/server';
+import type { ICaller, IServerActionAccess } from '@mosetta/server-action/server';
 import { DiService, SingleDiToken } from '@mosetta/di';
 import type { ZodType } from 'zod';
 import { projectNamespaceOf, unitOf } from '@mosetta/content';
@@ -188,8 +189,16 @@ class PublishValidationError extends Error {
   }
 }
 
-// Base for every content action: builds domain schemas from the injected zod builder and maps domain
-// failures to structured results (the editor UI branches on `code`; transport 5xx stays for real bugs).
+/**
+ * An EDITOR of the project — as the host vouches: the platform's Worker names the roles a person
+ * holds in the project (`roles: ['editor']`), and `mosetta dev` names the developer at the machine
+ * the same way. The content is its editors' to read and write — nobody else's.
+ */
+const isEditor = (caller: ICaller | null): boolean => Array.isArray(caller?.roles) && (caller.roles as unknown[]).includes('editor');
+
+// Base for every content action: editors only; builds domain schemas from the injected zod builder
+// and maps domain failures to structured results (the editor UI branches on `code`; transport 5xx
+// stays for real bugs).
 abstract class ContentAction<TIn extends {}, TOut extends {}> extends ServerAction<TIn, ContentActionResult<TOut>> {
   // set on every request: the glue invokes createSchema() BEFORE action(), so run() can deep-validate
   // stored documents (e.g. on publish) with the same injected zod the input was parsed with.
@@ -198,6 +207,10 @@ abstract class ContentAction<TIn extends {}, TOut extends {}> extends ServerActi
   createSchema({ builder }: ICreateSchema): ZodType<TIn> {
     this.schemas = createContentSchemas(builder);
     return this.inputSchema(builder, this.schemas);
+  }
+
+  authorize({ caller }: IServerActionAccess<TIn>): boolean {
+    return isEditor(caller);
   }
 
   protected abstract inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TIn>;

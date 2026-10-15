@@ -10,6 +10,7 @@ import {
   ServerActionToken,
   ServerSerializer,
 } from '../core/core';
+import type { ICaller } from '../core/core';
 
 // re-export the DI essentials a coder needs — so a server module imports everything from
 // `@mosetta/server-action/server` (not the legacy @mosetta/di directly).
@@ -66,7 +67,26 @@ export interface IServerActionPayload<TIn> {
   input: TIn;
 }
 
+/** what an action's `authorize` decides by */
+export interface IServerActionAccess<TIn> {
+  /** the input, parsed and valid */
+  input: TIn;
+  /** what the host vouches for about the caller — its own words — or null: nobody is vouched for */
+  caller: ICaller | null;
+  /** the request the action answers (its body already read into `input`) */
+  request: Request;
+}
+
 export abstract class ServerAction<TIn, TOut> {
+  /**
+   * WHO MAY CALL IT — every action says so, explicitly: a server action is an address anybody can
+   * reach, and nothing in front of it decides for it. `true` lets the call on (open to anyone:
+   * `authorize() { return true; }` — said, not forgotten); `false` refuses it — 401 when nobody is
+   * vouched for, 403 when somebody is. The caller comes in the host's words, and the model of who
+   * may do what is the distribution's own: the framework knows no roles.
+   */
+  abstract authorize(access: IServerActionAccess<TIn>): boolean | Promise<boolean>;
+
   abstract action({ input }: IServerActionPayload<TIn>): Promise<TOut>;
 
   abstract createSchema(builder: ICreateSchema): ZodType<TIn>;
@@ -143,8 +163,9 @@ export function defineServerActionsModule({ services }: IServerModuleDefinition)
         // providers: ALWAYS registered (empty list by default) so the transport's injection
         // never fails; the shape is validated — this is composition data
         di.registerValueOfToken(PROVIDERS_TOKEN, parseProviders(env?.PROVIDERS, env as Record<string, unknown> | undefined));
-        // the caller: what the trust boundary verified and handed in (null when nobody signed in)
-        di.registerValueOfToken(CALLER_TOKEN, parseCaller(request.headers.get(IDENTITY_HEADER)));
+        // the caller: what the trust boundary vouches for, in its words (null — nobody)
+        const caller = parseCaller(request.headers.get(IDENTITY_HEADER));
+        di.registerValueOfToken(CALLER_TOKEN, caller);
         di.registerValueOfToken(SECRETS_TOKEN, secretsOf(env?.SECRETS));
         di.registerValueOfToken(REQUEST_TOKEN, request);
 
@@ -161,6 +182,13 @@ export function defineServerActionsModule({ services }: IServerModuleDefinition)
         const validation = action.createSchema({ builder: z }).safeParse(input);
         if (!validation.success) {
           return json({ error: { code: 'SERVER_ACTION_VALIDATION', issues: validation.error.issues } }, 400);
+        }
+
+        // the action decides who may call it — before it runs, by the valid input and the caller
+        if (!(await action.authorize({ input: validation.data as unknown, caller, request }))) {
+          return caller
+            ? json({ error: { code: 'SERVER_ACTION_FORBIDDEN', actionName } }, 403)
+            : json({ error: { code: 'SERVER_ACTION_UNAUTHORIZED', actionName } }, 401);
         }
 
         // the action's TOut is erased at this generic call site — pin to unknown for the serializer
