@@ -19,6 +19,7 @@ import { basePathOf, parseWorkbenchPath, pathOfView, TWorkbenchView } from './wo
 import { IRecentEntry, readRecent, subscribeRecent } from './recent';
 import { IProjectInfo, useProjectInfo } from './projectInfo';
 import { EDITOR_TOOLS_TOKEN, toolNodesOf } from '../canvas/canvasTools';
+import { AssistantPanel } from './assistant';
 
 const BackIcon = (
   <svg viewBox="0 0 16 16"
@@ -119,8 +120,22 @@ const PinIcon = (
   </svg>
 );
 
+const AssistantIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M8 2.2l1.3 3.2 3.2 1.3-3.2 1.3L8 11.2 6.7 8 3.5 6.7l3.2-1.3zM12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.2"
+          strokeLinejoin="round" />
+  </svg>
+);
+
 /** the sidebar pinned open — a preference of this browser */
 const SIDEBAR_PINNED_KEY = 'mosetta-workbench-sidebar-pinned';
+
+/** the assistant's column open — a preference of this browser */
+const ASSISTANT_OPEN_KEY = 'mosetta-workbench-assistant-open';
 
 function readFlag(key: string, fallback: boolean): boolean {
   try {
@@ -162,11 +177,13 @@ interface ISidebarProps {
   pinned: boolean;
   recent: readonly IRecentEntry[];
   project: IProjectInfo;
+  /** the assistant's column: null — the site has no assistant */
+  assistant: { readonly open: boolean; readonly onToggle: () => void } | null;
   onCompact: (compact: boolean) => void;
   onPinned: (pinned: boolean) => void;
 }
 
-function Sidebar({ view, base, compact, pinned, recent, project, onCompact, onPinned }: ISidebarProps) {
+function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCompact, onPinned }: ISidebarProps) {
   const listShown = (kind: ContentKind): boolean => (view.view === 'list' && view.kind === kind)
     || (view.view === 'editor' && view.kind === kind);
   const signOut = project.signedIn && project.authOrigin
@@ -262,6 +279,17 @@ function Sidebar({ view, base, compact, pinned, recent, project, onCompact, onPi
                  tooltip={compact ? 'Distributions' : undefined}>
           Distributions
         </NavItem>
+        {assistant ? (
+          <button type="button"
+                  className={`workbench__nav-item${assistant.open ? ' workbench__nav-item--active' : ''}`}
+                  data-test-id="workbench-nav-assistant"
+                  data-tooltip={compact ? 'Assistant' : undefined}
+                  aria-pressed={assistant.open}
+                  onClick={assistant.onToggle}>
+            <span className="workbench__nav-icon">{AssistantIcon}</span>
+            <span className="workbench__nav-label">Assistant</span>
+          </button>
+        ) : null}
       </div>
       {recent.length > 0 && !compact ? (
         <div className="workbench__recent"
@@ -364,6 +392,19 @@ function Shell() {
     writeFlag(SIDEBAR_PINNED_KEY, next);
     if (next) setCompact(false);
   }, []);
+  // the assistant: offered where the platform has one, open as this browser left it
+  const [assistantOpen, setAssistantOpen] = useState(() => readFlag(ASSISTANT_OPEN_KEY, true));
+  const [assistantWorking, setAssistantWorking] = useState(false);
+  const toggleAssistant = useCallback((): void => {
+    setAssistantOpen((open) => {
+      writeFlag(ASSISTANT_OPEN_KEY, !open);
+      return !open;
+    });
+  }, []);
+  const closeAssistant = useCallback((): void => {
+    setAssistantOpen(false);
+    writeFlag(ASSISTANT_OPEN_KEY, false);
+  }, []);
   return (
     <TooltipHost>
       <div className="workbench"
@@ -376,13 +417,23 @@ function Shell() {
                  pinned={pinned}
                  recent={recent}
                  project={project}
+                 assistant={project.assistant ? { open: assistantOpen, onToggle: toggleAssistant } : null}
                  onCompact={setCompact}
                  onPinned={onPinned} />
         <ProvideDiScope scope={toolsScope}>
           <main className="workbench__main"
                 data-test-id="workbench-main">
             {children}
+            {/* the assistant at work: what it changes shows through, nothing can be changed under it */}
+            {assistantWorking ? (
+              <div className="workbench__frozen"
+                   data-test-id="workbench-frozen">
+                <span className="workbench__frozen-note">The assistant is working…</span>
+              </div>
+            ) : null}
           </main>
+          {project.assistant && assistantOpen ? <AssistantPanel onClose={closeAssistant}
+                                                                onWorking={setAssistantWorking} /> : null}
         </ProvideDiScope>
       </div>
     </TooltipHost>

@@ -1,0 +1,121 @@
+// The ASSISTANT's conversation as the workbench holds it — no react here: what the panel shows
+// (the person's words, the assistant's, each tool it used and how that went), the history the
+// server gets back whole with the next message, and how one event of the server's stream changes
+// both. The history only grows: every message is kept exactly as the server sent it.
+import type { ContentKind } from '@mosetta/content';
+
+export const ASSISTANT_PATH = '/__mosetta__/assistant';
+
+export type TChatItem
+  = | { readonly kind: 'user'; readonly text: string }
+  | { readonly kind: 'assistant'; readonly text: string }
+  | { readonly kind: 'tool'; readonly id: string; readonly name: string; readonly summary: string; readonly status: 'running' | 'ok' | 'failed'; readonly result?: string }
+  | { readonly kind: 'error'; readonly text: string };
+
+export interface IChatState {
+  readonly items: readonly TChatItem[];
+  /** the messages as the server sent them — sent back whole with the next one */
+  readonly history: readonly unknown[];
+  /** what the conversation has cost so far, in dollars */
+  readonly cost: number;
+}
+
+export const EMPTY_CHAT: IChatState = { items: [], history: [], cost: 0 };
+
+export type TChatEvent
+  = | { readonly type: 'message'; readonly message: { readonly role: string } }
+  | { readonly type: 'text'; readonly delta: string }
+  | { readonly type: 'tool'; readonly id: string; readonly name: string; readonly args: unknown }
+  | { readonly type: 'tool_result'; readonly id: string; readonly name: string; readonly ok: boolean; readonly text: string }
+  | { readonly type: 'done'; readonly usage: { readonly cost?: number } }
+  | { readonly type: 'error'; readonly message: string };
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** a tool call in a few words: what it acts on */
+export function toolSummary(name: string, args: unknown): string {
+  const a = isObject(args) ? args : {};
+  const what = [a.name, a.node, a.pattern].filter((part): part is string => typeof part === 'string').join(' · ');
+  const ops = Array.isArray(a.ops) ? ` — ${a.ops.length} ${a.ops.length === 1 ? 'change' : 'changes'}` : '';
+  return `${name.replace(/_/g, ' ')}${what ? ` ${what}` : ''}${ops}`;
+}
+
+/** the conversation after one event of the stream */
+export function chatReduce(state: IChatState, event: TChatEvent): IChatState {
+  switch (event.type) {
+    case 'message':
+      return { ...state, history: [...state.history, event.message] };
+    case 'text': {
+      const last = state.items[state.items.length - 1];
+      if (last?.kind === 'assistant') return { ...state, items: [...state.items.slice(0, -1), { kind: 'assistant', text: last.text + event.delta }] };
+      return { ...state, items: [...state.items, { kind: 'assistant', text: event.delta }] };
+    }
+    case 'tool':
+      return { ...state, items: [...state.items, { kind: 'tool', id: event.id, name: event.name, summary: toolSummary(event.name, event.args), status: 'running' }] };
+    case 'tool_result':
+      return {
+        ...state,
+        items: state.items.map((item) => (item.kind === 'tool' && item.id === event.id ? { ...item, status: event.ok ? 'ok' : 'failed', result: event.text } : item)),
+      };
+    case 'done':
+      return { ...state, cost: state.cost + (typeof event.usage.cost === 'number' ? event.usage.cost : 0) };
+    case 'error':
+      return { ...state, items: [...state.items, { kind: 'error', text: event.message }] };
+    default:
+      return state;
+  }
+}
+
+/** the person's message, shown at once — the server's copy of it joins the history when it comes */
+export const withUserMessage = (state: IChatState, text: string): IChatState => ({ ...state, items: [...state.items, { kind: 'user', text }] });
+
+/** the events of a server's stream, as they come */
+export async function* chatEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<TChatEvent> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    buffer += decoder.decode(value, { stream: true });
+    for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
+      const block = buffer.slice(0, at);
+      buffer = buffer.slice(at + 2);
+      const data = block.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('');
+      if (!data) continue;
+      try {
+        yield JSON.parse(data) as TChatEvent;
+      } catch { /* not an event */ }
+    }
+  }
+}
+
+/** what a finished tool call changed — a draft to reload where it is open, or to open */
+export interface IDraftTouched {
+  readonly kind: ContentKind;
+  readonly name: string;
+  readonly draftId: string;
+  /** a draft the assistant opened or made: the workbench opens it */
+  readonly fresh: boolean;
+}
+
+const CHANGING = new Set(['edit_draft', 'save_draft', 'create_draft', 'create_page', 'publish_page', 'discard_draft']);
+
+/** whether a tool changes the site's content — lists are read anew after it */
+export const changesContent = (name: string): boolean => CHANGING.has(name);
+
+/** the draft a successful tool call touched, from its arguments and its answer */
+export function draftTouched(name: string, args: unknown, result: string): IDraftTouched | null {
+  const a = isObject(args) ? args : {};
+  const kind: ContentKind = a.kind === 'prefabs' ? 'prefabs' : 'pages';
+  if (typeof a.name !== 'string') return null;
+  if (name === 'edit_draft' || name === 'save_draft') {
+    return typeof a.draftId === 'string' ? { kind, name: a.name, draftId: a.draftId, fresh: false } : null;
+  }
+  if (name === 'create_draft' || name === 'create_page') {
+    // the answer may arrive cut for showing — the id comes first in it
+    const draftId = /"draftId":\s*"([a-z0-9-]+)"/.exec(result)?.[1];
+    return draftId ? { kind: name === 'create_page' ? 'pages' : kind, name: a.name, draftId, fresh: true } : null;
+  }
+  return null;
+}

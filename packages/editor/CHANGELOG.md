@@ -1,5 +1,12 @@
 # @mosetta/editor
 
+## 0.0.14
+
+- An Assistant in the workbench: a column on the right where you ask for what you want on the
+  site — it reads the pages, opens a draft, changes it and shows it to you; it publishes only when
+  you say so. A draft it changes is read again into the canvas that holds it, a draft it makes is
+  opened; the workbench is frozen while it works. Offered where the platform runs one.
+
 ## 0.0.13
 
 - Built with the framework 0.0.3. Nothing of the editor itself changed: its server modules carry

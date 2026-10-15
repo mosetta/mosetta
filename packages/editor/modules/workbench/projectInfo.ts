@@ -19,6 +19,8 @@ export interface IProjectInfo {
   readonly platformOrigin: string | null;
   /** the distributions the project disconnected (by namespace) — the editor offers them no more */
   readonly disabledDistributions: readonly string[];
+  /** the platform's assistant is there for this site (`/__mosetta__/assistant`) */
+  readonly assistant: boolean;
   /** the description came from the platform (false: made up from the address bar) */
   readonly described: boolean;
 }
@@ -31,6 +33,7 @@ const fromLocation = (): IProjectInfo => ({
   authOrigin: null,
   platformOrigin: null,
   disabledDistributions: [],
+  assistant: false,
   described: false,
 });
 
@@ -52,6 +55,7 @@ export function useProjectInfo(): IProjectInfo {
           authOrigin: typeof body.authOrigin === 'string' ? body.authOrigin : null,
           platformOrigin: typeof body.platformOrigin === 'string' ? body.platformOrigin : null,
           disabledDistributions: Array.isArray(body.disabledDistributions) ? body.disabledDistributions.filter((n): n is string => typeof n === 'string') : [],
+          assistant: body.assistant === true,
           described: true,
         });
       })
