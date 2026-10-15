@@ -56,6 +56,7 @@ importers:
       '@mosetta/tar':
         specifier: workspace:*
         version: link:../../packages/tar
+    devDependencies:
       typescript:
         specifier: '*'
         version: 5.9.3
@@ -89,24 +90,25 @@ importers:
       '@mosetta/ui-kit-react':
         specifier: workspace:*
         version: link:../../packages/ui-kit-react
-      '@types/react':
-        specifier: '*'
-        version: 19.2.17
-      '@types/react-dom':
-        specifier: '*'
-        version: 19.2.3(@types/react@19.2.17)
       react:
         specifier: 19.2.0
         version: 19.2.0
       react-dom:
         specifier: 19.2.0
         version: 19.2.0(react@19.2.0)
-      typescript:
-        specifier: '*'
-        version: 5.9.3
       zod:
         specifier: ^3
         version: 3.25.76
+    devDependencies:
+      '@types/react':
+        specifier: '*'
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: '*'
+        version: 19.2.3(@types/react@19.2.17)
+      typescript:
+        specifier: '*'
+        version: 5.9.3
 
   apps/lab:
     dependencies:
@@ -140,18 +142,19 @@ importers:
       '@mosetta/ui-kit-react':
         specifier: workspace:*
         version: link:../../packages/ui-kit-react
-      '@types/react':
-        specifier: '*'
-        version: 19.2.17
-      '@types/react-dom':
-        specifier: '*'
-        version: 19.2.3(@types/react@19.2.17)
       react:
         specifier: 19.2.0
         version: 19.2.0
       react-dom:
         specifier: 19.2.0
         version: 19.2.0(react@19.2.0)
+    devDependencies:
+      '@types/react':
+        specifier: '*'
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: '*'
+        version: 19.2.3(@types/react@19.2.17)
       typescript:
         specifier: '*'
         version: 5.9.3
@@ -194,18 +197,19 @@ importers:
       '@mosetta/ui-kit-react':
         specifier: workspace:*
         version: link:../../packages/ui-kit-react
-      '@types/react':
-        specifier: '*'
-        version: 19.2.17
-      '@types/react-dom':
-        specifier: '*'
-        version: 19.2.3(@types/react@19.2.17)
       react:
         specifier: 19.2.0
         version: 19.2.0
       react-dom:
         specifier: 19.2.0
         version: 19.2.0(react@19.2.0)
+    devDependencies:
+      '@types/react':
+        specifier: '*'
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: '*'
+        version: 19.2.3(@types/react@19.2.17)
       typescript:
         specifier: '*'
         version: 5.9.3
@@ -245,18 +249,19 @@ importers:
       '@mosetta/ui-kit-react':
         specifier: workspace:*
         version: link:../../packages/ui-kit-react
-      '@types/react':
-        specifier: '*'
-        version: 19.2.17
-      '@types/react-dom':
-        specifier: '*'
-        version: 19.2.3(@types/react@19.2.17)
       react:
         specifier: 19.2.0
         version: 19.2.0
       react-dom:
         specifier: 19.2.0
         version: 19.2.0(react@19.2.0)
+    devDependencies:
+      '@types/react':
+        specifier: '*'
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: '*'
+        version: 19.2.3(@types/react@19.2.17)
       typescript:
         specifier: '*'
         version: 5.9.3
@@ -275,12 +280,13 @@ importers:
       '@mosetta/ui':
         specifier: workspace:*
         version: link:../ui
-      '@types/react':
-        specifier: '*'
-        version: 19.2.17
       react:
         specifier: 19.2.0
         version: 19.2.0
+    devDependencies:
+      '@types/react':
+        specifier: '*'
+        version: 19.2.17
       typescript:
         specifier: '*'
         version: 5.9.3
@@ -404,7 +410,7 @@ importers:
         version: 3.25.76
 
   packages/core:
-    dependencies:
+    devDependencies:
       '@types/node':
         specifier: '*'
         version: 26.1.1
@@ -444,12 +450,6 @@ importers:
       '@mosetta/ui':
         specifier: workspace:*
         version: link:../ui
-      '@types/react':
-        specifier: '*'
-        version: 19.2.17
-      '@types/react-dom':
-        specifier: '*'
-        version: 19.2.3(@types/react@19.2.17)
       react:
         specifier: 19.2.0
         version: 19.2.0
@@ -457,6 +457,12 @@ importers:
         specifier: 19.2.0
         version: 19.2.0(react@19.2.0)
     devDependencies:
+      '@types/react':
+        specifier: '*'
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: '*'
+        version: 19.2.3(@types/react@19.2.17)
       zod:
         specifier: ^3
         version: 3.25.76
@@ -469,12 +475,13 @@ importers:
       '@mosetta/ui':
         specifier: workspace:*
         version: link:../ui
-      '@types/react':
-        specifier: '*'
-        version: 19.2.17
       react:
         specifier: 19.2.0
         version: 19.2.0
+    devDependencies:
+      '@types/react':
+        specifier: '*'
+        version: 19.2.17
       typescript:
         specifier: '*'
         version: 5.9.3
@@ -496,12 +503,13 @@ importers:
       '@mosetta/ui':
         specifier: workspace:*
         version: link:../ui
-      '@types/react':
-        specifier: '*'
-        version: 19.2.17
       react:
         specifier: 19.2.0
         version: 19.2.0
+    devDependencies:
+      '@types/react':
+        specifier: '*'
+        version: 19.2.17
       typescript:
         specifier: '*'
         version: 5.9.3
@@ -613,18 +621,19 @@ importers:
       '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
-      '@types/react':
-        specifier: '*'
-        version: 19.2.17
-      '@types/react-dom':
-        specifier: '*'
-        version: 19.2.3(@types/react@19.2.17)
       react:
         specifier: 19.2.0
         version: 19.2.0
       react-dom:
         specifier: 19.2.0
         version: 19.2.0(react@19.2.0)
+    devDependencies:
+      '@types/react':
+        specifier: '*'
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: '*'
+        version: 19.2.3(@types/react@19.2.17)
       typescript:
         specifier: '*'
         version: 5.9.3
@@ -701,22 +710,22 @@ importers:
       '@mosetta/di':
         specifier: workspace:*
         version: link:../di
-      '@types/react':
-        specifier: '*'
-        version: 19.2.17
       react:
         specifier: 19.2.0
         version: 19.2.0
-      typescript:
-        specifier: '*'
-        version: 5.9.3
     devDependencies:
       '@tailwindcss/cli':
         specifier: ^4.3.3
         version: 4.3.3
+      '@types/react':
+        specifier: '*'
+        version: 19.2.17
       tailwindcss:
         specifier: ^4
         version: 4.3.3
+      typescript:
+        specifier: '*'
+        version: 5.9.3
 
   packages/ui-kit-react:
     dependencies:
@@ -735,15 +744,16 @@ importers:
       '@mosetta/ui':
         specifier: workspace:*
         version: link:../ui
-      '@types/react':
-        specifier: '*'
-        version: 19.2.17
       dockview-react:
         specifier: ^7.0.2
         version: 7.0.2(react-dom@19.2.0(react@19.2.0))(react@19.2.0)
       react:
         specifier: 19.2.0
         version: 19.2.0
+    devDependencies:
+      '@types/react':
+        specifier: '*'
+        version: 19.2.17
       typescript:
         specifier: '*'
         version: 5.9.3

@@ -8,14 +8,14 @@
     ".": "./src/core.ts",
     "./tsconfig.base.json": "./tsconfig.base.json"
   },
-  "dependencies": {
-    "@types/node": "*",
-    "typescript": "*"
-  },
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
   "publishConfig": {
     "access": "public"
+  },
+  "devDependencies": {
+    "@types/node": "*",
+    "typescript": "*"
   }
 }

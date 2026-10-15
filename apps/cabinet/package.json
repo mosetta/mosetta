@@ -22,11 +22,13 @@
     "@mosetta/server-action": "workspace:*",
     "@mosetta/ui": "workspace:*",
     "@mosetta/ui-kit-react": "workspace:*",
-    "@types/react": "*",
-    "@types/react-dom": "*",
     "react": "*",
     "react-dom": "*",
-    "typescript": "*",
     "zod": "^3"
+  },
+  "devDependencies": {
+    "@types/react": "*",
+    "@types/react-dom": "*",
+    "typescript": "*"
   }
 }

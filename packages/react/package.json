@@ -16,10 +16,12 @@
     "@mosetta/runtime": "workspace:*",
     "@mosetta/server": "workspace:*",
     "@mosetta/server-action": "workspace:*",
+    "react": "*",
+    "react-dom": "*"
+  },
+  "devDependencies": {
     "@types/react": "*",
     "@types/react-dom": "*",
-    "react": "*",
-    "react-dom": "*",
     "typescript": "*"
   },
   "scripts": {

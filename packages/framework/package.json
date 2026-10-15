@@ -14,8 +14,10 @@
   "dependencies": {
     "@mosetta/react": "workspace:*",
     "@mosetta/ui": "workspace:*",
+    "react": "*"
+  },
+  "devDependencies": {
     "@types/react": "*",
-    "react": "*",
     "typescript": "*"
   },
   "scripts": {

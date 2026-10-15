@@ -17,14 +17,27 @@ import { frameworkResolutions } from './scanner.mjs';
  * package.json/locks of the walk-up contexts, and the scan.json manifest.
  */
 
-// tenant SOURCES also drop dist (a build product); PACKAGES drop nothing: their dist is shipped
-// code (systemjs/dist), and node_modules INSIDE a package is its bundledDependencies
-// (lightningcss-wasm ships napi-wasm this way); the scanner derives their edges from the lock
+// tenant SOURCES also drop dist (a build product); PACKAGES keep their dist (shipped code:
+// systemjs/dist) and carry what a registry archive carries: the node_modules INSIDE a package are
+// its bundledDependencies only (lightningcss-wasm ships napi-wasm this way; the scanner derives
+// their edges from the lock) — anything else there (a workspace package's links, leftovers of
+// another layout) is not the package's, and its own dependencies ship as packages of their own
 const SKIP_SOURCE_DIRS = new Set(['node_modules', 'dist', '.git']);
 const SKIP_PACKAGE_DIRS = new Set();
 const VIRTUAL_BASE = '/repo';
 
-function filesOfDir(dir, skip) {
+/** the dependencies a package ships inside itself — `bundledDependencies` (or its older spelling) */
+function bundledOf(dir) {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    const named = pkg.bundledDependencies ?? pkg.bundleDependencies ?? [];
+    return new Set(Array.isArray(named) ? named : named === true ? Object.keys(pkg.dependencies ?? {}) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function filesOfDir(dir, skip, { bundled = null } = {}) {
   const entries = [];
   const walk = (d, rel) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -32,7 +45,16 @@ function filesOfDir(dir, skip) {
       const abs = path.join(d, e.name);
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) {
-        if (!skip.has(e.name)) walk(abs, r);
+        if (skip.has(e.name)) continue;
+        // a package's own node_modules: its bundled dependencies, by name, and nothing else
+        if (bundled && r === 'node_modules') {
+          for (const name of bundled) {
+            const at = path.join(abs, ...name.split('/'));
+            if (fs.existsSync(at) && fs.statSync(at).isDirectory()) walk(at, `node_modules/${name}`);
+          }
+          continue;
+        }
+        walk(abs, r);
       } else if (e.isFile()) {
         entries.push({ name: r, data: fs.readFileSync(abs) });
       }
@@ -99,7 +121,7 @@ export async function packBuildArchive({ root, frameworkDir, mode = 'production'
       continue;
     }
     const entry = `packages/${i++}.tgz`;
-    outer.push({ name: entry, data: await gzip(writeTar(filesOfDir(d, SKIP_PACKAGE_DIRS))) });
+    outer.push({ name: entry, data: await gzip(writeTar(filesOfDir(d, SKIP_PACKAGE_DIRS, { bundled: bundledOf(d) }))) });
     unpack.push({ entry, dir: toVirtual(d), strip: 0 });
   }
   // base is itself a context: its lock is mandatory

@@ -16,7 +16,9 @@
     "@mosetta/core": "workspace:*",
     "@mosetta/provider": "workspace:*",
     "@mosetta/server-action": "workspace:*",
-    "@mosetta/tar": "workspace:*",
+    "@mosetta/tar": "workspace:*"
+  },
+  "devDependencies": {
     "typescript": "*"
   }
 }

@@ -17,9 +17,11 @@
     "@mosetta/react": "workspace:*",
     "@mosetta/runtime": "workspace:*",
     "@mosetta/ui": "workspace:*",
-    "@types/react": "*",
     "dockview-react": "^7.0.2",
-    "react": "*",
+    "react": "*"
+  },
+  "devDependencies": {
+    "@types/react": "*",
     "typescript": "*"
   },
   "scripts": {

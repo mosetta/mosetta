@@ -20,12 +20,12 @@
     "@mosetta/runtime": "workspace:*",
     "@mosetta/server-action": "workspace:*",
     "@mosetta/ui": "workspace:*",
-    "@types/react": "*",
-    "@types/react-dom": "*",
     "react": "*",
     "react-dom": "*"
   },
   "devDependencies": {
+    "@types/react": "*",
+    "@types/react-dom": "*",
     "zod": "^3"
   },
   "scripts": {

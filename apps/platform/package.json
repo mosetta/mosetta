@@ -23,10 +23,12 @@
     "@mosetta/runtime": "workspace:*",
     "@mosetta/ui": "workspace:*",
     "@mosetta/ui-kit-react": "workspace:*",
+    "react": "*",
+    "react-dom": "*"
+  },
+  "devDependencies": {
     "@types/react": "*",
     "@types/react-dom": "*",
-    "react": "*",
-    "react-dom": "*",
     "typescript": "*"
   }
 }
