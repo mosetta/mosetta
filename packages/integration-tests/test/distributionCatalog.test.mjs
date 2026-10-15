@@ -1,13 +1,15 @@
 // A distribution names itself in the catalog (ADR-0059): one entity per library that brings
 // blocks — its title, description, icon, cover and where its source lives, from its mosetta.json
 // with package.json behind the description and the source. A block's icon is `<name>.icon.svg`
-// beside its module, shipped under a name of its content.
+// beside its module, shipped under a name of its content; what it keeps in its settings is
+// `<name>.settings.ts`, put into its entry as JSON Schema by a host that runs code at build time.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { build, changesOf, sourceLinkOf } from '../../build/src/build.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { KIT_VERSION } from './harness/editorVersion.mjs';
+import { evaluateModule } from '../../cli/src/evaluate.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
@@ -42,11 +44,27 @@ describe('distributions in the catalog', () => {
     expect(app.icon, 'no pictures it did not give').toBeUndefined();
   });
 
+  const HEADING = `_ns_mosetta-ui_t_component_n_heading_v_${KIT_VERSION.replace(/\./g, '_')}`;
+
   it('a block wears the icon beside its module, under a name of its content', () => {
-    const heading = catalog.find((d) => d.id === '_ns_mosetta-ui_t_component_n_heading_v_0_0_2');
-    expect(heading.icon).toMatch(/^_ns_mosetta-ui_t_component_n_heading_v_0_0_2\.icon\.[0-9a-f]{10}\.svg$/);
+    const heading = catalog.find((d) => d.id === HEADING);
+    expect(heading.icon).toMatch(new RegExp(`^${HEADING}\\.icon\\.[0-9a-f]{10}\\.svg$`));
     expect(String(state.fs.get(`public/modules/${heading.id}/${heading.icon}`))).toContain('<svg');
   });
+
+  it('a block that describes its settings carries their JSON Schema — read only where the host runs code at build time', async () => {
+    expect(catalog.find((d) => d.id === HEADING).settings, 'a host that runs nothing: no schema, nothing breaks').toBeUndefined();
+    const logged = [];
+    const described = await build(root, { ...nodeBinding, evaluate: evaluateModule, log: (line) => logged.push(line) });
+    const heading = JSON.parse(described.fs.get('public/modules.json')).find((d) => d.id === HEADING);
+    expect(heading.settings).toMatchObject({
+      type: 'object',
+      required: ['text', 'level'],
+      properties: { text: { type: 'string', bindable: 'text' }, level: { enum: [1, 2, 3, 4] }, styles: { type: 'object' } },
+    });
+    expect(JSON.parse(String(described.fs.get(`public/modules/${HEADING}/${HEADING}.json`))).settings, 'its descriptor beside the module too').toEqual(heading.settings);
+    expect(logged.some((line) => /settings schema/.test(line)), 'nothing to say when they were read').toBe(false);
+  }, 120_000);
 
   it('a repository field becomes a link to the package\'s folder', () => {
     expect(sourceLinkOf({ type: 'git', url: 'git+https://github.com/o/r.git', directory: 'packages/kit/' })).toBe('https://github.com/o/r/tree/HEAD/packages/kit');

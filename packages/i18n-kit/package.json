@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/i18n-kit",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "license": "MIT",
   "description": "mosetta-i18n distributive: the i18n block — a page's words in every language it serves. Other blocks' settings reference its values; it reads the request's language, ships visitors only theirs, and translates the missing ones through the host's translator.",
   "repository": {
@@ -16,6 +16,7 @@
     "@mosetta/core": "workspace:*",
     "@mosetta/react": "workspace:*",
     "@mosetta/runtime": "workspace:*",
+    "@mosetta/settings": "workspace:*",
     "@mosetta/ui": "workspace:*",
     "react": "*"
   },

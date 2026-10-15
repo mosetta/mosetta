@@ -7,6 +7,7 @@ import { scanCatalog } from '@mosetta/build/scanner';
 import { frameworkResolutions } from './scanner.mjs';
 import { importServer, SERVER_RENDER_ENTRY } from './serverPackage.mjs';
 import { sectionLog, silentLog, renderBuildReport } from './log.mjs';
+import { evaluateModule } from './evaluate.mjs';
 
 const isAbstractRoute = (pattern) => typeof pattern === 'string' && pattern.includes('{');
 
@@ -31,7 +32,7 @@ export async function staticBuild(root, { outDir, log = sectionLog('cli'), quiet
     fileSystem,
     catalog: { ...scanCatalog({ fileSystem, root, frameworkDir, includeDev: false }), framework: frameworkResolutions() },
   });
-  const state = await build(root, { mode: 'production', log: out, fileSystem, resolver, engine, frameworkDir, buildConfig });
+  const state = await build(root, { mode: 'production', log: out, fileSystem, resolver, engine, frameworkDir, buildConfig, evaluate: evaluateModule });
   const report = renderBuildReport(state.report);
   if (report && !quiet) sectionLog('assets')(report);
 

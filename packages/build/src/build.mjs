@@ -11,6 +11,7 @@ import { processCss } from './css.mjs';
 import { INERT_BUILD_CONFIG } from './buildConfig.mjs';
 import { formatBytes } from './format.mjs';
 import { mtimeStamp } from './artifactCache.mjs';
+import { describeSettings, SETTINGS_SUFFIX } from './settings.mjs';
 
 // entry barrel `.`: exposes the build itself and the size formatter for the host's report
 export { formatBytes };
@@ -58,11 +59,12 @@ class OutputFS {
  * Returns { fs, prefabs, pages, watchFiles, watchDirs, report }.
  *
  * The function READS through the port and mutates nothing: no writes, no execution
- * (`mosetta.build.mjs` arrives already loaded — `buildConfig`). `fileSystem`, `engine`, `log`,
- * `frameworkDir` have no defaults on purpose: the environment binding is supplied from outside,
- * otherwise a default would quietly pull node back into portable code.
+ * (`mosetta.build.mjs` arrives already loaded — `buildConfig`; the blocks' settings schemas are run
+ * by `evaluate`, the host's, when it gives one). `fileSystem`, `engine`, `log`, `frameworkDir`
+ * have no defaults on purpose: the environment binding is supplied from outside, otherwise a
+ * default would quietly pull node back into portable code.
  */
-export async function build(root, { mode = 'development', log, fileSystem, resolver, engine, frameworkDir, buildConfig = INERT_BUILD_CONFIG, cache = null }) {
+export async function build(root, { mode = 'development', log, fileSystem, resolver, engine, frameworkDir, buildConfig = INERT_BUILD_CONFIG, cache = null, evaluate = null }) {
   const out = new OutputFS();
   const watchFiles = new Set();
   const addWatch = (arr) => arr.forEach((f) => watchFiles.add(f));
@@ -154,6 +156,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   const entityDescriptors = []; // descriptors of PACKAGE entities (deps + css) for the aggregate
 
   const moduleResults = [];
+  let skippedSettings = 0;
   for (const m of mods) {
     const cached = await memo(`module:${fullModuleName(m)}`,
       () => buildModule(fileSystem, m, { resolver, mode, buildConfig, engine, sourceBase: root, assetExtensions }));
@@ -181,6 +184,20 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
         r.descriptor.icon = `${r.full}.icon.${contentHash(icon)}.svg`;
         out.set(`${PUB}/modules/${r.full}/${r.descriptor.icon}`, icon);
       }
+      // its SETTINGS: `<name>.settings.ts` beside it — what the block's node keeps, as JSON Schema
+      // in the descriptor (settings.mjs); run by the host, skipped where the host runs nothing
+      const settingsFile = path.join(path.dirname(m.file), `${m.name}${SETTINGS_SUFFIX}`);
+      watchFiles.add(settingsFile);
+      if (fileSystem.exists(settingsFile)) {
+        if (evaluate) {
+          const described = await memo(`settings:${r.full}`,
+            () => describeSettings(fileSystem, settingsFile, { resolver, engine, evaluate, frameworkDir, sourceBase: root }));
+          addWatch(described.watchFiles);
+          r.descriptor.settings = described.schema;
+        } else {
+          skippedSettings++;
+        }
+      }
     }
     out.set(`${PUB}/modules/${r.full}/${r.full}.json`, JSON.stringify(r.descriptor, null, 2));
     if (r.css) out.set(`${PUB}/modules/${r.full}/${r.full}.css`, r.css);
@@ -195,6 +212,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
     // css gets its own row right under its facet (and honestly counts into the distributive total)
     if (r.css) record(m, 'css', r.css.length);
   }
+  if (skippedSettings) log(`mosetta: ${skippedSettings} settings schema(s) not read — this environment runs no code at build time`);
 
   // 2) — the ROOT-LEVEL runtime files (bootstrap.js/system.js and their content-public copies)
   // are GONE: the loader ships co-located with script facets (§ above), the

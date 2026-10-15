@@ -1,5 +1,11 @@
 # @mosetta/ui-kit-react
 
+## 0.0.3
+
+- Every block describes its settings (`<name>.settings.ts`): what each setting does and which values
+  it takes, carried as JSON Schema in the block's catalog entry. An assistant reads it before it
+  writes a block, and what it writes is checked against it. The blocks themselves are unchanged.
+
 ## 0.0.2
 
 The first version of the UI kit released as a version of its own; 0.0.1 was deployed under one

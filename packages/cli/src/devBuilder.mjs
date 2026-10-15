@@ -7,6 +7,7 @@ import { scanCatalog } from '@mosetta/build/scanner';
 import { loadBuildConfig, mirrorArtifacts } from './buildConfigLoader.mjs';
 import { frameworkResolutions } from './scanner.mjs';
 import { sectionLog, silentLog } from './log.mjs';
+import { evaluateModule } from './evaluate.mjs';
 
 /**
  * Dev build loop: build → watch files → rebuild.
@@ -44,7 +45,7 @@ export async function startDevBuilder({
       // an immediate warning — a prod build will not allow it
       catalog: { ...scanCatalog({ fileSystem, root, frameworkDir, includeDev: true, log: plog }), framework: frameworkResolutions() },
     });
-    const s = await build(root, { mode: 'development', fileSystem, resolver, engine, frameworkDir, buildConfig, log: plog, cache });
+    const s = await build(root, { mode: 'development', fileSystem, resolver, engine, frameworkDir, buildConfig, log: plog, cache, evaluate: evaluateModule });
     const { hits, misses } = cache.take();
     if (hits) plog(`cache: ${hits} artifact(s) reused, ${misses} rebuilt`);
     if (write) mirrorArtifacts(s.fs.files, path.join(root, 'dist'));

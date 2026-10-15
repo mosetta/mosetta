@@ -10,8 +10,9 @@ const MODULE_FILE_RE = /^(?<name>[a-z][A-Za-z0-9]*)\.(?<type>[a-z][A-Za-z0-9]*)\
 // Content entities (pages/prefabs) follow the same lowerCamel naming (folder-per-entity).
 const ENTITY_NAME_RE = /^[a-z][A-Za-z0-9]*$/;
 
-// Module types that are NOT built for the client distributive.
-const NON_CLIENT_TYPES = new Set(['server', 'router']);
+// Module types that are NOT built for the client distributive. `settings` is no module at all: a
+// block's settings schema beside it, read by the build into the block's catalog entry.
+const NON_CLIENT_TYPES = new Set(['server', 'router', 'settings']);
 
 // Distributive config: `mosetta.json` (the @mosetta/*
 // library packages still use the old name until the full rebrand).

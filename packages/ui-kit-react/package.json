@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/ui-kit-react",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "mosetta-ui distributive (react component kit): declarative protocol modules over @mosetta/ui + the dock layout module (dockview)",
   "repository": {
     "type": "git",
@@ -16,6 +16,7 @@
     "@mosetta/di": "workspace:*",
     "@mosetta/react": "workspace:*",
     "@mosetta/runtime": "workspace:*",
+    "@mosetta/settings": "workspace:*",
     "@mosetta/ui": "workspace:*",
     "dockview-react": "^7.0.2",
     "react": "*"
