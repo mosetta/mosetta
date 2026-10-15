@@ -26,6 +26,7 @@ interface ISpeechRecognition {
   onend: (() => void) | null;
   start(): void;
   stop(): void;
+  abort(): void;
 }
 
 type TRecognitionClass = (new () => ISpeechRecognition) & {
@@ -93,19 +94,20 @@ export function useDictation(onText: (text: string) => void, currentText: () => 
   });
   const [listening, setListening] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // the recognition running (or starting): one at a time, whatever the clicks
   const recognition = useRef<ISpeechRecognition | null>(null);
+  const starting = useRef(false);
+  // a language to go on in once the recognition running has ended (the person switched mid-way)
+  const restartIn = useRef<string | null>(null);
 
-  const stop = useCallback((): void => {
-    recognition.current?.stop();
-  }, []);
-
-  const start = useCallback(async (): Promise<void> => {
-    if (!Recognition || recognition.current) return;
+  const start = useCallback(async (inLang: string): Promise<void> => {
+    if (!Recognition || recognition.current || starting.current) return;
+    starting.current = true;
     const base = currentText().replace(/\s+$/, '');
     setProblem(null);
     const run = (local: boolean): void => {
       const heard = new Recognition();
-      heard.lang = lang;
+      heard.lang = inLang;
       heard.continuous = true;
       heard.interimResults = true;
       if (local) heard.processLocally = true;
@@ -129,17 +131,46 @@ export function useDictation(onText: (text: string) => void, currentText: () => 
         else if (event.error !== 'aborted' && event.error !== 'no-speech') setProblem(`dictation stopped: ${event.error}`);
       };
       heard.onend = () => {
+        if (recognition.current !== heard) return;
         recognition.current = null;
         setListening(false);
         if (retry) run(false);
+        else if (restartIn.current) {
+          const next = restartIn.current;
+          restartIn.current = null;
+          void start(next);
+        }
       };
       recognition.current = heard;
-      heard.start();
+      try {
+        heard.start();
+      } catch (e) {
+        recognition.current = null;
+        setListening(false);
+        setProblem(`dictation could not start: ${(e as Error).message}`);
+      }
     };
-    run(await onDevice(Recognition, lang));
-  }, [Recognition, currentText, lang, onText]);
+    try {
+      run(await onDevice(Recognition, inLang));
+    } finally {
+      starting.current = false;
+    }
+  }, [Recognition, currentText, onText]);
 
-  useEffect(() => () => recognition.current?.stop(), []);
+  /** the recognition running, ended — at once, and for sure: a browser that never says it ended does not keep the button stuck */
+  const stop = useCallback((): void => {
+    const running = recognition.current;
+    if (!running) return;
+    running.stop();
+    setTimeout(() => {
+      if (recognition.current !== running) return;
+      running.abort();
+      recognition.current = null;
+      setListening(false);
+    }, 1500);
+  }, []);
+
+  useEffect(() => () => recognition.current?.abort(), []);
 
   return {
     supported: Recognition !== null,
@@ -148,8 +179,8 @@ export function useDictation(onText: (text: string) => void, currentText: () => 
     langs,
     problem,
     toggle: () => {
-      if (listening || recognition.current) stop();
-      else void start();
+      if (recognition.current) stop();
+      else void start(lang);
     },
     nextLang: () => {
       const next = langs[(langs.indexOf(lang) + 1) % langs.length];
@@ -157,6 +188,11 @@ export function useDictation(onText: (text: string) => void, currentText: () => 
       try {
         window.localStorage.setItem(LANG_KEY, next);
       } catch { /* storage denied */ }
+      // switched while dictating: the words from here on are heard in the new language
+      if (recognition.current) {
+        restartIn.current = next;
+        recognition.current.abort();
+      }
     },
   };
 }

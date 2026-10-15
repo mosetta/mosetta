@@ -1,5 +1,11 @@
 # @mosetta/editor
 
+## 0.0.20
+
+- Switching the dictation's language while dictating goes on in the new language at once — it
+  used to keep the old one, and a start that went wrong left the microphone unable to start again
+  until the page was reloaded.
+
 ## 0.0.19
 
 - Dictation works where the browser has no on-device recognition for the language: it asks first
