@@ -78,6 +78,18 @@ describe('release plan', () => {
     expect(plan.same).toEqual([deployed[0].id]);
   });
 
+  it('a server module opened to visitors with the same bytes is another contract — its version goes up', () => {
+    const server = (open) => ({
+      id: '_ns_acme_t_server_n_booking_v_1_0_0',
+      reference: { namespace: 'acme', name: 'booking', type: 'server', version: '1.0.0' },
+      integrity: 'sha-a',
+      ...(open ? { public: true } : {}),
+    });
+    expect(releasePlan([server(false)], [server(true)]).conflicts.map((c) => c.id)).toEqual([server(true).id]);
+    expect(releasePlan([server(true)], [server(false)]).conflicts, 'and back').toHaveLength(1);
+    expect(releasePlan([server(true)], [server(true)]).same).toEqual([server(true).id]);
+  });
+
   it('a new version goes up BESIDE the deployed one — the catalog names both', () => {
     const plan = releasePlan([mod('button', '1.0.0', 'sha-a')], [mod('button', '1.0.1', 'sha-b')]);
     expect([...plan.fresh]).toEqual([mod('button', '1.0.1', 'sha-b').id]);

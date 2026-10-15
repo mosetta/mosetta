@@ -9,4 +9,12 @@ declare module 'cloudflare:workers' {
 
     constructor(ctx: unknown, env: Env);
   }
+
+  export abstract class DurableObject<Env = unknown> {
+    protected readonly ctx: unknown;
+
+    protected readonly env: Env;
+
+    constructor(ctx: unknown, env: Env);
+  }
 }

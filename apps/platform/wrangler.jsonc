@@ -25,6 +25,17 @@
   "browser": {
     "binding": "BROWSER"
   },
+  // how often one address may call one module of a site as a visitor (a public action is open to
+  // anybody, spam included): a Durable Object per site, module and address counts exactly — the
+  // Rate Limiting binding, tried first, let 300 calls a minute through against a limit of 30
+  "durable_objects": {
+    "bindings": [
+      { "name": "VISITOR_LIMITER", "class_name": "VisitorLimiter" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["VisitorLimiter"] }
+  ],
   "d1_databases": [
     {
       "binding": "PLATFORM_DB",
@@ -71,6 +82,11 @@
       },
       "browser": {
         "binding": "BROWSER"
+      },
+      "durable_objects": {
+        "bindings": [
+          { "name": "VISITOR_LIMITER", "class_name": "VisitorLimiter" }
+        ]
       },
       "d1_databases": [
         {

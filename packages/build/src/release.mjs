@@ -74,7 +74,8 @@ export function contentTypeOf(key) {
  */
 export function releasePlan(existing, built) {
   const held = new Map(existing.map((entity) => [entity.id, entity]));
-  const fingerprint = (entity) => entity.integrity ?? stableJson(entity);
+  // a server module open to visitors is another contract than the same bytes for editors only
+  const fingerprint = (entity) => (entity.integrity ? `${entity.integrity}${entity.public ? '+public' : ''}` : stableJson(entity));
   const fresh = new Set();
   const same = [];
   const kept = [];

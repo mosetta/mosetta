@@ -398,7 +398,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
         out.set(`private/modules/${s.full}/${assetName}`, fileSystem.readFile(srcFile));
       }
       recordPrivate(s.full, { namespace: sm.namespace, name: sm.name, type: 'server', version: sm.version },
-        {}, [...s.wasmAssets.keys()]);
+        sm.public ? { public: true } : {}, [...s.wasmAssets.keys()]);
       record(sm, 'server', s.jsCode.length, 'private'
         + (s.wasmAssets.size ? `, ${s.wasmAssets.size} wasm asset(s)` : ''));
       serverCount++;
