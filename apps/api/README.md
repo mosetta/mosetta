@@ -43,7 +43,8 @@ claude mcp add --transport http mosetta https://api.mosetta.org/mcp --header "Au
 
 The tools work the way the editor does — a page is changed in a draft, shown by its preview link
 and published only when asked. A change is one step of the draft's history: Undo in the workbench
-takes back an assistant's edit like any other.
+takes back an assistant's edit like any other. The preview links the tools hand out work for a day
+without signing in; `share_preview` makes one for somebody who does not edit the site.
 
 
 | tool | what it does |
@@ -57,6 +58,7 @@ takes back an assistant's edit like any other.
 | `create_draft` | a draft of an existing page, from its live (or another published) revision |
 | `edit_draft` | changes a draft by operations on blocks by id (set a setting by path, insert, remove, move, meta, route), all or none; names the `seq` it read and is refused over a newer save |
 | `save_draft` | replaces a draft's page whole — for a new layout of a small page |
+| `share_preview` | a link that shows a draft to anybody who opens it, without signing in, for up to a week |
 | `publish_page` | makes a draft the live page |
 | `discard_draft` | throws a draft away |
 | `media_upload_url` | a signed address to PUT an image or a video to |
