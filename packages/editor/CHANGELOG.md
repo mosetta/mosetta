@@ -1,5 +1,11 @@
 # @mosetta/editor
 
+## 0.0.24
+
+- Every content action says who may call it: the site's editors only, as the host vouches for them
+  (`roles` holds `editor`). The platform's gate no longer guards the editor's actions for it; a
+  call from anybody else is refused by the action itself.
+
 ## 0.0.23
 
 - Built with the framework 0.0.4: its server module carries the framework's code inside it, and that

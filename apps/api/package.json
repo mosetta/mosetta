@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/api",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "private": true,
   "description": "mosetta platform API: what a person does on the platform from a program — publishing code into the platform's code stores — as server actions of a distribution the platform runs on its own Worker",
   "exports": {
