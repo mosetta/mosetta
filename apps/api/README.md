@@ -1,7 +1,8 @@
 # mosetta API
 
-What a person does on the platform from a program — today, publishing code — as server actions of
-a distribution the platform runs on a Worker of its own (`api.mosetta.org`; stage: `api.mosetta.dev`).
+What a person does on the platform from a program — publishing code, and editing sites from an
+assistant — on a Worker of its own (`api.mosetta.org`; stage: `api.mosetta.dev`). Publishing is
+server actions of a distribution the platform runs there.
 
 ## Publishing code
 
@@ -31,6 +32,36 @@ Where to push is the app's `publish` entry in its `mosetta.json`:
 Who pushes is a platform token: `mosetta login [--target stage]` signs the CLI in by a code approved
 in the browser; CI passes one in `MOSETTA_TOKEN` (made under Access tokens in the cabinet).
 
+## Editing sites from an assistant (MCP)
+
+`/mcp` is a Model Context Protocol server (Streamable HTTP, stateless): an assistant edits the
+sites a person may edit, as that person. Add it to Claude Code with a platform token:
+
+```
+claude mcp add --transport http mosetta https://api.mosetta.org/mcp --header "Authorization: Bearer mst_…"
+```
+
+The tools work the way the editor does — a page is changed in a draft, shown by its preview link
+and published only when asked:
+
+| tool | what it does |
+|---|---|
+| `list_sites` | the person's sites, their addresses and namespaces |
+| `list_pages` | pages (or prefabs) of a site: live revision, route, open drafts and their `seq` |
+| `read_page` | a live page, a published revision, or a draft (with its `seq`) |
+| `list_blocks` | blocks, page roots and prefabs the site may place, latest versions only |
+| `create_page` | a new page as its first draft, on the site's page root |
+| `create_draft` | a draft of an existing page, from its live (or another published) revision |
+| `save_draft` | replaces a draft's page; names the `seq` it read and is refused over a newer save |
+| `publish_page` | makes a draft the live page |
+| `discard_draft` | throws a draft away |
+| `media_upload_url` | a signed address to PUT an image or a video to |
+| `upload_media_from_url` | copies an image from a public address into the site's media |
+
+The tools hold no rights of their own: every call goes to the site's host with the caller's token,
+and the site's own gate admits its editors only — the same check the workbench passes in a
+browser. The token never reaches any module code; the site's code gets only who calls.
+
 ## The Worker around it
 
 `packages/cloudflare/src/apiWorker.ts` runs this distribution and keeps what its code must not hold:
@@ -38,7 +69,10 @@ in the browser; CI passes one in `MOSETTA_TOKEN` (made under Access tokens in th
 - **who calls** — a platform token, checked against the registry (no cookie is read on this host);
 - **where they may publish** — the target in the address against its publishers;
 - **the keys** — the targets' stores are granted to this distribution's actions only, as
-  capabilities (`<target>:public-code`, `<target>:private-code`); the code never sees a key.
+  capabilities (`<target>:public-code`, `<target>:private-code`); the code never sees a key;
+- **the way to the sites** — the platform's Worker as a service binding (`PLATFORM`), the
+  projects' domain (`PROJECTS_DOMAIN`) and the platform's public catalog the editor is found in
+  (`PLATFORM_CODE`), for `/mcp`.
 
 The API does not publish itself: its own code lives in a bucket of its own and is deployed by the
 operator with `mosetta deploy` (`.mosetta/providers.json`, see `providers.example.json`), never

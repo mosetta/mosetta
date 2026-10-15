@@ -1,6 +1,8 @@
 // The platform's API: one Worker, one distribution (this app) — see README.md.
 // Secrets (tools/platform/secrets.mjs puts them): PROVIDERS — the API's own stores, read only;
 // PUBLISH_TARGETS — the code stores it publishes into, with their write keys; ALLOWED_IPS on stage.
+// /mcp (the assistant's tools) reaches the sites through the platform's Worker (PLATFORM) and
+// finds the editor in the platform's public catalog (PLATFORM_CODE).
 {
   "name": "mosetta-api",
   "main": "../../packages/cloudflare/src/apiWorker.ts",
@@ -20,8 +22,13 @@
       "migrations_dir": "../../packages/tenancy/migrations"
     }
   ],
+  "services": [
+    { "binding": "PLATFORM", "service": "mosetta-platform" }
+  ],
   "vars": {
-    "API_NAMESPACE": "mosetta-api"
+    "API_NAMESPACE": "mosetta-api",
+    "PROJECTS_DOMAIN": "mosetta.app",
+    "PLATFORM_CODE": "https://code.mosetta.org/platform/"
   },
   "observability": {
     "enabled": true
@@ -43,8 +50,13 @@
           "migrations_dir": "../../packages/tenancy/migrations"
         }
       ],
+      "services": [
+        { "binding": "PLATFORM", "service": "mosetta-platform-stage" }
+      ],
       "vars": {
-        "API_NAMESPACE": "mosetta-api"
+        "API_NAMESPACE": "mosetta-api",
+        "PROJECTS_DOMAIN": "mosetta.dev",
+        "PLATFORM_CODE": "https://code.mosetta.dev/platform/"
       }
     }
   }
