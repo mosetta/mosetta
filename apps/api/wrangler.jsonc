@@ -9,7 +9,7 @@
   "compatibility_date": "2026-09-15",
   "compatibility_flags": ["nodejs_compat"],
   "routes": [
-    { "pattern": "api.mosetta.org", "custom_domain": true }
+    { "pattern": "api.mosetta.org/*", "zone_name": "mosetta.org" }
   ],
   "worker_loaders": [
     { "binding": "LOADER" }

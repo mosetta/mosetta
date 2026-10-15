@@ -9,8 +9,9 @@
   "routes": [
     { "pattern": "*.mosetta.app/*", "zone_name": "mosetta.app" },
     { "pattern": "mosetta.app/*", "zone_name": "mosetta.app" },
-    // projects that moved here from the platform's own domain: their old address redirects
-    { "pattern": "fluencypal.mosetta.org", "custom_domain": true }
+    // projects that moved here from the platform's own domain: their old address redirects (a
+    // route on a proxied record, like every Worker host of mosetta.org — see the cabinet's config)
+    { "pattern": "fluencypal.mosetta.org/*", "zone_name": "mosetta.org" }
   ],
   "worker_loaders": [
     { "binding": "LOADER" }

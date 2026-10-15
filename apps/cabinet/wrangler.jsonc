@@ -6,8 +6,11 @@
   "main": "../../packages/cloudflare/src/worker.ts",
   "compatibility_date": "2026-09-15",
   "compatibility_flags": ["nodejs_compat"],
+  // routes on proxied records, not Custom Domains: a custom domain's certificate also names the
+  // bare domain, and a browser reusing such a connection for another host of the zone gets
+  // Cloudflare's 403 — a route is reachable on any connection of the zone
   "routes": [
-    { "pattern": "mosetta.org", "custom_domain": true }
+    { "pattern": "mosetta.org/*", "zone_name": "mosetta.org" }
   ],
   "worker_loaders": [
     { "binding": "LOADER" }
