@@ -178,6 +178,21 @@ describe('editor content API e2e (real workerd)', () => {
     expect(conflict.issues.some((i) => i.includes('/landing-v2') && i.includes('landing'))).toBe(true);
   });
 
+  it('a draft may hold settings a block does not take; publishing refuses them, naming each', async () => {
+    const HEADING = '_ns_mosetta-ui_t_component_n_heading_v_0_0_3';
+    const probe = (settings) => ({ id: 'settingsProbe', reference: APP_REF, pattern: '/settings-probe', children: [{ id: 'h1', reference: HEADING, settings, children: [] }] });
+    const { draftId } = await ok('createPage', { name: 'settingsProbe', page: probe({ text: 'Hi', level: 7, badge: 'new' }) });
+    const refused = await domainFail('publishPage', { name: 'settingsProbe', draftId }, 'PUBLISH_VALIDATION');
+    expect(refused.issues).toEqual(expect.arrayContaining([
+      'h1 (mosetta-ui/heading) › level: must be one of 1, 2, 3, 4, not 7',
+      'h1 (mosetta-ui/heading) › badge: is no setting here — there are: text, level, styles',
+    ]));
+    // a reference stands where the block lets one stand
+    await ok('savePageDraft', { name: 'settingsProbe', draftId, page: { ...probe({ text: { $ref: 'i18n/t1' }, level: 2 }), seq: 2 } });
+    expect((await ok('publishPage', { name: 'settingsProbe', draftId })).live).toBe(1);
+    await ok('deletePage', { name: 'settingsProbe' });
+  });
+
   it('discards a draft, deletes an entity, lists what remains with their drafts', async () => {
     await ok('discardPageDraft', { name: 'clone', draftId: cloneDraftId });
     expect(fs.existsSync(onDisk('pages', 'clone', 'drafts', `${cloneDraftId}.json`)), 'discarded draft removed from disk').toBe(false);

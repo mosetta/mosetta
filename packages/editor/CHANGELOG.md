@@ -1,5 +1,13 @@
 # @mosetta/editor
 
+## 0.0.22
+
+- A block's settings are checked against what the block describes (its settings schema): the
+  settings form shows what does not fit — a plaque above the form names each issue, a click puts
+  the caret in its field, and the field wears a red border; a setting the block does not have can
+  be removed from there. The draft keeps saving as before.
+- Publishing refuses a page whose blocks hold settings that do not fit, and says which.
+
 ## 0.0.21
 
 - Dictation is written out by the platform where it offers that: the microphone records until it

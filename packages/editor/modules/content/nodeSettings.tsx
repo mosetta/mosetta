@@ -44,6 +44,9 @@ import type { IPrefabPart } from './prefabParts';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
 import { useFeedThemeVariables } from './themeVariables';
 import { FORM_HOST_CLASS, INSPECTOR_TAB_ATTRIBUTE, tabOf } from '../canvas/settingsTabs';
+import { blockSchemas, nodeSettingsIssues } from '@mosetta/settings/check';
+import type { INodeSettingsIssue } from '@mosetta/settings/check';
+import { removalPatch, SettingsIssues } from './settingsIssues';
 import type { TSettingsTab } from '../canvas/settingsTabs';
 
 /** a section of the editor's own settings, under the tab of the popover it belongs to */
@@ -580,7 +583,7 @@ function useFormArrived(host: RefObject<HTMLElement | null>): boolean {
 }
 
 /** the block's own form, mounted, with the editor's reference pickers beside its fields */
-function HostedForm({ session, state, node, spec, header, readOnly = false }: {
+function HostedForm({ session, state, node, spec, header, readOnly = false, issues = [] }: {
   session: EditingSession;
   state: IEditingState;
   node: IRefTreeNode;
@@ -588,6 +591,8 @@ function HostedForm({ session, state, node, spec, header, readOnly = false }: {
   header: ReactNode;
   /** shown, not changed (a prefab's block): no reference pickers beside the fields */
   readOnly?: boolean;
+  /** what the node's settings hold that its block does not take */
+  issues?: readonly INodeSettingsIssue[];
 }) {
   const { ref, failed } = useMountedTree(spec);
   const arrived = useFormArrived(ref);
@@ -599,6 +604,10 @@ function HostedForm({ session, state, node, spec, header, readOnly = false }: {
   return (
     <>
       {header}
+      {/* on every tab: an issue of the styles is as much in the way as one of the words */}
+      <SettingsIssues issues={issues}
+                      container={area}
+                      onRemove={readOnly ? undefined : (path) => session.updateNodesSettings([{ nodeId: node.id, patch: removalPatch(node.settings ?? {}, path) }])} />
       {failed && (
         <Section tab="main">
           <div className="settings__hint"
@@ -651,6 +660,12 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
     ? catalog.serverData.components
     : [];
   const entry = shown ? components.find((c) => c.id === shown.reference) : undefined;
+  // what the selected block holds that it does not take — by its catalog entry's schema, its raw
+  // settings (a reference stands where the block lets one stand)
+  const schemaOf = useMemo(() => blockSchemas(components), [components]);
+  const issues = useMemo(() => (node ? nodeSettingsIssues(node, schemaOf) : []), [node, schemaOf]);
+  // a block without a form of its own has no fields to mark — the plaque alone speaks
+  const noForm = useRef<HTMLDivElement>(null);
   // a block with a newer version says so above its form (ADR-0061)
   const { outdated } = useUpgrades(state.doc);
   const outdatedNode = node ? outdated.find((o) => o.nodeId === node.id) : undefined;
@@ -851,6 +866,9 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
            data-settings-draft={anchorDraft}>
         {upgradeLine}
         {ssrToggle}
+        <SettingsIssues issues={issues}
+                        container={noForm}
+                        onRemove={state.revision !== null ? undefined : (path) => session.updateNodesSettings([{ nodeId: node.id, patch: removalPatch(node.settings ?? {}, path) }])} />
         <Section tab="main">
           <div className="settings__hint">The module has no settings form</div>
         </Section>
@@ -868,6 +886,7 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
                   state={state}
                   node={node}
                   spec={spec}
+                  issues={issues}
                   header={(
                     <>
                       {upgradeLine}

@@ -40,6 +40,8 @@ import type { ZodType } from 'zod';
 import { projectNamespaceOf, unitOf } from '@mosetta/content';
 import type { IContentTransport } from '@mosetta/content';
 import { CONFIG_PATH } from '@mosetta/content/paths';
+import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
+import type { ICatalogSettingsEntry } from '@mosetta/settings/check';
 import {
   ContentActionResult,
   createPageDraftToken,
@@ -392,9 +394,11 @@ class PublishPageAction extends ContentAction<TPublishInput, { live: number }> {
   }
 
   // publish is STRICT: what would go live must re-validate against the schema (the draft may have
-  // been hand-edited on disk), every reference must exist in the catalog, and a page's route
-  // pattern must be unique among the OTHER live pages. Validated in its PUBLISHED form: the working
-  // fields (undo stacks, seq, …) are stripped by the publish itself.
+  // been hand-edited on disk), every reference must exist in the catalog, every block's settings
+  // must fit what its block describes (its catalog entry's settings schema — a draft may hold
+  // anything while it is worked on, the live site only what fits), and a page's route pattern must
+  // be unique among the OTHER live pages. Validated in its PUBLISHED form: the working fields (undo
+  // stacks, seq, …) are stripped by the publish itself.
   protected async run({ name, draftId, kind = 'pages', title }: TPublishInput) {
     const { doc: stored } = await this.content.loadDraft<object>(kind, name, draftId);
     const doc = publishedFormOf(stored);
@@ -403,9 +407,12 @@ class PublishPageAction extends ContentAction<TPublishInput, { live: number }> {
     const shape = (kind === 'prefabs' ? this.schemas.prefabDoc : this.schemas.pageDoc).safeParse(doc);
     if (!shape.success) issues.push(...shape.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`));
 
-    const known = await this.catalog.knownReferences();
-    const refs = pageReferences(editedFormOf(kind, doc));
+    const descriptors = await this.catalog.descriptors();
+    const known = new Set(descriptors.map((d) => d.id));
+    const edited = editedFormOf(kind, doc);
+    const refs = pageReferences(edited);
     issues.push(...referenceIssues(refs, known, kind));
+    issues.push(...treeSettingsIssues(edited, blockSchemas(descriptors as readonly ICatalogSettingsEntry[])).map(settingsIssueLine));
 
     if (kind === 'pages') {
       // the live routes are the publish markers — read side by side with the prefab check
