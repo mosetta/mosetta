@@ -1,5 +1,16 @@
 # @mosetta/editor
 
+## 0.0.16
+
+- The Assistant's answers show a link by its address cut short (a signed preview link is long),
+  and understand the little markdown a model writes: `[words](link)`, **bold**, `code`.
+
+## 0.0.15
+
+- A page the Assistant makes opens from anywhere in the workbench — from Home and the lists too,
+  where there were no tabs to open it in.
+- The Assistant's column stays above the canvas's bar when a narrow window lets the bar spill.
+
 ## 0.0.14
 
 - An Assistant in the workbench: a column on the right where you ask for what you want on the

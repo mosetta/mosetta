@@ -9,9 +9,12 @@ import { editingSessionHubOf, ensureEditingSession } from '@mosetta/content';
 import type { EditingSession, ILoadedDraft, IPageDoc } from '@mosetta/content';
 import { fullServerModuleId } from '@mosetta/server-action/core';
 import { ensureServerActionClient, SERVER_DATA_MANAGER } from '@mosetta/server-action/client';
-import { useDiOptional } from '@mosetta/react';
-import { Fragment, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { useDiOptional, useRoute } from '@mosetta/react';
+import { ROUTER_TOKEN } from '@mosetta/runtime/client';
+import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { WORKSPACE_TOKEN } from './workspace';
+import { basePathOf, pathOfView } from './workbenchAddress';
+import type { IOpenDoc } from './workbenchAddress';
 import {
   ASSISTANT_PATH,
   changesContent,
@@ -46,21 +49,46 @@ function writeChat(state: IChatState): void {
   }
 }
 
-const URL_RE = /(https?:\/\/[^\s)]+)/g;
+// the little of markdown a model writes in a chat: [words](link), a bare link, **bold**, `code`
+const MARK_RE = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s)<>]+)|\*\*([^*\n]+)\*\*|`([^`\n]+)`/g;
 
-/** the assistant's words: paragraphs as written, addresses as links */
+/** a link as words: the host and the path, cut short — a signed preview link is long */
+function shortLink(href: string): string {
+  try {
+    const url = new URL(href);
+    const shown = `${url.host}${url.pathname === '/' ? '' : url.pathname}`;
+    return `${shown.length > 48 ? `${shown.slice(0, 47)}…` : shown}${url.search ? ' ↗' : ''}`;
+  } catch {
+    return href;
+  }
+}
+
+/** the assistant's words: paragraphs as written, links short, a little markdown understood */
 function Words({ text }: { text: string }) {
-  const parts = text.split(URL_RE);
-  return (
-    <>
-      {parts.map((part, i) => (i % 2 === 1
-        ? <a key={i}
-             href={part}
-             target="_blank"
-             rel="noreferrer">{part}</a>
-        : <Fragment key={i}>{part}</Fragment>))}
-    </>
-  );
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const match of text.matchAll(MARK_RE)) {
+    if (match.index > at) parts.push(text.slice(at, match.index));
+    const [whole, label, labelled, bare, bold, code] = match;
+    const key = match.index;
+    if (labelled) {
+      parts.push(<a key={key}
+                    href={labelled}
+                    target="_blank"
+                    rel="noreferrer">{label}</a>);
+    } else if (bare) {
+      parts.push(<a key={key}
+                    href={bare}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={bare}>{shortLink(bare)}</a>);
+    } else if (bold) parts.push(<strong key={key}>{bold}</strong>);
+    else if (code) parts.push(<code key={key}>{code}</code>);
+    else parts.push(whole);
+    at = match.index + whole.length;
+  }
+  if (at < text.length) parts.push(text.slice(at));
+  return <>{parts}</>;
 }
 
 const ToolMark: Record<'running' | 'ok' | 'failed', ReactNode> = {
@@ -114,6 +142,8 @@ export interface IAssistantPanelProps {
 export function AssistantPanel({ onClose, onWorking }: IAssistantPanelProps) {
   const di = useDi(DI_CONTAINER_TOKEN);
   const workspace = useDiOptional(WORKSPACE_TOKEN);
+  const router = useDiOptional(ROUTER_TOKEN);
+  const route = useRoute();
   // the content module of THIS editor — where a changed draft is read again
   const reference = useComponent().reference;
   const contentId = fullServerModuleId({ namespace: reference.namespace, version: reference.version, name: 'content' });
@@ -151,6 +181,21 @@ export function AssistantPanel({ onClose, onWorking }: IAssistantPanelProps) {
     for (const session of holding) session.openPage(touched.name, touched.draftId, body.draft.doc, touched.kind);
   }, [contentId, di, workspace]);
 
+  /**
+   * A draft the assistant made, opened: as a tab where the editor is up, else by a move to the
+   * editor's page (Home and the lists have no tabs) — the way the pages list opens one
+   */
+  const openDraft = useCallback((doc: IOpenDoc): void => {
+    if (workspace) {
+      workspace.open(doc);
+      return;
+    }
+    if (!route || !router?.active) return;
+    const { pathname, version } = pathOfView(basePathOf(route.pattern ?? null, route.path ?? '/'), { view: 'editor', ...doc });
+    const query = new URLSearchParams(version).toString();
+    void router.navigate(query ? `${pathname}?${query}` : pathname);
+  }, [route, router, workspace]);
+
   const send = useCallback(async (text: string): Promise<void> => {
     const message = text.trim();
     if (!message || working) return;
@@ -183,7 +228,7 @@ export function AssistantPanel({ onClose, onWorking }: IAssistantPanelProps) {
           changed = true;
           const call = calls.get(event.id);
           const touched = call ? draftTouched(call.name, call.args, event.text) : null;
-          if (touched?.fresh) workspace?.open({ kind: touched.kind, page: touched.name, draftId: touched.draftId });
+          if (touched?.fresh) openDraft({ kind: touched.kind, page: touched.name, draftId: touched.draftId });
           else if (touched) void reload(touched);
         }
       }
@@ -201,7 +246,7 @@ export function AssistantPanel({ onClose, onWorking }: IAssistantPanelProps) {
         di.getByToken(SERVER_DATA_MANAGER).invalidate(['pages']);
       }
     }
-  }, [chat, di, reload, working, workspace]);
+  }, [chat, di, openDraft, reload, working]);
 
   const startOver = (): void => {
     if (working) return;
