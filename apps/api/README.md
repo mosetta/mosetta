@@ -42,17 +42,21 @@ claude mcp add --transport http mosetta https://api.mosetta.org/mcp --header "Au
 ```
 
 The tools work the way the editor does — a page is changed in a draft, shown by its preview link
-and published only when asked:
+and published only when asked. A change is one step of the draft's history: Undo in the workbench
+takes back an assistant's edit like any other.
+
 
 | tool | what it does |
 |---|---|
 | `list_sites` | the person's sites, their addresses and namespaces |
 | `list_pages` | pages (or prefabs) of a site: live revision, route, open drafts and their `seq` |
-| `read_page` | a live page, a published revision, or a draft (with its `seq`) |
+| `read_page` | a live page, a published revision, or a draft (with its `seq`) as an outline: a block a line, references shown with the words they lead to and where those are kept; `full` for the whole document |
+| `read_node` | one block whole, its references resolved |
 | `list_blocks` | blocks, page roots and prefabs the site may place, latest versions only |
 | `create_page` | a new page as its first draft, on the site's page root |
 | `create_draft` | a draft of an existing page, from its live (or another published) revision |
-| `save_draft` | replaces a draft's page; names the `seq` it read and is refused over a newer save |
+| `edit_draft` | changes a draft by operations on blocks by id (set a setting by path, insert, remove, move, meta, route), all or none; names the `seq` it read and is refused over a newer save |
+| `save_draft` | replaces a draft's page whole — for a new layout of a small page |
 | `publish_page` | makes a draft the live page |
 | `discard_draft` | throws a draft away |
 | `media_upload_url` | a signed address to PUT an image or a video to |

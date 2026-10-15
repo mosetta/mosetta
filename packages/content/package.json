@@ -11,6 +11,7 @@
     ".": "./src/content.ts",
     "./paths": "./src/paths.ts",
     "./policy": "./src/policy.ts",
+    "./editing": "./src/editing.ts",
     "./units": "./src/units.ts",
     "./articleLists": "./src/articleLists.ts",
     "./media": "./src/media.ts",
