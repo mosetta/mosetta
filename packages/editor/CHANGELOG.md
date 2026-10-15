@@ -1,5 +1,14 @@
 # @mosetta/editor
 
+## 0.0.21
+
+- Dictation is written out by the platform where it offers that: the microphone records until it
+  is pressed again (a clock shows how long), and the words appear a moment later — in whatever
+  language was spoken, a phrase in another one included, with no language to choose. Sending while
+  dictating sends what was said. Where the platform does not, the browser's own recognition stays.
+- The assistant's conversation shows what it looked at: the screenshots a tool took appear under
+  it, small, each opening whole.
+
 ## 0.0.20
 
 - Switching the dictation's language while dictating goes on in the new language at once — it

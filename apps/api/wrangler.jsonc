@@ -25,6 +25,10 @@
   "services": [
     { "binding": "PLATFORM", "service": "mosetta-platform" }
   ],
+  // Browser Rendering: the /mcp tools photograph pages (look_at_page)
+  "browser": {
+    "binding": "BROWSER"
+  },
   "vars": {
     "API_NAMESPACE": "mosetta-api",
     "PROJECTS_DOMAIN": "mosetta.app",
@@ -56,6 +60,9 @@
       "services": [
         { "binding": "PLATFORM", "service": "mosetta-platform-stage" }
       ],
+      "browser": {
+        "binding": "BROWSER"
+      },
       "vars": {
         "API_NAMESPACE": "mosetta-api",
         "PROJECTS_DOMAIN": "mosetta.dev",

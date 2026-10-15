@@ -115,16 +115,35 @@ function Item({ item }: { item: TChatItem }) {
                   data-test-id="assistant-reply"><Words text={item.text} /></div>;
     case 'tool':
       return (
-        <details className={`assistant__tool assistant__tool--${item.status}`}
-                 data-test-id="assistant-tool"
-                 data-tool={item.name}
-                 data-status={item.status}>
-          <summary>
-            <span className="assistant__tool-mark">{ToolMark[item.status]}</span>
-            <span className="assistant__tool-summary">{item.summary}</span>
-          </summary>
-          {item.result ? <pre className="assistant__tool-result">{item.result}</pre> : null}
-        </details>
+        <>
+          <details className={`assistant__tool assistant__tool--${item.status}`}
+                   data-test-id="assistant-tool"
+                   data-tool={item.name}
+                   data-status={item.status}>
+            <summary>
+              <span className="assistant__tool-mark">{ToolMark[item.status]}</span>
+              <span className="assistant__tool-summary">{item.summary}</span>
+            </summary>
+            {item.result ? <pre className="assistant__tool-result">{item.result}</pre> : null}
+          </details>
+          {/* what the assistant looked at, as it saw it */}
+          {item.pictures?.length ? (
+            <div className="assistant__pictures"
+                 data-test-id="assistant-pictures">
+              {item.pictures.map((picture) => (
+                <a key={picture.url}
+                   href={picture.url}
+                   target="_blank"
+                   rel="noreferrer"
+                   data-tooltip={picture.caption}>
+                  <img src={picture.url}
+                       alt={picture.caption}
+                       loading="lazy" />
+                </a>
+              ))}
+            </div>
+          ) : null}
+        </>
       );
     case 'error':
       return <div className="assistant__error"
@@ -188,6 +207,8 @@ export type TAssistantPlacement = 'bottom' | 'tree';
 
 export interface IAssistantPanelProps {
   readonly placement: TAssistantPlacement;
+  /** the platform writes dictation out (any language, no switch); else the browser recognizes it */
+  readonly transcription: boolean;
   readonly onClose: () => void;
   /** the workbench freezes while the assistant works */
   readonly onWorking: (working: boolean) => void;
@@ -195,7 +216,10 @@ export interface IAssistantPanelProps {
 
 const INPUT_HEIGHT_MAX = 168;
 
-export function AssistantPanel({ placement, onClose, onWorking }: IAssistantPanelProps) {
+/** a recording's length as a clock: 0:07, 1:42 */
+const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+
+export function AssistantPanel({ placement, transcription, onClose, onWorking }: IAssistantPanelProps) {
   const di = useDi(DI_CONTAINER_TOKEN);
   const workspace = useDiOptional(WORKSPACE_TOKEN);
   const router = useDiOptional(ROUTER_TOKEN);
@@ -213,7 +237,7 @@ export function AssistantPanel({ placement, onClose, onWorking }: IAssistantPane
   const abort = useRef<AbortController | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const dictation = useDictation(setDraft, () => draftRef.current);
+  const dictation = useDictation(setDraft, () => draftRef.current, transcription);
   useEffect(() => writeChat(chat), [chat]);
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight });
@@ -311,10 +335,11 @@ export function AssistantPanel({ placement, onClose, onWorking }: IAssistantPane
     };
   };
 
-  const send = useCallback(async (text: string): Promise<void> => {
-    const message = text.trim();
-    if (!message || working) return;
-    if (dictation.listening) dictation.toggle();
+  const send = useCallback(async (typed: string): Promise<void> => {
+    if (working) return;
+    // sent while dictating: what is being said goes with it
+    const message = (dictation.listening || dictation.busy ? await dictation.finish() : typed).trim();
+    if (!message) return;
     setDraft('');
     setFolded(false);
     setWorking(true);
@@ -433,7 +458,7 @@ export function AssistantPanel({ placement, onClose, onWorking }: IAssistantPane
                     ref={input}
                     value={draft}
                     rows={1}
-                    placeholder={working ? 'The assistant is working…' : dictation.listening ? 'Listening…' : 'What should change on the site?'}
+                    placeholder={working ? 'The assistant is working…' : dictation.listening ? 'Listening…' : dictation.busy ? 'Writing down what you said…' : 'What should change on the site?'}
                     disabled={working}
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => {
@@ -445,18 +470,27 @@ export function AssistantPanel({ placement, onClose, onWorking }: IAssistantPane
           <div className="assistant__actions">
             {dictation.supported && !working ? (
               <>
-                <button type="button"
-                        className="assistant__lang"
-                        data-test-id="assistant-dictation-lang"
-                        data-tooltip="The language you dictate in"
-                        onClick={dictation.nextLang}>{dictation.lang.split('-')[0].toUpperCase()}</button>
+                {dictation.listening && !dictation.lang ? (
+                  <span className="assistant__clock"
+                        data-test-id="assistant-dictation-clock">{clock(dictation.seconds)}</span>
+                ) : null}
+                {dictation.lang ? (
+                  <button type="button"
+                          className="assistant__lang"
+                          data-test-id="assistant-dictation-lang"
+                          data-tooltip="The language you dictate in"
+                          onClick={dictation.nextLang}>{dictation.lang.split('-')[0].toUpperCase()}</button>
+                ) : null}
                 <button type="button"
                         className={`assistant__icon${dictation.listening ? ' assistant__icon--on' : ''}`}
                         data-test-id="assistant-dictate"
+                        data-busy={dictation.busy || undefined}
                         aria-pressed={dictation.listening}
-                        aria-label={dictation.listening ? 'Stop dictating' : 'Dictate'}
-                        data-tooltip={dictation.listening ? 'Stop dictating' : 'Dictate — speak, the words appear here'}
-                        onClick={dictation.toggle}>{MicIcon}</button>
+                        aria-label={dictation.listening ? 'Stop dictating' : dictation.busy ? 'Writing down what you said' : 'Dictate'}
+                        data-tooltip={dictation.listening ? 'Stop — the words appear in a moment'
+                          : dictation.lang ? 'Dictate — speak, the words appear here' : 'Dictate in any language — press again when done'}
+                        disabled={dictation.busy}
+                        onClick={dictation.toggle}>{dictation.busy ? <span className="assistant__spinner" /> : MicIcon}</button>
               </>
             ) : null}
             {working ? (
@@ -471,7 +505,7 @@ export function AssistantPanel({ placement, onClose, onWorking }: IAssistantPane
                       className="assistant__icon assistant__icon--send"
                       data-test-id="assistant-send"
                       aria-label="Send"
-                      disabled={!draft.trim()}>{SendIcon}</button>
+                      disabled={!draft.trim() && !dictation.listening && !dictation.busy}>{SendIcon}</button>
             )}
           </div>
         </div>

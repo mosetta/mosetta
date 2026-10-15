@@ -13,7 +13,7 @@ import {
   touchedNodes,
   withUserMessage,
 } from '../../editor/modules/workbench/assistantChat';
-import { dictationLanguages } from '../../editor/modules/workbench/dictation';
+import { dictationLanguages, withSaid } from '../../editor/modules/workbench/dictation';
 import type { IChatState, TChatEvent } from '../../editor/modules/workbench/assistantChat';
 
 const stream = (text: string): ReadableStream<Uint8Array> => new ReadableStream({
@@ -65,6 +65,19 @@ describe('the assistant\'s conversation', () => {
     expect(changesContent('publish_page')).toBe(true);
     expect(changesContent('read_node')).toBe(false);
     expect(toolSummary('read_node', { name: 'home', node: 'pp-title' })).toBe('read node home · pp-title');
+    expect(toolSummary('look_at_page', { url: 'https://www.fluencypal.com/blog/present-perfect-vs-past-simple?utm=1', device: 'mobile' }))
+      .toBe('look at page www.fluencypal.com/blog/present-perfect-vs-past-simple · mobile');
+  });
+
+  it('what a tool showed the assistant stays with the tool, to be seen in the conversation', () => {
+    const pictures = [{ url: 'https://cdn.example/1.jpg', caption: 'the first screen (desktop, 1280×800)' }];
+    const state = [
+      { type: 'tool', id: 'c1', name: 'look_at_page', args: { url: 'https://x.example/' } },
+      { type: 'tool_result', id: 'c1', name: 'look_at_page', ok: true, text: '{…}', pictures },
+      { type: 'message', message: { role: 'user' } },
+    ].reduce<IChatState>((s, e) => chatReduce(s, e as TChatEvent), EMPTY_CHAT);
+    expect(state.items).toEqual([{ kind: 'tool', id: 'c1', name: 'look_at_page', summary: 'look at page x.example', status: 'ok', result: '{…}', pictures }]);
+    expect(state.history, 'the pictures the model saw are kept for the next message').toHaveLength(1);
   });
 
   it('the block to select: the one a tool is about to touch, then the one an edit touched and still has', () => {
@@ -81,5 +94,11 @@ describe('dictation', () => {
     expect(dictationLanguages(['en-US', 'en', 'ru-RU', 'ru'])).toEqual(['en-US', 'ru-RU']);
     expect(dictationLanguages(['de'])).toEqual(['de']);
     expect(dictationLanguages([])).toEqual(['en-US']);
+  });
+
+  it('what was said goes after what was typed, one space between', () => {
+    expect(withSaid('Make the title  ', 'bigger.')).toBe('Make the title bigger.');
+    expect(withSaid('', 'Сделай заголовок крупнее')).toBe('Сделай заголовок крупнее');
+    expect(withSaid('typed', '')).toBe('typed');
   });
 });

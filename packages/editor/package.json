@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/editor",
-  "version": "0.0.20",
+  "version": "0.0.21",
   "license": "MIT",
   "description": "mosetta visual editor distributive: palette, page tree, inspector, isolated draft preview and the content API behind them.",
   "repository": {

@@ -19,6 +19,10 @@
   "ai": {
     "binding": "AI"
   },
+  // Browser Rendering: the workbench's assistant photographs pages (its look_at_page tool)
+  "browser": {
+    "binding": "BROWSER"
+  },
   "d1_databases": [
     {
       "binding": "PLATFORM_DB",
@@ -62,6 +66,9 @@
       ],
       "ai": {
         "binding": "AI"
+      },
+      "browser": {
+        "binding": "BROWSER"
       },
       "d1_databases": [
         {

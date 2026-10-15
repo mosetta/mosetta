@@ -21,6 +21,8 @@ export interface IProjectInfo {
   readonly disabledDistributions: readonly string[];
   /** the platform's assistant is there for this site (`/__mosetta__/assistant`) */
   readonly assistant: boolean;
+  /** the platform writes dictation out (`/__mosetta__/transcribe`) */
+  readonly transcription: boolean;
   /** the description came from the platform (false: made up from the address bar) */
   readonly described: boolean;
 }
@@ -34,6 +36,7 @@ const fromLocation = (): IProjectInfo => ({
   platformOrigin: null,
   disabledDistributions: [],
   assistant: false,
+  transcription: false,
   described: false,
 });
 
@@ -56,6 +59,7 @@ export function useProjectInfo(): IProjectInfo {
           platformOrigin: typeof body.platformOrigin === 'string' ? body.platformOrigin : null,
           disabledDistributions: Array.isArray(body.disabledDistributions) ? body.disabledDistributions.filter((n): n is string => typeof n === 'string') : [],
           assistant: body.assistant === true,
+          transcription: body.transcription === true,
           described: true,
         });
       })

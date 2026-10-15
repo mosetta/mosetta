@@ -6,10 +6,16 @@ import type { ContentKind } from '@mosetta/content';
 
 export const ASSISTANT_PATH = '/__mosetta__/assistant';
 
+/** a picture a tool showed the assistant (a screenshot): its address and what it is */
+export interface IPicture {
+  readonly url: string;
+  readonly caption: string;
+}
+
 export type TChatItem
   = | { readonly kind: 'user'; readonly text: string }
   | { readonly kind: 'assistant'; readonly text: string }
-  | { readonly kind: 'tool'; readonly id: string; readonly name: string; readonly summary: string; readonly status: 'running' | 'ok' | 'failed'; readonly result?: string }
+  | { readonly kind: 'tool'; readonly id: string; readonly name: string; readonly summary: string; readonly status: 'running' | 'ok' | 'failed'; readonly result?: string; readonly pictures?: readonly IPicture[] }
   | { readonly kind: 'error'; readonly text: string };
 
 export interface IChatState {
@@ -26,16 +32,28 @@ export type TChatEvent
   = | { readonly type: 'message'; readonly message: { readonly role: string } }
   | { readonly type: 'text'; readonly delta: string }
   | { readonly type: 'tool'; readonly id: string; readonly name: string; readonly args: unknown }
-  | { readonly type: 'tool_result'; readonly id: string; readonly name: string; readonly ok: boolean; readonly text: string }
+  | { readonly type: 'tool_result'; readonly id: string; readonly name: string; readonly ok: boolean; readonly text: string; readonly pictures?: readonly IPicture[] }
   | { readonly type: 'done'; readonly usage: { readonly cost?: number } }
   | { readonly type: 'error'; readonly message: string };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** an address in a few words: its host and path */
+function shortUrl(href: string): string {
+  try {
+    const url = new URL(href);
+    const shown = `${url.host}${url.pathname === '/' ? '' : url.pathname}`;
+    return shown.length > 60 ? `${shown.slice(0, 59)}…` : shown;
+  } catch {
+    return href.slice(0, 60);
+  }
+}
+
 /** a tool call in a few words: what it acts on */
 export function toolSummary(name: string, args: unknown): string {
   const a = isObject(args) ? args : {};
-  const what = [a.name, a.node, a.pattern].filter((part): part is string => typeof part === 'string').join(' · ');
+  const what = [typeof a.url === 'string' ? shortUrl(a.url) : null, a.name, a.node, a.pattern, a.device === 'mobile' ? 'mobile' : null]
+    .filter((part): part is string => typeof part === 'string').join(' · ');
   const ops = Array.isArray(a.ops) ? ` — ${a.ops.length} ${a.ops.length === 1 ? 'change' : 'changes'}` : '';
   return `${name.replace(/_/g, ' ')}${what ? ` ${what}` : ''}${ops}`;
 }
@@ -55,7 +73,9 @@ export function chatReduce(state: IChatState, event: TChatEvent): IChatState {
     case 'tool_result':
       return {
         ...state,
-        items: state.items.map((item) => (item.kind === 'tool' && item.id === event.id ? { ...item, status: event.ok ? 'ok' : 'failed', result: event.text } : item)),
+        items: state.items.map((item) => (item.kind === 'tool' && item.id === event.id
+          ? { ...item, status: event.ok ? 'ok' : 'failed', result: event.text, ...(event.pictures?.length ? { pictures: event.pictures } : {}) }
+          : item)),
       };
     case 'done':
       return { ...state, cost: state.cost + (typeof event.usage.cost === 'number' ? event.usage.cost : 0) };

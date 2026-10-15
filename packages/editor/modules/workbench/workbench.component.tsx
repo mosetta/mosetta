@@ -447,6 +447,7 @@ function Shell() {
             ) : null}
             {/* an island over the page: over the tree in the editor, at the bottom elsewhere */}
             {project.assistant && assistantOpen ? <AssistantPanel placement={editor ? 'tree' : 'bottom'}
+                                                                  transcription={project.transcription}
                                                                   onClose={closeAssistant}
                                                                   onWorking={setAssistantWorking} /> : null}
           </main>
