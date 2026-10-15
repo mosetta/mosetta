@@ -17,6 +17,7 @@
       "@mosetta/runtime",
       "@mosetta/server",
       "@mosetta/server-action",
+      "@mosetta/settings",
       "@mosetta/tar",
       "@mosetta/tenancy",
       "@mosetta/ui"

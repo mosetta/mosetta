@@ -1,0 +1,3 @@
+{
+  "extends": "@mosetta/core/tsconfig.base.json"
+}
