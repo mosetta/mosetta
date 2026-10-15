@@ -36,8 +36,11 @@
   "env": {
     "stage": {
       "name": "mosetta-api-stage",
+      // routes on proxied records, not Custom Domains: a custom domain's certificate also names
+      // the bare domain, and a browser reusing such a connection for another host of the zone
+      // gets Cloudflare's 403 — a route is reachable on any connection of the zone
       "routes": [
-        { "pattern": "api.mosetta.dev", "custom_domain": true }
+        { "pattern": "api.mosetta.dev/*", "zone_name": "mosetta.dev" }
       ],
       "worker_loaders": [
         { "binding": "LOADER" }

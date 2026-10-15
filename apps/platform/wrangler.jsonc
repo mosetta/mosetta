@@ -39,19 +39,22 @@
     "enabled": true
   },
   // STAGE (ADR-0054): the same Worker on the test domain — its own registry, stores and keys,
-  // closed to a list of client addresses (secret ALLOWED_IPS). No wildcard route: a route outranks
-  // a Custom Domain, and auth/the cabinet live on the same domain — every stage project is a
-  // Custom Domain of its own (a new one is a line here and a deploy). Secrets as above, plus
-  // ALLOWED_IPS. Deploy: `wrangler deploy --env stage`.
+  // closed to a list of client addresses (secret ALLOWED_IPS). No wildcard route: auth, the cabinet
+  // and the code live on the same domain — every stage project is a route of its own (a new one is
+  // a line here, a deploy and a proxied record `AAAA 100::`). Secrets as above, plus ALLOWED_IPS.
+  // Deploy: `wrangler deploy --env stage`.
   "env": {
     "stage": {
       "name": "mosetta-platform-stage",
+      // routes on proxied records, not Custom Domains: a custom domain's certificate also names
+      // the bare domain, and a browser reusing such a connection for another host of the zone
+      // gets Cloudflare's 403 — a route is reachable on any connection of the zone
       "routes": [
-        { "pattern": "fluencypal.mosetta.dev", "custom_domain": true },
-        { "pattern": "template.mosetta.dev", "custom_domain": true },
-        { "pattern": "sandbox.mosetta.dev", "custom_domain": true },
+        { "pattern": "fluencypal.mosetta.dev/*", "zone_name": "mosetta.dev" },
+        { "pattern": "template.mosetta.dev/*", "zone_name": "mosetta.dev" },
+        { "pattern": "sandbox.mosetta.dev/*", "zone_name": "mosetta.dev" },
         // the load lab (tools/stage/lab): generated blocks, pages as large as an experiment needs
-        { "pattern": "lab.mosetta.dev", "custom_domain": true }
+        { "pattern": "lab.mosetta.dev/*", "zone_name": "mosetta.dev" }
       ],
       "worker_loaders": [
         { "binding": "LOADER" }
