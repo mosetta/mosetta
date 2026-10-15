@@ -69,6 +69,31 @@ describe('server-action write path (stage 3/4)', () => {
       .toEqual({ ...page, seq: 1, createdAt: stored.createdAt, title: stored.title });
   });
 
+  // the project's secrets on dev: .mosetta/secrets.json, the narrowest scope naming a value, read anew on every ask
+  it('a module asks the project\'s dev secrets by name: the narrowest scope wins, an edit is seen at once', async () => {
+    const file = path.join(root, '.mosetta', 'secrets.json');
+    const peek = async (name) => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/server-action/_ns_sa_t_server_n_vault_v_0_0_1/peek`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      return res.status === 200 ? (await res.json()).value : `${res.status} ${(await res.json()).error?.message}`;
+    };
+    try {
+      expect(await peek('D1_TOKEN'), 'no file: nothing set').toBeNull();
+      fs.writeFileSync(file, JSON.stringify({ '/': { D1_TOKEN: 'wide', MAIL_FROM: 'hello@sa.test' }, '/sa/vault': { D1_TOKEN: 'mine' }, '/sa/store': { D1_TOKEN: 'another module' } }));
+      expect(await peek('D1_TOKEN')).toBe('mine');
+      expect(await peek('MAIL_FROM')).toBe('hello@sa.test');
+      expect(await peek('NOTHING')).toBeNull();
+      fs.writeFileSync(file, JSON.stringify({ '/sa': { D1_TOKEN: 'edited' } }));
+      expect(await peek('D1_TOKEN'), 'read anew').toBe('edited');
+      expect(await peek('lower'), 'a name a secret may not have').toMatch(/^500 .*UPPER_SNAKE_CASE/);
+    } finally {
+      fs.rmSync(file, { force: true });
+    }
+  });
+
   // 3) SECURITY: a module that did NOT opt into a transport is DENIED write access — the framework blesses none
   it('security: non-opted-in module is denied write, nothing lands on disk', async () => {
     const rogue = await fetch(`http://127.0.0.1:${port}/api/server-action/_ns_sa_t_server_n_rogue_v_0_0_1/rogueWrite`, {

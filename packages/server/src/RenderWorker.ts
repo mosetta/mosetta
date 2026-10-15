@@ -332,6 +332,28 @@ function grantedEnv(iso: IIsolateInstruction, registry: readonly IProvider[], gr
   return { ...data, ...bindings };
 }
 
+/**
+ * The host's grant of the project's SECRETS to one server module (ADR-0068): an RPC stub answering
+ * `get(name)` with the value of the narrowest scope naming it for that module. Server actions only —
+ * a site or a preview runs every block of a page in one context, where a value would be anybody's.
+ */
+export type TSecretsGrant = (module: { readonly namespace: string; readonly name: string }) => unknown;
+
+/** what the host grants isolates: its stores (every isolate, by kind) and its secrets (server actions only) */
+interface IGrants {
+  readonly store: TCapabilityGrant;
+  readonly secrets: TSecretsGrant | null;
+}
+
+const SERVER_MODULE_ID_RE = /^_ns_(.+?)_t_server_n_([A-Za-z0-9]+)_v_[A-Za-z0-9_]+$/;
+
+/** the secrets capability of a server action's isolate — none for any other isolate, or without a grant */
+function secretsEnv(iso: IIsolateInstruction, secrets: TSecretsGrant | null): Record<string, unknown> {
+  if (!secrets || !iso.cacheId.startsWith('sa:')) return {};
+  const module = SERVER_MODULE_ID_RE.exec(iso.cacheId.slice('sa:'.length));
+  return module ? { SECRETS: secrets({ namespace: module[1], name: module[2] }) } : {};
+}
+
 export class RenderWorker {
   private readonly fetchImpl: typeof fetch;
 
@@ -440,9 +462,14 @@ export class RenderWorker {
    * `ctx.waitUntil`): keeping a render at the edge reads its whole body, which the answer streams.
    * Without it (node, tests) the work just runs on.
    */
-  async fetch(request: Request, _env?: IRenderEnv, grant?: TCapabilityGrant, waitUntil?: (work: Promise<unknown>) => void): Promise<Response> {
+  /**
+   * `secrets` — the host's grant of the project's secrets to a server module (an RPC stub per
+   * module). Without it an action's isolate has none: asking for one fails, saying so.
+   */
+  async fetch(request: Request, _env?: IRenderEnv, grant?: TCapabilityGrant, waitUntil?: (work: Promise<unknown>) => void, secrets?: TSecretsGrant): Promise<Response> {
     const timing = new ServerTiming();
-    const answer = outward(await this.serve(request, grant, timing, waitUntil ?? ((work) => void work)));
+    const grants: IGrants = { store: grant ?? ((g) => new StoreCapabilityCore(g, this.fetchImpl)), secrets: secrets ?? null };
+    const answer = outward(await this.serve(request, grants, timing, waitUntil ?? ((work) => void work)));
     // no answer may be kept by a browser longer than the bound — whatever the isolate said
     const bounded = withBoundedBrowserCaching(answer);
     if (bounded !== answer) {
@@ -451,8 +478,7 @@ export class RenderWorker {
     return withServerTiming(bounded, timing);
   }
 
-  private async serve(request: Request, grant: TCapabilityGrant | undefined, timing: ServerTiming, waitUntil: (work: Promise<unknown>) => void): Promise<Response> {
-    const granting: TCapabilityGrant = grant ?? ((g) => new StoreCapabilityCore(g, this.fetchImpl));
+  private async serve(request: Request, grants: IGrants, timing: ServerTiming, waitUntil: (work: Promise<unknown>) => void): Promise<Response> {
     const { pathname } = new URL(request.url);
     // socket readiness — answered by the runner itself (the code may not even be fetchable yet)
     if (pathname === '/__mosetta_ping__') return new Response(null, { status: 204 });
@@ -578,7 +604,7 @@ export class RenderWorker {
       if (moved) return moved;
     }
 
-    let answer = await this.runLearning(iso, replay, engine ? { engine } : {}, resolver, selector, epoch, registry, granting, timing);
+    let answer = await this.runLearning(iso, replay, engine ? { engine } : {}, resolver, selector, epoch, registry, grants, timing);
     if (engine === null && isSiteIsolate(iso) && answer.headers.has(SITE_ENGINE_HEADER)) {
       const word = answer.headers.get(SITE_ENGINE_HEADER) ?? '';
       await answer.body?.cancel();
@@ -587,7 +613,7 @@ export class RenderWorker {
       if (cacheKey && isEngineId(word)) waitUntil(this.htmlCache!.put(cacheKey, handOverRecord(word)).catch(() => undefined));
       const moved = await moveTo(word);
       if (moved) return moved;
-      answer = await this.runLearning(iso, replay, { engine }, resolver, selector, epoch, registry, granting, timing);
+      answer = await this.runLearning(iso, replay, { engine }, resolver, selector, epoch, registry, grants, timing);
       if (answer.headers.has(SITE_ENGINE_HEADER)) return text(502, 'mosetta runner: engine hand-over limit (1) exceeded');
     }
     // kept at the edge: a whole page as published — not a degraded render (a fallback, a missing
@@ -622,12 +648,12 @@ export class RenderWorker {
     selector: string,
     epoch: string,
     registry: readonly IProvider[],
-    granting: TCapabilityGrant,
+    grants: IGrants,
     timing: ServerTiming,
   ): Promise<Response> {
     const learnedKey = isSiteIsolate(iso) ? `${this.scope}|${selector}:${epoch}:${siteOf(iso.cacheId)}` : null;
     const learnedNow = learnedKey ? await this.learnedModules(learnedKey, resolver, epoch, selector) : null;
-    const first = await this.runIsolate(iso, replay(flags), resolver, selector, epoch, registry, granting, learnedNow?.modules ?? null, timing, learnedNow?.key ?? null);
+    const first = await this.runIsolate(iso, replay(flags), resolver, selector, epoch, registry, grants, learnedNow?.modules ?? null, timing, learnedNow?.key ?? null);
     if (learnedKey && first.headers.has(RECOMPOSE_REFS_HEADER)) {
       let ids: string[];
       try {
@@ -641,7 +667,7 @@ export class RenderWorker {
       if (this.learned.size > ARTIFACT_LRU) this.learned.delete(this.learned.keys().next().value!);
       const grown = await this.learnedModules(learnedKey, resolver, epoch, selector);
       timing.add('recompose', 0, `learned=${grown?.ids.length ?? 0}`);
-      const second = await this.runIsolate(iso, replay({ ...flags, recomposed: true }), resolver, selector, epoch, registry, granting, grown?.modules ?? null, timing, grown?.key ?? null);
+      const second = await this.runIsolate(iso, replay({ ...flags, recomposed: true }), resolver, selector, epoch, registry, grants, grown?.modules ?? null, timing, grown?.key ?? null);
       if (second.headers.has(RECOMPOSE_REFS_HEADER) || second.headers.has(RECOMPOSE_HEADER)) {
         return text(502, 'mosetta runner: recompose hop limit (1) exceeded');
       }
@@ -661,7 +687,7 @@ export class RenderWorker {
     } catch (e) {
       return text(502, `mosetta runner: bad recompose payload (${msg(e)})`);
     }
-    const second = await this.runIsolate(iso, replay({ ...flags, recomposed: true }), resolver, selector, epoch, registry, granting, extra, timing);
+    const second = await this.runIsolate(iso, replay({ ...flags, recomposed: true }), resolver, selector, epoch, registry, grants, extra, timing);
     if (second.headers.has(RECOMPOSE_HEADER)) {
       return text(502, 'mosetta runner: recompose hop limit (1) exceeded');
     }
@@ -980,7 +1006,7 @@ export class RenderWorker {
     selector: string,
     epoch: string,
     registry: readonly IProvider[],
-    grant: TCapabilityGrant,
+    grants: IGrants,
     extraModules: Record<string, TWorkerModule> | null = null,
     timing: ServerTiming | null = null,
     // a name for the extra modules when they are KNOWN by their ids (what a site learned): the
@@ -1064,7 +1090,8 @@ export class RenderWorker {
         mainModule: 'index.js',
         modules: composedModules,
         env: {
-          ...grantedEnv(iso, registry, grant, this.actionGrants),
+          ...grantedEnv(iso, registry, grants.store, this.actionGrants),
+          ...secretsEnv(iso, grants.secrets),
           // a site knows its own map (what a page lacks is asked for by reference) and its engine
           // (a page of another root's facet is handed over)
           ...(site ? {

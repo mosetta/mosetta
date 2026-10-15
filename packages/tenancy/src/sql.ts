@@ -155,8 +155,9 @@ export class SqlRegistry implements IProjectRegistry {
   }
 
   async remove(id: string): Promise<boolean> {
-    const [, project] = await this.db.batch([
+    const [, , project] = await this.db.batch([
       this.db.prepare('DELETE FROM members WHERE project_id = ?').bind(id),
+      this.db.prepare('DELETE FROM project_secrets WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM projects WHERE id = ?').bind(id),
     ]);
     return changed(project) > 0;

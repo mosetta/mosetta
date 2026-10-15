@@ -3,13 +3,14 @@
 // compact and leads here; a new setting is a new tab, not a longer card. Client-rendered like the
 // list: the answer depends on the person's session (the same /__mosetta__/projects).
 //
-// The tabs a person sees are the ones that apply: the distributions are a shared site's owner's to
-// choose (a dedicated site has its own code); the own-domain rules are anyone's to read.
+// The tabs a person sees are the ones that apply: the distributions and the secrets are a shared
+// site's owner's (a dedicated site has its own code and keys); the own-domain rules are anyone's to read.
 import type { ReactNode } from 'react';
 import { defineComponentModule, Link, useRouteParam } from '@mosetta/react';
 import { Mosaic } from '@mosetta/ui';
 import { DistributionSettings, DomainSettings, ICONS, settingsPath, SignIn, STATUS_LABEL, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount, IDistribution, IProject } from '../projects/cabinet';
+import { SecretsSettings } from './secrets';
 import '../projects/projects.styles.css';
 import './site.styles.css';
 
@@ -27,6 +28,12 @@ function tabsOf(site: IProject, distributions: readonly IDistribution[], onAccou
       render: () => <DistributionSettings site={site}
                                           distributions={distributions}
                                           onAccount={onAccount} />,
+    }] : []),
+    ...(site.secrets ? [{
+      id: 'secrets',
+      title: 'Secrets',
+      render: () => <SecretsSettings site={site}
+                                     distributions={distributions} />,
     }] : []),
     {
       id: 'domain',

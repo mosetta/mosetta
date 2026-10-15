@@ -26,6 +26,34 @@ export const PROVIDER_ORIGIN_TOKEN = new SingleDiToken<string>('PROVIDER_ORIGIN_
 // the store allows it; per-module grants are the next layer (ADR-0046).
 export const PROVIDERS_TOKEN = new SingleDiToken<readonly IProvider[]>('PROVIDERS_TOKEN');
 
+// The project's SECRETS and plain settings, asked for by name — a database token, a mail key, a
+// sender address. The host grants the isolate a capability (an RPC stub, `SECRETS` in its env) that
+// answers with the value of the narrowest scope naming it for THIS module: `/` (the whole project),
+// `/<namespace>`, `/<namespace>/<module>`. No value sits in the env, and a module sees only what it
+// asked for. Where the host grants none, `get` throws — saying so, never a silent null.
+export interface ISecrets {
+  /** the value set for `name` (UPPER_SNAKE_CASE), or null when none is */
+  get(name: string): Promise<string | null>;
+}
+
+export const SECRETS_TOKEN = new SingleDiToken<ISecrets>('SECRETS_TOKEN');
+
+// The REQUEST an action answers: its address and headers — what the input does not carry, such as
+// the caller's address (`cf-connecting-ip` on Cloudflare) or the page it came from (`referer`). Its
+// body is the action's input, already read.
+export const REQUEST_TOKEN = new SingleDiToken<Request>('REQUEST_TOKEN');
+
+const NO_SECRETS: ISecrets = {
+  get: (name) => Promise.reject(new Error(`no secrets here: the host runs this module without them (asked for ${name})`)),
+};
+
+/** the env's secrets capability, or the refusal when the host granted none */
+function secretsOf(binding: unknown): ISecrets {
+  const get = (binding as { get?: unknown } | null | undefined)?.get;
+  if (typeof get !== 'function') return NO_SECRETS;
+  return { get: (name) => (binding as ISecrets).get(name) };
+}
+
 // @mosetta/server-action / server — how a coder authors a server-action module. Bundled into a
 // self-contained Web-API monolith and executed in a Worker Loader isolate. DI + decorators
 // are kept (the `@mosetta/di` container is Web-clean — explicit-token injection, no reflect-metadata).
@@ -70,6 +98,8 @@ export interface IServerModuleDefinition {
 export interface IServerActionIsolateEnv {
   readonly PROVIDER_ORIGIN?: string;
   readonly PROVIDERS?: unknown;
+  /** the host's secrets capability for this module (see SECRETS_TOKEN) */
+  readonly SECRETS?: unknown;
 }
 
 // what the monolith exports and the transport glue calls (same shape as a router module:
@@ -115,6 +145,8 @@ export function defineServerActionsModule({ services }: IServerModuleDefinition)
         di.registerValueOfToken(PROVIDERS_TOKEN, parseProviders(env?.PROVIDERS, env as Record<string, unknown> | undefined));
         // the caller: what the trust boundary verified and handed in (null when nobody signed in)
         di.registerValueOfToken(CALLER_TOKEN, parseCaller(request.headers.get(IDENTITY_HEADER)));
+        di.registerValueOfToken(SECRETS_TOKEN, secretsOf(env?.SECRETS));
+        di.registerValueOfToken(REQUEST_TOKEN, request);
 
         let action: AnyAction;
         try {

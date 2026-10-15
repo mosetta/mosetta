@@ -22,6 +22,10 @@ export interface IProject {
   readonly disabledDistributions?: readonly string[];
   /** the person may remove it — its owner, a shared site, not the template */
   readonly removable?: boolean;
+  /** the namespace of its own code */
+  readonly namespace?: string;
+  /** the person sets its secrets — its owner, a shared site, on a platform that keeps them */
+  readonly secrets?: boolean;
 }
 
 /** a distribution of the platform — what a site's owner connects or disconnects */

@@ -253,6 +253,38 @@ describe('the runner', () => {
     }
   });
 
+  it('the project\'s secrets reach an action only — a capability for its own module, asked by name', async () => {
+    const asked = [];
+    const secrets = (module) => ({
+      get: (name) => {
+        asked.push(`${module.namespace}/${module.name}:${name}`);
+        return Promise.resolve(name === 'KEY' ? 'value' : null);
+      },
+    });
+    const seen = fakeLoader();
+    const granted = new RenderWorker(seen, origin);
+    const probe = state.probe;
+    state.probe = `export default {
+      async fetch(request, env) {
+        return new Response(JSON.stringify({ value: env.SECRETS ? await env.SECRETS.get('KEY') : 'no secrets' }));
+      },
+    };`;
+    try {
+      const res = await granted.fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, { method: 'POST' }), undefined, undefined, undefined, secrets);
+      expect(await res.json()).toEqual({ value: 'value' });
+      expect(asked, 'granted for the module the action is').toEqual(['x/probe:KEY']);
+      await granted.fetch(new Request('http://render:3000/grants'), undefined, undefined, undefined, secrets);
+      await granted.fetch(new Request('http://render:3000/grants?previewToken=home.draft-one1'), undefined, undefined, undefined, secrets);
+      const others = [...seen.envs].filter(([name]) => !name.includes(':sa:'));
+      expect(others.length, 'a site and its preview composed').toBeGreaterThanOrEqual(2);
+      for (const [name, env] of others) expect(env.SECRETS, `${name}: a page's isolate gets none`).toBeUndefined();
+      const plain = await new RenderWorker(fakeLoader(), origin).fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, { method: 'POST' }));
+      expect(await plain.json(), 'the runner without the grant offers none').toEqual({ value: 'no secrets' });
+    } finally {
+      state.probe = probe;
+    }
+  });
+
   it('a preview goes to the site\'s preview twin', async () => {
     expect(await (await call('/x?previewToken=home.draft-one1')).text()).toBe(`echo:${MAIN_ENGINE}:preview:none:hello:/x:`);
     expect(sites(loader.log).some((n) => n.includes(`:site-preview:${MAIN_ENGINE}:`))).toBe(true);

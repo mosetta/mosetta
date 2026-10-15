@@ -4,6 +4,7 @@ import type { IContentEnv } from './devContent';
 import type { IRenderEnv } from './types';
 import { parseProviders, providersFromSingleOrigin, verifyPresigned, verifyRequest } from '@mosetta/provider';
 import { grantThrough, useCapabilityFetch } from './storeCapability';
+import { devSecretsThrough } from './devSecrets';
 import type { IHostContext } from './storeCapability';
 import type { IProvider } from '@mosetta/provider';
 import { MEDIA_PREFIX } from '@mosetta/content/media';
@@ -447,6 +448,8 @@ function localFetch(): typeof fetch {
 
 // the store capability every isolate reaches its stores through — offered via ctx.exports
 export { StoreCapability } from './storeCapability';
+// the project's dev secrets (`.mosetta/secrets.json`) a server module asks for — the stub behind its `SECRETS`
+export { DevSecrets } from './devSecrets';
 // …and it reaches our own origin the way the runner does: from disk, no loopback socket
 useCapabilityFetch(localFetch());
 
@@ -542,6 +545,6 @@ export default {
         ? new RenderWorker(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '', localFetch(), registryOf(env).providers)
         : RenderWorker.fromEnv(env);
     }
-    return worker.fetch(request, env, grantThrough(ctx));
+    return worker.fetch(request, env, grantThrough(ctx), undefined, devSecretsThrough(ctx));
   },
 };

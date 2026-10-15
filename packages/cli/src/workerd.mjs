@@ -49,7 +49,8 @@ export function writeWorkerdConfig({
     (name = "pages", disk = (path = ${JSON.stringify(`${contentRoot ?? appRoot}/pages`)}, writable = true)),
     (name = "prefabs", disk = (path = ${JSON.stringify(`${contentRoot ?? appRoot}/prefabs`)}, writable = true)),
     (name = "media", disk = (path = ${JSON.stringify(`${contentRoot ?? appRoot}/media`)}, writable = true)),
-    (name = "app", disk = (path = ${JSON.stringify(appRoot)}, writable = false)),` : '')
+    (name = "app", disk = (path = ${JSON.stringify(appRoot)}, writable = false)),
+    (name = "secrets", disk = (path = ${JSON.stringify(path.join(appRoot, '.mosetta'))}, writable = false)),` : '')
     : '';
   const devBindings = staticDir
     ? `
@@ -58,7 +59,9 @@ export function writeWorkerdConfig({
     (name = "PAGES", service = "pages"),
     (name = "PREFABS", service = "prefabs"),
     (name = "MEDIA", service = "media"),
-    (name = "APP", service = "app"),` : '')
+    (name = "APP", service = "app"),
+    # the project's dev secrets: .mosetta/secrets.json, read by the DevSecrets entrypoint only
+    (name = "DEV_SECRETS", service = "secrets"),` : '')
     : '';
 
   const capnp = `using Workerd = import "/workerd/workerd.capnp";
