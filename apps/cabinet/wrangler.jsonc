@@ -26,6 +26,11 @@
       "migrations_dir": "../../packages/tenancy/migrations"
     }
   ],
+  // the root key projects' secrets are sealed under (ADR-0068) — Secrets Store, never read back;
+  // the cabinet seals what a site's owner sets
+  "secrets_store_secrets": [
+    { "binding": "SECRETS_KEK", "store_id": "71ce0ca28d5440a4af5d94a373af8fef", "secret_name": "mosetta-secrets-kek" }
+  ],
   "vars": {
     "PUBLIC_ORIGIN": "https://mosetta.org",
     "EDIT_PAGES": "/workbench",
@@ -65,6 +70,9 @@
           "database_id": "544f4c16-e0f9-4d06-a0ed-a0afae7f7296",
           "migrations_dir": "../../packages/tenancy/migrations"
         }
+      ],
+      "secrets_store_secrets": [
+        { "binding": "SECRETS_KEK", "store_id": "71ce0ca28d5440a4af5d94a373af8fef", "secret_name": "mosetta-secrets-kek-stage" }
       ],
       "vars": {
         "PUBLIC_ORIGIN": "https://mosetta.dev",

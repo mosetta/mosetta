@@ -36,6 +36,11 @@
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["VisitorLimiter"] }
   ],
+  // the root key projects' secrets are sealed under (ADR-0068) — Secrets Store, never read back;
+  // the platform opens a secret for a server module that asks
+  "secrets_store_secrets": [
+    { "binding": "SECRETS_KEK", "store_id": "71ce0ca28d5440a4af5d94a373af8fef", "secret_name": "mosetta-secrets-kek" }
+  ],
   "d1_databases": [
     {
       "binding": "PLATFORM_DB",
@@ -88,6 +93,9 @@
           { "name": "VISITOR_LIMITER", "class_name": "VisitorLimiter" }
         ]
       },
+      "secrets_store_secrets": [
+        { "binding": "SECRETS_KEK", "store_id": "71ce0ca28d5440a4af5d94a373af8fef", "secret_name": "mosetta-secrets-kek-stage" }
+      ],
       "d1_databases": [
         {
           "binding": "PLATFORM_DB",
