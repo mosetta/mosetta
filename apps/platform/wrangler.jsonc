@@ -77,7 +77,8 @@
         { "pattern": "template.mosetta.dev/*", "zone_name": "mosetta.dev" },
         { "pattern": "sandbox.mosetta.dev/*", "zone_name": "mosetta.dev" },
         // the load lab (tools/stage/lab): generated blocks, pages as large as an experiment needs
-        { "pattern": "lab.mosetta.dev/*", "zone_name": "mosetta.dev" }
+        { "pattern": "lab.mosetta.dev/*", "zone_name": "mosetta.dev" },
+        { "pattern": "fluencypal-demo.mosetta.dev/*", "zone_name": "mosetta.dev" }
       ],
       "worker_loaders": [
         { "binding": "LOADER" }
