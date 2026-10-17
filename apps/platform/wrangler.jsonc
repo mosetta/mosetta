@@ -62,10 +62,14 @@
     "enabled": true
   },
   // STAGE (ADR-0054): the same Worker on the test domain — its own registry, stores and keys,
-  // closed to a list of client addresses (secret ALLOWED_IPS). No wildcard route: auth, the cabinet
-  // and the code live on the same domain — every stage project is a route of its own (a new one is
-  // a line here, a deploy and a proxied record `AAAA 100::`). Secrets as above, plus ALLOWED_IPS.
-  // Deploy: `wrangler deploy --env stage`.
+  // closed to a list of client addresses (secret ALLOWED_IPS). Every subdomain is a project, as on
+  // the projects' domain in prod: a wildcard route over the zone's wildcard record `*.mosetta.dev
+  // AAAA 100::` (proxied). The other hosts of the zone keep theirs: the cabinet (the apex — not a
+  // subdomain), auth and api have routes of their own (a host's route outranks the wildcard), and the
+  // hosts that are no Worker of ours — perf, perf-lab (Custom Domains of tools/perf), cdn, code (R2) —
+  // have routes with NO Worker in the zone, which negate the wildcard for them. A new such host needs
+  // one too (outside this file: wrangler cannot declare a route without a Worker).
+  // Secrets as above, plus ALLOWED_IPS. Deploy: `wrangler deploy --env stage`.
   "env": {
     "stage": {
       "name": "mosetta-platform-stage",
@@ -73,12 +77,7 @@
       // the bare domain, and a browser reusing such a connection for another host of the zone
       // gets Cloudflare's 403 — a route is reachable on any connection of the zone
       "routes": [
-        { "pattern": "fluencypal.mosetta.dev/*", "zone_name": "mosetta.dev" },
-        { "pattern": "template.mosetta.dev/*", "zone_name": "mosetta.dev" },
-        { "pattern": "sandbox.mosetta.dev/*", "zone_name": "mosetta.dev" },
-        // the load lab (tools/stage/lab): generated blocks, pages as large as an experiment needs
-        { "pattern": "lab.mosetta.dev/*", "zone_name": "mosetta.dev" },
-        { "pattern": "fluencypal-demo.mosetta.dev/*", "zone_name": "mosetta.dev" }
+        { "pattern": "*.mosetta.dev/*", "zone_name": "mosetta.dev" }
       ],
       "worker_loaders": [
         { "binding": "LOADER" }
