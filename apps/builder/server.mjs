@@ -2,7 +2,7 @@
 // process with the framework's build (@mosetta/build) on its wasm engines: the same code and the
 // same engines a local build runs, with the memory a Worker's isolate does not have.
 //
-//   GET  /ping                                    → 204: up and ready
+//   GET  /ping       → 204: up and ready — `x-mosetta-builder: <version>` says which builder it is
 //   POST /build      body: a build archive (sources, lock, packages; its mode is the one it was packed
 //                    for) — or a tar of `archive.tar` and `released.json` (the ids the target already
 //                    holds: not built again) → a tar: report.json, and every artifact as out/<path>
@@ -18,6 +18,7 @@ import { pathToFileURL } from 'node:url';
 import { buildConfigFrom, buildUnpacked, parseTar, prepareConfigRecompose, unpackArchive, writeTar } from '@mosetta/build/archive';
 
 const PORT = Number(process.env.PORT ?? 8080);
+const VERSION = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 
 // The engine — exactly the CLI's (packages/cli/src/wasmEngine.mjs): `@rollup/browser` pulls its wasm
 // through fetch from a file:// URL, which node's fetch does not serve — read from disk instead.
@@ -108,7 +109,7 @@ let queue = Promise.resolve();
 const server = http.createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://builder');
   if (req.method === 'GET' && url.pathname === '/ping') {
-    res.writeHead(204).end();
+    res.writeHead(204, { 'x-mosetta-builder': VERSION }).end();
     return;
   }
   if (req.method !== 'POST' || url.pathname !== '/build') {
@@ -131,4 +132,4 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, () => console.log(`mosetta builder on :${PORT}`));
+server.listen(PORT, () => console.log(`mosetta builder ${VERSION} on :${PORT}`));

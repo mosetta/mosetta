@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/builder",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "description": "mosetta builder: the platform's build container — a node server that builds a distribution from a build archive (sources, lock, packages) with the framework's build and answers with its artifacts",
   "type": "module",
