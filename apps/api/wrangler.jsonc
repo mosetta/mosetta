@@ -29,6 +29,20 @@
   "browser": {
     "binding": "BROWSER"
   },
+  // THE BUILD CONTAINERS (PLATFORM-BUILD-1): a Durable Object per name wakes its container — the
+  // builder's image (apps/builder, `node apps/builder/image.mjs --push` puts it in the account's
+  // registry under its version) on a `basic` instance (1 GiB: a whole distribution's build fits)
+  "durable_objects": {
+    "bindings": [
+      { "name": "BUILDER", "class_name": "Builder" }
+    ]
+  },
+  "containers": [
+    { "class_name": "Builder", "image": "registry.cloudflare.com/7b1d6d445c52d9c491c4ca04bae032a7/mosetta-builder:0.0.1", "instance_type": "basic", "max_instances": 2 }
+  ],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Builder"] }
+  ],
   "vars": {
     "API_NAMESPACE": "mosetta-api",
     "PROJECTS_DOMAIN": "mosetta.app",
@@ -63,6 +77,14 @@
       "browser": {
         "binding": "BROWSER"
       },
+      "durable_objects": {
+        "bindings": [
+          { "name": "BUILDER", "class_name": "Builder" }
+        ]
+      },
+      "containers": [
+        { "class_name": "Builder", "image": "registry.cloudflare.com/7b1d6d445c52d9c491c4ca04bae032a7/mosetta-builder:0.0.1", "instance_type": "basic", "max_instances": 2 }
+      ],
       "vars": {
         "API_NAMESPACE": "mosetta-api",
         "PROJECTS_DOMAIN": "mosetta.dev",
