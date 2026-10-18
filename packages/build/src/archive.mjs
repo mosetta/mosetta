@@ -92,13 +92,16 @@ export async function prepareConfigRecompose({ manifest, fileSystem, engine }) {
 /**
  * The action's full cycle: container → memory FS → scan → build(). Returns build()'s result.
  *
+ * `evaluate` — the host's way to run a module the build bundled (a block's settings schema); absent
+ * (an isolate), the schemas are skipped with a line in the log, as in any build without it.
+ *
  * `buildConfig` — the tenant's hooks, ALREADY made executable through recomposition (the config
  * module was added by the runner into the isolate's bundle, the action imported it and passed it
  * here). If the config EXISTS in the sources but no hooks were passed, a build without them
  * would produce artifacts different from local ones, so the refusal is LOUD: the caller must
  * either go through recomposition or build the traditional way.
  */
-export async function buildFromArchive(bytes, { engine, log = () => {}, buildConfig = null }) {
+export async function buildFromArchive(bytes, { engine, log = () => {}, buildConfig = null, evaluate = undefined }) {
   const { manifest, fileSystem } = await unpackArchive(bytes);
   if (!buildConfig && fileSystem.exists(path.join(manifest.root, BUILD_CONFIG_FILE))) {
     throw new Error('distributive uses mosetta.build.mjs (build hooks), but no executable hooks '
@@ -122,5 +125,7 @@ export async function buildFromArchive(bytes, { engine, log = () => {}, buildCon
     mode, log, fileSystem, resolver, engine,
     frameworkDir: manifest.frameworkDir,
     buildConfig: buildConfig ?? INERT_BUILD_CONFIG,
+    // a host that may run the code it built (a container, node) describes the blocks' settings
+    ...(evaluate ? { evaluate } : {}),
   });
 }
