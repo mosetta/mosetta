@@ -3,8 +3,9 @@
 // same engines a local build runs, with the memory a Worker's isolate does not have.
 //
 //   GET  /ping                                    → 204: up and ready
-//   POST /build?mode=production|development       body: a build archive (sources, lock, packages)
-//                                                 → a tar: report.json, and every artifact as out/<path>
+//   POST /build      body: a build archive (sources, lock, packages; its mode is the one it was packed
+//                    for) — or a tar of `archive.tar` and `released.json` (the ids the target already
+//                    holds: not built again) → a tar: report.json, and every artifact as out/<path>
 //
 // One build at a time: a second waits for the first. A build that fails answers 200 too — its
 // report says what went wrong (the log and the error), for whoever wrote the code to read.
@@ -14,7 +15,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildConfigFrom, buildFromArchive, prepareConfigRecompose, unpackArchive, writeTar } from '@mosetta/build/archive';
+import { buildConfigFrom, buildUnpacked, parseTar, prepareConfigRecompose, unpackArchive, writeTar } from '@mosetta/build/archive';
 
 const PORT = Number(process.env.PORT ?? 8080);
 
@@ -54,8 +55,17 @@ async function evaluate(jsCode) {
 const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
 const bytesOf = (value) => (typeof value === 'string' ? Buffer.from(value) : Buffer.from(value.buffer, value.byteOffset, value.byteLength));
 
+/** the body as a build: the archive, and what the target already holds (null — build everything) */
+function requestOf(body) {
+  const entries = parseTar(body);
+  const archive = entries.find((e) => e.name === 'archive.tar');
+  const released = entries.find((e) => e.name === 'released.json');
+  if (!archive) return { archive: body, released: null };
+  return { archive: archive.data, released: released ? new Set(JSON.parse(Buffer.from(released.data).toString('utf8'))) : null };
+}
+
 /** the build of one archive: its artifacts, what it said, how long and how much memory it took */
-async function buildOne(archive, mode) {
+async function buildOne(body) {
   const log = [];
   const started = Date.now();
   let heapPeak = 0;
@@ -65,6 +75,7 @@ async function buildOne(archive, mode) {
     heapPeak = Math.max(heapPeak, heapUsed);
     rssPeak = Math.max(rssPeak, rss);
   }, 50);
+  let mode = null;
   const report = (extra) => ({
     mode,
     ms: Date.now() - started,
@@ -75,11 +86,13 @@ async function buildOne(archive, mode) {
   try {
     const eng = await engineOnce();
     const note = (line) => log.push(String(line));
+    const { archive, released } = requestOf(body);
+    const unpacked = await unpackArchive(archive);
+    mode = unpacked.manifest.mode === 'production' ? 'production' : 'development';
     // the build's own hooks (mosetta.build.mjs): bundled by the build, run here — node may run them
-    const { manifest, fileSystem } = await unpackArchive(archive);
-    const recompose = await prepareConfigRecompose({ manifest: { ...manifest, mode }, fileSystem, engine: eng });
+    const recompose = await prepareConfigRecompose({ ...unpacked, engine: eng });
     const buildConfig = recompose ? buildConfigFrom(await evaluate(recompose.code)) : null;
-    const state = await buildFromArchive(archive, { engine: eng, log: note, buildConfig, evaluate });
+    const state = await buildUnpacked(unpacked, { engine: eng, log: note, buildConfig, evaluate, released });
     const files = [...state.fs.files.entries()].map(([name, value]) => ({ name, data: bytesOf(value) }));
     const artifacts = files.map(({ name, data }) => ({ path: name, size: data.byteLength, sha256: sha256(data) }));
     return { report: report({ ok: true, artifacts }), files };
@@ -102,13 +115,12 @@ const server = http.createServer((req, res) => {
     res.writeHead(404, { 'content-type': 'text/plain' }).end('GET /ping, POST /build');
     return;
   }
-  const mode = url.searchParams.get('mode') === 'development' ? 'development' : 'production';
   const chunks = [];
   req.on('data', (chunk) => chunks.push(chunk));
   req.on('end', () => {
     const archive = new Uint8Array(Buffer.concat(chunks));
     queue = queue.then(async () => {
-      const { report, files } = await buildOne(archive, mode);
+      const { report, files } = await buildOne(archive);
       console.log(`build ${report.ok ? 'ok' : 'failed'}: ${report.ms} ms, heap ${report.memory.heapPeakMb} MB, ${files.length} artifact(s)`);
       const body = writeTar([
         { name: 'report.json', data: Buffer.from(JSON.stringify(report, null, 2)) },

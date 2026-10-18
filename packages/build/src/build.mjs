@@ -63,8 +63,12 @@ class OutputFS {
  * by `evaluate`, the host's, when it gives one). `fileSystem`, `engine`, `log`, `frameworkDir`
  * have no defaults on purpose: the environment binding is supplied from outside, otherwise a
  * default would quietly pull node back into portable code.
+ *
+ * `released` — the ids already in the catalog the build goes into (a platform builds into its
+ * own): a library root whose distribution is there and a published package that is there are not
+ * built again. Absent — everything is built, as a local build does.
  */
-export async function build(root, { mode = 'development', log, fileSystem, resolver, engine, frameworkDir, buildConfig = INERT_BUILD_CONFIG, cache = null, evaluate = null }) {
+export async function build(root, { mode = 'development', log, fileSystem, resolver, engine, frameworkDir, buildConfig = INERT_BUILD_CONFIG, cache = null, evaluate = null, released = null }) {
   const out = new OutputFS();
   const watchFiles = new Set();
   const addWatch = (arr) => arr.forEach((f) => watchFiles.add(f));
@@ -104,8 +108,13 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
 
   // 1) distributive roots (app + libraries; devLibraries only outside production) → modules
   const roots = discoverRoots(fileSystem, root, { resolver, includeDev: mode !== 'production', log });
-  const mods = roots.flatMap((r) => discoverModulesIn(fileSystem, r));
-  log(`mosetta: ${roots.length} root(s), ${mods.length} client module(s)`);
+  // ALREADY RELEASED where this build goes (`released` — the ids of the target's catalog): a library
+  // whose distribution is there at this version is there whole — its blocks, facets, server modules
+  // and prefabs — and is not built again. The app itself always builds.
+  const releasedRoot = (r) => r.dir !== root && !!released?.has(fullModuleName({ namespace: r.namespace, type: 'distribution', name: r.namespace, version: r.version }));
+  const builtRoots = roots.filter((r) => !releasedRoot(r));
+  const mods = builtRoots.flatMap((r) => discoverModulesIn(fileSystem, r));
+  log(`mosetta: ${roots.length} root(s)${builtRoots.length < roots.length ? ` (${roots.length - builtRoots.length} released — not built)` : ''}, ${mods.length} client module(s)`);
   // composition inputs are watched too: mosetta.json (library list), package.json (version feeds
   // full-ids) of the app and every root, plus the app's content config.json (languages, namespace) —
   // a checkout or a hand edit that changes ANY of them must trigger a rescan-rebuild, not require
@@ -237,6 +246,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   for (let i = 0; i < mods.length; i++) enqueue(moduleResults[i].rawImports, path.dirname(mods[i].file));
 
   let depCount = 0;
+  let releasedDeps = 0;
   const depRows = []; // {specifier, version, bytes} — for the dependency-artifact report
   while (queue.length) {
     const [specifier, importerDir] = queue.shift();
@@ -245,6 +255,13 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
     const { full, resolvedFile, kind, version } = resolved;
     if (seen.has(full)) continue;
     seen.add(full);
+    // a PUBLISHED package already released where this build goes is there with everything it
+    // imports (released together with it): neither it nor its closure is built again. A package of
+    // the distribution's own sources always is — new bytes under its version must be seen
+    if (released?.has(full) && fileSystem.realPath(resolvedFile).split(/[\\/]/).includes('node_modules')) {
+      releasedDeps++;
+      continue;
+    }
 
     // a dependency artifact is cached together with its cjs-export scan: both read the same
     // package files and only change together with them
@@ -277,6 +294,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   // 3b) css entities: a shared UNscoped css artifact is a full catalog entity
   // (folder: css + url() assets + descriptor, no JS facet)
   for (const [cssFull, s] of sharedCssArtifacts) {
+    if (released?.has(cssFull)) continue; // released with the package it comes from
     // a dependency's css entity is the file itself plus its url() assets; there is no graph here,
     // so we assemble the watched set ourselves (otherwise editing an image would not change its
     // hash-based name)
@@ -307,7 +325,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   // title, description, icon, cover and where its source lives. The descriptor is the root's
   // mosetta.json; the description falls back to package.json's, the source to its `repository`
   // (url + directory). Files ship in the entity's folder under names of their content.
-  for (const r of roots) {
+  for (const r of builtRoots) {
     // the APP's own prefabs are its site's content (the picker's "prefabs of this site"), not a
     // distribution: the app counts only for blocks of its own
     const brings = mods.some((m) => m.namespace === r.namespace)
@@ -339,7 +357,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   // the application's pages, not a library's). Both stored per-file; the render path reads PAGES.
   // a prefab is filed under its AUTHOR — the root's namespace — so two libraries may name theirs
   // alike; a page embeds one as `_ns_<namespace>_t_prefab_n_<name>_v_live`
-  const prefabs = roots.flatMap((r) => discoverPrefabsIn(fileSystem, r.dir, log).map((p) => ({ ...p, namespace: r.namespace, library: r.dir !== root, version: r.version })));
+  const prefabs = builtRoots.flatMap((r) => discoverPrefabsIn(fileSystem, r.dir, log).map((p) => ({ ...p, namespace: r.namespace, library: r.dir !== root, version: r.version })));
   // a library's prefab is LIVE — taken at its current form wherever it is placed — and it names the
   // blocks of the distributions built with it at the versions they are built at now, whatever
   // version its file was written at
@@ -384,7 +402,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
     out.set(`${base}/${full}.json`, JSON.stringify(descriptor, null, 2));
     privateDescriptors.push(descriptor);
   };
-  const serverMods = roots.flatMap((r) => discoverServerModulesIn(fileSystem, r));
+  const serverMods = builtRoots.flatMap((r) => discoverServerModulesIn(fileSystem, r));
   let serverCount = 0;
   for (const sm of serverMods) {
     try {
@@ -440,7 +458,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   // for the runner — composition, integrity, well-known pointers
   out.set('private/modules.json', JSON.stringify(privateDescriptors, null, 2));
 
-  log(`mosetta: ${moduleResults.length} module(s), ${depCount} dependency artifact(s), ${prefabs.length} prefab(s), ${pages.length} page(s)`
+  log(`mosetta: ${moduleResults.length} module(s), ${depCount} dependency artifact(s)${releasedDeps ? ` (${releasedDeps} released — not built)` : ''}, ${prefabs.length} prefab(s), ${pages.length} page(s)`
     + (serverCount ? `, ${serverCount} server monolith(s)` : '')
     + `, ${ssrCount} ssr`);
   const watchDirs = [

@@ -100,7 +100,6 @@ export default {
         }
       }
 
-      // @ts-expect-error — the .mjs core has no declarations: the buildConfig type is inferred from the default (null)
       const result = await buildFromArchive(body, { engine, buildConfig });
       const files: Record<string, string> = {};
       const sizes: Record<string, number> = {};

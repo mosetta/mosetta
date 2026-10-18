@@ -6,6 +6,6 @@ WORKDIR /app
 COPY . .
 ENV NODE_ENV=production PORT=8080
 EXPOSE 8080
-# a `basic` instance has 1 GiB: room for the heap a full distribution's build needs (~330 MB) and
-# its buffers (~100 MB), with the rest for node itself
-CMD ["node", "--max-old-space-size=768", "server.mjs"]
+# a `standard-2` instance (1 vCPU, 6 GiB): heap far beyond what a whole distribution's build needs
+# (~330 MB, plus ~100 MB of buffers)
+CMD ["node", "--max-old-space-size=3072", "server.mjs"]

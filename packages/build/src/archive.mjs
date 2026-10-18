@@ -92,6 +92,9 @@ export async function prepareConfigRecompose({ manifest, fileSystem, engine }) {
 /**
  * The action's full cycle: container → memory FS → scan → build(). Returns build()'s result.
  *
+ * `released` — the ids the target's catalog already holds: released libraries and published
+ * packages there are not built again (`build`).
+ *
  * `evaluate` — the host's way to run a module the build bundled (a block's settings schema); absent
  * (an isolate), the schemas are skipped with a line in the log, as in any build without it.
  *
@@ -101,8 +104,12 @@ export async function prepareConfigRecompose({ manifest, fileSystem, engine }) {
  * would produce artifacts different from local ones, so the refusal is LOUD: the caller must
  * either go through recomposition or build the traditional way.
  */
-export async function buildFromArchive(bytes, { engine, log = () => {}, buildConfig = null, evaluate = undefined }) {
-  const { manifest, fileSystem } = await unpackArchive(bytes);
+export async function buildFromArchive(bytes, options) {
+  return buildUnpacked(await unpackArchive(bytes), options);
+}
+
+/** The same build over a container already unpacked (`unpackArchive`) — a host that looked inside first does not unpack twice. */
+export async function buildUnpacked({ manifest, fileSystem }, { engine, log = () => {}, buildConfig = null, evaluate = undefined, released = null }) {
   if (!buildConfig && fileSystem.exists(path.join(manifest.root, BUILD_CONFIG_FILE))) {
     throw new Error('distributive uses mosetta.build.mjs (build hooks), but no executable hooks '
       + 'were passed: go through recomposition or build the traditional way (CLI)');
@@ -127,5 +134,7 @@ export async function buildFromArchive(bytes, { engine, log = () => {}, buildCon
     buildConfig: buildConfig ?? INERT_BUILD_CONFIG,
     // a host that may run the code it built (a container, node) describes the blocks' settings
     ...(evaluate ? { evaluate } : {}),
+    // what the target already holds is not built again
+    ...(released ? { released } : {}),
   });
 }

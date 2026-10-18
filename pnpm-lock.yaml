@@ -407,6 +407,9 @@ importers:
       '@mosetta/settings':
         specifier: workspace:*
         version: link:../settings
+      '@mosetta/tar':
+        specifier: workspace:*
+        version: link:../tar
       '@mosetta/tenancy':
         specifier: workspace:*
         version: link:../tenancy
