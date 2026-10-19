@@ -1,5 +1,24 @@
 # @mosetta/content
 
+## 0.0.6
+
+### Patch Changes
+
+- A site's code may come from several sources — the host's stores, a project's own distributions, another vendor's. A
+  store of the registry names its source (`source`; none — the host's), and the runner reads every source's public and
+  private catalogs into one: a namespace belongs to the first source holding it, a package to the first that has it
+  (other bytes under its id are said, the first stands). Every entity is read from the source its catalog entry names —
+  blocks, packages and singletons alike, by the runner, the site's renderer and the browser: the page envelope carries a
+  `providers` table (key → base) and the catalog slice the key of each entity. The page no longer says where its code
+  lives: the node's `provider` is gone. A server module runs only when a private catalog of the site names it; a site
+  whose catalogs were never read runs none (503). A build into a target leaves what the target already holds: released
+  library roots and published packages are not built again.
+- Updated dependencies
+  - @mosetta/provider@0.0.6
+  - @mosetta/server-action@0.0.6
+  - @mosetta/core@0.0.6
+  - @mosetta/di@0.0.6
+
 ## 0.0.5
 
 ### Patch Changes

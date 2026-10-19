@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/tenancy",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "private": true,
   "license": "MIT",
   "description": "mosetta project registry: users, projects and memberships behind a port of domain operations, with an in-memory adapter and a SQL adapter for Cloudflare D1 (portable SQL, plain migrations); a project's secrets, sealed under a root key and given to its server modules by scope.",

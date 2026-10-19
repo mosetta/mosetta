@@ -1,5 +1,15 @@
 # @mosetta/cli
 
+## 0.0.6
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/provider@0.0.6
+  - @mosetta/server@0.0.6
+  - @mosetta/runtime@0.0.6
+  - @mosetta/build@0.0.6
+
 ## 0.0.5
 
 ### Patch Changes

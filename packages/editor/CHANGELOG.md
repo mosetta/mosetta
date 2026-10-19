@@ -1,5 +1,11 @@
 # @mosetta/editor
 
+## 0.0.25
+
+- Built with the framework 0.0.6: a page's code may come from several sources — the site's renderer
+  links each block, package and stylesheet at the base of the source that holds it, and the page
+  tells the browser where each source lies. Nothing the editor shows changed.
+
 ## 0.0.24
 
 - Every content action says who may call it: the site's editors only, as the host vouches for them
