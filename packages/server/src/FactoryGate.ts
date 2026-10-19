@@ -481,7 +481,7 @@ export class FactoryGate {
     // no answer may be kept by a browser longer than the bound — whatever the isolate said
     const bounded = withBoundedBrowserCaching(answer);
     if (bounded !== answer) {
-      console.warn(`[mosetta runner] browser caching bounded for ${new URL(request.url).pathname}: ${answer.headers.get('cache-control') ?? answer.headers.get('expires') ?? `${answer.status} without Cache-Control`}`);
+      console.warn(`[mosetta factory gate] browser caching bounded for ${new URL(request.url).pathname}: ${answer.headers.get('cache-control') ?? answer.headers.get('expires') ?? `${answer.status} without Cache-Control`}`);
     }
     return withServerTiming(bounded, timing);
   }
@@ -496,9 +496,9 @@ export class FactoryGate {
     // unregistered URL is simply not served. v1 registry = the single configured origin.
     const headerOrigin = request.headers.get(PROVIDER_HEADER);
     const origin = headerOrigin ?? this.defaultOrigin;
-    if (!origin) return text(502, 'mosetta runner: no provider (header or DEFAULT_PROVIDER_ORIGIN)');
+    if (!origin) return text(502, 'mosetta factory gate: no provider (header or DEFAULT_PROVIDER_ORIGIN)');
     if (!this.registry.has(withSlash(origin))) {
-      return text(403, `mosetta runner: bucket not served here (${origin})`);
+      return text(403, `mosetta factory gate: bucket not served here (${origin})`);
     }
     const stores = storesFromSingleOrigin(origin);
     // the runner's registry: the explicit list from the installation env (with credentials) for
@@ -512,7 +512,7 @@ export class FactoryGate {
     const sources = tileHostsOf(registry);
     const resolver = new StoreResolver(manager, stores, this.fetchImpl, sources[0] ?? PRIMARY_TILE_HOST);
 
-    if (!this.loader) return text(501, 'mosetta runner: no Worker Loader binding (LOADER)');
+    if (!this.loader) return text(501, 'mosetta factory gate: no Worker Loader binding (LOADER)');
 
     // freshness epoch: dev probes the provider's version counter (bumps on every rebuild);
     // no probe (prod S3) → a 30s time bucket as the TTL. Beside it, where answers are kept (an
@@ -584,7 +584,7 @@ export class FactoryGate {
      * the answer (that kept render, or a refusal); null — render it.
      */
     const moveTo = async (next: string): Promise<Response | null> => {
-      if (!isEngineId(next)) return text(502, `mosetta runner: bad engine hand-over (${next})`);
+      if (!isEngineId(next)) return text(502, `mosetta factory gate: bad engine hand-over (${next})`);
       this.engines.set(address, next);
       if (this.engines.size > ARTIFACT_LRU * 8) this.engines.delete(this.engines.keys().next().value!);
       const handed = await this.siteFor(manager, selector, epoch, generation, registry, preview, next, url, disabledDistributionsOf(request.headers));
@@ -618,7 +618,7 @@ export class FactoryGate {
       const moved = await moveTo(word);
       if (moved) return moved;
       answer = await this.runLearning(iso, replay, { engine }, resolver, selector, epoch, registry, grants, timing);
-      if (answer.headers.has(SITE_ENGINE_HEADER)) return text(502, 'mosetta runner: engine hand-over limit (1) exceeded');
+      if (answer.headers.has(SITE_ENGINE_HEADER)) return text(502, 'mosetta factory gate: engine hand-over limit (1) exceeded');
     }
     // kept at the edge: a whole page as published — not a degraded render (a fallback, a missing
     // module, a head shipped before its actions settled), not what the render itself marked private
@@ -663,7 +663,7 @@ export class FactoryGate {
       try {
         ids = this.parseRecomposeRefs(new TextDecoder().decode(await readCapped(first, RECOMPOSE_REFS_MAX_BYTES)));
       } catch (e) {
-        return text(502, `mosetta runner: bad recompose request (${msg(e)})`);
+        return text(502, `mosetta factory gate: bad recompose request (${msg(e)})`);
       }
       const known = this.learned.get(learnedKey) ?? new Set<string>();
       for (const id of ids) known.add(id);
@@ -673,7 +673,7 @@ export class FactoryGate {
       timing.add('recompose', 0, `learned=${grown?.ids.length ?? 0}`);
       const second = await this.runLine(iso, replay({ ...flags, recomposed: true }), resolver, selector, epoch, registry, grants, grown?.modules ?? null, timing, grown?.key ?? null);
       if (second.headers.has(RECOMPOSE_REFS_HEADER) || second.headers.has(RECOMPOSE_HEADER)) {
-        return text(502, 'mosetta runner: recompose hop limit (1) exceeded');
+        return text(502, 'mosetta factory gate: recompose hop limit (1) exceeded');
       }
       return second;
     }
@@ -682,18 +682,18 @@ export class FactoryGate {
     // has no business sending code — it asks by reference
     if (!iso.cacheId.startsWith('sa:')) {
       await first.body?.cancel();
-      return text(502, 'mosetta runner: a recomposition with code comes from a server action only');
+      return text(502, 'mosetta factory gate: a recomposition with code comes from a server action only');
     }
     // the reported modules are UNTRUSTED — validate names/size, same profile
     let extra: Record<string, TWorkerModule>;
     try {
       extra = this.parseRecompose(await readCapped(first, RECOMPOSE_MAX_BYTES));
     } catch (e) {
-      return text(502, `mosetta runner: bad recompose payload (${msg(e)})`);
+      return text(502, `mosetta factory gate: bad recompose payload (${msg(e)})`);
     }
     const second = await this.runLine(iso, replay({ ...flags, recomposed: true }), resolver, selector, epoch, registry, grants, extra, timing);
     if (second.headers.has(RECOMPOSE_HEADER)) {
-      return text(502, 'mosetta runner: recompose hop limit (1) exceeded');
+      return text(502, 'mosetta factory gate: recompose hop limit (1) exceeded');
     }
     return second;
   }
@@ -717,11 +717,11 @@ export class FactoryGate {
   ): Promise<ILineInstruction | Response> {
     const [read, written] = await Promise.all([this.tileDescriptorFor(manager, registry, selector, epoch), this.blueprintManifestFor(manager, selector, generation)]);
     const snap = read ?? EMPTY_FTD;
-    if (!written) return text(503, 'mosetta runner: the content store did not answer — try again');
+    if (!written) return text(503, 'mosetta factory gate: the content store did not answer — try again');
     // the pages' tools at their latest: the engine is the newest editor's, whatever root a page names
     const roots = manifestAtLatestTools(written, snap.catalog);
     const chosen = engine ?? defaultRootRendererOf(roots) ?? (preview ? await this.previewRootRenderer(manager, url, snap.catalog) : null);
-    if (!chosen) return text(404, 'mosetta runner: nothing is published here');
+    if (!chosen) return text(404, 'mosetta factory gate: nothing is published here');
     return siteLineInstruction({ engine: chosen, preview, set: siteLineSet(roots, snap, chosen, disabled), registry, snap, disabled });
   }
 
@@ -757,7 +757,7 @@ export class FactoryGate {
     }));
     if (parts.some((part) => part.public === null || part.private === null)) return kept?.snap ?? null;
     const merged = mergeTileHosts(parts.map((part) => ({ key: part.key, public: part.public!, private: part.private! })));
-    for (const warning of merged.warnings) console.warn(`[mosetta runner] ${selector}: ${warning}`);
+    for (const warning of merged.warnings) console.warn(`[mosetta factory gate] ${selector}: ${warning}`);
     const catalog = tileDescriptorsOf(merged.public.entities);
     const snap: IFactoryTileDescriptor = {
       entities: merged.public.entities,
@@ -787,7 +787,7 @@ export class FactoryGate {
       roots = await blueprintManifestOf({ get: (key) => get.get(key), list: (prefix) => list.list(prefix) });
     } catch (e) {
       if (!(e instanceof BlueprintManifestUnreadable)) throw e;
-      console.warn(`[mosetta runner] roots unreadable (${e.message}) — ${kept ? 'the previous ones serve' : 'nothing to serve from'}`);
+      console.warn(`[mosetta factory gate] blueprint manifest unreadable (${e.message}) — ${kept ? 'the previous ones serve' : 'nothing to serve from'}`);
       return kept?.roots ?? null;
     }
     if (generation) {
@@ -1007,7 +1007,7 @@ export class FactoryGate {
     extraKey: string | null = null,
   ): Promise<Response> {
     if (Object.prototype.hasOwnProperty.call(iso.modules, 'index.js') || Object.prototype.hasOwnProperty.call(iso.sources ?? {}, 'index.js')) {
-      return text(502, 'mosetta runner: "index.js" is reserved for the glue');
+      return text(502, 'mosetta factory gate: "index.js" is reserved for the glue');
     }
     // modules reported by recomposition override neither the glue nor the instruction's explicit
     // names; composition identity includes their hash — same config → warm isolate
@@ -1102,7 +1102,7 @@ export class FactoryGate {
       return await (timing ? timing.measure('render', run) : run());
     } catch (e) {
       // e.g. the isolate failed to START (broken artifact) — "can't serve", never a runner crash
-      return text(502, `mosetta runner: isolate ${iso.cacheId} failed (${msg(e)})`);
+      return text(502, `mosetta factory gate: line ${iso.cacheId} failed (${msg(e)})`);
     }
   }
 
@@ -1122,11 +1122,11 @@ export class FactoryGate {
     const modules: Record<string, TWorkerModule> = { ...(iso.sources ?? {}), 'index.js': UNIVERSAL_GLUE_SOURCE };
     const site = isSiteIsolate(iso);
     for (const { name, ref, located, code, described } of fetched) {
-      if (!located) return text(502, `mosetta runner: unresolvable store ref for "${name}"`);
+      if (!located) return text(502, `mosetta factory gate: unresolvable store ref for "${name}"`);
       if (code === null && site && name !== ISOLATE_ENTRY_MODULE) {
         // a block of the site's set that cannot be had (gone from the store, not what the catalog
         // names): the set goes on without it — the pages that use it degrade, the site stands
-        console.warn(`[mosetta runner] ${iso.cacheId}: ${ref.path} left out of the set (missing or not what the catalog names)`);
+        console.warn(`[mosetta factory gate] ${iso.cacheId}: ${ref.path} left out of the set (missing or not what its tile descriptor names)`);
         continue;
       }
       if (code === null) return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name, store: ref.store, path: ref.path });
@@ -1204,7 +1204,7 @@ export class FactoryGate {
     try {
       return await this.artifactOrThrow(located, epoch);
     } catch (e) {
-      console.warn(`[mosetta runner] ${located.url} unreadable: ${msg(e)}`);
+      console.warn(`[mosetta factory gate] ${located.url} unreadable: ${msg(e)}`);
       return null;
     }
   }
@@ -1233,7 +1233,7 @@ export class FactoryGate {
       }
       code = await res.text();
       if (located.integrity && (await sriOf(code)) !== located.integrity) {
-        console.warn(`[mosetta runner] ${located.url}: the bytes are not what the catalog names (${located.integrity})`);
+        console.warn(`[mosetta factory gate] ${located.url}: the bytes are not what the tile descriptor names (${located.integrity})`);
         return null;
       }
       // awaited: a put left running after the answer may be cut off with it
