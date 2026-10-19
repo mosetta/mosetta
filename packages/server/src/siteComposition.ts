@@ -5,7 +5,7 @@
 // of data the runner holds itself (its registry, the public catalog, the roots); no code of a
 // distribution decides where a request goes.
 import { actionGrantBinding, capabilityBinding, publicBaseOf } from '@mosetta/provider';
-import type { IProvider } from '@mosetta/provider';
+import type { IStoreConnector } from '@mosetta/provider';
 import { CATALOG_MODULE, CATALOG_MODULE_ENV, ISOLATE_ENTRY_MODULE } from '@mosetta/router/core';
 import type { IIsolateInstruction, IModuleRef } from '@mosetta/router/core';
 import { EMPTY_ROOTS, parseRoots, referencesOfRoots, ROOTS_PATH, rootsEntryOf, withRootsEntry } from '@mosetta/content/roots';
@@ -75,7 +75,7 @@ export interface ICatalogSnapshot {
   /** the site's code sources in order — the host first — with their public bases (ADR-0070) */
   readonly sources?: readonly ICodeSourceBase[];
   /** a private entity's id → the source it is read from; absent from it — not the site's */
-  readonly privateSourceOf?: ReadonlyMap<string, string>;
+  readonly privateTileHostOf?: ReadonlyMap<string, string>;
 }
 
 /** a code source as an isolate is told of it: its key and where browsers load its code */
@@ -92,7 +92,7 @@ export interface IRootsSource {
 
 /** a private module's ref, read from its source (the host's when it is the host's or unknown) */
 const privateRef = (fullId: string, snap: ICatalogSnapshot | null): IModuleRef => {
-  const source = snap?.privateSourceOf?.get(fullId);
+  const source = snap?.privateTileHostOf?.get(fullId);
   const host = snap?.sources?.[0]?.key;
   return { store: 'provider-private', path: `modules/${fullId}/${fullId}.js`, ...(source && source !== host ? { provider: source } : {}) };
 };
@@ -217,14 +217,14 @@ export function siteSet(roots: IRootsFile, snap: ICatalogSnapshot, engine: strin
 }
 
 /** the registry as an isolate may name it: web entries as they are, the rest by capability */
-export function capabilityRefs(registry: readonly IProvider[]): IProvider[] {
+export function capabilityRefs(registry: readonly IStoreConnector[]): IStoreConnector[] {
   return registry.map((provider, index) => (provider.connector.transport === 'web'
     ? provider
     : { name: provider.name, store: provider.store, intent: provider.intent, connector: { transport: 'capability', binding: capabilityBinding(index) } }));
 }
 
 /** what the host grants server actions only, as an action may name it: by capability, found by its name */
-export function actionGrantRefs(grants: readonly IProvider[]): IProvider[] {
+export function actionGrantRefs(grants: readonly IStoreConnector[]): IStoreConnector[] {
   return grants.map((provider, index) => ({ name: provider.name, store: provider.store, intent: provider.intent, connector: { transport: 'capability', binding: actionGrantBinding(index) } }));
 }
 
@@ -237,7 +237,7 @@ export function actionGrantRefs(grants: readonly IProvider[]): IProvider[] {
  * another project's, say — is no module of this site. Null — the catalogs could not be read: no
  * action runs on a guess.
  */
-export function actionInstruction(pathname: string, registry: readonly IProvider[], disabled: readonly string[] = [], grants: readonly IProvider[] = [], snap: ICatalogSnapshot | null = null): IIsolateInstruction | Response {
+export function actionInstruction(pathname: string, registry: readonly IStoreConnector[], disabled: readonly string[] = [], grants: readonly IStoreConnector[] = [], snap: ICatalogSnapshot | null = null): IIsolateInstruction | Response {
   const [fullId, actionName] = pathname.slice(ACTION_ROUTE_PREFIX.length).split('/').filter(Boolean);
   if (!fullId || !actionName || !/^[A-Za-z0-9_.-]+$/.test(fullId)) {
     return new Response(JSON.stringify({ error: { code: 'BAD_SERVER_ACTION_ROUTE' } }), {
@@ -252,13 +252,13 @@ export function actionInstruction(pathname: string, registry: readonly IProvider
       headers: { 'content-type': 'application/json; charset=utf-8' },
     });
   }
-  if (!snap?.privateSourceOf) {
+  if (!snap?.privateTileHostOf) {
     return new Response(JSON.stringify({ error: { code: 'CATALOG_UNREADABLE' } }), {
       status: 503,
       headers: { 'content-type': 'application/json; charset=utf-8', 'retry-after': '5' },
     });
   }
-  if (!snap.privateSourceOf.has(fullId)) {
+  if (!snap.privateTileHostOf.has(fullId)) {
     return new Response(JSON.stringify({ error: { code: 'ARTIFACT_NOT_FOUND', name: fullId } }), {
       status: 404,
       headers: { 'content-type': 'application/json; charset=utf-8' },
@@ -277,7 +277,7 @@ export function siteInstruction(opts: {
   engine: string;
   preview: boolean;
   set: { siblings: Record<string, IModuleRef>; hash: string };
-  registry: readonly IProvider[];
+  registry: readonly IStoreConnector[];
   snap: ICatalogSnapshot;
   /** the distributions the project disconnected — the site prunes their blocks from its pages */
   disabled?: readonly string[];

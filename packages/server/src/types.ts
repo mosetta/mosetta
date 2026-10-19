@@ -31,7 +31,7 @@ export interface IWorkerLoader {
 // Worker env (bindings). DEFAULT_PROVIDER_ORIGIN: the app's provider when no trusted-layer headers
 // arrive (dev / single-app installs); LOADER: Worker Loader binding — the thin runner
 // composes EVERY isolate (router, monoliths, ssr) with it, absent → 501; PROVIDERS: the explicit
-// registry (JSON text: IProvider[] with credentials) for the default origin — prod installs
+// registry (JSON text: IStoreConnector[] with credentials) for the default origin — prod installs
 // name their stores here, dev derives them by the single-origin formula when it is absent.
 export interface IRenderEnv {
   readonly DEFAULT_PROVIDER_ORIGIN?: string;

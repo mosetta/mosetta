@@ -2,7 +2,7 @@
 // stays the same: a request then costs one conditional read. A new marker, a store without one
 // (dev) or a minute's age — and everything is read anew.
 import { describe, expect, it } from 'vitest';
-import { parseProviders } from '../../provider/src/provider';
+import { parseStoreConnectors } from '../../provider/src/provider';
 import { DOCS_BUDGET_BYTES, PublishedPagesRepository } from '../../server/src/PagesRepository';
 
 function store(objects: Record<string, string>) {
@@ -30,7 +30,7 @@ function store(objects: Record<string, string>) {
       return Promise.resolve(Object.keys(objects).filter((k) => k.startsWith(prefix)).map((key) => ({ key, size: 0, etag: '' })));
     },
   };
-  const providers = parseProviders([{ name: 'content', store: 'content', intent: 'read', connector: { transport: 'capability', binding: 'CONTENT' } }], { CONTENT: stub });
+  const providers = parseStoreConnectors([{ name: 'content', store: 'content', intent: 'read', connector: { transport: 'capability', binding: 'CONTENT' } }], { CONTENT: stub });
   return { calls, providers };
 }
 

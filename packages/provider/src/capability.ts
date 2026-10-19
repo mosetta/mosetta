@@ -10,8 +10,8 @@
 // This file is platform-neutral: `StoreCapabilityCore` is what the host's entrypoint class
 // delegates to (the entrypoint itself extends `WorkerEntrypoint` and lives with the host), and
 // `capabilityView` is how the host turns its registry into what an isolate may see.
-import { ProviderHandle } from './handle';
-import type { IListedObject, IProvider, IPutMeta, ProviderIntent } from './model';
+import { ConnectorHandle } from './handle';
+import type { IListedObject, IStoreConnector, IPutMeta, StoreIntent } from './model';
 
 /** what an isolate may call on a store stub — the shape the host's entrypoint implements */
 export interface IStoreCapability {
@@ -24,8 +24,8 @@ export interface IStoreCapability {
 
 /** what the host grants: one provider of its registry, in one mode — the stub's props */
 export interface ICapabilityGrant {
-  readonly provider: IProvider;
-  readonly mode: ProviderIntent;
+  readonly provider: IStoreConnector;
+  readonly mode: StoreIntent;
   /**
    * Only what is PUBLISHED of a content store: a draft is neither read nor listed. The grant of
    * an isolate that runs every block of a site (ADR-0052) — a block of anyone's library must not
@@ -82,11 +82,11 @@ export class StoreCapabilityCore implements IStoreCapability {
   // walks the object — JSON, structured clone, a curious `Object.keys`
   readonly #grant: ICapabilityGrant;
 
-  readonly #handle: ProviderHandle;
+  readonly #handle: ConnectorHandle;
 
   constructor(grant: ICapabilityGrant, fetchImpl?: typeof fetch) {
     this.#grant = grant;
-    this.#handle = new ProviderHandle(grant.provider, fetchImpl);
+    this.#handle = new ConnectorHandle(grant.provider, fetchImpl);
   }
 
   get(key: string): Promise<Response> {
@@ -149,7 +149,7 @@ export function actionGrantIndexOf(binding: string): number | null {
 }
 
 /** the mode an isolate gets: never more than the provider's own intent, never more than asked */
-export function effectiveMode(provider: IProvider, mode: ProviderIntent): ProviderIntent {
+export function effectiveMode(provider: IStoreConnector, mode: StoreIntent): StoreIntent {
   return mode === 'read-write' && provider.intent === 'read-write' ? 'read-write' : 'read';
 }
 
@@ -159,11 +159,11 @@ export function effectiveMode(provider: IProvider, mode: ProviderIntent): Provid
  * it in the isolate's env. `mode` caps what the stubs allow.
  */
 export function capabilityView(
-  registry: readonly IProvider[],
-  mode: ProviderIntent,
+  registry: readonly IStoreConnector[],
+  mode: StoreIntent,
   grant: TCapabilityGrant,
-): { providers: IProvider[]; bindings: Record<string, unknown> } {
-  const providers: IProvider[] = [];
+): { providers: IStoreConnector[]; bindings: Record<string, unknown> } {
+  const providers: IStoreConnector[] = [];
   const bindings: Record<string, unknown> = {};
   registry.forEach((provider, index) => {
     if (provider.connector.transport === 'web') {

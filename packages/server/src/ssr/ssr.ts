@@ -47,7 +47,7 @@ import type { IHeadTag } from '../seo';
 import type { IHeadEntry } from './headChannel';
 import { MiniSystem } from './miniSystem';
 import { normalizeSpecifier } from '@mosetta/runtime/naming';
-import { parseProviders, ProviderHandle } from '@mosetta/provider';
+import { parseStoreConnectors, ConnectorHandle } from '@mosetta/provider';
 
 /**
  * What a binding hands the engine. Two things, and neither of them is a component:
@@ -616,7 +616,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       // wants) carries that agent as an extra root child — on the render copy only, before boot and
       // slice are computed off the doc, so the agent's artifacts enter the browser closure like any
       // other node's; a plain preview URL (the one shared with observers) names nothing.
-      const readPreview = async (content: ProviderHandle): Promise<{ doc: IPage; route: IRouteMatch; languages: ILanguages } | Response> => {
+      const readPreview = async (content: ConnectorHandle): Promise<{ doc: IPage; route: IRouteMatch; languages: ILanguages } | Response> => {
         const previewUrl = new URL(request.url);
         const target = parsePreviewToken(previewUrl.searchParams.get('previewToken') ?? '');
         if (!target) {
@@ -692,7 +692,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       // page's closure linked out of this isolate's own map; what the map lacks is asked of the
       // runner BY REFERENCE, a page of another engine is handed to that engine's site
       if (env?.SITE === true) {
-        const contentProvider = parseProviders([env.CONTENT_PROVIDER], env as unknown as Record<string, unknown>)[0];
+        const contentProvider = parseStoreConnectors([env.CONTENT_PROVIDER], env as unknown as Record<string, unknown>)[0];
         if (!contentProvider) return new Response('site: CONTENT_PROVIDER is not configured', { status: 500 });
         const composed = new Set(Array.isArray(env.COMPOSED) ? env.COMPOSED : []);
         const replayed = request.headers.has(RECOMPOSED_HEADER);
@@ -738,7 +738,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         // the PREVIEW of a draft: the runner composed this site with a grant on the drafts (the
         // access gate keeps the address to editors)
         if (env.PREVIEW === true) {
-          const preview = await readPreview(new ProviderHandle(contentProvider));
+          const preview = await readPreview(new ConnectorHandle(contentProvider));
           if (preview instanceof Response) return preview;
           // the engine by the root at its latest (a tool) — the same one the runner chose by
           const view = aligned(preview.doc);

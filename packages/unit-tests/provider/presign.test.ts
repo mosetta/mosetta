@@ -3,7 +3,7 @@
 // change the file's type or size. The dev store verifies with the same code that signs.
 import { describe, expect, it } from 'vitest';
 import { presignUrl, verifyPresigned } from '../../provider/src/sigv4';
-import { ProviderHandle } from '../../provider/src/handle';
+import { ConnectorHandle } from '../../provider/src/handle';
 
 const credentials = { accessKeyId: 'AK', secretAccessKey: 'SK' };
 const lookup = (id: string) => (id === 'AK' ? 'SK' : null);
@@ -35,10 +35,10 @@ describe('presigned addresses', () => {
   });
 
   it('a handle signs only for a credentialed store it may write', async () => {
-    const writable = new ProviderHandle({ name: 'm', store: 'media', intent: 'read-write', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'mosetta-cdn', prefix: 'projects/p1/', credentials } });
+    const writable = new ConnectorHandle({ name: 'm', store: 'media', intent: 'read-write', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'mosetta-cdn', prefix: 'projects/p1/', credentials } });
     const url = new URL(await writable.presignPut('media/x.mp4', { 'content-type': 'video/mp4' }, 60));
     expect(url.pathname).toBe('/mosetta-cdn/projects/p1/media/x.mp4');
-    const readOnly = new ProviderHandle({ name: 'm', store: 'media', intent: 'read', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'mosetta-cdn', credentials } });
+    const readOnly = new ConnectorHandle({ name: 'm', store: 'media', intent: 'read', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'mosetta-cdn', credentials } });
     expect(() => readOnly.presignPut('media/x.mp4', {}, 60)).toThrow();
     await expect(presignUrl({ method: 'PUT', url: 'https://r2.example/b/k', credentials, expiresSeconds: 99_999 })).rejects.toThrow(/expiry/);
   });

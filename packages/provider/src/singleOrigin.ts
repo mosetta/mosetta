@@ -1,4 +1,4 @@
-import type { IProvider } from './model';
+import type { IStoreConnector } from './model';
 
 /**
  * The "SINGLE ORIGIN" config sugar (mirror of storesFromSingleOrigin): dev and small installs
@@ -11,7 +11,7 @@ import type { IProvider } from './model';
  * before s3 — reads are fine over web (the same URLs as the CDN serving form), while `list`
  * leads to s3.
  */
-export function providersFromSingleOrigin(origin: string): IProvider[] {
+export function connectorsFromSingleOrigin(origin: string): IStoreConnector[] {
   if (!origin) return [];
   const base = origin.replace(/\/+$/, '');
   const endpoint = `${base}/__mosetta_s3__/`;

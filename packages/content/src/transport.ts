@@ -5,8 +5,8 @@
 // gated by a store-access secret from a secret store (deferred — just the seam).
 import { DiInject, DiService, SingleDiToken } from '@mosetta/di';
 import { PROVIDER_ORIGIN_TOKEN, PROVIDERS_TOKEN } from '@mosetta/server-action/server';
-import { ProviderManager, parseProviders } from '@mosetta/provider';
-import type { IProvider, ProviderHandle, ProviderOp } from '@mosetta/provider';
+import { StoreConnectors, parseStoreConnectors } from '@mosetta/provider';
+import type { IStoreConnector, ConnectorHandle, StoreOp } from '@mosetta/provider';
 import { metaPath } from './paths';
 import type { ContentKind } from './model';
 
@@ -46,17 +46,17 @@ export class ContentTransportError extends Error {
 export class DevContentTransport implements IContentTransport {
   private readonly origin: string;
 
-  private readonly envProviders: readonly IProvider[];
+  private readonly envProviders: readonly IStoreConnector[];
 
   private readonly fetchImpl: typeof fetch;
 
-  private manager: Promise<ProviderManager> | null = null;
+  private manager: Promise<StoreConnectors> | null = null;
 
   constructor(
     @DiInject(PROVIDER_ORIGIN_TOKEN)
     providerOrigin: string,
     @DiInject(PROVIDERS_TOKEN)
-    providers: readonly IProvider[],
+    providers: readonly IStoreConnector[],
   ) {
     this.origin = providerOrigin.replace(/\/$/, '');
     this.envProviders = providers;
@@ -124,16 +124,16 @@ export class DevContentTransport implements IContentTransport {
     await res.arrayBuffer();
   }
 
-  private async handle(op: ProviderOp): Promise<ProviderHandle> {
+  private async handle(op: StoreOp): Promise<ConnectorHandle> {
     this.manager ??= this.envProviders.length
-      ? Promise.resolve(new ProviderManager(this.envProviders, this.fetchImpl))
+      ? Promise.resolve(new StoreConnectors(this.envProviders, this.fetchImpl))
       : (async () => {
         // fallback for compositions without an env projection: the self-description descriptor
         // (it carries no credentials — against a locked-down dev such a transport can only do
         // what is open)
         const res = await this.fetchImpl(`${this.origin}/__mosetta__/providers`);
         if (!res.ok) throw new ContentTransportError(res.status, `provider descriptor failed: ${res.status} ${await res.text()}`);
-        return new ProviderManager(parseProviders(await res.json()), this.fetchImpl);
+        return new StoreConnectors(parseStoreConnectors(await res.json()), this.fetchImpl);
       })();
     const handle = (await this.manager).pick('content', op);
     if (!handle) throw new ContentTransportError(501, `no content provider capable of "${op}"`);

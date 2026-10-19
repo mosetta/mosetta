@@ -2,7 +2,7 @@ import { parseListing } from './listing';
 import { opsOf, stubOf } from './model';
 import { encodeKey, presignUrl, signRequest } from './sigv4';
 import type { IStoreCapability } from './capability';
-import type { IListedObject, IProvider, IPutMeta, IS3Credentials, ProviderOp } from './model';
+import type { IListedObject, IStoreConnector, IPutMeta, IS3Credentials, StoreOp } from './model';
 
 // A handle is five operations over a concrete connector. The provider is a dumb pipe: mapping
 // statuses to domain errors and policy (revision rules) live with the consumer, ABOVE the
@@ -11,19 +11,19 @@ import type { IListedObject, IProvider, IPutMeta, IS3Credentials, ProviderOp } f
 // neither address nor keys: every operation is a call on the stub the host granted (capability.ts).
 
 /** an operation the provider does not have was requested — a SELECTION error, not a network one */
-export class ProviderOpError extends Error {
-  constructor(provider: IProvider, op: ProviderOp) {
+export class StoreOpError extends Error {
+  constructor(provider: IStoreConnector, op: StoreOp) {
     super(`provider "${provider.name}" (${provider.store}, ${provider.connector.transport}) does not support "${op}"`);
   }
 }
 
-export class ProviderHandle {
-  readonly ops: ReadonlySet<ProviderOp>;
+export class ConnectorHandle {
+  readonly ops: ReadonlySet<StoreOp>;
 
   private readonly fetchImpl: typeof fetch;
 
   constructor(
-    readonly provider: IProvider,
+    readonly provider: IStoreConnector,
     fetchImpl?: typeof fetch,
   ) {
     this.ops = opsOf(provider);
@@ -118,7 +118,7 @@ export class ProviderHandle {
   presignPut(key: string, headers: Readonly<Record<string, string>>, expiresSeconds: number): Promise<string> {
     this.require('put');
     const credentials = this.credentials();
-    if (!credentials) throw new ProviderOpError(this.provider, 'put');
+    if (!credentials) throw new StoreOpError(this.provider, 'put');
     return presignUrl({ method: 'PUT', url: this.urlFor(key), credentials, headers, expiresSeconds });
   }
 
@@ -151,11 +151,11 @@ export class ProviderHandle {
 
   private s3() {
     const { connector } = this.provider;
-    if (connector.transport !== 's3') throw new ProviderOpError(this.provider, 'list');
+    if (connector.transport !== 's3') throw new StoreOpError(this.provider, 'list');
     return connector;
   }
 
-  private require(op: ProviderOp): void {
-    if (!this.ops.has(op)) throw new ProviderOpError(this.provider, op);
+  private require(op: StoreOp): void {
+    if (!this.ops.has(op)) throw new StoreOpError(this.provider, op);
   }
 }

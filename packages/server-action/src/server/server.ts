@@ -1,6 +1,6 @@
 import { Constructable, DiContainer, DiService, SingleDiToken } from '@mosetta/di';
-import { parseProviders } from '@mosetta/provider';
-import type { IProvider } from '@mosetta/provider';
+import { parseStoreConnectors } from '@mosetta/provider';
+import type { IStoreConnector } from '@mosetta/provider';
 import { z, ZodType } from 'zod';
 import {
   CALLER_TOKEN,
@@ -25,7 +25,7 @@ export const PROVIDER_ORIGIN_TOKEN = new SingleDiToken<string>('PROVIDER_ORIGIN_
 // address, no secret) and CAPABILITIES (RPC stubs the host granted, `@mosetta/provider`
 // capability.ts): no key ever enters the isolate. An action isolate is granted read-write where
 // the store allows it; per-module grants are the next layer (ADR-0046).
-export const PROVIDERS_TOKEN = new SingleDiToken<readonly IProvider[]>('PROVIDERS_TOKEN');
+export const PROVIDERS_TOKEN = new SingleDiToken<readonly IStoreConnector[]>('PROVIDERS_TOKEN');
 
 // The project's SECRETS and plain settings, asked for by name — a database token, a mail key, a
 // sender address. The host grants the isolate a capability (an RPC stub, `SECRETS` in its env) that
@@ -162,7 +162,7 @@ export function defineServerActionsModule({ services }: IServerModuleDefinition)
         }
         // providers: ALWAYS registered (empty list by default) so the transport's injection
         // never fails; the shape is validated — this is composition data
-        di.registerValueOfToken(PROVIDERS_TOKEN, parseProviders(env?.PROVIDERS, env as Record<string, unknown> | undefined));
+        di.registerValueOfToken(PROVIDERS_TOKEN, parseStoreConnectors(env?.PROVIDERS, env as Record<string, unknown> | undefined));
         // the caller: what the trust boundary vouches for, in its words (null — nobody)
         const caller = parseCaller(request.headers.get(IDENTITY_HEADER));
         di.registerValueOfToken(CALLER_TOKEN, caller);

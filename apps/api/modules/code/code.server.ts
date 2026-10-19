@@ -9,7 +9,7 @@
 // The rules are the ones every publisher runs (@mosetta/build/release): a released version never
 // changes, the catalogs grow, a catalog is written over exactly the copy the plan was made from, a
 // fresh module's bytes are the ones its catalog entry vouches for.
-import { parseProviders, ProviderHandle } from '@mosetta/provider';
+import { parseStoreConnectors, ConnectorHandle } from '@mosetta/provider';
 import { IDENTITY_HEADER, parseCaller, PUBLISH_TARGET_HEADER } from '@mosetta/server-action/core';
 import { describedBuild, planRelease, pushedBuild, readManifest, release, RELEASE_MANIFEST, ReleaseRefused } from '@mosetta/build/release';
 import { parseTar } from '@mosetta/tar';
@@ -43,12 +43,12 @@ function targetOf(request: Request): ITarget | null {
 }
 
 /** the target's two stores, as the host granted them — by name */
-function storesOf(env: IActionEnv | undefined, target: string): { public: ProviderHandle; private: ProviderHandle } | null {
-  const granted = parseProviders(env?.PROVIDERS, env as Record<string, unknown> | undefined);
+function storesOf(env: IActionEnv | undefined, target: string): { public: ConnectorHandle; private: ConnectorHandle } | null {
+  const granted = parseStoreConnectors(env?.PROVIDERS, env as Record<string, unknown> | undefined);
   const named = (store: string) => granted.find((p) => p.name === `${target}:${store}` && p.connector.transport === 'capability');
   const pub = named('public-code');
   const priv = named('private-code');
-  return pub && priv ? { public: new ProviderHandle(pub), private: new ProviderHandle(priv) } : null;
+  return pub && priv ? { public: new ConnectorHandle(pub), private: new ConnectorHandle(priv) } : null;
 }
 
 const decoder = new TextDecoder();

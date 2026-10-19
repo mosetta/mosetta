@@ -54,7 +54,7 @@ describe('disconnected distributions', () => {
     expect((refused as Response).status).toBe(404);
     expect(await (refused as Response).json()).toEqual({ error: { code: 'DISTRIBUTION_DISCONNECTED' } });
     const UI_ACTION = '_ns_mosetta-ui_t_server_n_x_v_0_0_1';
-    const site = { ...snap(), privateSourceOf: new Map([[UI_ACTION, 'host']]) };
+    const site = { ...snap(), privateTileHostOf: new Map([[UI_ACTION, 'host']]) };
     expect(actionInstruction(`/api/server-action/${UI_ACTION}/run`, [], ['mosetta-blog'], [], site)).not.toBeInstanceOf(Response);
   });
 

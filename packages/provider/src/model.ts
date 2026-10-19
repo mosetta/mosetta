@@ -1,18 +1,19 @@
-// The provider model: "which store, with what intent, through which connector".
+// Store connectors: "which store, with what intent, through which connector" (the package keeps its
+// old name, @mosetta/provider; the type is IStoreConnector).
 // Everything derivable is COMPUTED (opsOf, clientSafe), never stored as fields: stored means drifting.
 
 /**
  * - content: pages, drafts, the project config — what editors write
- * - public-code / private-code: the distribution's artifacts
+ * - public-code / private-code: a tile host's stores — tile side artifacts and descriptors
  * - media: files editors upload, served publicly. Optional: without one, uploads go to
  *   public-code (a project that owns its distribution); with one, they go to the project's own
  *   media folder — a shared distribution's code folder is nobody's to upload into.
  */
 export type StoreKind = 'content' | 'public-code' | 'private-code' | 'media';
 
-export type ProviderOp = 'get' | 'conditionalGet' | 'list' | 'put' | 'delete';
+export type StoreOp = 'get' | 'conditionalGet' | 'list' | 'put' | 'delete';
 
-export type ProviderIntent = 'read' | 'read-write';
+export type StoreIntent = 'read' | 'read-write';
 
 /** plain fetch against a base URL: get + conditionalGet, no listing, no writes */
 export interface IWebConnector {
@@ -58,22 +59,22 @@ export interface ICapabilityConnector {
 
 export type TConnector = IWebConnector | IS3Connector | ICapabilityConnector;
 
-export interface IProvider {
+export interface IStoreConnector {
   /** for humans and logs; an id will arrive together with the control plane */
   readonly name: string;
   readonly store: StoreKind;
   /** a DECLARATION of intent — real rights are held by the store (credentials may grant less) */
-  readonly intent: ProviderIntent;
+  readonly intent: StoreIntent;
   readonly connector: TConnector;
   /**
-   * The CODE SOURCE a code store belongs to: a site's code may come from several — the
-   * platform's, a project's distribution, another vendor's — each a public and a private store
-   * under one key (`platform`, `project/<id>/<distribution>`). Absent — the host's, the first.
+   * The TILE HOST a code store belongs to: a site's tiles may come from several — the platform's,
+   * a project's tile palette, another vendor's — each a public and a private store under one key.
+   * Absent — the primary tile host's. (`source` is the wire name.)
    */
   readonly source?: string;
 }
 
-/** what a code source's key may be */
+/** what a tile host's key may be */
 const SOURCE_RE = /^[a-z0-9][a-z0-9._/-]{0,127}$/;
 
 export interface IListedObject {
@@ -98,11 +99,11 @@ export interface IPutMeta {
 const STORES: readonly StoreKind[] = ['content', 'public-code', 'private-code', 'media'];
 
 /** operations are derived from the connector and the intent — the provider-selection contract */
-export function opsOf(provider: IProvider): ReadonlySet<ProviderOp> {
+export function opsOf(provider: IStoreConnector): ReadonlySet<StoreOp> {
   if (provider.connector.transport === 'web') return new Set(['get', 'conditionalGet']);
   // s3 and capability alike: listing and reads; writes only with a read-write intent (a
   // capability's host enforces the same on its side — the intent here only steers selection)
-  const ops: ProviderOp[] = ['get', 'conditionalGet', 'list'];
+  const ops: StoreOp[] = ['get', 'conditionalGet', 'list'];
   if (provider.intent === 'read-write') ops.push('put', 'delete');
   return new Set(ops);
 }
@@ -111,12 +112,12 @@ export function opsOf(provider: IProvider): ReadonlySet<ProviderOp> {
  * Whether the provider may be handed to the browser. Also computed: a `web` connector has no
  * secrets by construction, and `private-code` never belongs to the client in any form.
  */
-export function clientSafe(provider: IProvider): boolean {
+export function clientSafe(provider: IStoreConnector): boolean {
   return provider.connector.transport === 'web' && provider.store !== 'private-code';
 }
 
 /** the browser projection of the list — what the server may hand to the client router/editor */
-export function clientProjection(providers: readonly IProvider[]): IProvider[] {
+export function clientProjection(providers: readonly IStoreConnector[]): IStoreConnector[] {
   return providers.filter(clientSafe);
 }
 
@@ -145,7 +146,7 @@ function asConnector(value: unknown): TConnector | null {
   return null;
 }
 
-/** the stub a capability connector was bound to (see parseProviders) — never serialized */
+/** the stub a capability connector was bound to (see parseStoreConnectors) — never serialized */
 const STUBS = new WeakMap<ICapabilityConnector, unknown>();
 
 /** the stub behind a capability connector, or undefined when it was parsed without bindings */
@@ -163,9 +164,9 @@ export function stubOf(connector: ICapabilityConnector): unknown {
  * provider at all). The stub is kept aside, not on the object: the provider list travels on as
  * data (a router hands it to an action's verdict), and a stub has no business being serialized.
  */
-export function parseProviders(value: unknown, bindings?: Record<string, unknown>): IProvider[] {
+export function parseStoreConnectors(value: unknown, bindings?: Record<string, unknown>): IStoreConnector[] {
   if (!Array.isArray(value)) return [];
-  const out: IProvider[] = [];
+  const out: IStoreConnector[] = [];
   for (const entry of value) {
     const p = entry as { name?: unknown; store?: unknown; intent?: unknown; connector?: unknown; source?: unknown };
     if (typeof p?.name !== 'string' || p.name === '') continue;

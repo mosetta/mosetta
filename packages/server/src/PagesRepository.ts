@@ -9,8 +9,8 @@ import { EMPTY_ROOTS, parseRoots, ROOTS_PATH } from '@mosetta/content/roots';
 import type { IRootsFile } from '@mosetta/content/roots';
 import type { IUnitSource } from '@mosetta/content/units';
 import type { IPageMeta } from '@mosetta/content/articleLists';
-import { ProviderManager } from '@mosetta/provider';
-import type { IProvider } from '@mosetta/provider';
+import { StoreConnectors } from '@mosetta/provider';
+import type { IStoreConnector } from '@mosetta/provider';
 import type { IPage } from './types';
 
 /**
@@ -58,7 +58,7 @@ const METAS_MAX = 4096;
 const VOUCH_MAX_MS = 600_000;
 
 export class PublishedPagesRepository {
-  private readonly manager: ProviderManager;
+  private readonly manager: StoreConnectors;
 
   private readonly ttlMs: number;
 
@@ -93,8 +93,8 @@ export class PublishedPagesRepository {
    */
   private round = 0;
 
-  constructor(opts: { providers: readonly IProvider[]; fetch?: typeof fetch; ttlMs?: number }) {
-    this.manager = new ProviderManager(opts.providers, opts.fetch);
+  constructor(opts: { providers: readonly IStoreConnector[]; fetch?: typeof fetch; ttlMs?: number }) {
+    this.manager = new StoreConnectors(opts.providers, opts.fetch);
     this.ttlMs = opts.ttlMs ?? 0;
   }
 

@@ -31,7 +31,7 @@ export interface IMergedCatalog {
   /** every entity once — one of a source other than the host carries that source's key (`provider`) */
   readonly entities: readonly ICatalogEntity[];
   /** id → the key of the source it is read from */
-  readonly sourceOf: ReadonlyMap<string, string>;
+  readonly tileHostOf: ReadonlyMap<string, string>;
 }
 
 export interface IMergedSources {
@@ -65,7 +65,7 @@ export function mergeSources(parts: readonly ISourceCatalogs[]): IMergedSources 
   };
   const side = (pick: (part: ISourceCatalogs) => readonly ICatalogEntity[]): IMergedCatalog => {
     const taken = new Map<string, ICatalogEntity>();
-    const sourceOf = new Map<string, string>();
+    const tileHostOf = new Map<string, string>();
     for (const part of parts) {
       for (const entity of pick(part)) {
         if (!entity || typeof entity.id !== 'string') continue;
@@ -77,14 +77,14 @@ export function mergeSources(parts: readonly ISourceCatalogs[]): IMergedSources 
         }
         const held = taken.get(entity.id);
         if (held) {
-          if (held.integrity !== entity.integrity) say(`${entity.id}: ${part.key} has other bytes than ${sourceOf.get(entity.id)} — the first stands`);
+          if (held.integrity !== entity.integrity) say(`${entity.id}: ${part.key} has other bytes than ${tileHostOf.get(entity.id)} — the first stands`);
           continue;
         }
         taken.set(entity.id, part.key === host ? entity : { ...entity, provider: part.key });
-        sourceOf.set(entity.id, part.key);
+        tileHostOf.set(entity.id, part.key);
       }
     }
-    return { entities: [...taken.values()], sourceOf };
+    return { entities: [...taken.values()], tileHostOf };
   };
   return { public: side((p) => p.public), private: side((p) => p.private), warnings };
 }

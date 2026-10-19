@@ -5,19 +5,19 @@ import { describe, expect, it } from 'vitest';
 import {
   CapabilityError,
   capabilityView,
-  parseProviders,
-  ProviderHandle,
+  parseStoreConnectors,
+  ConnectorHandle,
   safeStoreKey,
   StoreCapabilityCore,
 } from '../../provider/src/provider';
-import type { ICapabilityGrant, IProvider, IStoreCapability } from '../../provider/src/provider';
+import type { ICapabilityGrant, IStoreConnector, IStoreCapability } from '../../provider/src/provider';
 
 const SECRET = { accessKeyId: 'AKIA-TEST', secretAccessKey: 'shh-very-secret' };
-const content: IProvider = {
+const content: IStoreConnector = {
   name: 'content', store: 'content', intent: 'read-write',
   connector: { transport: 's3', endpoint: 'https://r2.example.com/', bucket: 'shared', prefix: 'acme/', credentials: SECRET },
 };
-const cdn: IProvider = { name: 'cdn', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.example.com/acme/' } };
+const cdn: IStoreConnector = { name: 'cdn', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.example.com/acme/' } };
 
 /** a fetch that records what it was asked and answers 200 */
 function recordingFetch() {
@@ -132,7 +132,7 @@ describe('capabilityView: what an isolate may see of the registry', () => {
   });
 
   it('a read-write view grants read-write only where the store itself allows it', () => {
-    const readOnlyStore: IProvider = { ...content, intent: 'read' };
+    const readOnlyStore: IStoreConnector = { ...content, intent: 'read' };
     const modes: string[] = [];
     capabilityView([content, readOnlyStore], 'read-write', (grant) => {
       modes.push(grant.mode);
@@ -153,24 +153,24 @@ describe('the isolate side: a capability entry is bound to its stub', () => {
   const wire = [{ name: 'content', store: 'content', intent: 'read', connector: { transport: 'capability', binding: 'STORE_1' } }];
 
   it('operations go to the stub', async () => {
-    const [provider] = parseProviders(wire, { STORE_1: stub });
-    const handle = new ProviderHandle(provider);
+    const [provider] = parseStoreConnectors(wire, { STORE_1: stub });
+    const handle = new ConnectorHandle(provider);
     expect(await (await handle.get('pages/x.json')).text()).toBe('got pages/x.json');
     expect(await handle.list('pages/')).toEqual([{ key: 'pages/a.json', size: 1, etag: 'e' }]);
   });
 
   it('a capability without its stub is no provider at all', () => {
-    expect(parseProviders(wire, {})).toEqual([]);
-    expect(parseProviders(wire)).toEqual([]);
+    expect(parseStoreConnectors(wire, {})).toEqual([]);
+    expect(parseStoreConnectors(wire)).toEqual([]);
   });
 
   it('the bound entry serializes as plain data — the stub never travels with it', () => {
-    const [provider] = parseProviders(wire, { STORE_1: stub });
+    const [provider] = parseStoreConnectors(wire, { STORE_1: stub });
     expect(JSON.parse(JSON.stringify(provider))).toEqual(wire[0]);
   });
 
   it('a read capability entry cannot select writes', () => {
-    const [provider] = parseProviders(wire, { STORE_1: stub });
-    expect(() => new ProviderHandle(provider).put('x.json', '{}')).toThrow(/does not support "put"/);
+    const [provider] = parseStoreConnectors(wire, { STORE_1: stub });
+    expect(() => new ConnectorHandle(provider).put('x.json', '{}')).toThrow(/does not support "put"/);
   });
 });

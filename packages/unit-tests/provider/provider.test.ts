@@ -4,23 +4,23 @@ import { describe, expect, it } from 'vitest';
 import {
   clientProjection,
   clientSafe,
-  codeSourcesOf,
-  HOST_SOURCE,
+  tileHostsOf,
+  PRIMARY_TILE_HOST,
   opsOf,
-  parseProviders,
-  ProviderManager,
-  ProviderOpError,
-  providersFromSingleOrigin,
+  parseStoreConnectors,
+  StoreConnectors,
+  StoreOpError,
+  connectorsFromSingleOrigin,
   publicBaseOf,
   signRequest,
   verifyRequest,
 } from '../../provider/src/provider';
-import type { IProvider } from '../../provider/src/provider';
+import type { IStoreConnector } from '../../provider/src/provider';
 
-const web = (store: IProvider['store'], url = 'https://cdn.example.com/'): IProvider => ({
+const web = (store: IStoreConnector['store'], url = 'https://cdn.example.com/'): IStoreConnector => ({
   name: 'p', store, intent: 'read', connector: { transport: 'web', url },
 });
-const s3 = (store: IProvider['store'], intent: IProvider['intent'] = 'read'): IProvider => ({
+const s3 = (store: IStoreConnector['store'], intent: IStoreConnector['intent'] = 'read'): IStoreConnector => ({
   name: 'p', store, intent, connector: { transport: 's3', endpoint: 'https://s3.example.com/', bucket: store },
 });
 
@@ -51,8 +51,8 @@ describe('clientSafe / clientProjection: secrets never reach the browser by cons
   });
 });
 
-describe('ProviderManager.pick: picks by store + operations, not by transport', () => {
-  const manager = new ProviderManager([web('content'), s3('content', 'read-write'), s3('private-code')]);
+describe('StoreConnectors.pick: picks by store + operations, not by transport', () => {
+  const manager = new StoreConnectors([web('content'), s3('content', 'read-write'), s3('private-code')]);
 
   it('list required → the web provider of the same store is skipped', () => {
     expect(manager.pick('content', 'list')!.provider.connector.transport).toBe('s3');
@@ -80,7 +80,7 @@ describe('handle: connector URLs and refusal of unsupported operations', () => {
   }) as typeof fetch;
 
   it('s3: <endpoint><bucket>/<key>; put/delete go out with the matching method', async () => {
-    const handle = new ProviderManager([s3('content', 'read-write')], fake).pick('content', 'put')!;
+    const handle = new StoreConnectors([s3('content', 'read-write')], fake).pick('content', 'put')!;
     await handle.put('pages/home/versions/1.json', '{}');
     expect(calls.at(-1)).toEqual({ url: 'https://s3.example.com/content/pages/home/versions/1.json', method: 'PUT' });
     await handle.delete('pages/home');
@@ -88,11 +88,11 @@ describe('handle: connector URLs and refusal of unsupported operations', () => {
   });
 
   it('web: <url><key>; a write throws a SELECTION error, the network is untouched', async () => {
-    const handle = new ProviderManager([web('public-code')], fake).pick('public-code', 'get')!;
+    const handle = new StoreConnectors([web('public-code')], fake).pick('public-code', 'get')!;
     await handle.get('modules.json');
     expect(calls.at(-1)).toEqual({ url: 'https://cdn.example.com/modules.json', method: 'GET' });
     const before = calls.length;
-    expect(() => handle.put('modules.json', '{}')).toThrow(ProviderOpError);
+    expect(() => handle.put('modules.json', '{}')).toThrow(StoreOpError);
     expect(calls.length).toBe(before);
   });
 
@@ -100,7 +100,7 @@ describe('handle: connector URLs and refusal of unsupported operations', () => {
     const listFetch = (() => Promise.resolve(new Response(JSON.stringify({
       Contents: [{ Key: 'pages/home/page.json', Size: 42, ETag: '"x"' }],
     })))) as typeof fetch;
-    const handle = new ProviderManager([s3('content')], listFetch).pick('content', 'list')!;
+    const handle = new StoreConnectors([s3('content')], listFetch).pick('content', 'list')!;
     expect(await handle.list('pages/')).toEqual([{ key: 'pages/home/page.json', size: 42, etag: '"x"' }]);
   });
 
@@ -119,7 +119,7 @@ describe('handle: connector URLs and refusal of unsupported operations', () => {
         ? page(['pages/b &amp; c.json'], null)
         : page(['pages/a.json'], 't2')));
     }) as typeof fetch;
-    const handle = new ProviderManager([s3('content')], xmlFetch).pick('content', 'list')!;
+    const handle = new StoreConnectors([s3('content')], xmlFetch).pick('content', 'list')!;
     const keys = await handle.list('pages/');
     expect(keys.map((k) => k.key)).toEqual(['pages/a.json', 'pages/b & c.json']); // entity-unescape
     expect(keys[0].etag).toBe('"e"');
@@ -129,17 +129,17 @@ describe('handle: connector URLs and refusal of unsupported operations', () => {
   });
 
   it('the connector bucket is an arbitrary real bucket name (path-style URL)', () => {
-    const real: IProvider = {
+    const real: IStoreConnector = {
       name: 'prod', store: 'content', intent: 'read',
       connector: { transport: 's3', endpoint: 'https://acc.r2.cloudflarestorage.com/', bucket: 'my-app-content' },
     };
-    expect(new ProviderManager([real]).pick('content', 'get')!.urlFor('pages/home/versions/2.json'))
+    expect(new StoreConnectors([real]).pick('content', 'get')!.urlFor('pages/home/versions/2.json'))
       .toBe('https://acc.r2.cloudflarestorage.com/my-app-content/pages/home/versions/2.json');
-    expect(parseProviders([real])).toEqual([real]);
+    expect(parseStoreConnectors([real])).toEqual([real]);
   });
 
   it('a key prefix folds one bucket into per-project folders: keys go in prefixed, listings come back bare', async () => {
-    const shared: IProvider = {
+    const shared: IStoreConnector = {
       name: 'cdn', store: 'public-code', intent: 'read-write',
       connector: { transport: 's3', endpoint: 'https://acc.r2.cloudflarestorage.com/', bucket: 'mosetta-cdn', prefix: 'fluencypal/' },
     };
@@ -150,7 +150,7 @@ describe('handle: connector URLs and refusal of unsupported operations', () => {
       urls.push(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
       return Promise.resolve(new Response(listing, { status: 200 }));
     }) as typeof fetch;
-    const handle = new ProviderManager([shared], fetchImpl).pick('public-code', 'put', 'list')!;
+    const handle = new StoreConnectors([shared], fetchImpl).pick('public-code', 'put', 'list')!;
     expect(handle.urlFor('modules/a.js')).toBe('https://acc.r2.cloudflarestorage.com/mosetta-cdn/fluencypal/modules/a.js');
     // put stores the type and the cache policy with the object — a CDN in front serves them back
     const seen: Record<string, string>[] = [];
@@ -158,12 +158,12 @@ describe('handle: connector URLs and refusal of unsupported operations', () => {
       seen.push({ ...(init?.headers as Record<string, string>) });
       return Promise.resolve(new Response(null, { status: 200 }));
     }) as typeof fetch;
-    await new ProviderManager([shared], putFetch).pick('public-code', 'put')!
+    await new StoreConnectors([shared], putFetch).pick('public-code', 'put')!
       .put('modules/a.js', 'x', { contentType: 'text/javascript', cacheControl: 'public, max-age=300' });
     expect(seen[0]['content-type']).toBe('text/javascript');
     expect(seen[0]['cache-control']).toBe('public, max-age=300');
     // a condition rides along: the store answers 412 when someone else got there first
-    const conditional = new ProviderManager([shared], putFetch).pick('public-code', 'put')!;
+    const conditional = new StoreConnectors([shared], putFetch).pick('public-code', 'put')!;
     await conditional.put('modules.json', '[]', { ifMatch: '"abc"' });
     await conditional.put('modules/b.js', 'y', { ifNoneMatch: '*' });
     expect(seen[1]['if-match']).toBe('"abc"');
@@ -173,8 +173,8 @@ describe('handle: connector URLs and refusal of unsupported operations', () => {
     expect(urls[0]).toContain(`prefix=${encodeURIComponent('fluencypal/modules/')}`);
     expect(keys.map((k) => k.key), 'store-relative keys').toEqual(['modules/a.js']);
     // the prefix is a folder: it must end with a slash, and an empty one is dropped
-    expect(parseProviders([{ ...shared, connector: { ...shared.connector, prefix: 'nope' } }])).toEqual([]);
-    expect(parseProviders([{ ...shared, connector: { ...shared.connector, prefix: '' } }])[0].connector)
+    expect(parseStoreConnectors([{ ...shared, connector: { ...shared.connector, prefix: 'nope' } }])).toEqual([]);
+    expect(parseStoreConnectors([{ ...shared, connector: { ...shared.connector, prefix: '' } }])[0].connector)
       .toEqual({ transport: 's3', endpoint: 'https://acc.r2.cloudflarestorage.com/', bucket: 'mosetta-cdn' });
   });
 });
@@ -188,12 +188,12 @@ describe('publicBaseOf: the browser-reachable public-code base', () => {
 });
 
 describe('code sources: stores of one key are one source, the first is the host', () => {
-  const shop = (store: IProvider['store'], url: string): IProvider => ({ ...web(store, url), source: 'project/p1/shop' });
+  const shop = (store: IStoreConnector['store'], url: string): IStoreConnector => ({ ...web(store, url), source: 'project/p1/shop' });
   const registry = [web('content', 'http://content/'), web('public-code', 'http://host/'), s3('private-code'), shop('public-code', 'http://shop/'), shop('private-code', 'http://shop-private/')];
 
-  it('codeSourcesOf: code stores in order, unique; a store that names none is the host', () => {
-    expect(codeSourcesOf(registry)).toEqual([HOST_SOURCE, 'project/p1/shop']);
-    expect(codeSourcesOf([shop('public-code', 'http://shop/'), web('public-code', 'http://host/')]), 'the first is the host, whatever its key').toEqual(['project/p1/shop', HOST_SOURCE]);
+  it('tileHostsOf: code stores in order, unique; a store that names none is the host', () => {
+    expect(tileHostsOf(registry)).toEqual([PRIMARY_TILE_HOST, 'project/p1/shop']);
+    expect(tileHostsOf([shop('public-code', 'http://shop/'), web('public-code', 'http://host/')]), 'the first is the host, whatever its key').toEqual(['project/p1/shop', PRIMARY_TILE_HOST]);
   });
 
   it('publicBaseOf: the host by default, a named source on request', () => {
@@ -203,20 +203,20 @@ describe('code sources: stores of one key are one source, the first is the host'
   });
 
   it('pickIn: one source only — another source\'s store is never taken', () => {
-    const manager = new ProviderManager(registry);
+    const manager = new StoreConnectors(registry);
     expect(manager.pickIn('project/p1/shop', 'private-code', 'get')?.urlFor('x')).toBe('http://shop-private/x');
-    expect(manager.pickIn(HOST_SOURCE, 'private-code', 'get')?.urlFor('x')).toBe('https://s3.example.com/private-code/x');
+    expect(manager.pickIn(PRIMARY_TILE_HOST, 'private-code', 'get')?.urlFor('x')).toBe('https://s3.example.com/private-code/x');
     expect(manager.pickIn('nobody', 'private-code', 'get')).toBeNull();
   });
 
-  it('parseProviders: a source key travels; a malformed one drops the store whole', () => {
-    const parsed = parseProviders([shop('public-code', 'http://shop/'), { ...web('public-code'), source: '../escape' }, { ...web('public-code'), source: 7 }]);
+  it('parseStoreConnectors: a source key travels; a malformed one drops the store whole', () => {
+    const parsed = parseStoreConnectors([shop('public-code', 'http://shop/'), { ...web('public-code'), source: '../escape' }, { ...web('public-code'), source: 7 }]);
     expect(parsed).toEqual([shop('public-code', 'http://shop/')]);
   });
 });
 
-describe('providersFromSingleOrigin: the single-origin formula (dev descriptor = runner registry)', () => {
-  const manager = new ProviderManager(providersFromSingleOrigin('http://127.0.0.1:3000/'));
+describe('connectorsFromSingleOrigin: the single-origin formula (dev descriptor = runner registry)', () => {
+  const manager = new StoreConnectors(connectorsFromSingleOrigin('http://127.0.0.1:3000/'));
 
   it('reading private-code needs only web (same URLs as the CDN form), list leads to s3', () => {
     expect(manager.pick('private-code', 'get')!.urlFor('modules.json'))
@@ -227,12 +227,12 @@ describe('providersFromSingleOrigin: the single-origin formula (dev descriptor =
   it('content is writable through the S3 entry; the client projection is public-code only', () => {
     expect(manager.pick('content', 'put')!.urlFor('config.json'))
       .toBe('http://127.0.0.1:3000/__mosetta_s3__/content/config.json');
-    const client = clientProjection(providersFromSingleOrigin('http://x/'));
+    const client = clientProjection(connectorsFromSingleOrigin('http://x/'));
     expect(client.map((p) => p.store)).toEqual(['public-code']);
   });
 
   it('empty origin → empty registry (the runner honestly answers "not served")', () => {
-    expect(providersFromSingleOrigin('')).toEqual([]);
+    expect(connectorsFromSingleOrigin('')).toEqual([]);
   });
 });
 
@@ -254,11 +254,11 @@ describe('SigV4: one implementation for signing and verification', () => {
 
   it('a key with a literal % or a space is encoded once in the URL and signed once (S3 canonical URI)', async () => {
     // publish markers carry encodeURIComponent output in their NAME: `%2F` is part of the key
-    const real: IProvider = {
+    const real: IStoreConnector = {
       name: 'prod', store: 'content', intent: 'read-write',
       connector: { transport: 's3', endpoint: 'https://acc.r2.cloudflarestorage.com/', bucket: 'b', credentials: creds },
     };
-    const handle = new ProviderManager([real]).pick('content', 'put')!;
+    const handle = new StoreConnectors([real]).pick('content', 'put')!;
     expect(handle.urlFor('pages/published/%2F~home~1')).toBe('https://acc.r2.cloudflarestorage.com/b/pages/published/%252F~home~1');
     expect(handle.urlFor('media/my photo.png')).toBe('https://acc.r2.cloudflarestorage.com/b/media/my%20photo.png');
     // both ends compute the canonical path from the same decoded bytes → the roundtrip holds
@@ -289,13 +289,13 @@ describe('SigV4: one implementation for signing and verification', () => {
     expect(await verifyRequest(new Request(URL_), lookup)).toBeNull(); // no signature at all
   });
 
-  it('a handle with credentials signs itself: a ProviderHandle request passes verification', async () => {
+  it('a handle with credentials signs itself: a ConnectorHandle request passes verification', async () => {
     let seen: Request | null = null;
     const capture = ((input: RequestInfo | URL, init?: RequestInit) => {
       seen = new Request(input, init);
       return Promise.resolve(new Response(JSON.stringify({ Contents: [] })));
     }) as typeof fetch;
-    const keyed = new ProviderManager([{
+    const keyed = new StoreConnectors([{
       name: 'dev', store: 'content', intent: 'read-write',
       connector: { transport: 's3', endpoint: 'http://127.0.0.1:3000/__mosetta_s3__/', bucket: 'content', credentials: creds },
     }], capture);
@@ -304,9 +304,9 @@ describe('SigV4: one implementation for signing and verification', () => {
   });
 });
 
-describe('parseProviders: the descriptor is data from the network', () => {
+describe('parseStoreConnectors: the descriptor is data from the network', () => {
   it('malformed entries are dropped, valid ones pass', () => {
-    const parsed = parseProviders([
+    const parsed = parseStoreConnectors([
       s3('content', 'read-write'),
       { name: '', store: 'content', intent: 'read', connector: { transport: 'web', url: 'x' } },
       { name: 'p', store: 'nope', intent: 'read', connector: { transport: 'web', url: 'x' } },
@@ -317,6 +317,6 @@ describe('parseProviders: the descriptor is data from the network', () => {
   });
 
   it('non-array → empty list', () => {
-    expect(parseProviders({ providers: [] })).toEqual([]);
+    expect(parseStoreConnectors({ providers: [] })).toEqual([]);
   });
 });

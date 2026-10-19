@@ -83,9 +83,9 @@ export async function deploy(root, { registryFile, content = false, forceContent
   // @mosetta/provider is TS source: bundled for node exactly like the server package
   const { module: provider, cleanup } = await importServer(require.resolve('@mosetta/provider'), { platform: 'node' });
   try {
-    const providers = provider.parseProviders(JSON.parse(fs.readFileSync(file, 'utf8')));
+    const providers = provider.parseStoreConnectors(JSON.parse(fs.readFileSync(file, 'utf8')));
     if (!providers.length) throw new Error(`deploy: ${file} holds no valid provider entry`);
-    const manager = new provider.ProviderManager(providers);
+    const manager = new provider.StoreConnectors(providers);
     const need = (store) => {
       const handle = manager.pick(store, 'put');
       if (!handle) throw new Error(`deploy: the registry has no "${store}" provider that can put`);

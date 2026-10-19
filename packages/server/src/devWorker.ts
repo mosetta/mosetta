@@ -2,11 +2,11 @@ import { RenderWorker } from './RenderWorker';
 import { contentObject, handleContent, listContentKeys } from './devContent';
 import type { IContentEnv } from './devContent';
 import type { IRenderEnv } from './types';
-import { parseProviders, providersFromSingleOrigin, verifyPresigned, verifyRequest } from '@mosetta/provider';
+import { parseStoreConnectors, connectorsFromSingleOrigin, verifyPresigned, verifyRequest } from '@mosetta/provider';
 import { grantThrough, useCapabilityFetch } from './storeCapability';
 import { devSecretsThrough } from './devSecrets';
 import type { IHostContext } from './storeCapability';
-import type { IProvider } from '@mosetta/provider';
+import type { IStoreConnector } from '@mosetta/provider';
 import { MEDIA_PREFIX } from '@mosetta/content/media';
 import { echoTranslator, handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n';
 import { IDENTITY_HEADER } from '@mosetta/server-action/core';
@@ -106,16 +106,16 @@ interface IDevEnv extends IRenderEnv, IContentEnv {
 interface IDevKey { readonly secret: string; readonly write: boolean }
 
 // the registry and key table are parsed once: env is immutable for the process lifetime
-let parsedRegistry: { raw: string; providers: IProvider[]; keys: Map<string, IDevKey> } | null = null;
+let parsedRegistry: { raw: string; providers: IStoreConnector[]; keys: Map<string, IDevKey> } | null = null;
 
-function registryOf(env: IDevEnv): { providers: IProvider[]; keys: Map<string, IDevKey> } {
+function registryOf(env: IDevEnv): { providers: IStoreConnector[]; keys: Map<string, IDevKey> } {
   const raw = env.PROVIDERS ?? '';
   if (parsedRegistry?.raw === raw) return parsedRegistry;
   let value: unknown = null;
   try {
     value = raw ? JSON.parse(raw) : null;
   } catch { /* malformed env — treat as no registry */ }
-  const providers = parseProviders(value);
+  const providers = parseStoreConnectors(value);
   // only self entries count as keys to MY store: an endpoint whose path is our own S3 entry
   // (the path survives tunneling, unlike the origin) — foreign credentials from mixed lists
   // (prod content) must not open my storage
@@ -486,7 +486,7 @@ export default {
       // tunnel too. Replaced `/__mosetta__/capabilities`: writable is no longer a flag but the
       // content provider's `put` operation.
       if (url.pathname === PROVIDERS_PATH) {
-        return new Response(JSON.stringify(providersFromSingleOrigin(url.origin)), {
+        return new Response(JSON.stringify(connectorsFromSingleOrigin(url.origin)), {
           headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' },
         });
       }

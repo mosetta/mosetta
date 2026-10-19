@@ -37,8 +37,8 @@ describe('mergeSources: one catalog of every source', () => {
     ]);
     expect(merged.public.entities).toEqual([{ id: ROOT }, { id: TEXT }, { id: CARD, dependencies: [DAYJS], provider: SHOP }, { id: DAYJS, integrity: 'sha384-d', provider: SHOP }]);
     expect(merged.private.entities).toEqual([{ id: CARD_ACTION, provider: SHOP }]);
-    expect(merged.private.sourceOf.get(CARD_ACTION)).toBe(SHOP);
-    expect(merged.public.sourceOf.get(TEXT)).toBe('host');
+    expect(merged.private.tileHostOf.get(CARD_ACTION)).toBe(SHOP);
+    expect(merged.public.tileHostOf.get(TEXT)).toBe('host');
     expect(merged.warnings).toEqual([]);
   });
 
@@ -49,8 +49,8 @@ describe('mergeSources: one catalog of every source', () => {
       part(OTHER, [{ id: CARD }, { id: '_ns_mosetta-ui_t_component_n_button_v_0_0_1' }]),
     ]);
     // shop holds acme by its PRIVATE side: other's public card of acme is not taken
-    expect(merged.public.sourceOf.has(CARD)).toBe(false);
-    expect(merged.public.sourceOf.has('_ns_mosetta-ui_t_component_n_button_v_0_0_1'), 'nor a block of the host\'s namespace').toBe(false);
+    expect(merged.public.tileHostOf.has(CARD)).toBe(false);
+    expect(merged.public.tileHostOf.has('_ns_mosetta-ui_t_component_n_button_v_0_0_1'), 'nor a block of the host\'s namespace').toBe(false);
     expect(merged.warnings).toEqual([
       `${OTHER}: acme belongs to ${SHOP} — its entities of acme are not taken`,
       `${OTHER}: mosetta-ui belongs to host — its entities of mosetta-ui are not taken`,
@@ -68,8 +68,8 @@ describe('mergeSources: one catalog of every source', () => {
 });
 
 describe('actionInstruction: an action runs only when a private catalog of the site names it', () => {
-  const snapOf = (privateSourceOf?: Map<string, string>): ICatalogSnapshot => ({
-    entities: [], catalog: {}, graph: {}, sources: [{ key: 'host', publicBase: 'https://code/' }, { key: SHOP, publicBase: 'https://code/projects/p1/shop/' }], privateSourceOf,
+  const snapOf = (privateTileHostOf?: Map<string, string>): ICatalogSnapshot => ({
+    entities: [], catalog: {}, graph: {}, sources: [{ key: 'host', publicBase: 'https://code/' }, { key: SHOP, publicBase: 'https://code/projects/p1/shop/' }], privateTileHostOf,
   });
   const route = (id: string): string => `/api/server-action/${id}/list`;
 

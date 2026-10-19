@@ -3,15 +3,15 @@
 // else is refused with the reason.
 import { describe, expect, it } from 'vitest';
 import { handleMediaUpload } from '../../server/src/mediaUpload';
-import { parseProviders } from '../../provider/src/provider';
+import { parseStoreConnectors } from '../../provider/src/provider';
 
 const credentials = { accessKeyId: 'AK', secretAccessKey: 'SK' };
-const shared = parseProviders([
+const shared = parseStoreConnectors([
   { name: 'code', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.example/platform/' } },
   { name: 'media', store: 'media', intent: 'read', connector: { transport: 'web', url: 'https://cdn.example/projects/p1/' } },
   { name: 'media-upload', store: 'media', intent: 'read-write', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'mosetta-cdn', prefix: 'projects/p1/', credentials } },
 ]);
-const own = parseProviders([
+const own = parseStoreConnectors([
   { name: 'code', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.example/acme/' } },
   { name: 'code-upload', store: 'public-code', intent: 'read-write', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'mosetta-cdn', prefix: 'acme/', credentials } },
 ]);
@@ -39,7 +39,7 @@ describe('signing a media upload', () => {
     expect((await ask(shared, { name: 'x.html', type: 'text/html', size: 10 })).status).toBe(400);
     expect((await ask(shared, { name: 'big.mp4', type: 'video/mp4', size: 200 * 1024 * 1024 })).status).toBe(400);
     expect((await ask(shared, { type: 'video/mp4', size: 10 })).status).toBe(400);
-    const readOnly = parseProviders([{ name: 'code', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.example/' } }]);
+    const readOnly = parseStoreConnectors([{ name: 'code', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.example/' } }]);
     expect((await ask(readOnly, { name: 'a.png', type: 'image/png', size: 10 })).status).toBe(501);
   });
 });

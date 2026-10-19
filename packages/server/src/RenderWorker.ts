@@ -30,17 +30,17 @@ import { parseTar } from '@mosetta/tar';
 import { SESSION_COOKIE } from '@mosetta/server-action/core';
 import {
   actionGrantIndexOf,
-  codeSourcesOf,
+  tileHostsOf,
   effectiveMode,
-  HOST_SOURCE,
-  parseProviders,
-  ProviderManager,
-  providersFromSingleOrigin,
+  PRIMARY_TILE_HOST,
+  parseStoreConnectors,
+  StoreConnectors,
+  connectorsFromSingleOrigin,
   publicBaseOf,
   registryIndexOf,
   StoreCapabilityCore,
 } from '@mosetta/provider';
-import type { IProvider, ProviderIntent, TCapabilityGrant } from '@mosetta/provider';
+import type { IStoreConnector, StoreIntent, TCapabilityGrant } from '@mosetta/provider';
 import type { IIsolateInstruction, IModuleRef, IRouterStores } from '@mosetta/router/core';
 import type { IRenderEnv, IResponseCache, IWorkerLoader, TWorkerModule } from './types';
 import { ServerTiming, withServerTiming } from './serverTiming';
@@ -200,7 +200,7 @@ const msg = (e: unknown) => String((e as Error)?.message ?? e);
 
 // Resolves store-qualified refs against the app's registry — an instruction can only SELECT
 // from registered stores, never name a URL. Credentials NEVER travel in requests: they live in
-// the runner's registry (the PROVIDER LIST — dev: providersFromSingleOrigin, no keys;
+// the runner's registry (the PROVIDER LIST — dev: connectorsFromSingleOrigin, no keys;
 // prod: explicit entries with S3 credentials) and never enter any isolate — an isolate reaches a
 // store through a CAPABILITY the runner grants (an RPC stub, `@mosetta/provider` capability.ts).
 //
@@ -222,11 +222,11 @@ interface ILocated {
 
 class StoreResolver {
   constructor(
-    private readonly manager: ProviderManager,
+    private readonly manager: StoreConnectors,
     private readonly stores: IRouterStores,
     private readonly fetchImpl: typeof fetch,
     // the site's host code source: a ref that names none is its
-    private readonly host: string = HOST_SOURCE,
+    private readonly host: string = PRIMARY_TILE_HOST,
   ) {}
 
   locate(ref: IModuleRef): ILocated | null {
@@ -301,7 +301,7 @@ const shortTag = (tag: string): string => tag.replace(/W\/|"/g, '').split('+').m
  * What a target isolate may do with the stores its instruction names: a server action writes (where
  * the store allows it), everything else — an SSR render, a preview — reads.
  */
-const modeOfIsolate = (iso: IIsolateInstruction): ProviderIntent => (iso.cacheId.startsWith('sa:') ? 'read-write' : 'read');
+const modeOfIsolate = (iso: IIsolateInstruction): StoreIntent => (iso.cacheId.startsWith('sa:') ? 'read-write' : 'read');
 
 /**
  * The target isolate's env: the instruction's data, plus a stub for every capability it names. The
@@ -310,7 +310,7 @@ const modeOfIsolate = (iso: IIsolateInstruction): ProviderIntent => (iso.cacheId
  * worth — the provider from its own registry, the mode by the kind of isolate. The data cannot
  * raise a grant: it names a store, it does not say what the stub may do.
  */
-function grantedEnv(iso: IIsolateInstruction, registry: readonly IProvider[], grant: TCapabilityGrant, actionGrants: readonly IProvider[] = []): Record<string, unknown> {
+function grantedEnv(iso: IIsolateInstruction, registry: readonly IStoreConnector[], grant: TCapabilityGrant, actionGrants: readonly IStoreConnector[] = []): Record<string, unknown> {
   const data: Record<string, unknown> = { ...(iso.data ?? {}) };
   const mode = modeOfIsolate(iso);
   // what the host grants actions only reaches an action only — a site or a preview names it in vain
@@ -424,7 +424,7 @@ export class RenderWorker {
     fetchImpl?: typeof fetch,
     // explicit provider registry (with credentials, from the installation env) for the DEFAULT
     // origin; without it the registry is derived by the single-origin formula
-    private readonly explicitRegistry: readonly IProvider[] | null = null,
+    private readonly explicitRegistry: readonly IStoreConnector[] | null = null,
     // the edge cache of live page renders (revision-keyed); null → every request renders
     private readonly htmlCache: IResponseCache | null = null,
     // WHOSE isolates these are: the Worker Loader caches isolates by name for the whole host, and
@@ -436,7 +436,7 @@ export class RenderWorker {
     private readonly epochTtlMs: number = 0,
     // what the host grants SERVER ACTIONS only — stores they write on its behalf (a platform's API
     // publishing code), never read by the runner for its own modules; an action finds each by name
-    private readonly actionGrants: readonly IProvider[] = [],
+    private readonly actionGrants: readonly IStoreConnector[] = [],
   ) {
     // bind to globalThis — workerd is strict about method-call invocation of the global fetch
     this.fetchImpl = (fetchImpl ?? fetch).bind(globalThis);
@@ -445,10 +445,10 @@ export class RenderWorker {
 
   /** the bindings-only construction: registry from PROVIDERS (JSON text) when the install names one */
   static fromEnv(env: IRenderEnv, htmlCache: IResponseCache | null = null): RenderWorker {
-    let registry: IProvider[] = [];
+    let registry: IStoreConnector[] = [];
     if (env.PROVIDERS) {
       try {
-        registry = parseProviders(JSON.parse(env.PROVIDERS));
+        registry = parseStoreConnectors(JSON.parse(env.PROVIDERS));
       } catch { /* malformed env — same as no registry: the single-origin derivation applies */ }
     }
     return new RenderWorker(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '', undefined, registry.length ? registry : null, htmlCache);
@@ -501,11 +501,11 @@ export class RenderWorker {
     // asked from the target.
     const registry = this.explicitRegistry?.length && withSlash(origin) === withSlash(this.defaultOrigin)
       ? this.explicitRegistry
-      : providersFromSingleOrigin(origin);
-    const manager = new ProviderManager(registry, this.fetchImpl);
+      : connectorsFromSingleOrigin(origin);
+    const manager = new StoreConnectors(registry, this.fetchImpl);
     // the site's code sources (ADR-0070): the host first, then the rest — catalogs of every one
-    const sources = codeSourcesOf(registry);
-    const resolver = new StoreResolver(manager, stores, this.fetchImpl, sources[0] ?? HOST_SOURCE);
+    const sources = tileHostsOf(registry);
+    const resolver = new StoreResolver(manager, stores, this.fetchImpl, sources[0] ?? PRIMARY_TILE_HOST);
 
     if (!this.loader) return text(501, 'mosetta runner: no Worker Loader binding (LOADER)');
 
@@ -646,7 +646,7 @@ export class RenderWorker {
     resolver: StoreResolver,
     selector: string,
     epoch: string,
-    registry: readonly IProvider[],
+    registry: readonly IStoreConnector[],
     grants: IGrants,
     timing: ServerTiming,
   ): Promise<Response> {
@@ -700,11 +700,11 @@ export class RenderWorker {
    * engine of its own draft's root.
    */
   private async siteFor(
-    manager: ProviderManager,
+    manager: StoreConnectors,
     selector: string,
     epoch: string,
     generation: string | null,
-    registry: readonly IProvider[],
+    registry: readonly IStoreConnector[],
     preview: boolean,
     engine: string | null,
     url: URL,
@@ -727,7 +727,7 @@ export class RenderWorker {
    * kept, so the next request reads again (a failure kept for the whole epoch made every page ship
    * without its boot scripts until the next deploy); with nothing read before — null.
    */
-  private async catalogFor(manager: ProviderManager, registry: readonly IProvider[], selector: string, epoch: string): Promise<ICatalogSnapshot | null> {
+  private async catalogFor(manager: StoreConnectors, registry: readonly IStoreConnector[], selector: string, epoch: string): Promise<ICatalogSnapshot | null> {
     const kept = this.siteCatalogs.get(selector);
     if (kept && kept.epoch === epoch) return kept.snap;
     const read = async (source: string, store: 'public-code' | 'private-code'): Promise<ICatalogEntity[] | null> => {
@@ -745,7 +745,7 @@ export class RenderWorker {
         return null;
       }
     };
-    const sources = codeSourcesOf(registry);
+    const sources = tileHostsOf(registry);
     const parts = await Promise.all(sources.map(async (key) => {
       const [pub, priv] = await Promise.all([read(key, 'public-code'), read(key, 'private-code')]);
       return { key, public: pub, private: priv };
@@ -759,7 +759,7 @@ export class RenderWorker {
       catalog,
       graph: graphOf(catalog),
       sources: sources.map((key) => ({ key, publicBase: publicBaseOf(registry, key) })),
-      privateSourceOf: merged.private.sourceOf,
+      privateTileHostOf: merged.private.tileHostOf,
     };
     this.siteCatalogs.set(selector, { epoch, snap });
     if (this.siteCatalogs.size > 8) this.siteCatalogs.delete(this.siteCatalogs.keys().next().value!);
@@ -771,7 +771,7 @@ export class RenderWorker {
    * anew). A store that FAILED is not "nothing published": the roots read before serve, nothing is
    * kept; with none read before — null (the request is answered 503, the next one reads again).
    */
-  private async rootsFor(manager: ProviderManager, selector: string, generation: string | null): Promise<IRootsFile | null> {
+  private async rootsFor(manager: StoreConnectors, selector: string, generation: string | null): Promise<IRootsFile | null> {
     const kept = this.siteRoots.get(selector);
     if (generation && kept && kept.generation === generation) return kept.roots;
     const get = manager.pick('content', 'get');
@@ -796,7 +796,7 @@ export class RenderWorker {
    * The query parameters the project's pages do not see — its content config (`config.json`),
    * read once per content generation (none known — read anew). Unreadable → the defaults.
    */
-  private async ignoredQueryFor(manager: ProviderManager, selector: string, generation: string | null): Promise<readonly string[]> {
+  private async ignoredQueryFor(manager: StoreConnectors, selector: string, generation: string | null): Promise<readonly string[]> {
     const kept = this.siteIgnoredQuery.get(selector);
     if (generation && kept && kept.generation === generation) return kept.ignored;
     let config: unknown = null;
@@ -824,7 +824,7 @@ export class RenderWorker {
   }
 
   /** the engine of a previewed draft's own root (a project with nothing published names none) */
-  private async previewEngine(manager: ProviderManager, url: URL, catalog: TCatalog): Promise<string | null> {
+  private async previewEngine(manager: StoreConnectors, url: URL, catalog: TCatalog): Promise<string | null> {
     const target = parsePreviewToken(url.searchParams.get('previewToken') ?? '');
     const get = manager.pick('content', 'get');
     if (!target || !get) return null;
@@ -843,7 +843,7 @@ export class RenderWorker {
    * conditionally: its ETag, or null when the store keeps none (dev) or cannot be read — then no
    * answer is kept or reused.
    */
-  private async generationFor(manager: ProviderManager, selector: string): Promise<string | null> {
+  private async generationFor(manager: StoreConnectors, selector: string): Promise<string | null> {
     const handle = manager.pick('content', 'conditionalGet');
     if (!handle) return null;
     const known = this.generations.get(selector) ?? null;
@@ -951,7 +951,7 @@ export class RenderWorker {
    *   private ETag as it was — and a cached isolate or page would keep pinning the old bytes.
    * No ETag at all (the provider does not serve one) — the old fallback: a TTL bucket.
    */
-  private async epochFor(manager: ProviderManager, sources: readonly string[]): Promise<string> {
+  private async epochFor(manager: StoreConnectors, sources: readonly string[]): Promise<string> {
     const now = Date.now();
     if (this.epochTtlMs > 0 && this.lastEpoch && now - this.lastEpoch.at < this.epochTtlMs) return this.lastEpoch.epoch;
     const epoch = await this.askEpoch(manager, sources);
@@ -960,7 +960,7 @@ export class RenderWorker {
   }
 
   /** the code's epoch: the ETags of every source's catalogs (ADR-0070) — a release into any of them is a new one */
-  private async askEpoch(manager: ProviderManager, sources: readonly string[]): Promise<string> {
+  private async askEpoch(manager: StoreConnectors, sources: readonly string[]): Promise<string> {
     const tags = await Promise.all(sources.flatMap((source) => [
       this.catalogTag(manager, source, 'private-code'),
       this.catalogTag(manager, source, 'public-code'),
@@ -969,7 +969,7 @@ export class RenderWorker {
     return tags.map((tag) => tag ?? '').join('+');
   }
 
-  private async catalogTag(manager: ProviderManager, source: string, store: 'private-code' | 'public-code'): Promise<string | null> {
+  private async catalogTag(manager: StoreConnectors, source: string, store: 'private-code' | 'public-code'): Promise<string | null> {
     const handle = manager.pickIn(source, store, 'conditionalGet');
     if (!handle) return null;
     // keyed by where the catalog lies: two sources (or two sites' hosts) never share a tag
@@ -993,7 +993,7 @@ export class RenderWorker {
     resolver: StoreResolver,
     selector: string,
     epoch: string,
-    registry: readonly IProvider[],
+    registry: readonly IStoreConnector[],
     grants: IGrants,
     extraModules: Record<string, TWorkerModule> | null = null,
     timing: ServerTiming | null = null,

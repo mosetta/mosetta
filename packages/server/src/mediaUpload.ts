@@ -1,6 +1,6 @@
 import { MEDIA_UPLOAD_PATH, mediaIssue, mediaObjectKey } from '@mosetta/content/media';
-import { ProviderManager, publicBaseOf } from '@mosetta/provider';
-import type { IProvider } from '@mosetta/provider';
+import { StoreConnectors, publicBaseOf } from '@mosetta/provider';
+import type { IStoreConnector } from '@mosetta/provider';
 
 // AN UPLOAD, SIGNED BY THE HOST: the editor asks for a place to put one file (its name, type and
 // size); the host — the only one holding the store's key — answers with an address the browser
@@ -22,7 +22,7 @@ const json = (status: number, body: unknown): Response => new Response(JSON.stri
   headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
 });
 
-export async function handleMediaUpload(request: Request, providers: readonly IProvider[]): Promise<Response> {
+export async function handleMediaUpload(request: Request, providers: readonly IStoreConnector[]): Promise<Response> {
   if (request.method !== 'POST') return json(405, { error: { code: 'METHOD' } });
   let input: { name?: unknown; type?: unknown; size?: unknown };
   try {
@@ -39,7 +39,7 @@ export async function handleMediaUpload(request: Request, providers: readonly IP
 
   // the project's media store when it has one (a project on the platform's shared distribution),
   // else its public code store (a project that owns its distribution)
-  const manager = new ProviderManager(providers);
+  const manager = new StoreConnectors(providers);
   const handle = manager.pick('media', 'put') ?? manager.pick('public-code', 'put');
   if (!handle || handle.provider.connector.transport !== 's3' || !handle.provider.connector.credentials) {
     return json(501, { error: { code: 'NO_MEDIA_STORE', message: 'this project has no store that takes uploads' } });
