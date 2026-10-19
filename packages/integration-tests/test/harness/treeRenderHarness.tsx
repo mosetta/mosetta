@@ -13,7 +13,7 @@ import { useChildren } from '@mosetta/react';
 import { useSettings } from '@mosetta/react';
 import { useDi } from '@mosetta/react';
 import { MODULES_HOLDER_GLOBAL, PAGE_MANAGER_TOKEN, PageManager } from '@mosetta/runtime/client';
-import type { IModuleTreeNode, IPage } from '@mosetta/core';
+import type { IBlueprintNode, IBlueprint } from '@mosetta/core';
 
 const ref = (name: string) => `_ns_probe_t_component_n_${name}_v_0_0_1`;
 
@@ -62,12 +62,12 @@ const MODULES: Record<string, { Component: () => unknown }> = {
   [ref('probe')]: probe,
 };
 
-const node = (id: string, name: string, children: IModuleTreeNode[] = []): IModuleTreeNode => ({
+const node = (id: string, name: string, children: IBlueprintNode[] = []): IBlueprintNode => ({
   id, reference: ref(name), children, settings: { id, text: id },
 });
 
 /** the page: two independent branches, each with two leaves, plus the probe */
-function page(): IPage {
+function page(): IBlueprint {
   return {
     id: 'home',
     reference: ref('branch'), // the root's own Component is the app's, not a node's — never rendered here
@@ -85,8 +85,8 @@ function page(): IPage {
  * object everywhere else. Losing that identity is what would make the whole page re-render, so the
  * harness reproduces it exactly rather than hand-building a new tree.
  */
-function withSettings(tree: IPage, id: string, settings: Record<string, unknown>): IPage {
-  const transform = <T extends IModuleTreeNode>(current: T): T => {
+function withSettings(tree: IBlueprint, id: string, settings: Record<string, unknown>): IBlueprint {
+  const transform = <T extends IBlueprintNode>(current: T): T => {
     if (current.id === id) return { ...current, settings };
     let changed = false;
     const children = (current.children ?? []).map((child) => {

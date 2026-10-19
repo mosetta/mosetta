@@ -88,7 +88,7 @@ describe('PatternRouter.resolve', () => {
 
 describe('cacheable render ids', () => {
   it('a live page revision, with the layouts it embeds; never a preview', async () => {
-    const { CACHEABLE_ID_RE } = await import('../../server/src/RenderWorker');
+    const { CACHEABLE_ID_RE } = await import('../../server/src/FactoryGate');
     expect(CACHEABLE_ID_RE.test('shell:blog:3')).toBe(true);
     expect(CACHEABLE_ID_RE.test('shell:blog:3+blogLayout@2')).toBe(true);
     expect(CACHEABLE_ID_RE.test('shell:blog:3+blogLayout@2~l1x2y3z'), 'with what its article lists were given').toBe(true);

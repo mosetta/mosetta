@@ -10,7 +10,7 @@
 // the renderer writes as it walks: a component re-reads it exactly when the renderer re-rendered
 // it — the memo path IS the subscription. The context never propagates at all.
 import { ReactNode, useMemo, useSyncExternalStore } from 'react';
-import type { IModuleReference, IModuleTreeNode } from '@mosetta/core';
+import type { IModuleReference, IBlueprintNode } from '@mosetta/core';
 import { DI_CONTAINER_TOKEN, DiContainer } from '@mosetta/di';
 import { useDi } from './di';
 import { ProvidedContext } from '../utils/ProvidedContext';
@@ -64,7 +64,7 @@ export interface INodePointer {
 
 /** what the renderer knows about a node while it is on screen */
 export interface INodeState {
-  readonly node: IModuleTreeNode;
+  readonly node: IBlueprintNode;
   /** effective server-renderedness of this branch (SSR epic stage 4) */
   readonly ssrRendered: boolean;
   /** what the renderer rendered for this node's slots */
@@ -139,7 +139,7 @@ export function useError(): Error | undefined {
  */
 /** a child as a HOST sees it: the node document beside the element the renderer made of it */
 export interface IChildEntry {
-  readonly node: IModuleTreeNode;
+  readonly node: IBlueprintNode;
   readonly child: ReactNode;
 }
 

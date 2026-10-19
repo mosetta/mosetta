@@ -6,12 +6,12 @@ import type { ILanguages } from '@mosetta/content/i18n';
 import type { IPublishedRoute } from '@mosetta/content/paths';
 import { contentPrefabLoader, projectNamespaceOf } from '@mosetta/content/units';
 import { EMPTY_ROOTS, parseRoots, ROOTS_PATH } from '@mosetta/content/roots';
-import type { IRootsFile } from '@mosetta/content/roots';
+import type { IBlueprintManifest } from '@mosetta/content/roots';
 import type { IUnitSource } from '@mosetta/content/units';
 import type { IPageMeta } from '@mosetta/content/articleLists';
 import { StoreConnectors } from '@mosetta/provider';
 import type { IStoreConnector } from '@mosetta/provider';
-import type { IPage } from './types';
+import type { IBlueprint } from './types';
 
 /**
  * Published pages from the CONTENT STORE.
@@ -57,14 +57,14 @@ const METAS_MAX = 4096;
  */
 const VOUCH_MAX_MS = 600_000;
 
-export class PublishedPagesRepository {
+export class PublishedBlueprints {
   private readonly manager: StoreConnectors;
 
   private readonly ttlMs: number;
 
   private listing: { at: number; routes: readonly IPublishedRoute[] } | null = null;
 
-  private readonly docs = new Map<string, { doc: IPage; bytes: number }>();
+  private readonly docs = new Map<string, { doc: IBlueprint; bytes: number }>();
 
   private docsBytes = 0;
 
@@ -82,7 +82,7 @@ export class PublishedPagesRepository {
   // dies with that request, and a waiter would hang)
   private readonly prefabs = new Map<string, IUnitSource | null>();
 
-  private rootsFile: { at: number; file: IRootsFile } | null = null;
+  private rootsFile: { at: number; file: IBlueprintManifest } | null = null;
 
   /** the generation marker as last seen; null — none (everything is read anew) */
   private generation: { tag: string; at: number } | null = null;
@@ -203,7 +203,7 @@ export class PublishedPagesRepository {
    * the code — the site isolate's module set starts from it. Unreadable or absent → no entry
    * (the set is learned by recomposition instead), within the same freshness as the routes.
    */
-  async roots(now = Date.now()): Promise<IRootsFile> {
+  async roots(now = Date.now()): Promise<IBlueprintManifest> {
     const round = this.round;
     const cached = this.rootsFile;
     if (this.fresh(cached, now)) return cached!.file;
@@ -271,7 +271,7 @@ export class PublishedPagesRepository {
   }
 
   /** a published revision's document — immutable, so kept while the budget allows */
-  async doc(name: string, rev: number): Promise<IPage | null> {
+  async doc(name: string, rev: number): Promise<IBlueprint | null> {
     const key = `${name}@${rev}`;
     const known = this.docs.get(key);
     if (known) {
@@ -298,7 +298,7 @@ export class PublishedPagesRepository {
     return this.sizes.get(`${name}@${rev}`);
   }
 
-  private async read(name: string, rev: number): Promise<{ doc: IPage; bytes: number } | null> {
+  private async read(name: string, rev: number): Promise<{ doc: IBlueprint; bytes: number } | null> {
     const handle = this.manager.pick('content', 'get');
     if (!handle) return null;
     const res = await handle.get(versionPath('pages', name, rev));
@@ -308,7 +308,7 @@ export class PublishedPagesRepository {
     }
     const text = await res.text();
     bounded(this.sizes, `${name}@${rev}`, text.length, METAS_MAX);
-    return { doc: JSON.parse(text) as IPage, bytes: text.length };
+    return { doc: JSON.parse(text) as IBlueprint, bytes: text.length };
   }
 }
 

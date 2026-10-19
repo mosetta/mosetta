@@ -16,9 +16,9 @@
 // localIdOf). The prefab's structure and styles are its own; an instance may set only the OPEN
 // FIELDS the prefab declares — a button's text and address — kept in the node's `fields`. One
 // level only: a prefab inside a prefab is left as it is. Pure data in, pure data out.
-import type { IModuleTreeNodeDoc, IPageDoc, IPrefabDoc, IPrefabField } from './model';
+import type { IBlueprintNodeDoc, IPageDoc, IPrefabDoc, IPrefabField } from './model';
 
-export type { IModuleTreeNodeDoc, IPageDoc, IPrefabDoc, IPrefabField } from './model';
+export type { IBlueprintNodeDoc, IPageDoc, IPrefabDoc, IPrefabField } from './model';
 
 export const PREFAB_REFERENCE_RE = /^_ns_([a-z0-9][a-z0-9-]*)_t_prefab_n_([a-z][A-Za-z0-9]*)_v_live$/;
 /** kept for the callers that say "unit": a live prefab is the only kind */
@@ -75,7 +75,7 @@ export interface IExpandedUnit extends IUnitRef {
 }
 
 export interface IUnitSource {
-  readonly root: IModuleTreeNodeDoc;
+  readonly root: IBlueprintNodeDoc;
   /** the prefab's revision (a content prefab) or content digest (a distribution's) — keys the render cache */
   readonly rev: number;
   readonly fields?: readonly IPrefabField[];
@@ -83,13 +83,13 @@ export interface IUnitSource {
 
 export type TUnitLoader = (unit: IUnitRef) => Promise<IUnitSource | null>;
 
-const fieldValuesOf = (node: IModuleTreeNodeDoc): TFieldValues => {
+const fieldValuesOf = (node: IBlueprintNodeDoc): TFieldValues => {
   const raw: unknown = node.settings?.[FIELDS_SETTING];
   return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as TFieldValues : {};
 };
 
 /** the prefab's blocks, ids prefixed, the instance's values in the open fields — no other setting */
-function instantiate(node: IModuleTreeNodeDoc, prefix: string, open: ReadonlyMap<string, readonly string[]>, values: TFieldValues): IModuleTreeNodeDoc {
+function instantiate(node: IBlueprintNodeDoc, prefix: string, open: ReadonlyMap<string, readonly string[]>, values: TFieldValues): IBlueprintNodeDoc {
   const settable = open.get(node.id) ?? [];
   const own = values[node.id] ?? {};
   const given = settable.filter((s) => own[s] !== undefined);
@@ -109,9 +109,9 @@ const openFields = (fields: readonly IPrefabField[] | undefined): Map<string, st
 };
 
 /** the outlet's children become the page's blocks; the first outlet in document order wins */
-export function fillOutlet(nodes: IModuleTreeNodeDoc[], body: IModuleTreeNodeDoc[]): { nodes: IModuleTreeNodeDoc[]; filled: boolean } {
+export function fillOutlet(nodes: IBlueprintNodeDoc[], body: IBlueprintNodeDoc[]): { nodes: IBlueprintNodeDoc[]; filled: boolean } {
   let filled = false;
-  const walk = (node: IModuleTreeNodeDoc): IModuleTreeNodeDoc => {
+  const walk = (node: IBlueprintNodeDoc): IBlueprintNodeDoc => {
     if (filled) return node;
     if (isOutletReference(node.reference)) {
       filled = true;
@@ -123,7 +123,7 @@ export function fillOutlet(nodes: IModuleTreeNodeDoc[], body: IModuleTreeNodeDoc
 }
 
 /** the node's slot travels to what replaces it: a frame in a `footer` slot stays in the footer */
-function withSlot(nodes: IModuleTreeNodeDoc[], slot: string | undefined): IModuleTreeNodeDoc[] {
+function withSlot(nodes: IBlueprintNodeDoc[], slot: string | undefined): IBlueprintNodeDoc[] {
   return nodes.map((node) => {
     const { slot: own, ...rest } = node;
     void own;
@@ -132,13 +132,13 @@ function withSlot(nodes: IModuleTreeNodeDoc[], slot: string | undefined): IModul
 }
 
 /** blocks as rendered hold the PREVIOUS body inside their outlet — emptied before refilling */
-function stripBody(node: IModuleTreeNodeDoc): IModuleTreeNodeDoc {
+function stripBody(node: IBlueprintNodeDoc): IBlueprintNodeDoc {
   if (isOutletReference(node.reference)) return { ...node, children: [] };
   return { ...node, children: (node.children ?? []).map(stripBody) };
 }
 
 /** the instance's current field values put onto blocks already expanded (ids carry the prefix) */
-function refill(node: IModuleTreeNodeDoc, values: TFieldValues): IModuleTreeNodeDoc {
+function refill(node: IBlueprintNodeDoc, values: TFieldValues): IBlueprintNodeDoc {
   const own = values[localIdOf(node.id)];
   const settings = own ? { ...(node.settings ?? {}), ...own } : node.settings;
   return { ...node, ...(settings ? { settings } : {}), children: (node.children ?? []).map((c) => refill(c, values)) };
@@ -150,11 +150,11 @@ function refill(node: IModuleTreeNodeDoc, values: TFieldValues): IModuleTreeNode
  * round trip while the author types (an instance's field included). Unknown blocks (a prefab
  * inserted a moment ago) stay a raw node until the next server render.
  */
-export function expandUnitsFrom(current: IModuleTreeNodeDoc, next: IModuleTreeNodeDoc): IModuleTreeNodeDoc {
-  const chrome = new Map<string, IModuleTreeNodeDoc[]>();
+export function expandUnitsFrom(current: IBlueprintNodeDoc, next: IBlueprintNodeDoc): IBlueprintNodeDoc {
+  const chrome = new Map<string, IBlueprintNodeDoc[]>();
   // a prefab's top blocks are kept under its node's id; the descent goes on below them — another
   // prefab's blocks may sit in its outlet (a page's frame inside the site's theme)
-  const collect = (nodes: readonly IModuleTreeNodeDoc[], within: string | null) => {
+  const collect = (nodes: readonly IBlueprintNodeDoc[], within: string | null) => {
     for (const node of nodes) {
       const owner = unitOwnerOf(node.id);
       if (owner !== null && owner !== within) {
@@ -166,7 +166,7 @@ export function expandUnitsFrom(current: IModuleTreeNodeDoc, next: IModuleTreeNo
     }
   };
   collect(current.children ?? [], null);
-  const expand = (nodes: readonly IModuleTreeNodeDoc[]): IModuleTreeNodeDoc[] => nodes.flatMap((node) => {
+  const expand = (nodes: readonly IBlueprintNodeDoc[]): IBlueprintNodeDoc[] => nodes.flatMap((node) => {
     const body = expand(node.children ?? []);
     if (unitOf(node.reference) === null) return [{ ...node, children: body }];
     const known = chrome.get(node.id);
@@ -188,7 +188,7 @@ const cacheName = (u: IUnitRef): string => `${u.namespace}.${u.name}`;
  * missing. Returns the expanded document and the prefabs it used with their revisions: they
  * belong in the render's cache key.
  */
-export async function expandUnits(doc: IModuleTreeNodeDoc, load: TUnitLoader): Promise<{ doc: IModuleTreeNodeDoc; units: IExpandedUnit[] }> {
+export async function expandUnits(doc: IBlueprintNodeDoc, load: TUnitLoader): Promise<{ doc: IBlueprintNodeDoc; units: IExpandedUnit[] }> {
   const units: IExpandedUnit[] = [];
   const loaded = new Map<string, Promise<IUnitSource | null>>();
   const source = (unit: IUnitRef) => {
@@ -202,14 +202,14 @@ export async function expandUnits(doc: IModuleTreeNodeDoc, load: TUnitLoader): P
   };
   // every prefab the tree places is asked for at once — a prefab inside another one's place would
   // otherwise wait for the outer one's read
-  const prefetch = (node: IModuleTreeNodeDoc) => {
+  const prefetch = (node: IBlueprintNodeDoc) => {
     const ref = unitOf(node.reference);
     if (ref) void source(ref).catch(() => null);
     for (const child of node.children ?? []) prefetch(child);
   };
   prefetch(doc);
-  const expandChildren = async (children: readonly IModuleTreeNodeDoc[]): Promise<IModuleTreeNodeDoc[]> => {
-    const out: IModuleTreeNodeDoc[] = [];
+  const expandChildren = async (children: readonly IBlueprintNodeDoc[]): Promise<IBlueprintNodeDoc[]> => {
+    const out: IBlueprintNodeDoc[] = [];
     for (const child of children) {
       const ref = unitOf(child.reference);
       if (ref === null) {
@@ -277,7 +277,7 @@ export function prefabLoader(publicBase: string | ((namespace: string) => string
     }
     if (!parsed.root || typeof parsed.root !== 'object') return null;
     const unit: IUnitSource = {
-      root: parsed.root as IModuleTreeNodeDoc,
+      root: parsed.root as IBlueprintNodeDoc,
       rev: textDigest(text),
       ...(Array.isArray(parsed.fields) ? { fields: parsed.fields as IPrefabField[] } : {}),
     };
@@ -305,7 +305,7 @@ export function contentPrefabLoader(get: (key: string) => Promise<Response>): (n
     if (typeof meta.live !== 'number') return null;
     const docRes = await get(`prefabs/${name}/versions/${meta.live}.json`);
     if (!docRes.ok) return null;
-    const doc = (await docRes.json()) as IModuleTreeNodeDoc & { root?: IModuleTreeNodeDoc; fields?: unknown };
+    const doc = (await docRes.json()) as IBlueprintNodeDoc & { root?: IBlueprintNodeDoc; fields?: unknown };
     return {
       root: doc.root ?? doc,
       rev: meta.live,
@@ -344,7 +344,7 @@ export function prefabAsPage(prefab: IPrefabDoc): IPageDoc {
 /** what the editor wrote, stored as the prefab it is: the page's own things (route, meta) dropped */
 export function pageAsPrefab(page: IPageDoc): IPrefabDoc {
   const { id, reference, children, slot, settings, ssr, fields, devOnly, history, redo, seq, createdAt, baseRev, title } = page;
-  const root: IModuleTreeNodeDoc = {
+  const root: IBlueprintNodeDoc = {
     id,
     reference,
     children,
@@ -377,15 +377,15 @@ export const namespaceOfReference = (reference: string): string | null => /^_ns_
  * With `standIn`, such a node is not dropped but REPLACED by what it returns — the editor's preview
  * shows a placeholder where the block stood, so the author sees it and can take it out.
  */
-export function withoutDistributions<T extends IModuleTreeNodeDoc>(
+export function withoutDistributions<T extends IBlueprintNodeDoc>(
   doc: T,
   namespaces: readonly string[],
-  standIn?: (node: IModuleTreeNodeDoc) => IModuleTreeNodeDoc,
+  standIn?: (node: IBlueprintNodeDoc) => IBlueprintNodeDoc,
 ): T {
   if (!namespaces.length) return doc;
   const off = new Set(namespaces);
-  const isOff = (node: IModuleTreeNodeDoc) => off.has(namespaceOfReference(node.reference) ?? '');
-  const prune = <N extends IModuleTreeNodeDoc>(node: N): N => {
+  const isOff = (node: IBlueprintNodeDoc) => off.has(namespaceOfReference(node.reference) ?? '');
+  const prune = <N extends IBlueprintNodeDoc>(node: N): N => {
     const children = node.children ?? [];
     const kept = standIn
       ? children.map((child) => (isOff(child) ? standIn(child) : prune(child)))

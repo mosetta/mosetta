@@ -19,13 +19,13 @@ export interface IRootsEntry {
   readonly refs: readonly string[];
 }
 
-export interface IRootsFile {
+export interface IBlueprintManifest {
   readonly v: 1;
   readonly pages: Readonly<Record<string, IRootsEntry>>;
   readonly prefabs: Readonly<Record<string, IRootsEntry>>;
 }
 
-export const EMPTY_ROOTS: IRootsFile = { v: 1, pages: {}, prefabs: {} };
+export const EMPTY_ROOTS: IBlueprintManifest = { v: 1, pages: {}, prefabs: {} };
 
 interface INodeLike {
   readonly reference?: unknown;
@@ -70,7 +70,7 @@ export function rootsEntryOf(kind: ContentKind, doc: unknown): IRootsEntry {
 }
 
 /** the file with one entity's entry set (or removed, `entry` null) */
-export function withRootsEntry(file: IRootsFile, kind: ContentKind, name: string, entry: IRootsEntry | null): IRootsFile {
+export function withRootsEntry(file: IBlueprintManifest, kind: ContentKind, name: string, entry: IRootsEntry | null): IBlueprintManifest {
   const own = { ...file[kind] };
   if (entry) own[name] = entry;
   else delete own[name];
@@ -78,7 +78,7 @@ export function withRootsEntry(file: IRootsFile, kind: ContentKind, name: string
 }
 
 /** a file as read — tolerant: anything malformed is no entry, never a failure */
-export function parseRoots(raw: unknown): IRootsFile {
+export function parseRoots(raw: unknown): IBlueprintManifest {
   if (!raw || typeof raw !== 'object') return EMPTY_ROOTS;
   const section = (value: unknown): Record<string, IRootsEntry> => {
     const out: Record<string, IRootsEntry> = {};
@@ -95,7 +95,7 @@ export function parseRoots(raw: unknown): IRootsFile {
 }
 
 /** every module the published site names: the roots and the references, once each */
-export function referencesOfRoots(file: IRootsFile): string[] {
+export function referencesOfRoots(file: IBlueprintManifest): string[] {
   const all = new Set<string>();
   for (const entry of [...Object.values(file.pages), ...Object.values(file.prefabs)]) {
     if (entry.root) all.add(entry.root);

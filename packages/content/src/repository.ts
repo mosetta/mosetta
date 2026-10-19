@@ -20,7 +20,7 @@ import {
 } from './model';
 import { draftPath, draftsPrefix, entityPath, GENERATION_PATH, goneKey, listPrefix, metaPath, parsePublishedKey, PUBLISHED_PREFIX, publishedKey, underFrozenRoute, versionPath } from './paths';
 import { EMPTY_ROOTS, parseRoots, ROOTS_PATH, rootsEntryOf, withRootsEntry } from './roots';
-import type { IRootsEntry, IRootsFile } from './roots';
+import type { IRootsEntry, IBlueprintManifest } from './roots';
 import { CONTENT_TRANSPORT_TOKEN, ContentTransportError } from './transport';
 import { draftRejection } from './policy';
 import { draftTitleOf, revisionTitleOf } from './names';
@@ -235,7 +235,7 @@ export class ContentRepository {
   }
 
   /** the roots of the live site as the store holds it: every entity's live revision */
-  private async deriveRoots(): Promise<IRootsFile> {
+  private async deriveRoots(): Promise<IBlueprintManifest> {
     let file = EMPTY_ROOTS;
     for (const kind of ['pages', 'prefabs'] as const) {
       for (const entity of await this.transport.list(listPrefix(kind))) {

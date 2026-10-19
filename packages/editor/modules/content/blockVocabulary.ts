@@ -4,7 +4,7 @@
 // mosetta-ui block names the version to use. Neither → the paste is declined with a hint.
 import { DiContainer, SingleDiToken } from '@mosetta/di';
 import { compareVersions } from '@mosetta/content';
-import type { ICatalogEntry, IModuleTreeNodeDoc } from '@mosetta/content';
+import type { ICatalogEntry, IBlueprintNodeDoc } from '@mosetta/content';
 import type { IBlockVocabulary } from './pasteText';
 
 const UI_NAMESPACE = 'mosetta-ui';
@@ -39,8 +39,8 @@ export function vocabularyFromCatalog(entries: readonly ICatalogEntry[]): IBlock
 const NODE_RE = new RegExp(`^_ns_${UI_NAMESPACE}_t_component_n_[A-Za-z0-9]+_v_(.+)$`);
 
 /** the ui-kit version the PAGE already uses — the first mosetta-ui block met in document order */
-export function vocabularyFromDoc(doc: IModuleTreeNodeDoc): IBlockVocabulary | null {
-  const walk = (node: IModuleTreeNodeDoc): string | null => {
+export function vocabularyFromDoc(doc: IBlueprintNodeDoc): IBlockVocabulary | null {
+  const walk = (node: IBlueprintNodeDoc): string | null => {
     const m = NODE_RE.exec(node.reference);
     if (m) return m[1];
     for (const child of node.children ?? []) {

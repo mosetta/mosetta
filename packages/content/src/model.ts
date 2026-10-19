@@ -79,11 +79,11 @@ export const DEFAULT_SLOT = 'default';
 // A tree node as persisted in content documents. Deliberately self-contained (not imported from the
 // legacy @mosetta/core): the JSON contract is owned by this package — includes the
 // node-settings target model (`settings`) the runtime types will converge to.
-export interface IModuleTreeNodeDoc {
+export interface IBlueprintNodeDoc {
   readonly id: string;
   /** canonical full module name: _ns_<ns>_t_<type>_n_<name>_v_<version> */
   readonly reference: string;
-  readonly children: IModuleTreeNodeDoc[];
+  readonly children: IBlueprintNodeDoc[];
   readonly slot?: string;
   readonly settings?: Record<string, unknown>;
   /** effective-ssr flag (SSR epic): true on the ROOT enables server rendering; false opts a
@@ -167,7 +167,7 @@ export interface IPrefabField {
   readonly label: string;
 }
 
-export interface IPageDoc extends IModuleTreeNodeDoc, Partial<IDraftFields> {
+export interface IPageDoc extends IBlueprintNodeDoc, Partial<IDraftFields> {
   /** route pattern; versioned WITH the doc so publishing changes the route atomically */
   readonly pattern: string;
   /**
@@ -187,7 +187,7 @@ export interface IPageDoc extends IModuleTreeNodeDoc, Partial<IDraftFields> {
 
 // A prefab document. `type` lives in the meta, not here; drafts carry the working fields too.
 export interface IPrefabDoc extends Partial<IDraftFields> {
-  readonly root: IModuleTreeNodeDoc;
+  readonly root: IBlueprintNodeDoc;
   /** the settings each instance sets for itself */
   readonly fields?: readonly IPrefabField[];
   readonly attributes?: Record<string, unknown>;

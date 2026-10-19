@@ -10,9 +10,9 @@
 // at the document root, above react's root container, so the application's handlers never run —
 // nothing to undo afterwards.
 import { NODE_ID_ATTRIBUTE, previewSlots, SLOT_ATTRIBUTE, slotKey } from '@mosetta/react';
-import type { IModuleTreeNode, IPage } from '@mosetta/core';
+import type { IBlueprintNode, IBlueprint } from '@mosetta/core';
 import { expandUnitsFrom, isOutletReference, unitOwnerOf } from '@mosetta/content/units';
-import type { IModuleTreeNodeDoc } from '@mosetta/content/units';
+import type { IBlueprintNodeDoc } from '@mosetta/content/units';
 import {
   ILandingPlace,
   INodeBox,
@@ -105,21 +105,21 @@ function boxOf(element: Element, range: Range): INodeBox | null {
  * agent's own node is carried over, and so is everything the boot envelope added on top of the
  * document (the catalog slice, the host base, the ssr stamp), which no editor ever sees.
  */
-export function withAgentNode(current: IPage, next: IPage, agentReference: string): IPage {
+export function withAgentNode(current: IBlueprint, next: IBlueprint, agentReference: string): IBlueprint {
   const arriving = new Set((next.children ?? []).map((child) => child.id));
   const mine = (current.children ?? []).filter(
     (child) => child.reference === agentReference && !arriving.has(child.id),
   );
-  const children: IModuleTreeNode[] = mine.length ? [...(next.children ?? []), ...mine] : (next.children ?? []);
+  const children: IBlueprintNode[] = mine.length ? [...(next.children ?? []), ...mine] : (next.children ?? []);
   // prefabs the realm already shows expand from their rendered blocks — the editor's document
   // names them raw, and a raw prefab node has no module to render
-  const merged = { ...current, ...next, children } as unknown as IModuleTreeNodeDoc;
-  return expandUnitsFrom(current, merged) as unknown as IPage;
+  const merged = { ...current, ...next, children } as unknown as IBlueprintNodeDoc;
+  return expandUnitsFrom(current, merged) as unknown as IBlueprint;
 }
 
 export interface IPreviewAgentOptions {
   /** what a live tree update does in this realm — in practice the page manager's setCurrentPage */
-  readonly applyPage?: (page: IPage) => void;
+  readonly applyPage?: (page: IBlueprint) => void;
   /** where a block is about to go, or nowhere — the landing space follows (withLanding) */
   readonly applyLanding?: (at: ILandingPlace | null) => void;
   /** what new provider views do in this realm — in practice the application's views store */

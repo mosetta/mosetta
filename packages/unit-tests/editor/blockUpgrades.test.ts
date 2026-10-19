@@ -1,7 +1,7 @@
 // Versions in the editor (ADR-0061): which version a branch offers, what of a page is outdated, the
 // updates window's groups, and how a block's settings move to its new version.
 import { describe, expect, it } from 'vitest';
-import type { ICatalogEntry, IDistributionEntry, IModuleTreeNodeDoc } from '../../content/src/model';
+import type { ICatalogEntry, IDistributionEntry, IBlueprintNodeDoc } from '../../content/src/model';
 import { catalogVersions } from '../../editor/modules/content/catalogVersions';
 import { outdatedNodes, upgradeChanges, upgradeGroups, withLatestTools } from '../../editor/modules/content/blockUpgrades';
 
@@ -70,7 +70,7 @@ describe('the catalog\'s versions', () => {
 });
 
 describe('the page\'s outdated blocks', () => {
-  const doc: IModuleTreeNodeDoc = {
+  const doc: IBlueprintNodeDoc = {
     id: 'home',
     reference: ref('kit', 'button', '0.0.9'),
     children: [
@@ -126,7 +126,7 @@ describe('a tool\'s own blocks', () => {
       [entry('editor', 'page', '0.0.1', { isRoot: true }), entry('editor', 'page', '0.0.2', { isRoot: true })],
       [{ ...distribution('editor', '0.0.1'), internal: true }, { ...distribution('editor', '0.0.2'), internal: true }],
     );
-    const doc: IModuleTreeNodeDoc = { id: 'home', reference: ref('editor', 'page', '0.0.1'), children: [] };
+    const doc: IBlueprintNodeDoc = { id: 'home', reference: ref('editor', 'page', '0.0.1'), children: [] };
     expect(tool.upgradeOf(doc.reference), 'a newer version is there').not.toBeNull();
     expect(outdatedNodes(doc, tool)).toEqual([]);
   });

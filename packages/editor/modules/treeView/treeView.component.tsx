@@ -9,7 +9,7 @@ import '../content/workbenchScale.css';
 import './treeView.css';
 import { CSSProperties, Fragment, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_SLOT } from '@mosetta/react';
-import { EditingSession, findNodeDoc, IEditingState, IModuleTreeNodeDoc, isOutletReference, unitOf } from '@mosetta/content';
+import { EditingSession, findNodeDoc, IEditingState, IBlueprintNodeDoc, isOutletReference, unitOf } from '@mosetta/content';
 import { unitOwnerOf, UNIT_ID_SEPARATOR } from '@mosetta/content/units';
 import { useEditingSession } from '../content/useEditingSession';
 import { TooltipHost } from '../content/tooltips';
@@ -34,9 +34,9 @@ const shortName = (reference: string) => {
 // every render, and react would unmount and remount every row — the panel's scroll clamps to the
 // top the moment the old rows leave. Stable identity → rows update in place, scroll survives.
 interface INodeRowProps {
-  readonly node: IModuleTreeNodeDoc;
+  readonly node: IBlueprintNodeDoc;
   readonly depth: number;
-  readonly doc: IModuleTreeNodeDoc;
+  readonly doc: IBlueprintNodeDoc;
   readonly state: IEditingState;
   readonly session: EditingSession;
   readonly notices: EditingNotices | null;
@@ -75,7 +75,7 @@ const FoldIcon = (
  * sit where the prefab's OUTLET is, editable as ever.
  */
 function PrefabRows({ nodes, depth, owner, state, session, body }: {
-  nodes: readonly IModuleTreeNodeDoc[];
+  nodes: readonly IBlueprintNodeDoc[];
   depth: number;
   owner: string;
   state: IEditingState;
@@ -123,8 +123,8 @@ function PrefabRows({ nodes, depth, owner, state, session, body }: {
 }
 
 /** the ids of the nodes above `id`, the root first — empty for the root and for an unknown id */
-function ancestorsOf(root: IModuleTreeNodeDoc, id: string): string[] {
-  const walk = (node: IModuleTreeNodeDoc, trail: string[]): string[] | null => {
+function ancestorsOf(root: IBlueprintNodeDoc, id: string): string[] {
+  const walk = (node: IBlueprintNodeDoc, trail: string[]): string[] | null => {
     if (node.id === id) return trail;
     for (const child of node.children ?? []) {
       const found = walk(child, [...trail, node.id]);
@@ -135,7 +135,7 @@ function ancestorsOf(root: IModuleTreeNodeDoc, id: string): string[] {
   return walk(root, []) ?? [];
 }
 
-const hasOutlet = (nodes: readonly IModuleTreeNodeDoc[]): boolean => nodes.some((n) => isOutletReference(n.reference) || hasOutlet(n.children ?? []));
+const hasOutlet = (nodes: readonly IBlueprintNodeDoc[]): boolean => nodes.some((n) => isOutletReference(n.reference) || hasOutlet(n.children ?? []));
 
 // EVERY slot with children gets its own titled section — the default one included: the outline
 // shows WHERE a node sits, always. A slot row is not a node; it is a DOOR to its children —
@@ -143,8 +143,8 @@ const hasOutlet = (nodes: readonly IModuleTreeNodeDoc[]): boolean => nodes.some(
 function NodeRow({ node, depth, doc, state, session, notices, movingFamily, readOnly, prefabTreeOf, folded, onFold, off, upgrades }: INodeRowProps) {
   const movingId = state.movingNodeId;
   const children = node.children ?? [];
-  const inDefaultSlot = (child: IModuleTreeNodeDoc) => !child.slot || child.slot === DEFAULT_SLOT;
-  const sections = new Map<string, IModuleTreeNodeDoc[]>();
+  const inDefaultSlot = (child: IBlueprintNodeDoc) => !child.slot || child.slot === DEFAULT_SLOT;
+  const sections = new Map<string, IBlueprintNodeDoc[]>();
   for (const child of children) {
     const slotName = inDefaultSlot(child) ? DEFAULT_SLOT : child.slot!;
     sections.set(slotName, [...(sections.get(slotName) ?? []), child]);
@@ -166,7 +166,7 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily, read
   // …and the inspector's hover echoes here as a PALE wash — pointing at a block in any canvas
   // marks its row, quieter than a selection (the selection keeps the louder colour)
   const isHovered = state.hoveredNodeId === node.id && state.selectedNodeId !== node.id;
-  const slotRow = (slotName: string, kids: IModuleTreeNodeDoc[], base: number) => {
+  const slotRow = (slotName: string, kids: IBlueprintNodeDoc[], base: number) => {
     const allPicked = kids.length > 0 && kids.every((kid) => state.multiSelectedIds.includes(kid.id));
     const isSelected = selSlot?.parentId === node.id && selSlot.slot === slotName;
     return (
@@ -451,7 +451,7 @@ function TreeView() {
   const movingFamily = new Set<string>();
   if (movingId) {
     const branch = findNodeDoc(doc, movingId);
-    (function collect(n: IModuleTreeNodeDoc | null) {
+    (function collect(n: IBlueprintNodeDoc | null) {
       if (!n) return;
       movingFamily.add(n.id);
       for (const c of n.children ?? []) collect(c);

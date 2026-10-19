@@ -11,7 +11,7 @@ import { nodeBinding } from './harness/buildBinding.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
 
-const catalogOf = (state) => JSON.parse(state.fs.get('public/modules.json'));
+const tileDescriptorsOf = (state) => JSON.parse(state.fs.get('public/modules.json'));
 
 describe('a build into a target that already holds part of it', () => {
   let full = null;
@@ -21,7 +21,7 @@ describe('a build into a target that already holds part of it', () => {
   }, 120_000);
 
   it('builds its own, leaves the released library and the released published package', async () => {
-    const before = catalogOf(full);
+    const before = tileDescriptorsOf(full);
     const uiDistribution = before.find((e) => e.reference?.type === 'distribution' && e.reference.namespace === 'mosetta-ui');
     const react = before.find((e) => e.reference?.type === 'package' && e.reference.specifier === 'react' && !e.local);
     const ownPackage = before.find((e) => e.reference?.type === 'package' && e.local);
@@ -31,7 +31,7 @@ describe('a build into a target that already holds part of it', () => {
 
     const log = [];
     const partial = await build(root, { ...nodeBinding, mode: 'production', log: (line) => log.push(line), released: new Set([uiDistribution.id, react.id, ownPackage.id]) });
-    const after = catalogOf(partial);
+    const after = tileDescriptorsOf(partial);
     const ids = new Set(after.map((e) => e.id));
 
     expect(after.some((e) => e.reference?.namespace === 'mosetta-ui'), 'nothing of the released library').toBe(false);

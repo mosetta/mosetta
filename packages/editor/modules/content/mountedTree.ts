@@ -10,7 +10,7 @@ import { Errors } from '@mosetta/core';
 import type { DiContainer } from '@mosetta/di';
 import type { IModulesHolder, IMountPreview } from '@mosetta/runtime/client';
 import type { IMountHandle, IRootComponentModule } from '@mosetta/react';
-import type { IModuleTreeNode } from '@mosetta/core';
+import type { IBlueprintNode } from '@mosetta/core';
 
 /**
  * What a HOST shows in place of anything it mounted that failed to render: the editor's own
@@ -21,23 +21,23 @@ export const hostFallbackOf = (editor: { namespace: string; version: string }): 
 export interface IMountSpec {
   /** the root module that will mount this tree — its binding is what actually renders */
   readonly rootReference: string;
-  readonly tree: IModuleTreeNode;
+  readonly tree: IBlueprintNode;
   /** the specimen declaration for the mounted application's container (IMountOptions.preview) */
   readonly preview?: IMountPreview;
 }
 
 /** the synthetic page a host mounts: its root, its fallback (hostFallbackOf), and the subject inside */
-export function hostedPage(rootReference: string, children: readonly IModuleTreeNode[], fallback: string): IModuleTreeNode {
+export function hostedPage(rootReference: string, children: readonly IBlueprintNode[], fallback: string): IBlueprintNode {
   return {
     id: '__hosted',
     reference: rootReference,
-    children: children as IModuleTreeNode[],
+    children: children as IBlueprintNode[],
     ...{ pattern: '/', fallback },
   };
 }
 
 /** the fallback a hosted page names, if any */
-const fallbackOf = (tree: IModuleTreeNode): string | null => {
+const fallbackOf = (tree: IBlueprintNode): string | null => {
   const named = (tree as { fallback?: unknown }).fallback;
   return typeof named === 'string' ? named : null;
 };

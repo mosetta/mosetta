@@ -3,10 +3,10 @@
 // the server's zod on the next autosave — a paste must never brick the saving of the draft.
 import { describe, expect, it } from 'vitest';
 import { parseBlocks, serializeBlocks } from '../../editor/modules/content/editingClipboard';
-import type { IModuleTreeNodeDoc } from '../../content/src/model';
+import type { IBlueprintNodeDoc } from '../../content/src/model';
 
 const REF = '_ns_shop_t_component_n_card_v_0_0_1';
-const node = (id: string, extra: Partial<IModuleTreeNodeDoc> = {}): IModuleTreeNodeDoc => ({
+const node = (id: string, extra: Partial<IBlueprintNodeDoc> = {}): IBlueprintNodeDoc => ({
   id, reference: REF, children: [], ...extra,
 });
 const envelope = (blocks: unknown) => JSON.stringify({ mosetta: 'mosetta:blocks', version: 1, blocks });
@@ -77,7 +77,7 @@ describe('clipboard envelope: round trip and refusal of everything else', () => 
   });
 
   it('sane depth and size pass untouched', () => {
-    let nested: IModuleTreeNodeDoc = node('leaf');
+    let nested: IBlueprintNodeDoc = node('leaf');
     for (let i = 0; i < 20; i += 1) nested = node(`n${i}`, { children: [nested] });
     const parsed = parseBlocks(envelope([nested]));
     expect(parsed).not.toBeNull();

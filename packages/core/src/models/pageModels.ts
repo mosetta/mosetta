@@ -1,5 +1,5 @@
 import type { IAddressing } from '../languages';
-import { IModuleTreeNode } from './commonModels';
+import { IBlueprintNode } from './commonModels';
 
 /**
  * What the request URL said to the page's route pattern: named segments (`{slug}`), a rest
@@ -21,7 +21,7 @@ export interface IRouteMatch {
   readonly search?: Readonly<Record<string, string>>;
 }
 
-export interface IPage extends IModuleTreeNode {
+export interface IBlueprint extends IBlueprintNode {
   readonly pattern: string;
   /** the route match of the current request (server-stamped; absent in a bare static build) */
   readonly route?: IRouteMatch;
@@ -34,5 +34,5 @@ export interface IPage extends IModuleTreeNode {
 }
 
 export interface IWithPage {
-  readonly page: IPage;
+  readonly page: IBlueprint;
 }

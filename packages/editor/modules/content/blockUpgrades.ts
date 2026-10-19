@@ -7,7 +7,7 @@ import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/client';
 import type { IModulesHolder } from '@mosetta/runtime/client';
 import { compareVersions } from '@mosetta/content';
-import type { ICatalogEntry, IDistributionEntry, IModuleTreeNodeDoc } from '@mosetta/content';
+import type { ICatalogEntry, IDistributionEntry, IBlueprintNodeDoc } from '@mosetta/content';
 import { listComponentsToken } from './contentCommon';
 import { catalogVersions } from './catalogVersions';
 import type { ICatalogVersions, IUpgrade } from './catalogVersions';
@@ -26,7 +26,7 @@ export interface IOutdatedNode {
  * too). A placed prefab names no version (it is live), a block of a disconnected distribution is
  * left out by the site and offered nothing.
  */
-export function outdatedNodes(doc: IModuleTreeNodeDoc | null, versions: ICatalogVersions, disabled: readonly string[] = []): IOutdatedNode[] {
+export function outdatedNodes(doc: IBlueprintNodeDoc | null, versions: ICatalogVersions, disabled: readonly string[] = []): IOutdatedNode[] {
   if (!doc) return [];
   const found: IOutdatedNode[] = [];
   // a tool's own blocks (the editor's page root) follow the framework the page runs on — no
@@ -35,7 +35,7 @@ export function outdatedNodes(doc: IModuleTreeNodeDoc | null, versions: ICatalog
     const at = versions.upgradeOf(reference);
     return at !== null && versions.distribution(at.namespace, at.toVersion)?.internal === true;
   };
-  const walk = (node: IModuleTreeNodeDoc) => {
+  const walk = (node: IBlueprintNodeDoc) => {
     const upgrade = disconnectedOf(node.reference, disabled) || tool(node.reference) ? null : versions.upgradeOf(node.reference);
     if (upgrade) found.push({ nodeId: node.id, settings: node.settings ?? {}, upgrade });
     for (const child of node.children ?? []) walk(child);
@@ -49,10 +49,10 @@ export function outdatedNodes(doc: IModuleTreeNodeDoc | null, versions: ICatalog
  * preview realm holds: the page names the editor's root at the version it was made with, the
  * realm runs the latest. A document with nothing to lead comes back as it is.
  */
-export function withLatestTools<T extends IModuleTreeNodeDoc>(doc: T, versions: ICatalogVersions): T {
-  const visit = (node: IModuleTreeNodeDoc): IModuleTreeNodeDoc => {
+export function withLatestTools<T extends IBlueprintNodeDoc>(doc: T, versions: ICatalogVersions): T {
+  const visit = (node: IBlueprintNodeDoc): IBlueprintNodeDoc => {
     const reference = versions.leadTool(node.reference);
-    const own = node as IModuleTreeNodeDoc & { fallback?: unknown };
+    const own = node as IBlueprintNodeDoc & { fallback?: unknown };
     const fallback = typeof own.fallback === 'string' ? versions.leadTool(own.fallback) : own.fallback;
     const children = node.children.map(visit);
     if (reference === node.reference && fallback === own.fallback && children.every((child, i) => child === node.children[i])) return node;
@@ -129,7 +129,7 @@ const NO_COMPONENTS: readonly ICatalogEntry[] = [];
 const NO_DISTRIBUTIONS: readonly IDistributionEntry[] = [];
 
 /** the catalog's versions, and the document's outdated nodes against them */
-export function useUpgrades(doc: IModuleTreeNodeDoc | null, asking = true): {
+export function useUpgrades(doc: IBlueprintNodeDoc | null, asking = true): {
   versions: ICatalogVersions;
   components: readonly ICatalogEntry[];
   outdated: readonly IOutdatedNode[];

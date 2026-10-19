@@ -22,7 +22,7 @@ import { CONFIG_PATH, versionPath } from '@mosetta/content/paths';
 import { DEFAULT_LANGUAGES, languageOfPath, metaInLanguage, parseLanguages } from '@mosetta/content/i18n';
 import type { ILanguages } from '@mosetta/content/i18n';
 import { matchPattern, parsePattern, PatternRouter } from '../Router';
-import { PublishedPagesRepository } from '../PagesRepository';
+import { PublishedBlueprints } from '../PagesRepository';
 import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
 import type { IRouteMatch } from '@mosetta/core';
@@ -30,15 +30,15 @@ import { contentPrefabLoader, expandUnits, prefabAsPage, prefabLoader, projectNa
 import { enrichArticleLists } from '@mosetta/content/articleLists';
 import type { IPageMeta } from '@mosetta/content/articleLists';
 import { parsePublishedKey, PUBLISHED_PREFIX } from '@mosetta/content/paths';
-import type { IModuleTreeNodeDoc, IPrefabDoc, IUnitRef, IUnitSource } from '@mosetta/content/units';
-import { namespaceOfId } from '../codeSources';
-import { bootUrl, collectBrowserBoot, catalogOf, catalogSlice, graphOf } from '../scriptEntries';
+import type { IBlueprintNodeDoc, IPrefabDoc, IUnitRef, IUnitSource } from '@mosetta/content/units';
+import { brandOfId } from '../tileHosts';
+import { bootUrl, collectBrowserBoot, tileDescriptorsOf, mosaicTileSlice, graphOf } from '../scriptEntries';
 import { alignPage } from '../versionAlignment';
 import type { IAlignedPage } from '../versionAlignment';
 import { collectSsrRefs, resolveClosure, isCssEntityId, isRuntimeSubstitutedId, ssrFullIdOf } from '../router/closure';
-import type { TCatalog } from '../scriptEntries';
+import type { TTileDescriptors } from '../scriptEntries';
 import type { IBrowserBoot } from '../scriptEntries';
-import type { IPage } from '../types';
+import type { IBlueprint } from '../types';
 import { HeadChannel } from './headChannel';
 import { withShippedSettings } from './shipped';
 import { GONE_HTML, isIndexable, publicOriginOf, robotsTxt, SEO_CACHE_CONTROL, seoHeadTags, sitemapXml } from '../seo';
@@ -67,7 +67,7 @@ export interface ISsrBinding {
 // The page envelope: the tree PLUS what only the server knows (host base, and whether the app
 // was really rendered — a preview or a degraded page carries ssr:true yet arrives with an empty
 // #root). The SAME object is stamped into #pageContent AND handed to the server-rendered root.
-type TEnvelope = IPage & { hostBase: string; ssrRendered: boolean };
+type TMosaicEnvelope = IBlueprint & { hostBase: string; ssrRendered: boolean };
 
 /** the per-request head channel as the app's props carry it (createAppContainer reads it) */
 export interface IShellChannel {
@@ -85,7 +85,7 @@ export interface IShellRequest {
    * of <body> once the render finished (the shipped envelope — useShippedSettings); a binding
    * renders neither.
    */
-  readonly envelope: TEnvelope;
+  readonly envelope: TMosaicEnvelope;
   readonly preview: boolean;
   /** boot scripts, preload hints and stylesheets — resolved paths, nothing to compute */
   readonly boot: IBrowserBoot;
@@ -102,7 +102,7 @@ export interface IShellRequest {
 }
 
 // snapshot of a code source at composition time: its key (none — the host), base, catalog entities
-export interface IProviderSnapshot {
+export interface ITileHostSnapshot {
   readonly key?: string;
   readonly publicBase?: string;
   readonly modules?: readonly unknown[];
@@ -114,17 +114,17 @@ const SITE_PAGES_BUDGET_BYTES = 8 * 1024 * 1024;
 /** a catalog module the runner composes beside the code: `<name>.js` exporting the entities */
 const CATALOG_MODULE_RE = /^[A-Za-z0-9_.-]+\.js$/;
 
-export interface ISsrIsolateEnv {
+export interface ISiteLineEnv {
   // composition inputs: the code and the catalog snapshot come from the runner's instruction.
   // PAGE — a document handed in directly (tests, direct calls); the site reads its own.
-  readonly PROVIDERS?: readonly IProviderSnapshot[];
+  readonly PROVIDERS?: readonly ITileHostSnapshot[];
   /**
    * The catalog snapshot as a MODULE beside the code (its name, `catalog.js`) instead of the
    * providers' `modules`: a Dynamic Worker's env is capped at 1 MiB, and a catalog of a few
    * thousand entities is more than that — for every site of the platform at once.
    */
   readonly CATALOG_MODULE?: string;
-  readonly PAGE?: IPage;
+  readonly PAGE?: IBlueprint;
   // the SITE's preview of a draft: the doc is read PER REQUEST by the previewToken (WYSIWYG)
   readonly PREVIEW?: boolean;
   /** the project's languages — the request's language is its first path segment when it names one */
@@ -146,7 +146,7 @@ export interface ISsrIsolateEnv {
 }
 
 export interface ISsrModule {
-  fetch(request: Request, env?: ISsrIsolateEnv): Promise<Response>;
+  fetch(request: Request, env?: ISiteLineEnv): Promise<Response>;
 }
 
 // the IModule shape the client's useModule consumes (module or error — never throws on load)
@@ -163,11 +163,11 @@ interface ILinkedClosure {
 const withSlash = (u: string): string => (u && !u.endsWith('/') ? `${u}/` : u);
 
 /** the isolate's catalog, its graph, and where each entity's code lies (ADR-0070) */
-interface IIsolateCatalog {
-  readonly catalog: TCatalog;
+interface ILineTileDescriptor {
+  readonly catalog: TTileDescriptors;
   readonly graph: ReturnType<typeof graphOf>;
   /** key → base of every code source but the host — the envelope's `providers` */
-  readonly sourceBases: Readonly<Record<string, string>>;
+  readonly tileHostBases: Readonly<Record<string, string>>;
   /** the base of an entity of another source, or undefined for the host's */
   readonly baseOf: (id: string) => string | undefined;
   /** the base of a namespace held by another source (its prefabs lie with its code) */
@@ -175,26 +175,26 @@ interface IIsolateCatalog {
 }
 
 /** the sources of the snapshot past the host, and the entities' bases through them */
-function sourcesOf(providers: readonly IProviderSnapshot[], catalog: TCatalog): Pick<IIsolateCatalog, 'sourceBases' | 'baseOf' | 'baseOfNamespace'> {
-  const sourceBases: Record<string, string> = {};
+function tileHostBasesOf(providers: readonly ITileHostSnapshot[], catalog: TTileDescriptors): Pick<ILineTileDescriptor, 'tileHostBases' | 'baseOf' | 'baseOfNamespace'> {
+  const tileHostBases: Record<string, string> = {};
   for (const p of providers.slice(1)) {
-    if (typeof p.key === 'string' && typeof p.publicBase === 'string' && !(p.key in sourceBases)) sourceBases[p.key] = withSlash(p.publicBase);
+    if (typeof p.key === 'string' && typeof p.publicBase === 'string' && !(p.key in tileHostBases)) tileHostBases[p.key] = withSlash(p.publicBase);
   }
   const namespaces = new Map<string, string>();
   for (const entity of Object.values(catalog)) {
-    const ns = entity.provider ? namespaceOfId(entity.id) : null;
+    const ns = entity.provider ? brandOfId(entity.id) : null;
     if (ns && ns !== 'package' && !namespaces.has(ns)) namespaces.set(ns, entity.provider!);
   }
-  const baseOfKey = (key: string | undefined): string | undefined => (key && Object.hasOwn(sourceBases, key) ? sourceBases[key] : undefined);
+  const baseOfKey = (key: string | undefined): string | undefined => (key && Object.hasOwn(tileHostBases, key) ? tileHostBases[key] : undefined);
   return {
-    sourceBases,
+    tileHostBases,
     baseOf: (id) => baseOfKey(catalog[id]?.provider),
     baseOfNamespace: (ns) => baseOfKey(namespaces.get(ns)),
   };
 }
 
 /** the envelope's `providers` table — only when the site has a source past the host */
-const providersOf = (sourceBases: Readonly<Record<string, string>>): { providers?: Readonly<Record<string, string>> } => (Object.keys(sourceBases).length ? { providers: sourceBases } : {});
+const providersOf = (tileHostBases: Readonly<Record<string, string>>): { providers?: Readonly<Record<string, string>> } => (Object.keys(tileHostBases).length ? { providers: tileHostBases } : {});
 
 const DEP_PREFIX = '_ns_package_t_package_n_';
 const HOLDER = '__mosettaModules__';
@@ -292,7 +292,7 @@ function linkClosure(
 // `ssrRendered` (whether the server ACTUALLY rendered the app — the client's hydration mirror
 // pass keys off THIS, not the raw `ssr` flag: previews and degraded pages carry ssr:true but
 interface IShellOptions {
-  envelope: TEnvelope;
+  envelope: TMosaicEnvelope;
   preview: boolean;
   /** not the page as published (a fallback, a missing module): served, never kept at the edge */
   degraded?: boolean;
@@ -352,7 +352,7 @@ const attr = (value: string): string => value.replace(/&/g, '&amp;').replace(/"/
  * rebuild under an unchanged version is a new address. No script facet on the root → the envelope
  * alone (visible markup, no hydration).
  */
-function bootTailHtml(envelope: TEnvelope, boot: IBrowserBoot): string {
+function bootTailHtml(envelope: TMosaicEnvelope, boot: IBrowserBoot): string {
   const base = envelope.hostBase;
   const tags = [`<script id="pageContent" type="application/json">${safeJson(envelope)}</script>`];
   if (boot.loaderPath) {
@@ -381,9 +381,9 @@ async function withBootTail(stream: ReadableStream, tail: () => string): Promise
 export function createSsrModule(binding: ISsrBinding): ISsrModule {
   // the catalog and its graph, built ONCE per isolate: an isolate's env never changes (keyed by
   // the env object — tests hand one module several)
-  const catalogs = new WeakMap<object, Promise<IIsolateCatalog>>();
+  const catalogs = new WeakMap<object, Promise<ILineTileDescriptor>>();
   const noEnv = {};
-  const catalogFor = (env: ISsrIsolateEnv | undefined) => {
+  const tileDescriptorFor = (env: ISiteLineEnv | undefined) => {
     const key = env ?? noEnv;
     let kept = catalogs.get(key);
     if (!kept) {
@@ -396,8 +396,8 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           const loaded = (await import(specifier)) as { default?: unknown };
           if (Array.isArray(loaded.default)) entities = loaded.default;
         }
-        const catalog = catalogOf(entities);
-        return { catalog, graph: graphOf(catalog), ...sourcesOf(env?.PROVIDERS ?? [], catalog) };
+        const catalog = tileDescriptorsOf(entities);
+        return { catalog, graph: graphOf(catalog), ...tileHostBasesOf(env?.PROVIDERS ?? [], catalog) };
       })();
       catalogs.set(key, kept);
       kept.catch(() => catalogs.delete(key));
@@ -410,14 +410,14 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
   // THE SITE (ADR-0052): what the isolate keeps for as long as it lives — the published content
   // it read (valid while the runner vouches for the same content generation) and the linker that
   // links more as its pages need it
-  let siteRepo: PublishedPagesRepository | null = null;
+  let siteRepo: PublishedBlueprints | null = null;
   // one linker per version policy: a page whose policy differs from another's must not link
   // through a registry that resolved the other's versions (the browser follows each page's own)
   const siteLinkers = new Map<string, ClosureLinker>();
   // the pages as they render, least recently used out first, weighed by their documents' size —
   // a long-lived isolate must not keep every page a crawler ever asked for
   // values, not promises: a page in the making belongs to its request (its reads die with it)
-  const sitePages = new Map<string, { page: IPage; bytes: number }>();
+  const sitePages = new Map<string, { page: IBlueprint; bytes: number }>();
   let sitePagesBytes = 0;
   // bumped by every drop: a page built for an older generation never lands after it
   let sitePagesRound = 0;
@@ -433,7 +433,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
    * A page of the site as it renders: the document, its prefabs live, its article lists filled.
    * Kept while the generation is vouched for — a publish changes the prefabs and the lists too.
    */
-  const sitePage = (repo: PublishedPagesRepository, base: string, baseOfNamespace: (ns: string) => string | undefined, name: string, rev: number, vouched: boolean, disabled: readonly string[]): Promise<IPage | null> => {
+  const sitePage = (repo: PublishedBlueprints, base: string, baseOfNamespace: (ns: string) => string | undefined, name: string, rev: number, vouched: boolean, disabled: readonly string[]): Promise<IBlueprint | null> => {
     const key = `${name}@${rev}`;
     const kept = vouched ? sitePages.get(key) : undefined;
     if (kept) {
@@ -441,14 +441,14 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       sitePages.set(key, kept);
       return Promise.resolve(kept.page);
     }
-    const made = (async (): Promise<IPage | null> => {
+    const made = (async (): Promise<IBlueprint | null> => {
       const stored = await repo.doc(name, rev);
       if (!stored) return null;
       const namespace = await repo.namespace();
       sitePrefabs ??= prefabLoader((ns) => baseOfNamespace(ns) ?? base);
       const library = sitePrefabs;
-      const expanded = await expandUnits(stored as unknown as IModuleTreeNodeDoc, (unit) => (unit.namespace === namespace ? repo.prefab(unit.name) : library(unit)));
-      return await enrichArticleLists(withoutDistributions(expanded.doc, disabled), repo) as unknown as IPage;
+      const expanded = await expandUnits(stored as unknown as IBlueprintNodeDoc, (unit) => (unit.namespace === namespace ? repo.prefab(unit.name) : library(unit)));
+      return await enrichArticleLists(withoutDistributions(expanded.doc, disabled), repo) as unknown as IBlueprint;
     })();
     if (vouched) {
       // kept once built, by the size of its document; a page larger than half the budget is
@@ -470,20 +470,20 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
   };
 
   return {
-    async fetch(request: Request, env?: ISsrIsolateEnv): Promise<Response> {
+    async fetch(request: Request, env?: ISiteLineEnv): Promise<Response> {
       // composition inputs: base and catalog come from the instruction's snapshot, no fetches
       const base = withSlash(env?.PROVIDERS?.[0]?.publicBase ?? '');
-      const { catalog, graph, sourceBases, baseOf, baseOfNamespace } = await catalogFor(env);
+      const { catalog, graph, tileHostBases, baseOf, baseOfNamespace } = await tileDescriptorFor(env);
       // the link closure is the same pure function the strategy applied to the same data:
       // agreement with the isolate's map is guaranteed by construction
       // the same set the ROUTER composed as siblings: css has no js artifact, and the react
       // family is provided by this runtime — its artifacts are neither composed nor linked
       // over the page's ALIGNED graph (versionAlignment.ts): the framework's packages at the
       // version its rule resolved to — the copy the linker remaps every edge to
-      const linkIdsOf = (view: IAlignedPage<IPage>): string[] => resolveClosure(collectSsrRefs(view.doc as { ssr?: unknown }), view.graph)
+      const linkIdsOf = (view: IAlignedPage<IBlueprint>): string[] => resolveClosure(collectSsrRefs(view.doc as { ssr?: unknown }), view.graph)
         .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id));
       /** the page made to run one copy of each shared package: its rule resolved, its catalog's edges led by it */
-      const aligned = (doc: IPage): IAlignedPage<IPage> => alignPage(doc, catalog, graph);
+      const aligned = (doc: IBlueprint): IAlignedPage<IBlueprint> => alignPage(doc, catalog, graph);
       const render = async (options: IShellOptions) => {
         // the head channel is PER RENDER — the isolate is cached and serves requests
         // concurrently, so no globals
@@ -542,19 +542,19 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       // no facet in the provider's manifest → a shell WITHOUT boot scripts (visible SSR markup,
       // no hydration)
       // unified catalog: boot and the envelope slice come from the instruction's snapshot
-      const bootOf = (view: IAlignedPage<IPage>): { boot: IBrowserBoot; slice: TCatalog } => {
-        const boot = collectBrowserBoot(view.doc, view.catalog, sourceBases);
+      const bootOf = (view: IAlignedPage<IBlueprint>): { boot: IBrowserBoot; slice: TTileDescriptors } => {
+        const boot = collectBrowserBoot(view.doc, view.catalog, tileHostBases);
         if (!boot.scriptEntries && !warnedNoBoot) {
           warnedNoBoot = true;
           console.warn('[mosetta ssr] page root has no script facet — the page ships without boot scripts and will not hydrate');
         }
-        return { boot, slice: catalogSlice(view.doc, view.catalog) };
+        return { boot, slice: mosaicTileSlice(view.doc, view.catalog) };
       };
 
       // A LIVE page rendered — the html, or its document (ADR-0051): `link` links the page's
       // closure and answers its root's app (a page's isolate links once, the site links more)
       /** `partial` — the closure is linked without modules the isolate could not get */
-      const renderLive = async (view: IAlignedPage<IPage>, languages: ILanguages, link: (ids: readonly string[]) => Promise<ILinkedClosure>, partial = false): Promise<Response> => {
+      const renderLive = async (view: IAlignedPage<IBlueprint>, languages: ILanguages, link: (ids: readonly string[]) => Promise<ILinkedClosure>, partial = false): Promise<Response> => {
         const page = view.doc;
         const { boot, slice } = bootOf(view);
         const url = new URL(request.url);
@@ -571,7 +571,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           preview: false,
         });
         const shellOf = (ssrRendered: boolean): IShellOptions => ({
-          envelope: { ...page, meta, route, hostBase: base, ...providersOf(sourceBases), ssrRendered, catalog: slice },
+          envelope: { ...page, meta, route, hostBase: base, ...providersOf(tileHostBases), ssrRendered, catalog: slice },
           preview: false,
           seo,
           boot,
@@ -616,7 +616,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       // wants) carries that agent as an extra root child — on the render copy only, before boot and
       // slice are computed off the doc, so the agent's artifacts enter the browser closure like any
       // other node's; a plain preview URL (the one shared with observers) names nothing.
-      const readPreview = async (content: ConnectorHandle): Promise<{ doc: IPage; route: IRouteMatch; languages: ILanguages } | Response> => {
+      const readPreview = async (content: ConnectorHandle): Promise<{ doc: IBlueprint; route: IRouteMatch; languages: ILanguages } | Response> => {
         const previewUrl = new URL(request.url);
         const target = parsePreviewToken(previewUrl.searchParams.get('previewToken') ?? '');
         if (!target) {
@@ -653,24 +653,24 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         const liveUnit = (unit: IUnitRef): Promise<IUnitSource | null> => (unit.namespace === namespace ? ownPrefab(unit.name) : prefabs(unit));
         // a prefab previews as a page whose root is its own
         const read = (await res.json()) as unknown;
-        const draftDoc = (target.kind === 'prefabs' ? prefabAsPage(read as IPrefabDoc) : read) as IModuleTreeNodeDoc;
+        const draftDoc = (target.kind === 'prefabs' ? prefabAsPage(read as IPrefabDoc) : read) as IBlueprintNodeDoc;
         // a disconnected distribution's blocks leave a plain preview; the EDITOR's one shows a
         // placeholder where each stood, for the author to see what the site leaves out
         const disabled = env?.DISABLED_NAMESPACES ?? [];
         const bridgeId = requestedEditorBridge(previewUrl, catalog);
         const expanded = withoutDistributions((await expandUnits(draftDoc, liveUnit)).doc, disabled, bridgeId ? editorStandIn(bridgeId) : undefined);
-        const stored = await enrichArticleLists(expanded, articles) as unknown as IPage;
+        const stored = await enrichArticleLists(expanded, articles) as unknown as IBlueprint;
         const route = routeOf(stored.pattern, previewUrl, languages);
         return { doc: bridgeId ? withEditorBridge(stored, bridgeId, disabled) : stored, route, languages };
       };
 
       /** a preview rendered: `link` links its closure (the app of its root), or the shell alone */
-      const renderPreview = async (preview: { view: IAlignedPage<IPage>; route: IRouteMatch; languages: ILanguages }, link: ((ids: readonly string[]) => Promise<ILinkedClosure>) | null): Promise<Response> => {
+      const renderPreview = async (preview: { view: IAlignedPage<IBlueprint>; route: IRouteMatch; languages: ILanguages }, link: ((ids: readonly string[]) => Promise<ILinkedClosure>) | null): Promise<Response> => {
         const { view, route, languages } = preview;
         const doc = view.doc;
         const { boot: previewBoot, slice: previewSlice } = bootOf(view); // the DOC is per-request
         const previewShell = (ssrRendered: boolean): IShellOptions => ({
-          envelope: { ...doc, meta: metaInLanguage((doc as { meta?: IPageMeta }).meta, route.lang ?? languages.defaultLanguage), route, hostBase: base, ...providersOf(sourceBases), ssrRendered, catalog: previewSlice },
+          envelope: { ...doc, meta: metaInLanguage((doc as { meta?: IPageMeta }).meta, route.lang ?? languages.defaultLanguage), route, hostBase: base, ...providersOf(tileHostBases), ssrRendered, catalog: previewSlice },
           preview: true, boot: previewBoot, app: null,
           seo: seoHeadTags({ publicOrigin: '', pathname: '/', lang: '', languages, meta: undefined, preview: true }),
         });
@@ -703,14 +703,14 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
          * (hop = 1) — a page that moved to another root is handed back the same way next time.
          */
         const handedOver = request.headers.has(SITE_ENGINE_HEADER);
-        const otherEngine = (doc: IPage): Response | null => {
+        const otherEngine = (doc: IBlueprint): Response | null => {
           const wanted = ssrFullIdOf((doc as { reference?: unknown }).reference);
           if (!engine || !wanted || wanted === engine || replayed || handedOver) return null;
           return new Response(null, { status: 421, headers: { [SITE_ENGINE_HEADER]: wanted } });
         };
         /** the page's closure, linked — or the ids this map lacks, asked of the runner */
         let partial = false;
-        const linkOrAsk = (view: IAlignedPage<IPage>): Response | ((ids: readonly string[]) => Promise<ILinkedClosure>) => {
+        const linkOrAsk = (view: IAlignedPage<IBlueprint>): Response | ((ids: readonly string[]) => Promise<ILinkedClosure>) => {
           const doc = view.doc;
           const wanted = linkIdsOf(view);
           // a replayed request that still lacks something (an id with no artifact) renders without
@@ -753,7 +753,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         // everything read so far, another one drops it. Without it (a runner that keeps no
         // marker — dev) the repository asks the marker itself and reads anew what changed
         const generation = request.headers.get(CONTENT_GENERATION_HEADER);
-        siteRepo ??= new PublishedPagesRepository({ providers: [contentProvider] });
+        siteRepo ??= new PublishedBlueprints({ providers: [contentProvider] });
         const repo = siteRepo;
         if (generation !== null) {
           if (repo.vouch(generation)) forgetSitePages();

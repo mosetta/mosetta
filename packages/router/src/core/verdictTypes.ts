@@ -13,7 +13,7 @@ export type TStoreName = 'provider-public' | 'provider-private' | 'content-publi
 
 // a store-qualified artifact reference: the RUNNER resolves it against its store registry (and
 // attaches credentials for private stores) — instructions never carry URLs or secrets
-export interface IModuleRef {
+export interface IArtifactRef {
   store: TStoreName;
   // which CODE SOURCE a provider-* ref is read from — a key of the runner's own registry;
   // omitted → the host. A key the registry does not hold resolves to nothing.
@@ -31,7 +31,7 @@ export interface IModuleRef {
 export const ISOLATE_ENTRY_MODULE = 'module.js';
 
 // "compose an isolate and hand it the request"
-export interface IIsolateInstruction {
+export interface ILineInstruction {
   // isolate cache key; the runner prefixes it with the project/provider so ids never collide
   cacheId: string;
   // in-isolate module name → store-qualified artifact ref. Must contain ISOLATE_ENTRY_MODULE —
@@ -39,7 +39,7 @@ export interface IIsolateInstruction {
   // names: isolates cannot eval fetched code, so a multi-file composition (SSR: renderer + the
   // page tree's server-built modules, each from its author's provider) can enter an isolate ONLY
   // through this map. Today's strategies emit single-entry maps — monoliths are self-contained.
-  modules: Record<string, IModuleRef>;
+  modules: Record<string, IArtifactRef>;
   // modules the RUNNER writes itself (name → source), composed beside the fetched ones: data an
   // isolate needs that is too large for its env (the catalog snapshot — CATALOG_MODULE)
   sources?: Record<string, string>;

@@ -1,5 +1,5 @@
 import { SingleDiToken } from '@mosetta/di';
-import type { IPage, IRouteMatch } from '@mosetta/core';
+import type { IBlueprint, IRouteMatch } from '@mosetta/core';
 import { DOCUMENT_QUERY_PARAM, isRightToLeft, languageScheme, matchPattern, parsePattern } from '@mosetta/core';
 import type { PageManager } from './pageManager';
 import type { IHeadWriter } from './headWriter';
@@ -57,7 +57,7 @@ export interface IRouter {
 export const ROUTER_TOKEN = new SingleDiToken<IRouter>('ROUTER_TOKEN');
 
 /** what a page's document carries beyond its tree, as the server answers DOCUMENT_QUERY_PARAM */
-export interface IPageDocument extends IPage {
+export interface IPageDocument extends IBlueprint {
   readonly meta?: { readonly title?: string; readonly description?: string } & Record<string, unknown>;
   readonly hostBase?: string;
   readonly settings?: { readonly versions?: unknown } & Record<string, unknown>;
@@ -113,11 +113,11 @@ const NODE_KEYED_HEAD = /^(styler|theme|theme-fonts):(.+)$/;
 const SEO_HEAD_PREFIX = 'seo:';
 
 /** every node id of a tree */
-function idsOf(page: IPage): Set<string> {
+function idsOf(page: IBlueprint): Set<string> {
   const ids = new Set<string>();
-  const walk = (node: IPage): void => {
+  const walk = (node: IBlueprint): void => {
     if (node.id) ids.add(node.id);
-    for (const child of node.children ?? []) walk(child as IPage);
+    for (const child of node.children ?? []) walk(child as IBlueprint);
   };
   walk(page);
   return ids;
@@ -128,7 +128,7 @@ function idsOf(page: IPage): Set<string> {
  * pattern, in the same language); null when it is another page's. Params and the query come
  * from the address, the language scheme stays the server's word.
  */
-export function rerouteOf(page: IPage, url: URL): IRouteMatch | null {
+export function rerouteOf(page: IBlueprint, url: URL): IRouteMatch | null {
   const route = page.route;
   if (!route) return null;
   const languages = route.addressing;

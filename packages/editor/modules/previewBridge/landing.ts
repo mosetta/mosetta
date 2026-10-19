@@ -2,17 +2,17 @@
 // makes room for it (previewBridge.component.tsx renders the emptiness), so the overlay can frame
 // the very spot. Pure tree surgery — the editor's document never holds the node.
 import { DEFAULT_SLOT } from '@mosetta/react';
-import type { IModuleTreeNode, IPage } from '@mosetta/core';
+import type { IBlueprintNode, IBlueprint } from '@mosetta/core';
 import { isOutletReference, unitOwnerOf } from '@mosetta/content/units';
 import { LANDING_NODE_ID } from './previewBridgeCommon';
 import type { ILandingPlace } from './previewBridgeCommon';
 
 /** a tree without the landing space, wherever it stood */
-export function withoutLanding<TNode extends { children?: readonly IModuleTreeNode[] }>(node: TNode): TNode {
+export function withoutLanding<TNode extends { children?: readonly IBlueprintNode[] }>(node: TNode): TNode {
   const children = node.children;
   if (!children?.length) return node;
   let changed = false;
-  const next: IModuleTreeNode[] = [];
+  const next: IBlueprintNode[] = [];
   for (const child of children) {
     if (child.id === LANDING_NODE_ID) {
       changed = true;
@@ -35,10 +35,10 @@ export function withoutLanding<TNode extends { children?: readonly IModuleTreeNo
  * blocks) stand in its OUTLET: there the space goes. A parent the tree does not hold (it changed
  * meanwhile) gets no space; only the editor's own copy of the page ever had one.
  */
-export function withLanding(page: IPage, at: ILandingPlace | null, agentReference: string): IPage {
+export function withLanding(page: IBlueprint, at: ILandingPlace | null, agentReference: string): IBlueprint {
   const clean = withoutLanding(page);
   if (!at) return clean;
-  const space: IModuleTreeNode = {
+  const space: IBlueprintNode = {
     id: LANDING_NODE_ID,
     reference: agentReference,
     settings: { landing: true },
@@ -47,7 +47,7 @@ export function withLanding(page: IPage, at: ILandingPlace | null, agentReferenc
   };
   const isParent = (node: { id?: string; reference?: string }): boolean => node.id === at.parentId
     || (node.id !== undefined && unitOwnerOf(node.id) === at.parentId && isOutletReference(node.reference ?? ''));
-  const place = <TNode extends { id?: string; reference?: string; children?: readonly IModuleTreeNode[] }>(node: TNode): TNode | null => {
+  const place = <TNode extends { id?: string; reference?: string; children?: readonly IBlueprintNode[] }>(node: TNode): TNode | null => {
     const children = node.children ?? [];
     if (isParent(node)) {
       const inSlot = children.filter((child) => (child.slot ?? DEFAULT_SLOT) === at.slot);

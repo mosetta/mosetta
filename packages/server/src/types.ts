@@ -1,7 +1,7 @@
 // Core abstractions of the render runtime (OOP: interfaces + classes). Web API only — no node/react.
 
 // A page is a routed module tree; the renderer treats it as opaque JSON (pattern drives routing).
-export interface IPage {
+export interface IBlueprint {
   readonly pattern?: string;
   readonly [key: string]: unknown;
 }
@@ -65,15 +65,15 @@ export interface IRenderOptions {
 
 // Source of pages (data access). dev/SSR: HTTP provider / S3; loads the whole collection.
 export interface IPagesRepository {
-  getAll(): Promise<readonly IPage[]>;
+  getAll(): Promise<readonly IBlueprint[]>;
 }
 
 // Maps a request path to a page (routing strategy). Exact pattern now; parametric later.
 export interface IRouter {
-  resolve(pages: readonly IPage[], path: string): IPage | null;
+  resolve(pages: readonly IBlueprint[], path: string): IBlueprint | null;
 }
 
 // Turns a page into HTML. SPA shell now; SSR (content) later.
 export interface IPageRenderer {
-  render(page: IPage, options: IRenderOptions): string;
+  render(page: IBlueprint, options: IRenderOptions): string;
 }

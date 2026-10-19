@@ -4,9 +4,9 @@
 // longer a value read once, it is a store, and every reader subscribes.
 import { describe, expect, it } from 'vitest';
 import { DefaultPageManager } from '../../runtime/src/client/pageManager';
-import type { IPage } from '../../core/src/core';
+import type { IBlueprint } from '../../core/src/core';
 
-const page = (id: string): IPage => ({ id, reference: '_ns_shop_t_component_n_main_v_0_0_1', pattern: '/', children: [] });
+const page = (id: string): IBlueprint => ({ id, reference: '_ns_shop_t_component_n_main_v_0_0_1', pattern: '/', children: [] });
 
 describe('DefaultPageManager', () => {
   it('hands out the page it was born with', () => {

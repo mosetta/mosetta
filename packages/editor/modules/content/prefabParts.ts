@@ -9,18 +9,18 @@
 import { SingleDiToken } from '@mosetta/di';
 import type { DiContainer } from '@mosetta/di';
 import { findNodeDoc } from '@mosetta/content';
-import type { EditingSession, IModuleTreeNodeDoc } from '@mosetta/content';
+import type { EditingSession, IBlueprintNodeDoc } from '@mosetta/content';
 import { unitOwnerOf, UNIT_ID_SEPARATOR } from '@mosetta/content/units';
 import type { IPrefabTree } from './contentCommon';
 import type { Workspace } from '../workbench/workspace';
 
 export interface IPrefabPart {
   /** the prefab node on the page */
-  readonly owner: IModuleTreeNodeDoc;
+  readonly owner: IBlueprintNodeDoc;
   /** the prefab's live tree — its own document */
   readonly prefab: IPrefabTree;
   /** the block, as the prefab's document holds it (its own id) */
-  readonly node: IModuleTreeNodeDoc;
+  readonly node: IBlueprintNodeDoc;
 }
 
 export type TPrefabTreeOf = (reference: string) => IPrefabTree | null;
@@ -29,7 +29,7 @@ export type TPrefabTreeOf = (reference: string) => IPrefabTree | null;
 export const isPartId = (id: string | null | undefined): id is string => typeof id === 'string' && unitOwnerOf(id) !== null;
 
 /** the part an id names on the page — null for the page's own node, an unknown prefab or block */
-export function prefabPartOf(doc: IModuleTreeNodeDoc, id: string, treeOf: TPrefabTreeOf): IPrefabPart | null {
+export function prefabPartOf(doc: IBlueprintNodeDoc, id: string, treeOf: TPrefabTreeOf): IPrefabPart | null {
   const ownerId = unitOwnerOf(id);
   if (ownerId === null) return null;
   const owner = findNodeDoc(doc, ownerId);

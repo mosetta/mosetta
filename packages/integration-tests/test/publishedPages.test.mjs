@@ -122,12 +122,12 @@ describe('published pages listing', () => {
     // render repository over the PROVIDER MODEL: routes via an honest `list`
     // of `pages/published/` markers, documents by source keys. Providers are the dev registry
     // WITH KEYS: the handles sign requests themselves
-    const { PublishedPagesRepository } = await importTs(
+    const { PublishedBlueprints } = await importTs(
       path.resolve(here, '..', '..', 'server', 'src', 'PagesRepository.ts'));
 
     let calls = 0;
     const counting = (input, init) => { calls++; return fetch(input, init); };
-    const repo = new PublishedPagesRepository({ providers: dev.registry, fetch: counting });
+    const repo = new PublishedBlueprints({ providers: dev.registry, fetch: counting });
     const first = await repo.routes();
     expect(first.find((r) => r.pattern === '/')?.name, 'the route table is parsed from the marker listing').toBe('home');
     const callsAfterFirst = calls;

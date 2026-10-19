@@ -3,7 +3,7 @@
 // (dev) or a minute's age — and everything is read anew.
 import { describe, expect, it } from 'vitest';
 import { parseStoreConnectors } from '../../provider/src/provider';
-import { DOCS_BUDGET_BYTES, PublishedPagesRepository } from '../../server/src/PagesRepository';
+import { DOCS_BUDGET_BYTES, PublishedBlueprints } from '../../server/src/PagesRepository';
 
 function store(objects: Record<string, string>) {
   const calls: string[] = [];
@@ -42,15 +42,15 @@ const site = (): Record<string, string> => ({
 });
 
 /** what one page request asks of the repository */
-async function request(repo: PublishedPagesRepository, now: number) {
+async function request(repo: PublishedBlueprints, now: number) {
   await repo.refresh(now);
   await Promise.all([repo.routes(now), repo.languages(now), repo.prefab('frame')]);
 }
 
-describe('PublishedPagesRepository', () => {
+describe('PublishedBlueprints', () => {
   it('with an unchanged marker, a request costs one conditional read', async () => {
     const { calls, providers } = store({ ...site(), 'generation.json': '{"id":"a"}' });
-    const repo = new PublishedPagesRepository({ providers });
+    const repo = new PublishedBlueprints({ providers });
     await request(repo, 0);
     expect(calls.length, 'the first request reads it all').toBeGreaterThan(3);
     calls.length = 0;
@@ -61,7 +61,7 @@ describe('PublishedPagesRepository', () => {
   it('a new marker drops what was kept', async () => {
     const objects: Record<string, string> = { ...site(), 'generation.json': '{"id":"a"}' };
     const { calls, providers } = store(objects);
-    const repo = new PublishedPagesRepository({ providers });
+    const repo = new PublishedBlueprints({ providers });
     await request(repo, 0);
     objects['pages/published/%2Fabout~about~1'] = '{}';
     objects['generation.json'] = '{"id":"b"}';
@@ -73,7 +73,7 @@ describe('PublishedPagesRepository', () => {
 
   it('without a marker (dev) every request reads anew', async () => {
     const { calls, providers } = store(site());
-    const repo = new PublishedPagesRepository({ providers });
+    const repo = new PublishedBlueprints({ providers });
     await request(repo, 0);
     calls.length = 0;
     await request(repo, 1_000);
@@ -83,7 +83,7 @@ describe('PublishedPagesRepository', () => {
   it('a generation the caller vouches for is never asked: the same one keeps everything, another drops all but the documents', async () => {
     const objects: Record<string, string> = { ...site(), 'pages/home/versions/2.json': JSON.stringify({ id: 'home' }) };
     const { calls, providers } = store(objects);
-    const repo = new PublishedPagesRepository({ providers });
+    const repo = new PublishedBlueprints({ providers });
     const vouched = async (tag: string, now: number) => {
       const dropped = repo.vouch(tag, now);
       await Promise.all([repo.routes(now), repo.languages(now), repo.prefab('frame'), repo.doc('home', 2)]);
@@ -108,7 +108,7 @@ describe('PublishedPagesRepository', () => {
     for (let n = 1; n <= 6; n++) objects[`pages/p${n}/versions/1.json`] = big(n);
     objects['pages/huge/versions/1.json'] = JSON.stringify({ id: 'huge', pad: 'x'.repeat(DOCS_BUDGET_BYTES) });
     const { calls, providers } = store(objects);
-    const repo = new PublishedPagesRepository({ providers });
+    const repo = new PublishedBlueprints({ providers });
     for (let n = 1; n <= 6; n++) await repo.doc(`p${n}`, 1);
     calls.length = 0;
     await repo.doc('p6', 1);
@@ -122,7 +122,7 @@ describe('PublishedPagesRepository', () => {
     expect(repo.sizeOf('huge', 1)).toBeGreaterThan(DOCS_BUDGET_BYTES);
 
     const listCalls = store(objects);
-    const viaList = new PublishedPagesRepository({ providers: listCalls.providers });
+    const viaList = new PublishedBlueprints({ providers: listCalls.providers });
     expect((await viaList.meta('p2', 1))?.title).toBe('page 2');
     listCalls.calls.length = 0;
     expect((await viaList.meta('p2', 1))?.title, 'the meta is kept').toBe('page 2');
@@ -137,7 +137,7 @@ describe('PublishedPagesRepository', () => {
     });
     const objects: Record<string, string> = { ...site() };
     const { calls, providers } = store(objects);
-    const repo = new PublishedPagesRepository({ providers });
+    const repo = new PublishedBlueprints({ providers });
     repo.vouch('"g1"', 0);
     // hold the first listing until the generation has moved on
     const original = (repo as unknown as { manager: { pick: (s: string, op: string) => { list: (p: string) => Promise<unknown> } } }).manager;
@@ -166,7 +166,7 @@ describe('PublishedPagesRepository', () => {
 
   it('keeps nothing longer than a minute on the marker\'s word', async () => {
     const { calls, providers } = store({ ...site(), 'generation.json': '{"id":"a"}' });
-    const repo = new PublishedPagesRepository({ providers });
+    const repo = new PublishedBlueprints({ providers });
     await request(repo, 0);
     calls.length = 0;
     await request(repo, 61_000);

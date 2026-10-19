@@ -1,6 +1,6 @@
-import { collectBrowserBoot, catalogOf, catalogSlice } from './scriptEntries';
+import { collectBrowserBoot, tileDescriptorsOf, mosaicTileSlice } from './scriptEntries';
 import { alignPage } from './versionAlignment';
-import type { IPage, IPageRenderer, IRenderOptions } from './types';
+import type { IBlueprint, IPageRenderer, IRenderOptions } from './types';
 
 // embed JSON safely inside <script> (prevent </script> / <!-- breakout)
 const safeJson = (v: unknown): string => JSON.stringify(v).replace(/</g, '\\u003c');
@@ -17,7 +17,7 @@ const withSlash = (u: string): string => (u.endsWith('/') ? u : u + '/');
 // facet of the tree. A root without a listed facet ships with the page data embedded but NO
 // boot scripts.
 export class ShellRenderer implements IPageRenderer {
-  render(page: IPage, { providerOrigin, preview, catalog }: IRenderOptions): string {
+  render(page: IBlueprint, { providerOrigin, preview, catalog }: IRenderOptions): string {
     const base = providerOrigin ? withSlash(providerOrigin) : '';
     // livereload no longer lives here: the loader's dev prolog listens to SSE itself —
     // dev-mode knowledge stayed with the build
@@ -28,9 +28,9 @@ export class ShellRenderer implements IPageRenderer {
     // the unified catalog: boot tags/preloads/styles come from it; the page's closure slice
     // travels IN THE ENVELOPE — the browser runtime handles loading with the same structure
     // …over the page ALIGNED (versionAlignment.ts): one copy of each framework package, its rule resolved
-    const view = alignPage(page, catalogOf(catalog));
+    const view = alignPage(page, tileDescriptorsOf(catalog));
     const boot = collectBrowserBoot(view.doc, view.catalog);
-    const envelope = { ...(view.doc as object), catalog: catalogSlice(view.doc, view.catalog) };
+    const envelope = { ...(view.doc as object), catalog: mosaicTileSlice(view.doc, view.catalog) };
     // SRI: cross-origin integrity requires CORS → crossorigin=anonymous
     const sri = (l: { integrity?: string }): string => (l.integrity ? ` integrity="${l.integrity}" crossorigin="anonymous"` : '');
     // a stylesheet is fetched with CORS whether it has a hash or not: the copy the browser keeps then

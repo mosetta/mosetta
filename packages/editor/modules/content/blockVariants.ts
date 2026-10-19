@@ -10,7 +10,7 @@
 // The store is the contract a block's form already speaks (SETTINGS_DRAFT_TOKEN: a snapshot, a
 // subscription, a shallow update) — over nothing but itself. No references, no uploads, no
 // document: what is turned in the playground stays there.
-import type { IModuleTreeNode } from '@mosetta/core';
+import type { IBlueprintNode } from '@mosetta/core';
 import type { IBlockVariant, ISettingsDraftContract, TPreviewSpec } from '@mosetta/react';
 import { namespaceOfReference } from '@mosetta/content/units';
 import { versionOfReference, withVersion } from '@mosetta/content';
@@ -21,7 +21,7 @@ export interface ISpecimen {
   /** the block's whole settings: its defaults with the variant's over them */
   readonly settings: Record<string, unknown>;
   /** what the block holds */
-  readonly children: readonly IModuleTreeNode[];
+  readonly children: readonly IBlueprintNode[];
 }
 
 /** what the page needs of a block's editor facet */
@@ -42,7 +42,7 @@ export function atOwnVersion<T extends IVariantSource>(facet: T, reference: stri
   const namespace = namespaceOfReference(reference);
   const version = versionOfReference(reference);
   if (!namespace || !version) return facet;
-  const own = (nodes: readonly IModuleTreeNode[]): IModuleTreeNode[] => nodes.map((node) => ({
+  const own = (nodes: readonly IBlueprintNode[]): IBlueprintNode[] => nodes.map((node) => ({
     ...node,
     reference: namespaceOfReference(node.reference) === namespace ? withVersion(node.reference, version) : node.reference,
     children: own(node.children ?? []),
@@ -58,7 +58,7 @@ export function atOwnVersion<T extends IVariantSource>(facet: T, reference: stri
 export const SPECIMEN_ID = '__specimen';
 
 /** the block's node in a preview tree: the first one of its module, anywhere in it */
-function blockIn(nodes: readonly IModuleTreeNode[], reference: string): IModuleTreeNode | undefined {
+function blockIn(nodes: readonly IBlueprintNode[], reference: string): IBlueprintNode | undefined {
   for (const node of nodes) {
     if (node.reference === reference) return node;
     const inner = blockIn(node.children ?? [], reference);
@@ -69,7 +69,7 @@ function blockIn(nodes: readonly IModuleTreeNode[], reference: string): IModuleT
 
 /** what the preview shows around the block — its tree, and which node of it is the block */
 export interface IVariantFrame {
-  readonly children: readonly IModuleTreeNode[];
+  readonly children: readonly IBlueprintNode[];
   readonly nodeId: string;
 }
 
@@ -81,10 +81,10 @@ export function frameOf(reference: string, facet: IVariantSource | undefined): I
 }
 
 /** the tree to mount: the specimen in its frame — or alone */
-export function framed(frame: IVariantFrame | null, reference: string, specimen: Pick<ISpecimen, 'settings' | 'children'>): IModuleTreeNode[] {
-  const own = (id: string): IModuleTreeNode => ({ id, reference, settings: specimen.settings, children: [...specimen.children] });
+export function framed(frame: IVariantFrame | null, reference: string, specimen: Pick<ISpecimen, 'settings' | 'children'>): IBlueprintNode[] {
+  const own = (id: string): IBlueprintNode => ({ id, reference, settings: specimen.settings, children: [...specimen.children] });
   if (!frame) return [own(SPECIMEN_ID)];
-  const place = (nodes: readonly IModuleTreeNode[]): IModuleTreeNode[] => nodes.map((node) => (node.id === frame.nodeId
+  const place = (nodes: readonly IBlueprintNode[]): IBlueprintNode[] => nodes.map((node) => (node.id === frame.nodeId
     ? { ...own(node.id), ...(node.slot !== undefined ? { slot: node.slot } : {}) }
     : { ...node, children: place(node.children ?? []) }));
   return place(frame.children);

@@ -4,11 +4,11 @@
 import { describe, expect, it } from 'vitest';
 import { EditingSession, EditingSessionHub, insertChildInDoc } from '../../content/src/editing';
 import { PAGE_HISTORY_LIMIT } from '../../content/src/model';
-import type { IModuleTreeNodeDoc, IPageDoc } from '../../content/src/model';
+import type { IBlueprintNodeDoc, IPageDoc } from '../../content/src/model';
 
-const node = (id: string, slot?: string): IModuleTreeNodeDoc => ({ id, reference: `_ns_shop_t_component_n_${id}_v_0_0_1`, children: [], ...(slot ? { slot } : {}) });
+const node = (id: string, slot?: string): IBlueprintNodeDoc => ({ id, reference: `_ns_shop_t_component_n_${id}_v_0_0_1`, children: [], ...(slot ? { slot } : {}) });
 
-const page = (children: IModuleTreeNodeDoc[]): IPageDoc => ({ id: 'home', reference: '_ns_shop_t_component_n_main_v_0_0_1', pattern: '/', children });
+const page = (children: IBlueprintNodeDoc[]): IPageDoc => ({ id: 'home', reference: '_ns_shop_t_component_n_main_v_0_0_1', pattern: '/', children });
 
 const idsOf = (doc: IPageDoc) => doc.children.map((c) => `${c.id}${c.slot ? `#${c.slot}` : ''}`);
 
@@ -54,7 +54,7 @@ describe('insertChildInDoc', () => {
 
   it('a deeper parent is found; untouched branches keep identity', () => {
     const child = node('a');
-    const parent: IModuleTreeNodeDoc = { ...node('card'), children: [child] };
+    const parent: IBlueprintNodeDoc = { ...node('card'), children: [child] };
     const doc = page([node('untouched'), parent]);
     const inserted = insertChildInDoc(doc, 'card', node('fresh'), { slot: 'footer', index: 0 });
     const card = inserted.children.find((c) => c.id === 'card')!;
@@ -315,10 +315,10 @@ describe('EditingSession: copy takes the picked forest, paste is one step', () =
     return session;
   };
 
-  function findIn(session: EditingSession, id: string): IModuleTreeNodeDoc {
-    const walk = (n: IModuleTreeNodeDoc): IModuleTreeNodeDoc | null => (n.id === id
+  function findIn(session: EditingSession, id: string): IBlueprintNodeDoc {
+    const walk = (n: IBlueprintNodeDoc): IBlueprintNodeDoc | null => (n.id === id
       ? n
-      : (n.children ?? []).reduce<IModuleTreeNodeDoc | null>((hit, c) => hit ?? walk(c), null));
+      : (n.children ?? []).reduce<IBlueprintNodeDoc | null>((hit, c) => hit ?? walk(c), null));
     return walk(session.snapshot().doc!)!;
   }
 
@@ -587,10 +587,10 @@ describe('EditingSession: stability sweep — the edges the widgets can reach', 
     return session;
   };
 
-  function findIn(session: EditingSession, id: string): IModuleTreeNodeDoc {
-    const walk = (n: IModuleTreeNodeDoc): IModuleTreeNodeDoc | null => (n.id === id
+  function findIn(session: EditingSession, id: string): IBlueprintNodeDoc {
+    const walk = (n: IBlueprintNodeDoc): IBlueprintNodeDoc | null => (n.id === id
       ? n
-      : (n.children ?? []).reduce<IModuleTreeNodeDoc | null>((hit, c) => hit ?? walk(c), null));
+      : (n.children ?? []).reduce<IBlueprintNodeDoc | null>((hit, c) => hit ?? walk(c), null));
     return walk(session.snapshot().doc!)!;
   }
 
@@ -652,7 +652,7 @@ describe('EditingSession: stability sweep — the edges the widgets can reach', 
     session.pasteNodes(blocks);
     session.pasteNodes(blocks);
     const ids: string[] = [];
-    (function walk(n: IModuleTreeNodeDoc) {
+    (function walk(n: IBlueprintNodeDoc) {
       ids.push(n.id);
       for (const c of n.children ?? []) walk(c);
     })(session.snapshot().doc!);

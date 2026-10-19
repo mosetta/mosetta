@@ -1,5 +1,5 @@
 // A server action executes END-TO-END through the render worker on REAL workerd.
-//   browser → POST /api/server-action/<full-id>/<action> → workerd (RenderWorker)
+//   browser → POST /api/server-action/<full-id>/<action> → workerd (FactoryGate)
 //     → fetch monolith + glue from the PRIVATE provider → env.LOADER isolate → DI-resolve → Zod → run
 //     → serialized result. Proves Worker Loader execution, private-namespace read, and the DI/Zod glue.
 // Needs real workerd (Worker Loader is workerd-only) — spawns it, so this test is NOT in the node-only run.

@@ -19,7 +19,7 @@ export interface IScriptEntries {
 
 // A catalog entity: a descriptor co-located with its artifact; the aggregate is the provider's
 // modules.json; the page's closure slice travels in the envelope (envelope.catalog).
-export interface ICatalogEntity {
+export interface ITileDescriptor {
   readonly id: string;
   readonly reference?: { readonly type?: string };
   readonly assets?: readonly string[];
@@ -30,20 +30,20 @@ export interface ICatalogEntity {
   readonly provider?: string;
 }
 
-export type TCatalog = Readonly<Record<string, ICatalogEntity>>;
+export type TTileDescriptors = Readonly<Record<string, ITileDescriptor>>;
 
 /** provider's aggregate array OR the envelope's slice map → a single map keyed by id */
-export function catalogOf(raw: unknown): TCatalog {
+export function tileDescriptorsOf(raw: unknown): TTileDescriptors {
   if (Array.isArray(raw)) {
-    const map: Record<string, ICatalogEntity> = {};
-    for (const e of raw as ICatalogEntity[]) if (e && typeof e.id === 'string') map[e.id] = e;
+    const map: Record<string, ITileDescriptor> = {};
+    for (const e of raw as ITileDescriptor[]) if (e && typeof e.id === 'string') map[e.id] = e;
     return map;
   }
-  return (raw ?? {}) as TCatalog;
+  return (raw ?? {}) as TTileDescriptors;
 }
 
 /** the catalog's edges in closure-graph form (the resolveClosure contract stays unchanged) */
-export function graphOf(catalog: TCatalog): TDependencyGraph {
+export function graphOf(catalog: TTileDescriptors): TDependencyGraph {
   return Object.fromEntries(Object.entries(catalog).map(([id, e]) => [id, e.dependencies ?? []]));
 }
 
@@ -83,8 +83,8 @@ interface ITreeNode {
   readonly lazy?: unknown;
 }
 
-// `page` is opaque JSON everywhere in the server (IPage) — the loose parameter is deliberate
-export function collectScriptEntries(page: unknown, catalog: TCatalog): IScriptEntries | null {
+// `page` is opaque JSON everywhere in the server (IBlueprint) — the loose parameter is deliberate
+export function collectScriptEntries(page: unknown, catalog: TTileDescriptors): IScriptEntries | null {
   const doc = page as ITreeNode;
   const loaderId = scriptFullIdOf(doc.reference);
   if (!loaderId || !(loaderId in catalog)) return null;
@@ -140,14 +140,14 @@ function collectAllRefs(doc: ITreeNode): string[] {
  * (lazy and fallback included), their script facets, all dependencies. SSR and the browser
  * handle loading/preload/css with one code path over this structure.
  */
-export function catalogSlice(page: unknown, catalog: TCatalog): TCatalog {
+export function mosaicTileSlice(page: unknown, catalog: TTileDescriptors): TTileDescriptors {
   const doc = page as ITreeNode;
   const roots = new Set<string>(collectAllRefs(doc));
   for (const ref of [...roots]) {
     const scriptId = scriptFullIdOf(ref);
     if (scriptId && scriptId in catalog) roots.add(scriptId);
   }
-  const slice: Record<string, ICatalogEntity> = {};
+  const slice: Record<string, ITileDescriptor> = {};
   for (const id of resolveClosure([...roots], graphOf(catalog))) {
     if (catalog[id]) slice[id] = catalog[id];
   }
@@ -159,7 +159,7 @@ export function catalogSlice(page: unknown, catalog: TCatalog): TCatalog {
  * renderer prepends it), or — an entity of another code source (ADR-0070) — at that source's base,
  * absolute. `sources` — the page's table of the other sources (key → public base).
  */
-const sourcePrefix = (catalog: TCatalog, sources: Readonly<Record<string, string>>, id: string): string => {
+const sourcePrefix = (catalog: TTileDescriptors, sources: Readonly<Record<string, string>>, id: string): string => {
   const key = catalog[id]?.provider;
   return (key && sources[key]) || '';
 };
@@ -168,7 +168,7 @@ const sourcePrefix = (catalog: TCatalog, sources: Readonly<Record<string, string
 export const bootUrl = (base: string, path: string): string => (/^[a-z][a-z0-9+.-]*:/i.test(path) ? path : `${base}${path}`);
 
 // css paths of the closure's entities in cascade order (dependencies layer → module layer)
-function stylePathsOf(closure: readonly string[], catalog: TCatalog, sources: Readonly<Record<string, string>>): IBootLink[] {
+function stylePathsOf(closure: readonly string[], catalog: TTileDescriptors, sources: Readonly<Record<string, string>>): IBootLink[] {
   const cssOf = (ids: readonly string[]): IBootLink[] => ids.flatMap((id) => (catalog[id]?.assets ?? []).filter((a) => a.endsWith('.css')).map((a) => ({
     // content-addressed by the entity's integrity — the browser loader builds the same url
     path: versionedUrl(`${sourcePrefix(catalog, sources, id)}${entityFilePath(id, a)}`, catalog[id]?.integrity),
@@ -181,7 +181,7 @@ function stylePathsOf(closure: readonly string[], catalog: TCatalog, sources: Re
   ].filter((l) => (seen.has(l.path) ? false : (seen.add(l.path), true)));
 }
 
-export function collectBrowserBoot(page: unknown, catalog: TCatalog, sources: Readonly<Record<string, string>> = {}): IBrowserBoot {
+export function collectBrowserBoot(page: unknown, catalog: TTileDescriptors, sources: Readonly<Record<string, string>> = {}): IBrowserBoot {
   const at = (id: string, path: string): string => `${sourcePrefix(catalog, sources, id)}${path}`;
   const doc = page as ITreeNode;
   const scriptEntries = collectScriptEntries(page, catalog);

@@ -9,7 +9,7 @@
   ],
   "exports": {
     "./worker": "./src/worker.ts",
-    "./runner": "./src/RenderWorker.ts",
+    "./factoryGate": "./src/FactoryGate.ts",
     "./types": "./src/types.ts",
     "./devWorker": "./src/devWorker.ts",
     "./render": "./src/renderNode.ts",

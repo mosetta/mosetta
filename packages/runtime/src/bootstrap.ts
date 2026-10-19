@@ -22,7 +22,7 @@ interface IPageNode {
   children?: IPageNode[];
 }
 
-export interface ICatalogEntity {
+export interface ITileDescriptor {
   id?: string;
   assets?: string[];
   dependencies?: string[];
@@ -32,7 +32,7 @@ export interface ICatalogEntity {
   provider?: string;
 }
 
-export interface IPageTree extends IPageNode {
+export interface IMosaicEnvelope extends IPageNode {
   fallback?: string;
   /** the page's code sources other than the host: key → public base (stamped by the shell) */
   providers?: Record<string, string>;
@@ -41,7 +41,7 @@ export interface IPageTree extends IPageNode {
   hostBase?: string;
   // slice of the unified catalog: entities of the page's transitive closure — from it the
   // runtime handles loading/css with the same structure the server shell uses
-  catalog?: Record<string, ICatalogEntity>;
+  catalog?: Record<string, ITileDescriptor>;
 }
 
 export interface IModule {
@@ -59,12 +59,12 @@ export interface IModulesHolder {
    * the css of its eager closure is injected and AWAITED, every eager module and the fallback are
    * loaded. After it, swapping the tree in renders without a missing module.
    */
-  prepare(tree: IPageTree): Promise<void>;
+  prepare(tree: IMosaicEnvelope): Promise<void>;
 }
 
 export interface IStartResult {
   rootEl: HTMLElement;
-  tree: IPageTree;
+  tree: IMosaicEnvelope;
   holder: IModulesHolder;
 }
 
@@ -84,13 +84,13 @@ function addSources(into: Record<string, string>, table: Record<string, string> 
  * page bootstrap once. `#pageContent` sits ABOVE the loader in head, so it is always parsed by
  * the time any caller runs.
  */
-export function installResolverFromPage(): { tree: IPageTree; base: string; catalog: Record<string, ICatalogEntity>; sources: Record<string, string> } {
+export function installResolverFromPage(): { tree: IMosaicEnvelope; base: string; catalog: Record<string, ITileDescriptor>; sources: Record<string, string> } {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const g = globalThis as any;
   if (g[PAGE_BOOT]) return g[PAGE_BOOT];
   const el = document.getElementById('pageContent');
   if (!el) throw new Error('[mosetta] #pageContent not found');
-  const tree = JSON.parse(el.textContent ?? '') as IPageTree;
+  const tree = JSON.parse(el.textContent ?? '') as IMosaicEnvelope;
 
   // host distributive root: stamped by the shell (`hostBase`), or the page's own directory —
   // SSG serves the page at the provider root, so '.' resolves to it (|| — an empty stamp means
@@ -102,7 +102,7 @@ export function installResolverFromPage(): { tree: IPageTree; base: string; cata
   // hashes the shell put on its preload links, so a preload and its use are one address. The
   // slice is the REALM's catalog from here on: a later page's slice joins it (prepare), and the
   // resolver reads it live
-  const catalog: Record<string, ICatalogEntity> = { ...(tree.catalog ?? {}) };
+  const catalog: Record<string, ITileDescriptor> = { ...(tree.catalog ?? {}) };
   // the page's code sources other than the host (ADR-0070): an entity of the catalog that names one
   // is read from its base — blocks, packages and singletons alike; later pages add theirs (prepare)
   const sources: Record<string, string> = {};
@@ -144,7 +144,7 @@ async function run(): Promise<IStartResult> {
   // foreign provider) are fetched on demand via the co-located `<id>.json` descriptor
   // (immutable, cacheable) with recursion over its edges. Css injection is part of the module
   // LOAD path.
-  const catalog = new Map<string, ICatalogEntity | null>(Object.entries(realmCatalog));
+  const catalog = new Map<string, ITileDescriptor | null>(Object.entries(realmCatalog));
   const DEP_PREFIX = '_ns_package_t_package_n_';
   // an entity lives with the code source its catalog entry names; else with the base it was asked from
   const sourceBaseOf = (id: string, pb: string): string => {
@@ -157,20 +157,20 @@ async function run(): Promise<IStartResult> {
   // entity in a realm, whichever way it is reached
   const sliceIntegrity = (id: string): string | undefined => realmCatalog[id]?.integrity;
   const artifactUrl = (id: string, file: string, pb: string): string => versionedUrl(entityFileUrl(id, file, pb), sliceIntegrity(id));
-  const fetched = new Map<string, Promise<ICatalogEntity | null>>();
-  const entityOf = (id: string, pb: string): Promise<ICatalogEntity | null> => {
+  const fetched = new Map<string, Promise<ITileDescriptor | null>>();
+  const entityOf = (id: string, pb: string): Promise<ITileDescriptor | null> => {
     if (catalog.has(id)) return Promise.resolve(catalog.get(id) ?? null);
     if (!fetched.has(id)) {
       fetched.set(id, fetch(entityFileUrl(id, id + '.json', pb))
-        .then((r) => (r.ok ? (r.json() as Promise<ICatalogEntity>) : null))
+        .then((r) => (r.ok ? (r.json() as Promise<ITileDescriptor>) : null))
         .catch(() => null));
     }
     return fetched.get(id)!;
   };
   // transitive closure of an entity over descriptor edges (BFS, id → entity|null and the base it
   // was asked from); a dependency the catalog does not place is asked from where its importer lies
-  const closureOf = async (root: string, pb: string): Promise<Map<string, { entity: ICatalogEntity | null; at: string }>> => {
-    const seen = new Map<string, { entity: ICatalogEntity | null; at: string }>();
+  const closureOf = async (root: string, pb: string): Promise<Map<string, { entity: ITileDescriptor | null; at: string }>> => {
+    const seen = new Map<string, { entity: ITileDescriptor | null; at: string }>();
     const queue: Array<[string, string]> = [[root, pb]];
     while (queue.length) {
       const [id, at] = queue.shift()!;
@@ -262,7 +262,7 @@ async function run(): Promise<IStartResult> {
   // closure is injected and awaited (the shell declared the first page's — a later page's must
   // be in place before its nodes render); every eager module and the fallback are loaded, a
   // module that failed before is tried again. Lazy nodes load on demand (useModule → Suspense).
-  const prepare = async (page: IPageTree): Promise<void> => {
+  const prepare = async (page: IMosaicEnvelope): Promise<void> => {
     addSources(sources, page.providers, base);
     for (const [id, e] of Object.entries(page.catalog ?? {})) {
       realmCatalog[id] = e;

@@ -23,7 +23,7 @@ import { EServerActionStart } from '@mosetta/server-action/client';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { compareVersions, EditingSession, ICatalogEntry, IInsertionPoint, prefabReference } from '@mosetta/content';
 import type { IDistributionEntry, ILibraryPrefabEntry } from '@mosetta/content';
-import type { IModuleTreeNode } from '@mosetta/core';
+import type { IBlueprintNode } from '@mosetta/core';
 import { listComponentsToken } from './contentCommon';
 import { publishVocabulary } from './blockVocabulary';
 import { ComponentPreview, IPreviewTarget } from './componentPreview';
@@ -329,7 +329,7 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
         reference: item.key,
         hasEditor: true,
         anchor: { top, left, right },
-        tree: { rootReference: doc.reference, children: doc.children as unknown as IModuleTreeNode[] },
+        tree: { rootReference: doc.reference, children: doc.children as unknown as IBlueprintNode[] },
       }), PREVIEW_DELAY_MS);
       return;
     }

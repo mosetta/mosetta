@@ -14,8 +14,8 @@
 import { compareVersions } from '@mosetta/content/versions';
 import { normalizeSpecifier, normalizeVersion, parseDependencyFullId } from '@mosetta/runtime/naming';
 import type { TDependencyGraph } from './router/closure';
-import { catalogSlice, graphOf } from './scriptEntries';
-import type { ICatalogEntity, TCatalog } from './scriptEntries';
+import { mosaicTileSlice, graphOf } from './scriptEntries';
+import type { ITileDescriptor, TTileDescriptors } from './scriptEntries';
 
 interface IRule {
   readonly singleton?: boolean;
@@ -41,7 +41,7 @@ interface IVersioned {
 /** a page made to run one copy of each shared package: its rule resolved, its catalog's edges led by it */
 export interface IAlignedPage<TDoc> {
   readonly doc: TDoc;
-  readonly catalog: TCatalog;
+  readonly catalog: TTileDescriptors;
   readonly graph: TDependencyGraph;
 }
 
@@ -96,15 +96,15 @@ export function resolveRule(shared: TShared | undefined, packageIds: Iterable<st
 }
 
 /** the catalog with every edge led by the remaps — memoized per catalog and remap set */
-const alignedCatalogs = new WeakMap<TCatalog, Map<string, { catalog: TCatalog; graph: TDependencyGraph }>>();
+const alignedCatalogs = new WeakMap<TTileDescriptors, Map<string, { catalog: TTileDescriptors; graph: TDependencyGraph }>>();
 
-function alignedCatalog(catalog: TCatalog, remap: ReadonlyMap<string, string>): { catalog: TCatalog; graph: TDependencyGraph } {
+function alignedCatalog(catalog: TTileDescriptors, remap: ReadonlyMap<string, string>): { catalog: TTileDescriptors; graph: TDependencyGraph } {
   const key = JSON.stringify([...remap].sort());
   let byRemap = alignedCatalogs.get(catalog);
   if (!byRemap) alignedCatalogs.set(catalog, (byRemap = new Map()));
   const known = byRemap.get(key);
   if (known) return known;
-  const led: Record<string, ICatalogEntity> = {};
+  const led: Record<string, ITileDescriptor> = {};
   for (const [id, entity] of Object.entries(catalog)) {
     const dependencies = entity.dependencies?.map((dep) => remap.get(dep) ?? dep);
     led[id] = dependencies ? { ...entity, dependencies } : entity;
@@ -117,7 +117,7 @@ function alignedCatalog(catalog: TCatalog, remap: ReadonlyMap<string, string>): 
 const MODULE_REFERENCE_RE = /^(_ns_(.+?)_t_[a-z][A-Za-z0-9]*_n_.+)_v_([A-Za-z0-9_]+)$/;
 
 /** each catalog's tools, led to their latest — computed once per catalog */
-const toolLeads = new WeakMap<TCatalog, (reference: unknown) => unknown>();
+const toolLeads = new WeakMap<TTileDescriptors, (reference: unknown) => unknown>();
 
 /**
  * TOOLS are always their latest (ADR-0046, ADR-0061): a block of an INTERNAL distribution — the
@@ -126,7 +126,7 @@ const toolLeads = new WeakMap<TCatalog, (reference: unknown) => unknown>();
  * with. `leadTool(reference)` answers the latest version of such a module the catalog has; any
  * other reference — every content block — as it is.
  */
-export function toolLeadOf(catalog: TCatalog): (reference: unknown) => unknown {
+export function toolLeadOf(catalog: TTileDescriptors): (reference: unknown) => unknown {
   const known = toolLeads.get(catalog);
   if (known) return known;
   const tools = new Set<string>();
@@ -155,7 +155,7 @@ export function toolLeadOf(catalog: TCatalog): (reference: unknown) => unknown {
 }
 
 /** the document with its tools — the root, its fallback, any tool block — at their latest */
-export function withLatestTools<TDoc>(doc: TDoc, catalog: TCatalog): TDoc {
+export function withLatestTools<TDoc>(doc: TDoc, catalog: TTileDescriptors): TDoc {
   const lead = toolLeadOf(catalog);
   let changed = false;
   const visit = (node: Record<string, unknown>): Record<string, unknown> => {
@@ -178,11 +178,11 @@ export function withLatestTools<TDoc>(doc: TDoc, catalog: TCatalog): TDoc {
  * catalog its closure is computed over, with the edges led by the rule. A page that needs no remap
  * keeps its catalog as it is.
  */
-export function alignPage<TDoc>(given: TDoc, catalog: TCatalog, graph: TDependencyGraph = graphOf(catalog)): IAlignedPage<TDoc> {
+export function alignPage<TDoc>(given: TDoc, catalog: TTileDescriptors, graph: TDependencyGraph = graphOf(catalog)): IAlignedPage<TDoc> {
   // the tools first: what they are at decides which packages the page's graphs name
   const doc = withLatestTools(given, catalog);
   const page = doc as unknown as IVersioned;
-  const packages = Object.keys(catalogSlice(doc, catalog)).filter((id) => parseDependencyFullId(id) !== null);
+  const packages = Object.keys(mosaicTileSlice(doc, catalog)).filter((id) => parseDependencyFullId(id) !== null);
   const { shared, remap } = resolveRule(page.settings?.versions?.shared, packages);
   const versions = { ...(page.settings?.versions ?? {}), shared };
   const aligned = { ...page, settings: { ...(page.settings ?? {}), versions } } as unknown as TDoc;

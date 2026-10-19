@@ -1,4 +1,4 @@
-import type { IModuleTreeNode } from '@mosetta/core';
+import type { IBlueprintNode } from '@mosetta/core';
 import type { IMountPreview, IRefProviderDeclaration, ISsrRenderChannel, TBindableType } from '@mosetta/runtime/client';
 import type { Constructable, DiContainer } from '@mosetta/di';
 import type { FC } from 'react';
@@ -48,7 +48,7 @@ export type TPreviewSpec = 'self' | IPreviewTree;
 export interface IPreviewTree {
   /** root module to mount the specimen with; omitted → the host's own */
   readonly reference?: string;
-  readonly children: readonly IModuleTreeNode[];
+  readonly children: readonly IBlueprintNode[];
 }
 
 /**
@@ -67,7 +67,7 @@ export interface IBlockVariant<TSettings = Record<string, unknown>> {
    * What the block holds — a container's blocks, each in its slot. Left out: what the Default
    * variant holds (the block as `preview` declares it, or nothing).
    */
-  readonly children?: readonly IModuleTreeNode[];
+  readonly children?: readonly IBlueprintNode[];
 }
 
 export interface IEditorModule<TSettings = Record<string, unknown>> extends IWithComponent {
@@ -99,7 +99,7 @@ export interface IFallbackModule<TSettings> extends IComponentModule<TSettings> 
 // `useState(() => createAppContainer(...))` — so the same code path serves browser and server,
 // and a cached server isolate gets a fresh container per request for free.
 export interface IRootComponentProps {
-  moduleTreeNode: IModuleTreeNode;
+  moduleTreeNode: IBlueprintNode;
   /** the mounting application's container (see IMountOptions.parentDi); absent for a page's own boot */
   readonly parentDi?: DiContainer;
   /** the host's word that this application is a specimen (see IMountOptions.preview) */
@@ -112,7 +112,7 @@ export interface IRootComponentProps {
 /** what a host hands over when it asks for a tree to be put somewhere */
 export interface IMountOptions {
   /** an ordinary page document: the root's chrome plus its children */
-  readonly tree: IModuleTreeNode;
+  readonly tree: IBlueprintNode;
   /**
    * The mounting application's own container — the Unity-editor door (PARENT_DI_TOKEN in the
    * mounted app). A mount is same-realm by construction (it takes a live element) and tokens
@@ -131,7 +131,7 @@ export interface IMountOptions {
 
 export interface IMountHandle {
   /** put a different tree in the same application, without building it again */
-  render(tree: IModuleTreeNode): void;
+  render(tree: IBlueprintNode): void;
   unmount(): void;
 }
 

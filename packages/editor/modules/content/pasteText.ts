@@ -3,7 +3,7 @@
 // List with Items, Quote with a Text inside. Writing stays writing at the door; the page holds
 // composition only. Inline marks (**bold**, [link](url)) stay inside the strings — that is
 // the block's own grammar, not this splitter's business.
-import type { IModuleTreeNodeDoc } from '@mosetta/content';
+import type { IBlueprintNodeDoc } from '@mosetta/content';
 
 /** the references the splitter builds with — one distribution's text blocks at one version */
 export interface IBlockVocabulary {
@@ -50,11 +50,11 @@ export const hasText = (text: string): boolean => text.trim().length > 0;
  * a paragraph is not a paragraph break; a blank line is), consecutive items one list,
  * consecutive quote lines one quote. Ids are placeholders — the session renumbers on paste.
  */
-export function blocksFromText(text: string, vocab: IBlockVocabulary): IModuleTreeNodeDoc[] {
-  const blocks: IModuleTreeNodeDoc[] = [];
+export function blocksFromText(text: string, vocab: IBlockVocabulary): IBlueprintNodeDoc[] {
+  const blocks: IBlueprintNodeDoc[] = [];
   let seq = 0;
   const id = () => `pasted-${++seq}`;
-  const textNode = (value: string): IModuleTreeNodeDoc => ({
+  const textNode = (value: string): IBlueprintNodeDoc => ({
     id: id(), reference: vocab.text, settings: { text: value, tone: 'default', size: 'default' }, children: [],
   });
 

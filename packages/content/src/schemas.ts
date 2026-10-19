@@ -6,7 +6,7 @@ import {
   CANONICAL_REFERENCE_RE,
   DRAFT_ID_RE,
   ENTITY_NAME_RE,
-  IModuleTreeNodeDoc,
+  IBlueprintNodeDoc,
   PAGE_HISTORY_LIMIT,
 } from './model';
 
@@ -33,7 +33,7 @@ export function createContentSchemas(z: typeof Z) {
     title: z.string().max(200).optional(),
   };
 
-  const treeNode: Z.ZodType<IModuleTreeNodeDoc> = z.lazy(() => z.object({
+  const treeNode: Z.ZodType<IBlueprintNodeDoc> = z.lazy(() => z.object({
     id: z.string().min(1),
     reference: canonicalReference,
     children: z.array(treeNode),

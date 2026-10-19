@@ -4,8 +4,8 @@
 //     the edge to it lives in the module descriptor's dependencies; authored styles stay
 //     in the module's assets;
 //  2) collectBrowserBoot/catalog: cascade (css entities before module css), dedup across
-//     modules, css entities never enter the js preload; catalogSlice carries the closure
-//     (lazy included) and is accepted by catalogOf on par with the aggregate array.
+//     modules, css entities never enter the js preload; mosaicTileSlice carries the closure
+//     (lazy included) and is accepted by tileDescriptorsOf on par with the aggregate array.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
@@ -55,12 +55,12 @@ describe('shared css entities', () => {
 
   // 2) — cascade/dedup/preload/slice via collectBrowserBoot (id forms are real, the cascade layer
   // is deterministic by the canonical name)
-  it('collectBrowserBoot/catalogSlice: cascade, dedup, no css preload, slice parity', async () => {
+  it('collectBrowserBoot/mosaicTileSlice: cascade, dedup, no css preload, slice parity', async () => {
     const bundled = await esbuild.build({
       entryPoints: [path.resolve(here, '..', '..', 'server', 'src', 'scriptEntries.ts')],
       bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'silent',
     });
-    const { collectBrowserBoot, catalogOf, catalogSlice } = await import(
+    const { collectBrowserBoot, tileDescriptorsOf, mosaicTileSlice } = await import(
       `data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
 
     const CSSDEP = '_ns_package_t_package_n_a_lib_x.css_v_1_0_0';
@@ -69,16 +69,16 @@ describe('shared css entities', () => {
       { id: 'B', dependencies: [CSSDEP] },
       { id: CSSDEP, reference: { type: 'css' }, assets: [`${CSSDEP}.css`] },
     ];
-    const cat = catalogOf(raw);
+    const cat = tileDescriptorsOf(raw);
     const page = { reference: 'A', children: [{ reference: 'B', children: [] }, { reference: 'L', lazy: true, children: [] }] };
     const boot = collectBrowserBoot(page, cat);
     expect(boot.stylePaths.map((l) => l.path), 'cascade: css entity first, deduped across modules, then module css')
       .toEqual([`modules/${CSSDEP}/${CSSDEP}.css`, 'modules/A/A.css']);
     expect(boot.preloadPaths.some((l) => l.path.includes('.css_v_')), 'css entities carry no js artifact to preload').toBe(false);
 
-    const slice = catalogSlice(page, cat);
+    const slice = mosaicTileSlice(page, cat);
     expect(Object.keys(slice).sort(), 'slice = page closure (lazy ref kept, unknown ids dropped)').toEqual([CSSDEP, 'A', 'B'].sort());
-    const bootFromSlice = collectBrowserBoot(page, catalogOf(slice));
+    const bootFromSlice = collectBrowserBoot(page, tileDescriptorsOf(slice));
     expect(bootFromSlice.stylePaths.map((l) => l.path), 'the envelope slice drives the SAME decisions').toEqual(boot.stylePaths.map((l) => l.path));
   });
 });

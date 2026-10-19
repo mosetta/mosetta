@@ -48,7 +48,7 @@ const engine = `export default {
 
 const state = { shopCatalog: 1 };
 
-describe('a site of two code sources', () => {
+describe('a site of two tile hosts', () => {
   let server = null;
   let worker = null;
   let loader = null;
@@ -57,10 +57,10 @@ describe('a site of two code sources', () => {
 
   beforeAll(async () => {
     const bundled = await esbuild.build({
-      entryPoints: [path.resolve(here, '..', '..', 'server', 'src', 'RenderWorker.ts')],
+      entryPoints: [path.resolve(here, '..', '..', 'server', 'src', 'FactoryGate.ts')],
       bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'silent',
     });
-    const { RenderWorker } = await importCode(bundled.outputFiles[0].text);
+    const { FactoryGate } = await importCode(bundled.outputFiles[0].text);
 
     const json = (res, value, etag) => res.writeHead(200, { 'content-type': 'application/json', ...(etag ? { ETag: etag } : {}) }).end(JSON.stringify(value));
     const catalogAt = (req, res, etag, value) => (req.headers['if-none-match'] === etag ? res.writeHead(304, { ETag: etag }).end() : json(res, value, etag));
@@ -103,7 +103,7 @@ describe('a site of two code sources', () => {
       { name: 'shop', source: SHOP, store: 'private-code', intent: 'read', connector: { transport: 'web', url: `${origin}shop/private/` } },
     ];
     loader = fakeWorkerLoader();
-    worker = new RenderWorker(loader, origin, undefined, registry);
+    worker = new FactoryGate(loader, origin, undefined, registry);
     vi.spyOn(console, 'warn').mockImplementation((line) => warnings.push(String(line)));
   }, 120_000);
 

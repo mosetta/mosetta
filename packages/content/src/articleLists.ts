@@ -3,7 +3,7 @@
 // and the pages' own meta — no request from the browser, nothing the client has to fetch through
 // a foreign proxy. The block itself only renders what it was given. A blog-kit thing by origin,
 // a generic "settings enriched on the server" seam by shape.
-import type { IModuleTreeNodeDoc, IPageMeta } from './model';
+import type { IBlueprintNodeDoc, IPageMeta } from './model';
 
 export type { IPageMeta } from './model';
 import { textDigest, UNIT_ID_SEPARATOR } from './units';
@@ -63,8 +63,8 @@ export async function articleEntries(settings: Record<string, unknown> | undefin
 }
 
 /** every article-list block in the tree gets its entries — the page's own blocks and a layout's chrome alike */
-export async function enrichArticleLists(doc: IModuleTreeNodeDoc, source: IArticleSource): Promise<IModuleTreeNodeDoc> {
-  const walk = async (node: IModuleTreeNodeDoc): Promise<IModuleTreeNodeDoc> => {
+export async function enrichArticleLists(doc: IBlueprintNodeDoc, source: IArticleSource): Promise<IBlueprintNodeDoc> {
+  const walk = async (node: IBlueprintNodeDoc): Promise<IBlueprintNodeDoc> => {
     const children = await Promise.all((node.children ?? []).map(walk));
     if (!isArticleListReference(node.reference)) return { ...node, children };
     return { ...node, children, settings: { ...(node.settings ?? {}), entries: await articleEntries(node.settings, source) } };
@@ -76,9 +76,9 @@ export async function enrichArticleLists(doc: IModuleTreeNodeDoc, source: IArtic
  * What the tree's article lists were given, as a cache-key suffix (`~l<digest>`), '' without a
  * list: a render keyed by its page's revision alone would keep showing yesterday's articles.
  */
-export function articleListsCacheSuffix(doc: IModuleTreeNodeDoc): string {
+export function articleListsCacheSuffix(doc: IBlueprintNodeDoc): string {
   const given: unknown[] = [];
-  const walk = (node: IModuleTreeNodeDoc) => {
+  const walk = (node: IBlueprintNodeDoc) => {
     if (isArticleListReference(node.reference)) given.push(node.settings?.entries ?? []);
     for (const child of node.children ?? []) walk(child);
   };

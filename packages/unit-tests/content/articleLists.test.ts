@@ -4,7 +4,7 @@
 // hands it everything under the prefix.
 import { describe, expect, it } from 'vitest';
 import { articleEntries, enrichArticleLists, isArticleListReference } from '../../content/src/articleLists';
-import type { IModuleTreeNodeDoc } from '../../content/src/model';
+import type { IBlueprintNodeDoc } from '../../content/src/model';
 
 const routes = [
   { pattern: '/blog/old', name: 'old', rev: 1 },
@@ -48,7 +48,7 @@ describe('articleEntries', () => {
 describe('enrichArticleLists', () => {
   it('fills every articleList block in the tree, chrome included, and leaves the rest alone', async () => {
     const LIST = '_ns_mosetta-blog_t_component_n_articleList_v_0_0_1';
-    const doc: IModuleTreeNodeDoc = {
+    const doc: IBlueprintNodeDoc = {
       id: 'root', reference: '_ns_app_t_component_n_main_v_1', children: [
         { id: 'a', reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_1', children: [], settings: { text: 'x' } },
         { id: 'n1/list', reference: LIST, children: [], settings: { prefix: '/blog/', limit: 1 } },

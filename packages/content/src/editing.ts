@@ -8,7 +8,7 @@ import { DiContainer, SingleDiToken } from '@mosetta/di';
 import {
   ContentKind,
   DEFAULT_SLOT,
-  IModuleTreeNodeDoc,
+  IBlueprintNodeDoc,
   IPageAction,
   IPageDoc,
   PAGE_HISTORY_LIMIT,
@@ -131,7 +131,7 @@ const IDLE: IEditingState = {
 
 // ---- pure immutable tree ops (unit-testable without a session) ----
 
-export function findNodeDoc(root: IModuleTreeNodeDoc, id: string): IModuleTreeNodeDoc | null {
+export function findNodeDoc(root: IBlueprintNodeDoc, id: string): IBlueprintNodeDoc | null {
   if (root.id === id) return root;
   for (const child of root.children ?? []) {
     const hit = findNodeDoc(child, id);
@@ -141,14 +141,14 @@ export function findNodeDoc(root: IModuleTreeNodeDoc, id: string): IModuleTreeNo
 }
 
 /** every id in the branch under `node`, the node itself included */
-function subtreeIds(node: IModuleTreeNodeDoc): string[] {
+function subtreeIds(node: IBlueprintNodeDoc): string[] {
   return [node.id, ...(node.children ?? []).flatMap(subtreeIds)];
 }
 
 /** the picked nodes that START a region (their parent is not picked), in document order */
-function pickedRegionStarts(doc: IModuleTreeNodeDoc, picked: readonly string[]): string[] {
+function pickedRegionStarts(doc: IBlueprintNodeDoc, picked: readonly string[]): string[] {
   const starts: string[] = [];
-  const walk = (node: IModuleTreeNodeDoc, parentPicked: boolean): void => {
+  const walk = (node: IBlueprintNodeDoc, parentPicked: boolean): void => {
     const isPicked = picked.includes(node.id);
     if (isPicked && !parentPicked) starts.push(node.id);
     for (const child of node.children ?? []) walk(child, isPicked);
@@ -158,7 +158,7 @@ function pickedRegionStarts(doc: IModuleTreeNodeDoc, picked: readonly string[]):
 }
 
 /** the node holding `id` among its children — null for the root itself and for unknown ids */
-function findParentNode(root: IModuleTreeNodeDoc, id: string): IModuleTreeNodeDoc | null {
+function findParentNode(root: IBlueprintNodeDoc, id: string): IBlueprintNodeDoc | null {
   for (const child of root.children ?? []) {
     if (child.id === id) return root;
     const deeper = findParentNode(child, id);
@@ -173,13 +173,13 @@ function findParentNode(root: IModuleTreeNodeDoc, id: string): IModuleTreeNodeDo
  * parent is NOT picked starts a top-level block of its own, however deep it sits. The document
  * root is a page, not a block — it never enters a copy; picking it copies its picked children.
  */
-export function pickedForest(doc: IModuleTreeNodeDoc, picked: readonly string[]): IModuleTreeNodeDoc[] {
-  const prune = (node: IModuleTreeNodeDoc): IModuleTreeNodeDoc => ({
+export function pickedForest(doc: IBlueprintNodeDoc, picked: readonly string[]): IBlueprintNodeDoc[] {
+  const prune = (node: IBlueprintNodeDoc): IBlueprintNodeDoc => ({
     ...node,
     children: (node.children ?? []).filter((child) => picked.includes(child.id)).map(prune),
   });
-  const roots: IModuleTreeNodeDoc[] = [];
-  const walk = (node: IModuleTreeNodeDoc, parentPicked: boolean): void => {
+  const roots: IBlueprintNodeDoc[] = [];
+  const walk = (node: IBlueprintNodeDoc, parentPicked: boolean): void => {
     const isPicked = picked.includes(node.id);
     if (isPicked && !parentPicked) roots.push(prune(node));
     for (const child of node.children ?? []) walk(child, isPicked);
@@ -195,14 +195,14 @@ export function pickedForest(doc: IModuleTreeNodeDoc, picked: readonly string[])
  * to the OLD parent, and the insert stamps the new one's. Children keep theirs — their parents
  * came along.
  */
-export function renumberBlocks(doc: IModuleTreeNodeDoc, blocks: readonly IModuleTreeNodeDoc[]): IModuleTreeNodeDoc[] {
+export function renumberBlocks(doc: IBlueprintNodeDoc, blocks: readonly IBlueprintNodeDoc[]): IBlueprintNodeDoc[] {
   let max = 0;
-  (function scan(node: IModuleTreeNodeDoc) {
+  (function scan(node: IBlueprintNodeDoc) {
     const match = /^node-(\d+)$/.exec(node.id);
     if (match) max = Math.max(max, Number(match[1]));
     for (const child of node.children ?? []) scan(child);
   })(doc);
-  const fresh = (node: IModuleTreeNodeDoc, topLevel: boolean): IModuleTreeNodeDoc => {
+  const fresh = (node: IBlueprintNodeDoc, topLevel: boolean): IBlueprintNodeDoc => {
     max += 1;
     const { slot, ...rest } = node;
     return {
@@ -217,13 +217,13 @@ export function renumberBlocks(doc: IModuleTreeNodeDoc, blocks: readonly IModule
 
 /** replace/remove (fn → null) the node with `id`; untouched subtrees keep identity */
 function transformNode(
-  node: IModuleTreeNodeDoc,
+  node: IBlueprintNodeDoc,
   id: string,
-  fn: (n: IModuleTreeNodeDoc) => IModuleTreeNodeDoc | null,
-): IModuleTreeNodeDoc | null {
+  fn: (n: IBlueprintNodeDoc) => IBlueprintNodeDoc | null,
+): IBlueprintNodeDoc | null {
   if (node.id === id) return fn(node);
   let changed = false;
-  const children: IModuleTreeNodeDoc[] = [];
+  const children: IBlueprintNodeDoc[] = [];
   for (const child of node.children ?? []) {
     const next = transformNode(child, id, fn);
     if (next !== child) changed = true;
@@ -268,7 +268,7 @@ export function updateNodeSettingsInDoc(doc: IPageDoc, id: string, patch: Record
   return transformNode(doc, id, (n) => ({ ...n, settings: { ...n.settings, ...patch } })) as IPageDoc;
 }
 
-const slotOf = (node: IModuleTreeNodeDoc): string => node.slot ?? DEFAULT_SLOT;
+const slotOf = (node: IBlueprintNodeDoc): string => node.slot ?? DEFAULT_SLOT;
 
 /**
  * Insert under `parentId`. Without `at` the child lands at the very end (the old behaviour, used
@@ -279,7 +279,7 @@ const slotOf = (node: IModuleTreeNodeDoc): string => node.slot ?? DEFAULT_SLOT;
 export function insertChildInDoc(
   doc: IPageDoc,
   parentId: string,
-  child: IModuleTreeNodeDoc,
+  child: IBlueprintNodeDoc,
   at?: { slot: string; index: number },
 ): IPageDoc {
   return transformNode(doc, parentId, (n) => {
@@ -300,7 +300,7 @@ export function insertChildInDoc(
 // undefined removes the field (keeps stored docs free of noise).
 export function setNodeSsrInDoc(doc: IPageDoc, id: string, ssr: boolean | undefined): IPageDoc {
   return transformNode(doc, id, (n) => {
-    const next = { ...n } as IModuleTreeNodeDoc & { ssr?: boolean };
+    const next = { ...n } as IBlueprintNodeDoc & { ssr?: boolean };
     if (ssr === undefined) delete next.ssr;
     else next.ssr = ssr;
     return next;
@@ -367,9 +367,9 @@ export function recordAction(prev: IPageDoc, action: IPageAction, next: IPageDoc
 }
 
 /** next `node-<n>` id not colliding with ANY existing id in the doc */
-export function nextNodeId(doc: IModuleTreeNodeDoc): string {
+export function nextNodeId(doc: IBlueprintNodeDoc): string {
   let max = 0;
-  (function walk(n: IModuleTreeNodeDoc) {
+  (function walk(n: IBlueprintNodeDoc) {
     const m = /^node-(\d+)$/.exec(n.id);
     if (m) max = Math.max(max, Number(m[1]));
     for (const c of n.children ?? []) walk(c);
@@ -765,7 +765,7 @@ export class EditingSession {
   insertNode(reference: string, settings: Record<string, unknown>): void {
     const { doc, selectedNodeId, insertionPoint } = this.state;
     if (!doc) return;
-    const node: IModuleTreeNodeDoc = { id: nextNodeId(doc), reference, settings, children: [] };
+    const node: IBlueprintNodeDoc = { id: nextNodeId(doc), reference, settings, children: [] };
     const parentId = insertionPoint?.parentId ?? selectedNodeId ?? doc.id;
     // a prefab's block selected (seen, not edited) holds no children of the page's
     if (!findNodeDoc(doc, parentId)) return;
@@ -781,7 +781,7 @@ export class EditingSession {
    * branch whole. The page root is not a block — a blue selection on it copies nothing (picking
    * it YELLOW copies its picked children, see pickedForest).
    */
-  copySelection(): IModuleTreeNodeDoc[] {
+  copySelection(): IBlueprintNodeDoc[] {
     const { doc, multiSelectedIds, selectedNodeId, selectedSlot } = this.state;
     if (!doc) return [];
     if (selectedSlot) {
@@ -806,7 +806,7 @@ export class EditingSession {
    * The WHOLE paste is one action through the one channel, so one Ctrl+Z takes all of it back.
    * The first pasted block gets selected, the picked place is consumed.
    */
-  pasteNodes(blocks: readonly IModuleTreeNodeDoc[]): void {
+  pasteNodes(blocks: readonly IBlueprintNodeDoc[]): void {
     const { doc, selectedNodeId, multiSelectedIds, insertionPoint } = this.state;
     if (!doc || !blocks.length) return;
     const arriving = renumberBlocks(doc, blocks);

@@ -6,12 +6,12 @@ import { describe, expect, it } from 'vitest';
 import { blocksFromText, hasText } from '../../editor/modules/content/pasteText';
 import { publishVocabulary, vocabularyFromCatalog, vocabularyFromDoc, vocabularyOf } from '../../editor/modules/content/blockVocabulary';
 import { DiContainer } from '../../di/src/di';
-import type { ICatalogEntry, IModuleTreeNodeDoc } from '../../content/src/model';
+import type { ICatalogEntry, IBlueprintNodeDoc } from '../../content/src/model';
 
 const V = {
   heading: 'H', text: 'T', list: 'L', item: 'I', quote: 'Q',
 };
-const refs = (blocks: IModuleTreeNodeDoc[]) => blocks.map((b) => `${b.reference}${b.children.length ? `(${b.children.map((c) => c.reference).join(',')})` : ''}`);
+const refs = (blocks: IBlueprintNodeDoc[]) => blocks.map((b) => `${b.reference}${b.children.length ? `(${b.children.map((c) => c.reference).join(',')})` : ''}`);
 
 describe('blocksFromText', () => {
   it('paragraphs: blank lines split, single newlines join with a space', () => {
@@ -73,7 +73,7 @@ describe('the vocabulary', () => {
   });
 
   it('from the page: the first mosetta-ui block met names the version', () => {
-    const doc: IModuleTreeNodeDoc = {
+    const doc: IBlueprintNodeDoc = {
       id: 'root', reference: '_ns_app_t_component_n_main_v_1_0_0', children: [
         { id: 'a', reference: '_ns_other_t_component_n_x_v_9', children: [] },
         { id: 'b', reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_1', children: [] },

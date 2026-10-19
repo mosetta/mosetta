@@ -1,4 +1,4 @@
-import { RenderWorker } from './RenderWorker';
+import { FactoryGate } from './FactoryGate';
 import { contentObject, handleContent, listContentKeys } from './devContent';
 import type { IContentEnv } from './devContent';
 import type { IRenderEnv } from './types';
@@ -414,7 +414,7 @@ function sseReload(env: IDevEnv): Response {
   });
 }
 
-let worker: RenderWorker | null = null;
+let worker: FactoryGate | null = null;
 // env of the CURRENT request: the runner outlives requests, but the fetcher bindings do not
 let activeEnv: IDevEnv | null = null;
 
@@ -546,8 +546,8 @@ export default {
     }
     if (!worker) {
       worker = env.FILES
-        ? new RenderWorker(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '', localFetch(), registryOf(env).providers)
-        : RenderWorker.fromEnv(env);
+        ? new FactoryGate(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '', localFetch(), registryOf(env).providers)
+        : FactoryGate.fromEnv(env);
     }
     return worker.fetch(request, env, grantThrough(ctx), undefined, devSecretsThrough(ctx));
   },

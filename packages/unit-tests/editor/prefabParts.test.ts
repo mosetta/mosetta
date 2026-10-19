@@ -3,7 +3,7 @@
 // not know.
 import { describe, expect, it } from 'vitest';
 import { isPartId, prefabPartOf, PrefabTrees } from '../../editor/modules/content/prefabParts';
-import type { IModuleTreeNodeDoc, IPageDoc } from '../../content/src/model';
+import type { IBlueprintNodeDoc, IPageDoc } from '../../content/src/model';
 
 const LAYOUT = '_ns_site_t_prefab_n_blogLayout_v_live';
 const BUTTON = '_ns_mosetta-ui_t_component_n_button_v_0_0_1';
@@ -16,7 +16,7 @@ const prefabDoc: IPageDoc = {
     { id: 'lay-brand', reference: BUTTON, settings: { text: 'Playground' }, children: [] },
   ] }],
 };
-const pageDoc: IModuleTreeNodeDoc = {
+const pageDoc: IBlueprintNodeDoc = {
   id: 'post',
   reference: '_ns_mosetta-ui_t_component_n_page_v_0_0_1',
   children: [{ id: 'frame', reference: LAYOUT, children: [] }],

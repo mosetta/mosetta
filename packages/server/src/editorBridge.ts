@@ -20,7 +20,7 @@
 //
 // A plain preview URL — the one shared with observers — names no agent and renders exactly what
 // publishing would.
-import type { IPage } from './types';
+import type { IBlueprint } from './types';
 
 const COMPONENT_FACET = '_t_component_n_';
 
@@ -49,7 +49,7 @@ export function requestedEditorBridge(url: URL, catalog: Readonly<Record<string,
  * `disconnected` names the distributions the project disconnected: the agent stands in for their
  * blocks in every tree the editor sends it, as the server did in this one (editorStandIn).
  */
-export function withEditorBridge(doc: IPage, bridgeId: string, disconnected: readonly string[] = []): IPage {
+export function withEditorBridge(doc: IBlueprint, bridgeId: string, disconnected: readonly string[] = []): IBlueprint {
   const children = [...((doc.children as unknown[] | undefined) ?? [])];
   children.push({
     id: EDITOR_BRIDGE_NODE_ID,

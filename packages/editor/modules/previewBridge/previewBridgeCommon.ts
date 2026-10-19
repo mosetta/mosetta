@@ -11,7 +11,7 @@
 // COORDINATES — every box is viewport-relative, measured inside the iframe. The iframe element in
 // the editor spans exactly that viewport, so the overlay draws the numbers as they arrive: no
 // scroll arithmetic, and no way for the two sides to disagree about the origin of the axes.
-import type { IModuleReference, IPage } from '@mosetta/core';
+import type { IModuleReference, IBlueprint } from '@mosetta/core';
 
 /** bumped when the shape below changes incompatibly — an older agent is ignored, not crashed */
 export const PREVIEW_PROTOCOL_VERSION = 1;
@@ -163,7 +163,7 @@ export type TPreviewCommand
    * Only ever sent while the MODULE SET is unchanged: a block of a type this realm never loaded
    * cannot appear by re-rendering, and that case rebuilds the frame instead.
    */
-  | { readonly t: 'page'; readonly page: IPage }
+  | { readonly t: 'page'; readonly page: IBlueprint }
   /**
    * Make room where a block is about to go — or take the room away (null). The agent splices its
    * landing space into the tree it renders (and into every tree that arrives while the place

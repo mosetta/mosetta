@@ -165,7 +165,7 @@ describe('release', () => {
     return store;
   }
 
-  const catalogOf = (store) => JSON.parse(new TextDecoder().decode(store.objects.get('modules.json').body));
+  const tileDescriptorsOf = (store) => JSON.parse(new TextDecoder().decode(store.objects.get('modules.json').body));
   const entity = (name, version, integrity, type = 'component') => ({
     id: `_ns_acme-ui_t_${type}_n_${name}_v_${version.replace(/\./g, '_')}`,
     reference: { namespace: 'acme-ui', name, type, version },
@@ -205,8 +205,8 @@ describe('release', () => {
     const result = await release(stores, build);
     expect(result.fresh).toEqual(['acme-ui@1.0.0']);
     expect(result.catalogs.public.before, 'there was no catalog').toBeNull();
-    expect(catalogOf(stores.public).map((e) => e.id)).toEqual([build.ids.button]);
-    expect(catalogOf(stores.private).map((e) => e.id)).toEqual([build.ids.server]);
+    expect(tileDescriptorsOf(stores.public).map((e) => e.id)).toEqual([build.ids.button]);
+    expect(tileDescriptorsOf(stores.private).map((e) => e.id)).toEqual([build.ids.server]);
     const order = [...stores.public.writes.map((k) => `public:${k}`)];
     expect(order.indexOf('public:modules.json'), 'the public catalog after every public artifact').toBe(order.length - 1);
     expect(order.indexOf('public:prefabs/acme-ui/header.json')).toBe(order.length - 2);
@@ -224,7 +224,7 @@ describe('release', () => {
       read: async (side, key) => (side === 'private' && key in files ? text(files[key]) : side === 'public' && key === 'modules.json' ? text('[]') : null),
     });
     expect(result.fresh).toEqual(['acme-ui@1.0.0']);
-    expect(catalogOf(stores.private).map((e) => e.id)).toEqual([server.id]);
+    expect(tileDescriptorsOf(stores.private).map((e) => e.id)).toEqual([server.id]);
   });
 
   it('the same build again writes no module file, and the catalogs over the copies it read', async () => {
@@ -251,8 +251,8 @@ describe('release', () => {
     };
     const result = await release(stores, distribution({ version: '1.0.1', code: 'another button' }));
     expect(result.attempts, 'planned again after being overtaken').toBe(2);
-    expect(catalogOf(stores.public).map((e) => e.reference.version).sort()).toEqual(['1.0.0', '1.0.1', '1.0.2']);
-    expect(catalogOf(stores.private).map((e) => e.reference.version).sort()).toEqual(['1.0.0', '1.0.1', '1.0.2']);
+    expect(tileDescriptorsOf(stores.public).map((e) => e.reference.version).sort()).toEqual(['1.0.0', '1.0.1', '1.0.2']);
+    expect(tileDescriptorsOf(stores.private).map((e) => e.reference.version).sort()).toEqual(['1.0.0', '1.0.1', '1.0.2']);
   });
 
   it('new bytes under a released version are refused before anything is written', async () => {
@@ -276,7 +276,7 @@ describe('release', () => {
     const rerun = { public: memoryStore(), private: memoryStore() };
     await rerun.public.put(key, 'the button');
     await release(rerun, build);
-    expect(catalogOf(rerun.public).map((e) => e.id)).toEqual([build.ids.button]);
+    expect(tileDescriptorsOf(rerun.public).map((e) => e.id)).toEqual([build.ids.button]);
   });
 
   it('a weakened ETag (R2 compressing its answer) still conditions the write — by its bare value', async () => {
@@ -292,7 +292,7 @@ describe('release', () => {
     }
     const result = await release(stores, distribution({ version: '1.0.1', code: 'another button' }));
     expect(result.attempts, 'not mistaken for another release').toBe(1);
-    expect(catalogOf(stores.public).map((e) => e.reference.version)).toEqual(['1.0.0', '1.0.1']);
+    expect(tileDescriptorsOf(stores.public).map((e) => e.reference.version)).toEqual(['1.0.0', '1.0.1']);
   });
 
   it('a dry run plans and writes nothing; a store without ETags is refused', async () => {

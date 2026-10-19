@@ -12,7 +12,7 @@ import { ReactNode, useEffect, useMemo, useState } from 'react';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { useComponent, useDi } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
-import type { ICatalogEntry, IModuleTreeNodeDoc } from '@mosetta/content';
+import type { ICatalogEntry, IBlueprintNodeDoc } from '@mosetta/content';
 import { listComponentsToken } from '../content/contentCommon';
 import { hostedPage, hostFallbackOf } from '../content/mountedTree';
 import { useMountedTree } from '../content/useMountedTree';
@@ -43,9 +43,9 @@ function ProviderChrome({ node, rootReference }: { node: IChromeNode; rootRefere
 }
 
 /** every node of the tree, the blocks of the prefabs it places included (with their expanded ids) */
-function nodesWithPrefabs(doc: IModuleTreeNodeDoc, treeOf: (reference: string) => IModuleTreeNodeDoc | null): IChromeNode[] {
+function nodesWithPrefabs(doc: IBlueprintNodeDoc, treeOf: (reference: string) => IBlueprintNodeDoc | null): IChromeNode[] {
   const out: IChromeNode[] = [];
-  const walk = (node: IModuleTreeNodeDoc, prefix: string) => {
+  const walk = (node: IBlueprintNodeDoc, prefix: string) => {
     out.push({ id: `${prefix}${node.id}`, reference: node.reference, settings: node.settings ?? {} });
     const tree = prefix ? null : treeOf(node.reference);
     for (const inner of tree?.children ?? []) walk(inner, `${node.id}/`);
@@ -157,7 +157,7 @@ export function chromeFaceOf(node: IChromeNode): { icon: ReactNode; label: strin
  * The standing controls of the document's blocks (the prefabs it places included), each with the
  * root to mount its facet under. Recomputed as modules arrive — a control may appear late.
  */
-export function useChromeNodes(doc: IModuleTreeNodeDoc | null): { chromes: readonly IChromeNode[]; rootOf: (node: IChromeNode) => string } {
+export function useChromeNodes(doc: IBlueprintNodeDoc | null): { chromes: readonly IChromeNode[]; rootOf: (node: IChromeNode) => string } {
   const di = useDi(DI_CONTAINER_TOKEN);
   const self = useComponent().reference;
   const [, setLoads] = useState(0);

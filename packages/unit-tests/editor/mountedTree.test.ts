@@ -9,11 +9,11 @@ import { hostedPage, hostFallbackOf, MountedTree } from '../../editor/modules/co
 const HOST_FALLBACK = hostFallbackOf({ namespace: 'mosetta-editor', version: '0_0_2' });
 import type { IMountSpec } from '../../editor/modules/content/mountedTree';
 import type { IModulesHolder, IMountPreview } from '../../runtime/src/client/tokens';
-import type { IModuleTreeNode } from '../../core/src/core';
+import type { IBlueprintNode } from '../../core/src/core';
 
 interface IMountLog {
-  mounts: { element: HTMLElement; tree: IModuleTreeNode; parentDi?: unknown }[];
-  renders: IModuleTreeNode[];
+  mounts: { element: HTMLElement; tree: IBlueprintNode; parentDi?: unknown }[];
+  renders: IBlueprintNode[];
   unmounts: number;
 }
 
@@ -22,10 +22,10 @@ function fakeRoot(): { module: unknown; log: IMountLog } {
   const log: IMountLog = { mounts: [], renders: [], unmounts: 0 };
   const module = {
     Component: () => null,
-    mount: (element: HTMLElement, options: { tree: IModuleTreeNode; parentDi?: unknown }) => {
+    mount: (element: HTMLElement, options: { tree: IBlueprintNode; parentDi?: unknown }) => {
       log.mounts.push({ element, ...options });
       return {
-        render: (tree: IModuleTreeNode) => log.renders.push(tree),
+        render: (tree: IBlueprintNode) => log.renders.push(tree),
         unmount: () => {
           log.unmounts += 1;
         },
@@ -58,7 +58,7 @@ function fakeHolder(modules: Record<string, unknown>): IModulesHolder & { asked:
 }
 
 const element = () => ({}) as HTMLElement;
-const tree = (id: string): IModuleTreeNode => ({ ...hostedPage('root', [], HOST_FALLBACK), id });
+const tree = (id: string): IBlueprintNode => ({ ...hostedPage('root', [], HOST_FALLBACK), id });
 const spec = (rootReference: string, id: string): IMountSpec => ({ rootReference, tree: tree(id) });
 
 describe('MountedTree', () => {

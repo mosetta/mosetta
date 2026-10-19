@@ -10,7 +10,7 @@
 // A service of the workbench, brought into being the way the session, the autosave and the
 // hotkeys are — and armed only in the real workbench (a palette specimen shares the window).
 import { DiContainer, SingleDiToken } from '@mosetta/di';
-import { CANONICAL_REFERENCE_RE, EditingSession, IModuleTreeNodeDoc } from '@mosetta/content';
+import { CANONICAL_REFERENCE_RE, EditingSession, IBlueprintNodeDoc } from '@mosetta/content';
 import { PREVIEW_TYPE_TOKEN } from '@mosetta/runtime/client';
 import { fieldOwnsEvent } from './editingHotkeys';
 import { blocksLabel, EditingNotices, noticesOf } from './editingNotices';
@@ -29,7 +29,7 @@ const MAX_BLOCK_NODES = 2000;
 /** settings keys that would land as magic properties in naive consumers — never let them in */
 const POISON_KEYS = ['__proto__', 'constructor', 'prototype'];
 
-export function serializeBlocks(blocks: readonly IModuleTreeNodeDoc[]): string {
+export function serializeBlocks(blocks: readonly IBlueprintNodeDoc[]): string {
   return JSON.stringify({ mosetta: CLIPBOARD_MARK, version: 1, blocks });
 }
 
@@ -40,7 +40,7 @@ export function serializeBlocks(blocks: readonly IModuleTreeNodeDoc[]): string {
  * next autosave — a paste that bricks the saving of the draft is worse than no paste at all.
  * So: canonical reference, typed fields, junk keys dropped, depth and node budgets enforced.
  */
-function sanitizeNode(node: unknown, depth: number, budget: { left: number }): IModuleTreeNodeDoc | null {
+function sanitizeNode(node: unknown, depth: number, budget: { left: number }): IBlueprintNodeDoc | null {
   if (depth > MAX_BLOCK_DEPTH || budget.left <= 0) return null;
   budget.left -= 1;
   if (typeof node !== 'object' || node === null || Array.isArray(node)) return null;
@@ -55,7 +55,7 @@ function sanitizeNode(node: unknown, depth: number, budget: { left: number }): I
   if (shape.settings !== undefined
     && (typeof shape.settings !== 'object' || shape.settings === null || Array.isArray(shape.settings))) return null;
   if (shape.ssr !== undefined && typeof shape.ssr !== 'boolean') return null;
-  const children: IModuleTreeNodeDoc[] = [];
+  const children: IBlueprintNodeDoc[] = [];
   for (const child of shape.children) {
     const clean = sanitizeNode(child, depth + 1, budget);
     if (!clean) return null;
@@ -79,14 +79,14 @@ function sanitizeNode(node: unknown, depth: number, budget: { left: number }): I
  * envelope with anything rotten inside: one bad node refuses the whole paste (all or nothing;
  * half a structure appearing on the page would be the confusing outcome).
  */
-export function parseBlocks(text: string): IModuleTreeNodeDoc[] | null {
+export function parseBlocks(text: string): IBlueprintNodeDoc[] | null {
   try {
     const envelope = JSON.parse(text) as { mosetta?: unknown; blocks?: unknown };
     if (envelope?.mosetta !== CLIPBOARD_MARK || !Array.isArray(envelope.blocks) || !envelope.blocks.length) {
       return null;
     }
     const budget = { left: MAX_BLOCK_NODES };
-    const blocks: IModuleTreeNodeDoc[] = [];
+    const blocks: IBlueprintNodeDoc[] = [];
     for (const raw of envelope.blocks) {
       const clean = sanitizeNode(raw, 1, budget);
       if (!clean) return null;

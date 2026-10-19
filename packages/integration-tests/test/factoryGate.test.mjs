@@ -1,4 +1,4 @@
-// THE RUNNER (ADR-0053: no router). RenderWorker decides where a request goes from data it holds
+// THE RUNNER (ADR-0053: no router). FactoryGate decides where a request goes from data it holds
 // itself — a server action by its path, the preview of a draft by its token, any other address
 // a page of the project's SITE, composed with the closure of what the published site uses
 // (`roots.json`, derived from the live revisions when the store has none) — and executes it:
@@ -116,22 +116,22 @@ const state = {
   };`,
 };
 
-describe('the runner', () => {
+describe('the factory gate', () => {
   let server = null;
   let origin = '';
   let loader = null;
   let worker = null;
-  let RenderWorker = null;
+  let FactoryGate = null;
 
   const call = (pathOrUrl, init) => worker.fetch(new Request(`http://render:3000${pathOrUrl}`, init));
   const sites = (log) => log.filter((n) => n.includes(':site:') || n.includes(':site-preview:'));
 
   beforeAll(async () => {
     const bundled = await esbuild.build({
-      entryPoints: [path.resolve(here, '..', '..', 'server', 'src', 'RenderWorker.ts')],
+      entryPoints: [path.resolve(here, '..', '..', 'server', 'src', 'FactoryGate.ts')],
       bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'silent',
     });
-    ({ RenderWorker } = await importCode(bundled.outputFiles[0].text));
+    ({ FactoryGate } = await importCode(bundled.outputFiles[0].text));
 
     server = http.createServer((req, res) => {
       const url = new URL(req.url, 'http://x');
@@ -206,7 +206,7 @@ describe('the runner', () => {
     origin = `http://127.0.0.1:${server.address().port}/`;
 
     loader = fakeLoader();
-    worker = new RenderWorker(loader, origin);
+    worker = new FactoryGate(loader, origin);
   }, 120_000);
 
   afterAll(() => {
@@ -233,7 +233,7 @@ describe('the runner', () => {
 
   it('what the host grants actions only reaches an action — found by name, writing with its condition', async () => {
     const grant = { name: 'platform:public-code', store: 'public-code', intent: 'read-write', connector: { transport: 's3', endpoint: origin, bucket: 'grants', prefix: 'platform/' } };
-    const granted = new RenderWorker(fakeLoader(), origin, undefined, null, null, '', 0, [grant]);
+    const granted = new FactoryGate(fakeLoader(), origin, undefined, null, null, '', 0, [grant]);
     const probe = state.probe;
     state.probe = `export default {
       async fetch(request, env) {
@@ -248,7 +248,7 @@ describe('the runner', () => {
       expect(await res.json()).toEqual({ binding: 'GRANT_0', intent: 'read-write', status: 200 });
       expect(state.granted).toEqual({ body: 'bytes', ifNoneMatch: '*' });
       // the runner without grants offers none
-      const plain = await new RenderWorker(fakeLoader(), origin).fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, { method: 'POST' }));
+      const plain = await new FactoryGate(fakeLoader(), origin).fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, { method: 'POST' }));
       expect((await plain.json()).binding).toBeNull();
     } finally {
       state.probe = probe;
@@ -264,7 +264,7 @@ describe('the runner', () => {
       },
     });
     const seen = fakeLoader();
-    const granted = new RenderWorker(seen, origin);
+    const granted = new FactoryGate(seen, origin);
     const probe = state.probe;
     state.probe = `export default {
       async fetch(request, env) {
@@ -280,7 +280,7 @@ describe('the runner', () => {
       const others = [...seen.envs].filter(([name]) => !name.includes(':sa:'));
       expect(others.length, 'a site and its preview composed').toBeGreaterThanOrEqual(2);
       for (const [name, env] of others) expect(env.SECRETS, `${name}: a page's isolate gets none`).toBeUndefined();
-      const plain = await new RenderWorker(fakeLoader(), origin).fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, { method: 'POST' }));
+      const plain = await new FactoryGate(fakeLoader(), origin).fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, { method: 'POST' }));
       expect(await plain.json(), 'the runner without the grant offers none').toEqual({ value: 'no secrets' });
     } finally {
       state.probe = probe;
@@ -345,7 +345,7 @@ describe('the runner', () => {
       async put(req, res) { store.set(new URL(req.url).toString(), res); },
     };
     const cachedLoader = fakeLoader();
-    const cached = new RenderWorker(cachedLoader, origin, undefined, null, cache);
+    const cached = new FactoryGate(cachedLoader, origin, undefined, null, cache);
     const hit = (p, init) => cached.fetch(new Request(`http://render:3000${p}`, init));
     const settle = () => new Promise((r) => setTimeout(r, 10)); // put() is fire-and-forget
     state.generation = 'a';
@@ -386,7 +386,7 @@ describe('the runner', () => {
 
   it('a page\'s address is normalized: the tags off, the rest sorted — one render, one kept copy; a project lists its own', async () => {
     const cache = edgeCache();
-    const w = new RenderWorker(fakeLoader(), origin, undefined, null, cache);
+    const w = new FactoryGate(fakeLoader(), origin, undefined, null, cache);
     const hit = async (p) => (await w.fetch(new Request(`http://render:3000${p}`))).text();
     state.generation = 'q';
     expect(await hit('/query?utm_source=tg&b=2&a=1'), 'the site renders the normalized address').toBe('search=?a=1&b=2|n=1');
@@ -408,7 +408,7 @@ describe('the runner', () => {
     const cache = edgeCache();
     const instance = () => {
       const log = fakeLoader();
-      return { log, w: new RenderWorker(log, origin, undefined, null, cache) };
+      return { log, w: new FactoryGate(log, origin, undefined, null, cache) };
     };
     const side = async (w) => (await w.fetch(new Request('http://render:3000/side'))).text();
     state.generation = 'h';
@@ -441,7 +441,7 @@ describe('the runner', () => {
   });
 
   it('a store that fails is not kept as the truth: the catalog and the roots are read again', async () => {
-    const fresh = new RenderWorker(fakeLoader(), origin);
+    const fresh = new FactoryGate(fakeLoader(), origin);
     const hit = (w, p) => w.fetch(new Request(`http://render:3000${p}`));
     try {
       // the roots fail with nothing read before: a 503 for this request, and nothing kept
@@ -449,7 +449,7 @@ describe('the runner', () => {
       expect((await hit(fresh, '/r1')).status).toBe(503);
       expect(await (await hit(fresh, '/r2')).text(), 'the next request reads again').toMatch(/^echo:.*:hello:\/r2:$/);
       // roots read for one generation, then the store fails under the next: the previous ones serve
-      const kept = new RenderWorker(fakeLoader(), origin, undefined, null, edgeCache());
+      const kept = new FactoryGate(fakeLoader(), origin, undefined, null, edgeCache());
       state.generation = 'rf1';
       expect((await hit(kept, '/r3')).status).toBe(200);
       state.generation = 'rf2';
@@ -471,7 +471,7 @@ describe('the runner', () => {
   });
 
   it('concurrent cold requests share ONE composition', async () => {
-    const fresh = new RenderWorker(fakeLoader(), origin);
+    const fresh = new FactoryGate(fakeLoader(), origin);
     const engine = `/private/modules/${MAIN_ENGINE}/${MAIN_ENGINE}.js`;
     const before = state.hits[engine] ?? 0;
     const answers = await Promise.all(Array.from({ length: 6 }, (_, i) => fresh.fetch(new Request(`http://render:3000/same${i}`))));
@@ -481,7 +481,7 @@ describe('the runner', () => {
 
   it('a degraded render and a private one are served, never kept at the edge; the marker stays inside', async () => {
     const cache = edgeCache();
-    const w = new RenderWorker(fakeLoader(), origin, undefined, null, cache);
+    const w = new FactoryGate(fakeLoader(), origin, undefined, null, cache);
     state.generation = 'dg';
     const first = await w.fetch(new Request('http://render:3000/degraded'));
     expect(first.headers.has('x-mosetta-degraded'), 'the runner keeps its marker to itself').toBe(false);
@@ -497,7 +497,7 @@ describe('the runner', () => {
 
   it('without a content generation nothing is kept at the edge', async () => {
     const cache = edgeCache();
-    const w = new RenderWorker(fakeLoader(), origin, undefined, null, cache);
+    const w = new FactoryGate(fakeLoader(), origin, undefined, null, cache);
     state.generation = null;
     await (await w.fetch(new Request('http://render:3000/nogen'))).text();
     await settled();
@@ -510,14 +510,14 @@ describe('the runner', () => {
     state.helloIntegrity = sri(state.helloCode);
     state.catalog = `${state.catalog}i`;
     await new Promise((r) => setTimeout(r, 5));
-    const w = new RenderWorker(fakeLoader(), origin);
+    const w = new FactoryGate(fakeLoader(), origin);
     expect(await (await w.fetch(new Request('http://render:3000/sri1'))).text(), 'the right bytes: in the set').toMatch(/:hello:\/sri1:$/);
     expect(Object.keys(state.hits).some((k) => k.includes(`${HELLO}.js?v=`)), 'read at the browser\'s address (?v=)').toBe(true);
     // the store serves other bytes than the catalog names: the block leaves the set, the site stands
     state.helloCode = "export default 'tampered';";
     state.catalog = `${state.catalog}j`;
     await new Promise((r) => setTimeout(r, 5));
-    const v = new RenderWorker(fakeLoader(), origin);
+    const v = new FactoryGate(fakeLoader(), origin);
     const res = await v.fetch(new Request('http://render:3000/sri2'));
     expect(res.status).toBe(200);
     expect(await res.text(), 'not what the catalog names: left out').toMatch(/:no-hello:\/sri2:$/);
@@ -539,9 +539,9 @@ describe('the runner', () => {
   });
 
   it('answers can-not-serve: no provider → 502; no Worker Loader → 501', async () => {
-    const bare = new RenderWorker(loader, '');
+    const bare = new FactoryGate(loader, '');
     expect((await bare.fetch(new Request('http://x/r'))).status).toBe(502);
-    const noLoader = new RenderWorker(null, origin);
+    const noLoader = new FactoryGate(null, origin);
     expect((await noLoader.fetch(new Request('http://x/r'))).status).toBe(501);
   });
 
@@ -553,7 +553,7 @@ describe('the runner', () => {
       { name: 'code', store: 'private-code', intent: 'read', connector: { transport: 'web', url: `${origin}private/` } },
     ];
     const keyedLoader = fakeLoader();
-    const keyed = new RenderWorker(keyedLoader, origin, undefined, registry);
+    const keyed = new FactoryGate(keyedLoader, origin, undefined, registry);
     const hit = async (p, init) => (await keyed.fetch(new Request(`http://render:3000${p}`, init))).json();
 
     expect(await hit(`/api/server-action/${ACTION}/save`, { method: 'POST', body: 'x' }), 'an action is granted read-write, signed by the runner')
@@ -593,8 +593,8 @@ describe('the runner', () => {
 
   it('two projects on one host never share an isolate: the scope is part of every isolate name', async () => {
     const shared = fakeLoader();
-    const a = new RenderWorker(shared, origin, undefined, null, null, 'project-a');
-    const b = new RenderWorker(shared, origin, undefined, null, null, 'project-b');
+    const a = new FactoryGate(shared, origin, undefined, null, null, 'project-a');
+    const b = new FactoryGate(shared, origin, undefined, null, null, 'project-b');
     await a.fetch(new Request('http://render:3000/x'));
     await b.fetch(new Request('http://render:3000/x'));
     const names = sites(shared.log);

@@ -7,7 +7,7 @@
 // In the prefab, a block's settings can be OPENED: "each page sets this". The prefab's document
 // keeps the list (node, setting, label) — one undoable step per change, like any other edit.
 import { EditingSession, FIELDS_SETTING, findNodeDoc } from '@mosetta/content';
-import type { IModuleTreeNodeDoc, IPrefabField } from '@mosetta/content';
+import type { IBlueprintNodeDoc, IPrefabField } from '@mosetta/content';
 import type { IPrefabTree } from './contentCommon';
 
 type TFieldValues = Record<string, Record<string, unknown>>;
@@ -55,7 +55,7 @@ function FieldInput({ value, fallback, onChange, testId }: {
  */
 export function PrefabInstanceForm({ session, node, prefab, only }: {
   session: EditingSession;
-  node: IModuleTreeNodeDoc;
+  node: IBlueprintNodeDoc;
   prefab: IPrefabTree | null;
   only?: string;
 }) {
@@ -112,8 +112,8 @@ export function PrefabInstanceForm({ session, node, prefab, only }: {
 /** in a prefab: which of this block's settings each page sets for itself */
 export function OpenFieldsForm({ session, doc, node }: {
   session: EditingSession;
-  doc: IModuleTreeNodeDoc & { fields?: readonly IPrefabField[] };
-  node: IModuleTreeNodeDoc;
+  doc: IBlueprintNodeDoc & { fields?: readonly IPrefabField[] };
+  node: IBlueprintNodeDoc;
 }) {
   const settings = Object.entries(node.settings ?? {})
     .filter(([key, value]) => !NOT_OPENABLE.has(key) && (value === null || typeof value !== 'object'));

@@ -18,7 +18,7 @@ import { defineComponentModule, markInternalModule } from '@mosetta/react';
 import { useComponent, useIsPreviewMode } from '@mosetta/react';
 import { RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
-import { DEFAULT_SLOT, editingSessionHubOf, findNodeDoc, IInsertionPoint, IModuleTreeNodeDoc, IPageDoc, unitOf } from '@mosetta/content';
+import { DEFAULT_SLOT, editingSessionHubOf, findNodeDoc, IInsertionPoint, IBlueprintNodeDoc, IPageDoc, unitOf } from '@mosetta/content';
 import type { ContentKind } from '@mosetta/content';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/client';
@@ -86,7 +86,7 @@ function localStorageOrNull(): Storage | null {
 }
 
 /** every module a tree names — the set a realm has to hold already to be able to render it */
-function referencesOf(node: IModuleTreeNodeDoc | IPageDoc | null): string[] {
+function referencesOf(node: IBlueprintNodeDoc | IPageDoc | null): string[] {
   if (!node) return [];
   return (node.children ?? []).reduce<string[]>(
     (all, child) => [...all, ...referencesOf(child)],
@@ -95,7 +95,7 @@ function referencesOf(node: IModuleTreeNodeDoc | IPageDoc | null): string[] {
 }
 
 /** the ids of the PREFAB nodes a tree places — the ones a live update can only re-expand from what is shown */
-function unitNodeIds(node: IModuleTreeNodeDoc | IPageDoc): string[] {
+function unitNodeIds(node: IBlueprintNodeDoc | IPageDoc): string[] {
   return (node.children ?? []).reduce<string[]>(
     (all, child) => [...all, ...(unitOf(child.reference) ? [child.id] : []), ...unitNodeIds(child)],
     [],
@@ -103,7 +103,7 @@ function unitNodeIds(node: IModuleTreeNodeDoc | IPageDoc): string[] {
 }
 
 /** the node holding `id`, or null for the root (and for an id the document does not know) */
-function parentOfNode(root: IPageDoc | IModuleTreeNodeDoc, id: string): IModuleTreeNodeDoc | null {
+function parentOfNode(root: IPageDoc | IBlueprintNodeDoc, id: string): IBlueprintNodeDoc | null {
   for (const child of root.children ?? []) {
     if (child.id === id) return root;
     const deeper = parentOfNode(child, id);

@@ -1,21 +1,21 @@
-// What the RUNNER composes now that there is no router (ADR-0053): a request is a server action
-// (its module, by the path), the preview of a draft (`?previewToken`), or a page of the site —
-// and a page of the site, whichever it is, goes to the SITE isolate of the project's engine,
-// composed with the closure of everything the published site uses (`roots.json`). Pure functions
-// of data the runner holds itself (its registry, the public catalog, the roots); no code of a
-// distribution decides where a request goes.
+// What the FACTORY GATE lays now that there is no router (ADR-0053): a request is a server action
+// (its tile, by the path), the preview of a blueprint draft (`?previewToken`), or a page of the
+// site — and a page of the site, whichever it is, goes to the SITE LINE of the project's root
+// renderer, laid with the closure of everything the published site uses (the blueprint manifest,
+// `roots.json`). Pure functions of data the gate holds itself (its store connectors, the factory
+// tile descriptor, the manifest); no tile decides where a request goes.
 import { actionGrantBinding, capabilityBinding, publicBaseOf } from '@mosetta/provider';
 import type { IStoreConnector } from '@mosetta/provider';
 import { CATALOG_MODULE, CATALOG_MODULE_ENV, ISOLATE_ENTRY_MODULE } from '@mosetta/router/core';
-import type { IIsolateInstruction, IModuleRef } from '@mosetta/router/core';
+import type { ILineInstruction, IArtifactRef } from '@mosetta/router/core';
 import { EMPTY_ROOTS, parseRoots, referencesOfRoots, ROOTS_PATH, rootsEntryOf, withRootsEntry } from '@mosetta/content/roots';
-import type { IRootsEntry, IRootsFile } from '@mosetta/content/roots';
+import type { IRootsEntry, IBlueprintManifest } from '@mosetta/content/roots';
 import { parsePublishedKey, PUBLISHED_PREFIX } from '@mosetta/content/paths';
 import { isIgnoredQuery } from '@mosetta/content/queryPolicy';
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
 import { artifactPath, closureHash, isCssEntityId, isRuntimeSubstitutedId, resolveClosure, ssrFullIdOf } from './router/closure';
 import type { TDependencyGraph } from './router/closure';
-import type { ICatalogEntity, TCatalog } from './scriptEntries';
+import type { ITileDescriptor, TTileDescriptors } from './scriptEntries';
 import { toolLeadOf } from './versionAlignment';
 
 /** the live site of a project: every page, one isolate per engine and set */
@@ -68,37 +68,37 @@ export function normalizedSiteUrl(url: URL, ignored: readonly string[]): URL {
   return out;
 }
 
-export interface ICatalogSnapshot {
-  readonly entities: readonly ICatalogEntity[];
-  readonly catalog: TCatalog;
+export interface IFactoryTileDescriptor {
+  readonly entities: readonly ITileDescriptor[];
+  readonly catalog: TTileDescriptors;
   readonly graph: TDependencyGraph;
   /** the site's code sources in order — the host first — with their public bases (ADR-0070) */
-  readonly sources?: readonly ICodeSourceBase[];
+  readonly sources?: readonly ITileHostBase[];
   /** a private entity's id → the source it is read from; absent from it — not the site's */
   readonly privateTileHostOf?: ReadonlyMap<string, string>;
 }
 
 /** a code source as an isolate is told of it: its key and where browsers load its code */
-export interface ICodeSourceBase {
+export interface ITileHostBase {
   readonly key: string;
   readonly publicBase: string;
 }
 
 /** the store a site reads through: a key read, a listing */
-export interface IRootsSource {
+export interface IBlueprintManifestSource {
   get(key: string): Promise<Response>;
   list(prefix: string): Promise<readonly { key: string }[]>;
 }
 
 /** a private module's ref, read from its source (the host's when it is the host's or unknown) */
-const privateRef = (fullId: string, snap: ICatalogSnapshot | null): IModuleRef => {
+const privateRef = (fullId: string, snap: IFactoryTileDescriptor | null): IArtifactRef => {
   const source = snap?.privateTileHostOf?.get(fullId);
   const host = snap?.sources?.[0]?.key;
   return { store: 'provider-private', path: `modules/${fullId}/${fullId}.js`, ...(source && source !== host ? { provider: source } : {}) };
 };
 
 /** the roots could not be READ (the store failed, not answered "none"): nothing to cache */
-export class RootsUnreadable extends Error {}
+export class BlueprintManifestUnreadable extends Error {}
 
 /** a store answer that is a failure, not an absence */
 const failed = (res: Response): boolean => !res.ok && res.status !== 404;
@@ -107,20 +107,20 @@ const failed = (res: Response): boolean => !res.ok && res.status !== 404;
  * The project's roots: the file every publish keeps, or — a store that has none (a project from
  * before the file, a write that failed), or a file that names no page — derived from the live site
  * itself: the publish markers name every live page and its revision, the prefab metas their live
- * revisions. A store that FAILS (unreachable, a 5xx) throws RootsUnreadable: an answer made of a
+ * revisions. A store that FAILS (unreachable, a 5xx) throws BlueprintManifestUnreadable: an answer made of a
  * failure must not be kept as the site's truth.
  */
-export async function rootsOf(source: IRootsSource): Promise<IRootsFile> {
+export async function blueprintManifestOf(source: IBlueprintManifestSource): Promise<IBlueprintManifest> {
   const read = async (key: string): Promise<Response> => {
     let res: Response;
     try {
       res = await source.get(key);
     } catch (e) {
-      throw new RootsUnreadable(`${key}: ${(e as Error).message ?? e}`);
+      throw new BlueprintManifestUnreadable(`${key}: ${(e as Error).message ?? e}`);
     }
     if (failed(res)) {
       await res.body?.cancel();
-      throw new RootsUnreadable(`${key}: ${res.status}`);
+      throw new BlueprintManifestUnreadable(`${key}: ${res.status}`);
     }
     return res;
   };
@@ -128,7 +128,7 @@ export async function rootsOf(source: IRootsSource): Promise<IRootsFile> {
     try {
       return await source.list(prefix);
     } catch (e) {
-      throw new RootsUnreadable(`list ${prefix}: ${(e as Error).message ?? e}`);
+      throw new BlueprintManifestUnreadable(`list ${prefix}: ${(e as Error).message ?? e}`);
     }
   };
   const stored = await read(ROOTS_PATH);
@@ -166,7 +166,7 @@ export async function rootsOf(source: IRootsSource): Promise<IRootsFile> {
  * page block at whatever version it was created with, and the site renders it — and picks its
  * engine — at the latest the catalog has, like every other tool. Content references stay.
  */
-export function rootsAtLatestTools(roots: IRootsFile, catalog: TCatalog): IRootsFile {
+export function manifestAtLatestTools(roots: IBlueprintManifest, catalog: TTileDescriptors): IBlueprintManifest {
   const lead = toolLeadOf(catalog);
   const entries = (of: Readonly<Record<string, IRootsEntry>>) => Object.fromEntries(Object.entries(of).map(([name, entry]) => [name, {
     ...entry,
@@ -177,7 +177,7 @@ export function rootsAtLatestTools(roots: IRootsFile, catalog: TCatalog): IRoots
 }
 
 /** the engine of the site: the ssr facet of the root most of the published pages use */
-export function defaultEngineOf(roots: IRootsFile): string | null {
+export function defaultRootRendererOf(roots: IBlueprintManifest): string | null {
   const counts = new Map<string, number>();
   for (const entry of Object.values(roots.pages)) {
     const engine = ssrFullIdOf(entry.root);
@@ -198,8 +198,8 @@ export function defaultEngineOf(roots: IRootsFile): string | null {
  * page that names it learns what is missing by recomposition). Named by the set, its entities'
  * integrity included.
  */
-export function siteSet(roots: IRootsFile, snap: ICatalogSnapshot, engine: string, disabled: readonly string[] = []): { siblings: Record<string, IModuleRef>; hash: string } {
-  const own: IRootsFile = {
+export function siteLineSet(roots: IBlueprintManifest, snap: IFactoryTileDescriptor, engine: string, disabled: readonly string[] = []): { siblings: Record<string, IArtifactRef>; hash: string } {
+  const own: IBlueprintManifest = {
     ...roots,
     pages: Object.fromEntries(Object.entries(roots.pages).filter(([, entry]) => ssrFullIdOf(entry.root) === engine)),
   };
@@ -207,7 +207,7 @@ export function siteSet(roots: IRootsFile, snap: ICatalogSnapshot, engine: strin
   // prunes them) and nothing asks for them
   const closure = resolveClosure(referencesOfRoots(own), snap.graph)
     .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id) && snap.catalog[id] !== undefined && !disconnected(id, disabled));
-  const siblings: Record<string, IModuleRef> = {};
+  const siblings: Record<string, IArtifactRef> = {};
   for (const id of closure) {
     const { integrity, provider } = snap.catalog[id] ?? {};
     siblings[`${id}.js`] = { store: 'provider-public', path: artifactPath(id), ...(integrity ? { integrity } : {}), ...(provider ? { provider } : {}) };
@@ -237,7 +237,7 @@ export function actionGrantRefs(grants: readonly IStoreConnector[]): IStoreConne
  * another project's, say — is no module of this site. Null — the catalogs could not be read: no
  * action runs on a guess.
  */
-export function actionInstruction(pathname: string, registry: readonly IStoreConnector[], disabled: readonly string[] = [], grants: readonly IStoreConnector[] = [], snap: ICatalogSnapshot | null = null): IIsolateInstruction | Response {
+export function actionLineInstruction(pathname: string, registry: readonly IStoreConnector[], disabled: readonly string[] = [], grants: readonly IStoreConnector[] = [], snap: IFactoryTileDescriptor | null = null): ILineInstruction | Response {
   const [fullId, actionName] = pathname.slice(ACTION_ROUTE_PREFIX.length).split('/').filter(Boolean);
   if (!fullId || !actionName || !/^[A-Za-z0-9_.-]+$/.test(fullId)) {
     return new Response(JSON.stringify({ error: { code: 'BAD_SERVER_ACTION_ROUTE' } }), {
@@ -273,15 +273,15 @@ export function actionInstruction(pathname: string, registry: readonly IStoreCon
 }
 
 /** the site (or its preview) of one engine, composed with the site's set */
-export function siteInstruction(opts: {
+export function siteLineInstruction(opts: {
   engine: string;
   preview: boolean;
-  set: { siblings: Record<string, IModuleRef>; hash: string };
+  set: { siblings: Record<string, IArtifactRef>; hash: string };
   registry: readonly IStoreConnector[];
-  snap: ICatalogSnapshot;
+  snap: IFactoryTileDescriptor;
   /** the distributions the project disconnected — the site prunes their blocks from its pages */
   disabled?: readonly string[];
-}): IIsolateInstruction {
+}): ILineInstruction {
   const { engine, preview, set, registry, snap, disabled = [] } = opts;
   const content = capabilityRefs(registry).find((p) => p.store === 'content');
   return {

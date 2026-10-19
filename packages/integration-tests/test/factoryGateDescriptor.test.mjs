@@ -47,10 +47,10 @@ export default {
   },
 };`;
 
-describe('runner composition from the private catalog', () => {
+describe('the factory gate lays lines from the private tile host descriptor', () => {
   let server = null;
   let worker = null;
-  let RenderWorker = null;
+  let FactoryGate = null;
   let origin = '';
   const composed = []; // interception of compositions: what exactly the runner handed to the Worker Loader
 
@@ -58,10 +58,10 @@ describe('runner composition from the private catalog', () => {
 
   beforeAll(async () => {
     const bundled = await esbuild.build({
-      entryPoints: [path.resolve(here, '..', '..', 'server', 'src', 'RenderWorker.ts')],
+      entryPoints: [path.resolve(here, '..', '..', 'server', 'src', 'FactoryGate.ts')],
       bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'silent',
     });
-    ({ RenderWorker } = await importCode(bundled.outputFiles[0].text));
+    ({ FactoryGate } = await importCode(bundled.outputFiles[0].text));
 
     server = http.createServer((req, res) => {
       const p = new URL(req.url, 'http://x').pathname;
@@ -93,7 +93,7 @@ describe('runner composition from the private catalog', () => {
         return code;
       }),
     };
-    worker = new RenderWorker(loader, origin);
+    worker = new FactoryGate(loader, origin);
   }, 120_000);
 
   afterAll(() => {
@@ -132,7 +132,7 @@ describe('runner composition from the private catalog', () => {
     state.aggregate = '404-emulate';
     const res = await call(`/api/server-action/${ID}/run`);
     expect(await res.text(), 'the catalog read before still names the action').toBe('ok-with-assets');
-    const fresh = await new RenderWorker(fakeWorkerLoader(), origin).fetch(new Request(`http://render:3000/api/server-action/${ID}/run`));
+    const fresh = await new FactoryGate(fakeWorkerLoader(), origin).fetch(new Request(`http://render:3000/api/server-action/${ID}/run`));
     expect(fresh.status).toBe(503);
     expect(fresh.headers.get('retry-after')).toBe('5');
     expect((await fresh.json()).error.code).toBe('CATALOG_UNREADABLE');

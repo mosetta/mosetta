@@ -7,19 +7,19 @@
 // Watched from the session, not wired into each way a block can arrive: whatever step put new
 // nodes on the page is the step that gets their links. Each step is looked at once — an undo
 // that brings an older insert back to the top of the history is no arrival.
-import type { EditingSession, IModuleTreeNodeDoc, IPageAction, IPageDoc } from '@mosetta/content';
+import type { EditingSession, IBlueprintNodeDoc, IPageAction, IPageDoc } from '@mosetta/content';
 import type { RefsEditing } from './refsEditing';
 
 const ARRIVALS = new Set<IPageAction['type']>(['insert', 'paste']);
 
-function idsOf(node: IModuleTreeNodeDoc | IPageDoc, into: Set<string> = new Set()): Set<string> {
+function idsOf(node: IBlueprintNodeDoc | IPageDoc, into: Set<string> = new Set()): Set<string> {
   into.add(node.id);
   for (const child of node.children ?? []) idsOf(child, into);
   return into;
 }
 
 /** whether some node of the page takes new blocks under its wing — nothing to do on most pages */
-function anyKeeper(node: IModuleTreeNodeDoc | IPageDoc): boolean {
+function anyKeeper(node: IBlueprintNodeDoc | IPageDoc): boolean {
   if ((node as { autoBind?: boolean }).autoBind) return true;
   return (node.children ?? []).some(anyKeeper);
 }

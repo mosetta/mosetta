@@ -1,5 +1,5 @@
 import { DiContainer } from '@mosetta/di';
-import type { IModuleTreeNode, IPage } from '@mosetta/core';
+import type { IBlueprintNode, IBlueprint } from '@mosetta/core';
 import { DefaultPageManager, PAGE_MANAGER_TOKEN } from './pageManager';
 import { MemoryRefViews, REF_VIEWS_TOKEN } from './refs';
 import {
@@ -31,7 +31,7 @@ function extractClientModulesHolder(name: string): IModulesHolder {
 }
 
 export interface ICreateAppContainerOptions {
-  moduleTreeNode: IModuleTreeNode;
+  moduleTreeNode: IBlueprintNode;
   /** the container of the application that MOUNTED this one (IMountOptions.parentDi) */
   parentDi?: DiContainer;
   /** the host's word that this application is a specimen (IMountOptions.preview) */
@@ -57,7 +57,7 @@ export function createAppContainer({ moduleTreeNode, ssrChannel, headWriter, par
   const di = new DiContainer();
   di.registerValueOfToken(MODULES_HOLDER_TOKEN, extractClientModulesHolder(MODULES_HOLDER_GLOBAL));
   // page manager → usePage()/the fallback path (ComponentErrorHandler reads page.fallback)
-  di.registerValueOfToken(PAGE_MANAGER_TOKEN, new DefaultPageManager(moduleTreeNode as IPage));
+  di.registerValueOfToken(PAGE_MANAGER_TOKEN, new DefaultPageManager(moduleTreeNode as IBlueprint));
   // head writing: what the host asked for, else the server channel when rendering server-side,
   // else the DOM twin
   di.registerValueOfToken(HEAD_WRITER_TOKEN, headWriter ?? ssrChannel ?? new DomHeadWriter());

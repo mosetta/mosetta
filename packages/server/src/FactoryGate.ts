@@ -1,3 +1,8 @@
+// THE FACTORY GATE (ADR-0053, ADR-0071): decides where a request goes — an action line, a preview
+// line or the site line — looks in the mosaic cache, merges the tile host descriptors of the site
+// into one factory tile descriptor, and lays the lines from the tiles they need. It never decides
+// which page an address names: the site line does. (Wire names stay: `PROVIDERS`, `modules.json`,
+// the `site:`/`sa:` line names, the Server-Timing labels.)
 import {
   COMPOSED_ENV,
   CONTENT_GENERATION_HEADER,
@@ -13,16 +18,16 @@ import {
   UNIVERSAL_GLUE_SOURCE,
 } from '@mosetta/router/core';
 import { artifactPath, closureHash, ssrFullIdOf } from './router/closure';
-import { ACTION_ROUTE_PREFIX, actionInstruction, CACHE_KEY_PARAM, defaultEngineOf, disabledDistributionsOf, normalizedSiteUrl, rootsAtLatestTools, rootsOf, RootsUnreadable, SITE_PREFIX, SITE_PREVIEW_PREFIX, siteInstruction, siteSet } from './siteComposition';
+import { ACTION_ROUTE_PREFIX, actionLineInstruction, CACHE_KEY_PARAM, defaultRootRendererOf, disabledDistributionsOf, normalizedSiteUrl, manifestAtLatestTools, blueprintManifestOf, BlueprintManifestUnreadable, SITE_PREFIX, SITE_PREVIEW_PREFIX, siteLineInstruction, siteLineSet } from './siteComposition';
 import { toolLeadOf } from './versionAlignment';
-import type { ICatalogSnapshot } from './siteComposition';
-import { mergeSources } from './codeSources';
+import type { IFactoryTileDescriptor } from './siteComposition';
+import { mergeTileHosts } from './tileHosts';
 
 // the header a host names a project's disconnected distributions in (ADR-0059) — read per request
 export { DISABLED_DISTRIBUTIONS_HEADER } from './siteComposition';
-import { catalogOf, graphOf } from './scriptEntries';
-import type { ICatalogEntity, TCatalog } from './scriptEntries';
-import type { IRootsFile } from '@mosetta/content/roots';
+import { tileDescriptorsOf, graphOf } from './scriptEntries';
+import type { ITileDescriptor, TTileDescriptors } from './scriptEntries';
+import type { IBlueprintManifest } from '@mosetta/content/roots';
 import { versionedUrl } from '@mosetta/runtime/resolver';
 import { ignoredQueryOf } from '@mosetta/content/queryPolicy';
 import { parsePreviewToken, previewDocPath } from './previewToken';
@@ -41,7 +46,7 @@ import {
   StoreCapabilityCore,
 } from '@mosetta/provider';
 import type { IStoreConnector, StoreIntent, TCapabilityGrant } from '@mosetta/provider';
-import type { IIsolateInstruction, IModuleRef, IRouterStores } from '@mosetta/router/core';
+import type { ILineInstruction, IArtifactRef, IRouterStores } from '@mosetta/router/core';
 import type { IRenderEnv, IResponseCache, IWorkerLoader, TWorkerModule } from './types';
 import { ServerTiming, withServerTiming } from './serverTiming';
 import { withBoundedBrowserCaching } from './browserCaching';
@@ -112,9 +117,9 @@ async function readCapped(res: Response, max: number): Promise<Uint8Array> {
 export const CACHEABLE_ID_RE = /^(shell:[A-Za-z0-9_.-]+:\d+(\+[A-Za-z0-9_.-]+@\d+)*(~l[a-z0-9]+)?|site:[A-Za-z0-9_.-]+:[a-z0-9]+)$/;
 
 /** a SITE isolate of a project (ADR-0052/0053): its live pages, or the previews of its drafts */
-const isSiteIsolate = (iso: IIsolateInstruction): boolean => iso.cacheId.startsWith(SITE_PREFIX) || iso.cacheId.startsWith(SITE_PREVIEW_PREFIX);
+const isSiteIsolate = (iso: ILineInstruction): boolean => iso.cacheId.startsWith(SITE_PREFIX) || iso.cacheId.startsWith(SITE_PREVIEW_PREFIX);
 /** the LIVE site: kept at the edge, granted the published content only */
-const isLiveSite = (iso: IIsolateInstruction): boolean => iso.cacheId.startsWith(SITE_PREFIX);
+const isLiveSite = (iso: ILineInstruction): boolean => iso.cacheId.startsWith(SITE_PREFIX);
 /** the engine a site isolate is composed with: `site:<engine>:<set>` */
 const engineOf = (cacheId: string): string => cacheId.split(':')[1] ?? '';
 /** a site's identity across its sets: `site:<engine>` — what it learned is kept under it */
@@ -229,7 +234,7 @@ class StoreResolver {
     private readonly host: string = PRIMARY_TILE_HOST,
   ) {}
 
-  locate(ref: IModuleRef): ILocated | null {
+  locate(ref: IArtifactRef): ILocated | null {
     // code is read from the CODE SOURCE the ref names (ADR-0070) — a key of the runner's own
     // registry: a source it does not hold resolves to nothing
     const source = ref.provider ?? this.host;
@@ -301,7 +306,7 @@ const shortTag = (tag: string): string => tag.replace(/W\/|"/g, '').split('+').m
  * What a target isolate may do with the stores its instruction names: a server action writes (where
  * the store allows it), everything else — an SSR render, a preview — reads.
  */
-const modeOfIsolate = (iso: IIsolateInstruction): StoreIntent => (iso.cacheId.startsWith('sa:') ? 'read-write' : 'read');
+const modeOfIsolate = (iso: ILineInstruction): StoreIntent => (iso.cacheId.startsWith('sa:') ? 'read-write' : 'read');
 
 /**
  * The target isolate's env: the instruction's data, plus a stub for every capability it names. The
@@ -310,7 +315,7 @@ const modeOfIsolate = (iso: IIsolateInstruction): StoreIntent => (iso.cacheId.st
  * worth — the provider from its own registry, the mode by the kind of isolate. The data cannot
  * raise a grant: it names a store, it does not say what the stub may do.
  */
-function grantedEnv(iso: IIsolateInstruction, registry: readonly IStoreConnector[], grant: TCapabilityGrant, actionGrants: readonly IStoreConnector[] = []): Record<string, unknown> {
+function grantedEnv(iso: ILineInstruction, registry: readonly IStoreConnector[], grant: TCapabilityGrant, actionGrants: readonly IStoreConnector[] = []): Record<string, unknown> {
   const data: Record<string, unknown> = { ...(iso.data ?? {}) };
   const mode = modeOfIsolate(iso);
   // what the host grants actions only reaches an action only — a site or a preview names it in vain
@@ -351,16 +356,16 @@ interface IGrants {
 const SERVER_MODULE_ID_RE = /^_ns_(.+?)_t_server_n_([A-Za-z0-9]+)_v_[A-Za-z0-9_]+$/;
 
 /** the secrets capability of a server action's isolate — none for any other isolate, or without a grant */
-function secretsEnv(iso: IIsolateInstruction, secrets: TSecretsGrant | null): Record<string, unknown> {
+function secretsEnv(iso: ILineInstruction, secrets: TSecretsGrant | null): Record<string, unknown> {
   if (!secrets || !iso.cacheId.startsWith('sa:')) return {};
   const module = SERVER_MODULE_ID_RE.exec(iso.cacheId.slice('sa:'.length));
   return module ? { SECRETS: secrets({ namespace: module[1], name: module[2] }) } : {};
 }
 
 /** the site with no catalog read yet: nothing composed, nothing linked */
-const EMPTY_SNAPSHOT: ICatalogSnapshot = { entities: [], catalog: {}, graph: graphOf({}) };
+const EMPTY_FTD: IFactoryTileDescriptor = { entities: [], catalog: {}, graph: graphOf({}) };
 
-export class RenderWorker {
+export class FactoryGate {
   private readonly fetchImpl: typeof fetch;
 
   // the serviceability registry: which content buckets this runner serves. Keys for private
@@ -376,13 +381,13 @@ export class RenderWorker {
 
   private readonly binaries = new Map<string, ArrayBuffer>();
 
-  // ETags of the two catalogs, per store — together the provider's generation (see epochFor)
-  private readonly catalogTags = new Map<string, string>();
+  // ETags of the two catalogs, per store — together the provider's generation (see tileGenerationFor)
+  private readonly descriptorTags = new Map<string, string>();
 
   // the generation as last asked, and when — reused within `epochTtlMs` (0: asked every request)
   private lastEpoch: { at: number; epoch: string } | null = null;
 
-  // the content generation marker's ETag as last seen, per selector (see generationFor)
+  // the content generation marker's ETag as last seen, per selector (see blueprintGenerationFor)
   private readonly generations = new Map<string, string>();
 
   // the isolates this runner composed, by name: a warm one is reached without fetching its code
@@ -404,10 +409,10 @@ export class RenderWorker {
   private readonly learned = new Map<string, Set<string>>();
 
   /** the public catalog parsed, per selector, for the code epoch it was read at */
-  private readonly siteCatalogs = new Map<string, { epoch: string; snap: ICatalogSnapshot }>();
+  private readonly siteTileDescriptors = new Map<string, { epoch: string; snap: IFactoryTileDescriptor }>();
 
   /** the project's roots, per selector, for the content generation they were read at */
-  private readonly siteRoots = new Map<string, { generation: string; roots: IRootsFile }>();
+  private readonly siteManifests = new Map<string, { generation: string; roots: IBlueprintManifest }>();
 
   /** the query parameters the project's pages do not see (its content config), per generation */
   private readonly siteIgnoredQuery = new Map<string, { generation: string; ignored: readonly string[] }>();
@@ -426,7 +431,7 @@ export class RenderWorker {
     // origin; without it the registry is derived by the single-origin formula
     private readonly explicitRegistry: readonly IStoreConnector[] | null = null,
     // the edge cache of live page renders (revision-keyed); null → every request renders
-    private readonly htmlCache: IResponseCache | null = null,
+    private readonly mosaicCache: IResponseCache | null = null,
     // WHOSE isolates these are: the Worker Loader caches isolates by name for the whole host, and
     // an isolate's env carries its project's store grants — two projects served by one host (the
     // platform's shared worker) must never share a name. '' for a host that serves one project.
@@ -444,14 +449,14 @@ export class RenderWorker {
   }
 
   /** the bindings-only construction: registry from PROVIDERS (JSON text) when the install names one */
-  static fromEnv(env: IRenderEnv, htmlCache: IResponseCache | null = null): RenderWorker {
+  static fromEnv(env: IRenderEnv, mosaicCache: IResponseCache | null = null): FactoryGate {
     let registry: IStoreConnector[] = [];
     if (env.PROVIDERS) {
       try {
         registry = parseStoreConnectors(JSON.parse(env.PROVIDERS));
       } catch { /* malformed env — same as no registry: the single-origin derivation applies */ }
     }
-    return new RenderWorker(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '', undefined, registry.length ? registry : null, htmlCache);
+    return new FactoryGate(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '', undefined, registry.length ? registry : null, mosaicCache);
   }
 
   /**
@@ -514,8 +519,8 @@ export class RenderWorker {
     // edge cache), the content's generation — what a kept answer of the live site is valid for
     const selector = withSlash(origin);
     const [epoch, generation] = await Promise.all([
-      timing.measure('epoch', () => this.epochFor(manager, sources)),
-      this.htmlCache ? timing.measure('generation', () => this.generationFor(manager, selector)) : Promise.resolve(null),
+      timing.measure('epoch', () => this.tileGenerationFor(manager, sources)),
+      this.mosaicCache ? timing.measure('generation', () => this.blueprintGenerationFor(manager, selector)) : Promise.resolve(null),
     ]);
     // which versions answered — what to compare with the store when an answer looks stale
     timing.add('versions', 0, `code=${shortTag(epoch)} content=${generation ? shortTag(generation) : 'none'}`);
@@ -532,11 +537,11 @@ export class RenderWorker {
     const address = `${this.scope}|${selector}:${epoch}:${preview ? 'preview' : 'live'}:${url.pathname}`;
     // the distributions this project disconnected — the platform's Worker says, per request
     const disabled = disabledDistributionsOf(request.headers);
-    let iso: IIsolateInstruction;
+    let iso: ILineInstruction;
     if (action) {
       // a module runs only when the site's catalogs name it, read from the source that holds it
-      const snap = await timing.measure('catalog', () => this.catalogFor(manager, registry, selector, epoch));
-      const instruction = actionInstruction(url.pathname, registry, disabled, this.actionGrants, snap);
+      const snap = await timing.measure('catalog', () => this.tileDescriptorFor(manager, registry, selector, epoch));
+      const instruction = actionLineInstruction(url.pathname, registry, disabled, this.actionGrants, snap);
       if (instruction instanceof Response) return instruction;
       iso = instruction;
     } else {
@@ -563,12 +568,12 @@ export class RenderWorker {
     // (the html pins every artifact by integrity: artifacts rebuilt under the same versioned
     // address would be refused by the browser against a page cached before the deploy)
     // no generation known (a store without the marker): nothing kept — a copy could not be told stale
-    const keyOf = (target: IIsolateInstruction) => (generation && CACHEABLE_ID_RE.test(target.cacheId)
+    const keyOf = (target: ILineInstruction) => (generation && CACHEABLE_ID_RE.test(target.cacheId)
       ? this.cacheKeyFor(request.method, url, target, epoch, generation)
       : null);
     const keptAt = async (key: Request | null): Promise<Response | null> => {
       if (!key) return null;
-      return (await timing.measure('cache', () => this.htmlCache!.match(key).catch(() => undefined))) ?? null;
+      return (await timing.measure('cache', () => this.mosaicCache!.match(key).catch(() => undefined))) ?? null;
     };
     let cacheKey = keyOf(iso);
     // the engine this request was HANDED to: the site of it renders the page whatever (hop = 1)
@@ -609,7 +614,7 @@ export class RenderWorker {
       await answer.body?.cancel();
       // the word is kept where this site's render would be: the next instance to see the address
       // learns its engine from the edge, without waking this site
-      if (cacheKey && isEngineId(word)) waitUntil(this.htmlCache!.put(cacheKey, handOverRecord(word)).catch(() => undefined));
+      if (cacheKey && isEngineId(word)) waitUntil(this.mosaicCache!.put(cacheKey, handOverRecord(word)).catch(() => undefined));
       const moved = await moveTo(word);
       if (moved) return moved;
       answer = await this.runLearning(iso, replay, { engine }, resolver, selector, epoch, registry, grants, timing);
@@ -628,7 +633,7 @@ export class RenderWorker {
       stored.headers.set(RENDER_CONTROL_HEADER, answer.headers.get('cache-control') ?? '');
       stored.headers.set('Cache-Control', CACHE_STORE_CONTROL);
       const key = cacheKey;
-      waitUntil(this.htmlCache!.put(key, stored).catch(() => undefined));
+      waitUntil(this.mosaicCache!.put(key, stored).catch(() => undefined));
     }
     return answer;
   }
@@ -640,7 +645,7 @@ export class RenderWorker {
    * Either way the request is replayed once in the grown composition (hop = 1).
    */
   private async runLearning(
-    iso: IIsolateInstruction,
+    iso: ILineInstruction,
     replay: (flags: { recomposed?: boolean; engine?: string | null }) => Request,
     flags: { engine?: string | null },
     resolver: StoreResolver,
@@ -652,7 +657,7 @@ export class RenderWorker {
   ): Promise<Response> {
     const learnedKey = isSiteIsolate(iso) ? `${this.scope}|${selector}:${epoch}:${siteOf(iso.cacheId)}` : null;
     const learnedNow = learnedKey ? await this.learnedModules(learnedKey, resolver, epoch, selector) : null;
-    const first = await this.runIsolate(iso, replay(flags), resolver, selector, epoch, registry, grants, learnedNow?.modules ?? null, timing, learnedNow?.key ?? null);
+    const first = await this.runLine(iso, replay(flags), resolver, selector, epoch, registry, grants, learnedNow?.modules ?? null, timing, learnedNow?.key ?? null);
     if (learnedKey && first.headers.has(RECOMPOSE_REFS_HEADER)) {
       let ids: string[];
       try {
@@ -666,7 +671,7 @@ export class RenderWorker {
       if (this.learned.size > ARTIFACT_LRU) this.learned.delete(this.learned.keys().next().value!);
       const grown = await this.learnedModules(learnedKey, resolver, epoch, selector);
       timing.add('recompose', 0, `learned=${grown?.ids.length ?? 0}`);
-      const second = await this.runIsolate(iso, replay({ ...flags, recomposed: true }), resolver, selector, epoch, registry, grants, grown?.modules ?? null, timing, grown?.key ?? null);
+      const second = await this.runLine(iso, replay({ ...flags, recomposed: true }), resolver, selector, epoch, registry, grants, grown?.modules ?? null, timing, grown?.key ?? null);
       if (second.headers.has(RECOMPOSE_REFS_HEADER) || second.headers.has(RECOMPOSE_HEADER)) {
         return text(502, 'mosetta runner: recompose hop limit (1) exceeded');
       }
@@ -686,7 +691,7 @@ export class RenderWorker {
     } catch (e) {
       return text(502, `mosetta runner: bad recompose payload (${msg(e)})`);
     }
-    const second = await this.runIsolate(iso, replay({ ...flags, recomposed: true }), resolver, selector, epoch, registry, grants, extra, timing);
+    const second = await this.runLine(iso, replay({ ...flags, recomposed: true }), resolver, selector, epoch, registry, grants, extra, timing);
     if (second.headers.has(RECOMPOSE_HEADER)) {
       return text(502, 'mosetta runner: recompose hop limit (1) exceeded');
     }
@@ -709,15 +714,15 @@ export class RenderWorker {
     engine: string | null,
     url: URL,
     disabled: readonly string[] = [],
-  ): Promise<IIsolateInstruction | Response> {
-    const [read, written] = await Promise.all([this.catalogFor(manager, registry, selector, epoch), this.rootsFor(manager, selector, generation)]);
-    const snap = read ?? EMPTY_SNAPSHOT;
+  ): Promise<ILineInstruction | Response> {
+    const [read, written] = await Promise.all([this.tileDescriptorFor(manager, registry, selector, epoch), this.blueprintManifestFor(manager, selector, generation)]);
+    const snap = read ?? EMPTY_FTD;
     if (!written) return text(503, 'mosetta runner: the content store did not answer — try again');
     // the pages' tools at their latest: the engine is the newest editor's, whatever root a page names
-    const roots = rootsAtLatestTools(written, snap.catalog);
-    const chosen = engine ?? defaultEngineOf(roots) ?? (preview ? await this.previewEngine(manager, url, snap.catalog) : null);
+    const roots = manifestAtLatestTools(written, snap.catalog);
+    const chosen = engine ?? defaultRootRendererOf(roots) ?? (preview ? await this.previewRootRenderer(manager, url, snap.catalog) : null);
     if (!chosen) return text(404, 'mosetta runner: nothing is published here');
-    return siteInstruction({ engine: chosen, preview, set: siteSet(roots, snap, chosen, disabled), registry, snap, disabled });
+    return siteLineInstruction({ engine: chosen, preview, set: siteLineSet(roots, snap, chosen, disabled), registry, snap, disabled });
   }
 
   /**
@@ -727,17 +732,17 @@ export class RenderWorker {
    * kept, so the next request reads again (a failure kept for the whole epoch made every page ship
    * without its boot scripts until the next deploy); with nothing read before — null.
    */
-  private async catalogFor(manager: StoreConnectors, registry: readonly IStoreConnector[], selector: string, epoch: string): Promise<ICatalogSnapshot | null> {
-    const kept = this.siteCatalogs.get(selector);
+  private async tileDescriptorFor(manager: StoreConnectors, registry: readonly IStoreConnector[], selector: string, epoch: string): Promise<IFactoryTileDescriptor | null> {
+    const kept = this.siteTileDescriptors.get(selector);
     if (kept && kept.epoch === epoch) return kept.snap;
-    const read = async (source: string, store: 'public-code' | 'private-code'): Promise<ICatalogEntity[] | null> => {
+    const read = async (source: string, store: 'public-code' | 'private-code'): Promise<ITileDescriptor[] | null> => {
       const handle = manager.pickIn(source, store, 'get');
       if (!handle) return [];
       try {
         const res = await handle.get('modules.json');
         if (res.ok) {
           const parsed: unknown = await res.json();
-          return Array.isArray(parsed) ? parsed as ICatalogEntity[] : null;
+          return Array.isArray(parsed) ? parsed as ITileDescriptor[] : null;
         }
         await res.body?.cancel();
         return res.status === 404 ? [] : null;
@@ -751,18 +756,18 @@ export class RenderWorker {
       return { key, public: pub, private: priv };
     }));
     if (parts.some((part) => part.public === null || part.private === null)) return kept?.snap ?? null;
-    const merged = mergeSources(parts.map((part) => ({ key: part.key, public: part.public!, private: part.private! })));
+    const merged = mergeTileHosts(parts.map((part) => ({ key: part.key, public: part.public!, private: part.private! })));
     for (const warning of merged.warnings) console.warn(`[mosetta runner] ${selector}: ${warning}`);
-    const catalog = catalogOf(merged.public.entities);
-    const snap: ICatalogSnapshot = {
+    const catalog = tileDescriptorsOf(merged.public.entities);
+    const snap: IFactoryTileDescriptor = {
       entities: merged.public.entities,
       catalog,
       graph: graphOf(catalog),
       sources: sources.map((key) => ({ key, publicBase: publicBaseOf(registry, key) })),
       privateTileHostOf: merged.private.tileHostOf,
     };
-    this.siteCatalogs.set(selector, { epoch, snap });
-    if (this.siteCatalogs.size > 8) this.siteCatalogs.delete(this.siteCatalogs.keys().next().value!);
+    this.siteTileDescriptors.set(selector, { epoch, snap });
+    if (this.siteTileDescriptors.size > 8) this.siteTileDescriptors.delete(this.siteTileDescriptors.keys().next().value!);
     return snap;
   }
 
@@ -771,23 +776,23 @@ export class RenderWorker {
    * anew). A store that FAILED is not "nothing published": the roots read before serve, nothing is
    * kept; with none read before — null (the request is answered 503, the next one reads again).
    */
-  private async rootsFor(manager: StoreConnectors, selector: string, generation: string | null): Promise<IRootsFile | null> {
-    const kept = this.siteRoots.get(selector);
+  private async blueprintManifestFor(manager: StoreConnectors, selector: string, generation: string | null): Promise<IBlueprintManifest | null> {
+    const kept = this.siteManifests.get(selector);
     if (generation && kept && kept.generation === generation) return kept.roots;
     const get = manager.pick('content', 'get');
     const list = manager.pick('content', 'list');
     if (!get || !list) return { v: 1, pages: {}, prefabs: {} };
-    let roots: IRootsFile;
+    let roots: IBlueprintManifest;
     try {
-      roots = await rootsOf({ get: (key) => get.get(key), list: (prefix) => list.list(prefix) });
+      roots = await blueprintManifestOf({ get: (key) => get.get(key), list: (prefix) => list.list(prefix) });
     } catch (e) {
-      if (!(e instanceof RootsUnreadable)) throw e;
+      if (!(e instanceof BlueprintManifestUnreadable)) throw e;
       console.warn(`[mosetta runner] roots unreadable (${e.message}) — ${kept ? 'the previous ones serve' : 'nothing to serve from'}`);
       return kept?.roots ?? null;
     }
     if (generation) {
-      this.siteRoots.set(selector, { generation, roots });
-      if (this.siteRoots.size > 8) this.siteRoots.delete(this.siteRoots.keys().next().value!);
+      this.siteManifests.set(selector, { generation, roots });
+      if (this.siteManifests.size > 8) this.siteManifests.delete(this.siteManifests.keys().next().value!);
     }
     return roots;
   }
@@ -824,7 +829,7 @@ export class RenderWorker {
   }
 
   /** the engine of a previewed draft's own root (a project with nothing published names none) */
-  private async previewEngine(manager: StoreConnectors, url: URL, catalog: TCatalog): Promise<string | null> {
+  private async previewRootRenderer(manager: StoreConnectors, url: URL, catalog: TTileDescriptors): Promise<string | null> {
     const target = parsePreviewToken(url.searchParams.get('previewToken') ?? '');
     const get = manager.pick('content', 'get');
     if (!target || !get) return null;
@@ -843,7 +848,7 @@ export class RenderWorker {
    * conditionally: its ETag, or null when the store keeps none (dev) or cannot be read — then no
    * answer is kept or reused.
    */
-  private async generationFor(manager: StoreConnectors, selector: string): Promise<string | null> {
+  private async blueprintGenerationFor(manager: StoreConnectors, selector: string): Promise<string | null> {
     const handle = manager.pick('content', 'conditionalGet');
     if (!handle) return null;
     const known = this.generations.get(selector) ?? null;
@@ -862,8 +867,8 @@ export class RenderWorker {
   // GET + a cache + a live-site cacheId → the key is the page's (normalized) address plus the
   // site's set, the code's epoch and the content's generation. A key carrying all three needs no
   // purge; the Cache API demands a GET request.
-  private cacheKeyFor(method: string, address: URL, iso: IIsolateInstruction, epoch: string, content: string | null): Request | null {
-    if (!this.htmlCache || method !== 'GET' || !CACHEABLE_ID_RE.test(iso.cacheId)) return null;
+  private cacheKeyFor(method: string, address: URL, iso: ILineInstruction, epoch: string, content: string | null): Request | null {
+    if (!this.mosaicCache || method !== 'GET' || !CACHEABLE_ID_RE.test(iso.cacheId)) return null;
     const url = new URL(address);
     url.searchParams.set(CACHE_KEY_PARAM, `${iso.cacheId}@${epoch}${content ? `@${content}` : ''}`);
     return new Request(url.toString(), { method: 'GET' });
@@ -890,7 +895,7 @@ export class RenderWorker {
     const known = this.learned.get(key);
     if (!known || known.size === 0) return null;
     const ids = [...known].sort();
-    const catalog = this.siteCatalogs.get(selector)?.snap.catalog ?? {};
+    const catalog = this.siteTileDescriptors.get(selector)?.snap.catalog ?? {};
     const codes = await Promise.all(ids.map(async (id) => {
       const { integrity, provider } = catalog[id] ?? {};
       const located = resolver.locate({ store: 'provider-public', path: artifactPath(id), ...(integrity ? { integrity } : {}), ...(provider ? { provider } : {}) });
@@ -951,44 +956,44 @@ export class RenderWorker {
    *   private ETag as it was — and a cached isolate or page would keep pinning the old bytes.
    * No ETag at all (the provider does not serve one) — the old fallback: a TTL bucket.
    */
-  private async epochFor(manager: StoreConnectors, sources: readonly string[]): Promise<string> {
+  private async tileGenerationFor(manager: StoreConnectors, sources: readonly string[]): Promise<string> {
     const now = Date.now();
     if (this.epochTtlMs > 0 && this.lastEpoch && now - this.lastEpoch.at < this.epochTtlMs) return this.lastEpoch.epoch;
-    const epoch = await this.askEpoch(manager, sources);
+    const epoch = await this.askTileGeneration(manager, sources);
     this.lastEpoch = { at: now, epoch };
     return epoch;
   }
 
   /** the code's epoch: the ETags of every source's catalogs (ADR-0070) — a release into any of them is a new one */
-  private async askEpoch(manager: StoreConnectors, sources: readonly string[]): Promise<string> {
+  private async askTileGeneration(manager: StoreConnectors, sources: readonly string[]): Promise<string> {
     const tags = await Promise.all(sources.flatMap((source) => [
-      this.catalogTag(manager, source, 'private-code'),
-      this.catalogTag(manager, source, 'public-code'),
+      this.descriptorTag(manager, source, 'private-code'),
+      this.descriptorTag(manager, source, 'public-code'),
     ]));
     if (tags.every((tag) => !tag)) return `t${Math.floor(Date.now() / 30_000)}`;
     return tags.map((tag) => tag ?? '').join('+');
   }
 
-  private async catalogTag(manager: StoreConnectors, source: string, store: 'private-code' | 'public-code'): Promise<string | null> {
+  private async descriptorTag(manager: StoreConnectors, source: string, store: 'private-code' | 'public-code'): Promise<string | null> {
     const handle = manager.pickIn(source, store, 'conditionalGet');
     if (!handle) return null;
     // keyed by where the catalog lies: two sources (or two sites' hosts) never share a tag
     const at = handle.urlFor('modules.json');
-    const known = this.catalogTags.get(at) ?? null;
+    const known = this.descriptorTags.get(at) ?? null;
     try {
       const res = await handle.conditionalGet('modules.json', known);
       if (res.status === 304 && known) return known;
       const tag = res.ok ? res.headers.get('ETag') : null;
       await res.body?.cancel();
-      if (tag) this.catalogTags.set(at, tag);
+      if (tag) this.descriptorTags.set(at, tag);
       return tag;
     } catch {
       return null; // provider unreachable — the caller falls back to the TTL bucket
     }
   }
 
-  private async runIsolate(
-    iso: IIsolateInstruction,
+  private async runLine(
+    iso: ILineInstruction,
     request: Request,
     resolver: StoreResolver,
     selector: string,
@@ -1106,7 +1111,7 @@ export class RenderWorker {
    * in parallel (an SSR closure names dozens): the delivery integrity check, then the set's assets.
    * A failure is the answer for the request — the first one in the instruction's order.
    */
-  private async compose(iso: IIsolateInstruction, resolver: StoreResolver, epoch: string): Promise<Record<string, TWorkerModule> | Response> {
+  private async compose(iso: ILineInstruction, resolver: StoreResolver, epoch: string): Promise<Record<string, TWorkerModule> | Response> {
     const fetched = await Promise.all(Object.entries(iso.modules).map(async ([name, ref]) => {
       const located = resolver.locate(ref);
       if (!located) return { name, ref, located: false as const, code: null, described: null };
@@ -1141,7 +1146,7 @@ export class RenderWorker {
 
   // Descriptor for a formula-shaped ref modules/<id>/<id>.js (co-located json). A missing
   // descriptor is not an error: a provider without a catalog composes as before, unchecked.
-  private async describe(ref: IModuleRef, resolver: StoreResolver, epoch: string): Promise<IPrivateDescriptor | null> {
+  private async describe(ref: IArtifactRef, resolver: StoreResolver, epoch: string): Promise<IPrivateDescriptor | null> {
     if (ref.store !== 'provider-private') return null;
     try {
       const m = MODULE_PATH_RE.exec(ref.path);
@@ -1215,8 +1220,8 @@ export class RenderWorker {
     }
     // the edge cache next: an artifact is immutable within its epoch, and a cold instance of the
     // Worker finds there what a neighbour fetched
-    const edgeKey = this.htmlCache ? new Request(`https://artifacts.mosetta.invalid/?key=${encodeURIComponent(`${this.scope}|${key}`)}`) : null;
-    const kept = edgeKey ? await this.htmlCache!.match(edgeKey).catch(() => undefined) : undefined;
+    const edgeKey = this.mosaicCache ? new Request(`https://artifacts.mosetta.invalid/?key=${encodeURIComponent(`${this.scope}|${key}`)}`) : null;
+    const kept = edgeKey ? await this.mosaicCache!.match(edgeKey).catch(() => undefined) : undefined;
     let code: string;
     if (kept) {
       code = await kept.text();
@@ -1232,7 +1237,7 @@ export class RenderWorker {
         return null;
       }
       // awaited: a put left running after the answer may be cut off with it
-      if (edgeKey) await this.htmlCache!.put(edgeKey, new Response(code, { headers: { 'cache-control': ARTIFACT_STORE_CONTROL } })).catch(() => undefined);
+      if (edgeKey) await this.mosaicCache!.put(edgeKey, new Response(code, { headers: { 'cache-control': ARTIFACT_STORE_CONTROL } })).catch(() => undefined);
     }
     this.artifacts.set(key, code);
     if (this.artifacts.size > ARTIFACT_LRU) this.artifacts.delete(this.artifacts.keys().next().value!);

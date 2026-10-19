@@ -21,16 +21,16 @@ import {
   unitsCacheSuffix,
 } from '../../content/src/units';
 import type { IUnitRef } from '../../content/src/units';
-import type { IModuleTreeNodeDoc } from '../../content/src/model';
+import type { IBlueprintNodeDoc } from '../../content/src/model';
 
-const node = (id: string, reference: string, children: IModuleTreeNodeDoc[] = [], extra: Partial<IModuleTreeNodeDoc> = {}): IModuleTreeNodeDoc => ({ id, reference, children, ...extra });
+const node = (id: string, reference: string, children: IBlueprintNodeDoc[] = [], extra: Partial<IBlueprintNodeDoc> = {}): IBlueprintNodeDoc => ({ id, reference, children, ...extra });
 const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
 const OUTLET = '_ns_mosetta-ui_t_component_n_outlet_v_0_0_1';
 const STACK = '_ns_mosetta-ui_t_component_n_stack_v_0_0_1';
 const BUTTON = '_ns_mosetta-ui_t_component_n_button_v_0_0_1';
 const FRAME = prefabReference('acme', 'blogFrame');
 
-const blogFrame = (): IModuleTreeNodeDoc => node('frameRoot', '_ns_app_t_component_n_main_v_1', [
+const blogFrame = (): IBlueprintNodeDoc => node('frameRoot', '_ns_app_t_component_n_main_v_1', [
   node('header', TEXT, [], { settings: { text: 'header' } }),
   node('wrap', STACK, [node('slot', OUTLET)]),
   node('footer', TEXT, [], { settings: { text: 'footer' } }),
@@ -127,7 +127,7 @@ describe('expandUnitsFrom: prefabs nested through an outlet', () => {
     const { doc: current } = await expandUnits(page, loadBoth);
     const next = node('home', '_ns_app_t_component_n_main_v_1', [node('site', THEME, [node('frame', FRAME, [node('body', TEXT), node('more', TEXT)])])]);
     const re = expandUnitsFrom(current, next);
-    const ids = (n: IModuleTreeNodeDoc): string[] => [n.id, ...(n.children ?? []).flatMap(ids)];
+    const ids = (n: IBlueprintNodeDoc): string[] => [n.id, ...(n.children ?? []).flatMap(ids)];
     expect(ids(re), 'no raw prefab node is left').not.toContain('frame');
     expect(ids(re)).toEqual(expect.arrayContaining(['site/wrap', 'site/out', 'frame/header', 'frame/slot', 'body', 'more']));
   });

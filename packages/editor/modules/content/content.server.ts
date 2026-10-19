@@ -15,7 +15,7 @@ import {
   IDistributionEntry,
   ILibraryPrefabEntry,
   IModuleDescriptor,
-  IModuleTreeNodeDoc,
+  IBlueprintNodeDoc,
   ILoadedContent,
   ILoadedDraft,
   IPageDoc,
@@ -153,7 +153,7 @@ class CatalogService {
 
 // ---- shared action machinery ----
 
-function collectNodeReferences(node: IModuleTreeNodeDoc, into: Set<string>): void {
+function collectNodeReferences(node: IBlueprintNodeDoc, into: Set<string>): void {
   into.add(node.reference);
   for (const child of node.children ?? []) collectNodeReferences(child, into);
 }

@@ -5,7 +5,7 @@
 import { cleanThemeSettings, themeVariable } from '@mosetta/core';
 import type { IStyleVariable, IThemeSettings, IThemeVariant } from '@mosetta/core';
 import { isOutletReference } from '@mosetta/content';
-import type { IModuleTreeNodeDoc } from '@mosetta/content';
+import type { IBlueprintNodeDoc } from '@mosetta/content';
 
 /** the editor view a theme is previewed under: the canvas's pick, never the reader's */
 export const themeViewName = (storageKey: string): string => `theme:${storageKey}`;
@@ -14,10 +14,10 @@ export interface IThemeView {
   readonly id: string;
 }
 
-type TTreeOf = (reference: string) => IModuleTreeNodeDoc | null;
+type TTreeOf = (reference: string) => IBlueprintNodeDoc | null;
 
 /** the nodes from the root down to the node's parent; empty when the node is not in the tree */
-function pathTo(root: IModuleTreeNodeDoc, id: string): IModuleTreeNodeDoc[] {
+function pathTo(root: IBlueprintNodeDoc, id: string): IBlueprintNodeDoc[] {
   if (root.id === id) return [];
   for (const child of root.children ?? []) {
     const below = pathTo(child, id);
@@ -27,8 +27,8 @@ function pathTo(root: IModuleTreeNodeDoc, id: string): IModuleTreeNodeDoc[] {
 }
 
 /** the themes a prefab wraps its outlet in, outermost first */
-function themesAroundOutlet(root: IModuleTreeNodeDoc): IThemeSettings[] {
-  const walk = (node: IModuleTreeNodeDoc, around: IThemeSettings[]): IThemeSettings[] | null => {
+function themesAroundOutlet(root: IBlueprintNodeDoc): IThemeSettings[] {
+  const walk = (node: IBlueprintNodeDoc, around: IThemeSettings[]): IThemeSettings[] | null => {
     if (isOutletReference(node.reference)) return around;
     const own = cleanThemeSettings(node.settings);
     const next = own ? [...around, own] : around;
@@ -42,7 +42,7 @@ function themesAroundOutlet(root: IModuleTreeNodeDoc): IThemeSettings[] {
 }
 
 /** every theme around the node, outermost first */
-export function themesAround(doc: IModuleTreeNodeDoc, nodeId: string, treeOf: TTreeOf): IThemeSettings[] {
+export function themesAround(doc: IBlueprintNodeDoc, nodeId: string, treeOf: TTreeOf): IThemeSettings[] {
   return pathTo(doc, nodeId).flatMap((node) => {
     const own = cleanThemeSettings(node.settings);
     const tree = treeOf(node.reference);

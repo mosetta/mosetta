@@ -2,9 +2,9 @@
 // any graph of the page names — unless the page's own rule says another.
 import { describe, expect, it } from 'vitest';
 import { alignPage, resolveRule, withLatestTools } from '../../server/src/versionAlignment';
-import { catalogOf, catalogSlice, collectBrowserBoot } from '../../server/src/scriptEntries';
+import { tileDescriptorsOf, mosaicTileSlice, collectBrowserBoot } from '../../server/src/scriptEntries';
 import { resolveClosure } from '../../server/src/router/closure';
-import { defaultEngineOf, rootsAtLatestTools } from '../../server/src/siteComposition';
+import { defaultRootRendererOf, manifestAtLatestTools } from '../../server/src/siteComposition';
 
 const pkg = (name: string, version: string) => `_ns_package_t_package_n_${name}_v_${version}`;
 const DI1 = pkg('a_mosetta_di', '0_0_1');
@@ -16,7 +16,7 @@ const BUTTON = '_ns_kit_t_component_n_button_v_0_0_1';
 const UPDATER = '_ns_mosetta-framework_t_component_n_updater_v_0_0_2';
 const ROOT = '_ns_mosetta-editor_t_component_n_page_v_0_0_1';
 
-const catalog = catalogOf([
+const catalog = tileDescriptorsOf([
   { id: ROOT, dependencies: [REACT1, DI1, REACT], integrity: 'sha-root' },
   { id: BUTTON, dependencies: [REACT1, DI1, REACT], integrity: 'sha-button' },
   { id: UPDATER, dependencies: [REACT2, DI2], integrity: 'sha-updater' },
@@ -49,7 +49,7 @@ describe('the framework on a page', () => {
     // the browser preloads and pins exactly that set
     const boot = collectBrowserBoot(view.doc, view.catalog);
     expect(boot.preloadPaths.map((l) => l.path).some((p) => p.includes('a_mosetta_di_v_0_0_1'))).toBe(false);
-    expect(Object.keys(catalogSlice(view.doc, view.catalog))).toContain(DI2);
+    expect(Object.keys(mosaicTileSlice(view.doc, view.catalog))).toContain(DI2);
     expect(catalog[BUTTON].dependencies, 'the catalog itself is not touched').toEqual([REACT1, DI1, REACT]);
   });
 
@@ -79,7 +79,7 @@ describe('the framework on a page', () => {
 });
 
 describe('tools are always their latest', () => {
-  const tools = catalogOf([
+  const tools = tileDescriptorsOf([
     { id: '_ns_mosetta-editor_t_distribution_n_mosetta-editor_v_0_0_1', reference: { type: 'distribution', namespace: 'mosetta-editor' }, internal: true },
     { id: '_ns_mosetta-editor_t_component_n_page_v_0_0_1', dependencies: [] },
     { id: '_ns_mosetta-editor_t_component_n_page_v_0_0_2', dependencies: [] },
@@ -104,9 +104,9 @@ describe('tools are always their latest', () => {
 
   it('the runner picks the site\'s engine by the root at its latest — the newest editor renders every page', () => {
     const roots = { v: 1 as const, pages: { home: { root: '_ns_mosetta-editor_t_component_n_page_v_0_0_1', refs: ['_ns_mosetta-editor_t_component_n_page_v_0_0_1', '_ns_kit_t_component_n_button_v_0_0_1'] } }, prefabs: {} };
-    const led = rootsAtLatestTools(roots, tools);
+    const led = manifestAtLatestTools(roots, tools);
     expect(led.pages.home.root).toBe('_ns_mosetta-editor_t_component_n_page_v_0_0_2');
     expect(led.pages.home.refs).toEqual(['_ns_mosetta-editor_t_component_n_page_v_0_0_2', '_ns_kit_t_component_n_button_v_0_0_1']);
-    expect(defaultEngineOf(led)).toBe('_ns_mosetta-editor_t_ssr_n_page_v_0_0_2');
+    expect(defaultRootRendererOf(led)).toBe('_ns_mosetta-editor_t_ssr_n_page_v_0_0_2');
   });
 });

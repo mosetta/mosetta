@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import type { IModuleTreeNode } from '@mosetta/core';
+import type { IBlueprintNode } from '@mosetta/core';
 import type { IEditorModule } from '../../react/src/utils/definers';
 
 const PACKAGES = path.resolve(__dirname, '../..');
@@ -24,14 +24,14 @@ const known = new Set(KITS.flatMap(({ dir, namespace }) => readdirSync(path.join
   .filter((name) => existsSync(path.join(PACKAGES, dir, 'modules', name, `${name}.component.tsx`)))
   .map((name) => `_ns_${namespace}_t_component_n_${name}_v_0_0_1`)));
 
-function walk(nodes: readonly IModuleTreeNode[], visit: (node: IModuleTreeNode) => void): void {
+function walk(nodes: readonly IBlueprintNode[], visit: (node: IBlueprintNode) => void): void {
   for (const node of nodes) {
     visit(node);
     walk(node.children ?? [], visit);
   }
 }
 
-function checkTree(where: string, nodes: readonly IModuleTreeNode[]): void {
+function checkTree(where: string, nodes: readonly IBlueprintNode[]): void {
   const ids = new Set<string>();
   walk(nodes, (node) => {
     expect(ids.has(node.id), `${where}: id ${node.id} once`).toBe(false);

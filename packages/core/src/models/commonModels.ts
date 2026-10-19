@@ -24,9 +24,9 @@ export interface IWithModuleReference {
   readonly reference: IModuleReference;
 }
 
-export interface IModuleTreeNode extends IWithId {
+export interface IBlueprintNode extends IWithId {
   readonly reference: string;
-  readonly children: IModuleTreeNode[];
+  readonly children: IBlueprintNode[];
   readonly slot?: string;
   /**
    * Node settings: seeded from defaultSettings() at
@@ -37,6 +37,6 @@ export interface IModuleTreeNode extends IWithId {
 }
 
 export interface IWithModuleTreeNode {
-  readonly moduleTreeNode: IModuleTreeNode;
+  readonly moduleTreeNode: IBlueprintNode;
 }
 

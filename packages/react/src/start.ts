@@ -12,7 +12,7 @@
 import { createElement, type FC } from 'react';
 import { hydrateRoot } from 'react-dom/client';
 import { start } from '@mosetta/runtime/bootstrap';
-import type { IModuleTreeNode } from '@mosetta/core';
+import type { IBlueprintNode } from '@mosetta/core';
 import type { IMountHandle, IMountOptions, IRootComponentModule, IRootComponentProps } from '@mosetta/react';
 import { DefaultRootComponent } from '@mosetta/react';
 
@@ -31,7 +31,7 @@ export function reactRoot(Component: FC<IRootComponentProps>): IRootComponentMod
   return {
     Component,
     mount(element: HTMLElement, options: IMountOptions): IMountHandle {
-      const app = (tree: IModuleTreeNode) => createElement(Component, { moduleTreeNode: tree, parentDi: options.parentDi, preview: options.preview });
+      const app = (tree: IBlueprintNode) => createElement(Component, { moduleTreeNode: tree, parentDi: options.parentDi, preview: options.preview });
       const root = hydrateRoot(element, app(options.tree));
       return {
         // the new tree travels as a prop; the root passes it to its page manager, which is what
@@ -75,5 +75,5 @@ export async function startAndMount(): Promise<void> {
   const mount = module.mount ?? reactRoot(module.Component).mount;
   // the boot envelope is a page tree with extras (catalog, host base, ssr stamp) — a superset of
   // what a mount needs
-  mount(boot.rootEl, { tree: boot.tree as unknown as IModuleTreeNode });
+  mount(boot.rootEl, { tree: boot.tree as unknown as IBlueprintNode });
 }

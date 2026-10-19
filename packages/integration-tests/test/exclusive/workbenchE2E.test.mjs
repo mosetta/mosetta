@@ -26,14 +26,14 @@ import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
 import { editorId, KIT_VERSION } from '../harness/editorVersion.mjs';
 import { withLatestTools } from '../../../server/src/versionAlignment';
-import { catalogOf } from '../../../server/src/scriptEntries';
+import { tileDescriptorsOf } from '../../../server/src/scriptEntries';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..', 'fixtures', 'editorapp');
 const distro = path.join(root, 'dist', 'public');
 
 /** the page as the server hands it over: its tools (the editor's root and shell) at their latest */
-const asServed = (page) => withLatestTools(page, catalogOf(JSON.parse(fs.readFileSync(path.join(distro, 'modules.json'), 'utf8'))));
+const asServed = (page) => withLatestTools(page, tileDescriptorsOf(JSON.parse(fs.readFileSync(path.join(distro, 'modules.json'), 'utf8'))));
 const require = createRequire(import.meta.url);
 const HEADING = '_ns_mosetta-ui_t_component_n_heading_v_0_0_3';
 const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_3';
