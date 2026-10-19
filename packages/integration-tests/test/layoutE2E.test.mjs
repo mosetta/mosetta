@@ -24,7 +24,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
 const require = createRequire(import.meta.url);
 
-const DOCK = '_ns_mosetta-ui_t_component_n_dock_v_0_0_3';
+const DOCK = '_ns_mosetta-ui_t_component_n_dock_v_0_0_4';
 
 describe('mosetta-ui dock e2e', () => {
   let distro = '';

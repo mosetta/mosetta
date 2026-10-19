@@ -1,5 +1,13 @@
 # @mosetta/framework
 
+## 0.0.7
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/react@0.0.7
+  - @mosetta/ui@0.0.7
+
 ## 0.0.6
 
 ### Patch Changes

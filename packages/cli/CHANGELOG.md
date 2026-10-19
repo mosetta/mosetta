@@ -1,5 +1,25 @@
 # @mosetta/cli
 
+## 0.0.7
+
+### Patch Changes
+
+- One vocabulary: code is tiles, content is blueprints, running requests is the factory, and a tile and a
+  blueprint made in the factory give a mosaic. A tile is a folder under `tiles/` (was `modules/`) whose
+  files are its sides, each defined with `define<Side>Side` — `defineComponentSide`, `defineEditorSide`,
+  `defineFallbackSide`, `defineRootComponentSide`, `defineServerSide`, `defineSsrSide` (were
+  `define…Module`); `useTile` (was `useModule`), `markInternalTile`, `BlueprintRoot`,
+  `BlueprintNodeRenderer`. `mosetta.json` names the tile `brand` (was `namespace`; a config that still
+  says `namespace` is refused with the word to use). The store connectors' package is `@mosetta/stores`
+  (was `@mosetta/provider`): `IStoreConnector`, `StoreConnectors`, `tileHostsOf`. The server's runner
+  is the factory gate (`@mosetta/server/factoryGate`, was `/runner`). Nothing on the wire moves: tile
+  ids keep `_ns_`, a build keeps `modules/<id>/`, stored JSON keeps its fields.
+- Updated dependencies
+  - @mosetta/runtime@0.0.7
+  - @mosetta/server@0.0.7
+  - @mosetta/build@0.0.7
+  - @mosetta/stores@0.0.7
+
 ## 0.0.6
 
 ### Patch Changes

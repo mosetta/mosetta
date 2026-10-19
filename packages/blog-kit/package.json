@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/blog-kit",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "license": "MIT",
   "description": "mosetta-blog distributive: the blocks a blog needs beyond the ui-kit — an article list fed by the server, a slider of images, an external script tag for the site's analytics.",
   "repository": {

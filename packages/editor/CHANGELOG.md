@@ -1,5 +1,11 @@
 # @mosetta/editor
 
+## 0.0.26
+
+- Built with the framework 0.0.7 and its vocabulary (tiles, blueprints, the factory, mosaics): the
+  editor's own tiles live under `tiles/` and are defined with `define<Side>Side`. Nothing the editor
+  shows changed.
+
 ## 0.0.25
 
 - Built with the framework 0.0.6: a page's code may come from several sources — the site's renderer

@@ -1,5 +1,10 @@
 # @mosetta/blog-kit
 
+## 0.0.3
+
+- Built with the framework 0.0.7 and its vocabulary: the blocks are tiles under `tiles/`, their sides
+  defined with `defineComponentSide` and `defineEditorSide`. Nothing a page shows changed.
+
 ## 0.0.2
 
 - Every block describes its settings (`<name>.settings.ts`): what each setting does and which values

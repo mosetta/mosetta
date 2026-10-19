@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/server",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "license": "MIT",
   "description": "mosetta render runtime: the thin runner, page routing, server rendering of modules in isolates and the development worker. Runs in workerd; consumed as TS source.",
   "type": "module",
