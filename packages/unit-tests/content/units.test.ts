@@ -179,6 +179,18 @@ describe('loaders', () => {
     expect(await loadPrefab({ namespace: 'mosetta-editor', name: 'gone' })).toBeNull();
   });
 
+  it('a library\'s prefab lies with its code: the base of the source holding its namespace', async () => {
+    const asked: string[] = [];
+    const fakeFetch = ((url: string) => {
+      asked.push(url);
+      return Promise.resolve(new Response(JSON.stringify({ root: blogFrame() })));
+    }) as unknown as typeof fetch;
+    const loadPrefab = prefabLoader((ns) => (ns === 'acme' ? 'https://code.example/projects/p1/shop/' : 'https://code.example/'), fakeFetch);
+    await loadPrefab({ namespace: 'acme', name: 'blogFrame' });
+    await loadPrefab({ namespace: 'mosetta-editor', name: 'workbench' });
+    expect(asked).toEqual(['https://code.example/projects/p1/shop/prefabs/acme/blogFrame.json', 'https://code.example/prefabs/mosetta-editor/workbench.json']);
+  });
+
   it('the project\'s own prefab: its live revision from the content store, a tree like a page\'s', async () => {
     const store: Record<string, unknown> = {
       'prefabs/cta/prefab.json': { live: 2, versions: { 1: 'archived', 2: 'published' } },

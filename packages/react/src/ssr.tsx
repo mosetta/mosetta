@@ -52,6 +52,8 @@ function headTagsElement(request: IShellRequest) {
 function shellElement(request: IShellRequest) {
   const { envelope, boot, preview } = request;
   const base = envelope.hostBase;
+  // a link of another code source is absolute already (ADR-0070); the host's are under its base
+  const bootUrlOf = (at: string, path: string): string => (/^[a-z][a-z0-9+.-]*:/i.test(path) ? path : `${at}${path}`);
   // the page's own words in the head (react escapes them): the title a tab and a search result
   // show, the description a result shows under it; the rest of the head is the SEO feature's
   const meta = (envelope as { meta?: { title?: unknown; description?: unknown } }).meta;
@@ -86,11 +88,11 @@ function shellElement(request: IShellRequest) {
       // the declared browser closure: warm the whole artifact wave during parsing (systemjs loads
       // via script injection → classic-script destination, `as="script"`)…
       // SRI: cross-origin integrity requires CORS → crossorigin=anonymous
-      ...boot.preloadPaths.map((l) => createElement('link', { rel: 'preload', as: 'script', href: `${base}${l.path}`, ...(l.integrity ? { integrity: l.integrity, crossOrigin: 'anonymous' } : {}) })),
+      ...boot.preloadPaths.map((l) => createElement('link', { rel: 'preload', as: 'script', href: bootUrlOf(base, l.path), ...(l.integrity ? { integrity: l.integrity, crossOrigin: 'anonymous' } : {}) })),
       // …and the css of EVERY styled non-lazy tree module — client-rendered parts included; fetched
       // with CORS, hash or not, so the copy the browser keeps carries the CDN's CORS headers and a
       // later CORS read of the same file is answered from it
-      ...boot.stylePaths.map((l) => createElement('link', { rel: 'stylesheet', href: `${base}${l.path}`, crossOrigin: 'anonymous', ...(l.integrity ? { integrity: l.integrity } : {}) })),
+      ...boot.stylePaths.map((l) => createElement('link', { rel: 'stylesheet', href: bootUrlOf(base, l.path), crossOrigin: 'anonymous', ...(l.integrity ? { integrity: l.integrity } : {}) })),
       headTagsElement(request),
       // the flag must exist BEFORE any boot script runs — ModuleTreeRoot reads it to wrap the tree
       // in ProvidePreview (the whole iframe realm is a preview)

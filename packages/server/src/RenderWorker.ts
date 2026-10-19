@@ -16,6 +16,7 @@ import { artifactPath, closureHash, ssrFullIdOf } from './router/closure';
 import { ACTION_ROUTE_PREFIX, actionInstruction, CACHE_KEY_PARAM, defaultEngineOf, disabledDistributionsOf, normalizedSiteUrl, rootsAtLatestTools, rootsOf, RootsUnreadable, SITE_PREFIX, SITE_PREVIEW_PREFIX, siteInstruction, siteSet } from './siteComposition';
 import { toolLeadOf } from './versionAlignment';
 import type { ICatalogSnapshot } from './siteComposition';
+import { mergeSources } from './codeSources';
 
 // the header a host names a project's disconnected distributions in (ADR-0059) — read per request
 export { DISABLED_DISTRIBUTIONS_HEADER } from './siteComposition';
@@ -29,10 +30,13 @@ import { parseTar } from '@mosetta/tar';
 import { SESSION_COOKIE } from '@mosetta/server-action/core';
 import {
   actionGrantIndexOf,
+  codeSourcesOf,
   effectiveMode,
+  HOST_SOURCE,
   parseProviders,
   ProviderManager,
   providersFromSingleOrigin,
+  publicBaseOf,
   registryIndexOf,
   StoreCapabilityCore,
 } from '@mosetta/provider';
@@ -221,16 +225,16 @@ class StoreResolver {
     private readonly manager: ProviderManager,
     private readonly stores: IRouterStores,
     private readonly fetchImpl: typeof fetch,
+    // the site's host code source: a ref that names none is its
+    private readonly host: string = HOST_SOURCE,
   ) {}
 
   locate(ref: IModuleRef): ILocated | null {
-    // a provider's identity is its publicBase (the model carries no origin concept); v1 registry
-    // holds the single selected origin — a foreign identity resolves to nothing
-    const provider = ref.provider
-      ? this.stores.providers.find((p) => p.publicBase === ref.provider)
-      : this.stores.providers[0];
+    // code is read from the CODE SOURCE the ref names (ADR-0070) — a key of the runner's own
+    // registry: a source it does not hold resolves to nothing
+    const source = ref.provider ?? this.host;
     const viaHandle = (store: 'public-code' | 'private-code'): ILocated | null => {
-      const handle = provider ? this.manager.pick(store, 'get') : null;
+      const handle = this.manager.pickIn(source, store, 'get');
       if (!handle) return null;
       const integrity = ref.integrity ? { integrity: ref.integrity } : {};
       // a web store (a CDN) is read at the address the BROWSER reads — content-addressed by the
@@ -352,6 +356,9 @@ function secretsEnv(iso: IIsolateInstruction, secrets: TSecretsGrant | null): Re
   const module = SERVER_MODULE_ID_RE.exec(iso.cacheId.slice('sa:'.length));
   return module ? { SECRETS: secrets({ namespace: module[1], name: module[2] }) } : {};
 }
+
+/** the site with no catalog read yet: nothing composed, nothing linked */
+const EMPTY_SNAPSHOT: ICatalogSnapshot = { entities: [], catalog: {}, graph: graphOf({}) };
 
 export class RenderWorker {
   private readonly fetchImpl: typeof fetch;
@@ -496,7 +503,9 @@ export class RenderWorker {
       ? this.explicitRegistry
       : providersFromSingleOrigin(origin);
     const manager = new ProviderManager(registry, this.fetchImpl);
-    const resolver = new StoreResolver(manager, stores, this.fetchImpl);
+    // the site's code sources (ADR-0070): the host first, then the rest — catalogs of every one
+    const sources = codeSourcesOf(registry);
+    const resolver = new StoreResolver(manager, stores, this.fetchImpl, sources[0] ?? HOST_SOURCE);
 
     if (!this.loader) return text(501, 'mosetta runner: no Worker Loader binding (LOADER)');
 
@@ -505,7 +514,7 @@ export class RenderWorker {
     // edge cache), the content's generation — what a kept answer of the live site is valid for
     const selector = withSlash(origin);
     const [epoch, generation] = await Promise.all([
-      timing.measure('epoch', () => this.epochFor(manager)),
+      timing.measure('epoch', () => this.epochFor(manager, sources)),
       this.htmlCache ? timing.measure('generation', () => this.generationFor(manager, selector)) : Promise.resolve(null),
     ]);
     // which versions answered — what to compare with the store when an answer looks stale
@@ -525,7 +534,9 @@ export class RenderWorker {
     const disabled = disabledDistributionsOf(request.headers);
     let iso: IIsolateInstruction;
     if (action) {
-      const instruction = actionInstruction(url.pathname, registry, disabled, this.actionGrants);
+      // a module runs only when the site's catalogs name it, read from the source that holds it
+      const snap = await timing.measure('catalog', () => this.catalogFor(manager, registry, selector, epoch));
+      const instruction = actionInstruction(url.pathname, registry, disabled, this.actionGrants, snap);
       if (instruction instanceof Response) return instruction;
       iso = instruction;
     } else {
@@ -699,7 +710,8 @@ export class RenderWorker {
     url: URL,
     disabled: readonly string[] = [],
   ): Promise<IIsolateInstruction | Response> {
-    const [snap, written] = await Promise.all([this.catalogFor(manager, selector, epoch), this.rootsFor(manager, selector, generation)]);
+    const [read, written] = await Promise.all([this.catalogFor(manager, registry, selector, epoch), this.rootsFor(manager, selector, generation)]);
+    const snap = read ?? EMPTY_SNAPSHOT;
     if (!written) return text(503, 'mosetta runner: the content store did not answer — try again');
     // the pages' tools at their latest: the engine is the newest editor's, whatever root a page names
     const roots = rootsAtLatestTools(written, snap.catalog);
@@ -708,32 +720,47 @@ export class RenderWorker {
     return siteInstruction({ engine: chosen, preview, set: siteSet(roots, snap, chosen, disabled), registry, snap, disabled });
   }
 
-  /** the public catalog, parsed once per code epoch: the site's set and its isolate's slices */
-  private async catalogFor(manager: ProviderManager, selector: string, epoch: string): Promise<ICatalogSnapshot> {
+  /**
+   * The site's catalogs, read once per code epoch: every code source's public and private one,
+   * merged (ADR-0070 — a namespace is one source's, a package the first source's that has it).
+   * A store that FAILED is not "there is no catalog": what was read before serves, and nothing is
+   * kept, so the next request reads again (a failure kept for the whole epoch made every page ship
+   * without its boot scripts until the next deploy); with nothing read before — null.
+   */
+  private async catalogFor(manager: ProviderManager, registry: readonly IProvider[], selector: string, epoch: string): Promise<ICatalogSnapshot | null> {
     const kept = this.siteCatalogs.get(selector);
     if (kept && kept.epoch === epoch) return kept.snap;
-    // null — the store FAILED (not "there is no catalog"): what was read before serves, and
-    // nothing is kept, so the next request reads again. A failure kept for the whole epoch made
-    // every page ship without its boot scripts until the next deploy
-    let entities: ICatalogEntity[] | null = null;
-    const handle = manager.pick('public-code', 'get');
-    try {
-      const res = handle ? await handle.get('modules.json') : null;
-      if (!res) {
-        entities = [];
-      } else if (res.ok) {
-        const parsed: unknown = await res.json();
-        entities = Array.isArray(parsed) ? parsed as ICatalogEntity[] : null;
-      } else {
+    const read = async (source: string, store: 'public-code' | 'private-code'): Promise<ICatalogEntity[] | null> => {
+      const handle = manager.pickIn(source, store, 'get');
+      if (!handle) return [];
+      try {
+        const res = await handle.get('modules.json');
+        if (res.ok) {
+          const parsed: unknown = await res.json();
+          return Array.isArray(parsed) ? parsed as ICatalogEntity[] : null;
+        }
         await res.body?.cancel();
-        entities = res.status === 404 ? [] : null;
+        return res.status === 404 ? [] : null;
+      } catch {
+        return null;
       }
-    } catch {
-      entities = null;
-    }
-    if (entities === null) return kept?.snap ?? { entities: [], catalog: {}, graph: graphOf({}) };
-    const catalog = catalogOf(entities);
-    const snap: ICatalogSnapshot = { entities, catalog, graph: graphOf(catalog) };
+    };
+    const sources = codeSourcesOf(registry);
+    const parts = await Promise.all(sources.map(async (key) => {
+      const [pub, priv] = await Promise.all([read(key, 'public-code'), read(key, 'private-code')]);
+      return { key, public: pub, private: priv };
+    }));
+    if (parts.some((part) => part.public === null || part.private === null)) return kept?.snap ?? null;
+    const merged = mergeSources(parts.map((part) => ({ key: part.key, public: part.public!, private: part.private! })));
+    for (const warning of merged.warnings) console.warn(`[mosetta runner] ${selector}: ${warning}`);
+    const catalog = catalogOf(merged.public.entities);
+    const snap: ICatalogSnapshot = {
+      entities: merged.public.entities,
+      catalog,
+      graph: graphOf(catalog),
+      sources: sources.map((key) => ({ key, publicBase: publicBaseOf(registry, key) })),
+      privateSourceOf: merged.private.sourceOf,
+    };
     this.siteCatalogs.set(selector, { epoch, snap });
     if (this.siteCatalogs.size > 8) this.siteCatalogs.delete(this.siteCatalogs.keys().next().value!);
     return snap;
@@ -865,8 +892,8 @@ export class RenderWorker {
     const ids = [...known].sort();
     const catalog = this.siteCatalogs.get(selector)?.snap.catalog ?? {};
     const codes = await Promise.all(ids.map(async (id) => {
-      const integrity = catalog[id]?.integrity;
-      const located = resolver.locate({ store: 'provider-public', path: artifactPath(id), ...(integrity ? { integrity } : {}) });
+      const { integrity, provider } = catalog[id] ?? {};
+      const located = resolver.locate({ store: 'provider-public', path: artifactPath(id), ...(integrity ? { integrity } : {}), ...(provider ? { provider } : {}) });
       return located ? this.artifact(located, epoch) : null;
     }));
     const modules: Record<string, TWorkerModule> = {};
@@ -924,33 +951,36 @@ export class RenderWorker {
    *   private ETag as it was — and a cached isolate or page would keep pinning the old bytes.
    * No ETag at all (the provider does not serve one) — the old fallback: a TTL bucket.
    */
-  private async epochFor(manager: ProviderManager): Promise<string> {
+  private async epochFor(manager: ProviderManager, sources: readonly string[]): Promise<string> {
     const now = Date.now();
     if (this.epochTtlMs > 0 && this.lastEpoch && now - this.lastEpoch.at < this.epochTtlMs) return this.lastEpoch.epoch;
-    const epoch = await this.askEpoch(manager);
+    const epoch = await this.askEpoch(manager, sources);
     this.lastEpoch = { at: now, epoch };
     return epoch;
   }
 
-  private async askEpoch(manager: ProviderManager): Promise<string> {
-    const [priv, pub] = await Promise.all([
-      this.catalogTag(manager, 'private-code'),
-      this.catalogTag(manager, 'public-code'),
-    ]);
-    if (!priv && !pub) return `t${Math.floor(Date.now() / 30_000)}`;
-    return pub ? `${priv ?? ''}+${pub}` : priv!;
+  /** the code's epoch: the ETags of every source's catalogs (ADR-0070) — a release into any of them is a new one */
+  private async askEpoch(manager: ProviderManager, sources: readonly string[]): Promise<string> {
+    const tags = await Promise.all(sources.flatMap((source) => [
+      this.catalogTag(manager, source, 'private-code'),
+      this.catalogTag(manager, source, 'public-code'),
+    ]));
+    if (tags.every((tag) => !tag)) return `t${Math.floor(Date.now() / 30_000)}`;
+    return tags.map((tag) => tag ?? '').join('+');
   }
 
-  private async catalogTag(manager: ProviderManager, store: 'private-code' | 'public-code'): Promise<string | null> {
-    const handle = manager.pick(store, 'conditionalGet');
+  private async catalogTag(manager: ProviderManager, source: string, store: 'private-code' | 'public-code'): Promise<string | null> {
+    const handle = manager.pickIn(source, store, 'conditionalGet');
     if (!handle) return null;
-    const known = this.catalogTags.get(store) ?? null;
+    // keyed by where the catalog lies: two sources (or two sites' hosts) never share a tag
+    const at = handle.urlFor('modules.json');
+    const known = this.catalogTags.get(at) ?? null;
     try {
       const res = await handle.conditionalGet('modules.json', known);
       if (res.status === 304 && known) return known;
       const tag = res.ok ? res.headers.get('ETag') : null;
       await res.body?.cancel();
-      if (tag) this.catalogTags.set(store, tag);
+      if (tag) this.catalogTags.set(at, tag);
       return tag;
     } catch {
       return null; // provider unreachable — the caller falls back to the TTL bucket
@@ -1102,7 +1132,7 @@ export class RenderWorker {
         if (described.integrity && (await sriOf(code)) !== described.integrity) {
           return errorJson(502, { code: 'INTEGRITY_MISMATCH', name, id: described.id });
         }
-        const missing = await this.composeAssets(modules, described, resolver, epoch);
+        const missing = await this.composeAssets(modules, described, resolver, epoch, ref.provider);
         if (missing) return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name: missing, store: ref.store });
       }
     }
@@ -1116,7 +1146,7 @@ export class RenderWorker {
     try {
       const m = MODULE_PATH_RE.exec(ref.path);
       if (m) {
-        const located = resolver.locate({ store: 'provider-private', path: `modules/${m[1]}/${m[1]}.json` });
+        const located = resolver.locate({ store: 'provider-private', path: `modules/${m[1]}/${m[1]}.json`, ...(ref.provider ? { provider: ref.provider } : {}) });
         const raw = located ? await this.artifact(located, epoch) : null;
         return raw === null ? null : asDescriptor(JSON.parse(raw));
       }
@@ -1132,11 +1162,13 @@ export class RenderWorker {
     described: IPrivateDescriptor,
     resolver: StoreResolver,
     epoch: string,
+    // the code source the module was read from: its assets are beside it
+    provider?: string,
   ): Promise<string | null> {
     for (const asset of described.assets ?? []) {
       if (!asset.endsWith('.wasm')) continue;
       if (modules[asset] !== undefined) continue; // an explicit instruction name wins
-      const located = resolver.locate({ store: 'provider-private', path: `modules/${described.id}/${asset}` });
+      const located = resolver.locate({ store: 'provider-private', path: `modules/${described.id}/${asset}`, ...(provider ? { provider } : {}) });
       const bytes = located ? await this.artifactBytes(located, epoch) : null;
       if (!bytes) return `${described.id}/${asset}`;
       modules[asset] = { wasm: bytes };

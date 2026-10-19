@@ -44,8 +44,11 @@ export class MiniSystem {
     private readonly base: string,
     versionsConfig: unknown,
     private readonly substitutions: Map<string, TNamespace>,
+    // the base of the code source an entity lives with, when not the host's (ADR-0070): its key —
+    // the client's url — is that source's, as the browser reads it
+    private readonly baseOf: (id: string) => string | undefined = () => undefined,
   ) {
-    this.resolver = createResolver({ base, config: versionsConfig, warn: () => {} });
+    this.resolver = createResolver({ base, config: versionsConfig, warn: () => {}, baseOf });
     for (const [spec, ns] of substitutions) this.namespaces.set(`${SUB_PREFIX}${spec}`, ns);
   }
 
@@ -70,7 +73,7 @@ export class MiniSystem {
     if (parsed && this.substitutions.has(parsed.normSpecifier)) return `${SUB_PREFIX}${parsed.normSpecifier}`;
     const dep = this.resolver.resolveUrl(id, parentUrl);
     if (dep) return dep;
-    if (id.startsWith('_ns_')) return `${this.base}modules/${id}/${id}.js`;
+    if (id.startsWith('_ns_')) return `${this.baseOf(id) ?? this.base}modules/${id}/${id}.js`;
     return id;
   }
 

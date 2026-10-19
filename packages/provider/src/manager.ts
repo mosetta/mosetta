@@ -1,5 +1,6 @@
 import { ProviderHandle } from './handle';
 import { opsOf } from './model';
+import { sourceOf } from './sources';
 import type { IProvider, ProviderOp, StoreKind } from './model';
 
 /**
@@ -19,6 +20,12 @@ export class ProviderManager {
   /** the store's first provider with ALL required operations; none — null (not an error) */
   pick(store: StoreKind, ...need: ProviderOp[]): ProviderHandle | null {
     const hit = this.providers.find((p) => p.store === store && need.every((op) => opsOf(p).has(op)));
+    return hit ? new ProviderHandle(hit, this.fetchImpl) : null;
+  }
+
+  /** the same, among the stores of one code source (`sourceOf`) */
+  pickIn(source: string, store: StoreKind, ...need: ProviderOp[]): ProviderHandle | null {
+    const hit = this.providers.find((p) => sourceOf(p) === source && p.store === store && need.every((op) => opsOf(p).has(op)));
     return hit ? new ProviderHandle(hit, this.fetchImpl) : null;
   }
 }

@@ -14,6 +14,8 @@ export interface IResolverOptions {
   warn?: (message: string) => void;
   /** the artifact's integrity when known — the url is then content-addressed (`?v=`) */
   integrityOf?: (id: string) => string | undefined;
+  /** the base of the code source the catalog places the id with; undefined — the default rules */
+  baseOf?: (id: string) => string | undefined;
 }
 
 export function createResolver(opts?: IResolverOptions): IRuntimeResolver;

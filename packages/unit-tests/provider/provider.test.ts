@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import {
   clientProjection,
   clientSafe,
+  codeSourcesOf,
+  HOST_SOURCE,
   opsOf,
   parseProviders,
   ProviderManager,
@@ -182,6 +184,34 @@ describe('publicBaseOf: the browser-reachable public-code base', () => {
     expect(publicBaseOf([s3('public-code'), web('public-code', 'http://cdn/')])).toBe('http://cdn/');
     expect(publicBaseOf([s3('public-code')])).toBe('https://s3.example.com/public-code/');
     expect(publicBaseOf([s3('content')])).toBe('');
+  });
+});
+
+describe('code sources: stores of one key are one source, the first is the host', () => {
+  const shop = (store: IProvider['store'], url: string): IProvider => ({ ...web(store, url), source: 'project/p1/shop' });
+  const registry = [web('content', 'http://content/'), web('public-code', 'http://host/'), s3('private-code'), shop('public-code', 'http://shop/'), shop('private-code', 'http://shop-private/')];
+
+  it('codeSourcesOf: code stores in order, unique; a store that names none is the host', () => {
+    expect(codeSourcesOf(registry)).toEqual([HOST_SOURCE, 'project/p1/shop']);
+    expect(codeSourcesOf([shop('public-code', 'http://shop/'), web('public-code', 'http://host/')]), 'the first is the host, whatever its key').toEqual(['project/p1/shop', HOST_SOURCE]);
+  });
+
+  it('publicBaseOf: the host by default, a named source on request', () => {
+    expect(publicBaseOf(registry)).toBe('http://host/');
+    expect(publicBaseOf(registry, 'project/p1/shop')).toBe('http://shop/');
+    expect(publicBaseOf(registry, 'nobody')).toBe('');
+  });
+
+  it('pickIn: one source only — another source\'s store is never taken', () => {
+    const manager = new ProviderManager(registry);
+    expect(manager.pickIn('project/p1/shop', 'private-code', 'get')?.urlFor('x')).toBe('http://shop-private/x');
+    expect(manager.pickIn(HOST_SOURCE, 'private-code', 'get')?.urlFor('x')).toBe('https://s3.example.com/private-code/x');
+    expect(manager.pickIn('nobody', 'private-code', 'get')).toBeNull();
+  });
+
+  it('parseProviders: a source key travels; a malformed one drops the store whole', () => {
+    const parsed = parseProviders([shop('public-code', 'http://shop/'), { ...web('public-code'), source: '../escape' }, { ...web('public-code'), source: 7 }]);
+    expect(parsed).toEqual([shop('public-code', 'http://shop/')]);
   });
 });
 

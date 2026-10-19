@@ -1,8 +1,9 @@
 // The runner composes the isolate set FROM THE PRIVATE CATALOG —
 // the descriptor next to the monolith gives delivery-integrity checking (SRI) and the asset list;
-// wasm assets travel as declared modules (runtime compilation is forbidden in workerd). A provider
-// WITHOUT a catalog composes as before — the descriptor is optional. Private monoliths are
-// reached through the server-action route (the runner dispatches by path — ADR-0053).
+// wasm assets travel as declared modules (runtime compilation is forbidden in workerd). The catalog
+// is also what may run at all: a server module it does not name is not the site's, and a site whose
+// catalog was never read runs none. Private monoliths are reached through the server-action route
+// (the runner dispatches by path).
 import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
@@ -30,6 +31,7 @@ const state = { aggregate: null };
 const descriptors = () => ({
   [ID]: { id: ID, reference: {}, assets: ['add.wasm', `${ID}.js.map`], dependencies: [], integrity: sri(monolith) },
   [BAD]: { id: BAD, reference: {}, assets: [], dependencies: [], integrity: 'sha256-DEADBEEF' },
+  [GREEDY]: { id: GREEDY, reference: {}, assets: [], dependencies: [] },
 });
 const aggregate = () => JSON.stringify(Object.values(descriptors()));
 
@@ -48,6 +50,8 @@ export default {
 describe('runner composition from the private catalog', () => {
   let server = null;
   let worker = null;
+  let RenderWorker = null;
+  let origin = '';
   const composed = []; // interception of compositions: what exactly the runner handed to the Worker Loader
 
   const call = (p) => worker.fetch(new Request(`http://render:3000${p}`));
@@ -57,7 +61,7 @@ describe('runner composition from the private catalog', () => {
       entryPoints: [path.resolve(here, '..', '..', 'server', 'src', 'RenderWorker.ts')],
       bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'silent',
     });
-    const { RenderWorker } = await importCode(bundled.outputFiles[0].text);
+    ({ RenderWorker } = await importCode(bundled.outputFiles[0].text));
 
     server = http.createServer((req, res) => {
       const p = new URL(req.url, 'http://x').pathname;
@@ -79,7 +83,7 @@ describe('runner composition from the private catalog', () => {
       res.writeHead(404).end('nope');
     });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
-    const origin = `http://127.0.0.1:${server.address().port}/`;
+    origin = `http://127.0.0.1:${server.address().port}/`;
 
     const inner = fakeWorkerLoader();
     const loader = {
@@ -116,11 +120,22 @@ describe('runner composition from the private catalog', () => {
     expect(composed.some((c) => c.name.includes(`:sa:${BAD}`)), 'the corrupted monolith was not composed').toBe(false);
   });
 
-  it('treats the catalog as optional: without it — the old composition, no checks', async () => {
-    // emulate absence: serve a broken aggregate — describe() must back off silently
+  it('runs only what the catalog names: a module merely lying in the store is not found', async () => {
+    const stray = '_ns_x_t_server_n_stray_v_1';
+    const res = await call(`/api/server-action/${stray}/run`);
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toEqual({ code: 'ARTIFACT_NOT_FOUND', name: stray });
+  });
+
+  it('a catalog that cannot be read: the one read before serves; never read — nothing runs (503)', async () => {
+    // a broken aggregate (a new generation that does not parse)
     state.aggregate = '404-emulate';
     const res = await call(`/api/server-action/${ID}/run`);
-    expect(await res.text(), 'a broken/missing catalog does not block composition').toBe('ok-with-assets');
+    expect(await res.text(), 'the catalog read before still names the action').toBe('ok-with-assets');
+    const fresh = await new RenderWorker(fakeWorkerLoader(), origin).fetch(new Request(`http://render:3000/api/server-action/${ID}/run`));
+    expect(fresh.status).toBe(503);
+    expect(fresh.headers.get('retry-after')).toBe('5');
+    expect((await fresh.json()).error.code).toBe('CATALOG_UNREADABLE');
   });
 
   it('cuts greedy recomposition at hop = 1 (502, no third composition)', async () => {

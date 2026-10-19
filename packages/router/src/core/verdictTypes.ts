@@ -15,8 +15,8 @@ export type TStoreName = 'provider-public' | 'provider-private' | 'content-publi
 // attaches credentials for private stores) — instructions never carry URLs or secrets
 export interface IModuleRef {
   store: TStoreName;
-  // which provider (origin) for provider-* stores; omitted → the app's primary provider.
-  // The runner only accepts origins present in its registry (allowlist).
+  // which CODE SOURCE a provider-* ref is read from — a key of the runner's own registry;
+  // omitted → the host. A key the registry does not hold resolves to nothing.
   provider?: string;
   // STORE-relative path, never an absolute URL (the runner builds every ref itself)
   path: string;

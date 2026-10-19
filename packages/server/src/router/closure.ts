@@ -11,21 +11,20 @@ interface ITreeNode {
   readonly fallback?: unknown;
   readonly ssr?: unknown;
   readonly lazy?: unknown;
-  readonly provider?: unknown;
 }
 
 export type TDependencyGraph = Record<string, readonly string[]>;
 
 // Effective-ssr rule (v1, agreed in the epic design): server rendering is ENABLED only by
 // `ssr: true` on the ROOT; `ssr: false` prunes a subtree and cannot be re-enabled deeper (no
-// islands); `lazy` subtrees are load-on-demand by definition → excluded; nodes pinned to a
-// non-primary provider are excluded for now (the closure is resolved against the primary
-// provider's graph only). Stage 4 applies THE SAME rule client-side as the hydration parity gate.
+// islands); `lazy` subtrees are load-on-demand by definition → excluded. Where a module's code
+// lies is the catalog's business, not the tree's: every source's entities are one graph.
+// Stage 4 applies THE SAME rule client-side as the hydration parity gate.
 export function collectSsrRefs(root: ITreeNode): string[] {
   if (root.ssr !== true) return [];
   const refs: string[] = [];
   const walk = (node: ITreeNode): void => {
-    if (node.ssr === false || node.lazy === true || typeof node.provider === 'string') return;
+    if (node.ssr === false || node.lazy === true) return;
     if (typeof node.reference === 'string') refs.push(node.reference);
     // the fallback module may have to render server-side when its sibling branch throws
     if (typeof node.fallback === 'string') refs.push(node.fallback);

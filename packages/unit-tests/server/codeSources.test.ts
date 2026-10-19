@@ -1,0 +1,136 @@
+// A site's code from several sources: one catalog merged from every source's, conflicts decided by
+// the composition (a namespace — one source; a package — the first that has it), an action run only
+// when a private catalog of the site names it, and boot links at the base of the entity's source.
+import { describe, expect, it } from 'vitest';
+import { mergeSources, namespaceOfId } from '../../server/src/codeSources';
+import type { ISourceCatalogs } from '../../server/src/codeSources';
+import { actionInstruction, siteInstruction } from '../../server/src/siteComposition';
+import type { ICatalogSnapshot } from '../../server/src/siteComposition';
+import { catalogOf, collectBrowserBoot, graphOf } from '../../server/src/scriptEntries';
+import type { ICatalogEntity } from '../../server/src/scriptEntries';
+
+const ROOT = '_ns_mosetta-editor_t_component_n_page_v_0_0_1';
+const ROOT_SCRIPT = '_ns_mosetta-editor_t_script_n_page_v_0_0_1';
+const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
+const CARD = '_ns_acme_t_component_n_card_v_1_0_0';
+const CARD_ACTION = '_ns_acme_t_server_n_cards_v_1_0_0';
+const DAYJS = '_ns_package_t_package_n_dayjs_v_1_0_0';
+const LODASH = '_ns_package_t_package_n_lodash_v_4_0_0';
+const SHOP = 'project/p1/shop';
+const OTHER = 'project/p1/other';
+
+const part = (key: string, pub: ICatalogEntity[], priv: ICatalogEntity[] = []): ISourceCatalogs => ({ key, public: pub, private: priv });
+
+describe('namespaceOfId', () => {
+  it('the namespace an id names, or null', () => {
+    expect(namespaceOfId(CARD)).toBe('acme');
+    expect(namespaceOfId(DAYJS)).toBe('package');
+    expect(namespaceOfId('styles.css')).toBeNull();
+  });
+});
+
+describe('mergeSources: one catalog of every source', () => {
+  it('every entity once; one of a source past the host carries its key, the host\'s none', () => {
+    const merged = mergeSources([
+      part('host', [{ id: ROOT }, { id: TEXT }]),
+      part(SHOP, [{ id: CARD, dependencies: [DAYJS] }, { id: DAYJS, integrity: 'sha384-d' }], [{ id: CARD_ACTION }]),
+    ]);
+    expect(merged.public.entities).toEqual([{ id: ROOT }, { id: TEXT }, { id: CARD, dependencies: [DAYJS], provider: SHOP }, { id: DAYJS, integrity: 'sha384-d', provider: SHOP }]);
+    expect(merged.private.entities).toEqual([{ id: CARD_ACTION, provider: SHOP }]);
+    expect(merged.private.sourceOf.get(CARD_ACTION)).toBe(SHOP);
+    expect(merged.public.sourceOf.get(TEXT)).toBe('host');
+    expect(merged.warnings).toEqual([]);
+  });
+
+  it('a namespace belongs to the first source holding it — over both sides; a second one\'s are left out, said', () => {
+    const merged = mergeSources([
+      part('host', [{ id: TEXT }]),
+      part(SHOP, [], [{ id: CARD_ACTION }]),
+      part(OTHER, [{ id: CARD }, { id: '_ns_mosetta-ui_t_component_n_button_v_0_0_1' }]),
+    ]);
+    // shop holds acme by its PRIVATE side: other's public card of acme is not taken
+    expect(merged.public.sourceOf.has(CARD)).toBe(false);
+    expect(merged.public.sourceOf.has('_ns_mosetta-ui_t_component_n_button_v_0_0_1'), 'nor a block of the host\'s namespace').toBe(false);
+    expect(merged.warnings).toEqual([
+      `${OTHER}: acme belongs to ${SHOP} — its entities of acme are not taken`,
+      `${OTHER}: mosetta-ui belongs to host — its entities of mosetta-ui are not taken`,
+    ]);
+  });
+
+  it('a package may sit with several: the first stands; other bytes under the id are said', () => {
+    const merged = mergeSources([
+      part('host', [{ id: DAYJS, integrity: 'sha384-a' }, { id: LODASH, integrity: 'sha384-l' }]),
+      part(SHOP, [{ id: DAYJS, integrity: 'sha384-b' }, { id: LODASH, integrity: 'sha384-l' }]),
+    ]);
+    expect(merged.public.entities).toEqual([{ id: DAYJS, integrity: 'sha384-a' }, { id: LODASH, integrity: 'sha384-l' }]);
+    expect(merged.warnings).toEqual([`${DAYJS}: ${SHOP} has other bytes than host — the first stands`]);
+  });
+});
+
+describe('actionInstruction: an action runs only when a private catalog of the site names it', () => {
+  const snapOf = (privateSourceOf?: Map<string, string>): ICatalogSnapshot => ({
+    entities: [], catalog: {}, graph: {}, sources: [{ key: 'host', publicBase: 'https://code/' }, { key: SHOP, publicBase: 'https://code/projects/p1/shop/' }], privateSourceOf,
+  });
+  const route = (id: string): string => `/api/server-action/${id}/list`;
+
+  it('named by the host: read from the host\'s private store', () => {
+    const made = actionInstruction(route('_ns_mosetta-blog_t_server_n_articles_v_0_0_1'), [], [], [], snapOf(new Map([['_ns_mosetta-blog_t_server_n_articles_v_0_0_1', 'host']])));
+    expect(made).not.toBeInstanceOf(Response);
+    expect(Object.values((made as { modules: Record<string, unknown> }).modules)[0]).toEqual({ store: 'provider-private', path: 'modules/_ns_mosetta-blog_t_server_n_articles_v_0_0_1/_ns_mosetta-blog_t_server_n_articles_v_0_0_1.js' });
+  });
+
+  it('named by another source: read from that source\'s private store', () => {
+    const made = actionInstruction(route(CARD_ACTION), [], [], [], snapOf(new Map([[CARD_ACTION, SHOP]])));
+    expect(Object.values((made as { modules: Record<string, unknown> }).modules)[0]).toEqual({ store: 'provider-private', path: `modules/${CARD_ACTION}/${CARD_ACTION}.js`, provider: SHOP });
+  });
+
+  it('named by none — a module of another site lying in a store — is not found', async () => {
+    const refused = actionInstruction(route(CARD_ACTION), [], [], [], snapOf(new Map()));
+    expect((refused as Response).status).toBe(404);
+    expect(await (refused as Response).json()).toEqual({ error: { code: 'ARTIFACT_NOT_FOUND', name: CARD_ACTION } });
+  });
+
+  it('a site whose catalogs could not be read runs nothing — and says to come again', async () => {
+    const refused = actionInstruction(route(CARD_ACTION), [], [], [], snapOf());
+    expect((refused as Response).status).toBe(503);
+    expect((refused as Response).headers.get('retry-after')).toBe('5');
+    expect(await (refused as Response).json()).toEqual({ error: { code: 'CATALOG_UNREADABLE' } });
+    expect((actionInstruction(route(CARD_ACTION), []) as Response).status, 'nor without a snapshot at all').toBe(503);
+  });
+});
+
+describe('the site isolate is told of every source', () => {
+  it('PROVIDERS: the sources in order, key and base — the host\'s base alone without them', () => {
+    const entities = [{ id: ROOT }];
+    const catalog = catalogOf(entities);
+    const base = { entities, catalog, graph: graphOf(catalog) };
+    const set = { siblings: {}, hash: 'h' };
+    const told = siteInstruction({ engine: ROOT, preview: false, set, registry: [], snap: { ...base, sources: [{ key: 'host', publicBase: 'https://code/' }, { key: SHOP, publicBase: 'https://code/projects/p1/shop/' }] } });
+    expect(told.data?.PROVIDERS).toEqual([{ key: 'host', publicBase: 'https://code/' }, { key: SHOP, publicBase: 'https://code/projects/p1/shop/' }]);
+    expect(siteInstruction({ engine: ROOT, preview: false, set, registry: [], snap: base }).data?.PROVIDERS).toEqual([{ publicBase: '' }]);
+  });
+});
+
+describe('collectBrowserBoot: links at the base of the entity\'s source', () => {
+  const merged = mergeSources([
+    part('host', [{ id: ROOT_SCRIPT, integrity: 'sha384-s' }, { id: ROOT, dependencies: [] }]),
+    part(SHOP, [{ id: CARD, dependencies: [DAYJS], assets: [`${CARD}.css`], integrity: 'sha384-c' }, { id: DAYJS, integrity: 'sha384-d' }]),
+  ]);
+  const catalog = catalogOf(merged.public.entities);
+  const page = { reference: ROOT, children: [{ reference: CARD, children: [] }] };
+  const boot = collectBrowserBoot(page, catalog, { [SHOP]: 'https://code/projects/p1/shop/' });
+
+  it('the host\'s stay relative (the renderer prepends its base); another source\'s are absolute', () => {
+    expect(boot.loaderPath?.startsWith(`modules/${ROOT_SCRIPT}/system.js`)).toBe(true);
+    const preloads = boot.preloadPaths.map((l) => l.path);
+    expect(preloads.some((p) => p.startsWith(`modules/${ROOT}/`))).toBe(true);
+    expect(preloads.some((p) => p.startsWith(`https://code/projects/p1/shop/modules/${CARD}/${CARD}.js`))).toBe(true);
+    expect(preloads.some((p) => p.startsWith(`https://code/projects/p1/shop/modules/${DAYJS}/${DAYJS}.js`)), 'a package of the source, by its own entry').toBe(true);
+    expect(boot.stylePaths.map((l) => l.path)).toEqual([expect.stringMatching(new RegExp(`^https://code/projects/p1/shop/modules/${CARD}/${CARD}\\.css`))]);
+  });
+
+  it('a key the page has no base for falls back to the host (a stale slice never points nowhere)', () => {
+    const lost = collectBrowserBoot(page, catalog);
+    expect(lost.preloadPaths.some((l) => l.path.startsWith(`modules/${CARD}/`))).toBe(true);
+  });
+});

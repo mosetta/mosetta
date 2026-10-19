@@ -72,15 +72,20 @@ function applyPolicy(id, shared) {
 
 /**
  * Create a resolver. `base` is the host distributive root (where the page/app module is served) —
- * SINGLETONS always resolve against it so every component, regardless of its own provider origin,
- * shares one instance. `config` is `{ shared }`. `setConfig` lets the bootstrap refine policy before
+ * SINGLETONS resolve against it so every component, regardless of its own provider origin, shares
+ * one instance. `config` is `{ shared }`. `setConfig` lets the bootstrap refine policy before
  * importing page modules.
  *
  * `integrityOf(id)` — the artifact's integrity when known: the url is then content-addressed.
  *
- * @param {{ base?: string, config?: { shared?: Record<string, unknown> }, warn?: (m: string) => void, integrityOf?: (id: string) => string | undefined }} [options]
+ * `baseOf(id)` — where the page's catalog says the entity lives (the base of its code source, when
+ * it is not the host's): an id the catalog places is read THERE, singleton or not — a site's code
+ * may come from several sources, and a package one source's blocks import may lie with another.
+ * An id it does not place falls back to the rules above.
+ *
+ * @param {{ base?: string, config?: { shared?: Record<string, unknown> }, warn?: (m: string) => void, integrityOf?: (id: string) => string | undefined, baseOf?: (id: string) => string | undefined }} [options]
  */
-export function createResolver({ base, config, warn = (m) => console.warn(m), integrityOf } = {}) {
+export function createResolver({ base, config, warn = (m) => console.warn(m), integrityOf, baseOf } = {}) {
   let shared = { ...(config && config.shared) };
   const warned = new Set();
 
@@ -109,9 +114,9 @@ export function createResolver({ base, config, warn = (m) => console.warn(m), in
     resolveUrl(id, parentUrl) {
       if (!isDependencyFullId(id)) return null;
       const p = applyPolicy(id, shared);
-      // singleton → canonical HOST origin (base) so cross-provider components dedup to one instance;
-      // isolated/pinned-non-singleton → co-located with the importer's provider.
-      const root = p.singleton ? base : providerRootOf(parentUrl, base);
+      // where the catalog places the (canonical) id; else singleton → canonical HOST origin (base)
+      // so cross-provider components dedup to one instance; isolated → co-located with the importer
+      const root = (baseOf && baseOf(p.target)) || (p.singleton ? base : providerRootOf(parentUrl, base));
       if (p.singleton) maybeWarn(p, parentUrl);
       // content-addressed when the caller knows the artifact's integrity (the browser, from the
       // page's catalog); the server links by address and passes none

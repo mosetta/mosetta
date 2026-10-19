@@ -253,14 +253,16 @@ export function textDigest(text: string): number {
  * revision the digest of what was read. Unreachable or absent → null, and the node renders
  * without it.
  */
-export function prefabLoader(publicBase: string, fetchImpl: typeof fetch = fetch): (unit: IUnitRef) => Promise<IUnitSource | null> {
+export function prefabLoader(publicBase: string | ((namespace: string) => string), fetchImpl: typeof fetch = fetch): (unit: IUnitRef) => Promise<IUnitSource | null> {
+  // a library's prefabs lie with its code: one base, or a base per namespace (its code source)
+  const baseOf = typeof publicBase === 'function' ? publicBase : () => publicBase;
   const known = new Map<string, { etag: string | null; unit: IUnitSource }>();
   return async (ref) => {
-    const path = prefabPath(ref.namespace, ref.name);
-    const cached = known.get(path);
+    const url = `${baseOf(ref.namespace)}${prefabPath(ref.namespace, ref.name)}`;
+    const cached = known.get(url);
     let res: Response;
     try {
-      res = await fetchImpl(`${publicBase}${path}`, { headers: cached?.etag ? { 'If-None-Match': cached.etag } : {} });
+      res = await fetchImpl(url, { headers: cached?.etag ? { 'If-None-Match': cached.etag } : {} });
     } catch {
       return cached?.unit ?? null;
     }
@@ -279,7 +281,7 @@ export function prefabLoader(publicBase: string, fetchImpl: typeof fetch = fetch
       rev: textDigest(text),
       ...(Array.isArray(parsed.fields) ? { fields: parsed.fields as IPrefabField[] } : {}),
     };
-    known.set(path, { etag: res.headers.get('ETag'), unit });
+    known.set(url, { etag: res.headers.get('ETag'), unit });
     return unit;
   };
 }

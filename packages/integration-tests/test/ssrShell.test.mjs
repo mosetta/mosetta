@@ -145,6 +145,41 @@ describe('shell as a degenerate ssr module', () => {
     ).toBe(true);
   });
 
+  it('a page of two code sources: another source\'s entities link at its base, the envelope names it', async () => {
+    // the runner merged the catalogs: an entity of another source carries its key; the snapshot
+    // names every source, the host first
+    const SHOP = 'project/p1/shop';
+    const shopBase = 'http://shop.example/code/';
+    const origin = 'http://prov:4321/';
+    const ROOT_SCRIPT = '_ns_renderfx_t_script_n_main_v_0_0_1';
+    const CARD = '_ns_acme_t_component_n_card_v_1';
+    const CARD_SCRIPT = '_ns_acme_t_script_n_card_v_1';
+    const CATALOG = [
+      { id: ROOT_SCRIPT },
+      { id: CARD, assets: [`${CARD}.css`], provider: SHOP },
+      { id: CARD_SCRIPT, provider: SHOP },
+    ];
+    const PAGE2 = { id: 'home', reference: '_ns_renderfx_t_component_n_main_v_0_0_1', pattern: '/', children: [{ id: 'c', reference: CARD, children: [] }] };
+    const res = await ssr.fetch(new Request('http://render:3000/'), {
+      PROVIDERS: [{ key: 'host', publicBase: origin, modules: CATALOG }, { key: SHOP, publicBase: 'http://shop.example/code' }], PAGE: PAGE2,
+    });
+    const html = await res.text();
+    expect(html.includes(`<script src="${origin}modules/${ROOT_SCRIPT}/system.js"`), 'the host\'s loader at the host\'s base').toBe(true);
+    expect(html.includes(`type="systemjs-module" src="${shopBase}modules/${CARD_SCRIPT}/${CARD_SCRIPT}.js"`), 'an entry of shop at shop\'s base').toBe(true);
+    expect(html.includes(`<link rel="preload" as="script" href="${shopBase}modules/${CARD}/${CARD}.js"`), 'a block of shop preloaded from shop').toBe(true);
+    expect(html.includes(`<link rel="stylesheet" href="${shopBase}modules/${CARD}/${CARD}.css"`), 'its stylesheet from shop').toBe(true);
+    expect(html.includes(`${origin}${shopBase}`), 'an absolute address is never prefixed with the host\'s').toBe(false);
+    const envelope = JSON.parse(/<script id="pageContent" type="application\/json">([\s\S]*?)<\/script>/.exec(html)[1]);
+    expect(envelope.providers, 'the envelope\'s table: the sources past the host, key → base').toEqual({ [SHOP]: shopBase });
+    expect(envelope.catalog[CARD].provider, 'the slice keeps the key').toBe(SHOP);
+  });
+
+  it('a page of the host alone carries no providers table', async () => {
+    const res = await ssr.fetch(new Request('http://render:3000/'), { PROVIDERS: [{ publicBase: 'http://prov:4321/' }], PAGE });
+    const envelope = JSON.parse(/<script id="pageContent" type="application\/json">([\s\S]*?)<\/script>/.exec(await res.text())[1]);
+    expect('providers' in envelope).toBe(false);
+  });
+
   it('renders the preview shell: per-request draft fetch, mark, 404/400 paths', async () => {
     // preview mode: per-request draft fetch from the content-private store
     previewServer = http.createServer((req, res) => {

@@ -1,8 +1,9 @@
 // Drives the runtime's start() (the logic every script facet boots through) against a
-// fake DOM + System to verify per-module-provider tree loading (multi-provider):
-// each node loads from ITS provider, the resolver co-locates isolated deps with the importer's
-// provider and routes singletons to the host base. Bundled straight from the TS source (the
-// bootstrap IIFE artifact is gone — the runtime ships as a dependency artifact now).
+// fake DOM + System to verify tree loading over several code sources: the page never says where
+// its code lives — an entity the catalog slice places with a source loads from that source's base
+// (blocks, packages and singletons alike); an id the catalog does not know co-locates with its
+// importer, a singleton without an entry goes to the host. Bundled straight from the TS source
+// (the bootstrap IIFE artifact is gone — the runtime ships as a dependency artifact now).
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
@@ -15,24 +16,32 @@ const HELLO = '_ns_demo_t_component_n_hello_v_0_0_1';
 const CARD = '_ns_shop_t_component_n_card_v_0_0_1';
 const LAZY = '_ns_demo_t_component_n_later_v_0_0_1';
 const FALLBACK = '_ns_demo_t_component_n_fallback_v_0_0_1';
+const DAYJS = '_ns_package_t_package_n_dayjs_v_1_0_0';
+const ZUSTAND = '_ns_package_t_package_n_zustand_v_4_0_0';
 const SHOP = 'https://cdn-shop.example/';
 const HOST = 'https://host.example/site/';
 
-// page tree: main + hello from host, card from provider "shop", a lazy node; react pinned singleton
+// page tree: main + hello from the host, card of the source "shop" (its catalog entry says so —
+// the node does not), a lazy node; react and zustand pinned singletons, zustand lying with shop
 const tree = {
   id: 'root',
   reference: APP,
-  settings: { versions: { shared: { react: { singleton: true, version: '19.2.0' } } } },
+  settings: { versions: { shared: { react: { singleton: true, version: '19.2.0' }, zustand: { singleton: true, version: '4.0.0' } } } },
   providers: { shop: SHOP },
+  catalog: {
+    [CARD]: { id: CARD, provider: 'shop' },
+    [DAYJS]: { id: DAYJS, provider: 'shop' },
+    [ZUSTAND]: { id: ZUSTAND, provider: 'shop' },
+  },
   children: [
     { id: 'h', reference: HELLO },
-    { id: 'c', reference: CARD, provider: 'shop' },
+    { id: 'c', reference: CARD },
     { id: 'lz', reference: LAZY, lazy: true, children: [] },
   ],
   fallback: FALLBACK,
 };
 
-describe('per-module provider tree loading', () => {
+describe('tree loading over several code sources', () => {
   const rootEl = { attrs: {}, innerHTML: '', setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; } };
   const fetchedUrls = [];
   const importedUrls = [];
@@ -71,33 +80,44 @@ describe('per-module provider tree loading', () => {
     boot = await globalThis.__start();
   }, 120_000);
 
-  it('loads each module from its provider; lazy node skipped', () => {
+  it('loads each module from the source its catalog entry names; lazy node skipped', () => {
     const urlOf = (ref) => importedUrls.find((u) => u.includes(`/${ref}/`));
     expect(urlOf(APP).startsWith(`${HOST}modules/`), 'root loads from host').toBeTruthy();
     expect(urlOf(HELLO).startsWith(`${HOST}modules/`), 'host component loads from host').toBeTruthy();
     expect(urlOf(FALLBACK).startsWith(`${HOST}modules/`), 'fallback loads from host').toBeTruthy();
-    expect(urlOf(CARD).startsWith(`${SHOP}modules/`), 'cross-provider component loads from its provider').toBeTruthy();
+    expect(urlOf(CARD).startsWith(`${SHOP}modules/`), 'a block of another source loads from its base').toBeTruthy();
     expect(urlOf(LAZY), 'lazy node is NOT preloaded (loads on demand)').toBe(undefined);
   });
 
-  it('fetches co-located descriptors per entity, no manifest fetches', () => {
-    // unified catalog: envelope without a slice → entities are fetched via targeted
-    // co-located `<id>.json` descriptors from the entity's provider; no manifest fetches remain
+  it('fetches co-located descriptors only for entities outside the slice, no manifest fetches', () => {
+    // unified catalog: an entity outside the slice is fetched via its co-located `<id>.json`
+    // descriptor; one in the slice is never asked for
     expect(fetchedUrls.some((u) => u === `${HOST}modules/${HELLO}/${HELLO}.json`), 'host descriptor fetched co-located').toBeTruthy();
-    expect(fetchedUrls.some((u) => u === `${SHOP}modules/${CARD}/${CARD}.json`), 'foreign descriptor fetched from ITS provider').toBeTruthy();
+    expect(fetchedUrls.some((u) => String(u).includes(`${CARD}.json`)), 'an entity of the slice is not fetched').toBe(false);
     expect(fetchedUrls.some((u) => String(u).includes('styles.json')), 'no styles.json manifest fetch (dead, superseded by the unified catalog)').toBe(false);
   });
 
-  it('resolver: isolated dep co-located with the importer provider, singleton routed to host', () => {
-    // resolver (installed by the idempotent prolog) — deps of the cross-provider card
+  it('resolver: an id goes where the catalog places it; an unknown one co-locates with its importer', () => {
+    // resolver (installed by the idempotent prolog)
     const cardParent = `${SHOP}modules/${CARD}/${CARD}.js`;
+    const helloParent = `${HOST}modules/${HELLO}/${HELLO}.js`;
     const lodash = '_ns_package_t_package_n_lodash_v_1_0_0';
-    const react = '_ns_package_t_package_n_react_v_18_0_0';
-    expect(globalThis.System.resolve(lodash, cardParent).startsWith(`${SHOP}modules/`), 'isolated dep co-located with the card provider').toBeTruthy();
+    expect(globalThis.System.resolve(DAYJS, helloParent), 'a package the catalog places with shop, imported by a host block').toBe(`${SHOP}modules/${DAYJS}/${DAYJS}.js`);
+    expect(globalThis.System.resolve(lodash, cardParent).startsWith(`${SHOP}modules/`), 'an id the catalog does not know co-locates with the importer').toBeTruthy();
+    expect(globalThis.System.resolve(lodash, helloParent).startsWith(`${HOST}modules/`), 'the same id imported by a host block stays with the host').toBeTruthy();
+  });
+
+  it('resolver: a singleton goes where its aligned version lies, the host when nowhere', () => {
+    const cardParent = `${SHOP}modules/${CARD}/${CARD}.js`;
+    const helloParent = `${HOST}modules/${HELLO}/${HELLO}.js`;
     expect(
-      globalThis.System.resolve(react, cardParent),
-      'singleton dep routed to host base + collapsed to pinned version',
+      globalThis.System.resolve('_ns_package_t_package_n_react_v_18_0_0', cardParent),
+      'a singleton without an entry: the host base, collapsed to the pinned version',
     ).toBe(`${HOST}modules/_ns_package_t_package_n_react_v_19_2_0/_ns_package_t_package_n_react_v_19_2_0.js`);
+    expect(
+      globalThis.System.resolve('_ns_package_t_package_n_zustand_v_3_0_0', helloParent),
+      'a singleton aligned to a version only shop has: shop, even from a host block',
+    ).toBe(`${SHOP}modules/${ZUSTAND}/${ZUSTAND}.js`);
   });
 
   it('start() returns the mount contract: { rootEl, tree, holder }; holder wired', () => {

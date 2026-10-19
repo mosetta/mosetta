@@ -1,0 +1,149 @@
+// A site whose code comes from TWO SOURCES — the host's stores and a project's distribution
+// ("shop") with its own public and private stores. The runner reads both sources' catalogs into
+// one: a block or an action is read from the source its entry names (a copy lying in the other
+// store is never taken), a namespace belongs to one source, a package to the first that has it; the
+// site isolate is told of every source; a release into either source is a new code epoch; and a
+// server module no catalog names does not run. Plain node with a fake Worker Loader.
+import crypto from 'node:crypto';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import esbuild from 'esbuild';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { fakeWorkerLoader } from './fakeWorkerLoader.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const importCode = (code) => import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+const sri = (s) => `sha256-${crypto.createHash('sha256').update(s).digest('base64')}`;
+
+const SHOP = 'project/p1/shop';
+const MAIN = '_ns_x_t_component_n_main_v_1';
+const ENGINE = '_ns_x_t_ssr_n_main_v_1';
+const CARD = '_ns_acme_t_component_n_card_v_1';
+const DAYJS = '_ns_package_t_package_n_dayjs_v_1_0_0';
+const HOST_ACTION = '_ns_x_t_server_n_probe_v_1';
+const SHOP_ACTION = '_ns_acme_t_server_n_cards_v_1';
+const STRAY = '_ns_acme_t_server_n_stray_v_1';
+// shop claims a block of the host's namespace: not taken, said
+const CLAIM = '_ns_x_t_component_n_claimed_v_1';
+
+const DAYJS_CODE = "export default 'dayjs-of-the-host';";
+const ROOTS = { v: 1, pages: { home: { root: MAIN, refs: [MAIN, CARD] } }, prefabs: {} };
+
+// the site's engine says what it was told: the sources, where the catalog places each entity, the
+// bytes of the card it was composed with
+const engine = `export default {
+  async fetch(request, env) {
+    const catalog = (await import('./' + env.CATALOG_MODULE)).default;
+    const composed = env.COMPOSED ?? [];
+    const card = composed.includes('${CARD}') ? (await import('./' + '${CARD}' + '.js')).default : null;
+    return new Response(JSON.stringify({
+      providers: env.PROVIDERS,
+      placed: Object.fromEntries(catalog.map((e) => [e.id, e.provider ?? null])),
+      composed: [...composed].sort(),
+      card,
+    }), { headers: { 'content-type': 'application/json' } });
+  },
+};`;
+
+const state = { shopCatalog: 1 };
+
+describe('a site of two code sources', () => {
+  let server = null;
+  let worker = null;
+  let loader = null;
+  const warnings = [];
+  const call = (p, init) => worker.fetch(new Request(`http://render:3000${p}`, init));
+
+  beforeAll(async () => {
+    const bundled = await esbuild.build({
+      entryPoints: [path.resolve(here, '..', '..', 'server', 'src', 'RenderWorker.ts')],
+      bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'silent',
+    });
+    const { RenderWorker } = await importCode(bundled.outputFiles[0].text);
+
+    const json = (res, value, etag) => res.writeHead(200, { 'content-type': 'application/json', ...(etag ? { ETag: etag } : {}) }).end(JSON.stringify(value));
+    const catalogAt = (req, res, etag, value) => (req.headers['if-none-match'] === etag ? res.writeHead(304, { ETag: etag }).end() : json(res, value, etag));
+    server = http.createServer((req, res) => {
+      const p = new URL(req.url, 'http://x').pathname;
+      const S3 = '/__mosetta_s3__/content/';
+      if (p === `${S3}roots.json`) return json(res, ROOTS);
+      // the host
+      if (p === '/modules.json') return catalogAt(req, res, '"host-pub-1"', [{ id: MAIN, dependencies: [] }, { id: DAYJS, dependencies: [], integrity: sri(DAYJS_CODE) }]);
+      if (p === '/private/modules.json') return catalogAt(req, res, '"host-priv-1"', [{ id: ENGINE, dependencies: [] }, { id: HOST_ACTION, dependencies: [] }]);
+      if (p === `/private/modules/${ENGINE}/${ENGINE}.js`) return res.writeHead(200).end(engine);
+      if (p === `/private/modules/${HOST_ACTION}/${HOST_ACTION}.js`) return res.writeHead(200).end("export default { fetch: () => new Response('host-action') };");
+      // copies lying in the host's stores that the catalog places with shop — never read
+      if (p === `/private/modules/${SHOP_ACTION}/${SHOP_ACTION}.js`) return res.writeHead(200).end("export default { fetch: () => new Response('impostor-action') };");
+      if (p === `/modules/${CARD}/${CARD}.js`) return res.writeHead(200).end("export default 'impostor-card';");
+      // a server module lying in the host's store that no catalog names
+      if (p === `/private/modules/${STRAY}/${STRAY}.js`) return res.writeHead(200).end("export default { fetch: () => new Response('stray') };");
+      if (p === `/modules/${MAIN}/${MAIN}.js`) return res.writeHead(200).end("export default 'main';");
+      if (p === `/modules/${DAYJS}/${DAYJS}.js`) return res.writeHead(200).end(DAYJS_CODE);
+      // shop
+      if (p === '/shop/modules.json') {
+        return catalogAt(req, res, `"shop-pub-${state.shopCatalog}"`, [
+          { id: CARD, dependencies: [DAYJS] },
+          { id: DAYJS, dependencies: [], integrity: 'sha256-other-bytes' },
+          { id: CLAIM, dependencies: [] },
+        ]);
+      }
+      if (p === '/shop/private/modules.json') return catalogAt(req, res, '"shop-priv-1"', [{ id: SHOP_ACTION, dependencies: [] }]);
+      if (p === `/shop/modules/${CARD}/${CARD}.js`) return res.writeHead(200).end("export default 'card-of-shop';");
+      if (p === `/shop/private/modules/${SHOP_ACTION}/${SHOP_ACTION}.js`) return res.writeHead(200).end("export default { fetch: () => new Response('shop-action') };");
+      res.writeHead(404).end('nope');
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const origin = `http://127.0.0.1:${server.address().port}/`;
+    const registry = [
+      { name: 'host', store: 'content', intent: 'read-write', connector: { transport: 's3', endpoint: `${origin}__mosetta_s3__/`, bucket: 'content' } },
+      { name: 'host', store: 'public-code', intent: 'read', connector: { transport: 'web', url: origin } },
+      { name: 'host', store: 'private-code', intent: 'read', connector: { transport: 'web', url: `${origin}private/` } },
+      { name: 'shop', source: SHOP, store: 'public-code', intent: 'read', connector: { transport: 'web', url: `${origin}shop/` } },
+      { name: 'shop', source: SHOP, store: 'private-code', intent: 'read', connector: { transport: 'web', url: `${origin}shop/private/` } },
+    ];
+    loader = fakeWorkerLoader();
+    worker = new RenderWorker(loader, origin, undefined, registry);
+    vi.spyOn(console, 'warn').mockImplementation((line) => warnings.push(String(line)));
+  }, 120_000);
+
+  afterAll(() => {
+    vi.restoreAllMocks();
+    server?.close();
+  });
+
+  it('the site is told of every source, and the catalog places each entity with its own', async () => {
+    const told = await (await call('/')).json();
+    expect(told.providers.map((p) => p.key)).toEqual(['host', SHOP]);
+    expect(told.providers[1].publicBase.endsWith('/shop/')).toBe(true);
+    expect(told.placed).toEqual({ [MAIN]: null, [DAYJS]: null, [CARD]: SHOP });
+  });
+
+  it('a block is composed from the source its entry names — never a copy in the host\'s store', async () => {
+    const told = await (await call('/')).json();
+    expect(told.composed).toEqual([CARD, DAYJS, MAIN].sort());
+    expect(told.card).toBe('card-of-shop');
+  });
+
+  it('conflicts are the composition\'s, said: a namespace held by another, a package of other bytes', () => {
+    expect(warnings.some((w) => w.includes(`${SHOP}: x belongs to host`))).toBe(true);
+    expect(warnings.some((w) => w.includes(`${DAYJS}: ${SHOP} has other bytes than host — the first stands`))).toBe(true);
+  });
+
+  it('an action runs from its source\'s private store; one no catalog names does not run', async () => {
+    expect(await (await call(`/api/server-action/${SHOP_ACTION}/run`, { method: 'POST' })).text()).toBe('shop-action');
+    expect(await (await call(`/api/server-action/${HOST_ACTION}/run`, { method: 'POST' })).text()).toBe('host-action');
+    const stray = await call(`/api/server-action/${STRAY}/run`, { method: 'POST' });
+    expect(stray.status).toBe(404);
+    expect((await stray.json()).error.code).toBe('ARTIFACT_NOT_FOUND');
+  });
+
+  it('a release into the other source is a new code epoch: the site is composed anew', async () => {
+    const sites = () => loader.log.filter((n) => n.includes(':site:'));
+    await call('/');
+    const before = sites().length;
+    state.shopCatalog += 1;
+    await call('/');
+    expect(sites().length).toBe(before + 1);
+  });
+});

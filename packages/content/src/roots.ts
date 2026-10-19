@@ -32,7 +32,6 @@ interface INodeLike {
   readonly fallback?: unknown;
   readonly ssr?: unknown;
   readonly lazy?: unknown;
-  readonly provider?: unknown;
   readonly children?: readonly INodeLike[];
 }
 
@@ -41,10 +40,10 @@ const isLinkable = (ref: unknown): ref is string => typeof ref === 'string' && /
 
 /**
  * The modules a subtree needs where the server renders it — the rule the server's closure
- * follows: a branch marked `ssr: false`, a lazy one, one of a foreign provider is the browser's.
+ * follows: a branch marked `ssr: false` or a lazy one is the browser's.
  */
 function serverRefsOf(node: INodeLike, refs: Set<string>): void {
-  if (node.ssr === false || node.lazy === true || typeof node.provider === 'string') return;
+  if (node.ssr === false || node.lazy === true) return;
   if (isLinkable(node.reference)) refs.add(node.reference);
   if (isLinkable(node.fallback)) refs.add(node.fallback);
   for (const child of node.children ?? []) serverRefsOf(child, refs);

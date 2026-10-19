@@ -26,6 +26,8 @@ export interface ICatalogEntity {
   readonly dependencies?: readonly string[];
   // SRI hash of the entity's main artifact: <id>.js, or <id>.css for a css entity
   readonly integrity?: string;
+  // the key of the CODE SOURCE it is read from (ADR-0070); absent — the host's
+  readonly provider?: string;
 }
 
 export type TCatalog = Readonly<Record<string, ICatalogEntity>>;
@@ -79,7 +81,6 @@ interface ITreeNode {
   readonly children?: readonly unknown[];
   readonly fallback?: unknown;
   readonly lazy?: unknown;
-  readonly provider?: unknown;
 }
 
 // `page` is opaque JSON everywhere in the server (IPage) — the loose parameter is deliberate
@@ -106,13 +107,13 @@ export function collectScriptEntries(page: unknown, catalog: TCatalog): IScriptE
 
 // The EAGER tree refs — what the runtime's start() will actually preload: lazy subtrees are
 // load-on-demand by definition (same inheritance rule as the runtime's collect), the fallback
-// IS preloaded (it must be ready when a sibling branch throws), provider-pinned nodes live on a
-// foreign origin — no host hints for them (their children without a pin stay on the host).
+// IS preloaded (it must be ready when a sibling branch throws). Where each lies is the catalog's
+// (collectBrowserBoot prefixes another source's base).
 function collectEagerRefs(doc: ITreeNode): string[] {
   const refs = new Set<string>();
   const walk = (node: ITreeNode, inheritedLazy: boolean): void => {
     const lazy = inheritedLazy || node.lazy === true;
-    if (!lazy && typeof node.reference === 'string' && typeof node.provider !== 'string') {
+    if (!lazy && typeof node.reference === 'string') {
       refs.add(node.reference);
     }
     for (const child of node.children ?? []) walk(child as ITreeNode, lazy);
@@ -153,11 +154,24 @@ export function catalogSlice(page: unknown, catalog: TCatalog): TCatalog {
   return slice;
 }
 
+/**
+ * Where an entity's files are, as a boot link names them: relative to the host's base (the
+ * renderer prepends it), or — an entity of another code source (ADR-0070) — at that source's base,
+ * absolute. `sources` — the page's table of the other sources (key → public base).
+ */
+const sourcePrefix = (catalog: TCatalog, sources: Readonly<Record<string, string>>, id: string): string => {
+  const key = catalog[id]?.provider;
+  return (key && sources[key]) || '';
+};
+
+/** a boot link's address: an absolute one as it is, a relative one under the host's base */
+export const bootUrl = (base: string, path: string): string => (/^[a-z][a-z0-9+.-]*:/i.test(path) ? path : `${base}${path}`);
+
 // css paths of the closure's entities in cascade order (dependencies layer → module layer)
-function stylePathsOf(closure: readonly string[], catalog: TCatalog): IBootLink[] {
+function stylePathsOf(closure: readonly string[], catalog: TCatalog, sources: Readonly<Record<string, string>>): IBootLink[] {
   const cssOf = (ids: readonly string[]): IBootLink[] => ids.flatMap((id) => (catalog[id]?.assets ?? []).filter((a) => a.endsWith('.css')).map((a) => ({
     // content-addressed by the entity's integrity — the browser loader builds the same url
-    path: versionedUrl(entityFilePath(id, a), catalog[id]?.integrity),
+    path: versionedUrl(`${sourcePrefix(catalog, sources, id)}${entityFilePath(id, a)}`, catalog[id]?.integrity),
     integrity: isCssEntityId(id) ? catalog[id]?.integrity : undefined,
   })));
   const seen = new Set<string>();
@@ -167,7 +181,8 @@ function stylePathsOf(closure: readonly string[], catalog: TCatalog): IBootLink[
   ].filter((l) => (seen.has(l.path) ? false : (seen.add(l.path), true)));
 }
 
-export function collectBrowserBoot(page: unknown, catalog: TCatalog): IBrowserBoot {
+export function collectBrowserBoot(page: unknown, catalog: TCatalog, sources: Readonly<Record<string, string>> = {}): IBrowserBoot {
+  const at = (id: string, path: string): string => `${sourcePrefix(catalog, sources, id)}${path}`;
   const doc = page as ITreeNode;
   const scriptEntries = collectScriptEntries(page, catalog);
   const eager = collectEagerRefs(doc);
@@ -178,10 +193,10 @@ export function collectBrowserBoot(page: unknown, catalog: TCatalog): IBrowserBo
   // the script that uses it are one address — and new bytes are always a new address
   return {
     scriptEntries,
-    loaderPath: scriptEntries ? versionedUrl(`modules/${scriptEntries.loaderId}/system.js`, catalog[scriptEntries.loaderId]?.integrity) : null,
-    entryPaths: (scriptEntries?.entryIds ?? []).map((id) => versionedUrl(artifactPath(id), catalog[id]?.integrity)),
+    loaderPath: scriptEntries ? versionedUrl(at(scriptEntries.loaderId, `modules/${scriptEntries.loaderId}/system.js`), catalog[scriptEntries.loaderId]?.integrity) : null,
+    entryPaths: (scriptEntries?.entryIds ?? []).map((id) => versionedUrl(at(id, artifactPath(id)), catalog[id]?.integrity)),
     preloadPaths: closure.filter((id) => !isCssEntityId(id))
-      .map((id) => ({ path: versionedUrl(artifactPath(id), catalog[id]?.integrity), integrity: catalog[id]?.integrity })),
-    stylePaths: stylePathsOf(closure, catalog),
+      .map((id) => ({ path: versionedUrl(at(id, artifactPath(id)), catalog[id]?.integrity), integrity: catalog[id]?.integrity })),
+    stylePaths: stylePathsOf(closure, catalog, sources),
   };
 }

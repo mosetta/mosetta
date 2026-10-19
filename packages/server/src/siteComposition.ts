@@ -72,6 +72,16 @@ export interface ICatalogSnapshot {
   readonly entities: readonly ICatalogEntity[];
   readonly catalog: TCatalog;
   readonly graph: TDependencyGraph;
+  /** the site's code sources in order — the host first — with their public bases (ADR-0070) */
+  readonly sources?: readonly ICodeSourceBase[];
+  /** a private entity's id → the source it is read from; absent from it — not the site's */
+  readonly privateSourceOf?: ReadonlyMap<string, string>;
+}
+
+/** a code source as an isolate is told of it: its key and where browsers load its code */
+export interface ICodeSourceBase {
+  readonly key: string;
+  readonly publicBase: string;
 }
 
 /** the store a site reads through: a key read, a listing */
@@ -80,7 +90,12 @@ export interface IRootsSource {
   list(prefix: string): Promise<readonly { key: string }[]>;
 }
 
-const ssrRef = (fullId: string): IModuleRef => ({ store: 'provider-private', path: `modules/${fullId}/${fullId}.js` });
+/** a private module's ref, read from its source (the host's when it is the host's or unknown) */
+const privateRef = (fullId: string, snap: ICatalogSnapshot | null): IModuleRef => {
+  const source = snap?.privateSourceOf?.get(fullId);
+  const host = snap?.sources?.[0]?.key;
+  return { store: 'provider-private', path: `modules/${fullId}/${fullId}.js`, ...(source && source !== host ? { provider: source } : {}) };
+};
 
 /** the roots could not be READ (the store failed, not answered "none"): nothing to cache */
 export class RootsUnreadable extends Error {}
@@ -194,8 +209,8 @@ export function siteSet(roots: IRootsFile, snap: ICatalogSnapshot, engine: strin
     .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id) && snap.catalog[id] !== undefined && !disconnected(id, disabled));
   const siblings: Record<string, IModuleRef> = {};
   for (const id of closure) {
-    const integrity = snap.catalog[id]?.integrity;
-    siblings[`${id}.js`] = { store: 'provider-public', path: artifactPath(id), ...(integrity ? { integrity } : {}) };
+    const { integrity, provider } = snap.catalog[id] ?? {};
+    siblings[`${id}.js`] = { store: 'provider-public', path: artifactPath(id), ...(integrity ? { integrity } : {}), ...(provider ? { provider } : {}) };
   }
   // named by what is disconnected too: a site composed before a distribution went off is another site
   return { siblings, hash: closureHash([...closure.map((id) => `${id}|${snap.catalog[id]?.integrity ?? ''}`), ...disabled.map((n) => `off:${n}`)]) };
@@ -216,8 +231,13 @@ export function actionGrantRefs(grants: readonly IProvider[]): IProvider[] {
 /**
  * A server action: its module by the path; a malformed path is answered at once. `grants` — what
  * the host grants actions only (stores they write on its behalf) — follow the registry.
+ *
+ * `snap` — the site's catalogs: a module runs only when a private catalog of one of the site's
+ * code sources names it (ADR-0070), read from that source. A module merely lying in a store —
+ * another project's, say — is no module of this site. Null — the catalogs could not be read: no
+ * action runs on a guess.
  */
-export function actionInstruction(pathname: string, registry: readonly IProvider[], disabled: readonly string[] = [], grants: readonly IProvider[] = []): IIsolateInstruction | Response {
+export function actionInstruction(pathname: string, registry: readonly IProvider[], disabled: readonly string[] = [], grants: readonly IProvider[] = [], snap: ICatalogSnapshot | null = null): IIsolateInstruction | Response {
   const [fullId, actionName] = pathname.slice(ACTION_ROUTE_PREFIX.length).split('/').filter(Boolean);
   if (!fullId || !actionName || !/^[A-Za-z0-9_.-]+$/.test(fullId)) {
     return new Response(JSON.stringify({ error: { code: 'BAD_SERVER_ACTION_ROUTE' } }), {
@@ -232,9 +252,21 @@ export function actionInstruction(pathname: string, registry: readonly IProvider
       headers: { 'content-type': 'application/json; charset=utf-8' },
     });
   }
+  if (!snap?.privateSourceOf) {
+    return new Response(JSON.stringify({ error: { code: 'CATALOG_UNREADABLE' } }), {
+      status: 503,
+      headers: { 'content-type': 'application/json; charset=utf-8', 'retry-after': '5' },
+    });
+  }
+  if (!snap.privateSourceOf.has(fullId)) {
+    return new Response(JSON.stringify({ error: { code: 'ARTIFACT_NOT_FOUND', name: fullId } }), {
+      status: 404,
+      headers: { 'content-type': 'application/json; charset=utf-8' },
+    });
+  }
   return {
     cacheId: `sa:${fullId}`,
-    modules: { [ISOLATE_ENTRY_MODULE]: { store: 'provider-private', path: `modules/${fullId}/${fullId}.js` } },
+    modules: { [ISOLATE_ENTRY_MODULE]: privateRef(fullId, snap) },
     // the registry by capability — the runner grants an action read-write where the store allows it
     data: { PROVIDER_ORIGIN: publicBaseOf(registry), PROVIDERS: [...capabilityRefs(registry), ...actionGrantRefs(grants)] },
   };
@@ -254,12 +286,13 @@ export function siteInstruction(opts: {
   const content = capabilityRefs(registry).find((p) => p.store === 'content');
   return {
     cacheId: `${preview ? SITE_PREVIEW_PREFIX : SITE_PREFIX}${engine}:${set.hash}`,
-    modules: { [ISOLATE_ENTRY_MODULE]: ssrRef(engine), ...set.siblings },
+    modules: { [ISOLATE_ENTRY_MODULE]: privateRef(engine, snap), ...set.siblings },
     // the catalog travels as a module, not in the env: the env is capped at 1 MiB, and the whole
     // platform's catalog in every site's env would take every site down together once it grows
     sources: { [CATALOG_MODULE]: `export default ${JSON.stringify(snap.entities)};` },
     data: {
-      PROVIDERS: [{ publicBase: publicBaseOf(registry) }],
+      // every code source, the host first: an entity of another carries its key in the catalog
+      PROVIDERS: snap.sources?.length ? snap.sources.map(({ key, publicBase }) => ({ key, publicBase })) : [{ publicBase: publicBaseOf(registry) }],
       [CATALOG_MODULE_ENV]: CATALOG_MODULE,
       ...(content ? { CONTENT_PROVIDER: content } : {}),
       SITE: true,

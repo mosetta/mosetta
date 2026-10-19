@@ -20,14 +20,19 @@ describe('effective-ssr walk (collectSsrRefs)', () => {
     expect(collectSsrRefs(tree)).toEqual(['app', 'a', 'deep']);
   });
 
-  it('lazy + foreign-provider subtrees excluded; fallbacks ride; refs dedup', () => {
+  it('lazy subtrees excluded; fallbacks ride; refs dedup', () => {
     const tree = node('app', { ssr: true, fallback: 'fb' }, [
       node('lazyone', { lazy: true }, [node('under-lazy')]),
-      node('foreign', { provider: 'shop' }, [node('under-foreign')]),
       node('a', { fallback: 'fb' }),
       node('a'),
     ]);
     expect(collectSsrRefs(tree)).toEqual(['app', 'fb', 'a']);
+  });
+
+  it('a node never says where its code lies: one of another source renders like any other', () => {
+    // the catalog places code (one graph over every source); a stray `provider` on a node is no rule
+    const tree = node('app', { ssr: true }, [node('card', { provider: 'shop' }, [node('under-card')])]);
+    expect(collectSsrRefs(tree)).toEqual(['app', 'card', 'under-card']);
   });
 });
 

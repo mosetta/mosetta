@@ -181,7 +181,9 @@ describe('the runner', () => {
       if (p === '/private/modules.json') {
         const etag = `"gen-${state.version}"`;
         if (req.headers['if-none-match'] === etag) return res.writeHead(304, { ETag: etag }).end();
-        return res.writeHead(200, { ETag: etag }).end(JSON.stringify([]));
+        // the server modules of the site: an action runs only when a private catalog names it
+        const priv = [MAIN_ENGINE, OTHER_ENGINE, ACTION].map((id) => ({ id, dependencies: [] }));
+        return res.writeHead(200, { ETag: etag }).end(JSON.stringify(priv));
       }
       if (p === '/modules.json') {
         const etag = `"cat-${state.catalog}"`;

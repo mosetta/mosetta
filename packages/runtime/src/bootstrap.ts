@@ -18,7 +18,6 @@ const STARTED = '__mosettaStarted__';
 
 interface IPageNode {
   reference?: string;
-  provider?: string;
   lazy?: boolean;
   children?: IPageNode[];
 }
@@ -29,10 +28,13 @@ export interface ICatalogEntity {
   dependencies?: string[];
   /** SRI of the entity's main artifact — also its content address (versionedUrl) */
   integrity?: string;
+  /** the key of the code source it lives with (the page's `providers` names its base); absent — the host */
+  provider?: string;
 }
 
 export interface IPageTree extends IPageNode {
   fallback?: string;
+  /** the page's code sources other than the host: key → public base (stamped by the shell) */
   providers?: Record<string, string>;
   settings?: { versions?: unknown };
   // stamped by the SSR shell at render time; absent in SSG (relative hosting)
@@ -68,6 +70,13 @@ export interface IStartResult {
 
 const withSlash = (u: string): string => (u.endsWith('/') ? u : u + '/');
 
+/** a page's `providers` table (key → base) into the realm's, every base absolute */
+function addSources(into: Record<string, string>, table: Record<string, string> | undefined, base: string): void {
+  for (const [key, at] of Object.entries(table ?? {})) {
+    if (typeof at === 'string' && at) into[key] = withSlash(new URL(at, base).href);
+  }
+}
+
 /**
  * The resolver PROLOG: read the `#pageContent` envelope, derive the host base and
  * install the version resolver on the global System. Idempotent — the loader artifact executes it
@@ -75,7 +84,7 @@ const withSlash = (u: string): string => (u.endsWith('/') ? u : u + '/');
  * page bootstrap once. `#pageContent` sits ABOVE the loader in head, so it is always parsed by
  * the time any caller runs.
  */
-export function installResolverFromPage(): { tree: IPageTree; base: string; catalog: Record<string, ICatalogEntity> } {
+export function installResolverFromPage(): { tree: IPageTree; base: string; catalog: Record<string, ICatalogEntity>; sources: Record<string, string> } {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const g = globalThis as any;
   if (g[PAGE_BOOT]) return g[PAGE_BOOT];
@@ -94,39 +103,38 @@ export function installResolverFromPage(): { tree: IPageTree; base: string; cata
   // slice is the REALM's catalog from here on: a later page's slice joins it (prepare), and the
   // resolver reads it live
   const catalog: Record<string, ICatalogEntity> = { ...(tree.catalog ?? {}) };
-  installResolver(g.System, { base, config: tree.settings && tree.settings.versions, integrityOf: (id: string) => catalog[id]?.integrity });
-  g[PAGE_BOOT] = { tree, base, catalog };
+  // the page's code sources other than the host (ADR-0070): an entity of the catalog that names one
+  // is read from its base — blocks, packages and singletons alike; later pages add theirs (prepare)
+  const sources: Record<string, string> = {};
+  addSources(sources, tree.providers, base);
+  const baseOf = (id: string): string | undefined => {
+    const key = catalog[id]?.provider;
+    return key ? sources[key] : undefined;
+  };
+  installResolver(g.System, { base, config: tree.settings && tree.settings.versions, integrityOf: (id: string) => catalog[id]?.integrity, baseOf });
+  g[PAGE_BOOT] = { tree, base, catalog, sources };
   return g[PAGE_BOOT];
 }
 
-// Walk the tree → fill `acc` Map(reference → provider base url) for ALL nodes (so the holder can load
-// any of them later), and `lazy` Set of refs that should NOT be preloaded. A node's `provider` is an id
-// into the page's `providers` table (id → base); absent → host base. `lazy: true` on a node marks it and
-// its whole subtree as load-on-demand. Deduped by reference (first occurrence wins).
-function collect(
-  node: IPageNode,
-  providers: Record<string, string>,
-  base: string,
-  acc: Map<string, string>,
-  lazy: Set<string>,
-  inheritedLazy: boolean,
-): void {
+// Walk the tree → fill `acc` Map(reference → base url to ask from) for ALL nodes (so the holder can
+// load any of them later), and `lazy` Set of refs that should NOT be preloaded. The page never says
+// where its code lives: the base asked from is the host's, and the catalog names another source's
+// (sourceBaseOf). `lazy: true` on a node marks it and its whole subtree as load-on-demand. Deduped by
+// reference (first occurrence wins).
+function collect(node: IPageNode, base: string, acc: Map<string, string>, lazy: Set<string>, inheritedLazy: boolean): void {
   if (!node || !node.reference) return;
   const nodeLazy = inheritedLazy || node.lazy === true;
   if (!acc.has(node.reference)) {
-    const pb = node.provider && providers[node.provider]
-      ? withSlash(new URL(providers[node.provider], base).href)
-      : base;
-    acc.set(node.reference, pb);
+    acc.set(node.reference, base);
     if (nodeLazy) lazy.add(node.reference);
   }
-  for (const child of node.children || []) collect(child, providers, base, acc, lazy, nodeLazy);
+  for (const child of node.children || []) collect(child, base, acc, lazy, nodeLazy);
 }
 
 async function run(): Promise<IStartResult> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const System = (globalThis as any).System;
-  const { tree, base, catalog: realmCatalog } = installResolverFromPage();
+  const { tree, base, catalog: realmCatalog, sources } = installResolverFromPage();
 
   // every reference the realm has seen → its provider base; lazy refs are not preloaded
   const refBases = new Map<string, string>();
@@ -138,7 +146,12 @@ async function run(): Promise<IStartResult> {
   // LOAD path.
   const catalog = new Map<string, ICatalogEntity | null>(Object.entries(realmCatalog));
   const DEP_PREFIX = '_ns_package_t_package_n_';
-  const entityFileUrl = (id: string, file: string, pb: string): string => new URL('modules/' + id + '/' + file, pb).href; // flat layout
+  // an entity lives with the code source its catalog entry names; else with the base it was asked from
+  const sourceBaseOf = (id: string, pb: string): string => {
+    const key = (catalog.get(id) ?? realmCatalog[id])?.provider;
+    return (key && sources[key]) || pb;
+  };
+  const entityFileUrl = (id: string, file: string, pb: string): string => new URL('modules/' + id + '/' + file, sourceBaseOf(id, pb)).href; // flat layout
   // an artifact of the realm's catalog is addressed by its content, exactly as the shell addressed
   // it; an entity outside it (an editor's insertion) keeps its plain address — one url per
   // entity in a realm, whichever way it is reached
@@ -154,16 +167,17 @@ async function run(): Promise<IStartResult> {
     }
     return fetched.get(id)!;
   };
-  // transitive closure of an entity over descriptor edges (BFS, id → entity|null)
-  const closureOf = async (root: string, pb: string): Promise<Map<string, ICatalogEntity | null>> => {
-    const seen = new Map<string, ICatalogEntity | null>();
-    const queue = [root];
+  // transitive closure of an entity over descriptor edges (BFS, id → entity|null and the base it
+  // was asked from); a dependency the catalog does not place is asked from where its importer lies
+  const closureOf = async (root: string, pb: string): Promise<Map<string, { entity: ICatalogEntity | null; at: string }>> => {
+    const seen = new Map<string, { entity: ICatalogEntity | null; at: string }>();
+    const queue: Array<[string, string]> = [[root, pb]];
     while (queue.length) {
-      const id = queue.shift()!;
+      const [id, at] = queue.shift()!;
       if (seen.has(id)) continue;
-      const e = await entityOf(id, pb);
-      seen.set(id, e);
-      for (const dep of e?.dependencies ?? []) queue.push(dep);
+      const entity = await entityOf(id, at);
+      seen.set(id, { entity, at });
+      for (const dep of entity?.dependencies ?? []) queue.push([dep, sourceBaseOf(id, at)]);
     }
     return seen;
   };
@@ -219,10 +233,10 @@ async function run(): Promise<IStartResult> {
       // the links go into the head in that order, and are waited for together
       const sheets: Promise<void>[] = [];
       const inject = (pkgLayer: boolean): void => {
-        for (const [id, e] of closure) {
+        for (const [id, { entity, at }] of closure) {
           if (id.startsWith(DEP_PREFIX) !== pkgLayer) continue;
-          for (const a of e?.assets ?? []) {
-            if (a.endsWith('.css')) sheets.push(injectCssOnce(artifactUrl(id, a, pb)));
+          for (const a of entity?.assets ?? []) {
+            if (a.endsWith('.css')) sheets.push(injectCssOnce(artifactUrl(id, a, at)));
           }
         }
       };
@@ -249,13 +263,14 @@ async function run(): Promise<IStartResult> {
   // be in place before its nodes render); every eager module and the fallback are loaded, a
   // module that failed before is tried again. Lazy nodes load on demand (useModule → Suspense).
   const prepare = async (page: IPageTree): Promise<void> => {
+    addSources(sources, page.providers, base);
     for (const [id, e] of Object.entries(page.catalog ?? {})) {
       realmCatalog[id] = e;
       catalog.set(id, e);
     }
     const bases = new Map<string, string>();
     const lazy = new Set<string>();
-    collect(page, page.providers || {}, base, bases, lazy, false);
+    collect(page, base, bases, lazy, false);
     if (page.fallback && !bases.has(page.fallback)) bases.set(page.fallback, base);
     for (const [ref, pb] of bases) if (!refBases.has(ref)) refBases.set(ref, pb);
     const eager = [...bases].filter(([ref]) => !lazy.has(ref));

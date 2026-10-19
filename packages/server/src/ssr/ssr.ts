@@ -31,7 +31,8 @@ import { enrichArticleLists } from '@mosetta/content/articleLists';
 import type { IPageMeta } from '@mosetta/content/articleLists';
 import { parsePublishedKey, PUBLISHED_PREFIX } from '@mosetta/content/paths';
 import type { IModuleTreeNodeDoc, IPrefabDoc, IUnitRef, IUnitSource } from '@mosetta/content/units';
-import { collectBrowserBoot, catalogOf, catalogSlice, graphOf } from '../scriptEntries';
+import { namespaceOfId } from '../codeSources';
+import { bootUrl, collectBrowserBoot, catalogOf, catalogSlice, graphOf } from '../scriptEntries';
 import { alignPage } from '../versionAlignment';
 import type { IAlignedPage } from '../versionAlignment';
 import { collectSsrRefs, resolveClosure, isCssEntityId, isRuntimeSubstitutedId, ssrFullIdOf } from '../router/closure';
@@ -100,8 +101,9 @@ export interface IShellRequest {
   readonly signal: AbortSignal;
 }
 
-// snapshot of the provider at composition time: base + catalog entities
+// snapshot of a code source at composition time: its key (none — the host), base, catalog entities
 export interface IProviderSnapshot {
+  readonly key?: string;
   readonly publicBase?: string;
   readonly modules?: readonly unknown[];
 }
@@ -160,6 +162,40 @@ interface ILinkedClosure {
 
 const withSlash = (u: string): string => (u && !u.endsWith('/') ? `${u}/` : u);
 
+/** the isolate's catalog, its graph, and where each entity's code lies (ADR-0070) */
+interface IIsolateCatalog {
+  readonly catalog: TCatalog;
+  readonly graph: ReturnType<typeof graphOf>;
+  /** key → base of every code source but the host — the envelope's `providers` */
+  readonly sourceBases: Readonly<Record<string, string>>;
+  /** the base of an entity of another source, or undefined for the host's */
+  readonly baseOf: (id: string) => string | undefined;
+  /** the base of a namespace held by another source (its prefabs lie with its code) */
+  readonly baseOfNamespace: (namespace: string) => string | undefined;
+}
+
+/** the sources of the snapshot past the host, and the entities' bases through them */
+function sourcesOf(providers: readonly IProviderSnapshot[], catalog: TCatalog): Pick<IIsolateCatalog, 'sourceBases' | 'baseOf' | 'baseOfNamespace'> {
+  const sourceBases: Record<string, string> = {};
+  for (const p of providers.slice(1)) {
+    if (typeof p.key === 'string' && typeof p.publicBase === 'string' && !(p.key in sourceBases)) sourceBases[p.key] = withSlash(p.publicBase);
+  }
+  const namespaces = new Map<string, string>();
+  for (const entity of Object.values(catalog)) {
+    const ns = entity.provider ? namespaceOfId(entity.id) : null;
+    if (ns && ns !== 'package' && !namespaces.has(ns)) namespaces.set(ns, entity.provider!);
+  }
+  const baseOfKey = (key: string | undefined): string | undefined => (key && Object.hasOwn(sourceBases, key) ? sourceBases[key] : undefined);
+  return {
+    sourceBases,
+    baseOf: (id) => baseOfKey(catalog[id]?.provider),
+    baseOfNamespace: (ns) => baseOfKey(namespaces.get(ns)),
+  };
+}
+
+/** the envelope's `providers` table — only when the site has a source past the host */
+const providersOf = (sourceBases: Readonly<Record<string, string>>): { providers?: Readonly<Record<string, string>> } => (Object.keys(sourceBases).length ? { providers: sourceBases } : {});
+
 const DEP_PREFIX = '_ns_package_t_package_n_';
 const HOLDER = '__mosettaModules__';
 
@@ -189,14 +225,14 @@ class ClosureLinker {
 
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(binding: ISsrBinding, base: string, versions: unknown) {
+  constructor(binding: ISsrBinding, base: string, versions: unknown, baseOf?: (id: string) => string | undefined) {
     // the binding's namespaces, keyed by NORMALIZED specifier (naming canon) — every composed
     // version of a substituted package links against the same one
     const substitutions = new Map<string, Record<string, unknown>>();
     for (const [specifier, ns] of Object.entries(binding.substitutions)) {
       substitutions.set(normalizeSpecifier(specifier), (ns ?? {}) as Record<string, unknown>);
     }
-    this.system = new MiniSystem(base, versions, substitutions);
+    this.system = new MiniSystem(base, versions, substitutions, baseOf);
     (globalThis as Record<string, unknown>).System = this.system;
     (globalThis as Record<string, unknown>)[HOLDER] = {
       getModule: (ref: string) => this.held.get(ref),
@@ -246,9 +282,9 @@ class ClosureLinker {
 /** a page's isolate: its closure linked once (the caller memoizes) */
 function linkClosure(
   binding: ISsrBinding,
-  { base, ids, versions, rootRef }: { base: string; ids: readonly string[]; versions: unknown; rootRef: unknown },
+  { base, ids, versions, rootRef, baseOf }: { base: string; ids: readonly string[]; versions: unknown; rootRef: unknown; baseOf?: (id: string) => string | undefined },
 ): Promise<ILinkedClosure> {
-  return new ClosureLinker(binding, base, versions).link(ids, rootRef);
+  return new ClosureLinker(binding, base, versions, baseOf).link(ids, rootRef);
 }
 
 // The page ENVELOPE — the stored doc enriched at render time (the doc itself stays
@@ -320,9 +356,10 @@ function bootTailHtml(envelope: TEnvelope, boot: IBrowserBoot): string {
   const base = envelope.hostBase;
   const tags = [`<script id="pageContent" type="application/json">${safeJson(envelope)}</script>`];
   if (boot.loaderPath) {
-    // with CORS, like the stylesheets: the copy the browser keeps answers a later CORS read
-    tags.push(`<script src="${attr(`${base}${boot.loaderPath}`)}" crossorigin="anonymous"></script>`);
-    for (const path of boot.entryPaths) tags.push(`<script type="systemjs-module" src="${attr(`${base}${path}`)}"></script>`);
+    // with CORS, like the stylesheets: the copy the browser keeps answers a later CORS read.
+    // A path of another code source is already absolute (its base, see collectBrowserBoot)
+    tags.push(`<script src="${attr(bootUrl(base, boot.loaderPath))}" crossorigin="anonymous"></script>`);
+    for (const path of boot.entryPaths) tags.push(`<script type="systemjs-module" src="${attr(bootUrl(base, path))}"></script>`);
   }
   return tags.join('');
 }
@@ -344,7 +381,7 @@ async function withBootTail(stream: ReadableStream, tail: () => string): Promise
 export function createSsrModule(binding: ISsrBinding): ISsrModule {
   // the catalog and its graph, built ONCE per isolate: an isolate's env never changes (keyed by
   // the env object — tests hand one module several)
-  const catalogs = new WeakMap<object, Promise<{ catalog: TCatalog; graph: ReturnType<typeof graphOf> }>>();
+  const catalogs = new WeakMap<object, Promise<IIsolateCatalog>>();
   const noEnv = {};
   const catalogFor = (env: ISsrIsolateEnv | undefined) => {
     const key = env ?? noEnv;
@@ -360,7 +397,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           if (Array.isArray(loaded.default)) entities = loaded.default;
         }
         const catalog = catalogOf(entities);
-        return { catalog, graph: graphOf(catalog) };
+        return { catalog, graph: graphOf(catalog), ...sourcesOf(env?.PROVIDERS ?? [], catalog) };
       })();
       catalogs.set(key, kept);
       kept.catch(() => catalogs.delete(key));
@@ -396,7 +433,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
    * A page of the site as it renders: the document, its prefabs live, its article lists filled.
    * Kept while the generation is vouched for — a publish changes the prefabs and the lists too.
    */
-  const sitePage = (repo: PublishedPagesRepository, base: string, name: string, rev: number, vouched: boolean, disabled: readonly string[]): Promise<IPage | null> => {
+  const sitePage = (repo: PublishedPagesRepository, base: string, baseOfNamespace: (ns: string) => string | undefined, name: string, rev: number, vouched: boolean, disabled: readonly string[]): Promise<IPage | null> => {
     const key = `${name}@${rev}`;
     const kept = vouched ? sitePages.get(key) : undefined;
     if (kept) {
@@ -408,7 +445,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       const stored = await repo.doc(name, rev);
       if (!stored) return null;
       const namespace = await repo.namespace();
-      sitePrefabs ??= prefabLoader(base);
+      sitePrefabs ??= prefabLoader((ns) => baseOfNamespace(ns) ?? base);
       const library = sitePrefabs;
       const expanded = await expandUnits(stored as unknown as IModuleTreeNodeDoc, (unit) => (unit.namespace === namespace ? repo.prefab(unit.name) : library(unit)));
       return await enrichArticleLists(withoutDistributions(expanded.doc, disabled), repo) as unknown as IPage;
@@ -436,7 +473,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
     async fetch(request: Request, env?: ISsrIsolateEnv): Promise<Response> {
       // composition inputs: base and catalog come from the instruction's snapshot, no fetches
       const base = withSlash(env?.PROVIDERS?.[0]?.publicBase ?? '');
-      const { catalog, graph } = await catalogFor(env);
+      const { catalog, graph, sourceBases, baseOf, baseOfNamespace } = await catalogFor(env);
       // the link closure is the same pure function the strategy applied to the same data:
       // agreement with the isolate's map is guaranteed by construction
       // the same set the ROUTER composed as siblings: css has no js artifact, and the react
@@ -506,7 +543,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       // no hydration)
       // unified catalog: boot and the envelope slice come from the instruction's snapshot
       const bootOf = (view: IAlignedPage<IPage>): { boot: IBrowserBoot; slice: TCatalog } => {
-        const boot = collectBrowserBoot(view.doc, view.catalog);
+        const boot = collectBrowserBoot(view.doc, view.catalog, sourceBases);
         if (!boot.scriptEntries && !warnedNoBoot) {
           warnedNoBoot = true;
           console.warn('[mosetta ssr] page root has no script facet — the page ships without boot scripts and will not hydrate');
@@ -534,7 +571,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           preview: false,
         });
         const shellOf = (ssrRendered: boolean): IShellOptions => ({
-          envelope: { ...page, meta, route, hostBase: base, ssrRendered, catalog: slice },
+          envelope: { ...page, meta, route, hostBase: base, ...providersOf(sourceBases), ssrRendered, catalog: slice },
           preview: false,
           seo,
           boot,
@@ -612,7 +649,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         const config = await configRead;
         const languages = config ? parseLanguages(config) : DEFAULT_LANGUAGES;
         const namespace = projectNamespaceOf(config);
-        const prefabs = prefabLoader(base);
+        const prefabs = prefabLoader((ns) => baseOfNamespace(ns) ?? base);
         const liveUnit = (unit: IUnitRef): Promise<IUnitSource | null> => (unit.namespace === namespace ? ownPrefab(unit.name) : prefabs(unit));
         // a prefab previews as a page whose root is its own
         const read = (await res.json()) as unknown;
@@ -633,7 +670,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
         const doc = view.doc;
         const { boot: previewBoot, slice: previewSlice } = bootOf(view); // the DOC is per-request
         const previewShell = (ssrRendered: boolean): IShellOptions => ({
-          envelope: { ...doc, meta: metaInLanguage((doc as { meta?: IPageMeta }).meta, route.lang ?? languages.defaultLanguage), route, hostBase: base, ssrRendered, catalog: previewSlice },
+          envelope: { ...doc, meta: metaInLanguage((doc as { meta?: IPageMeta }).meta, route.lang ?? languages.defaultLanguage), route, hostBase: base, ...providersOf(sourceBases), ssrRendered, catalog: previewSlice },
           preview: true, boot: previewBoot, app: null,
           seo: seoHeadTags({ publicOrigin: '', pathname: '/', lang: '', languages, meta: undefined, preview: true }),
         });
@@ -691,7 +728,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           const policy = JSON.stringify(meta.settings?.versions ?? null);
           let linker = siteLinkers.get(policy);
           if (!linker) {
-            linker = new ClosureLinker(binding, base, meta.settings?.versions);
+            linker = new ClosureLinker(binding, base, meta.settings?.versions, baseOf);
             siteLinkers.set(policy, linker);
           }
           const chosen = linker;
@@ -750,7 +787,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
           if (wasHere) return new Response(GONE_HTML, { status: 410, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': SEO_CACHE_CONTROL } });
           return new Response('site: no page at this address', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
         }
-        const page = await sitePage(repo, base, resolved.route.name, resolved.route.rev, generation !== null, env?.DISABLED_NAMESPACES ?? []);
+        const page = await sitePage(repo, base, baseOfNamespace, resolved.route.name, resolved.route.rev, generation !== null, env?.DISABLED_NAMESPACES ?? []);
         if (!page) return new Response(`site: page ${resolved.route.name}/${resolved.route.rev} not found`, { status: 404 });
         const view = aligned(page);
         const handOver = otherEngine(view.doc);
@@ -764,7 +801,7 @@ export function createSsrModule(binding: ISsrBinding): ISsrModule {
       if (env?.PAGE && env.PREVIEW !== true) {
         const view = aligned(env.PAGE);
         const pageMeta = view.doc as { settings?: { versions?: unknown }; reference?: unknown };
-        return renderLive(view, env.LANGUAGES ?? DEFAULT_LANGUAGES, (ids) => (linked ??= linkClosure(binding, { base, ids, versions: pageMeta.settings?.versions, rootRef: pageMeta.reference })));
+        return renderLive(view, env.LANGUAGES ?? DEFAULT_LANGUAGES, (ids) => (linked ??= linkClosure(binding, { base, ids, versions: pageMeta.settings?.versions, rootRef: pageMeta.reference, baseOf })));
       }
 
       // nothing else is rendered: a site (live pages, previews) or a page handed over directly

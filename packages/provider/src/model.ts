@@ -65,7 +65,16 @@ export interface IProvider {
   /** a DECLARATION of intent — real rights are held by the store (credentials may grant less) */
   readonly intent: ProviderIntent;
   readonly connector: TConnector;
+  /**
+   * The CODE SOURCE a code store belongs to: a site's code may come from several — the
+   * platform's, a project's distribution, another vendor's — each a public and a private store
+   * under one key (`platform`, `project/<id>/<distribution>`). Absent — the host's, the first.
+   */
+  readonly source?: string;
 }
+
+/** what a code source's key may be */
+const SOURCE_RE = /^[a-z0-9][a-z0-9._/-]{0,127}$/;
 
 export interface IListedObject {
   readonly key: string;
@@ -158,10 +167,12 @@ export function parseProviders(value: unknown, bindings?: Record<string, unknown
   if (!Array.isArray(value)) return [];
   const out: IProvider[] = [];
   for (const entry of value) {
-    const p = entry as { name?: unknown; store?: unknown; intent?: unknown; connector?: unknown };
+    const p = entry as { name?: unknown; store?: unknown; intent?: unknown; connector?: unknown; source?: unknown };
     if (typeof p?.name !== 'string' || p.name === '') continue;
     if (!STORES.includes(p.store as StoreKind)) continue;
     if (p.intent !== 'read' && p.intent !== 'read-write') continue;
+    // a store of a source whose key is malformed is dropped whole — never taken for the host's
+    if (p.source !== undefined && (typeof p.source !== 'string' || !SOURCE_RE.test(p.source))) continue;
     const connector = asConnector(p.connector);
     if (!connector) continue;
     if (connector.transport === 'capability') {
@@ -169,7 +180,7 @@ export function parseProviders(value: unknown, bindings?: Record<string, unknown
       if (!stub) continue;
       STUBS.set(connector, stub);
     }
-    out.push({ name: p.name, store: p.store as StoreKind, intent: p.intent, connector });
+    out.push({ name: p.name, store: p.store as StoreKind, intent: p.intent, connector, ...(typeof p.source === 'string' ? { source: p.source } : {}) });
   }
   return out;
 }
