@@ -3,7 +3,7 @@
 //   + draft  → createPageDraft opens the session (auto-open with the returned doc)
 //   insert   → a "+" opens the block picker; a pick loads the module, SEEDS defaultSettings(), node lands
 //              in the tree (root = insertion target), selected
-//   preview  → canvas renders the draft with the REAL ModuleTreeNodeRenderer (seeded text visible)
+//   preview  → canvas renders the draft with the REAL BlueprintNodeRenderer (seeded text visible)
 //   settings → the canvas popover hosts the node's `.editor.tsx` form (loaded through the protocol);
 //              typing updates the session draft → canvas re-renders live
 //   save     → savePageDraft writes the DRAFT revision to the provider's disk
@@ -20,7 +20,7 @@ import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDev } from '../../../cli/src/dev.mjs';
 import { installResolver } from '@mosetta/runtime/resolver';
-import { createModuleLoader } from '@mosetta/runtime/module-loader';
+import { createTileLoader } from '@mosetta/runtime/tile-loader';
 import { freePort } from '../harness/freePort.mjs';
 import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
@@ -229,7 +229,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     };
     const refs = collect(page, new Set());
     if (page.fallback) refs.add(page.fallback);
-    loader = createModuleLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    loader = createTileLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
 
     // `prepare` makes the client router live (ADR-0051): a move fetches the next page's document
@@ -645,13 +645,13 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
   it('block picker: a page root is not a block, and is not offered as one', async () => {
     await openPicker();
-    // the build marks the facet that imported defineRootComponentModule; a root takes the page's
+    // the build marks the facet that imported defineRootComponentSide; a root takes the page's
     // tree as a prop and can never be someone's child, so the list leaves it out
     expect(inPicker('[data-component="_ns_editorapp_t_component_n_main_v_0_0_1"]'),
       'the demo app\'s root module is not offered').toBeNull();
     expect(inPicker('[data-component="_ns_editorapp_t_component_n_fallback_v_0_0_1"]'),
       'a fallback IS ui like any other, and stays').toBeTruthy();
-    // the tooling's own blocks (markInternalModule — the editor's panels and its fallback) stay
+    // the tooling's own blocks (markInternalTile — the editor's panels and its fallback) stay
     // out too, whatever definer made them
     expect(inPicker(`[data-component="${editorId('component', 'canvas')}"]`),
       'the editor\'s canvas is no block to place').toBeNull();

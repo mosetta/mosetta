@@ -1,0 +1,19 @@
+{
+  "name": "@mosetta/stores",
+  "version": "0.0.6",
+  "license": "MIT",
+  "description": "mosetta stores: store kinds, the operation contract, web/s3/capability connectors and StoreConnectors, which picks a store connector by store + required operations; tile hosts. Web-API clean, zero deps — usable from the browser, factory lines and node.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/stores.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

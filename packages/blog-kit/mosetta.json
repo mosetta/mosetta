@@ -1,6 +1,6 @@
 {
   "type": "library",
-  "namespace": "mosetta-blog",
+  "brand": "mosetta-blog",
   "title": "Blog kit",
   "description": "What a blog needs beyond the UI kit: a list of articles fed by the site, categories, a slider of images and a script tag for the site's analytics.",
   "icon": "./assets/icon.svg",

@@ -28,18 +28,18 @@ The schema lives in `migrations/` as plain SQL files, applied in order.
 
 ## Project secrets
 
-What a project's server modules ask for by name — a database token, a mail key, a sender
+What a project's server tiles ask for by name — a database token, a mail key, a sender
 address — kept in one store with a flag: a **secret** is sealed and never shown again, a
 **setting** is kept and shown as it is.
 
-- **Scopes are paths**: `/` (the whole project), `/<distribution>`, `/<distribution>/<module>`
-  (no version — a new version keeps its secrets). A module is given the narrowest scope that names
+- **Scopes are paths**: `/` (the whole project), `/<brand>`, `/<brand>/<tile>`
+  (no version — a new version keeps its secrets). A tile is given the narrowest scope that names
   a value.
 - **Sealing** (`aesGcmSealer`): AES-GCM under one root key (32 random bytes, base64), a fresh IV
   per value, and the value's project, scope and name as additional data — a value moved elsewhere
   does not open. The key comes from a provider the host names and is imported once, not
   extractable. `ISealer` is the seam for a key service that never lets its key out.
 - `ProjectSecrets` — the rules over a store: names in `UPPER_SNAKE_CASE`, values of 8 KB at most,
-  a listing without secrets' values, and resolving a name for a module, keeping opened values in
+  a listing without secrets' values, and resolving a name for a tile, keeping opened values in
   memory for 30 s (64 at most).
 - Stores: `MemorySecrets`, `SqlSecrets` (`migrations/0006_secrets.sql`).

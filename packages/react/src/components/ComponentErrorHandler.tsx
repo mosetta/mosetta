@@ -2,17 +2,17 @@ import { Component, ErrorInfo, PropsWithChildren, useMemo } from 'react';
 
 import { INodePointer, IWithError, nodeStatesOf, ProvideNode } from '../hooks/NodeContext';
 import { usePage } from '../hooks/usePage';
-import { IFallbackModule } from '../utils/definers';
+import { IFallbackSide } from '../utils/definers';
 import { useDi } from '../hooks/di';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
-import { MODULES_HOLDER_TOKEN } from '@mosetta/runtime/client';
-import type { IWithModuleTreeNode } from '@mosetta/core';
+import { TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
+import type { IWithBlueprintNode } from '@mosetta/core';
 
-type TBoundaryProps = PropsWithChildren & IWithModuleTreeNode & { ssrRendered: boolean };
+type TBoundaryProps = PropsWithChildren & IWithBlueprintNode & { ssrRendered: boolean };
 
 function FallbackRenderer({ error, moduleTreeNode, ssrRendered }: IWithError & Omit<TBoundaryProps, 'children'>) {
   const page = usePage();
-  const holder = useDi(MODULES_HOLDER_TOKEN);
+  const holder = useDi(TILES_HOLDER_TOKEN);
   const di = useDi(DI_CONTAINER_TOKEN);
 
   // the fallback stands in for the node, so it owns the node's STATE (the body that would have
@@ -24,11 +24,11 @@ function FallbackRenderer({ error, moduleTreeNode, ssrRendered }: IWithError & O
     error,
   }), [moduleTreeNode.id, error]);
 
-  // Read the fallback via the holder directly (NOT useModule, which throws) so a fallback that is
+  // Read the fallback via the holder directly (NOT useTile, which throws) so a fallback that is
   // itself missing/failed cannot crash the app — we degrade to a minimal inline message instead.
   const fallbackRef = page && page.fallback;
   const fb = fallbackRef ? holder.getModule(fallbackRef) : undefined;
-  const fallbackModule = fb && !fb.error ? (fb.module as IFallbackModule<unknown> | undefined) : undefined;
+  const fallbackModule = fb && !fb.error ? (fb.module as IFallbackSide<unknown> | undefined) : undefined;
 
   if (!fallbackModule || !fallbackModule.Component) {
     return <div data-mosetta-error="">{String((error && error.message) || error)}</div>;

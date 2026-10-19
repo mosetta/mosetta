@@ -28,8 +28,8 @@ import { signedFetch } from '../harness/sign.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..', 'fixtures', 'renderapp');
-const cssFile = path.join(root, 'modules', 'hello', 'hello.styles.css');
-const componentFile = path.join(root, 'modules', 'hello', 'hello.component.tsx');
+const cssFile = path.join(root, 'tiles', 'hello', 'hello.styles.css');
+const componentFile = path.join(root, 'tiles', 'hello', 'hello.component.tsx');
 const PROBE = 'tmpprobe'; // temporary content entity: created and removed through the channel itself
 
 function cssUrlOf(name) {

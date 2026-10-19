@@ -1,5 +1,5 @@
 {
   "type": "library",
-  "namespace": "bcfg",
+  "brand": "bcfg",
   "assetExtensions": ["txt"]
 }

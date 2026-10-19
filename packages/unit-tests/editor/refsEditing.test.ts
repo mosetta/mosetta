@@ -1,9 +1,9 @@
 // The editor's half of references on a real page tree: a form sees values, its edits reach the
 // provider, a field links and unlinks, and a provider binds its whole scope in one go.
 import { describe, expect, it } from 'vitest';
-import { RefsEditing } from '../../editor/modules/content/refsEditing';
-import { i18nRefs } from '../../i18n-kit/modules/i18n/i18nCommon';
-import type { IModulesHolder, IRefTreeNode } from '@mosetta/runtime/client';
+import { RefsEditing } from '../../editor/tiles/content/refsEditing';
+import { i18nRefs } from '../../i18n-kit/tiles/i18n/i18nCommon';
+import type { ITilesHolder, IRefTreeNode } from '@mosetta/runtime/client';
 
 const I18N = '_ns_mosetta-i18n_t_component_n_i18n_v_0_0_1';
 const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
@@ -20,7 +20,7 @@ const modules: Record<string, unknown> = {
   // a declaration without types: bindable by hand, never in bulk
   [LEGACY]: { bindable: ['label'] },
 };
-const holder: IModulesHolder = {
+const holder: ITilesHolder = {
   getModule: (reference: string) => ({ reference, module: modules[reference] }) as never,
 };
 

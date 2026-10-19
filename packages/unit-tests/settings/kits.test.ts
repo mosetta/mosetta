@@ -13,7 +13,7 @@ const packages = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const KITS = ['ui-kit-react', 'blog-kit', 'i18n-kit'];
 
 const blocks = KITS.flatMap((kit) => {
-  const modules = path.join(packages, kit, 'modules');
+  const modules = path.join(packages, kit, 'tiles');
   return fs.readdirSync(modules)
     .filter((name) => fs.existsSync(path.join(modules, name, `${name}.component.tsx`)))
     .map((name) => ({ kit, name, dir: path.join(modules, name) }));

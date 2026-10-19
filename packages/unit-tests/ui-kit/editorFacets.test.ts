@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { IBlueprintNode } from '@mosetta/core';
-import type { IEditorModule } from '../../react/src/utils/definers';
+import type { IEditorSide } from '../../react/src/utils/definers';
 
 const PACKAGES = path.resolve(__dirname, '../..');
 const KITS = [
@@ -15,13 +15,13 @@ const KITS = [
   { dir: 'i18n-kit', namespace: 'mosetta-i18n' },
 ];
 
-const facets = KITS.flatMap(({ dir, namespace }) => readdirSync(path.join(PACKAGES, dir, 'modules'))
-  .filter((name) => existsSync(path.join(PACKAGES, dir, 'modules', name, `${name}.editor.tsx`)))
-  .map((name) => ({ name, namespace, file: path.join(PACKAGES, dir, 'modules', name, `${name}.editor.tsx`) })));
+const facets = KITS.flatMap(({ dir, namespace }) => readdirSync(path.join(PACKAGES, dir, 'tiles'))
+  .filter((name) => existsSync(path.join(PACKAGES, dir, 'tiles', name, `${name}.editor.tsx`)))
+  .map((name) => ({ name, namespace, file: path.join(PACKAGES, dir, 'tiles', name, `${name}.editor.tsx`) })));
 
 /** the components the kits bring, by full reference */
-const known = new Set(KITS.flatMap(({ dir, namespace }) => readdirSync(path.join(PACKAGES, dir, 'modules'))
-  .filter((name) => existsSync(path.join(PACKAGES, dir, 'modules', name, `${name}.component.tsx`)))
+const known = new Set(KITS.flatMap(({ dir, namespace }) => readdirSync(path.join(PACKAGES, dir, 'tiles'))
+  .filter((name) => existsSync(path.join(PACKAGES, dir, 'tiles', name, `${name}.component.tsx`)))
   .map((name) => `_ns_${namespace}_t_component_n_${name}_v_0_0_1`)));
 
 function walk(nodes: readonly IBlueprintNode[], visit: (node: IBlueprintNode) => void): void {
@@ -50,7 +50,7 @@ function checkTree(where: string, nodes: readonly IBlueprintNode[]): void {
 
 describe('the editor facets of the kits', () => {
   it.each(facets)('$namespace/$name: its preview and variants stand', async ({ name, namespace, file }) => {
-    const facet = (await import(file) as { default: IEditorModule }).default;
+    const facet = (await import(file) as { default: IEditorSide }).default;
     const self = `_ns_${namespace}_t_component_n_${name}_v_0_0_1`;
     if (typeof facet.preview === 'object') checkTree(`${name} preview`, facet.preview.children);
     const names = new Set<string>();

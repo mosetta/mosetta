@@ -9,8 +9,8 @@ import { EMPTY_ROOTS, parseRoots, ROOTS_PATH } from '@mosetta/content/roots';
 import type { IBlueprintManifest } from '@mosetta/content/roots';
 import type { IUnitSource } from '@mosetta/content/units';
 import type { IPageMeta } from '@mosetta/content/articleLists';
-import { StoreConnectors } from '@mosetta/provider';
-import type { IStoreConnector } from '@mosetta/provider';
+import { StoreConnectors } from '@mosetta/stores';
+import type { IStoreConnector } from '@mosetta/stores';
 import type { IBlueprint } from './types';
 
 /**

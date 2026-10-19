@@ -8,8 +8,8 @@
 // `ctx.exports.StoreCapability({ props: grant })`. The props — the provider with its keys and the
 // granted mode — stay on the host's side; the isolate sees five methods, no more.
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import { StoreCapabilityCore } from '@mosetta/provider';
-import type { ICapabilityGrant, IListedObject, IPutMeta, IStoreCapability, TCapabilityGrant } from '@mosetta/provider';
+import { StoreCapabilityCore } from '@mosetta/stores';
+import type { ICapabilityGrant, IListedObject, IPutMeta, IStoreCapability, TCapabilityGrant } from '@mosetta/stores';
 
 // how the capability reaches the store: the host may route it (the dev worker serves its own
 // origin from disk — a loopback socket per store call is the exhaustion we have already hit)

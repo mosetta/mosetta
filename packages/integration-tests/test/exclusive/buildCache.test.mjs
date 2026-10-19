@@ -65,7 +65,7 @@ describe('artifact cache between build iterations', () => {
   });
 
   it('editing an app module rebuilds exactly one artifact', async () => {
-    touch(path.join(root, 'modules', 'hello', 'hello.component.tsx'));
+    touch(path.join(root, 'tiles', 'hello', 'hello.component.tsx'));
     const afterApp = await build(root, { ...opts, cache });
     const appStats = cache.take();
     expect(appStats.misses, `editing a module rebuilds exactly it (rebuilt ${appStats.misses})`).toBe(1);

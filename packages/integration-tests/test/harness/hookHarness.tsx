@@ -2,7 +2,7 @@
 // react (hookClient.mjs), once with react aliased to preact/compat (hookPreact.mjs) — the dual-runtime
 // contract is not a claim, it's a matrix. Runs inside jsdom; a FAKE executor (DI-substituted) gives the
 // test full control over response timing.
-import { moduleScopeClass, nodeStatesOf, ProvideNode } from '@mosetta/react';
+import { tileScopeClass, nodeStatesOf, ProvideNode } from '@mosetta/react';
 import type { INodePointer } from '@mosetta/react';
 import { ProvideDi } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
@@ -129,7 +129,7 @@ const REFERENCE = { namespace: 'ed', name: 'ui', version: '0.0.1', type: 'compon
 // goes into the DI-keyed store, exactly as the renderer would put it (primeNode below)
 const NODE: INodePointer = { id: 'test-node' };
 const primeNode = (di: Parameters<typeof nodeStatesOf>[0]) => nodeStatesOf(di).set('test-node', {
-  node: { id: 'test-node', reference: moduleScopeClass(REFERENCE), children: [] },
+  node: { id: 'test-node', reference: tileScopeClass(REFERENCE), children: [] },
   ssrRendered: false,
   children: [],
 });

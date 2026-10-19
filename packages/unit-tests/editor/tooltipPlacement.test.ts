@@ -1,7 +1,7 @@
 // A workbench tooltip sits below what it explains, flips above near the bottom, and never leaves
 // the window.
 import { describe, expect, it } from 'vitest';
-import { placeTooltip } from '../../editor/modules/content/tooltipPlacement';
+import { placeTooltip } from '../../editor/tiles/content/tooltipPlacement';
 
 const view = { width: 1000, height: 600 };
 const bubble = { width: 200, height: 40 };

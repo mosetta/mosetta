@@ -14,7 +14,7 @@ import esbuild from 'esbuild';
 import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { installResolver } from '@mosetta/runtime/resolver';
-import { createModuleLoader } from '@mosetta/runtime/module-loader';
+import { createTileLoader } from '@mosetta/runtime/tile-loader';
 import { build } from '../../build/src/build.mjs';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
 import { mountRoot } from './harness/mountRoot.mjs';
@@ -81,7 +81,7 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
     const System = globalThis.System;
     const tree = JSON.parse(dom.window.document.getElementById('pageContent').textContent);
     installResolver(System, { base: pathToFileURL(distro).href.replace(/\/?$/, '/'), config: tree.settings?.versions });
-    const loader = createModuleLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    const loader = createTileLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
     const refs = new Set();
     (function walk(n) { if (n.reference) refs.add(n.reference); (n.children ?? []).forEach(walk); })(tree);
     await Promise.all([...refs].map((ref) => loader.load(ref)));

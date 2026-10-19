@@ -1,5 +1,5 @@
 {
-  "namespace": "platform",
+  "brand": "platform",
   "type": "library",
   "libraries": [
     "@mosetta/ui-kit-react",

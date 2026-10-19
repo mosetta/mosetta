@@ -1,6 +1,6 @@
 {
   "type": "library",
-  "namespace": "mosetta-editor",
+  "brand": "mosetta-editor",
   "title": "Editor",
   "internal": true
 }

@@ -47,12 +47,12 @@ importers:
       '@mosetta/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@mosetta/provider':
-        specifier: workspace:*
-        version: link:../../packages/provider
       '@mosetta/server-action':
         specifier: workspace:*
         version: link:../../packages/server-action
+      '@mosetta/stores':
+        specifier: workspace:*
+        version: link:../../packages/stores
       '@mosetta/tar':
         specifier: workspace:*
         version: link:../../packages/tar
@@ -365,15 +365,15 @@ importers:
       '@mosetta/build':
         specifier: workspace:*
         version: link:../build
-      '@mosetta/provider':
-        specifier: workspace:*
-        version: link:../provider
       '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
       '@mosetta/server':
         specifier: workspace:*
         version: link:../server
+      '@mosetta/stores':
+        specifier: workspace:*
+        version: link:../stores
       '@rollup/browser':
         specifier: 4.62.3
         version: 4.62.3
@@ -395,9 +395,6 @@ importers:
       '@mosetta/content':
         specifier: workspace:*
         version: link:../content
-      '@mosetta/provider':
-        specifier: workspace:*
-        version: link:../provider
       '@mosetta/server':
         specifier: workspace:*
         version: link:../server
@@ -407,6 +404,9 @@ importers:
       '@mosetta/settings':
         specifier: workspace:*
         version: link:../settings
+      '@mosetta/stores':
+        specifier: workspace:*
+        version: link:../stores
       '@mosetta/tar':
         specifier: workspace:*
         version: link:../tar
@@ -422,12 +422,12 @@ importers:
       '@mosetta/di':
         specifier: workspace:*
         version: link:../di
-      '@mosetta/provider':
-        specifier: workspace:*
-        version: link:../provider
       '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
+      '@mosetta/stores':
+        specifier: workspace:*
+        version: link:../stores
     devDependencies:
       zod:
         specifier: ^3
@@ -459,9 +459,6 @@ importers:
       '@mosetta/di':
         specifier: workspace:*
         version: link:../di
-      '@mosetta/provider':
-        specifier: workspace:*
-        version: link:../provider
       '@mosetta/react':
         specifier: workspace:*
         version: link:../react
@@ -474,6 +471,9 @@ importers:
       '@mosetta/settings':
         specifier: workspace:*
         version: link:../settings
+      '@mosetta/stores':
+        specifier: workspace:*
+        version: link:../stores
       '@mosetta/ui':
         specifier: workspace:*
         version: link:../ui
@@ -632,8 +632,6 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/node@26.1.1)(jiti@2.7.0)(jsdom@29.1.1)(lightningcss@1.32.0)(yaml@2.9.0)
 
-  packages/provider: {}
-
   packages/react:
     dependencies:
       '@mosetta/core':
@@ -687,9 +685,6 @@ importers:
       '@mosetta/core':
         specifier: workspace:*
         version: link:../core
-      '@mosetta/provider':
-        specifier: workspace:*
-        version: link:../provider
       '@mosetta/router':
         specifier: workspace:*
         version: link:../router
@@ -699,6 +694,9 @@ importers:
       '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
+      '@mosetta/stores':
+        specifier: workspace:*
+        version: link:../stores
       '@mosetta/tar':
         specifier: workspace:*
         version: link:../tar
@@ -708,15 +706,15 @@ importers:
       '@mosetta/di':
         specifier: workspace:*
         version: link:../di
-      '@mosetta/provider':
-        specifier: workspace:*
-        version: link:../provider
       '@mosetta/router':
         specifier: workspace:*
         version: link:../router
       '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
+      '@mosetta/stores':
+        specifier: workspace:*
+        version: link:../stores
       react:
         specifier: 19.2.0
         version: 19.2.0
@@ -740,6 +738,8 @@ importers:
       typescript:
         specifier: '*'
         version: 5.9.3
+
+  packages/stores: {}
 
   packages/tar: {}
 

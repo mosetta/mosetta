@@ -3,7 +3,7 @@
 // else is refused with the reason.
 import { describe, expect, it } from 'vitest';
 import { handleMediaUpload } from '../../server/src/mediaUpload';
-import { parseStoreConnectors } from '../../provider/src/provider';
+import { parseStoreConnectors } from '../../stores/src/stores';
 
 const credentials = { accessKeyId: 'AK', secretAccessKey: 'SK' };
 const shared = parseStoreConnectors([

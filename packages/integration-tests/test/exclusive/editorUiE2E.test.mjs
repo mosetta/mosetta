@@ -12,7 +12,7 @@ import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDev } from '../../../cli/src/dev.mjs';
 import { installResolver } from '@mosetta/runtime/resolver';
-import { createModuleLoader } from '@mosetta/runtime/module-loader';
+import { createTileLoader } from '@mosetta/runtime/tile-loader';
 import { freePort } from '../harness/freePort.mjs';
 import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
@@ -122,7 +122,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     };
     const refs = collect(page, new Set());
     if (page.fallback) refs.add(page.fallback);
-    const loader = createModuleLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    const loader = createTileLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
 
     const HOLDER = '__mosettaModules__';

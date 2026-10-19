@@ -6,7 +6,7 @@ export interface IWithId {
   readonly id: string;
 }
 
-export interface IWithModuleName {
+export interface IWithTileName {
   readonly name: string;
 }
 
@@ -17,11 +17,11 @@ export interface IWithType {
   readonly type: string;
 }
 
-export interface IModuleReference extends IWithModuleName, IWithVersion, IWithNamespace, IWithType {
+export interface ITileReference extends IWithTileName, IWithVersion, IWithNamespace, IWithType {
 }
 
-export interface IWithModuleReference {
-  readonly reference: IModuleReference;
+export interface IWithTileReference {
+  readonly reference: ITileReference;
 }
 
 export interface IBlueprintNode extends IWithId {
@@ -36,7 +36,7 @@ export interface IBlueprintNode extends IWithId {
   readonly settings?: Record<string, unknown>;
 }
 
-export interface IWithModuleTreeNode {
+export interface IWithBlueprintNode {
   readonly moduleTreeNode: IBlueprintNode;
 }
 

@@ -14,7 +14,7 @@ import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDev } from '../../../cli/src/dev.mjs';
 import { installResolver } from '@mosetta/runtime/resolver';
-import { createModuleLoader } from '@mosetta/runtime/module-loader';
+import { createTileLoader } from '@mosetta/runtime/tile-loader';
 import { freePort } from '../harness/freePort.mjs';
 import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
@@ -141,7 +141,7 @@ describe('workbench reload (open canvases survive it)', () => {
 
     const refs = collect(page, new Set());
     if (page.fallback) refs.add(page.fallback);
-    loader = createModuleLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    loader = createTileLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
     // `prepare` makes the client router live (ADR-0051): a move fetches the next page's document
     // from the dev server and loads its modules here, the way the browser bootstrap would

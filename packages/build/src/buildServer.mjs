@@ -1,5 +1,5 @@
 import { path } from './nodeApi.mjs';
-import { fullModuleName } from './moduleName.mjs';
+import { fullTileName } from './moduleName.mjs';
 import { portResolveEsbuild } from './plugins/portResolveEsbuild.mjs';
 import { monolithCompat, monolithCompatOptions } from './plugins/monolithCompat.mjs';
 import { MONOLITH_CONDITIONS } from './conditions.mjs';
@@ -67,7 +67,7 @@ const pickOutputs = (result) => ({
 // (Rollup → SystemJS, deps externalized for singleton sharing), a server module runs alone in a Worker
 // Loader isolate — no sharing concern — so we bundle EVERYTHING in (`external: []`) into one ESM. Web
 // API only (`platform: 'neutral'`) → runs unchanged in the workerd isolate. The coder authors
-// `export default defineServerActionsModule({ services })`; the monolith re-exports `module`,
+// `export default defineServerSide({ services })`; the monolith re-exports `module`,
 // which the static Worker-Loader glue imports.
 // user hook: transforms the composed esbuild options of a server-side monolith build
 function applyServerHook(buildConfig, options, target, mode) {
@@ -75,7 +75,7 @@ function applyServerHook(buildConfig, options, target, mode) {
 }
 
 export async function buildServerModule(fileSystem, { file, name, type, namespace, version }, { resolver, mode = 'development', buildConfig = null, engine, sourceBase, frameworkDir } = {}) {
-  const full = fullModuleName({ namespace, type, name, version });
+  const full = fullTileName({ namespace, type, name, version });
   const wasmAssets = new Map(); // asset name -> absolute source file
   const watched = new Set(); // the monolith's source graph — for invalidation and watching
   const result = await engine.bundle(applyServerHook(buildConfig, {
@@ -103,9 +103,9 @@ export async function buildServerModule(fileSystem, { file, name, type, namespac
 //
 // It resolves from the APP's directory, not the framework's, precisely because of that import:
 // which binding renders a page is the APP's choice, and the app is what has it installed.
-const DEFAULT_SSR_SOURCE = `import { defineSsrModule } from '@mosetta/react/ssr';
+const DEFAULT_SSR_SOURCE = `import { defineSsrSide } from '@mosetta/react/ssr';
 
-export default defineSsrModule();
+export default defineSsrSide();
 `;
 
 // the default bundles react-dom/server — identical across app modules and rebuilds, so memoize
@@ -116,7 +116,7 @@ export default defineSsrModule();
 let defaultSsrCache = null; // { mode, configStamp, jsCode, map, watchFiles, stamp }
 
 export async function buildSsrModule(fileSystem, { file, name, namespace, version }, { resolver, mode = 'development', buildConfig = null, engine, sourceBase, frameworkDir } = {}) {
-  const full = fullModuleName({ namespace, type: 'ssr', name, version });
+  const full = fullTileName({ namespace, type: 'ssr', name, version });
   const grain = path.join(path.dirname(file), `${name}.ssr.tsx`);
   const custom = fileSystem.exists(grain);
 

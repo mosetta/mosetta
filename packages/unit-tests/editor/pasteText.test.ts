@@ -3,8 +3,8 @@
 // group, quote lines group (with lazy continuation), images are dropped, inline marks are left
 // to the block's own grammar. The vocabulary is resolved from the catalog or from the page.
 import { describe, expect, it } from 'vitest';
-import { blocksFromText, hasText } from '../../editor/modules/content/pasteText';
-import { publishVocabulary, vocabularyFromCatalog, vocabularyFromDoc, vocabularyOf } from '../../editor/modules/content/blockVocabulary';
+import { blocksFromText, hasText } from '../../editor/tiles/content/pasteText';
+import { publishVocabulary, vocabularyFromCatalog, vocabularyFromDoc, vocabularyOf } from '../../editor/tiles/content/blockVocabulary';
 import { DiContainer } from '../../di/src/di';
 import type { ICatalogEntry, IBlueprintNodeDoc } from '../../content/src/model';
 

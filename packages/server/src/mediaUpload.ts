@@ -1,6 +1,6 @@
 import { MEDIA_UPLOAD_PATH, mediaIssue, mediaObjectKey } from '@mosetta/content/media';
-import { StoreConnectors, publicBaseOf } from '@mosetta/provider';
-import type { IStoreConnector } from '@mosetta/provider';
+import { StoreConnectors, publicBaseOf } from '@mosetta/stores';
+import type { IStoreConnector } from '@mosetta/stores';
 
 // AN UPLOAD, SIGNED BY THE HOST: the editor asks for a place to put one file (its name, type and
 // size); the host — the only one holding the store's key — answers with an address the browser

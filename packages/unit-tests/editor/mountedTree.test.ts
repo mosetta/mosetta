@@ -1,14 +1,14 @@
-// The mounter's mechanism (editor/modules/content/mountedTree.ts) — testable at all BECAUSE it is
+// The mounter's mechanism (editor/tiles/content/mountedTree.ts) — testable at all BECAUSE it is
 // a plain service, not a react effect (code-conventions §7a). What is pinned here is the keeping
 // of ONE application: when a spec re-renders it, what makes it start over, and that a show which
 // lost its turn — to a newer show, a cancel or a dispose — mounts nothing, no matter when its
 // modules arrive.
 import { describe, expect, it } from 'vitest';
-import { hostedPage, hostFallbackOf, MountedTree } from '../../editor/modules/content/mountedTree';
+import { hostedPage, hostFallbackOf, MountedTree } from '../../editor/tiles/content/mountedTree';
 
 const HOST_FALLBACK = hostFallbackOf({ namespace: 'mosetta-editor', version: '0_0_2' });
-import type { IMountSpec } from '../../editor/modules/content/mountedTree';
-import type { IModulesHolder, IMountPreview } from '../../runtime/src/client/tokens';
+import type { IMountSpec } from '../../editor/tiles/content/mountedTree';
+import type { ITilesHolder, IMountPreview } from '../../runtime/src/client/tokens';
 import type { IBlueprintNode } from '../../core/src/core';
 
 interface IMountLog {
@@ -44,7 +44,7 @@ function deferred<T>() {
 }
 
 /** modules by reference; a value may be a promise to hold a load open */
-function fakeHolder(modules: Record<string, unknown>): IModulesHolder & { asked: string[] } {
+function fakeHolder(modules: Record<string, unknown>): ITilesHolder & { asked: string[] } {
   const asked: string[] = [];
   const reference = { namespace: 'test', type: 'component', name: 'fake', version: '0.0.1' };
   return {

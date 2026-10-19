@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
 import { JSDOM } from 'jsdom';
 import { installResolver } from '@mosetta/runtime/resolver';
-import { createModuleLoader } from '@mosetta/runtime/module-loader';
+import { createTileLoader } from '@mosetta/runtime/tile-loader';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
@@ -65,14 +65,14 @@ describe('render resilience (broken module isolation)', () => {
     installResolver(System, { base, config: page.settings.versions });
 
     const moduleUrl = (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href;
-    loader = createModuleLoader(System, (ref) => moduleUrl(ref));
+    loader = createTileLoader(System, (ref) => moduleUrl(ref));
   }, 120_000);
 
   afterAll(() => {
     if (outDir) fs.rmSync(outDir, { recursive: true, force: true });
   });
 
-  it('safe loader: 404 → IModule.error, no rejection (Promise.all survives)', async () => {
+  it('safe loader: 404 → ILoadedTile.error, no rejection (Promise.all survives)', async () => {
     const refs = [APP, HELLO, MISSING, FALLBACK];
     // the KEY point: Promise.all over a 404 does NOT throw — the safe loader resolves it to { error }
     const results = await Promise.all(refs.map((ref) => loader.load(ref)));

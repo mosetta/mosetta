@@ -241,7 +241,7 @@ export interface IModuleDescriptor {
   /**
    * An INTERNAL block: a tool's own (an editor panel, the workbench shell, the editor's fallback),
    * placed by the platform's pages and never offered to an author. Stamped by the build from the
-   * `markInternalModule` import the facet made; absent on everything else.
+   * `markInternalTile` import the facet made; absent on everything else.
    */
   readonly internal?: boolean;
 }

@@ -23,7 +23,7 @@
   "dependencies": {
     "@mosetta/core": "workspace:*",
     "@mosetta/di": "workspace:*",
-    "@mosetta/provider": "workspace:*",
+    "@mosetta/stores": "workspace:*",
     "@mosetta/server-action": "workspace:*"
   },
   "devDependencies": {

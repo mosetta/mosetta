@@ -2,7 +2,7 @@
 // them, `<prefabNode>/<block>` — and nothing for the page's own nodes or a prefab the editor does
 // not know.
 import { describe, expect, it } from 'vitest';
-import { isPartId, prefabPartOf, PrefabTrees } from '../../editor/modules/content/prefabParts';
+import { isPartId, prefabPartOf, PrefabTrees } from '../../editor/tiles/content/prefabParts';
 import type { IBlueprintNodeDoc, IPageDoc } from '../../content/src/model';
 
 const LAYOUT = '_ns_site_t_prefab_n_blogLayout_v_live';

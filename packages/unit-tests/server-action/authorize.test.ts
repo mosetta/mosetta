@@ -4,7 +4,7 @@
 // never runs.
 import { describe, expect, it } from 'vitest';
 import { IDENTITY_HEADER, ServerActionToken } from '../../server-action/src/core/core';
-import { defineServerActionsModule, DiServerAction, ServerAction } from '../../server-action/src/server/server';
+import { defineServerSide, DiServerAction, ServerAction } from '../../server-action/src/server/server';
 import type { ICreateSchema, IServerActionAccess, IServerActionPayload } from '../../server-action/src/server/server';
 
 const ran: string[] = [];
@@ -49,7 +49,7 @@ class LikeAction extends ServerAction<{ id: string }, { liked: string }> {
   }
 }
 
-const module = defineServerActionsModule({ services: [RemoveAction, LikeAction] });
+const module = defineServerSide({ services: [RemoveAction, LikeAction] });
 const call = (action: string, caller?: unknown, body: unknown = { id: 'c-1' }) => module.fetch(new Request(`https://blog.example/api/server-action/_ns_blog_t_server_n_comments_v_1/${action}`, {
   method: 'POST',
   headers: { 'content-type': 'application/json', ...(caller === undefined ? {} : { [IDENTITY_HEADER]: JSON.stringify(caller) }) },

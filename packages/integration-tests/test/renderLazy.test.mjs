@@ -1,5 +1,5 @@
 // Lazy/dynamic load proof: a module that is NOT preloaded is fetched on demand when its
-// node renders — useModule suspends (throws the loader promise), <Suspense> shows its fallback, and
+// node renders — useTile suspends (throws the loader promise), <Suspense> shows its fallback, and
 // after the safe loader settles the subtree re-renders with the module. Same mechanism the editor
 // would use to add a component at runtime.
 import { createRequire } from 'node:module';
@@ -12,7 +12,7 @@ import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
 import { installResolver } from '@mosetta/runtime/resolver';
-import { createModuleLoader } from '@mosetta/runtime/module-loader';
+import { createTileLoader } from '@mosetta/runtime/tile-loader';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
@@ -62,7 +62,7 @@ describe('lazy dynamic module loading', () => {
     installResolver(System, { base, config: page.settings.versions });
 
     const moduleUrl = (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href;
-    loader = createModuleLoader(System, (ref) => moduleUrl(ref));
+    loader = createTileLoader(System, (ref) => moduleUrl(ref));
   }, 120_000);
 
   afterAll(() => {

@@ -24,7 +24,7 @@
   "dependencies": {
     "@mosetta/content": "workspace:*",
     "@mosetta/core": "workspace:*",
-    "@mosetta/provider": "workspace:*",
+    "@mosetta/stores": "workspace:*",
     "@mosetta/router": "workspace:*",
     "@mosetta/runtime": "workspace:*",
     "@mosetta/server-action": "workspace:*",

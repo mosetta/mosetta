@@ -1,7 +1,7 @@
 // The block search forgives the wrong keyboard layout and small typos, and still ranks exact
 // matches first.
 import { describe, expect, it } from 'vitest';
-import { editDistance, matchFuzzy, otherLayout, rankFuzzy } from '../../editor/modules/content/fuzzySearch';
+import { editDistance, matchFuzzy, otherLayout, rankFuzzy } from '../../editor/tiles/content/fuzzySearch';
 
 const names = ['heading', 'text', 'image', 'productCard', 'reviewStars', 'button', 'list', 'item', 'qwerty'];
 const found = (term: string) => rankFuzzy(names, term, (n) => n).map(({ item }) => item);

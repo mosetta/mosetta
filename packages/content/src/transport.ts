@@ -5,8 +5,8 @@
 // gated by a store-access secret from a secret store (deferred — just the seam).
 import { DiInject, DiService, SingleDiToken } from '@mosetta/di';
 import { PROVIDER_ORIGIN_TOKEN, PROVIDERS_TOKEN } from '@mosetta/server-action/server';
-import { StoreConnectors, parseStoreConnectors } from '@mosetta/provider';
-import type { IStoreConnector, ConnectorHandle, StoreOp } from '@mosetta/provider';
+import { StoreConnectors, parseStoreConnectors } from '@mosetta/stores';
+import type { IStoreConnector, ConnectorHandle, StoreOp } from '@mosetta/stores';
 import { metaPath } from './paths';
 import type { ContentKind } from './model';
 

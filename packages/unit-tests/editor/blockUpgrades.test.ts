@@ -2,8 +2,8 @@
 // updates window's groups, and how a block's settings move to its new version.
 import { describe, expect, it } from 'vitest';
 import type { ICatalogEntry, IDistributionEntry, IBlueprintNodeDoc } from '../../content/src/model';
-import { catalogVersions } from '../../editor/modules/content/catalogVersions';
-import { outdatedNodes, upgradeChanges, upgradeGroups, withLatestTools } from '../../editor/modules/content/blockUpgrades';
+import { catalogVersions } from '../../editor/tiles/content/catalogVersions';
+import { outdatedNodes, upgradeChanges, upgradeGroups, withLatestTools } from '../../editor/tiles/content/blockUpgrades';
 
 const ref = (ns: string, name: string, version: string) => `_ns_${ns}_t_component_n_${name}_v_${version.replace(/\./g, '_')}`;
 const entry = (ns: string, name: string, version: string, extra: Partial<ICatalogEntry> = {}): ICatalogEntry => ({

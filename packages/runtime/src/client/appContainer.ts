@@ -4,9 +4,9 @@ import { DefaultPageManager, PAGE_MANAGER_TOKEN } from './pageManager';
 import { MemoryRefViews, REF_VIEWS_TOKEN } from './refs';
 import {
   FULL_APP_PREVIEW,
-  IModulesHolder,
+  ITilesHolder,
   IMountPreview,
-  MODULES_HOLDER_TOKEN,
+  TILES_HOLDER_TOKEN,
   PARENT_DI_TOKEN,
   PREVIEW_TYPE_TOKEN,
   SSR_RENDER_CHANNEL_TOKEN,
@@ -20,11 +20,11 @@ import { browserRouterHost, ClientRouter, InertRouter, ROUTER_TOKEN } from './ro
 // cannot go through DOM attributes; SSR epic).
 export const MODULES_HOLDER_GLOBAL = '__mosettaModules__';
 
-interface IBrowserModulesHolder extends Record<string, IModulesHolder> {
+interface IBrowserModulesHolder extends Record<string, ITilesHolder> {
 }
 
 // read the well-known holder global by name — works in the browser AND in the ssr isolate
-function extractClientModulesHolder(name: string): IModulesHolder {
+function extractClientModulesHolder(name: string): ITilesHolder {
   const globalHolder = globalThis as unknown as IBrowserModulesHolder;
 
   return globalHolder[name];
@@ -55,7 +55,7 @@ export interface ICreateAppContainerOptions {
 // useState initializers in dev.
 export function createAppContainer({ moduleTreeNode, ssrChannel, headWriter, parentDi, preview }: ICreateAppContainerOptions): DiContainer {
   const di = new DiContainer();
-  di.registerValueOfToken(MODULES_HOLDER_TOKEN, extractClientModulesHolder(MODULES_HOLDER_GLOBAL));
+  di.registerValueOfToken(TILES_HOLDER_TOKEN, extractClientModulesHolder(MODULES_HOLDER_GLOBAL));
   // page manager → usePage()/the fallback path (ComponentErrorHandler reads page.fallback)
   di.registerValueOfToken(PAGE_MANAGER_TOKEN, new DefaultPageManager(moduleTreeNode as IBlueprint));
   // head writing: what the host asked for, else the server channel when rendering server-side,
@@ -78,7 +78,7 @@ export function createAppContainer({ moduleTreeNode, ssrChannel, headWriter, par
   // not in a preview realm (the agent lives in the tree, a move would unmount it), not in a
   // hosted mount (a panel is not the page). Listening starts when the root mounts (attach)
   const ownBoot = typeof window !== 'undefined' && !ssrChannel && !parentDi && !preview && !realmPreview;
-  const holder = di.getByToken(MODULES_HOLDER_TOKEN);
+  const holder = di.getByToken(TILES_HOLDER_TOKEN);
   di.registerValueOfToken(ROUTER_TOKEN, ownBoot && holder?.prepare
     ? new ClientRouter(browserRouterHost(), di.getByToken(PAGE_MANAGER_TOKEN), holder, di.getByToken(HEAD_WRITER_TOKEN))
     : new InertRouter());

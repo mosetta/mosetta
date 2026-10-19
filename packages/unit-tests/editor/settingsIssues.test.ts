@@ -2,7 +2,7 @@
 // its path, or of a part of it), and a setting the block does not have can be taken out — by a
 // patch of the top key it lies under.
 import { describe, expect, it } from 'vitest';
-import { fieldOfIssue, removalPatch } from '../../editor/modules/content/settingsIssues';
+import { fieldOfIssue, removalPatch } from '../../editor/tiles/content/settingsIssues';
 
 describe('the settings form\'s issues', () => {
   it('an issue belongs to the field of its path, or of the nearest part of it', () => {

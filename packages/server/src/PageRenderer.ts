@@ -21,7 +21,7 @@ export class ShellRenderer implements IPageRenderer {
     const base = providerOrigin ? withSlash(providerOrigin) : '';
     // livereload no longer lives here: the loader's dev prolog listens to SSE itself —
     // dev-mode knowledge stayed with the build
-    // the flag must exist BEFORE any boot script runs — ModuleTreeRoot reads it to wrap the tree
+    // the flag must exist BEFORE any boot script runs — BlueprintRoot reads it to wrap the tree
     // in ProvidePreview (the whole iframe realm is a preview)
     const previewMark = preview ? '\n<script>window.__mosettaPreview=true</script>' : '';
 

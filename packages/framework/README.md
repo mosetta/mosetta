@@ -7,5 +7,5 @@ A page runs one copy of each framework package: the newest any of its blocks was
 placing it on a page lifts every block there to that framework. It is released with the framework,
 at the framework's version.
 
-The distribution also brings a **live** prefab, `updater`: placed on a page, it always holds the
+The palette also brings a **live** prefab, `updater`: placed on a page, it always holds the
 updater of the latest framework deployed.

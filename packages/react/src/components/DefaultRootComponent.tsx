@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createAppContainer, PAGE_MANAGER_TOKEN, ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { usePageOf } from '../hooks/usePage';
 import type { IRootComponentProps } from '../utils/definers';
-import { ModuleTreeRoot } from './ModuleTreeNodeRenderer';
+import { BlueprintRoot } from './BlueprintNodeRenderer';
 
 // The framework-provided page root: DI birth + children render — with
 // the root body fully generic (optional slices self-wire from their hooks), an app's root module
@@ -34,9 +34,9 @@ export function DefaultRootComponent(props: IRootComponentProps) {
       {/* keyed by id AND module: a node of the next page under a known id but another module is
           another block — its error state and scope must not carry over */}
       {(moduleTreeNode?.children ?? []).map((child) => (
-        <ModuleTreeRoot key={`${child.id}@${child.reference}`}
-                        di={di}
-                        moduleTreeNode={child} />
+        <BlueprintRoot key={`${child.id}@${child.reference}`}
+                       di={di}
+                       moduleTreeNode={child} />
       ))}
     </>
   );

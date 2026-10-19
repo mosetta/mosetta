@@ -9,7 +9,7 @@ import {
   nameFromPattern,
   rankPaths,
   wordStarts,
-} from '../../editor/modules/pagesPanel/pagesSearch';
+} from '../../editor/tiles/pagesPanel/pagesSearch';
 
 describe('pages path search', () => {
   it('an empty term matches everything at tier 0 with no highlights', () => {

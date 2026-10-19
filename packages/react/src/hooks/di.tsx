@@ -1,7 +1,7 @@
 // The react adapter of the DI container: the `di` context instance — one of the binding's two
 // contexts (ProvidedContext), living in the root entry with everything that depends on it.
 // Beside it, the SCOPE context: every rendered block provides its own scope (a child of the
-// parent block's — see ModuleTreeNodeRenderer), and the hooks resolve tokens FROM that scope,
+// parent block's — see BlueprintNodeRenderer), and the hooks resolve tokens FROM that scope,
 // so a facility registered for a subtree (a dock panel's tab handle) is found by walking the
 // scope chain instead of by wrapping containers.
 import { DiContainer, GlobalScope, IWithDi, MultiDiToken, Scope, SingleDiToken } from '@mosetta/di';

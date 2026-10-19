@@ -3,8 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_POPOVER_SIZE, gripCornerOf, MIN_POPOVER_HEIGHT, MIN_POPOVER_WIDTH, readPopoverSize, resizeBox, writePopoverSize,
-} from '../../editor/modules/canvas/popoverSize';
-import { placePopover } from '../../editor/modules/canvas/popoverPlacement';
+} from '../../editor/tiles/canvas/popoverSize';
+import { placePopover } from '../../editor/tiles/canvas/popoverPlacement';
 
 const stage = { width: 1200, height: 800 };
 

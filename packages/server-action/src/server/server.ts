@@ -1,6 +1,6 @@
 import { Constructable, DiContainer, DiService, SingleDiToken } from '@mosetta/di';
-import { parseStoreConnectors } from '@mosetta/provider';
-import type { IStoreConnector } from '@mosetta/provider';
+import { parseStoreConnectors } from '@mosetta/stores';
+import type { IStoreConnector } from '@mosetta/stores';
 import { z, ZodType } from 'zod';
 import {
   CALLER_TOKEN,
@@ -22,7 +22,7 @@ export { DiInject } from '@mosetta/di';
 export const PROVIDER_ORIGIN_TOKEN = new SingleDiToken<string>('PROVIDER_ORIGIN_TOKEN');
 
 // The isolate's providers: the host's registry as an isolate may see it — web entries (an
-// address, no secret) and CAPABILITIES (RPC stubs the host granted, `@mosetta/provider`
+// address, no secret) and CAPABILITIES (RPC stubs the host granted, `@mosetta/stores`
 // capability.ts): no key ever enters the isolate. An action isolate is granted read-write where
 // the store allows it; per-module grants are the next layer (ADR-0046).
 export const PROVIDERS_TOKEN = new SingleDiToken<readonly IStoreConnector[]>('PROVIDERS_TOKEN');
@@ -109,7 +109,7 @@ export function DiServerAction<TIn extends {}, TOut>(serverActionToken: ServerAc
   };
 }
 
-export interface IServerModuleDefinition {
+export interface IServerSideDefinition {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   services: { new (...args: any[]): unknown }[];
 }
@@ -124,7 +124,7 @@ export interface IServerActionIsolateEnv {
 
 // what the monolith exports and the transport glue calls (same shape as a router module:
 // every module kind carries its own aspect and exposes fetch)
-export interface IServerModule extends IServerModuleDefinition {
+export interface IServerSide extends IServerSideDefinition {
   fetch(request: Request, env?: IServerActionIsolateEnv): Promise<Response>;
 }
 
@@ -143,7 +143,7 @@ function json(body: unknown, status: number): Response {
 // run → serialize. One copy of di per isolate; the coder updates the framework lib (and zod) on
 // their own release cycle — the glue is pure transport. Errors map to 4xx/5xx JSON.
 // Protocol: POST /api/server-action/<full-id>/<actionName>.
-export function defineServerActionsModule({ services }: IServerModuleDefinition): IServerModule {
+export function defineServerSide({ services }: IServerSideDefinition): IServerSide {
   return {
     services,
     async fetch(request: Request, env?: IServerActionIsolateEnv): Promise<Response> {

@@ -1,7 +1,7 @@
 import commonjs from '@rollup/plugin-commonjs';
 import { path } from './nodeApi.mjs';
 import { packageDirOf } from './packageMeta.mjs';
-import { fullModuleName } from './moduleName.mjs';
+import { fullTileName } from './moduleName.mjs';
 import { cssIntercept } from './plugins/cssIntercept.mjs';
 import { assets } from './plugins/assets.mjs';
 import { defineEnv } from './plugins/defineEnv.mjs';
@@ -83,7 +83,7 @@ async function generateSystem({ engine, sourceBase, input, name, plugins, source
  * Build one module to a System artifact. Returns code + descriptor (no disk write).
  */
 export async function buildModule(fileSystem, mod, { resolver, mode = 'development', buildConfig = null, engine, sourceBase, assetExtensions = [] } = {}) {
-  const full = fullModuleName(mod);
+  const full = fullTileName(mod);
   // externals resolve from the MODULE's own package — the full-id rewritten into the
   // artifact must match what the closure walk resolves and builds from the same context
   const baseDir = path.dirname(mod.file);
@@ -166,10 +166,10 @@ export async function buildModule(fileSystem, mod, { resolver, mode = 'developme
   return { full, descriptor, jsCode: code, map, css, sharedCss, assets: allAssets, watchFiles, rawImports };
 }
 
-/** how `import { defineRootComponentModule } from '@mosetta/react'` looks once bundled */
-const ROOT_DEFINER_RE = /\.defineRootComponentModule\b/;
-/** …and `markInternalModule(...)` — a block the picker leaves out */
-const INTERNAL_MARK_RE = /\.markInternalModule\b/;
+/** how `import { defineRootComponentSide } from '@mosetta/react'` looks once bundled */
+const ROOT_DEFINER_RE = /\.defineRootComponentSide\b/;
+/** …and `markInternalTile(...)` — a block the picker leaves out */
+const INTERNAL_MARK_RE = /\.markInternalTile\b/;
 
 const VIRTUAL_PROLOG = '\0mosetta-loader-prolog-entry';
 

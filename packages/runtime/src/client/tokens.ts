@@ -1,14 +1,14 @@
 import { SingleDiToken } from '@mosetta/di';
 import type { Constructable, DiContainer } from '@mosetta/di';
-import { IModule } from './module';
+import { ILoadedTile } from './tile';
 import type { ISsrRenderChannel } from './headWriter';
 
-export interface IModulesHolder {
-  // sync accessor for an already-loaded module (its failure, if any, travels in IModule.error)
-  getModule(moduleId: string): IModule;
-  // unified safe loader — always resolves to an IModule ({module} or {error}); used for dynamic/lazy
+export interface ITilesHolder {
+  // sync accessor for an already-loaded module (its failure, if any, travels in ILoadedTile.error)
+  getModule(moduleId: string): ILoadedTile;
+  // unified safe loader — always resolves to an ILoadedTile ({module} or {error}); used for dynamic/lazy
   // loads on top of the same mechanism the initial bootstrap uses. Optional: a holder may be preload-only.
-  loadModule?(moduleId: string, providerBase?: string): Promise<IModule>;
+  loadModule?(moduleId: string, providerBase?: string): Promise<ILoadedTile>;
   /**
    * The realm made ready for another page's tree (ADR-0051): its catalog slice joined, the css
    * of its eager closure in place, its modules loaded. The browser bootstrap's holder has it;
@@ -17,7 +17,7 @@ export interface IModulesHolder {
   prepare?(tree: object): Promise<void>;
 }
 
-export const MODULES_HOLDER_TOKEN = new SingleDiToken<IModulesHolder>('MODULES_HOLDER_TOKEN');
+export const TILES_HOLDER_TOKEN = new SingleDiToken<ITilesHolder>('TILES_HOLDER_TOKEN');
 
 /**
  * The HOST application's own container, when this application was MOUNTED by one

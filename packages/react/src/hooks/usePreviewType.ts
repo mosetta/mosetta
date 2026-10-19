@@ -5,7 +5,7 @@
 //
 // `useIsPreviewMode()` answers "should I behave like a preview". A branch on it is a move of
 // necessity — substituting DATA a live backend would supply — never the default: a preview is
-// the REAL component in an arranged environment (IEditorModule.previewServices), because the
+// the REAL component in an arranged environment (IEditorSide.previewServices), because the
 // same mechanism will carry the storybook.
 //
 // `usePreviewType()` answers "what KIND" — for the rare module whose duty depends on the realm

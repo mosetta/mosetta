@@ -13,7 +13,7 @@ import { createElement, type FC } from 'react';
 import { hydrateRoot } from 'react-dom/client';
 import { start } from '@mosetta/runtime/bootstrap';
 import type { IBlueprintNode } from '@mosetta/core';
-import type { IMountHandle, IMountOptions, IRootComponentModule, IRootComponentProps } from '@mosetta/react';
+import type { IMountHandle, IMountOptions, IRootComponentSide, IRootComponentProps } from '@mosetta/react';
 import { DefaultRootComponent } from '@mosetta/react';
 
 const MOUNTED = '__mosettaMounted__';
@@ -27,7 +27,7 @@ const MOUNTED = '__mosettaMounted__';
  * nothing that is already there — and the holes fill in after mount. One code path for a page
  * that arrived with server HTML and for a panel that arrived empty.
  */
-export function reactRoot(Component: FC<IRootComponentProps>): IRootComponentModule {
+export function reactRoot(Component: FC<IRootComponentProps>): IRootComponentSide {
   return {
     Component,
     mount(element: HTMLElement, options: IMountOptions): IMountHandle {
@@ -50,7 +50,7 @@ export const defaultReactRoot = reactRoot(DefaultRootComponent);
  * `start()` + mount of the page's own root module. Idempotent: two mounting script facets on one
  * page is an authoring error — the second call warns and skips.
  *
- * The root mounts ITSELF: `defineRootComponentModule(defaultReactRoot)` is what an app's root
+ * The root mounts ITSELF: `defineRootComponentSide(defaultReactRoot)` is what an app's root
  * module says, and the same member serves a host that wants this tree somewhere else. react-dom
  * riding into the root's closure costs the server nothing — the isolate substitutes the react
  * family at link time and no longer composes its artifacts (server closure.ts).
@@ -66,7 +66,7 @@ export async function startAndMount(): Promise<void> {
   const boot = await start();
   if (!boot) return; // start() already reported the fatal
   const root = boot.tree.reference ? boot.holder.getModule(boot.tree.reference) : undefined;
-  const module = root?.module as IRootComponentModule | undefined;
+  const module = root?.module as IRootComponentSide | undefined;
   if (module?.Component == null) {
     console.error('[mosetta] startAndMount: root module has no Component export');
     boot.rootEl.textContent = '[mosetta] runtime failed: root module has no Component export';

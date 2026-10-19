@@ -14,7 +14,7 @@ import path from 'node:path';
 import { JSDOM } from 'jsdom';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { installResolver } from '@mosetta/runtime/resolver';
-import { createModuleLoader } from '@mosetta/runtime/module-loader';
+import { createTileLoader } from '@mosetta/runtime/tile-loader';
 import { parseArrangement } from '@mosetta/ui';
 import { mountRoot } from '../harness/mountRoot.mjs';
 
@@ -110,7 +110,7 @@ describe('dock arrange (the offered left/center/right arrangement)', () => {
     const System = globalThis.System;
     installResolver(System, { base: pathToFileURL(distro).href.replace(/\/?$/, '/') });
 
-    const loader = createModuleLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    const loader = createTileLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
     await Promise.all([ROOT_REF, DOCK_REF, TEXT_REF].map((ref) => loader.load(ref)));
 
     globalThis[HOLDER] = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };

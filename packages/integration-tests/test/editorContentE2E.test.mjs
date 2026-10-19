@@ -84,11 +84,11 @@ describe('editor content API e2e (real workerd)', () => {
     // panels are `internal` (the picker leaves them out), a page root is `isRoot`, a plain block
     // carries neither (absent, not false)
     expect(byFull.get(editorId('component', 'canvas'))?.internal,
-      'markInternalModule → internal').toBe(true);
+      'markInternalTile → internal').toBe(true);
     expect(byFull.get(editorId('component', 'hostFallback'))?.internal,
       'a marked fallback module → internal too').toBe(true);
     expect(byFull.get(editorId('component', 'page'))?.isRoot,
-      'defineRootComponentModule → isRoot').toBe(true);
+      'defineRootComponentSide → isRoot').toBe(true);
     expect('internal' in byFull.get('_ns_mosetta-ui_t_component_n_heading_v_0_0_3'),
       'a plain block is not marked').toBe(false);
     const uiHeading = byFull.get('_ns_mosetta-ui_t_component_n_heading_v_0_0_3');

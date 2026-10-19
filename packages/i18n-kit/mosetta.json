@@ -1,6 +1,6 @@
 {
   "type": "library",
-  "namespace": "mosetta-i18n",
+  "brand": "mosetta-i18n",
   "title": "Languages",
   "description": "A page's words in every language the site serves: the i18n block keeps the translations, the languages block lets a reader switch.",
   "icon": "./assets/icon.svg",

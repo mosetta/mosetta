@@ -1,7 +1,7 @@
 // The ghosts' geometry: which way a block's neighbours run — top and bottom tabs for a column,
 // left and right for a row.
 import { describe, expect, it } from 'vitest';
-import { axisAmong } from '../../editor/modules/canvas/ghosts';
+import { axisAmong } from '../../editor/tiles/canvas/ghosts';
 
 const box = (x: number, y: number, width = 100, height = 40) => ({ x, y, width, height });
 

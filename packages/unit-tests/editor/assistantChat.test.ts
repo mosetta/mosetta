@@ -12,9 +12,9 @@ import {
   toolSummary,
   touchedNodes,
   withUserMessage,
-} from '../../editor/modules/workbench/assistantChat';
-import { dictationLanguages, withSaid } from '../../editor/modules/workbench/dictation';
-import type { IChatState, TChatEvent } from '../../editor/modules/workbench/assistantChat';
+} from '../../editor/tiles/workbench/assistantChat';
+import { dictationLanguages, withSaid } from '../../editor/tiles/workbench/dictation';
+import type { IChatState, TChatEvent } from '../../editor/tiles/workbench/assistantChat';
 
 const stream = (text: string): ReadableStream<Uint8Array> => new ReadableStream({
   start(controller) {

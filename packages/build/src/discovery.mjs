@@ -14,10 +14,15 @@ const ENTITY_NAME_RE = /^[a-z][A-Za-z0-9]*$/;
 // block's settings schema beside it, read by the build into the block's catalog entry.
 const NON_CLIENT_TYPES = new Set(['server', 'router', 'settings']);
 
-// Distributive config: `mosetta.json` (the @mosetta/*
-// library packages still use the old name until the full rebrand).
+// A tile palette's config: `mosetta.json`. Its `brand` is whose tiles these are (ADR-0071) — on the
+// wire it stays the namespace, the `_ns_` of every tile id, so the build carries it as `namespace`.
 export function readConfig(fileSystem, root) {
-  return fileSystem.readJson(path.join(root, 'mosetta.json'));
+  const file = path.join(root, 'mosetta.json');
+  const cfg = fileSystem.readJson(file);
+  if (cfg && typeof cfg === 'object' && 'namespace' in cfg) {
+    throw new Error(`${file}: "namespace" is called "brand" now — rename the key`);
+  }
+  return cfg && typeof cfg === 'object' && typeof cfg.brand === 'string' ? { ...cfg, namespace: cfg.brand } : cfg;
 }
 function readPkg(fileSystem, root) {
   return fileSystem.readJson(path.join(root, 'package.json'));
@@ -79,10 +84,10 @@ export function discoverRoots(fileSystem, root, { resolver, includeDev = true, l
   return roots;
 }
 
-// Walk <root.dir>/modules for entries matching the naming convention whose type passes `keepType`.
+// Walk <root.dir>/tiles (the tile sources) for entries matching the naming convention whose type passes `keepType`.
 // Returns [{ file, name, type, namespace, version }].
 function collectModules(fileSystem, { dir, namespace, version }, keepType) {
-  const modulesDir = path.join(dir, 'modules');
+  const modulesDir = path.join(dir, 'tiles');
   const out = [];
   if (!fileSystem.exists(modulesDir)) return out;
 

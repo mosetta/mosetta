@@ -2,7 +2,7 @@
 
 What a person does on the platform from a program — publishing code, and editing sites from an
 assistant — on a Worker of its own (`api.mosetta.org`; stage: `api.mosetta.dev`). Publishing is
-server actions of a distribution the platform runs there.
+server actions of a tile palette the platform runs there.
 
 ## Publishing code
 
@@ -16,7 +16,7 @@ Authorization: Bearer <platform token>
 SHA-256, the commit it comes from), asks for the plan, and sends the files the plan asks for. The
 platform checks every byte against the manifest, runs the release rules (a released version never
 changes; the catalogs only grow; a catalog is written over exactly the copy the plan was made from;
-a fresh module is the bytes its catalog entry vouches for) and writes with keys only it holds. Each
+a fresh tile is the bytes its tile descriptor vouches for) and writes with keys only it holds. Each
 release leaves a record in the target's private store, `releases/<time>-<id>.json`: who, which
 commit, what went up.
 
@@ -66,15 +66,15 @@ without signing in; `share_preview` makes one for somebody who does not edit the
 
 The tools hold no rights of their own: every call goes to the site's host with the caller's token,
 and the site's own gate admits its editors only — the same check the workbench passes in a
-browser. The token never reaches any module code; the site's code gets only who calls.
+browser. The token never reaches any tile code; the site's code gets only who calls.
 
 ## The Worker around it
 
-`packages/cloudflare/src/apiWorker.ts` runs this distribution and keeps what its code must not hold:
+`packages/cloudflare/src/apiWorker.ts` runs this tile palette and keeps what its code must not hold:
 
 - **who calls** — a platform token, checked against the registry (no cookie is read on this host);
 - **where they may publish** — the target in the address against its publishers;
-- **the keys** — the targets' stores are granted to this distribution's actions only, as
+- **the keys** — the targets' stores are granted to this palette's actions only, as
   capabilities (`<target>:public-code`, `<target>:private-code`); the code never sees a key;
 - **the way to the sites** — the platform's Worker as a service binding (`PLATFORM`), the
   projects' domain (`PROJECTS_DOMAIN`) and the platform's public catalog the editor is found in

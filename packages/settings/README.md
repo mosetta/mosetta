@@ -12,7 +12,7 @@ The schema is `<name>.settings.ts` in the block's folder, next to `<name>.compon
 with `@mosetta/settings` (zod 4 underneath) and exporting `settings`:
 
 ```ts
-// modules/heading/heading.settings.ts
+// tiles/heading/heading.settings.ts
 import { bindable, settingsOf, styles, z } from '@mosetta/settings';
 import { HEADING_PARTS } from './headingCommon';
 import type { IHeadingSettings } from './headingCommon';
@@ -36,9 +36,9 @@ before: the schema is never shipped to a page — nothing a visitor loads import
 
 ## What the build does with it
 
-`mosetta build` runs the schema at build time and puts its JSON Schema into the block's catalog
-entry (`settings`) and its descriptor. Where the build runs no code — a build in an isolate — the
-catalog goes without schemas and says so in the build's log; the block works the same.
+`mosetta build` runs the schema at build time and puts its JSON Schema into the block's tile
+descriptor (`settings`) and its tile host's descriptor. Where the build runs no code — a build in a factory line — the
+descriptors go without schemas and says so in the build's log; the block works the same.
 
 ## Checking settings
 

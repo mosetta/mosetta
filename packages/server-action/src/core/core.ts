@@ -56,7 +56,7 @@ export const CALLER_TOKEN = new SingleDiToken<ICaller | null>('CALLER_TOKEN');
 export const normalizeVersion = (v: string) => String(v).trim().replace(/[^a-zA-Z0-9]/g, '_');
 
 /** canonical full-id of a SERVER module: _ns_<ns>_t_server_n_<name>_v_<normalized-version> */
-export function fullServerModuleId({ namespace, name, version }: {
+export function fullServerTileId({ namespace, name, version }: {
   readonly namespace: string;
   readonly name: string;
   readonly version: string;

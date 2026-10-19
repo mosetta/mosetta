@@ -14,7 +14,7 @@
   "dependencies": {
     "@mosetta/build": "workspace:*",
     "@mosetta/core": "workspace:*",
-    "@mosetta/provider": "workspace:*",
+    "@mosetta/stores": "workspace:*",
     "@mosetta/server-action": "workspace:*",
     "@mosetta/tar": "workspace:*"
   },

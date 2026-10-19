@@ -2,7 +2,7 @@
 // pending-actions counter's STABILIZED zero, on BOTH renderers (react buffered via allReady,
 // preact via renderToStringAsync). Scenarios: cascade+parallel actions, a page with no actions,
 // and the timeout order force-resolve→abort. HeadTagsProbe mirrors the real HeadTags of
-// defineSsrModule (the built-artifact integration is pinned by ssrRender).
+// defineSsrSide (the built-artifact integration is pinned by ssrRender).
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
@@ -117,7 +117,7 @@ describe('ssr HeadChannel stabilized-zero counter', () => {
     const orig = console.error;
     console.error = (...a) => errors.push(a.map(String).join(' '));
     const abort = new AbortController();
-    void channel.waitSettled().then(() => { // replicates the defineSsrModule orchestration
+    void channel.waitSettled().then(() => { // replicates the defineSsrSide orchestration
       if (channel.forced) setTimeout(() => abort.abort(new Error('mosetta ssr render timeout')), 20);
     });
     const stream = await renderToReadableStream(

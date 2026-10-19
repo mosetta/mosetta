@@ -2,7 +2,7 @@ import { crypto, path } from './nodeApi.mjs';
 import { packageDirOf } from './packageMeta.mjs';
 import { discoverRoots, discoverModulesIn, discoverServerModulesIn, discoverRouterModulesIn, discoverPrefabsIn, discoverPagesIn, readConfig } from './discovery.mjs';
 import { buildModule, buildLoaderProlog } from './buildModules.mjs';
-import { fullModuleName } from './moduleName.mjs';
+import { fullTileName } from './moduleName.mjs';
 import { buildServerModule, buildSsrModule } from './buildServer.mjs';
 import { buildDependency } from './buildDependencies.mjs';
 import { resolveSpecifier, dependencyFullId } from './specifiers.mjs';
@@ -111,7 +111,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   // ALREADY RELEASED where this build goes (`released` — the ids of the target's catalog): a library
   // whose distribution is there at this version is there whole — its blocks, facets, server modules
   // and prefabs — and is not built again. The app itself always builds.
-  const releasedRoot = (r) => r.dir !== root && !!released?.has(fullModuleName({ namespace: r.namespace, type: 'distribution', name: r.namespace, version: r.version }));
+  const releasedRoot = (r) => r.dir !== root && !!released?.has(fullTileName({ namespace: r.namespace, type: 'distribution', name: r.namespace, version: r.version }));
   const builtRoots = roots.filter((r) => !releasedRoot(r));
   const mods = builtRoots.flatMap((r) => discoverModulesIn(fileSystem, r));
   log(`mosetta: ${roots.length} root(s)${builtRoots.length < roots.length ? ` (${roots.length - builtRoots.length} released — not built)` : ''}, ${mods.length} client module(s)`);
@@ -167,7 +167,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   const moduleResults = [];
   let skippedSettings = 0;
   for (const m of mods) {
-    const cached = await memo(`module:${fullModuleName(m)}`,
+    const cached = await memo(`module:${fullTileName(m)}`,
       () => buildModule(fileSystem, m, { resolver, mode, buildConfig, engine, sourceBase: root, assetExtensions }));
     // the descriptor below gets AUGMENTED (edges to css entities, integrity) — the cached object
     // must stay untouched, otherwise edits would accumulate from iteration to iteration
@@ -339,7 +339,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
       }
       const bytes = fileSystem.readFile(file);
       const name = `${key}.${contentHash(bytes)}${path.extname(file)}`;
-      out.set(`${PUB}/modules/${fullModuleName({ namespace: r.namespace, type: 'distribution', name: r.namespace, version: r.version })}/${name}`, bytes);
+      out.set(`${PUB}/modules/${fullTileName({ namespace: r.namespace, type: 'distribution', name: r.namespace, version: r.version })}/${name}`, bytes);
       return name;
     });
     out.set(`${PUB}/modules/${descriptor.id}/${descriptor.id}.json`, JSON.stringify(descriptor, null, 2));
@@ -366,7 +366,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   // …and the catalog names it, so the editor can offer it beside its distribution's blocks
   for (const p of prefabs.filter((q) => q.library)) {
     entityDescriptors.push({
-      id: fullModuleName({ namespace: p.namespace, type: 'prefab', name: p.name, version: p.version }),
+      id: fullTileName({ namespace: p.namespace, type: 'prefab', name: p.name, version: p.version }),
       reference: { namespace: p.namespace, name: p.name, type: 'prefab', version: p.version },
       assets: [],
       dependencies: [],
@@ -406,7 +406,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   let serverCount = 0;
   for (const sm of serverMods) {
     try {
-      const s = await memo(`server:${fullModuleName(sm)}`,
+      const s = await memo(`server:${fullTileName(sm)}`,
         () => buildServerModule(fileSystem, sm, { resolver, mode, buildConfig, engine, sourceBase: root, frameworkDir }));
       addWatch(s.watchFiles);
       writeJs(`private/modules/${s.full}/${s.full}.js`, s.jsCode, s.map);
@@ -444,7 +444,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   const scriptDirs = new Set(mods.filter((m) => m.type === 'script').map((m) => path.dirname(m.file)));
   const ssrRoots = mods.filter((m) => m.type === 'component' && scriptDirs.has(path.dirname(m.file)));
   for (const am of ssrRoots) {
-    const s = await memo(`ssr:${fullModuleName(am)}`,
+    const s = await memo(`ssr:${fullTileName(am)}`,
       () => buildSsrModule(fileSystem, am, { resolver, mode, buildConfig, engine, sourceBase: root, frameworkDir }));
     if (s.watchFile) watchFiles.add(s.watchFile);
     addWatch(s.watchFiles);
@@ -462,7 +462,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
     + (serverCount ? `, ${serverCount} server monolith(s)` : '')
     + `, ${ssrCount} ssr`);
   const watchDirs = [
-    ...roots.flatMap((r) => [path.join(r.dir, 'modules'), path.join(r.dir, 'prefabs')]),
+    ...roots.flatMap((r) => [path.join(r.dir, 'tiles'), path.join(r.dir, 'prefabs')]),
     path.join(root, 'pages'),
   ];
   const report = {
@@ -510,7 +510,7 @@ export function distributionDescriptor(fileSystem, root, ship) {
     if (name) files[key] = name;
   }
   const descriptor = {
-    id: fullModuleName({ namespace: root.namespace, type: 'distribution', name: root.namespace, version: root.version }),
+    id: fullTileName({ namespace: root.namespace, type: 'distribution', name: root.namespace, version: root.version }),
     reference: { namespace: root.namespace, name: root.namespace, type: 'distribution', version: root.version },
     assets: [],
     dependencies: [],

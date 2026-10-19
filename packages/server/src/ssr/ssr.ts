@@ -1,4 +1,4 @@
-// createSsrModule: the ENGINE behind the SSR facet of an app module. Everything here is PROTOCOL:
+// createRootRenderer: the ENGINE behind the SSR facet of an app module. Everything here is PROTOCOL:
 // which artifacts enter the isolate and how they link (MiniSystem), the head channel's counting,
 // preview tokens and the per-request draft, the boot data a shell has to carry, the timeouts and
 // the rule that a failed render degrades to the shell rather than to a 500.
@@ -47,7 +47,7 @@ import type { IHeadTag } from '../seo';
 import type { IHeadEntry } from './headChannel';
 import { MiniSystem } from './miniSystem';
 import { normalizeSpecifier } from '@mosetta/runtime/naming';
-import { parseStoreConnectors, ConnectorHandle } from '@mosetta/provider';
+import { parseStoreConnectors, ConnectorHandle } from '@mosetta/stores';
 
 /**
  * What a binding hands the engine. Two things, and neither of them is a component:
@@ -145,11 +145,11 @@ export interface ISiteLineEnv {
   readonly SITE_ENGINE?: string;
 }
 
-export interface ISsrModule {
+export interface IRootRenderer {
   fetch(request: Request, env?: ISiteLineEnv): Promise<Response>;
 }
 
-// the IModule shape the client's useModule consumes (module or error — never throws on load)
+// the ILoadedTile shape the client's useTile consumes (module or error — never throws on load)
 interface IHeldModule {
   reference: string;
   module?: unknown;
@@ -259,7 +259,7 @@ class ClosureLinker {
       this.imported.add(id);
     }
     // instantiate the MODULES (deps instantiate transitively); a failed module carries its error
-    // as data — the client's error-boundary contract (useModule re-throws it per subtree)
+    // as data — the client's error-boundary contract (useTile re-throws it per subtree)
     for (const id of ids) {
       if (id.startsWith(DEP_PREFIX) || this.held.has(id)) continue;
       try {
@@ -378,7 +378,7 @@ async function withBootTail(stream: ReadableStream, tail: () => string): Promise
   return at === -1 ? html + tail() : html.slice(0, at) + tail() + html.slice(at);
 }
 
-export function createSsrModule(binding: ISsrBinding): ISsrModule {
+export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
   // the catalog and its graph, built ONCE per isolate: an isolate's env never changes (keyed by
   // the env object — tests hand one module several)
   const catalogs = new WeakMap<object, Promise<ILineTileDescriptor>>();

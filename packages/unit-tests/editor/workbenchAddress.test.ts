@@ -9,7 +9,7 @@ import {
   parseWorkbenchPath,
   pathOfView,
   serializeOpenDocs,
-} from '../../editor/modules/workbench/workbenchAddress';
+} from '../../editor/tiles/workbench/workbenchAddress';
 
 const query = (search: string) => new URLSearchParams(search);
 

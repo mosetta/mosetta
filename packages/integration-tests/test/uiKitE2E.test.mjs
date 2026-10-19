@@ -15,7 +15,7 @@ import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
 import { installResolver } from '@mosetta/runtime/resolver';
-import { createModuleLoader } from '@mosetta/runtime/module-loader';
+import { createTileLoader } from '@mosetta/runtime/tile-loader';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { KIT_VERSION } from './harness/editorVersion.mjs';
@@ -86,7 +86,7 @@ describe('mosetta-ui distributive e2e', () => {
   it('covers every dui:* class in ui-kit sources with the imported slices', () => {
     // coverage invariant: every dui:* class in a ui-kit module's sources must
     // be present in the union of its shared css — the form.tsx dictionary must not lag behind
-    const kitModules = path.resolve(here, '..', '..', 'ui-kit-react', 'modules');
+    const kitModules = path.resolve(here, '..', '..', 'ui-kit-react', 'tiles');
     for (const dir of fs.readdirSync(kitModules)) {
       const files = fs.readdirSync(path.join(kitModules, dir)).filter((f) => /\.tsx$/.test(f));
       for (const f of files) {
@@ -131,7 +131,7 @@ describe('mosetta-ui distributive e2e', () => {
     })(page);
     if (page.fallback) refs.add(page.fallback);
 
-    const loader = createModuleLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    const loader = createTileLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
     globalThis.__mosettaModules__ = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
 

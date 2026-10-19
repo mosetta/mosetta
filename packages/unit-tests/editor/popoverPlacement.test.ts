@@ -1,7 +1,7 @@
 // Where the settings popover goes: beside the block on the roomier side, never over it; above or
 // below when the sides are too narrow; docked in the corner when nothing fits.
 import { describe, expect, it } from 'vitest';
-import { placePopover, seamOf } from '../../editor/modules/canvas/popoverPlacement';
+import { placePopover, seamOf } from '../../editor/tiles/canvas/popoverPlacement';
 
 const stage = { width: 1200, height: 800 };
 

@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { ServerActionToken } from '../../server-action/src/core/core';
 import {
-  defineServerActionsModule,
+  defineServerSide,
   DiInject,
   DiServerAction,
   REQUEST_TOKEN,
@@ -36,7 +36,7 @@ class PeekAction extends ServerAction<{ name: string }, { value: string | null; 
   }
 }
 
-const module = defineServerActionsModule({ services: [PeekAction] });
+const module = defineServerSide({ services: [PeekAction] });
 const call = (env: Record<string, unknown> | undefined, name = 'D1_TOKEN') => module.fetch(new Request('https://acme.mosetta.app/api/server-action/_ns_acme_t_server_n_booking_v_1/peek', {
   method: 'POST',
   headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.7' },

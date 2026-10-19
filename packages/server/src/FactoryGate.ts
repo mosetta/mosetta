@@ -44,8 +44,8 @@ import {
   publicBaseOf,
   registryIndexOf,
   StoreCapabilityCore,
-} from '@mosetta/provider';
-import type { IStoreConnector, StoreIntent, TCapabilityGrant } from '@mosetta/provider';
+} from '@mosetta/stores';
+import type { IStoreConnector, StoreIntent, TCapabilityGrant } from '@mosetta/stores';
 import type { ILineInstruction, IArtifactRef, IRouterStores } from '@mosetta/router/core';
 import type { IRenderEnv, IResponseCache, IWorkerLoader, TWorkerModule } from './types';
 import { ServerTiming, withServerTiming } from './serverTiming';
@@ -207,7 +207,7 @@ const msg = (e: unknown) => String((e as Error)?.message ?? e);
 // from registered stores, never name a URL. Credentials NEVER travel in requests: they live in
 // the runner's registry (the PROVIDER LIST — dev: connectorsFromSingleOrigin, no keys;
 // prod: explicit entries with S3 credentials) and never enter any isolate — an isolate reaches a
-// store through a CAPABILITY the runner grants (an RPC stub, `@mosetta/provider` capability.ts).
+// store through a CAPABILITY the runner grants (an RPC stub, `@mosetta/stores` capability.ts).
 //
 // Instruction store names remain the isolates' contract: `provider-*` map to the registry's code
 // stores, `content-*` — to URL VIEWS of the content store (they have their own path grammar —

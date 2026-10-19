@@ -1,10 +1,10 @@
-# mosetta platform distribution
+# mosetta platform tile palette
 
 The code every project of the platform's shared Worker runs: the UI kits, the blog kit, i18n and
-the editor. It has no modules or pages of its own — a project's pages live in its own content and
-reference these modules.
+the editor. It has no tiles or pages of its own — a project's blueprints live in its own content and
+reference these tiles.
 
-- `mosetta build` + `mosetta deploy` put the distribution into the platform's code stores
+- `mosetta build` + `mosetta deploy` put the palette into the platform's tile host
   (`.mosetta/providers.json`, see `providers.example.json`).
 - `wrangler deploy` deploys the shared Worker (`wrangler.jsonc`), which serves `<site>.mosetta.app`
   for every project in the platform registry. Its store template (`PLATFORM_PROVIDERS`, see

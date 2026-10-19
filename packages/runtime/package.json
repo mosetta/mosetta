@@ -13,7 +13,7 @@
     "./client": "./src/client/client.ts",
     "./dom": "./src/domEvents.ts",
     "./resolver": "./src/resolver.js",
-    "./module-loader": "./src/moduleLoader.js",
+    "./tile-loader": "./src/tileLoader.js",
     "./naming": "./src/naming.js"
   },
   "dependencies": {

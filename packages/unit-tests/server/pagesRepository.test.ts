@@ -2,7 +2,7 @@
 // stays the same: a request then costs one conditional read. A new marker, a store without one
 // (dev) or a minute's age — and everything is read anew.
 import { describe, expect, it } from 'vitest';
-import { parseStoreConnectors } from '../../provider/src/provider';
+import { parseStoreConnectors } from '../../stores/src/stores';
 import { DOCS_BUDGET_BYTES, PublishedBlueprints } from '../../server/src/PagesRepository';
 
 function store(objects: Record<string, string>) {

@@ -31,7 +31,7 @@ describe('server-action framework bundling', () => {
     expect(code.includes('__decorateClass') || code.includes('__decorate'), 'decorator machinery bundled in').toBe(true);
     expect(code.includes('createSchema'), 'action schema defined').toBe(true);
     // The WHOLE execution aspect (DI walk + zod validation + serialization) lives in
-    // defineServerActionsModule and bundles INTO the monolith — the glue is pure transport. The former
+    // defineServerSide and bundles INTO the monolith — the glue is pure transport. The former
     // lean-monolith design (zod injected by the glue at exec time) is deliberately retired: one copy
     // of di/zod per isolate, coder-controlled framework versions.
     expect(/ZodError|safeParse/.test(code), 'zod IS bundled — the execution aspect lives in the monolith').toBe(true);

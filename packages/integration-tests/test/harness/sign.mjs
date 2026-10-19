@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 
 // SigV4 signing for tests that hit the CLOSED dev surfaces directly. The implementation is the
-// same one the client and the verifier use (`@mosetta/provider/src/sigv4.ts`): node does not
+// same one the client and the verifier use (`@mosetta/stores/src/sigv4.ts`): node does not
 // import TS — bundle on the fly, like the rest of the tests.
 const here = path.dirname(fileURLToPath(import.meta.url));
 let lib = null;
@@ -11,7 +11,7 @@ let lib = null;
 async function sigv4() {
   if (!lib) {
     const out = await esbuild.build({
-      entryPoints: [path.resolve(here, '..', '..', '..', 'provider', 'src', 'sigv4.ts')],
+      entryPoints: [path.resolve(here, '..', '..', '..', 'stores', 'src', 'sigv4.ts')],
       bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'silent',
     });
     lib = await import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`);

@@ -1,4 +1,4 @@
-// @mosetta/react/ssr — the REACT half of a server render: `export default defineSsrModule()`.
+// @mosetta/react/ssr — the REACT half of a server render: `export default defineSsrSide()`.
 //
 // Everything dialect-specific lives here, and nothing else does. The engine (@mosetta/server/ssr)
 // knows which artifacts enter the isolate and how they link, how the head channel counts, what a
@@ -17,9 +17,9 @@ import * as react from 'react';
 import * as jsxRuntime from 'react/jsx-runtime';
 import * as reactDom from 'react-dom/server.edge';
 import { renderToReadableStream } from 'react-dom/server.edge';
-import { createSsrModule } from '@mosetta/server/ssr';
+import { createRootRenderer } from '@mosetta/server/ssr';
 import { FULL_APP_PREVIEW } from '@mosetta/runtime/client';
-import type { IShellRequest, ISsrModule } from '@mosetta/server/ssr';
+import type { IShellRequest, IRootRenderer } from '@mosetta/server/ssr';
 import { isRightToLeft } from '@mosetta/core';
 
 const raw = (html: string) => ({ dangerouslySetInnerHTML: { __html: html } });
@@ -94,7 +94,7 @@ function shellElement(request: IShellRequest) {
       // later CORS read of the same file is answered from it
       ...boot.stylePaths.map((l) => createElement('link', { rel: 'stylesheet', href: bootUrlOf(base, l.path), crossOrigin: 'anonymous', ...(l.integrity ? { integrity: l.integrity } : {}) })),
       headTagsElement(request),
-      // the flag must exist BEFORE any boot script runs — ModuleTreeRoot reads it to wrap the tree
+      // the flag must exist BEFORE any boot script runs — BlueprintRoot reads it to wrap the tree
       // in ProvidePreview (the whole iframe realm is a preview)
       preview ? createElement('script', raw('window.__mosettaPreview=true')) : null,
     ),
@@ -102,8 +102,8 @@ function shellElement(request: IShellRequest) {
   );
 }
 
-export function defineSsrModule(): ISsrModule {
-  return createSsrModule({
+export function defineSsrSide(): IRootRenderer {
+  return createRootRenderer({
     // what client artifacts link against instead of their own react family: every composed
     // version collapses onto these. react-dom/client is named because client artifacts import
     // hydrateRoot at the top level and only CALL it when mounting — never on the server.

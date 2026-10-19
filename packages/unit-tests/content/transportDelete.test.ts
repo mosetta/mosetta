@@ -4,7 +4,7 @@
 // missing key) and the page stayed, every file of it, in the production store.
 import { describe, expect, it } from 'vitest';
 import { DevContentTransport } from '../../content/src/transport';
-import type { IStoreConnector } from '../../provider/src/model';
+import type { IStoreConnector } from '../../stores/src/model';
 
 const provider: IStoreConnector = {
   name: 'project-content',

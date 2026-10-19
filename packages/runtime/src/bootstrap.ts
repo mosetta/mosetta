@@ -10,7 +10,7 @@
 // at render time (the STORED doc stays environment-agnostic). Absent → resolved relative to the
 // page's own URL ('.'), which covers SSG/static hosting where the page sits at the provider root.
 import { installResolver, versionedUrl } from './resolver.js';
-import { createModuleLoader } from './moduleLoader.js';
+import { createTileLoader } from './tileLoader.js';
 
 const HOLDER = '__mosettaModules__';
 const PAGE_BOOT = '__mosettaPageBoot__';
@@ -44,15 +44,15 @@ export interface IMosaicEnvelope extends IPageNode {
   catalog?: Record<string, ITileDescriptor>;
 }
 
-export interface IModule {
+export interface ILoadedTile {
   reference: string;
   module?: { Component?: unknown } & Record<string, unknown>;
   error?: Error;
 }
 
-export interface IModulesHolder {
-  getModule(ref: string): IModule | undefined;
-  loadModule(ref: string, providerBase?: string): Promise<IModule>;
+export interface ITilesHolder {
+  getModule(ref: string): ILoadedTile | undefined;
+  loadModule(ref: string, providerBase?: string): Promise<ILoadedTile>;
   /**
    * Make the realm ready for ANOTHER page's tree (a client-side move, ADR-0051): its catalog
    * slice joins the realm's (content addresses and SRI for its artifacts, like the first page's),
@@ -65,7 +65,7 @@ export interface IModulesHolder {
 export interface IStartResult {
   rootEl: HTMLElement;
   tree: IMosaicEnvelope;
-  holder: IModulesHolder;
+  holder: ITilesHolder;
 }
 
 const withSlash = (u: string): string => (u.endsWith('/') ? u : u + '/');
@@ -248,9 +248,9 @@ async function run(): Promise<IStartResult> {
     return ready;
   };
   // load every referenced module from ITS provider via the SAFE loader. load() never rejects, so
-  // Promise.all can't blow up — a failed module lands as { error } inside its IModule and is isolated
+  // Promise.all can't blow up — a failed module lands as { error } inside its ILoadedTile and is isolated
   // later by the React error boundary (→ fallback for that subtree only).
-  const loader = createModuleLoader(System, (ref: string, pb: string) => artifactUrl(ref, ref + '.js', pb));
+  const loader = createTileLoader(System, (ref: string, pb: string) => artifactUrl(ref, ref + '.js', pb));
   // What the React layer may see: a module HANDED OVER — loaded, with its stylesheets in place. The
   // loader holds a module the moment its code is in, and a render in between (a Suspense boundary
   // retried because a neighbour's sheets arrived first) found it there and drew it raw: the
@@ -261,7 +261,7 @@ async function run(): Promise<IStartResult> {
   // client-side move (ADR-0051). Its catalog slice joins the realm's; the css of its eager
   // closure is injected and awaited (the shell declared the first page's — a later page's must
   // be in place before its nodes render); every eager module and the fallback are loaded, a
-  // module that failed before is tried again. Lazy nodes load on demand (useModule → Suspense).
+  // module that failed before is tried again. Lazy nodes load on demand (useTile → Suspense).
   const prepare = async (page: IMosaicEnvelope): Promise<void> => {
     addSources(sources, page.providers, base);
     for (const [id, e] of Object.entries(page.catalog ?? {})) {
@@ -281,16 +281,16 @@ async function run(): Promise<IStartResult> {
   };
   await prepare(tree);
 
-  // holder for the React layer — same IModule shape; loadModule enables later dynamic/lazy loads.
+  // holder for the React layer — same ILoadedTile shape; loadModule enables later dynamic/lazy loads.
   // A module loaded so is READY only with its stylesheets in place: the code and the css are
   // fetched side by side, and the module is handed over once both are — getModule does not show
   // it before (its Suspense boundary, or whoever awaits it, waits that long — never renders it
   // raw). One promise per module while it is on its way: Suspense gets the same one every render.
   const providerOf = (ref: string): string => refBases.get(ref) || base;
-  const handing = new Map<string, Promise<IModule>>();
-  const holder: IModulesHolder = {
-    getModule: (ref: string): IModule | undefined => (handedOver.has(ref) ? loader.get(ref) : undefined),
-    loadModule: (ref: string, pb?: string): Promise<IModule> => {
+  const handing = new Map<string, Promise<ILoadedTile>>();
+  const holder: ITilesHolder = {
+    getModule: (ref: string): ILoadedTile | undefined => (handedOver.has(ref) ? loader.get(ref) : undefined),
+    loadModule: (ref: string, pb?: string): Promise<ILoadedTile> => {
       const ready = handedOver.has(ref) ? loader.get(ref) : undefined;
       if (ready) return Promise.resolve(ready);
       const pending = handing.get(ref);

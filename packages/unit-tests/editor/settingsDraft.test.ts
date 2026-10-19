@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { DiContainer } from '../../di/src/di';
 import { ensureEditingSession, editingSessionHubOf } from '../../content/src/editing';
 import type { IPageDoc } from '../../content/src/model';
-import { ensureSettingsDraft } from '../../editor/modules/content/settingsDraft';
+import { ensureSettingsDraft } from '../../editor/tiles/content/settingsDraft';
 import { SETTINGS_DRAFT_TOKEN } from '../../react/src/hooks/useSettingsDraft';
 
 const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';

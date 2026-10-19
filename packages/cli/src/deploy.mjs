@@ -80,8 +80,8 @@ export async function deploy(root, { registryFile, content = false, forceContent
   // no code store this machine can write
   if (!contentOnly && !fs.existsSync(path.join(dist, 'public'))) throw new Error(`deploy: no ${dist}/public — run \`mosetta build\` first`);
 
-  // @mosetta/provider is TS source: bundled for node exactly like the server package
-  const { module: provider, cleanup } = await importServer(require.resolve('@mosetta/provider'), { platform: 'node' });
+  // @mosetta/stores is TS source: bundled for node exactly like the server package
+  const { module: provider, cleanup } = await importServer(require.resolve('@mosetta/stores'), { platform: 'node' });
   try {
     const providers = provider.parseStoreConnectors(JSON.parse(fs.readFileSync(file, 'utf8')));
     if (!providers.length) throw new Error(`deploy: ${file} holds no valid provider entry`);

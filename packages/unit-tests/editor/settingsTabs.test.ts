@@ -1,6 +1,6 @@
 // The settings' tabs: the editor's catalog, a section's name read into it, the author's last pick.
 import { describe, expect, it } from 'vitest';
-import { catalogTabOf, readSettingsTab, shownTab, writeSettingsTab } from '../../editor/modules/canvas/settingsTabs';
+import { catalogTabOf, readSettingsTab, shownTab, writeSettingsTab } from '../../editor/tiles/canvas/settingsTabs';
 
 const memory = (): Storage => {
   const items = new Map<string, string>();

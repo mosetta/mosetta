@@ -3,7 +3,7 @@ import type { IBlueprint, IRouteMatch } from '@mosetta/core';
 import { DOCUMENT_QUERY_PARAM, isRightToLeft, languageScheme, matchPattern, parsePattern } from '@mosetta/core';
 import type { PageManager } from './pageManager';
 import type { IHeadWriter } from './headWriter';
-import type { IModulesHolder } from './tokens';
+import type { ITilesHolder } from './tokens';
 
 // The CLIENT ROUTER (ADR-0051): a move to another address of the site without a document load.
 // The page's document is fetched as JSON from the same address (DOCUMENT_QUERY_PARAM), the realm
@@ -188,7 +188,7 @@ export class ClientRouter implements IRouter {
   constructor(
     private readonly host: IRouterHost,
     private readonly manager: PageManager,
-    private readonly holder: IModulesHolder,
+    private readonly holder: ITilesHolder,
     private readonly head: IHeadWriter,
   ) {
     this.href = addressOf(new URL(host.href()));

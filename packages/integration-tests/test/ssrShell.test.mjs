@@ -1,4 +1,4 @@
-// The shell as a DEGENERATE SSR CASE. defineSsrModule (the ssr facet of an app module)
+// The shell as a DEGENERATE SSR CASE. defineSsrSide (the ssr facet of an app module)
 // renders the <html> shell via react.createElement + renderToReadableStream — byte-for-byte the
 // same CONTRACT the string ShellRenderer served (scripts, pageContent JSON, empty #root, preview
 // mark, livereload by flag), but as a regular module of the protocol composed by the runner with
@@ -41,7 +41,7 @@ describe('shell as a degenerate ssr module', () => {
     // build the DEFAULT grain (no <name>.ssr.tsx next to the root component file)
     dflt = await buildSsrModule(
       fileSystem,
-      { file: path.join(here, 'fixtures', 'renderapp', 'modules', 'main', 'main.component.tsx'), name: 'main', namespace: 'renderfx', version: '0.0.1' },
+      { file: path.join(here, 'fixtures', 'renderapp', 'tiles', 'main', 'main.component.tsx'), name: 'main', namespace: 'renderfx', version: '0.0.1' },
       buildOpts,
     );
     ({ default: ssr } = await importCode(dflt.jsCode));

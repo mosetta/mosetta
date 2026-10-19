@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { fullModuleName } from '../../build/src/moduleName.mjs';
+import { fullTileName } from '../../build/src/moduleName.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CORE_ENTRY = path.resolve(here, '..', '..', 'server-action', 'src', 'core', 'core.ts');
@@ -36,15 +36,15 @@ describe('naming parity (core vs cli encoders)', () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  it('core fullServerModuleId === cli fullModuleName(type=server)', () => {
+  it('core fullServerTileId === cli fullTileName(type=server)', () => {
     const cases = [
       { namespace: 'mosetta-editor', name: 'content', version: '0.0.1' },
       { namespace: 'renderfx', name: 'store', version: '1.2.3-beta.4' },
       { namespace: 'a-b_c', name: 'x9', version: '2026.06.30+build.7' },
     ];
     for (const c of cases) {
-      const expected = fullModuleName({ ...c, type: 'server' });
-      const actual = core.fullServerModuleId(c);
+      const expected = fullTileName({ ...c, type: 'server' });
+      const actual = core.fullServerTileId(c);
       expect(actual, `encoders disagree for ${JSON.stringify(c)}`).toBe(expected);
     }
   });

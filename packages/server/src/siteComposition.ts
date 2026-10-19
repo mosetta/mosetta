@@ -4,8 +4,8 @@
 // renderer, laid with the closure of everything the published site uses (the blueprint manifest,
 // `roots.json`). Pure functions of data the gate holds itself (its store connectors, the factory
 // tile descriptor, the manifest); no tile decides where a request goes.
-import { actionGrantBinding, capabilityBinding, publicBaseOf } from '@mosetta/provider';
-import type { IStoreConnector } from '@mosetta/provider';
+import { actionGrantBinding, capabilityBinding, publicBaseOf } from '@mosetta/stores';
+import type { IStoreConnector } from '@mosetta/stores';
 import { CATALOG_MODULE, CATALOG_MODULE_ENV, ISOLATE_ENTRY_MODULE } from '@mosetta/router/core';
 import type { ILineInstruction, IArtifactRef } from '@mosetta/router/core';
 import { EMPTY_ROOTS, parseRoots, referencesOfRoots, ROOTS_PATH, rootsEntryOf, withRootsEntry } from '@mosetta/content/roots';

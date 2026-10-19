@@ -1,5 +1,5 @@
 {
-  "namespace": "playground",
+  "brand": "playground",
   "type": "library",
   "libraries": [
     "@mosetta/ui-kit-react",

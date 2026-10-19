@@ -24,7 +24,7 @@ import { useDi } from '@mosetta/react';
 import {
   EServerActionStart,
   EXECUTION_ENV_TOKEN,
-  fullServerModuleId,
+  fullServerTileId,
   ServerActionToken,
 } from '@mosetta/server-action/core';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
@@ -100,7 +100,7 @@ export function useServerAction<TIn extends {}, TOut>(
     };
   });
 
-  const fullId = fullServerModuleId({
+  const fullId = fullServerTileId({
     namespace: reference.namespace,
     version: reference.version,
     name: token.serverModuleName ?? reference.name,

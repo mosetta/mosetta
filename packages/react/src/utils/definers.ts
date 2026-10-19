@@ -7,7 +7,7 @@ export interface IWithComponent<T = {}> {
   readonly Component: FC<T>;
 }
 
-export interface IComponentModule<TSettings> extends IWithComponent {
+export interface IComponentSide<TSettings> extends IWithComponent {
   readonly defaultSettings: () => TSettings;
   /**
    * This block HANDS OUT values other blocks' settings may reference (`{ "$ref": "<name>/<key>" }`):
@@ -70,7 +70,7 @@ export interface IBlockVariant<TSettings = Record<string, unknown>> {
   readonly children?: readonly IBlueprintNode[];
 }
 
-export interface IEditorModule<TSettings = Record<string, unknown>> extends IWithComponent {
+export interface IEditorSide<TSettings = Record<string, unknown>> extends IWithComponent {
   readonly preview?: TPreviewSpec;
   /**
    * DI services that arrange the SPECIMEN's environment so the LIVE component can render — a
@@ -92,7 +92,7 @@ export interface IEditorModule<TSettings = Record<string, unknown>> extends IWit
   readonly upgrade?: (settings: Record<string, unknown>, from: string) => Partial<TSettings>;
 }
 
-export interface IFallbackModule<TSettings> extends IComponentModule<TSettings> {
+export interface IFallbackSide<TSettings> extends IComponentSide<TSettings> {
 }
 
 // NO di prop (SSR epic): the container is born INSIDE the Component —
@@ -146,30 +146,30 @@ export interface IMountHandle {
 //
 // It is NOT filled in by the definer: this file is imported by every component facet, and a react
 // implementation would drag react-dom into the closure of every block. The react binding hands out
-// a ready pair instead — `defineRootComponentModule(defaultReactRoot)`, or `reactRoot(MyChrome)`
+// a ready pair instead — `defineRootComponentSide(defaultReactRoot)`, or `reactRoot(MyChrome)`
 // for a root with its own chrome.
 //
 // Required, not optional: a half-contract ("some roots can be hosted") would leave every host
 // guessing. The server render pays nothing for it — the isolate substitutes the react family at
 // link time and no longer composes its artifacts at all (server closure.ts).
-export interface IRootComponentModule {
+export interface IRootComponentSide {
   Component: FC<IRootComponentProps>;
   mount: (element: HTMLElement, options: IMountOptions) => IMountHandle;
 }
 
-export function defineRootComponentModule(module: IRootComponentModule) {
+export function defineRootComponentSide(module: IRootComponentSide) {
   return module;
 }
 
-export function defineComponentModule<TSettings>(module: IComponentModule<TSettings>) {
+export function defineComponentSide<TSettings>(module: IComponentSide<TSettings>) {
   return module;
 }
 
-export function defineEditorModule<TSettings = Record<string, unknown>>(module: IEditorModule<TSettings>) {
+export function defineEditorSide<TSettings = Record<string, unknown>>(module: IEditorSide<TSettings>) {
   return module;
 }
 
-export function defineFallbackModule<TSettings>(module: IFallbackModule<TSettings>) {
+export function defineFallbackSide<TSettings>(module: IFallbackSide<TSettings>) {
   return module;
 }
 
@@ -179,12 +179,12 @@ export function defineFallbackModule<TSettings>(module: IFallbackModule<TSetting
  * offered — the block picker leaves it out. Wraps any definer's result, so a component and a
  * fallback are marked the same way:
  *
- *   export default markInternalModule(defineComponentModule({ ... }));
+ *   export default markInternalTile(defineComponentSide({ ... }));
  *
  * Merely importing the marker is the declaration: the build stamps the module `internal` by the
  * import the facet made, the way it stamps a page root. The module itself is untouched.
  */
-export function markInternalModule<TModule>(module: TModule): TModule {
+export function markInternalTile<TModule>(module: TModule): TModule {
   return module;
 }
 

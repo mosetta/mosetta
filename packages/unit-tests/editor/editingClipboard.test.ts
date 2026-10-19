@@ -2,7 +2,7 @@
 // only says "shaped like ours". What these pins hold: whatever parseBlocks admits would also pass
 // the server's zod on the next autosave — a paste must never brick the saving of the draft.
 import { describe, expect, it } from 'vitest';
-import { parseBlocks, serializeBlocks } from '../../editor/modules/content/editingClipboard';
+import { parseBlocks, serializeBlocks } from '../../editor/tiles/content/editingClipboard';
 import type { IBlueprintNodeDoc } from '../../content/src/model';
 
 const REF = '_ns_shop_t_component_n_card_v_0_0_1';

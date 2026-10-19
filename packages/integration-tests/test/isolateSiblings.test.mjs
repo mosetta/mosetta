@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from '../../cli/src/workerd.mjs';
 import { freePort } from './harness/freePort.mjs';
 
-// module.js — the aspect-carrying entry (what defineSsrModule will be); exercises every import shape
+// module.js — the aspect-carrying entry (what defineSsrSide will be); exercises every import shape
 const MODULE_SRC = `
 import { who as staticA } from './a.js'; // static relative import of a sibling
 export default {

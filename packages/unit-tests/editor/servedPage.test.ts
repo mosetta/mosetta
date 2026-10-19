@@ -3,8 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   BUILT_IN_RULES, describeRule, formatBytes, markUnusedFonts, nextOrder, ordered, packageNameOf, pageModules, pageRulesOf, readFontFaces, readServedPage, readStylesheet, readToolState, shareHue, versionsOf, weightOf, withRule, writeToolState,
-} from '../../editor/modules/pageModules/servedPage';
-import type { ICatalogItem, IFileSize } from '../../editor/modules/pageModules/servedPage';
+} from '../../editor/tiles/pageModules/servedPage';
+import type { ICatalogItem, IFileSize } from '../../editor/tiles/pageModules/servedPage';
 import { DEFAULT_SHARED } from '../../server/src/versionAlignment';
 
 const CDN = 'https://cdn.example/platform/modules';

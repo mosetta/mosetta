@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@mosetta/di": "workspace:*",
-    "@mosetta/provider": "workspace:*",
+    "@mosetta/stores": "workspace:*",
     "@mosetta/router": "workspace:*",
     "@mosetta/runtime": "workspace:*",
     "react": "*",

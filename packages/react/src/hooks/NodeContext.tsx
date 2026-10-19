@@ -10,11 +10,11 @@
 // the renderer writes as it walks: a component re-reads it exactly when the renderer re-rendered
 // it — the memo path IS the subscription. The context never propagates at all.
 import { ReactNode, useMemo, useSyncExternalStore } from 'react';
-import type { IModuleReference, IBlueprintNode } from '@mosetta/core';
+import type { ITileReference, IBlueprintNode } from '@mosetta/core';
 import { DI_CONTAINER_TOKEN, DiContainer } from '@mosetta/di';
 import { useDi } from './di';
 import { ProvidedContext } from '../utils/ProvidedContext';
-import { parseReference } from '../utils/moduleReference';
+import { parseReference } from '../utils/tileReference';
 import { previewSlots, slotKey, SlotMarker } from '../utils/previewSlots';
 import { useResolvedSettings } from './useResolvedSettings';
 
@@ -99,7 +99,7 @@ function useNodeState(): INodeState {
   return state;
 }
 
-export function useComponent(): { reference: IModuleReference } {
+export function useComponent(): { reference: ITileReference } {
   const reference = useNodeState().node.reference;
   return useMemo(() => ({ reference: parseReference(reference) }), [reference]);
 }

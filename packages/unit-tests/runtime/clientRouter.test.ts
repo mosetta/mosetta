@@ -8,7 +8,7 @@ import { ClientRouter, rerouteOf } from '../../runtime/src/client/router';
 import type { IPageDocument, IRouterHost } from '../../runtime/src/client/router';
 import { DefaultPageManager } from '../../runtime/src/client/pageManager';
 import type { IHeadWriter } from '../../runtime/src/client/headWriter';
-import type { IModulesHolder } from '../../runtime/src/client/tokens';
+import type { ITilesHolder } from '../../runtime/src/client/tokens';
 
 const ROOT = '_ns_app_t_component_n_main_v_0_0_1';
 const addressing = { scheme: 'prefix' as const, languages: ['en', 'ru'], defaultLanguage: 'en' };
@@ -116,7 +116,7 @@ function setup(startPath = '/a') {
   const browser = fakeBrowser(startPath, documents);
   const manager = new DefaultPageManager(a);
   const prepared: unknown[] = [];
-  const holder: IModulesHolder = {
+  const holder: ITilesHolder = {
     getModule: () => ({ reference: '' }) as never,
     prepare: (tree) => {
       prepared.push(tree);

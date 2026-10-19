@@ -3,13 +3,13 @@ import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import {
   findRefProvider,
   isRefValue,
-  MODULES_HOLDER_TOKEN,
+  TILES_HOLDER_TOKEN,
   PAGE_MANAGER_TOKEN,
   parseRef,
   REF_VIEWS_TOKEN,
   resolveRefs,
 } from '@mosetta/runtime/client';
-import type { IModulesHolder, IRefProviderDeclaration, IRefTreeNode, IRefValue } from '@mosetta/runtime/client';
+import type { ITilesHolder, IRefProviderDeclaration, IRefTreeNode, IRefValue } from '@mosetta/runtime/client';
 import type { IRouteMatch } from '@mosetta/core';
 import { useDi } from './di';
 
@@ -17,7 +17,7 @@ const NO_VIEWS: Readonly<Record<string, unknown>> = Object.freeze({});
 const NO_SUBSCRIPTION = () => () => {};
 
 /** what a loaded component module declares it provides; nothing for a module not loaded (yet) */
-export function declarationOf(holder: IModulesHolder | null, reference: string): IRefProviderDeclaration | null {
+export function declarationOf(holder: ITilesHolder | null, reference: string): IRefProviderDeclaration | null {
   if (!holder) return null;
   try {
     const loaded = holder.getModule(reference) as { module?: { provides?: IRefProviderDeclaration } } | undefined;
@@ -32,7 +32,7 @@ export function readRef(
   page: IRefTreeNode,
   consumerId: string,
   ref: IRefValue,
-  holder: IModulesHolder | null,
+  holder: ITilesHolder | null,
   views: Readonly<Record<string, unknown>>,
   route: IRouteMatch | null,
 ): unknown {
@@ -66,7 +66,7 @@ export function useResolvedSettings(nodeId: string, raw: Record<string, unknown>
   const hasRefs = useMemo(() => Object.values(raw).some(isRefValue), [raw]);
   const manager = di.hasByToken(PAGE_MANAGER_TOKEN) ? di.getByToken(PAGE_MANAGER_TOKEN) : null;
   const views = di.hasByToken(REF_VIEWS_TOKEN) ? di.getByToken(REF_VIEWS_TOKEN) : null;
-  const holder = di.hasByToken(MODULES_HOLDER_TOKEN) ? di.getByToken(MODULES_HOLDER_TOKEN) : null;
+  const holder = di.hasByToken(TILES_HOLDER_TOKEN) ? di.getByToken(TILES_HOLDER_TOKEN) : null;
   const cache = useRef<IResolved | null>(null);
 
   const subscribe = useCallback((listener: () => void) => {

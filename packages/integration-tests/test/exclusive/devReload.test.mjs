@@ -14,9 +14,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..', 'fixtures', 'renderapp');
 
 const pageFile = path.join(root, 'pages', 'home', 'versions', '1.json');
-const cssFile = path.join(root, 'modules', 'hello', 'hello.styles.css');
+const cssFile = path.join(root, 'tiles', 'hello', 'hello.styles.css');
 const distroFile = path.join(root, 'mosetta.json');
-const newModDir = path.join(root, 'modules', 'tempnew');
+const newModDir = path.join(root, 'tiles', 'tempnew');
 const locallibDir = path.join(root, 'locallib');
 const fixtureLock = path.join(root, 'pnpm-lock.yaml');
 const NEW_FULL = '_ns_renderfx_t_component_n_tempnew_v_0_0_1';
@@ -117,8 +117,8 @@ describe('dev reload policy', () => {
   it('new module folder mid-session → rescan + artifact built (no restart)', async () => {
     fs.mkdirSync(newModDir, { recursive: true });
     fs.writeFileSync(path.join(newModDir, 'tempnew.component.tsx'),
-      'import { defineComponentModule } from \'@mosetta/react\';\n'
-      + 'export default defineComponentModule({ Component: () => <b>tempnew</b> });\n');
+      'import { defineComponentSide } from \'@mosetta/react\';\n'
+      + 'export default defineComponentSide({ Component: () => <b>tempnew</b> });\n');
     await waitFor('new module artifact appeared in the build',
       () => builder.getState().fs.get(`public/modules/${NEW_FULL}/${NEW_FULL}.js`) !== undefined);
   });
@@ -136,16 +136,16 @@ describe('dev reload policy', () => {
   // construction, no Module._readPackage patching (freshPackageReader is no longer involved)
   it('workspace exports-map edit mid-session → fresh resolve, no restart', async () => {
     fs.writeFileSync(path.join(newModDir, 'tempnew.component.tsx'),
-      'import { defineComponentModule } from \'@mosetta/react\';\n'
+      'import { defineComponentSide } from \'@mosetta/react\';\n'
       + 'import { A } from \'locallib/a\';\n'
-      + 'export default defineComponentModule({ Component: () => <b>{A}</b> });\n');
+      + 'export default defineComponentSide({ Component: () => <b>{A}</b> });\n');
     await waitFor('locallib/a dependency artifact', () => depKeys().some((k) => k.includes('locallib_a')));
     fs.writeFileSync(path.join(locallibDir, 'package.json'),
       JSON.stringify({ name: 'locallib', version: '1.0.0', type: 'module', exports: { './a': './a.js', './b': './b.js' } }));
     fs.writeFileSync(path.join(newModDir, 'tempnew.component.tsx'),
-      'import { defineComponentModule } from \'@mosetta/react\';\n'
+      'import { defineComponentSide } from \'@mosetta/react\';\n'
       + 'import { B } from \'locallib/b\';\n'
-      + 'export default defineComponentModule({ Component: () => <b>{B}</b> });\n');
+      + 'export default defineComponentSide({ Component: () => <b>{B}</b> });\n');
     await waitFor('locallib/b resolved after mid-session exports-map edit', () => depKeys().some((k) => k.includes('locallib_b')));
   });
 });

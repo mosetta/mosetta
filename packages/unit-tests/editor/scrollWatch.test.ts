@@ -1,7 +1,7 @@
 // The settings card steps aside while the page scrolls — told once at the start and once at the
 // end, the end being the fresh measurement or, failing it, a lull — and while its block is out of sight.
 import { describe, expect, it, vi } from 'vitest';
-import { outOfSight, scrollWatch } from '../../editor/modules/canvas/scrollWatch';
+import { outOfSight, scrollWatch } from '../../editor/tiles/canvas/scrollWatch';
 
 describe('scrollWatch', () => {
   it('tells the start once, the end on the fresh measurement, and nothing per frame', () => {

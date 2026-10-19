@@ -1,8 +1,8 @@
 // The i18n block's reference adapter: which language a reference reads in, what a write in the
 // original does to translations, and the slice a visitor's envelope carries.
 import { describe, expect, it } from 'vitest';
-import { freshKey, i18nRefs, keyFor, missingIn, pooled, valuesFor } from '../../i18n-kit/modules/i18n/i18nCommon';
-import type { II18nSettings } from '../../i18n-kit/modules/i18n/i18nCommon';
+import { freshKey, i18nRefs, keyFor, missingIn, pooled, valuesFor } from '../../i18n-kit/tiles/i18n/i18nCommon';
+import type { II18nSettings } from '../../i18n-kit/tiles/i18n/i18nCommon';
 
 const settings: II18nSettings = {
   defaultLanguage: 'en',

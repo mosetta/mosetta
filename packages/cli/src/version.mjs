@@ -37,20 +37,20 @@ function packageDirOfName(root, name) {
 }
 
 /**
- * The directory of what `target` names: a package name (`@acme/ui`), a distribution's namespace
+ * The directory of what `target` names: a package name (`@acme/ui`), a tile palette's brand
  * (`acme-ui` — the app itself or one of its libraries), or — nothing named — the app itself.
  */
 export function distributionDir(root, target) {
   if (!target) return root;
   if (target.startsWith('@') || target.includes('/')) return packageDirOfName(root, target);
   const config = readJson(path.join(root, 'mosetta.json'));
-  if (config.namespace === target) return root;
+  if (config.brand === target) return root;
   for (const library of [...(config.libraries ?? []), ...(config.devLibraries ?? [])]) {
     const dir = packageDirOfName(root, library);
     const own = path.join(dir, 'mosetta.json');
-    if (fs.existsSync(own) && readJson(own).namespace === target) return dir;
+    if (fs.existsSync(own) && readJson(own).brand === target) return dir;
   }
-  throw new Error(`no distribution of ${root} has the namespace "${target}"`);
+  throw new Error(`no tile palette of ${root} has the brand "${target}"`);
 }
 
 /** raise the version of `target` at `level`; the package.json keeps its own formatting */

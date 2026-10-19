@@ -1,8 +1,8 @@
 // The pages as a tree of their routes: branches, leaves, folders for prefixes no page owns —
 // and a search's lit characters carried down the branch segment by segment.
 import { describe, expect, it } from 'vitest';
-import { buildRouteTree, pathsOf, patternSegments } from '../../editor/modules/pagesPanel/routeTree';
-import { rankPaths } from '../../editor/modules/pagesPanel/pagesSearch';
+import { buildRouteTree, pathsOf, patternSegments } from '../../editor/tiles/pagesPanel/routeTree';
+import { rankPaths } from '../../editor/tiles/pagesPanel/pagesSearch';
 
 const routes = ['/', '/blog', '/blog/{slug}', '/docs/api/{name}', '/about', '/{lang}/blog', '/search?q={query}'];
 const patternOf = (route: string) => route;

@@ -11,7 +11,7 @@ import {
   SPECIMEN_ID,
   specimensOf,
   variantSource,
-} from '../../editor/modules/content/blockVariants';
+} from '../../editor/tiles/content/blockVariants';
 
 const BUTTON = '_ns_mosetta-ui_t_component_n_button_v_0_0_1';
 const LIST = '_ns_mosetta-ui_t_component_n_list_v_0_0_1';

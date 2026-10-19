@@ -1,7 +1,7 @@
 // The canvas tools show one control per provider address: the i18n of a page and the one of its
 // frame prefab share the language being edited — one switch, not two moving together.
 import { describe, expect, it } from 'vitest';
-import { chromeNodes } from '../../editor/modules/canvas/chromeNodes';
+import { chromeNodes } from '../../editor/tiles/canvas/chromeNodes';
 
 const I18N = '_ns_mosetta-i18n_t_component_n_i18n_v_0_0_1';
 const THEME = '_ns_mosetta-ui_t_component_n_theme_v_0_0_1';

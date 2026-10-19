@@ -2,8 +2,8 @@
 // realm's copy of the page, counted among a slot's children the way the editor counts them.
 import { describe, expect, it } from 'vitest';
 import type { IBlueprint } from '@mosetta/core';
-import { withLanding } from '../../editor/modules/previewBridge/landing';
-import { LANDING_NODE_ID } from '../../editor/modules/previewBridge/previewBridgeCommon';
+import { withLanding } from '../../editor/tiles/previewBridge/landing';
+import { LANDING_NODE_ID } from '../../editor/tiles/previewBridge/previewBridgeCommon';
 
 const AGENT = '_ns_ed_t_component_n_previewBridge_v_1';
 const node = (id: string, children: unknown[] = [], extra: Record<string, unknown> = {}) => ({ id, reference: `_ns_x_t_component_n_${id}_v_1`, children, ...extra });
