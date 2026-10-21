@@ -21,7 +21,26 @@ const isAbstractRoute = (pattern) => typeof pattern === 'string' && pattern.incl
  * devOnly assets and the per-file pages/ collection are NOT shipped. Abstract (param) routes would go into
  * a catch-all index.html — deferred until the client router + patterns land.
  */
-export async function staticBuild(root, { outDir, log = sectionLog('cli'), quiet = false, fileSystem, engine, frameworkDir }) {
+/**
+ * The ids a tile host descriptor names — read from a file or an https address — as a build takes
+ * them for `released`: a tile palette built for a platform skips the palettes and published
+ * packages the platform already holds.
+ */
+export async function releasedIdsOf(where) {
+  const text = /^https?:\/\//.test(where)
+    ? await (async () => {
+      const res = await fetch(where);
+      if (!res.ok) throw new Error(`build: --released ${where} answered ${res.status}`);
+      return res.text();
+    })()
+    : fs.readFileSync(where, 'utf8');
+  const entries = JSON.parse(text);
+  if (!Array.isArray(entries)) throw new Error(`build: --released ${where} is not a tile host descriptor (an array)`);
+  return new Set(entries.map((entry) => entry?.id).filter((id) => typeof id === 'string'));
+}
+
+/** `released` — the ids already where the build goes (releasedIdsOf): not built again */
+export async function staticBuild(root, { outDir, log = sectionLog('cli'), quiet = false, fileSystem, engine, frameworkDir, released = null }) {
   // quiet (tests): summaries stay silent, build errors are still thrown as exceptions
   const out = quiet ? silentLog : log;
   const dist = outDir || path.join(root, 'dist');
@@ -32,7 +51,7 @@ export async function staticBuild(root, { outDir, log = sectionLog('cli'), quiet
     fileSystem,
     catalog: { ...scanCatalog({ fileSystem, root, frameworkDir, includeDev: false }), framework: frameworkResolutions() },
   });
-  const state = await build(root, { mode: 'production', log: out, fileSystem, resolver, engine, frameworkDir, buildConfig, evaluate: evaluateModule });
+  const state = await build(root, { mode: 'production', log: out, fileSystem, resolver, engine, frameworkDir, buildConfig, evaluate: evaluateModule, released });
   const report = renderBuildReport(state.report);
   if (report && !quiet) sectionLog('assets')(report);
 

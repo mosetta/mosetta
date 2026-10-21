@@ -2,10 +2,14 @@
 // a library released there at its version is not built again, nor a published package released
 // there with what it imports; the app itself and the packages of the distribution's own sources
 // always are, and the app's modules still name what they import.
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { build } from '../../build/src/build.mjs';
+import { checkPaletteBuild } from '../../build/src/release.mjs';
+import { releasedIdsOf } from '../../cli/src/staticBuild.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -50,5 +54,21 @@ describe('a build into a target that already holds part of it', () => {
     expect(after.length).toBeLessThan(before.length);
     expect(log.some((line) => /\(1 released — not built\)/.test(line)), 'the library said').toBe(true);
     expect(log.some((line) => /released — not built\)/.test(line) && /package tile/.test(line)), 'the packages said').toBe(true);
+  }, 120_000);
+
+  it('built over a platform\'s descriptor (mosetta build --released), it is a tile palette of its brand', async () => {
+    const before = tileDescriptorsOf(full);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-released-'));
+    try {
+      // what the platform holds: every tile of another brand, every published package
+      const file = path.join(dir, 'modules.json');
+      fs.writeFileSync(file, JSON.stringify(before.filter((e) => e.reference?.namespace !== 'renderfx' && !e.local)));
+      const palette = await build(root, { ...nodeBinding, mode: 'production', log: () => {}, released: await releasedIdsOf(file) });
+      const catalogs = { public: tileDescriptorsOf(palette), private: JSON.parse(palette.fs.get('private/modules.json')) };
+      expect(() => checkPaletteBuild(catalogs, 'renderfx')).not.toThrow();
+      expect(() => checkPaletteBuild({ public: before, private: [] }, 'renderfx'), 'the whole build is not one').toThrow(/is not of the brand renderfx/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }, 120_000);
 });

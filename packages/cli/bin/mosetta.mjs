@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import path from 'node:path';
 import { startDev } from '../src/dev.mjs';
-import { staticBuild } from '../src/staticBuild.mjs';
+import { releasedIdsOf, staticBuild } from '../src/staticBuild.mjs';
 import { deploy } from '../src/deploy.mjs';
 import { raiseVersion } from '../src/version.mjs';
 import { forget, login, publishTargetOf } from '../src/login.mjs';
@@ -51,8 +51,16 @@ switch (cmd) {
       sectionLog('cli')('build: type errors above — nothing emitted (--no-typecheck to bypass)');
       process.exit(1);
     }
-    // build the deployable static distributive → <root>/dist (artifacts + pages→HTML + pages.json)
-    await staticBuild(root, { outDir: opt('--out', undefined), fileSystem, engine, frameworkDir });
+    // build the deployable tile palette → <root>/dist (artifacts + pages→HTML + pages.json);
+    // --released <descriptor url|file>: what is there already is not built (a project's palette
+    // over the platform's tiles)
+    await staticBuild(root, {
+      outDir: opt('--out', undefined),
+      fileSystem,
+      engine,
+      frameworkDir,
+      released: opt('--released', undefined) ? await releasedIdsOf(opt('--released', undefined)) : null,
+    });
     break;
   case 'dev': {
     // one public port: workerd holds render, static assets and the content channel; node builds
@@ -129,5 +137,5 @@ switch (cmd) {
     }
     break;
   default:
-    sectionLog('cli')('usage: mosetta <dev|build|deploy|push|login|logout|version> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--registry <file> | --target <name>] [--content|--force-content|--content-only] [--dry-run]; mosetta version <patch|minor|major> [--package <namespace|name>]');
+    sectionLog('cli')('usage: mosetta <dev|build|deploy|push|login|logout|version> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--released <descriptor url|file>] [--registry <file> | --target <name>] [--content|--force-content|--content-only] [--dry-run]; mosetta version <patch|minor|major> [--package <brand|name>]');
 }
