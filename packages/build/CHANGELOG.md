@@ -1,5 +1,25 @@
 # @mosetta/build
 
+## 0.0.8
+
+### Patch Changes
+
+- A project's own tile palette. The registry keeps the palettes a project's site takes tiles from;
+  the factory reads each one's tile host after the platform's, and takes a tile of a host other than
+  the primary only with its integrity. The rule a site's tile hosts merge by lives in
+  `@mosetta/core` (`mergeTileHosts`), so the editor offers the blocks of every tile host of the site
+  by the same rule (`TILE_HOSTS_TOKEN` in `@mosetta/server-action`). The platform's API publishes
+  into `palettes/<brand>` for the members of the project of that namespace, with the palette's stores
+  granted to that one request. `mosetta build --released <descriptor>` leaves out what a platform
+  already holds; `checkPaletteBuild` says what a palette may hold. The CLI's and the build's output
+  speaks the vocabulary: tile palettes, tiles, package tiles.
+- Updated dependencies
+  - @mosetta/server@0.0.8
+  - @mosetta/server-action@0.0.8
+  - @mosetta/runtime@0.0.8
+  - @mosetta/router@0.0.8
+  - @mosetta/tar@0.0.8
+
 ## 0.0.7
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # @mosetta/editor
 
+## 0.0.27
+
+- The block picker offers the blocks of every tile palette the site takes tiles from — a project's
+  own palette beside the platform's — by the factory's rule: a brand comes from one palette, a
+  palette's tile only with its integrity.
+- Words of the vocabulary: the **Tile palettes** tab (at `/workbench/palettes`), **Tiles of this
+  page** on the canvas bar, "block" for a placed tile.
+
 ## 0.0.26
 
 - Built with the framework 0.0.7 and its vocabulary (tiles, blueprints, the factory, mosaics): the

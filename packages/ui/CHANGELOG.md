@@ -1,5 +1,13 @@
 # @mosetta/ui
 
+## 0.0.8
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/core@0.0.8
+  - @mosetta/di@0.0.8
+
 ## 0.0.7
 
 ### Patch Changes
