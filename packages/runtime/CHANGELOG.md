@@ -1,5 +1,16 @@
 # @mosetta/runtime
 
+## 0.0.9
+
+### Patch Changes
+
+- An entity the page's catalog places with the host loads from the host, whoever imports it: a block
+  of a project's tile palette — built over the platform's tiles — imports the platform's packages
+  (`react/jsx-runtime`), and the browser looked for them beside the block, in the palette, where they
+  are not. Only an id the catalog does not know is looked for beside its importer.
+  - @mosetta/core@0.0.9
+  - @mosetta/di@0.0.9
+
 ## 0.0.8
 
 ### Patch Changes

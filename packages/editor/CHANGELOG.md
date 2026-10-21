@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.28
+
+- Built with the framework 0.0.9: a block of a project's own tile palette loads the platform's
+  packages from the platform, where they lie.
+
 ## 0.0.27
 
 - The block picker offers the blocks of every tile palette the site takes tiles from — a project's

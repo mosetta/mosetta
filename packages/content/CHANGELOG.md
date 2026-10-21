@@ -1,5 +1,14 @@
 # @mosetta/content
 
+## 0.0.9
+
+### Patch Changes
+
+- @mosetta/server-action@0.0.9
+- @mosetta/core@0.0.9
+- @mosetta/di@0.0.9
+- @mosetta/stores@0.0.9
+
 ## 0.0.8
 
 ### Patch Changes
