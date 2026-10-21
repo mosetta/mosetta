@@ -39,7 +39,7 @@
     ]
   },
   "containers": [
-    { "class_name": "Builder", "image": "registry.cloudflare.com/7b1d6d445c52d9c491c4ca04bae032a7/mosetta-builder:0.0.4", "instance_type": "standard-2", "max_instances": 6 }
+    { "class_name": "Builder", "image": "registry.cloudflare.com/7b1d6d445c52d9c491c4ca04bae032a7/mosetta-builder:0.0.5", "instance_type": "standard-2", "max_instances": 6 }
   ],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Builder"] }
@@ -48,7 +48,7 @@
     "API_NAMESPACE": "mosetta-api",
     // the builder's version — the image tag above: a build goes to a container named with it, so a
     // new image is used at once, not after the containers of the old one fall asleep
-    "BUILDER_VERSION": "0.0.4",
+    "BUILDER_VERSION": "0.0.5",
     "PROJECTS_DOMAIN": "mosetta.app",
     "PLATFORM_CODE": "https://code.mosetta.org/platform/"
   },
@@ -87,11 +87,11 @@
         ]
       },
       "containers": [
-        { "class_name": "Builder", "image": "registry.cloudflare.com/7b1d6d445c52d9c491c4ca04bae032a7/mosetta-builder:0.0.4", "instance_type": "standard-2", "max_instances": 6 }
+        { "class_name": "Builder", "image": "registry.cloudflare.com/7b1d6d445c52d9c491c4ca04bae032a7/mosetta-builder:0.0.5", "instance_type": "standard-2", "max_instances": 6 }
       ],
       "vars": {
         "API_NAMESPACE": "mosetta-api",
-        "BUILDER_VERSION": "0.0.4",
+        "BUILDER_VERSION": "0.0.5",
         "PROJECTS_DOMAIN": "mosetta.dev",
         "PLATFORM_CODE": "https://code.mosetta.dev/platform/"
       }
