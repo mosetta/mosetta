@@ -28,8 +28,8 @@ export async function startDevBuilder({
   root, write = false, quiet = false, fileSystem, engine, frameworkDir,
   onRebuildStart, onRebuild, onRebuildEnd,
 }) {
-  // quiet mutes summaries ([provider] chatter); build errors go via [esbuild] and stay loud
-  const plog = quiet ? silentLog : sectionLog('provider');
+  // quiet mutes summaries ([tiles] chatter); build errors go via [esbuild] and stay loud
+  const plog = quiet ? silentLog : sectionLog('tiles');
   // Artifact cache across iterations: the process is long-lived, and editing one file must not
   // rebuild every artifact. Validity is by mtime of each artifact's graph.
   const cache = new ArtifactCache(fileSystem);
@@ -47,7 +47,7 @@ export async function startDevBuilder({
     });
     const s = await build(root, { mode: 'development', fileSystem, resolver, engine, frameworkDir, buildConfig, log: plog, cache, evaluate: evaluateModule });
     const { hits, misses } = cache.take();
-    if (hits) plog(`cache: ${hits} artifact(s) reused, ${misses} rebuilt`);
+    if (hits) plog(`cache: ${hits} file(s) reused, ${misses} rebuilt`);
     if (write) mirrorArtifacts(s.fs.files, path.join(root, 'dist'));
     return s;
   };
@@ -105,7 +105,7 @@ export async function startDevBuilder({
     && !/\.(?:[cm]?[jt]sx?|css)$/.test(file);
   watcher.on('all', (event, file) => rebuild(!isContentPath(file)));
   // a warning, not a summary — loud even under quiet
-  watcher.on('error', (e) => sectionLog('provider')(`watcher error: ${e.message}`));
+  watcher.on('error', (e) => sectionLog('tiles')(`watcher error: ${e.message}`));
 
   return {
     getState: () => state,

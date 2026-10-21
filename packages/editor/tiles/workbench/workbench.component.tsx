@@ -276,8 +276,8 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
                  href={pathTo('distributions')}
                  testId="workbench-nav-distributions"
                  icon={DistributionsIcon}
-                 tooltip={compact ? 'Distributions' : undefined}>
-          Distributions
+                 tooltip={compact ? 'Tile palettes' : undefined}>
+          Tile palettes
         </NavItem>
         {assistant ? (
           <button type="button"

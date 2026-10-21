@@ -352,9 +352,9 @@ describe('push', () => {
     };
   }
 
-  it('a module whose code is not what its catalog entry vouches for is refused', async () => {
+  it('a tile whose code is not what its tile descriptor vouches for is refused', async () => {
     const stores = { public: memoryStore(), private: memoryStore() };
-    await expect(release(stores, await build('the button', { vouch: 'another button' }))).rejects.toThrow(/not the bytes its catalog entry vouches for/);
+    await expect(release(stores, await build('the button', { vouch: 'another button' }))).rejects.toThrow(/not the bytes its tile descriptor vouches for/);
     expect(stores.public.objects.has('modules.json')).toBe(false);
     await release(stores, await build());
     expect(stores.public.objects.has('modules.json')).toBe(true);

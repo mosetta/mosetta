@@ -23,8 +23,8 @@ interface ITab {
 function tabsOf(site: IProject, distributions: readonly IDistribution[], onAccount: (account: IAccount) => void): ITab[] {
   return [
     ...(site.role === 'owner' && site.mode === 'shared' && distributions.length ? [{
-      id: 'distributions',
-      title: 'Distributions',
+      id: 'palettes',
+      title: 'Tile palettes',
       render: () => <DistributionSettings site={site}
                                           distributions={distributions}
                                           onAccount={onAccount} />,

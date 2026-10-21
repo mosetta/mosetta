@@ -195,7 +195,7 @@ export function SettingsPopover({ session, state, hidden, placement, size, onRes
                 data-newer={placed.newer ?? undefined}
                 data-tooltip={placed.newer
                   ? `This page uses ${placed.namespace} ${placed.version}; ${placed.newer} is out — the Main tab updates the block`
-                  : 'The distribution and version this block comes from'}>
+                  : 'The tile palette and version this block comes from'}>
             {`${placed.namespace}@${placed.version}`}
             {placed.newer ? <span className="canvas-view__settings-newer">{`↑ ${placed.newer}`}</span> : null}
           </span>

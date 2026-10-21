@@ -354,7 +354,7 @@ export function BlockPage({ component, distribution, components, libraryRoot, on
             </h2>
             {specimens.length === 1 ? (
               <p className="block-page__variants-hint">
-                The block declares no variants of its own. Its editor facet can list them — see “Copy as JSON”.
+                The block declares no variants of its own. Its editor side can list them — see “Copy as JSON”.
               </p>
             ) : null}
             <div className="block-page__variants">

@@ -46,7 +46,7 @@ export function secretScopeIssue(scope: string): string | null {
   if (scope === '/') return null;
   const [, namespace, module, ...rest] = scope.split('/');
   if (scope.startsWith('/') && NAMESPACE_RE.test(namespace ?? '') && (module === undefined || MODULE_RE.test(module)) && !rest.length) return null;
-  return 'a scope is /, /<distribution> or /<distribution>/<module>';
+  return 'a scope is /, /<brand> or /<brand>/<tile>';
 }
 
 /** the scopes a server module is given, the widest first */

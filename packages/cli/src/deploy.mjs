@@ -84,11 +84,11 @@ export async function deploy(root, { registryFile, content = false, forceContent
   const { module: provider, cleanup } = await importServer(require.resolve('@mosetta/stores'), { platform: 'node' });
   try {
     const providers = provider.parseStoreConnectors(JSON.parse(fs.readFileSync(file, 'utf8')));
-    if (!providers.length) throw new Error(`deploy: ${file} holds no valid provider entry`);
+    if (!providers.length) throw new Error(`deploy: ${file} holds no valid store connector`);
     const manager = new provider.StoreConnectors(providers);
     const need = (store) => {
       const handle = manager.pick(store, 'put');
-      if (!handle) throw new Error(`deploy: the registry has no "${store}" provider that can put`);
+      if (!handle) throw new Error(`deploy: the registry has no "${store}" store connector that can put`);
       return handle;
     };
 

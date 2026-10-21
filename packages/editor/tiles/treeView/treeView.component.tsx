@@ -317,7 +317,7 @@ function NodeRow({ node, depth, doc, state, session, notices, movingFamily, read
         {disconnected ? (
           <span className="tree-view__off"
                 data-test-id="tree-disconnected"
-                data-tooltip="Its distribution is disconnected from this project: the site does not show this block">
+                data-tooltip="Its tile palette is disconnected from this project: the site does not show this block">
             off
           </span>
         ) : null}

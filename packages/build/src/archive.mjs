@@ -111,7 +111,7 @@ export async function buildFromArchive(bytes, options) {
 /** The same build over a container already unpacked (`unpackArchive`) — a host that looked inside first does not unpack twice. */
 export async function buildUnpacked({ manifest, fileSystem }, { engine, log = () => {}, buildConfig = null, evaluate = undefined, released = null }) {
   if (!buildConfig && fileSystem.exists(path.join(manifest.root, BUILD_CONFIG_FILE))) {
-    throw new Error('distributive uses mosetta.build.mjs (build hooks), but no executable hooks '
+    throw new Error('the tile palette uses mosetta.build.mjs (build hooks), but no executable hooks '
       + 'were passed: go through recomposition or build the traditional way (CLI)');
   }
   const mode = manifest.mode === 'production' ? 'production' : 'development';

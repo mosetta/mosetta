@@ -348,7 +348,7 @@ export async function release(stores, build, { label = 'the store', dryRun = fal
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     const { catalogs, plans, files, vouched } = await planAgainst(stores, build);
     const summary = summaryOf(plans);
-    log(`release: new ${summary.fresh.join(', ') || 'nothing'}; ${summary.same} module(s) as deployed, `
+    log(`release: new ${summary.fresh.join(', ') || 'nothing'}; ${summary.same} tile(s) as deployed, `
       + `${summary.rebuilt} rebuilt only for a new framework (kept as deployed), ${summary.kept} published package(s) kept as first deployed`);
     const conflicts = [...plans.public.conflicts, ...plans.private.conflicts];
     if (conflicts.length) throw new ReleaseRefused(conflictMessage(conflicts, label), conflicts);
@@ -369,7 +369,7 @@ export async function release(stores, build, { label = 'the store', dryRun = fal
         const body = await read(side, key);
         const integrity = vouched.get(`${side}/${key}`);
         if (integrity && integrity !== await sriOf(body)) {
-          throw new ReleaseRefused(`deploy refused: ${key} is not the bytes its catalog entry vouches for — build again`);
+          throw new ReleaseRefused(`deploy refused: ${key} is not the bytes its tile descriptor vouches for — build again`);
         }
         if (moduleIdOf(key) !== null) return putModuleFile(stores[side], key, body, meta);
         const res = await stores[side].put(key, body, meta);
@@ -407,10 +407,10 @@ export async function release(stores, build, { label = 'the store', dryRun = fal
       await res.arrayBuffer().catch(() => undefined);
     }
     if (overtaken) {
-      if (attempt < ATTEMPTS) log(`release: another release wrote a catalog meanwhile — planning again (attempt ${attempt + 1} of ${ATTEMPTS})`);
+      if (attempt < ATTEMPTS) log(`release: another release wrote a tile host descriptor meanwhile — planning again (attempt ${attempt + 1} of ${ATTEMPTS})`);
       continue;
     }
-    log(`release: catalogs written (${prefabs.length} prefab(s))`);
+    log(`release: tile host descriptors written (${prefabs.length} prefab(s))`);
     return {
       ...summary,
       uploaded: { ...uploaded, prefabs: prefabs.length },
@@ -418,7 +418,7 @@ export async function release(stores, build, { label = 'the store', dryRun = fal
       attempts: attempt,
     };
   }
-  throw new Error(`release: other releases kept writing the catalogs — ${ATTEMPTS} attempts were not enough; deploy again`);
+  throw new Error(`release: other releases kept writing the tile host descriptors — ${ATTEMPTS} attempts were not enough; deploy again`);
 }
 
 // THE PUSH — a release sent to a platform rather than written by the publisher: a manifest of the
@@ -486,7 +486,7 @@ const isFileList = (list) => Array.isArray(list) && list.every((f) => f && typeo
 export function readManifest(value) {
   const ok = value && typeof value === 'object'
     && SIDES.every((side) => Array.isArray(value.catalogs?.[side]) && isFileList(value.files?.[side]));
-  if (!ok) throw new ReleaseRefused('push refused: the manifest is not a build\'s (catalogs and files of both sides)');
+  if (!ok) throw new ReleaseRefused('push refused: the manifest is not a build\'s (tile host descriptors and files of both sides)');
   return { catalogs: value.catalogs, files: value.files, provenance: value.provenance && typeof value.provenance === 'object' ? value.provenance : {} };
 }
 

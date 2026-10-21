@@ -57,8 +57,8 @@ export const PROBLEMS: Record<string, string> = {
   SEED_FAILED: 'The site was created but its pages were not written — create it again with the same address',
   CROSS_ORIGIN: 'The request was refused',
   SIGN_IN_REQUIRED: 'Sign in again',
-  OWNER_ONLY: 'Only an owner of the site connects distributions',
-  UNKNOWN_DISTRIBUTION: 'The platform has no such distribution',
+  OWNER_ONLY: 'Only an owner of the site connects tile palettes',
+  UNKNOWN_DISTRIBUTION: 'The platform has no such tile palette',
   BASE_DISTRIBUTION: 'The UI kit stays connected — the others are built on it',
   CONFIRMATION_MISMATCH: 'The name typed is not the site\'s',
   TEMPLATE_PROTECTED: 'New sites are copied from this one — it stays',
@@ -247,8 +247,8 @@ export function DistributionSettings({ site, distributions, onAccount }: { site:
   return (
     <section className="cab-settings__section cab-distributions"
              data-test-id="site-distributions">
-      <h2 className="cab-settings__title">{`Distributions · ${connected} of ${distributions.length} connected`}</h2>
-      <p className="cab-settings__text">Turning one off takes its blocks off every page of this site at once — published or previewed — and the editor stops offering them. The pages keep them: the editor marks each one, to delete or to keep until you turn the distribution back on.</p>
+      <h2 className="cab-settings__title">{`Tile palettes · ${connected} of ${distributions.length} connected`}</h2>
+      <p className="cab-settings__text">Turning one off takes its blocks off every page of this site at once — published or previewed — and the editor stops offering them. The pages keep them: the editor marks each one, to delete or to keep until you turn the tile palette back on.</p>
       <ul className="cab-distributions__list">
         {distributions.map((d) => {
           const on = !disabled.includes(d.namespace);

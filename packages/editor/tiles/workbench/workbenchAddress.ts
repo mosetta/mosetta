@@ -62,8 +62,8 @@ export type TWorkbenchView
   // the distributions the blocks come from (ADR-0059) — the list page shows them
   | { readonly view: 'distributions' };
 
-/** the address segment of the distributions view: `/workbench/distributions` */
-export const DISTRIBUTIONS_SEGMENT = 'distributions';
+/** the address segment of the tile palettes view: `/workbench/palettes` */
+export const DISTRIBUTIONS_SEGMENT = 'palettes';
 
 /** what the editor's address says: the document in front, every open tab, the tree's width, the tool open */
 export interface IEditorAddress {

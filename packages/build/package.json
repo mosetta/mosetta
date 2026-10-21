@@ -2,7 +2,7 @@
   "name": "@mosetta/build",
   "version": "0.0.7",
   "license": "MIT",
-  "description": "Distribution build core: artifact graph, dependency closure, catalog. Environment-agnostic — the port and the bundling engine are supplied from outside.",
+  "description": "The core of the tile forge: builds a tile palette — its tile side artifacts, their dependency closure, the tile host descriptor. Environment-agnostic — the file system and the bundling engine are supplied from outside.",
   "type": "module",
   "exports": {
     ".": "./src/build.mjs",

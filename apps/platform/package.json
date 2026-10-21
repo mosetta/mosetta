@@ -2,7 +2,7 @@
   "name": "@mosetta/platform",
   "version": "0.0.1",
   "private": true,
-  "description": "The mosetta platform distribution: the UI kits, the blog kit, i18n and the editor, built and deployed once for every project of the platform's shared Worker",
+  "description": "The mosetta platform tile palette: the UI kits, the blog kit, i18n and the editor, built and deployed once for every project of the platform's shared Worker",
   "exports": {
     ".": "./mosetta.json"
   },

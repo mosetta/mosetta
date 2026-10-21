@@ -1,7 +1,7 @@
 {
   "name": "@mosetta/ui-kit-react",
   "version": "0.0.4",
-  "description": "mosetta-ui distributive (react component kit): declarative protocol modules over @mosetta/ui + the dock layout module (dockview)",
+  "description": "mosetta-ui tile palette (react component kit): declarative blocks over @mosetta/ui + the dock layout block (dockview)",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/mosetta/mosetta.git",

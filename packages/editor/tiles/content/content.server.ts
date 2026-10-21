@@ -192,7 +192,7 @@ function pageReferences(page: IPageDoc): string[] {
 function referenceIssues(refs: readonly string[], known: ReadonlySet<string>, kind: ContentKind): string[] {
   return refs.flatMap((ref) => {
     if (unitOf(ref) !== null) return kind === 'prefabs' ? [`a prefab cannot hold a prefab: ${ref}`] : [];
-    return known.has(ref) ? [] : [`unknown module reference: ${ref}`];
+    return known.has(ref) ? [] : [`unknown tile reference: ${ref}`];
   });
 }
 

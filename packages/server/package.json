@@ -2,7 +2,7 @@
   "name": "@mosetta/server",
   "version": "0.0.7",
   "license": "MIT",
-  "description": "mosetta render runtime: the thin runner, page routing, server rendering of modules in isolates and the development worker. Runs in workerd; consumed as TS source.",
+  "description": "mosetta factory for workerd: the factory gate, site lines and server rendering of tiles, page routing and the development worker. Consumed as TS source.",
   "type": "module",
   "files": [
     "src"

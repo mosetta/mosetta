@@ -41,6 +41,6 @@ export async function loadEngine(root, { mode = 'development', log = () => {} } 
   if (missing.length) {
     throw new Error(`${ENGINE_FILE}: the engine must provide functions ${REQUIRED.join(', ')} (missing: ${missing.join(', ')})`);
   }
-  log(`engine: ${ENGINE_FILE} — custom distributive engine; parity with the isolate build is on you`);
+  log(`engine: ${ENGINE_FILE} — custom build engine; parity with the platform's build is on you`);
   return engine;
 }

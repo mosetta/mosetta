@@ -1602,7 +1602,7 @@ function NoSuchList({ asked }: { asked: string }) {
   return (
     <div className="pages-panel pages-panel--none"
          data-test-id="pages-panel-none">
-      <p>There is no list called “{asked}” — the workbench has pages, prefabs and distributions.</p>
+      <p>There is no list called “{asked}” — the workbench has pages, prefabs and tile palettes.</p>
       <p>
         <Link href={`${base}/pages`}>The pages</Link>
         {' · '}

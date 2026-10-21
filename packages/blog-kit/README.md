@@ -1,6 +1,6 @@
 # @mosetta/blog-kit
 
-The `mosetta-blog` distributive: the blocks a blog needs on top of the ui-kit.
+The `mosetta-blog` tile palette: the blocks a blog needs on top of the ui-kit.
 
 - **articleList** — the list of articles under a route prefix. Its entries are supplied by the
   server before a render (title, description, cover and date from each page's own metadata), so

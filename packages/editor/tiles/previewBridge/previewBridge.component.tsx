@@ -88,7 +88,7 @@ function StandIn({ reference }: { reference: string }) {
            justifyContent: 'center',
          }}>
       <strong style={{ color: '#27272a', fontWeight: 600 }}>{name}</strong>
-      <span>Its distribution is disconnected from this project — the site does not show this block.</span>
+      <span>Its tile palette is disconnected from this project — the site does not show this block.</span>
     </div>
   );
 }

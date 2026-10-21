@@ -5,7 +5,7 @@
 // A block's card opens the block's own page (blockPage.tsx, ADR-0060): its playground and variants.
 //
 // The workbench's list page shows this at `/workbench/distributions`; the distribution opened is
-// the address's `?distribution=`, the block `&block=` — shallow moves, Back goes back up.
+// the address's `?palette=`, the block `&block=` — shallow moves, Back goes back up.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useServerAction } from '@mosetta/react/server-action';
 import { useComponent } from '@mosetta/react';
@@ -22,8 +22,8 @@ import './distributions.css';
 const NO_ENTRIES: readonly ICatalogEntry[] = [];
 const NO_DISTRIBUTIONS: readonly IDistributionEntry[] = [];
 
-/** the address parameters naming the distribution opened, its version, and the block */
-export const DISTRIBUTION_PARAM = 'distribution';
+/** the address parameters naming the tile palette opened, its version, and the block */
+export const DISTRIBUTION_PARAM = 'palette';
 export const VERSION_PARAM = 'version';
 export const BLOCK_PARAM = 'block';
 
@@ -73,7 +73,7 @@ function SourceLink({ href }: { href: string }) {
        target="_blank"
        rel="noreferrer"
        data-test-id="distribution-source"
-       onClick={(e) => e.stopPropagation()}>Source ↗</a>
+       onClick={(e) => e.stopPropagation()}>Repository ↗</a>
   );
 }
 
@@ -171,10 +171,10 @@ export function DistributionsView() {
     && c.reference.namespace === d.namespace && c.reference.version === d.version)?.id;
 
   if (catalog.isLoading()) {
-    return <div className="distributions distributions--note">Loading the distributions…</div>;
+    return <div className="distributions distributions--note">Loading the tile palettes…</div>;
   }
   if (catalog.isError() || (catalog.isSuccess() && !catalog.serverData.ok)) {
-    return <div className="distributions distributions--note">Could not read the catalog</div>;
+    return <div className="distributions distributions--note">Could not read the tile palettes</div>;
   }
   // the distribution opened — at the version the address names, or its latest
   const card = opened.distribution ? distributions.find((d) => d.namespace === opened.distribution) : undefined;
@@ -203,7 +203,7 @@ export function DistributionsView() {
           <button type="button"
                   className="distributions__back"
                   data-test-id="distributions-back"
-                  onClick={() => open({ distribution: null, block: null })}>← All distributions</button>
+                  onClick={() => open({ distribution: null, block: null })}>← All tile palettes</button>
           <div className="distributions__header-main">
             {shown.iconUrl ? <img className="distributions__icon distributions__icon--large"
                                   src={shown.iconUrl}
@@ -255,7 +255,7 @@ export function DistributionsView() {
     <div className="distributions"
          data-test-id="distributions">
       <div className="distributions__header">
-        <h1 className="distributions__heading">Distributions</h1>
+        <h1 className="distributions__heading">Tile palettes</h1>
         <p className="distributions__lead">Where this site's blocks come from — open one to see its blocks.</p>
       </div>
       <div className="distributions__cards">

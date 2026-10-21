@@ -209,7 +209,7 @@ blueprint made in the factory give a **mosaic**.
 | `@mosetta/di` | dependency injection: contracts, tokens, scopes |
 | `@mosetta/runtime` | browser runtime: page start, version resolver, tile loader |
 | `@mosetta/react` | react binding: side definers, hooks, blueprint renderer, DI bridge, mount entry |
-| `@mosetta/build` | portable build core — runs in node, CI or inside an isolate on wasm engines |
+| `@mosetta/build` | portable build core — runs in node, CI or the platform's tile forge, on native or wasm bundlers |
 | `@mosetta/cli` | node environment around the build core: dev server, publishing |
 | `@mosetta/server` | the factory for workerd: the factory gate, site lines, server rendering, dev worker |
 | `@mosetta/router` | line instructions and the universal glue the factory gate lays lines with |

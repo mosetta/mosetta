@@ -444,7 +444,7 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
                }} />
       </SearchField>
       {loading ? <div className="block-picker__note">Loading blocks…</div> : null}
-      {failure ? <div className="block-picker__error">catalog failed: {failure}</div> : null}
+      {failure ? <div className="block-picker__error">blocks failed to load: {failure}</div> : null}
       <ul ref={listRef}
           className="block-picker__list">
         {searching ? (

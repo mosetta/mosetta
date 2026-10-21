@@ -26,7 +26,7 @@ const MODULE_RE = /^[a-z][A-Za-z0-9]{0,63}$/;
 
 /** the words for a scope, as the list and the form say it */
 function scopeWords(scope: string, own: string): string {
-  if (scope === '/') return 'every distribution';
+  if (scope === '/') return 'every tile palette';
   if (scope === `/${own}`) return 'this site\'s code';
   const [, namespace, module] = scope.split('/');
   return module ? `${namespace} · ${module}` : namespace;
@@ -80,7 +80,7 @@ export function SecretsSettings({ site, distributions }: { site: IProject; distr
 
   const scope = namespace === '/' ? '/' : `/${namespace}${module.trim() ? `/${module.trim()}` : ''}`;
   const nameIssue = name && !NAME_RE.test(name) ? 'Capital letters, digits and _ — starting with a letter: D1_TOKEN' : null;
-  const moduleIssue = module.trim() && !MODULE_RE.test(module.trim()) ? 'A module is named as its folder: booking' : null;
+  const moduleIssue = module.trim() && !MODULE_RE.test(module.trim()) ? 'A tile is named as its folder: booking' : null;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!name || !value || nameIssue || moduleIssue) return;
@@ -163,12 +163,12 @@ export function SecretsSettings({ site, distributions }: { site: IProject; distr
                     onChange={(e) => setNamespace(e.target.value)}>
               {namespaces.map((n) => <option key={n}
                                              value={n}>{n === own ? `this site's code (${own})` : n}</option>)}
-              <option value="/">every distribution — the platform&apos;s too</option>
+              <option value="/">every tile palette — the platform&apos;s too</option>
             </select>
           </label>
           {namespace !== '/' ? (
             <label className="cab-secrets__field">
-              <span>Only the module (optional)</span>
+              <span>Only the tile (optional)</span>
               <input className="cab-secrets__input cab-secrets__input--mono"
                      data-test-id="site-secret-module"
                      value={module}

@@ -1,10 +1,11 @@
 {
-  "live": 4,
+  "live": 5,
   "versions": {
     "1": "archived",
     "2": "archived",
     "3": "archived",
-    "4": "published"
+    "4": "archived",
+    "5": "published"
   },
   "type": "unit"
 }

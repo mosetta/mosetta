@@ -1,9 +1,9 @@
 # @mosetta/settings
 
 A block's node keeps what makes it this heading or that card in `settings`. A block may describe
-those settings once, as a schema beside it — then the catalog says what the block takes: what each
+those settings once, as a schema beside it — then its tile descriptor says what the block takes: what each
 setting does and which values it allows. An assistant reads it before it writes a block, settings
-are checked against it where they are written, and a person reading the catalog learns the block
+are checked against it where they are written, and a person reading the descriptor learns the block
 without opening its code.
 
 ## The schema

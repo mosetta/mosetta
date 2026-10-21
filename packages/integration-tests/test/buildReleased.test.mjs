@@ -49,6 +49,6 @@ describe('a build into a target that already holds part of it', () => {
     }
     expect(after.length).toBeLessThan(before.length);
     expect(log.some((line) => /\(1 released — not built\)/.test(line)), 'the library said').toBe(true);
-    expect(log.some((line) => /released — not built\)/.test(line) && /dependency artifact/.test(line)), 'the packages said').toBe(true);
+    expect(log.some((line) => /released — not built\)/.test(line) && /package tile/.test(line)), 'the packages said').toBe(true);
   }, 120_000);
 });

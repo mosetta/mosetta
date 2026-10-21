@@ -41,7 +41,7 @@
           "slot": "tools",
           "lazy": true,
           "settings": {
-            "label": "Modules of this page"
+            "label": "Tiles of this page"
           },
           "children": []
         }

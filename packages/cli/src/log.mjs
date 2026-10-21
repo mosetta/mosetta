@@ -3,7 +3,7 @@ import { formatBytes } from '@mosetta/build';
 export { formatBytes };
 
 // Sectioned CLI log — the single tool for all output sources.
-// Every source ([cli], [typescript], [esbuild], [provider], [workerd], [assets], ...) has a
+// Every source ([cli], [typescript], [esbuild], [tiles], [workerd], [assets], ...) has a
 // stable color; the HEADER prints once per run of lines from one source (source change → blank
 // separator line + new header), the body starts on a new line with no prefixes — copying from
 // the console does not drag `[typescript]` on every line. Body and header share the section
@@ -12,7 +12,7 @@ const PALETTE = {
   cli: 36, // cyan — orchestration: build summaries, dev addresses
   typescript: 34, // blue — tsc gate and the dev companion
   esbuild: 31, // red — compile errors (syntax and other hard failures, not types)
-  provider: 32, // green — static provider: rebuilds, watcher, environment warnings
+  tiles: 32, // green — the tiles being built: rebuilds, watcher, environment warnings
   workerd: 35, // magenta — render process output
   assets: 33, // yellow — build asset table
 };
@@ -99,16 +99,16 @@ export function renderBuildReport(report) {
       m.facets.map((f) => formatBytes(f.bytes)).join('\n'),
       m.facets.map((f) => f.info).join('\n'),
     ]);
-    blocks.push(`distribution ${d.namespace}@${d.version} — ${d.modules.length} module(s), total ${formatBytes(total)}\n`
-      + formatTable(['module', 'facet', 'size', 'info'], rows));
+    blocks.push(`tile palette ${d.namespace}@${d.version} — ${d.modules.length} tile(s), total ${formatBytes(total)}\n`
+      + formatTable(['tile', 'side', 'size', 'info'], rows));
   }
   if (report.dependencies.length) {
     const total = report.dependencies.reduce((s, r) => s + r.bytes, 0);
     const rows = [...report.dependencies]
       .sort((a, b) => b.bytes - a.bytes)
       .map((r) => [r.specifier, r.version, formatBytes(r.bytes)]);
-    blocks.push(`dependencies — ${report.dependencies.length} artifact(s), total ${formatBytes(total)}\n`
-      + formatTable(['dependency', 'version', 'size'], rows));
+    blocks.push(`package tiles — ${report.dependencies.length}, total ${formatBytes(total)}\n`
+      + formatTable(['package', 'version', 'size'], rows));
   }
   return blocks.length ? blocks.join('\n\n') : null;
 }

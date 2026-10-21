@@ -34,7 +34,7 @@ const RELEASE_VERSION_RE = /^\d+\.\d+\.\d+$/;
 /** the version a distribution is built under, or a build error saying what it must be */
 export function releaseVersionOf(version, namespace, dir) {
   if (typeof version !== 'string' || !RELEASE_VERSION_RE.test(version)) {
-    throw new Error(`distribution ${namespace} (${dir}): version "${version}" is not X.Y.Z — a deployed version never changes, and its module ids must name it exactly (pre-releases are not supported)`);
+    throw new Error(`tile palette ${namespace} (${dir}): version "${version}" is not X.Y.Z — a deployed version never changes, and its tile ids must name it exactly (pre-releases are not supported)`);
   }
   return version;
 }

@@ -1,0 +1,29 @@
+{
+  "root": {
+    "id": "workbench",
+    "reference": "_ns_mosetta-editor_t_component_n_page_v_0_0_1",
+    "children": [
+      {
+        "id": "workbench-shell",
+        "reference": "_ns_mosetta-editor_t_component_n_workbench_v_0_0_1",
+        "children": [
+          {
+            "id": "workbench-outlet",
+            "reference": "_ns_mosetta-ui_t_component_n_outlet_v_0_0_1",
+            "children": []
+          },
+          {
+            "id": "workbench-tool-modules",
+            "reference": "_ns_mosetta-editor_t_component_n_pageModules_v_0_0_1",
+            "slot": "tools",
+            "lazy": true,
+            "settings": {
+              "label": "Tiles of this page"
+            },
+            "children": []
+          }
+        ]
+      }
+    ]
+  }
+}

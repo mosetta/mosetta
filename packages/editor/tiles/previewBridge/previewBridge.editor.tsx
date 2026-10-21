@@ -5,6 +5,6 @@ export default defineEditorSide({
   // host's preview contract) — its working self renders nothing at all
   preview: 'self',
   Component() {
-    return <div data-no-settings>This module has no settings.</div>;
+    return <div data-no-settings>This block has no settings.</div>;
   },
 });

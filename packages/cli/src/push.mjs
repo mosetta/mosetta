@@ -72,10 +72,10 @@ export async function push(root, {
   const plan = await answerOf(planned);
   if (!planned.ok) throw failureOf(planned, plan, 'planning');
   const asked = [...plan.need.public.map((key) => ['public', key]), ...plan.need.private.map((key) => ['private', key])];
-  log(`release into "${where.target}" at ${where.api}: new ${plan.fresh.join(', ') || 'nothing'}; ${plan.same} module(s) as deployed, `
+  log(`release into "${where.target}" at ${where.api}: new ${plan.fresh.join(', ') || 'nothing'}; ${plan.same} tile(s) as deployed, `
     + `${plan.rebuilt} rebuilt only for a new framework, ${plan.kept} published package(s) kept; ${asked.length} file(s) to send`);
   if (plan.conflicts.length) {
-    log(`${plan.conflicts.length} module(s) differ from their released copies — refused unless only the framework's versions changed: `
+    log(`${plan.conflicts.length} tile(s) differ from their released copies — refused unless only the framework's versions changed: `
       + `${[...new Set(plan.conflicts.map((c) => c.release))].join(', ')}`);
   }
   if (dryRun) return { dryRun: true, ...plan };

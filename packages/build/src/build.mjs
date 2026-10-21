@@ -114,7 +114,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   const releasedRoot = (r) => r.dir !== root && !!released?.has(fullTileName({ namespace: r.namespace, type: 'distribution', name: r.namespace, version: r.version }));
   const builtRoots = roots.filter((r) => !releasedRoot(r));
   const mods = builtRoots.flatMap((r) => discoverModulesIn(fileSystem, r));
-  log(`mosetta: ${roots.length} root(s)${builtRoots.length < roots.length ? ` (${roots.length - builtRoots.length} released — not built)` : ''}, ${mods.length} client module(s)`);
+  log(`mosetta: ${roots.length} root(s)${builtRoots.length < roots.length ? ` (${roots.length - builtRoots.length} released — not built)` : ''}, ${mods.length} client tile side(s)`);
   // composition inputs are watched too: mosetta.json (library list), package.json (version feeds
   // full-ids) of the app and every root, plus the app's content config.json (languages, namespace) —
   // a checkout or a hand edit that changes ANY of them must trigger a rescan-rebuild, not require
@@ -421,7 +421,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
         + (s.wasmAssets.size ? `, ${s.wasmAssets.size} wasm asset(s)` : ''));
       serverCount++;
     } catch (e) {
-      log(`  ! server module ${sm.name}@${sm.namespace} not bundled (${String(e.message || e)})`
+      log(`  ! server side ${sm.name}@${sm.namespace} not bundled (${String(e.message || e)})`
         + ` — skipped; needs @mosetta/server-action Web-API port`);
     }
   }
@@ -432,7 +432,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   // an authored `.router.ts` facet is a mistake to name, not a file to ignore
   const routerFacets = roots.flatMap((r) => discoverRouterModulesIn(fileSystem, r));
   if (routerFacets.length) {
-    throw new Error(`mosetta: router facets are no longer built — the site isolate routes (${routerFacets.map((rm) => path.relative(root, rm.file)).join(', ')})`);
+    throw new Error(`mosetta: router sides are no longer built — the site line routes (${routerFacets.map((rm) => path.relative(root, rm.file)).join(', ')})`);
   }
 
   // 7) ssr facet per ROOT-CAPABLE module (the shell is a degenerate SSR case): the
@@ -458,7 +458,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   // for the runner — composition, integrity, well-known pointers
   out.set('private/modules.json', JSON.stringify(privateDescriptors, null, 2));
 
-  log(`mosetta: ${moduleResults.length} module(s), ${depCount} dependency artifact(s)${releasedDeps ? ` (${releasedDeps} released — not built)` : ''}, ${prefabs.length} prefab(s), ${pages.length} page(s)`
+  log(`mosetta: ${moduleResults.length} tile side(s), ${depCount} package tile(s)${releasedDeps ? ` (${releasedDeps} released — not built)` : ''}, ${prefabs.length} prefab(s), ${pages.length} page(s)`
     + (serverCount ? `, ${serverCount} server monolith(s)` : '')
     + `, ${ssrCount} ssr`);
   const watchDirs = [

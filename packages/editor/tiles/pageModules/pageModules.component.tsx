@@ -309,11 +309,11 @@ function ModuleNode({ row, group, depth, tree }: { row: IModuleRow; group: strin
 
 const fileName = (url: string): string => decodeURIComponent(new URL(url).pathname.split('/').pop() ?? url);
 
-/** a package of the page: a distribution or a package, what it weighs here; opened, its modules */
+/** a package of the page: a tile palette or a package, what it weighs here; opened, its tiles */
 function GroupNode({ group, depth, tree }: { group: IPackageGroup; depth: number; tree: ITree }) {
   const key = group.key;
   const weight = weightOf(group.modules.flatMap((row) => row.files), tree.sizes);
-  const noun = group.kind === 'distribution' ? 'block' : 'module';
+  const noun = group.kind === 'distribution' ? 'block' : 'tile';
   const open = tree.isOpen(key);
   return (
     <TreeRow depth={depth}
@@ -388,12 +388,12 @@ function Rules({ tool, state, catalog, specifiers, tree }: {
     event.preventDefault();
     const name = key.trim();
     if (!name) {
-      setError('Name a package — @scope/name, or @scope/* for a family');
+      setError('Name a package — @scope/name, or @scope/* for all of a scope');
       return;
     }
     const exact = mode === 'exact' && !wildcard;
     if (exact && !(version || versions[0])) {
-      setError(`The catalog holds no version of ${name}`);
+      setError(`No tile host holds a version of ${name}`);
       return;
     }
     set(name, { singleton: true, version: exact ? version || versions[0] : 'highest' });
@@ -565,8 +565,8 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
   const assets = modules?.assets ?? [];
   const packagesWeight = weightOf([...(modules?.byId.values() ?? [])].flatMap((row) => row.files), sizes);
   const assetGroups = [
-    { name: 'Loader', meta: 'loads the modules', kind: 'js' as const },
-    { name: 'Stylesheets', meta: 'of no module', kind: 'css' as const },
+    { name: 'Loader', meta: 'loads the tiles', kind: 'js' as const },
+    { name: 'Stylesheets', meta: 'of no tile', kind: 'css' as const },
     { name: 'Images', meta: 'of the page', kind: 'image' as const },
     { name: 'Fonts', meta: 'its styles declare', kind: 'font' as const },
     { name: 'Other files', meta: '', kind: 'other' as const },
@@ -578,7 +578,7 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
          data-test-id="page-modules"
          data-busy={busy || undefined}>
       <header className="page-modules__head">
-        <span className="page-modules__title">Modules of this page</span>
+        <span className="page-modules__title">Tiles of this page</span>
         <span className="page-modules__status"
               data-test-id="page-modules-status">
           {state.dirty
@@ -638,7 +638,7 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
                    open={tree.isOpen('packages')}
                    onToggle={() => tree.toggle('packages')}
                    name="Packages"
-                   meta={`${groups.length} package${groups.length === 1 ? '' : 's'} · ${modules?.byId.size ?? 0} modules`}
+                   meta={`${groups.length} package${groups.length === 1 ? '' : 's'} · ${modules?.byId.size ?? 0} tiles`}
                    weight={packagesWeight}
                    weightTestId="page-modules-packages-weight"
                    share={tree.shareOf(packagesWeight)}
@@ -727,7 +727,7 @@ function Panel({ tool }: { tool: ICanvasToolContext }) {
 function PageModules() {
   const tool = useDiOptional(CANVAS_TOOL_TOKEN);
   if (!tool) {
-    return <div className="page-modules page-modules--bare">The modules of a page show over its canvas: open them from the canvas’s bar.</div>;
+    return <div className="page-modules page-modules--bare">The tiles of a page show over its canvas: open them from the canvas’s bar.</div>;
   }
   return <Panel tool={tool} />;
 }
@@ -735,6 +735,6 @@ function PageModules() {
 export default markInternalTile(defineComponentSide({
   Component: PageModules,
   defaultSettings() {
-    return { label: 'Modules of this page' };
+    return { label: 'Tiles of this page' };
   },
 }));

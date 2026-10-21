@@ -724,7 +724,7 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
                   data-read-only>
           {!entry ? (
             <div className="settings__hint"
-                 data-form-loading="">Loading the catalog…</div>
+                 data-form-loading="">Loading the blocks…</div>
           ) : entry.hasEditor ? (
             <HostedForm session={session}
                         state={state}
@@ -734,7 +734,7 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
                         readOnly />
           ) : (
             <Section tab="main">
-              <div className="settings__hint">The module has no settings form</div>
+              <div className="settings__hint">The block has no settings form</div>
             </Section>
           )}
         </fieldset>
@@ -857,7 +857,7 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
     : null;
   if (!entry) {
     return <div className="settings settings__hint"
-                data-form-loading="">Loading the catalog…</div>;
+                data-form-loading="">Loading the blocks…</div>;
   }
   if (!entry.hasEditor) {
     return (
@@ -870,7 +870,7 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
                         container={noForm}
                         onRemove={state.revision !== null ? undefined : (path) => session.updateNodesSettings([{ nodeId: node.id, patch: removalPatch(node.settings ?? {}, path) }])} />
         <Section tab="main">
-          <div className="settings__hint">The module has no settings form</div>
+          <div className="settings__hint">The block has no settings form</div>
         </Section>
         {openFields}
       </div>

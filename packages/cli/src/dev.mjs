@@ -43,7 +43,7 @@ export async function startDev({
       ? `port ${port} is taken by a previous mosetta dev process — close it (or pick another: --port <n>)`
       : `port ${port} is taken by another process — pick a free one: --port <n>`);
   }
-  const plog = quiet ? silentLog : sectionLog('provider');
+  const plog = quiet ? silentLog : sectionLog('tiles');
   const origin = `http://127.0.0.1:${port}`;
   const appRoot = fs.realpathSync(root);
   // where content writes land: the app's source folders by default; tests substitute a temp

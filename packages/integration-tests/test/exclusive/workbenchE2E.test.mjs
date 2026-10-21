@@ -271,14 +271,14 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   it('distributions: the kits as cards, one opened is a wall of its blocks shown live', async () => {
     click(q('[data-test-id="workbench-nav-distributions"]'));
     await until('the distributions view, its cards', () => view() === 'distributions' && q('[data-test-id="distribution-card"]') !== null);
-    expect(dom.window.location.pathname, 'at its own address').toBe('/draft/distributions');
+    expect(dom.window.location.pathname, 'at its own address').toBe('/draft/palettes');
     const card = q('[data-test-id="distribution-card"][data-distribution="mosetta-ui"]');
     expect(card.textContent, 'what the kit calls itself, what it brings').toMatch(/UI kit.*everyday blocks/s);
     expect(card.querySelector('.distributions__cover img'), 'its cover').toBeTruthy();
     expect(q('[data-test-id="distribution-card"][data-distribution="mosetta-editor"]'), 'the editor is a tool, not a kit').toBeNull();
     click(card);
     await until('its blocks, one card each', () => q(`[data-test-id="distributions"][data-opened="mosetta-ui"] [data-test-id="distribution-block"][data-component="${HEADING}"]`) !== null);
-    expect(new dom.window.URLSearchParams(dom.window.location.search).get('distribution'), 'the opened one in the address').toBe('mosetta-ui');
+    expect(new dom.window.URLSearchParams(dom.window.location.search).get('palette'), 'the opened one in the address').toBe('mosetta-ui');
     await until('the heading shown live, as its editor facet declares it', () =>
       q(`[data-test-id="distribution-block"][data-component="${HEADING}"][data-specimen="ready"] .distributions__stage`)?.textContent.length > 0);
 
