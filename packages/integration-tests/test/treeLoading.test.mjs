@@ -1,8 +1,9 @@
 // Drives the runtime's start() (the logic every script facet boots through) against a
 // fake DOM + System to verify tree loading over several code sources: the page never says where
 // its code lives — an entity the catalog slice places with a source loads from that source's base
-// (blocks, packages and singletons alike); an id the catalog does not know co-locates with its
-// importer, a singleton without an entry goes to the host. Bundled straight from the TS source
+// (blocks, packages and singletons alike), one it places with the host loads from the host
+// whoever imports it; an id the catalog does not know co-locates with its importer, a singleton
+// without an entry goes to the host. Bundled straight from the TS source
 // (the bootstrap IIFE artifact is gone — the runtime ships as a dependency artifact now).
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +19,8 @@ const LAZY = '_ns_demo_t_component_n_later_v_0_0_1';
 const FALLBACK = '_ns_demo_t_component_n_fallback_v_0_0_1';
 const DAYJS = '_ns_package_t_package_n_dayjs_v_1_0_0';
 const ZUSTAND = '_ns_package_t_package_n_zustand_v_4_0_0';
+// a package of the host's: a block of shop (a palette built over the host) imports it
+const JSX = '_ns_package_t_package_n_react_jsx-runtime_v_19_2_0';
 const SHOP = 'https://cdn-shop.example/';
 const HOST = 'https://host.example/site/';
 
@@ -32,6 +35,7 @@ const tree = {
     [CARD]: { id: CARD, provider: 'shop' },
     [DAYJS]: { id: DAYJS, provider: 'shop' },
     [ZUSTAND]: { id: ZUSTAND, provider: 'shop' },
+    [JSX]: { id: JSX },
   },
   children: [
     { id: 'h', reference: HELLO },
@@ -105,6 +109,7 @@ describe('tree loading over several code sources', () => {
     expect(globalThis.System.resolve(DAYJS, helloParent), 'a package the catalog places with shop, imported by a host block').toBe(`${SHOP}modules/${DAYJS}/${DAYJS}.js`);
     expect(globalThis.System.resolve(lodash, cardParent).startsWith(`${SHOP}modules/`), 'an id the catalog does not know co-locates with the importer').toBeTruthy();
     expect(globalThis.System.resolve(lodash, helloParent).startsWith(`${HOST}modules/`), 'the same id imported by a host block stays with the host').toBeTruthy();
+    expect(globalThis.System.resolve(JSX, cardParent), 'a package the catalog places with the host, imported by shop\'s block').toBe(`${HOST}modules/${JSX}/${JSX}.js`);
   });
 
   it('resolver: a singleton goes where its aligned version lies, the host when nowhere', () => {

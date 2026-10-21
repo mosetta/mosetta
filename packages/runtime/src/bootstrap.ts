@@ -107,9 +107,14 @@ export function installResolverFromPage(): { tree: IMosaicEnvelope; base: string
   // is read from its base — blocks, packages and singletons alike; later pages add theirs (prepare)
   const sources: Record<string, string> = {};
   addSources(sources, tree.providers, base);
+  // the catalog's word on where an entity lives: the base of the source its entry names, the
+  // host's when the entry names none (a host package imported by another source's block lies with
+  // the host — a tile palette is built over the host's tiles). An id the catalog does not know —
+  // undefined: the resolver co-locates it with its importer
   const baseOf = (id: string): string | undefined => {
-    const key = catalog[id]?.provider;
-    return key ? sources[key] : undefined;
+    const entry = catalog[id];
+    if (!entry) return undefined;
+    return entry.provider ? sources[entry.provider] : base;
   };
   installResolver(g.System, { base, config: tree.settings && tree.settings.versions, integrityOf: (id: string) => catalog[id]?.integrity, baseOf });
   g[PAGE_BOOT] = { tree, base, catalog, sources };
@@ -146,10 +151,12 @@ async function run(): Promise<IStartResult> {
   // LOAD path.
   const catalog = new Map<string, ITileDescriptor | null>(Object.entries(realmCatalog));
   const DEP_PREFIX = '_ns_package_t_package_n_';
-  // an entity lives with the code source its catalog entry names; else with the base it was asked from
+  // an entity lives with the code source its catalog entry names, the host when it names none; an
+  // entity outside the catalog — with the base it was asked from
   const sourceBaseOf = (id: string, pb: string): string => {
-    const key = (catalog.get(id) ?? realmCatalog[id])?.provider;
-    return (key && sources[key]) || pb;
+    const entry = catalog.get(id) ?? realmCatalog[id];
+    if (!entry) return pb;
+    return (entry.provider ? sources[entry.provider] : base) || pb;
   };
   const entityFileUrl = (id: string, file: string, pb: string): string => new URL('modules/' + id + '/' + file, sourceBaseOf(id, pb)).href; // flat layout
   // an artifact of the realm's catalog is addressed by its content, exactly as the shell addressed
