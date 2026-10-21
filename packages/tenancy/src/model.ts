@@ -53,6 +53,22 @@ export interface IProjectRecord {
   readonly publicOrigin?: string | null;
   /** the distributions the project has disconnected, by namespace — none: every one is connected */
   readonly disabledDistributions?: readonly string[];
+  /**
+   * The tile palettes the project's site takes tiles from besides the platform's, by brand, in the
+   * order attached. Read with the project by `bySubdomain` and `byId`; absent elsewhere.
+   */
+  readonly palettes?: readonly string[];
+}
+
+/**
+ * A TILE PALETTE: a released set of tiles of one brand, a tile host of its own (the folder
+ * `palettes/<brand>/` of the platform's code stores).
+ */
+export interface IPaletteRecord {
+  readonly brand: string;
+  /** the project whose members publish into it */
+  readonly projectId: string;
+  readonly createdAt: string;
 }
 
 /** a distribution namespace as the catalog names it */

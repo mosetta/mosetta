@@ -60,7 +60,8 @@ export async function push(root, {
   if (!held) throw new Error(`push: not signed in to ${where.cabinet} — mosetta login${target === 'default' ? '' : ` --target ${target}`}`);
   const build = builtDistribution(path.join(root, 'dist'));
   const manifest = await manifestOf(build, provenance);
-  const base = `${new URL(where.api).origin}/v1/code/${encodeURIComponent(where.target)}`;
+  // a palette's target has a slash of its own (`palettes/<brand>`): each part encoded, the slash kept
+  const base = `${new URL(where.api).origin}/v1/code/${where.target.split('/').map(encodeURIComponent).join('/')}`;
   const authorization = `Bearer ${held.token}`;
 
   const planned = await fetchImpl(`${base}/plan`, {

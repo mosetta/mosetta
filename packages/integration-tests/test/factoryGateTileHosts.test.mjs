@@ -2,8 +2,9 @@
 // ("shop") with its own public and private stores. The runner reads both sources' catalogs into
 // one: a block or an action is read from the source its entry names (a copy lying in the other
 // store is never taken), a namespace belongs to one source, a package to the first that has it; the
-// site isolate is told of every source; a release into either source is a new code epoch; and a
-// server module no catalog names does not run. Plain node with a fake Worker Loader.
+// site isolate is told of every source; a release into either source is a new code epoch; a
+// server module no catalog names does not run; and a tile of the second host is taken only with
+// its integrity. Plain node with a fake Worker Loader.
 import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
@@ -28,6 +29,10 @@ const STRAY = '_ns_acme_t_server_n_stray_v_1';
 const CLAIM = '_ns_x_t_component_n_claimed_v_1';
 
 const DAYJS_CODE = "export default 'dayjs-of-the-host';";
+const CARD_CODE = "export default 'card-of-shop';";
+const SHOP_ACTION_CODE = "export default { fetch: () => new Response('shop-action') };";
+// shop's tile that vouches for nothing: not taken, said
+const BARE = '_ns_acme_t_component_n_bare_v_1';
 const ROOTS = { v: 1, pages: { home: { root: MAIN, refs: [MAIN, CARD] } }, prefabs: {} };
 
 // the site's engine says what it was told: the sources, where the catalog places each entity, the
@@ -83,14 +88,15 @@ describe('a site of two tile hosts', () => {
       // shop
       if (p === '/shop/modules.json') {
         return catalogAt(req, res, `"shop-pub-${state.shopCatalog}"`, [
-          { id: CARD, dependencies: [DAYJS] },
+          { id: CARD, dependencies: [DAYJS], integrity: sri(CARD_CODE) },
           { id: DAYJS, dependencies: [], integrity: 'sha256-other-bytes' },
-          { id: CLAIM, dependencies: [] },
+          { id: CLAIM, dependencies: [], integrity: 'sha256-claim' },
+          { id: BARE, dependencies: [] },
         ]);
       }
-      if (p === '/shop/private/modules.json') return catalogAt(req, res, '"shop-priv-1"', [{ id: SHOP_ACTION, dependencies: [] }]);
-      if (p === `/shop/modules/${CARD}/${CARD}.js`) return res.writeHead(200).end("export default 'card-of-shop';");
-      if (p === `/shop/private/modules/${SHOP_ACTION}/${SHOP_ACTION}.js`) return res.writeHead(200).end("export default { fetch: () => new Response('shop-action') };");
+      if (p === '/shop/private/modules.json') return catalogAt(req, res, '"shop-priv-1"', [{ id: SHOP_ACTION, dependencies: [], integrity: sri(SHOP_ACTION_CODE) }]);
+      if (p === `/shop/modules/${CARD}/${CARD}.js`) return res.writeHead(200).end(CARD_CODE);
+      if (p === `/shop/private/modules/${SHOP_ACTION}/${SHOP_ACTION}.js`) return res.writeHead(200).end(SHOP_ACTION_CODE);
       res.writeHead(404).end('nope');
     });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -125,9 +131,10 @@ describe('a site of two tile hosts', () => {
     expect(told.card).toBe('card-of-shop');
   });
 
-  it('conflicts are the composition\'s, said: a namespace held by another, a package of other bytes', () => {
+  it('conflicts are the composition\'s, said: a namespace held by another, a package of other bytes, a tile vouching for nothing', () => {
     expect(warnings.some((w) => w.includes(`${SHOP}: x belongs to host`))).toBe(true);
     expect(warnings.some((w) => w.includes(`${DAYJS}: ${SHOP} has other bytes than host — the first stands`))).toBe(true);
+    expect(warnings.some((w) => w.includes(`${SHOP}: ${BARE} names no integrity — not taken`))).toBe(true);
   });
 
   it('an action runs from its source\'s private store; one no catalog names does not run', async () => {

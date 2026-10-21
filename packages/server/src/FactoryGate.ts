@@ -351,6 +351,10 @@ export type TSecretsGrant = (module: { readonly namespace: string; readonly name
 interface IGrants {
   readonly store: TCapabilityGrant;
   readonly secrets: TSecretsGrant | null;
+  /** what actions are granted for this request — the host's own list when it names none */
+  readonly actions: readonly IStoreConnector[];
+  /** set when the host named this request's own: an isolate holding them is named by them */
+  readonly actionsKey: string | null;
 }
 
 const SERVER_MODULE_ID_RE = /^_ns_(.+?)_t_server_n_([A-Za-z0-9]+)_v_[A-Za-z0-9_]+$/;
@@ -474,9 +478,19 @@ export class FactoryGate {
    * `secrets` — the host's grant of the project's secrets to a server module (an RPC stub per
    * module). Without it an action's isolate has none: asking for one fails, saying so.
    */
-  async fetch(request: Request, _env?: IRenderEnv, grant?: TCapabilityGrant, waitUntil?: (work: Promise<unknown>) => void, secrets?: TSecretsGrant): Promise<Response> {
+  /**
+   * `actionGrants` — what this request's action alone is granted, in place of the host's list (a
+   * platform API publishing into the one tile palette the caller may publish into). An isolate is
+   * named by what it was granted: two requests granted differently never share one.
+   */
+  async fetch(request: Request, _env?: IRenderEnv, grant?: TCapabilityGrant, waitUntil?: (work: Promise<unknown>) => void, secrets?: TSecretsGrant, actionGrants?: readonly IStoreConnector[]): Promise<Response> {
     const timing = new ServerTiming();
-    const grants: IGrants = { store: grant ?? ((g) => new StoreCapabilityCore(g, this.fetchImpl)), secrets: secrets ?? null };
+    const grants: IGrants = {
+      store: grant ?? ((g) => new StoreCapabilityCore(g, this.fetchImpl)),
+      secrets: secrets ?? null,
+      actions: actionGrants ?? this.actionGrants,
+      actionsKey: actionGrants ? actionGrants.map((g) => g.name).sort().join(',') : null,
+    };
     const answer = outward(await this.serve(request, grants, timing, waitUntil ?? ((work) => void work)));
     // no answer may be kept by a browser longer than the bound — whatever the isolate said
     const bounded = withBoundedBrowserCaching(answer);
@@ -541,7 +555,7 @@ export class FactoryGate {
     if (action) {
       // a module runs only when the site's catalogs name it, read from the source that holds it
       const snap = await timing.measure('catalog', () => this.tileDescriptorFor(manager, registry, selector, epoch));
-      const instruction = actionLineInstruction(url.pathname, registry, disabled, this.actionGrants, snap);
+      const instruction = actionLineInstruction(url.pathname, registry, disabled, grants.actions, snap);
       if (instruction instanceof Response) return instruction;
       iso = instruction;
     } else {
@@ -1031,7 +1045,7 @@ export class FactoryGate {
     }
     // named by the code (epoch), the instruction and what it learned — not by the content: a
     // publish reaches a site as the generation its requests carry, the isolate lives on
-    const name = `iso:${this.scope}|${selector}:${epoch}:${iso.cacheId}${suffix}`;
+    const name = `iso:${this.scope}|${selector}:${epoch}:${iso.cacheId}${suffix}${grants.actionsKey !== null ? `+g:${grants.actionsKey}` : ''}`;
     const withExtra = (modules: Record<string, TWorkerModule>) => {
       for (const [extra, mod] of Object.entries(extraModules ?? {})) {
         if (modules[extra] === undefined) modules[extra] = mod;
@@ -1083,7 +1097,7 @@ export class FactoryGate {
         mainModule: 'index.js',
         modules: composedModules,
         env: {
-          ...grantedEnv(iso, registry, grants.store, this.actionGrants),
+          ...grantedEnv(iso, registry, grants.store, grants.actions),
           ...secretsEnv(iso, grants.secrets),
           // a site knows its own map (what a page lacks is asked for by reference) and its engine
           // (a page of another root's facet is handed over)

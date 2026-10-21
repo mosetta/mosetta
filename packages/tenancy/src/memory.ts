@@ -1,7 +1,7 @@
 // The registry in memory — for unit tests and anything that needs a registry without a database.
 // Single-threaded JS makes every operation atomic by construction.
 import { asDisabledDistributions, asPublicOrigin, normalizeUser, projectPrefix, subdomainIssue, userKey } from './model';
-import type { IMember, IMembership, IProjectRecord, IUserRecord, IUserRef, TProjectStatus, TRole } from './model';
+import type { IMember, IMembership, IPaletteRecord, IProjectRecord, IUserRecord, IUserRef, TProjectStatus, TRole } from './model';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
 
 export interface IRegistryClock {
@@ -19,6 +19,11 @@ export class MemoryRegistry implements IProjectRegistry {
   /** projectId → userKey → membership */
   private readonly memberships = new Map<string, Map<string, IMember>>();
 
+  private readonly palettes = new Map<string, IPaletteRecord>();
+
+  /** projectId → the brands attached, in order */
+  private readonly attachments = new Map<string, string[]>();
+
   private readonly now: () => string;
 
   private readonly newId: () => string;
@@ -29,11 +34,22 @@ export class MemoryRegistry implements IProjectRegistry {
   }
 
   bySubdomain(subdomain: string): Promise<IProjectRecord | null> {
-    return Promise.resolve([...this.projects.values()].find((p) => p.subdomain === subdomain) ?? null);
+    const project = [...this.projects.values()].find((p) => p.subdomain === subdomain);
+    return Promise.resolve(project ? this.withPalettes(project) : null);
   }
 
   byId(id: string): Promise<IProjectRecord | null> {
-    return Promise.resolve(this.projects.get(id) ?? null);
+    const project = this.projects.get(id);
+    return Promise.resolve(project ? this.withPalettes(project) : null);
+  }
+
+  byNamespace(namespace: string): Promise<IProjectRecord | null> {
+    const project = [...this.projects.values()].find((p) => p.namespace === namespace);
+    return Promise.resolve(project ? this.withPalettes(project) : null);
+  }
+
+  private withPalettes(project: IProjectRecord): IProjectRecord {
+    return { ...project, palettes: [...(this.attachments.get(project.id) ?? [])] };
   }
 
   create(input: ICreateProjectInput): Promise<TCreateProjectResult> {
@@ -60,6 +76,7 @@ export class MemoryRegistry implements IProjectRegistry {
       createdAt: this.now(),
       publicOrigin: null,
       disabledDistributions: [],
+      palettes: [],
     };
     this.projects.set(id, project);
     this.memberships.set(id, new Map([[userKey(owner), { user: owner, role: 'owner' }]]));
@@ -76,7 +93,28 @@ export class MemoryRegistry implements IProjectRegistry {
   remove(id: string): Promise<boolean> {
     if (!this.projects.delete(id)) return Promise.resolve(false);
     this.memberships.delete(id);
+    this.attachments.delete(id);
+    for (const palette of [...this.palettes.values()].filter((p) => p.projectId === id)) {
+      this.palettes.delete(palette.brand);
+      for (const [project, brands] of this.attachments) this.attachments.set(project, brands.filter((b) => b !== palette.brand));
+    }
     return Promise.resolve(true);
+  }
+
+  palette(brand: string): Promise<IPaletteRecord | null> {
+    return Promise.resolve(this.palettes.get(brand) ?? null);
+  }
+
+  ensureOwnPalette(projectId: string): Promise<IPaletteRecord | null> {
+    const project = this.projects.get(projectId);
+    if (!project) return Promise.resolve(null);
+    const known = this.palettes.get(project.namespace);
+    if (known && known.projectId !== projectId) return Promise.resolve(null);
+    const palette = known ?? { brand: project.namespace, projectId, createdAt: this.now() };
+    this.palettes.set(palette.brand, palette);
+    const attached = this.attachments.get(projectId) ?? [];
+    if (!attached.includes(palette.brand)) this.attachments.set(projectId, [...attached, palette.brand]);
+    return Promise.resolve(palette);
   }
 
   setPublicOrigin(id: string, origin: string | null): Promise<boolean> {

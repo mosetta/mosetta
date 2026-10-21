@@ -7,7 +7,7 @@
 // project's `members` (who may edit — asked by every editor request) for `membersTtlMs`: a member
 // removed elsewhere loses the editor that much later. A mutation through this wrapper drops what
 // it cached; a mutation elsewhere (another isolate) shows after the TTL at the latest.
-import type { IMember, IMembership, IProjectRecord, IUserRecord, IUserRef, TProjectStatus, TRole } from './model';
+import type { IMember, IMembership, IPaletteRecord, IProjectRecord, IUserRecord, IUserRef, TProjectStatus, TRole } from './model';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
 
 export interface ICacheOptions {
@@ -49,6 +49,10 @@ export class CachedRegistry implements IProjectRegistry {
     return this.inner.byId(id);
   }
 
+  byNamespace(namespace: string): Promise<IProjectRecord | null> {
+    return this.inner.byNamespace(namespace);
+  }
+
   async create(input: ICreateProjectInput): Promise<TCreateProjectResult> {
     const result = await this.inner.create(input);
     this.cache.clear();
@@ -76,6 +80,16 @@ export class CachedRegistry implements IProjectRegistry {
 
   async setDisabledDistributions(id: string, namespaces: readonly string[]): Promise<boolean> {
     const result = await this.inner.setDisabledDistributions(id, namespaces);
+    this.cache.clear();
+    return result;
+  }
+
+  palette(brand: string): Promise<IPaletteRecord | null> {
+    return this.inner.palette(brand);
+  }
+
+  async ensureOwnPalette(projectId: string): Promise<IPaletteRecord | null> {
+    const result = await this.inner.ensureOwnPalette(projectId);
     this.cache.clear();
     return result;
   }

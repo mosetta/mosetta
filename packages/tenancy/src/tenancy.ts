@@ -12,6 +12,7 @@ export {
 export type {
   IMember,
   IMembership,
+  IPaletteRecord,
   IProjectRecord,
   IProjectStorage,
   IUserRecord,

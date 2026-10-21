@@ -1,6 +1,8 @@
 {
   "platform": {
-    "publishers": ["github:<login>"],
+    "publishers": [
+      "github:<login>"
+    ],
     "requireClean": true,
     "providers": [
       {
@@ -12,7 +14,10 @@
           "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
           "bucket": "mosetta-code",
           "prefix": "platform/",
-          "credentials": { "accessKeyId": "<CODE_PUBLISH_ACCESS_KEY_ID>", "secretAccessKey": "<CODE_PUBLISH_SECRET_ACCESS_KEY>" }
+          "credentials": {
+            "accessKeyId": "<CODE_PUBLISH_ACCESS_KEY_ID>",
+            "secretAccessKey": "<CODE_PUBLISH_SECRET_ACCESS_KEY>"
+          }
         }
       },
       {
@@ -24,7 +29,44 @@
           "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
           "bucket": "mosetta-code-private",
           "prefix": "platform/",
-          "credentials": { "accessKeyId": "<CODE_PUBLISH_ACCESS_KEY_ID>", "secretAccessKey": "<CODE_PUBLISH_SECRET_ACCESS_KEY>" }
+          "credentials": {
+            "accessKeyId": "<CODE_PUBLISH_ACCESS_KEY_ID>",
+            "secretAccessKey": "<CODE_PUBLISH_SECRET_ACCESS_KEY>"
+          }
+        }
+      }
+    ]
+  },
+  "palettes": {
+    "providers": [
+      {
+        "name": "palette-code",
+        "store": "public-code",
+        "intent": "read-write",
+        "connector": {
+          "transport": "s3",
+          "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
+          "bucket": "mosetta-code",
+          "prefix": "palettes/{palette}/",
+          "credentials": {
+            "accessKeyId": "<CODE_PUBLISH_ACCESS_KEY_ID>",
+            "secretAccessKey": "<CODE_PUBLISH_SECRET_ACCESS_KEY>"
+          }
+        }
+      },
+      {
+        "name": "palette-private",
+        "store": "private-code",
+        "intent": "read-write",
+        "connector": {
+          "transport": "s3",
+          "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
+          "bucket": "mosetta-code-private",
+          "prefix": "palettes/{palette}/",
+          "credentials": {
+            "accessKeyId": "<CODE_PUBLISH_ACCESS_KEY_ID>",
+            "secretAccessKey": "<CODE_PUBLISH_SECRET_ACCESS_KEY>"
+          }
         }
       }
     ]

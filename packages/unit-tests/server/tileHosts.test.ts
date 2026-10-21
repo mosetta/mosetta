@@ -33,10 +33,10 @@ describe('mergeTileHosts: one catalog of every source', () => {
   it('every entity once; one of a source past the host carries its key, the host\'s none', () => {
     const merged = mergeTileHosts([
       part('host', [{ id: ROOT }, { id: TEXT }]),
-      part(SHOP, [{ id: CARD, dependencies: [DAYJS] }, { id: DAYJS, integrity: 'sha384-d' }], [{ id: CARD_ACTION }]),
+      part(SHOP, [{ id: CARD, dependencies: [DAYJS], integrity: 'sha256-c' }, { id: DAYJS, integrity: 'sha384-d' }], [{ id: CARD_ACTION, integrity: 'sha256-a' }]),
     ]);
-    expect(merged.public.entities).toEqual([{ id: ROOT }, { id: TEXT }, { id: CARD, dependencies: [DAYJS], provider: SHOP }, { id: DAYJS, integrity: 'sha384-d', provider: SHOP }]);
-    expect(merged.private.entities).toEqual([{ id: CARD_ACTION, provider: SHOP }]);
+    expect(merged.public.entities).toEqual([{ id: ROOT }, { id: TEXT }, { id: CARD, dependencies: [DAYJS], integrity: 'sha256-c', provider: SHOP }, { id: DAYJS, integrity: 'sha384-d', provider: SHOP }]);
+    expect(merged.private.entities).toEqual([{ id: CARD_ACTION, integrity: 'sha256-a', provider: SHOP }]);
     expect(merged.private.tileHostOf.get(CARD_ACTION)).toBe(SHOP);
     expect(merged.public.tileHostOf.get(TEXT)).toBe('host');
     expect(merged.warnings).toEqual([]);
@@ -45,8 +45,8 @@ describe('mergeTileHosts: one catalog of every source', () => {
   it('a namespace belongs to the first source holding it — over both sides; a second one\'s are left out, said', () => {
     const merged = mergeTileHosts([
       part('host', [{ id: TEXT }]),
-      part(SHOP, [], [{ id: CARD_ACTION }]),
-      part(OTHER, [{ id: CARD }, { id: '_ns_mosetta-ui_t_component_n_button_v_0_0_1' }]),
+      part(SHOP, [], [{ id: CARD_ACTION, integrity: 'sha256-a' }]),
+      part(OTHER, [{ id: CARD, integrity: 'sha256-c' }, { id: '_ns_mosetta-ui_t_component_n_button_v_0_0_1', integrity: 'sha256-b' }]),
     ]);
     // shop holds acme by its PRIVATE side: other's public card of acme is not taken
     expect(merged.public.tileHostOf.has(CARD)).toBe(false);
@@ -54,6 +54,22 @@ describe('mergeTileHosts: one catalog of every source', () => {
     expect(merged.warnings).toEqual([
       `${OTHER}: acme belongs to ${SHOP} — its entities of acme are not taken`,
       `${OTHER}: mosetta-ui belongs to host — its entities of mosetta-ui are not taken`,
+    ]);
+  });
+
+  it('a host past the primary vouches for its tiles\' bytes: one without integrity is left out, said; a palette descriptor and a fragment need none', () => {
+    const PALETTE = '_ns_acme_t_distribution_n_acme_v_1_0_0';
+    const FRAGMENT = '_ns_acme_t_prefab_n_hero_v_1_0_0';
+    const merged = mergeTileHosts([
+      part('host', [{ id: ROOT }]),
+      part(SHOP, [{ id: CARD }, { id: PALETTE, reference: { type: 'distribution' } }, { id: FRAGMENT, reference: { type: 'prefab' } }, { id: DAYJS, integrity: 'md5-x' }], [{ id: CARD_ACTION }]),
+    ]);
+    expect(merged.public.entities.map((e) => e.id), 'the primary\'s need none').toEqual([ROOT, PALETTE, FRAGMENT]);
+    expect(merged.private.entities).toEqual([]);
+    expect(merged.warnings).toEqual([
+      `${SHOP}: ${CARD} names no integrity — not taken`,
+      `${SHOP}: ${DAYJS} names no integrity — not taken`,
+      `${SHOP}: ${CARD_ACTION} names no integrity — not taken`,
     ]);
   });
 

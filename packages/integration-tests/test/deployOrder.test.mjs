@@ -3,6 +3,7 @@
 // at all: the release plan — and the release itself, against a store that keeps write conditions.
 import { describe, expect, it } from 'vitest';
 import {
+  checkPaletteBuild,
   conflictMessage,
   describedBuild,
   frameworkFreeShape,
@@ -383,6 +384,35 @@ describe('push', () => {
     await expect(pushedBuild(manifest, new Map([[`public/${key}`, text('tampered')]]))).rejects.toThrow(/is not the file the manifest names/);
     await expect(pushedBuild(manifest, new Map([['public/extra.js', text('x')]]))).rejects.toThrow(/is not in the manifest/);
     expect(() => readManifest({ catalogs: {}, files: {} })).toThrow(ReleaseRefused);
+  });
+});
+
+describe('a tile palette of the platform', () => {
+  const own = (type, name, extra = {}) => ({ id: `_ns_acme_t_${type}_n_${name}_v_1_0_0`, reference: { namespace: 'acme', type, name, version: '1.0.0' }, ...extra });
+  const sri = { integrity: 'sha256-x' };
+
+  it('holds tiles of its brand and packages, each with its integrity; its descriptor needs none', () => {
+    expect(() => checkPaletteBuild({
+      public: [own('component', 'card', sri), own('distribution', 'acme'), { id: '_ns_package_t_package_n_dayjs_v_1_0_0', ...sri }],
+      private: [own('server', 'cards', sri)],
+    }, 'acme')).not.toThrow();
+  });
+
+  it('refuses another brand\'s tiles, a tile without integrity, a fragment — saying each', () => {
+    let refused;
+    try {
+      checkPaletteBuild({
+        public: [own('component', 'card'), { id: '_ns_mosetta-ui_t_component_n_text_v_0_0_4', ...sri }, own('prefab', 'hero')],
+        private: [],
+      }, 'acme');
+    } catch (e) {
+      refused = e;
+    }
+    expect(refused).toBeInstanceOf(ReleaseRefused);
+    expect(refused.message).toMatch(/not a tile palette of acme/);
+    expect(refused.message).toMatch(/_ns_acme_t_component_n_card_v_1_0_0 names no integrity/);
+    expect(refused.message).toMatch(/_ns_mosetta-ui_t_component_n_text_v_0_0_4 is not of the brand acme/);
+    expect(refused.message).toMatch(/_ns_acme_t_prefab_n_hero_v_1_0_0 is a fragment/);
   });
 });
 

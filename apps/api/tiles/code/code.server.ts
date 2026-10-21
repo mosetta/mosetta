@@ -8,16 +8,19 @@
 // only — named `<target>:public-code` / `<target>:private-code`; their keys stay with the host.
 // The rules are the ones every publisher runs (@mosetta/build/release): a released version never
 // changes, the catalogs grow, a catalog is written over exactly the copy the plan was made from, a
-// fresh module's bytes are the ones its catalog entry vouches for.
+// fresh module's bytes are the ones its catalog entry vouches for. A project's TILE PALETTE (the
+// host says so, naming its brand) takes a build of that brand alone, every tile with its integrity.
 import { parseStoreConnectors, ConnectorHandle } from '@mosetta/stores';
 import { IDENTITY_HEADER, parseCaller, PUBLISH_TARGET_HEADER } from '@mosetta/server-action/core';
-import { describedBuild, planRelease, pushedBuild, readManifest, release, RELEASE_MANIFEST, ReleaseRefused } from '@mosetta/build/release';
+import { checkPaletteBuild, describedBuild, planRelease, pushedBuild, readManifest, release, RELEASE_MANIFEST, ReleaseRefused } from '@mosetta/build/release';
 import { parseTar } from '@mosetta/tar';
 
 interface ITarget {
   readonly name: string;
   readonly requireClean: boolean;
   readonly tokenId: string | null;
+  /** the brand of the tile palette the target is — absent for the platform's own targets */
+  readonly palette: string | null;
 }
 
 interface IActionEnv {
@@ -34,9 +37,14 @@ const refused = (message: string, extra: Record<string, unknown> = {}): Response
 /** the host's word on where to publish — null when the request did not come through the host */
 function targetOf(request: Request): ITarget | null {
   try {
-    const value = JSON.parse(request.headers.get(PUBLISH_TARGET_HEADER) ?? '') as { name?: unknown; requireClean?: unknown; tokenId?: unknown };
+    const value = JSON.parse(request.headers.get(PUBLISH_TARGET_HEADER) ?? '') as { name?: unknown; requireClean?: unknown; tokenId?: unknown; palette?: unknown };
     if (typeof value?.name !== 'string' || !value.name) return null;
-    return { name: value.name, requireClean: value.requireClean === true, tokenId: typeof value.tokenId === 'string' ? value.tokenId : null };
+    return {
+      name: value.name,
+      requireClean: value.requireClean === true,
+      tokenId: typeof value.tokenId === 'string' ? value.tokenId : null,
+      palette: typeof value.palette === 'string' && value.palette ? value.palette : null,
+    };
   } catch {
     return null;
   }
@@ -70,6 +78,7 @@ const randomId = (): string => [...crypto.getRandomValues(new Uint8Array(6))].ma
 
 async function plan(request: Request, target: ITarget, stores: NonNullable<ReturnType<typeof storesOf>>): Promise<Response> {
   const manifest = readManifest(await request.json());
+  if (target.palette) checkPaletteBuild(manifest.catalogs, target.palette);
   const planned = await planRelease(stores, describedBuild(manifest));
   return json(200, { ok: true, target: target.name, ...planned });
 }
@@ -77,6 +86,7 @@ async function plan(request: Request, target: ITarget, stores: NonNullable<Retur
 async function push(request: Request, target: ITarget, stores: NonNullable<ReturnType<typeof storesOf>>): Promise<Response> {
   const { manifest: raw, files } = unpacked(new Uint8Array(await request.arrayBuffer()));
   const manifest = readManifest(raw);
+  if (target.palette) checkPaletteBuild(manifest.catalogs, target.palette);
   const provenance = manifest.provenance as { commit?: unknown; dirty?: unknown };
   if (target.requireClean && provenance.dirty !== false) {
     return refused(`push refused: "${target.name}" takes builds of a commit only — commit the changes (the build says its tree was ${provenance.dirty === true ? 'not clean' : 'of no known commit'}), build again and push`);

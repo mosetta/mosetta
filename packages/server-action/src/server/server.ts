@@ -27,6 +27,27 @@ export const PROVIDER_ORIGIN_TOKEN = new SingleDiToken<string>('PROVIDER_ORIGIN_
 // the store allows it; per-module grants are the next layer (ADR-0046).
 export const PROVIDERS_TOKEN = new SingleDiToken<readonly IStoreConnector[]>('PROVIDERS_TOKEN');
 
+/** a tile host of the site, as an action may know it: its key and where its public side lies */
+export interface ITileHostBase {
+  readonly key: string;
+  readonly publicBase: string;
+}
+
+// The site's TILE HOSTS, the primary first — where each one's public tiles and descriptor lie (no
+// secret: browsers load from there). What a module reads to see every tile the site may place (the
+// editor's block picker). Always registered: without the host's word, the primary alone, at the
+// provider origin.
+export const TILE_HOSTS_TOKEN = new SingleDiToken<readonly ITileHostBase[]>('TILE_HOSTS_TOKEN');
+
+/** the host's list of tile hosts, or the primary alone at `origin` — malformed entries are dropped */
+export function tileHostBasesOf(value: unknown, origin: string | undefined): ITileHostBase[] {
+  const listed = Array.isArray(value)
+    ? (value as Partial<ITileHostBase>[]).filter((h): h is ITileHostBase => typeof h?.key === 'string' && typeof h.publicBase === 'string' && Boolean(h.publicBase))
+    : [];
+  if (listed.length) return listed.map(({ key, publicBase }) => ({ key, publicBase }));
+  return origin ? [{ key: 'host', publicBase: origin }] : [];
+}
+
 // The project's SECRETS and plain settings, asked for by name — a database token, a mail key, a
 // sender address. The host grants the isolate a capability (an RPC stub, `SECRETS` in its env) that
 // answers with the value of the narrowest scope naming it for THIS module: `/` (the whole project),
@@ -118,6 +139,8 @@ export interface IServerSideDefinition {
 export interface IServerActionIsolateEnv {
   readonly PROVIDER_ORIGIN?: string;
   readonly PROVIDERS?: unknown;
+  /** the site's tile hosts, `{ key, publicBase }[]` — the primary first (see TILE_HOSTS_TOKEN) */
+  readonly TILE_HOSTS?: unknown;
   /** the host's secrets capability for this module (see SECRETS_TOKEN) */
   readonly SECRETS?: unknown;
 }
@@ -163,6 +186,7 @@ export function defineServerSide({ services }: IServerSideDefinition): IServerSi
         // providers: ALWAYS registered (empty list by default) so the transport's injection
         // never fails; the shape is validated — this is composition data
         di.registerValueOfToken(PROVIDERS_TOKEN, parseStoreConnectors(env?.PROVIDERS, env as Record<string, unknown> | undefined));
+        di.registerValueOfToken(TILE_HOSTS_TOKEN, tileHostBasesOf(env?.TILE_HOSTS, env?.PROVIDER_ORIGIN));
         // the caller: what the trust boundary vouches for, in its words (null — nobody)
         const caller = parseCaller(request.headers.get(IDENTITY_HEADER));
         di.registerValueOfToken(CALLER_TOKEN, caller);

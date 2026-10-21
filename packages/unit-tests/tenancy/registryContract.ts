@@ -173,6 +173,33 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
       expect(await registry.setDisabledDistributions('no-such-project', [])).toBe(false);
     });
 
+    it('a project\'s own tile palette: its namespace as the brand, made once, attached to its site, gone with the project', async () => {
+      const registry = await make();
+      await registry.setProjectLimit(alice, 2);
+      const result = await registry.create({ subdomain: 'acme', namespace: 'acme-shop', owner: alice });
+      if (!result.ok) throw new Error(result.message);
+      const id = result.project.id;
+      expect((await registry.bySubdomain('acme'))?.palettes, 'none at first').toEqual([]);
+      expect(await registry.palette('acme-shop')).toBeNull();
+      const made = await registry.ensureOwnPalette(id);
+      expect(made).toMatchObject({ brand: 'acme-shop', projectId: id });
+      expect(await registry.ensureOwnPalette(id), 'the same one on the second call').toEqual(made);
+      expect(await registry.palette('acme-shop')).toEqual(made);
+      expect((await registry.bySubdomain('acme'))?.palettes, 'attached once').toEqual(['acme-shop']);
+      expect((await registry.byId(id))?.palettes).toEqual(['acme-shop']);
+      expect((await registry.byNamespace('acme-shop'))?.id, 'found by its namespace').toBe(id);
+      expect(await registry.byNamespace('acme'), 'not by its address').toBeNull();
+      expect(await registry.ensureOwnPalette('no-such-project')).toBeNull();
+      const other = await registry.create({ subdomain: 'other', owner: alice });
+      if (!other.ok) throw new Error(other.message);
+      expect((await registry.byId(other.project.id))?.palettes, 'another project has none of it').toEqual([]);
+      expect(await registry.remove(id)).toBe(true);
+      expect(await registry.palette('acme-shop'), 'the palette\'s record went with its project').toBeNull();
+      const again = await registry.create({ subdomain: 'acme', namespace: 'acme-shop', owner: alice });
+      if (!again.ok) throw new Error(again.message);
+      expect((await registry.byId(again.project.id))?.palettes, 'a new project of the same name starts with none').toEqual([]);
+    });
+
     it('a limit is never negative or fractional', async () => {
       const registry = await make();
       expect((await registry.setProjectLimit(alice, -3)).projectLimit).toBe(0);

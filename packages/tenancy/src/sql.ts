@@ -11,6 +11,7 @@ import { asDisabledDistributions, asPublicOrigin, normalizeUser, projectPrefix, 
 import type {
   IMember,
   IMembership,
+  IPaletteRecord,
   IProjectRecord,
   IUserRecord,
   IUserRef,
@@ -56,6 +57,16 @@ interface IUserRow {
 
 const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.mode, p.storage_bucket, p.storage_prefix, p.created_at, p.public_origin, p.namespace, p.disabled_distributions';
 
+/** a project with the palettes attached to it: a row per palette (one with none when there is none) */
+const PROJECT_WITH_PALETTES = `SELECT ${PROJECT_COLUMNS}, a.brand AS palette FROM projects p LEFT JOIN palette_attachments a ON a.project_id = p.id`;
+const PALETTE_ORDER = 'ORDER BY a.attached_at, a.brand';
+
+interface IPaletteRow {
+  brand: string;
+  project_id: string;
+  created_at: string;
+}
+
 /** the kept JSON list back as namespaces — anything unreadable reads as none */
 function disabledOf(text: string | null): string[] {
   if (!text) return [];
@@ -78,6 +89,14 @@ const projectOf = (row: IProjectRow): IProjectRecord => ({
   publicOrigin: row.public_origin ?? null,
   disabledDistributions: disabledOf(row.disabled_distributions),
 });
+
+/** the rows of one project and its palettes as one record */
+function projectWithPalettes(rows: (IProjectRow & { palette: string | null })[]): IProjectRecord | null {
+  if (!rows.length) return null;
+  return { ...projectOf(rows[0]), palettes: rows.map((row) => row.palette).filter((brand): brand is string => Boolean(brand)) };
+}
+
+const paletteOf = (row: IPaletteRow): IPaletteRecord => ({ brand: row.brand, projectId: row.project_id, createdAt: row.created_at });
 
 const userOf = (row: IUserRow): IUserRecord => ({
   via: row.via,
@@ -102,13 +121,18 @@ export class SqlRegistry implements IProjectRegistry {
   }
 
   async bySubdomain(subdomain: string): Promise<IProjectRecord | null> {
-    const row = await this.db.prepare(`SELECT ${PROJECT_COLUMNS} FROM projects p WHERE p.subdomain = ?`).bind(subdomain).first<IProjectRow>();
-    return row ? projectOf(row) : null;
+    const { results } = await this.db.prepare(`${PROJECT_WITH_PALETTES} WHERE p.subdomain = ? ${PALETTE_ORDER}`).bind(subdomain).all<IProjectRow & { palette: string | null }>();
+    return projectWithPalettes(results);
   }
 
   async byId(id: string): Promise<IProjectRecord | null> {
-    const row = await this.db.prepare(`SELECT ${PROJECT_COLUMNS} FROM projects p WHERE p.id = ?`).bind(id).first<IProjectRow>();
-    return row ? projectOf(row) : null;
+    const { results } = await this.db.prepare(`${PROJECT_WITH_PALETTES} WHERE p.id = ? ${PALETTE_ORDER}`).bind(id).all<IProjectRow & { palette: string | null }>();
+    return projectWithPalettes(results);
+  }
+
+  async byNamespace(namespace: string): Promise<IProjectRecord | null> {
+    const { results } = await this.db.prepare(`${PROJECT_WITH_PALETTES} WHERE COALESCE(p.namespace, p.subdomain) = ? ${PALETTE_ORDER}`).bind(namespace).all<IProjectRow & { palette: string | null }>();
+    return projectWithPalettes(results);
   }
 
   async create(input: ICreateProjectInput): Promise<TCreateProjectResult> {
@@ -146,7 +170,7 @@ export class SqlRegistry implements IProjectRegistry {
     }
     return {
       ok: true,
-      project: { id, subdomain: input.subdomain, namespace: input.namespace ?? input.subdomain, status: input.status ?? 'provisioning', mode: input.mode ?? 'shared', storage, createdAt, publicOrigin: null, disabledDistributions: [] },
+      project: { id, subdomain: input.subdomain, namespace: input.namespace ?? input.subdomain, status: input.status ?? 'provisioning', mode: input.mode ?? 'shared', storage, createdAt, publicOrigin: null, disabledDistributions: [], palettes: [] },
     };
   }
 
@@ -155,7 +179,10 @@ export class SqlRegistry implements IProjectRegistry {
   }
 
   async remove(id: string): Promise<boolean> {
-    const [, , project] = await this.db.batch([
+    const [, , , , project] = await this.db.batch([
+      // its own palettes go with it, detached from every site first
+      this.db.prepare('DELETE FROM palette_attachments WHERE project_id = ? OR brand IN (SELECT brand FROM tile_palettes WHERE project_id = ?)').bind(id, id),
+      this.db.prepare('DELETE FROM tile_palettes WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM members WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM project_secrets WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM projects WHERE id = ?').bind(id),
@@ -174,6 +201,34 @@ export class SqlRegistry implements IProjectRegistry {
     if (value === null) return false;
     return changed(await this.db.prepare('UPDATE projects SET disabled_distributions = ? WHERE id = ?')
       .bind(value.length ? JSON.stringify(value) : null, id).run()) > 0;
+  }
+
+  async palette(brand: string): Promise<IPaletteRecord | null> {
+    const row = await this.db.prepare('SELECT brand, project_id, created_at FROM tile_palettes WHERE brand = ?').bind(brand).first<IPaletteRow>();
+    return row ? paletteOf(row) : null;
+  }
+
+  async ensureOwnPalette(projectId: string): Promise<IPaletteRecord | null> {
+    const at = this.now();
+    // ONE transaction: the palette named by the project's namespace, then its attachment to the
+    // project — each only where it is not yet (the WHEREs also keep SQLite from reading ON CONFLICT
+    // as a join constraint)
+    await this.db.batch([
+      this.db.prepare(
+        'INSERT INTO tile_palettes (brand, project_id, created_at) SELECT COALESCE(namespace, subdomain), id, ? FROM projects WHERE id = ? '
+        + 'ON CONFLICT (brand) DO NOTHING',
+      ).bind(at, projectId),
+      this.db.prepare(
+        'INSERT INTO palette_attachments (project_id, brand, attached_at) SELECT p.id, t.brand, ? FROM projects p '
+        + 'JOIN tile_palettes t ON t.project_id = p.id AND t.brand = COALESCE(p.namespace, p.subdomain) WHERE p.id = ? '
+        + 'ON CONFLICT (project_id, brand) DO NOTHING',
+      ).bind(at, projectId),
+    ]);
+    const row = await this.db.prepare(
+      'SELECT t.brand, t.project_id, t.created_at FROM tile_palettes t JOIN projects p ON p.id = t.project_id '
+      + 'WHERE p.id = ? AND t.brand = COALESCE(p.namespace, p.subdomain)',
+    ).bind(projectId).first<IPaletteRow>();
+    return row ? paletteOf(row) : null;
   }
 
   async listFor(user: IUserRef): Promise<IMembership[]> {

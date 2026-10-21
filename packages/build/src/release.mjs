@@ -441,6 +441,31 @@ export async function sriOf(bytes) {
   return `sha256-${btoa(String.fromCharCode(...digest))}`;
 }
 
+/**
+ * Why a build is not a TILE PALETTE of `brand` as a platform keeps one, said as a refusal: a
+ * palette holds tiles of its own brand and package tiles only, each vouching for its bytes with its
+ * integrity (a palette descriptor names no artifact and needs none) — the factory takes a tile of a
+ * host other than its primary only with it — and no fragments: a project's fragments are its
+ * content.
+ */
+export function checkPaletteBuild(catalogs, brand) {
+  const issues = [];
+  for (const side of SIDES) {
+    for (const entity of catalogs?.[side] ?? []) {
+      const id = String(entity?.id ?? '');
+      const of = /^_ns_([a-z0-9-]+)_t_/.exec(id)?.[1] ?? null;
+      const type = entity?.reference?.type;
+      if (of !== brand && of !== 'package') issues.push(`${id} is not of the brand ${brand}`);
+      else if (type === 'prefab') issues.push(`${id} is a fragment — a project's fragments are its content`);
+      else if (type !== 'distribution' && !String(entity.integrity ?? '').startsWith('sha256-')) issues.push(`${id} names no integrity`);
+    }
+  }
+  if (issues.length) {
+    const more = issues.length > 5 ? `; and ${issues.length - 5} more` : '';
+    throw new ReleaseRefused(`push refused: not a tile palette of ${brand} — ${issues.slice(0, 5).join('; ')}${more}`);
+  }
+}
+
 /** a build as a push describes it — `provenance` is what the publisher says of where it comes from */
 export async function manifestOf(build, provenance = {}) {
   const files = {};

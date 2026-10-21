@@ -12,11 +12,12 @@ POST /v1/code/<target>/push   tar: release.json + files   → the release, done 
 Authorization: Bearer <platform token>
 ```
 
-`mosetta push` does both: it describes the build in `dist/` (both catalogs, every file with its
-SHA-256, the commit it comes from), asks for the plan, and sends the files the plan asks for. The
-platform checks every byte against the manifest, runs the release rules (a released version never
-changes; the catalogs only grow; a catalog is written over exactly the copy the plan was made from;
-a fresh tile is the bytes its tile descriptor vouches for) and writes with keys only it holds. Each
+`mosetta push` does both: it describes the build in `dist/` (both tile host descriptors, every
+file with its SHA-256, the commit it comes from), asks for the plan, and sends the files the plan
+asks for. The platform checks every byte against the manifest, runs the release rules (a released
+version never changes; the descriptors only grow; a descriptor is written over exactly the copy the
+plan was made from; a fresh tile is the bytes its tile descriptor vouches for) and writes with keys
+only it holds. Each
 release leaves a record in the target's private store, `releases/<time>-<id>.json`: who, which
 commit, what went up.
 
@@ -28,6 +29,23 @@ Where to push is the app's `publish` entry in its `mosetta.json`:
   "stage": { "cabinet": "https://mosetta.dev", "api": "https://api.mosetta.dev", "target": "platform" }
 }
 ```
+
+### A project's own tile palette
+
+A project's code lives in a tile palette of its own: its brand is the project's namespace, its
+target is `palettes/<brand>`, and the project's members publish into it. The first release makes
+the palette and attaches it to the project's site — from then on the site takes tiles from it, after
+the platform's. A palette holds tiles of its brand and package tiles only, every tile with its
+integrity, and no fragments (a project's fragments are its content); any other build is refused.
+
+```json
+"publish": {
+  "default": { "cabinet": "https://mosetta.org", "api": "https://api.mosetta.org", "target": "palettes/acme" }
+}
+```
+
+A build in the platform's build container goes to `POST /v1/builds/palettes/<brand>` — a container
+per palette.
 
 Who pushes is a platform token: `mosetta login [--target stage]` signs the CLI in by a code approved
 in the browser; CI passes one in `MOSETTA_TOKEN` (made under Access tokens in the cabinet).
@@ -49,7 +67,7 @@ without signing in; `share_preview` makes one for somebody who does not edit the
 
 | tool | what it does |
 |---|---|
-| `list_sites` | the person's sites, their addresses and namespaces |
+| `list_sites` | the person's sites, their addresses and brands |
 | `list_pages` | pages (or prefabs) of a site: live revision, route, open drafts and their `seq` |
 | `read_page` | a live page, a published revision, or a draft (with its `seq`) as an outline: a block a line, references shown with the words they lead to and where those are kept; `full` for the whole document |
 | `read_node` | one block whole, its references resolved |
@@ -73,12 +91,14 @@ browser. The token never reaches any tile code; the site's code gets only who ca
 `packages/cloudflare/src/apiWorker.ts` runs this tile palette and keeps what its code must not hold:
 
 - **who calls** — a platform token, checked against the registry (no cookie is read on this host);
-- **where they may publish** — the target in the address against its publishers;
+- **where they may publish** — the target in the address against its publishers (for a project's
+  palette: the members of the project, read from the registry);
 - **the keys** — the targets' stores are granted to this palette's actions only, as
-  capabilities (`<target>:public-code`, `<target>:private-code`); the code never sees a key;
+  capabilities (`<target>:public-code`, `<target>:private-code`); a project palette's stores are
+  granted to the one request that publishes into it; the code never sees a key;
 - **the way to the sites** — the platform's Worker as a service binding (`PLATFORM`), the
-  projects' domain (`PROJECTS_DOMAIN`) and the platform's public catalog the editor is found in
-  (`PLATFORM_CODE`), for `/mcp`.
+  projects' domain (`PROJECTS_DOMAIN`) and where the platform's public tiles lie — the editor among
+  them (`PLATFORM_CODE`), for `/mcp`.
 
 The API does not publish itself: its own code lives in a bucket of its own and is deployed by the
 operator with `mosetta deploy` (`.mosetta/providers.json`, see `providers.example.json`), never
@@ -89,5 +109,6 @@ Secrets of the Worker, put with the other Workers' by `node tools/platform/secre
 
 - `PROVIDERS` — the API's own stores (its own bucket), read only;
 - `PUBLISH_TARGETS` — the code buckets it publishes into, with the one key that writes code, and
-  their publishers (see `publish-targets.example.json`);
+  their publishers; under `palettes`, the stores of every project's palette, `{palette}` standing
+  for the brand (see `publish-targets.example.json`);
 - `ALLOWED_IPS` — on stage, the addresses the installation serves (set once, kept).

@@ -267,8 +267,13 @@ export function actionLineInstruction(pathname: string, registry: readonly IStor
   return {
     cacheId: `sa:${fullId}`,
     modules: { [ISOLATE_ENTRY_MODULE]: privateRef(fullId, snap) },
-    // the registry by capability — the runner grants an action read-write where the store allows it
-    data: { PROVIDER_ORIGIN: publicBaseOf(registry), PROVIDERS: [...capabilityRefs(registry), ...actionGrantRefs(grants)] },
+    // the registry by capability — the runner grants an action read-write where the store allows it;
+    // beside it the site's tile hosts, the primary first (where the editor reads every tile from)
+    data: {
+      PROVIDER_ORIGIN: publicBaseOf(registry),
+      PROVIDERS: [...capabilityRefs(registry), ...actionGrantRefs(grants)],
+      ...(snap.sources?.length ? { TILE_HOSTS: snap.sources.map(({ key, publicBase }) => ({ key, publicBase })) } : {}),
+    },
   };
 }
 

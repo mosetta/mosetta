@@ -2,7 +2,7 @@
 // No SQL, no "begin a transaction": an operation that must be atomic (creating a project with its
 // owner, within the owner's limit) is atomic INSIDE the adapter. So an adapter can be written over
 // D1, Postgres, or anything else that can keep those promises — the contract tests say which.
-import type { IMember, IMembership, IProjectRecord, IUserRecord, IUserRef, TProjectMode, TProjectStatus, TRole, IProjectStorage } from './model';
+import type { IMember, IMembership, IPaletteRecord, IProjectRecord, IUserRecord, IUserRef, TProjectMode, TProjectStatus, TRole, IProjectStorage } from './model';
 
 export interface ICreateProjectInput {
   readonly subdomain: string;
@@ -31,6 +31,8 @@ export interface IProjectRegistry {
   /** the project at `<subdomain>.<platform domain>`, or null */
   bySubdomain(subdomain: string): Promise<IProjectRecord | null>;
   byId(id: string): Promise<IProjectRecord | null>;
+  /** the project whose namespace — the brand of its prefabs and its own tile palette — this is, or null */
+  byNamespace(namespace: string): Promise<IProjectRecord | null>;
   /**
    * ATOMIC: the subdomain is free, the owner owns fewer projects than their limit, and then the
    * project and the owner's membership exist together — or nothing changed.
@@ -39,14 +41,23 @@ export interface IProjectRegistry {
   /** false — no such project */
   setStatus(id: string, status: TProjectStatus): Promise<boolean>;
   /**
-   * The project and its memberships gone, together — its address free again, its owner's count one
-   * less. Its content is the caller's to remove first; false — no such project.
+   * The project, its memberships and its palettes' records gone, together — its address free again,
+   * its owner's count one less. Its content and code are the caller's to remove first; false — no
+   * such project.
    */
   remove(id: string): Promise<boolean>;
   /** the project's public origin (an https origin), or null for its own site; false — no such project or not an origin */
   setPublicOrigin(id: string, origin: string | null): Promise<boolean>;
   /** the namespaces the project disconnects (an empty list connects every one); false — no such project or not namespaces */
   setDisabledDistributions(id: string, namespaces: readonly string[]): Promise<boolean>;
+
+  /** the tile palette of this brand, or null */
+  palette(brand: string): Promise<IPaletteRecord | null>;
+  /**
+   * ATOMIC: the project's OWN tile palette — its brand is the project's namespace — exists and is
+   * attached to the project's site, made on the first call. null — no such project.
+   */
+  ensureOwnPalette(projectId: string): Promise<IPaletteRecord | null>;
 
   /** the projects a person is a member of, with their role, newest first */
   listFor(user: IUserRef): Promise<IMembership[]>;

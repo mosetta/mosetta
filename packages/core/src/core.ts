@@ -1,5 +1,6 @@
 export * from './models/commonModels';
 export * from './models/pageModels';
+export * from './models/tileHosts';
 export * from './errors/appError';
 export * from './errors/errors';
 export * from './styler';

@@ -32,10 +32,11 @@ import {
   defineServerSide,
   ICreateSchema,
   IServerActionPayload,
-  PROVIDER_ORIGIN_TOKEN,
   ServerAction,
+  TILE_HOSTS_TOKEN,
 } from '@mosetta/server-action/server';
-import type { ICaller, IServerActionAccess } from '@mosetta/server-action/server';
+import type { ICaller, IServerActionAccess, ITileHostBase } from '@mosetta/server-action/server';
+import { mergeTileHosts } from '@mosetta/core';
 import { DiService, SingleDiToken } from '@mosetta/di';
 import type { ZodType } from 'zod';
 import { projectNamespaceOf, unitOf } from '@mosetta/content';
@@ -65,35 +66,53 @@ import {
   savePageDraftToken,
 } from './contentCommon';
 
-// ---- catalog: the provider's public modules.json manifest ----
+// ---- catalog: the public tile host descriptors (modules.json) of every tile host of the site ----
 
 const CATALOG_TOKEN = new SingleDiToken<CatalogService>('EDITOR_CATALOG_TOKEN');
 
 const facetKey = (d: IModuleDescriptor) => `${d.reference.namespace}/${d.reference.name}/${d.reference.version}`;
 
+const withSlash = (base: string): string => (base.endsWith('/') ? base : `${base}/`);
+
 @DiService(CATALOG_TOKEN)
 class CatalogService {
-  private readonly base: string;
+  /** the site's tile hosts, the primary first */
+  private readonly hosts: readonly ITileHostBase[];
 
   private readonly fetchImpl: typeof fetch;
 
   constructor(
-    @DiInject(PROVIDER_ORIGIN_TOKEN)
-    providerOrigin: string,
+    @DiInject(TILE_HOSTS_TOKEN)
+    hosts: readonly ITileHostBase[],
   ) {
-    this.base = providerOrigin.endsWith('/') ? providerOrigin : `${providerOrigin}/`;
+    this.hosts = hosts.map(({ key, publicBase }) => ({ key, publicBase: withSlash(publicBase) }));
     this.fetchImpl = fetch.bind(globalThis);
   }
 
+  /**
+   * Every tile the site may place, merged by the factory's own rule (a brand — one tile host, a tile
+   * past the primary — with its integrity). The primary's descriptor is the editor's own: without
+   * it nothing is offered. Another host that cannot be read is left out, said in the log.
+   */
   async descriptors(): Promise<IModuleDescriptor[]> {
-    const res = await this.fetchImpl(`${this.base}modules.json`);
-    if (!res.ok) throw new Error(`catalog fetch failed: ${res.status}`);
-    return (await res.json()) as IModuleDescriptor[];
+    const parts = await Promise.all(this.hosts.map(async ({ key, publicBase }, index) => {
+      const res = await this.fetchImpl(`${publicBase}modules.json`);
+      if (res.ok) return { key, public: (await res.json()) as IModuleDescriptor[], private: [] };
+      await res.body?.cancel();
+      if (index === 0) throw new Error(`catalog fetch failed: ${res.status}`);
+      if (res.status !== 404) console.warn(`[mosetta editor] tile host ${key} answered ${res.status} — its tiles are not offered`);
+      return { key, public: [], private: [] };
+    }));
+    const merged = mergeTileHosts(parts);
+    for (const warning of merged.warnings) console.warn(`[mosetta editor] ${warning}`);
+    return [...merged.public.entities];
   }
 
-  /** where a file of an entity's folder is fetched — beside the entity's own artifact */
-  private fileUrl(id: string, file: unknown): string | undefined {
-    return typeof file === 'string' && file ? `${this.base}modules/${id}/${file}` : undefined;
+  /** where a file of an entity's folder is fetched — beside the entity's own artifact, at its tile host */
+  private fileUrl(entity: IModuleDescriptor, file: unknown): string | undefined {
+    const key = (entity as { provider?: string }).provider;
+    const base = (key ? this.hosts.find((h) => h.key === key) : undefined) ?? this.hosts[0];
+    return typeof file === 'string' && file && base ? `${base.publicBase}modules/${entity.id}/${file}` : undefined;
   }
 
   /** palette entries: requested types (default: components), each paired with its editor facet */
@@ -104,7 +123,7 @@ class CatalogService {
     return all
       .filter((d) => wanted.has(d.reference.type))
       .map((d) => {
-        const iconUrl = this.fileUrl(d.id, (d as { icon?: unknown }).icon);
+        const iconUrl = this.fileUrl(d, (d as { icon?: unknown }).icon);
         return { ...d, hasEditor: editors.has(facetKey(d)), ...(iconUrl ? { iconUrl } : {}) };
       });
   }
@@ -128,8 +147,8 @@ class CatalogService {
       .map((d) => {
         const own = d as unknown as { title?: unknown; description?: unknown; source?: unknown; icon?: unknown; cover?: unknown; internal?: unknown; base?: unknown; changes?: unknown };
         const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
-        const iconUrl = this.fileUrl(d.id, own.icon);
-        const coverUrl = this.fileUrl(d.id, own.cover);
+        const iconUrl = this.fileUrl(d, own.icon);
+        const coverUrl = this.fileUrl(d, own.cover);
         return {
           id: d.id,
           namespace: d.reference.namespace,
