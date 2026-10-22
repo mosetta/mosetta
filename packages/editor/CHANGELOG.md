@@ -1,5 +1,11 @@
 # @mosetta/editor
 
+## 0.0.33
+
+- The assistant's chat lets the person choose the model it works with, among the ones the platform
+  offers (a larger one writes blocks that look better, and costs more); the choice is kept in this
+  browser.
+
 ## 0.0.32
 
 - Built with the framework 0.0.12, whose `@mosetta/react` ships the guide to writing tiles — a new
