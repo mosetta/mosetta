@@ -49,6 +49,11 @@
       "migrations_dir": "../../packages/tenancy/migrations"
     }
   ],
+  // the platform's API: the workbench's assistant writes a site's own blocks through it (its palette's
+  // sources, checks and releases), as the person, with a token made for the turn
+  "services": [
+    { "binding": "API", "service": "mosetta-api" }
+  ],
   "vars": {
     "PROJECTS_DOMAIN": "mosetta.app",
     "PLATFORM_DOMAIN": "mosetta.org",
@@ -103,6 +108,9 @@
           "database_id": "544f4c16-e0f9-4d06-a0ed-a0afae7f7296",
           "migrations_dir": "../../packages/tenancy/migrations"
         }
+      ],
+      "services": [
+        { "binding": "API", "service": "mosetta-api-stage" }
       ],
       "vars": {
         "PROJECTS_DOMAIN": "mosetta.dev",
