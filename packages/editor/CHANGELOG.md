@@ -1,5 +1,12 @@
 # @mosetta/editor
 
+## 0.0.34
+
+- A new page starts from the site's page preset: the prefab `pagePreset` — the blocks every page of
+  the site begins with, and an `outlet` block where the page's own go. The preset is copied into the
+  page; a site without one starts its pages in the frame of its home page. "Create a page" and the
+  content API's `createPage` (with `preset: true`) both do it. The page preset may hold prefabs.
+
 ## 0.0.33
 
 - The assistant's chat lets the person choose the model it works with, among the ones the platform
