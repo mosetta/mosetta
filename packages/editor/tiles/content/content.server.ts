@@ -42,6 +42,8 @@ import type { ZodType } from 'zod';
 import { projectNamespaceOf, unitOf } from '@mosetta/content';
 import type { IContentTransport } from '@mosetta/content';
 import { CONFIG_PATH } from '@mosetta/content/paths';
+import { homeFrameOf, PAGE_PRESET, startedPage } from './pagePreset';
+import type { TPageStart } from './pagePreset';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
 import type { ICatalogSettingsEntry } from '@mosetta/settings/check';
 import {
@@ -194,11 +196,14 @@ function pageReferences(page: IPageDoc): string[] {
 /**
  * A tree's references checked the way each kind exists: a module against the catalog; a live
  * PREFAB is content (the project's) or the distribution's and never in the catalog — a missing one
- * renders the node's children without it. Inside a prefab a prefab is refused: one level only.
+ * renders the node's children without it. Inside a prefab a prefab is refused: one level only —
+ * except in the site's page preset, which is never placed but copied into a new page, its prefabs
+ * becoming the page's own (pagePreset.ts).
  */
-function referenceIssues(refs: readonly string[], known: ReadonlySet<string>, kind: ContentKind): string[] {
+function referenceIssues(refs: readonly string[], known: ReadonlySet<string>, kind: ContentKind, name: string): string[] {
+  const holdsPrefabs = kind === 'pages' || name === PAGE_PRESET;
   return refs.flatMap((ref) => {
-    if (unitOf(ref) !== null) return kind === 'prefabs' ? [`a prefab cannot hold a prefab: ${ref}`] : [];
+    if (unitOf(ref) !== null) return holdsPrefabs ? [] : [`a prefab cannot hold a prefab: ${ref}`];
     return known.has(ref) ? [] : [`unknown tile reference: ${ref}`];
   });
 }
@@ -325,20 +330,43 @@ class LoadPageDraftAction extends ContentAction<TDraftInput, { draft: ILoadedDra
   }
 }
 
-type TPageInput = { name: string; page: IPageDoc } & IKindInput;
+type TPageInput = { name: string; page: IPageDoc; preset?: boolean } & IKindInput;
 
 @DiServerAction(createPageToken)
-class CreatePageAction extends ContentAction<TPageInput, { draftId: string }> {
+class CreatePageAction extends ContentAction<TPageInput, { draftId: string; started?: TPageStart }> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
     super();
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
-    return builder.object({ name: s.entityName, page: s.pageDoc, kind: s.contentKind.optional() }) as unknown as ZodType<TPageInput>;
+    return builder.object({ name: s.entityName, page: s.pageDoc, preset: builder.boolean().optional(), kind: s.contentKind.optional() }) as unknown as ZodType<TPageInput>;
   }
 
-  protected async run({ name, page, kind = 'pages' }: TPageInput) {
-    return { draftId: await this.content.create(kind, name, storedFormOf(kind, page), kind === 'prefabs' ? 'unit' : undefined) };
+  // with `preset`, a page starts as the site's pages do (pagePreset.ts): its blocks go into the
+  // site's page preset, or into its home page's frame
+  protected async run({ name, page, preset = false, kind = 'pages' }: TPageInput) {
+    const start = preset && kind === 'pages' ? await this.startOf() : null;
+    const placed = start ? startedPage(start.blocks, page.children ?? []) : null;
+    const made = placed?.started ? { ...page, children: placed.children } : page;
+    const draftId = await this.content.create(kind, name, storedFormOf(kind, made), kind === 'prefabs' ? 'unit' : undefined);
+    return { draftId, ...(placed?.started ? { started: start!.from } : {}) };
+  }
+
+  /** what a new page of this site starts with: its preset, else its home page's frame; null — neither */
+  private async startOf(): Promise<{ from: TPageStart; blocks: IBlueprintNodeDoc[] } | null> {
+    const published = async (kind: ContentKind, name: string): Promise<IPageDoc | null> => {
+      try {
+        return editedFormOf(kind, (await this.content.load<unknown>(kind, name)).doc);
+      } catch (e) {
+        if (e instanceof ContentError) return null;
+        throw e;
+      }
+    };
+    const preset = await published('prefabs', PAGE_PRESET);
+    if (preset) return { from: 'pagePreset', blocks: preset.children ?? [] };
+    const home = await published('pages', 'home');
+    const frame = home ? homeFrameOf(home.children ?? []) : [];
+    return frame.length ? { from: 'home', blocks: frame } : null;
   }
 }
 
@@ -367,7 +395,7 @@ class SavePageDraftAction extends ContentAction<TSaveInput, { warnings: string[]
   // NOT soft: a page whose seq does not follow the stored draft's comes back as CONFLICT.
   protected async run({ name, draftId, page, kind = 'pages' }: TSaveInput) {
     const known = await this.catalog.knownReferences();
-    const warnings = referenceIssues(pageReferences(page), known, kind);
+    const warnings = referenceIssues(pageReferences(page), known, kind, name);
     await this.content.saveDraft(kind, name, draftId, storedFormOf(kind, page));
     return { warnings };
   }
@@ -450,7 +478,7 @@ class PublishPageAction extends ContentAction<TPublishInput, { live: number }> {
     const known = new Set(descriptors.map((d) => d.id));
     const edited = editedFormOf(kind, doc);
     const refs = pageReferences(edited);
-    issues.push(...referenceIssues(refs, known, kind));
+    issues.push(...referenceIssues(refs, known, kind, name));
     issues.push(...treeSettingsIssues(edited, blockSchemas(descriptors as readonly ICatalogSettingsEntry[])).map(settingsIssueLine));
 
     if (kind === 'pages') {

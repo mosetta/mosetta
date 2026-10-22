@@ -246,4 +246,32 @@ describe('editor content API e2e (real workerd)', () => {
     expect(trees.map((p) => [p.name, p.rev, p.doc.id, p.doc.pattern])).toEqual([['banner', 1, 'b', '/']]);
     expect((await ok('publishPage', { name: 'withBanner', draftId: pageDraft })).live).toBe(1);
   });
+
+  it('a new page starts from the site\'s preset — copied, its own blocks in the outlet; a site without one, in its home page\'s frame', async () => {
+    const OUTLET = '_ns_mosetta-ui_t_component_n_outlet_v_0_0_4';
+    // published by the test before: a prefab of the project's
+    const FRAME = '_ns_editorapp_t_prefab_n_banner_v_live';
+    const own = [{ id: 'hello', reference: CMP_REF, children: [] }];
+    const make = async (name, preset = true) => {
+      const { draftId, started } = await ok('createPage', { name, page: { id: name, reference: APP_REF, pattern: `/${name}`, children: own }, preset });
+      return { started, children: readDisk('pages', name, 'drafts', `${draftId}.json`).children };
+    };
+    expect(await make('plainOne'), 'nothing to start from: as given').toEqual({ started: undefined, children: own });
+
+    const home = { id: 'home', reference: APP_REF, pattern: '/', children: [{ id: 'site', reference: FRAME, children: [{ id: 'welcome', reference: CMP_REF, children: [] }] }] };
+    await ok('publishPage', { name: 'home', draftId: (await ok('createPage', { name: 'home', page: home })).draftId });
+    expect(await make('fromHome'), 'the home page\'s frame, without its own blocks').toEqual({ started: 'home', children: [{ id: 'site', reference: FRAME, children: own }] });
+
+    // the preset holds a prefab — it is never placed, only copied — and marks the page's place with an outlet
+    const preset = { id: 'preset', reference: APP_REF, pattern: '/', children: [
+      { id: 'site', reference: FRAME, children: [{ id: 'top', reference: CMP_REF, children: [] }, { id: 'body', reference: OUTLET, children: [] }] },
+    ] };
+    const presetDraft = (await ok('createPage', { name: 'pagePreset', page: preset, kind: 'prefabs' })).draftId;
+    expect((await ok('publishPage', { name: 'pagePreset', draftId: presetDraft, kind: 'prefabs' })).live).toBe(1);
+    expect(await make('fromPreset')).toEqual({ started: 'pagePreset', children: [{ id: 'site', reference: FRAME, children: [{ id: 'top', reference: CMP_REF, children: [] }, ...own] }] });
+    expect(await make('notAsked', false), 'not asked: as given').toEqual({ started: undefined, children: own });
+    // any other prefab still holds no prefab
+    const other = (await ok('createPage', { name: 'nested', page: { ...preset, id: 'n' }, kind: 'prefabs' })).draftId;
+    await domainFail('publishPage', { name: 'nested', draftId: other, kind: 'prefabs' }, 'PUBLISH_VALIDATION');
+  });
 });

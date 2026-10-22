@@ -63,9 +63,13 @@ export const loadPageDraftToken = new ServerActionToken<
   ContentActionResult<{ draft: ILoadedDraft<IPageDoc> }>
 >({ actionName: 'loadPageDraft', serverModuleName: 'content', tags: ['pages'] });
 
+/**
+ * A new page or prefab. With `preset`, a page starts as the site's pages do: its blocks inside the
+ * site's page preset (or its home page's frame) — `started` says which, when either was used.
+ */
 export const createPageToken = new ServerActionToken<
-  { name: string; page: IPageDoc } & IKindInput,
-  ContentActionResult<{ draftId: string }>
+  { name: string; page: IPageDoc; preset?: boolean } & IKindInput,
+  ContentActionResult<{ draftId: string; started?: 'pagePreset' | 'home' }>
 >({ actionName: 'createPage', serverModuleName: 'content', invalidates: ['pages'] });
 
 export const savePageDraftToken = new ServerActionToken<
