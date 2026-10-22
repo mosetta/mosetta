@@ -57,7 +57,9 @@ function run(command, args, { cwd, env = process.env }) {
 export async function installed(dir, { registry = process.env.MOSETTA_REGISTRY ?? '' } = {}) {
   const args = ['install', '--ignore-scripts', '--no-frozen-lockfile', '--reporter=append-only', '--config.confirmModulesPurge=false', '--store-dir', STORE];
   if (registry) args.push('--registry', registry);
-  const { code, output } = await run('pnpm', args, { cwd: dir, env: { ...process.env, CI: '1' } });
+  // the image runs with NODE_ENV=production, which would leave devDependencies out — the build
+  // and TypeScript a palette names among them
+  const { code, output } = await run('pnpm', args, { cwd: dir, env: { ...process.env, CI: '1', NODE_ENV: 'development' } });
   return { ok: code === 0, output };
 }
 
@@ -139,8 +141,8 @@ export async function buildSources(body, { engine, evaluate, log = () => {}, ins
     let host;
     try {
       host = await import(pathToFileURL(createRequire(path.join(dir, 'package.json')).resolve('@mosetta/build/node')).href);
-    } catch {
-      return { ok: false, stage: 'build', output: 'the palette names no @mosetta/build that has a node host (@mosetta/build/node) — add @mosetta/build to its devDependencies', lock: moved };
+    } catch (e) {
+      return { ok: false, stage: 'build', output: `the palette's @mosetta/build has no node host to build with (@mosetta/build/node, 0.0.10 or later, among its devDependencies): ${String(e?.message ?? e).split('\n')[0]}`, lock: moved };
     }
     const lines = [];
     let state;
