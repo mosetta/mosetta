@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/router",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "license": "MIT",
   "description": "mosetta factory line protocol: the line instruction a factory line is built from, reserved module names, control headers and the universal glue.",
   "type": "module",

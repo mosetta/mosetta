@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.29
+
+- Built with the framework 0.0.10: the platform's pages run the framework a new project's tile
+  palette starts on.
+
 ## 0.0.28
 
 - Built with the framework 0.0.9: a block of a project's own tile palette loads the platform's
