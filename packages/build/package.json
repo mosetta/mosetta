@@ -11,7 +11,8 @@
     "./packagesResolver": "./src/packagesResolver.mjs",
     "./scanner": "./src/scanner.mjs",
     "./archive": "./src/archive.mjs",
-    "./release": "./src/release.mjs"
+    "./release": "./src/release.mjs",
+    "./node": "./src/node.mjs"
   },
   "dependencies": {
     "@mosetta/router": "workspace:*",
@@ -29,6 +30,7 @@
     "react-dom": "*",
     "resolve.exports": "^2.0.3",
     "scheduler": "*",
+    "systemjs": "^6.15.1",
     "yaml": "^2.9.0"
   },
   "publishConfig": {

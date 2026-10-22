@@ -47,6 +47,26 @@ integrity, and no fragments (a project's fragments are its content); any other b
 A build in the platform's build container goes to `POST /v1/builds/palettes/<brand>` — a container
 per palette.
 
+### A palette whose sources the platform keeps
+
+A palette written on the platform (by an assistant, say) keeps its sources here: a line of
+snapshots, each the whole palette — tiles, `package.json`, `mosetta.json`, its lock. The same
+publishers read, write and release them:
+
+```
+GET  /v1/palettes/<brand>/sources    → {snapshot, files} — a new palette's template while there is none
+POST /v1/palettes/<brand>/sources    {"base": <the snapshot read>, "write": {"<path>": "<text>"}, "remove": ["<path>"]}
+                                     → the new snapshot; 409 when somebody wrote meanwhile
+POST /v1/palettes/<brand>/release    → the last snapshot built and released as the next patch
+```
+
+A release builds the snapshot in the palette's build container the way a developer builds it: its
+dependencies installed by its lock from the package registry, its types checked, the palette built
+by the `@mosetta/build` its lock names. A build that fails answers `422` with the step it stopped
+at and what it said; otherwise the build is released with the same rules as `mosetta push`, and the
+version and the lock it settled on are kept as a snapshot of their own. A new palette starts on the
+framework the platform's pages run.
+
 Who pushes is a platform token: `mosetta login [--target stage]` signs the CLI in by a code approved
 in the browser; CI passes one in `MOSETTA_TOKEN` (made under Access tokens in the cabinet).
 

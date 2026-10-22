@@ -2,6 +2,9 @@
 # them out (image.mjs prepares the directory this is built from — the workspace's packages copied
 # in, nothing linked). wrangler builds it for linux/amd64 — what Cloudflare Containers run.
 FROM node:24-slim
+# pnpm installs a palette's dependencies by its lock for a build from sources (sources.mjs)
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable && corepack prepare pnpm@9.15.9 --activate && pnpm --version
 WORKDIR /app
 COPY . .
 ENV NODE_ENV=production PORT=8080

@@ -1,4 +1,4 @@
-/* eslint-disable no-restricted-imports -- the ONLY place in the package where `node:*` is allowed */
+/* eslint-disable no-restricted-imports -- the ONLY place in the build's core where `node:*` is allowed (node.mjs is the node host, not the core) */
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { builtinModules } from 'node:module';

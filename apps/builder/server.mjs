@@ -2,10 +2,13 @@
 // process with the framework's build (@mosetta/build) on its wasm engines: the same code and the
 // same engines a local build runs, with the memory a Worker's isolate does not have.
 //
-//   GET  /ping       → 204: up and ready — `x-mosetta-builder: <version>` says which builder it is
-//   POST /build      body: a build archive (sources, lock, packages; its mode is the one it was packed
-//                    for) — or a tar of `archive.tar` and `released.json` (the ids the target already
-//                    holds: not built again) → a tar: report.json, and every artifact as out/<path>
+//   GET  /ping          → 204: up and ready — `x-mosetta-builder: <version>` says which builder it is
+//   POST /build         body: a build archive (sources, lock, packages; its mode is the one it was packed
+//                       for) — or a tar of `archive.tar` and `released.json` (the ids the target already
+//                       holds: not built again) → a tar: report.json, and every artifact as out/<path>
+//   POST /build-sources body: a palette's own files (sources.mjs) — installed by its lock from the package
+//                       registry, type checked, built by its own build → the same tar, and the lock the
+//                       install wrote (pnpm-lock.yaml) when it moved
 //
 // One build at a time: a second waits for the first. A build that fails answers 200 too — its
 // report says what went wrong (the log and the error), for whoever wrote the code to read.
@@ -16,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildConfigFrom, buildUnpacked, parseTar, prepareConfigRecompose, unpackArchive, writeTar } from '@mosetta/build/archive';
+import { buildSources } from './sources.mjs';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const VERSION = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
@@ -104,6 +108,21 @@ async function buildOne(body) {
   }
 }
 
+/** the build of a palette's sources, said as /build says a build */
+async function buildFromSources(body) {
+  const log = [];
+  const started = Date.now();
+  try {
+    const result = await buildSources(body, { engine: await engineOnce(), evaluate, log: (line) => log.push(String(line)) });
+    const files = (result.files ?? []).map(([name, value]) => ({ name, data: bytesOf(value) }));
+    const artifacts = files.map(({ name, data }) => ({ path: name, size: data.byteLength, sha256: sha256(data) }));
+    const report = { mode: 'production', ms: Date.now() - started, ok: result.ok, ...(result.stage ? { stage: result.stage } : {}), output: result.output ?? '', ...(result.ok ? { artifacts } : {}) };
+    return { report, files, lock: result.lock ?? null };
+  } catch (e) {
+    return { report: { ok: false, stage: 'sources', ms: Date.now() - started, output: String(e?.stack ?? e?.message ?? e) }, files: [], lock: null };
+  }
+}
+
 let queue = Promise.resolve();
 
 const server = http.createServer((req, res) => {
@@ -112,8 +131,9 @@ const server = http.createServer((req, res) => {
     res.writeHead(204, { 'x-mosetta-builder': VERSION }).end();
     return;
   }
-  if (req.method !== 'POST' || url.pathname !== '/build') {
-    res.writeHead(404, { 'content-type': 'text/plain' }).end('GET /ping, POST /build');
+  const fromSources = url.pathname === '/build-sources';
+  if (req.method !== 'POST' || (url.pathname !== '/build' && !fromSources)) {
+    res.writeHead(404, { 'content-type': 'text/plain' }).end('GET /ping, POST /build, POST /build-sources');
     return;
   }
   const chunks = [];
@@ -121,10 +141,11 @@ const server = http.createServer((req, res) => {
   req.on('end', () => {
     const archive = new Uint8Array(Buffer.concat(chunks));
     queue = queue.then(async () => {
-      const { report, files } = await buildOne(archive);
-      console.log(`build ${report.ok ? 'ok' : 'failed'}: ${report.ms} ms, heap ${report.memory.heapPeakMb} MB, ${files.length} artifact(s)`);
+      const { report, files, lock = null } = fromSources ? await buildFromSources(archive) : await buildOne(archive);
+      console.log(`build ${report.ok ? 'ok' : `failed${report.stage ? ` (${report.stage})` : ''}`}: ${report.ms} ms, ${files.length} artifact(s)`);
       const body = writeTar([
         { name: 'report.json', data: Buffer.from(JSON.stringify(report, null, 2)) },
+        ...(lock ? [{ name: 'pnpm-lock.yaml', data: Buffer.from(lock) }] : []),
         ...files.map(({ name, data }) => ({ name: `out/${name}`, data })),
       ]);
       res.writeHead(200, { 'content-type': 'application/x-tar', 'x-mosetta-build': report.ok ? 'ok' : 'failed' }).end(Buffer.from(body));
