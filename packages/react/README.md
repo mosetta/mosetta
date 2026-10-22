@@ -1,6 +1,8 @@
 # @mosetta/react
 
-The React binding of the mosetta protocol: what a tile's sides are written with.
+The React binding of the mosetta protocol: what a tile's sides are written with. The whole of it —
+sides, settings schemas, editor forms, server actions, the rules a palette lives by — is in
+[AUTHORING.md](./AUTHORING.md), shipped with the package.
 
 A tile is a folder under `tiles/` whose files are its sides — `tiles/<name>/<name>.<side>.tsx`. The
 component side is what the visitor sees; it reads the settings a content manager filled in the
