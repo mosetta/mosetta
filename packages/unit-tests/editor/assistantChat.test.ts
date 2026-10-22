@@ -8,6 +8,7 @@ import {
   changesContent,
   draftTouched,
   EMPTY_CHAT,
+  modelLabel,
   nodeOfCall,
   toolSummary,
   touchedNodes,
@@ -48,6 +49,13 @@ describe('the assistant\'s conversation', () => {
     expect(state.history.map((m) => (m as { role: string }).role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
     expect(state.cost).toBe(0.0042);
     expect(chatReduce(state, { type: 'error', message: 'the model failed' }).items.at(-1)).toEqual({ kind: 'error', text: 'the model failed' });
+  });
+
+  it('a model named as the person reads it', () => {
+    expect(modelLabel('anthropic/claude-opus-5.5')).toBe('Claude Opus 5.5');
+    expect(modelLabel('anthropic/claude-haiku-5.5')).toBe('Claude Haiku 5.5');
+    expect(modelLabel('openai/gpt-5.6-luna')).toBe('GPT 5.6 Luna');
+    expect(modelLabel('deepseek/deepseek-v4.1-flash')).toBe('Deepseek V4.1 Flash');
   });
 
   it('the server\'s stream read across chunks that cut lines in half', async () => {

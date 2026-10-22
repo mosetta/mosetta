@@ -58,7 +58,10 @@
     "PROJECTS_DOMAIN": "mosetta.app",
     "PLATFORM_DOMAIN": "mosetta.org",
     "AUTH_ORIGIN": "https://auth.mosetta.org",
-    "EDIT_PAGES": "/workbench"
+    "EDIT_PAGES": "/workbench",
+    // the assistant thinks with Claude Haiku 5.5 unless the person picks another of these in its
+    // chat: the larger one writes blocks that look better, at 5 to 25 times the price
+    "ASSISTANT_MODELS": "anthropic/claude-opus-5.5"
   },
   // secrets (wrangler secret put): PLATFORM_PROVIDERS (the store template —
   // platform-stores.example.json), PROJECTS_SESSION_SECRET (the projects' domain key, shared with
@@ -117,8 +120,9 @@
         "PLATFORM_DOMAIN": "mosetta.dev",
         "AUTH_ORIGIN": "https://auth.mosetta.dev",
         "EDIT_PAGES": "/workbench",
-        // the models a message may ask for besides the default — stage compares them
-        "ASSISTANT_MODELS": "anthropic/claude-sonnet-5.5,google/gemini-3.8-flash,openai/gpt-5.6-luna,qwen/qwen3.8-flash,deepseek/deepseek-v4.1-flash"
+        // the models a message may ask for besides the default — stage compares them (Gemini and
+        // Qwen Flash dropped after the model bench: unreliable at writing blocks)
+        "ASSISTANT_MODELS": "anthropic/claude-opus-5.5,anthropic/claude-sonnet-5.5,deepseek/deepseek-v4.1-flash,openai/gpt-5.6-luna"
       }
     }
   }

@@ -163,3 +163,9 @@ export function nodeOfCall(name: string, args: unknown): string | null {
   }
   return null;
 }
+
+/** a model as the person reads it: `anthropic/claude-opus-5.5` → `Claude Opus 5.5` */
+export function modelLabel(id: string): string {
+  return id.slice(id.indexOf('/') + 1).split('-').filter(Boolean)
+    .map((word) => (word === 'gpt' ? 'GPT' : `${word[0].toUpperCase()}${word.slice(1)}`)).join(' ');
+}
