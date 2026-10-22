@@ -61,9 +61,20 @@ describe('a build from a palette\'s sources', () => {
     expect(leftovers(), 'the palette\'s folder is gone').toEqual([]);
   }, 120_000);
 
+  it('a check builds all the same and gives no files; every stage says how long it took', async () => {
+    const options = { name: 'options.json', data: encoder.encode(JSON.stringify({ mode: 'production', check: true })) };
+    const checked = await buildSources(bodyOf(PALETTE, [options]), { engine, install: fine, typecheck: fine, workdir: fixtures });
+    expect(checked.ok, checked.output).toBe(true);
+    expect(checked.files).toEqual([]);
+    expect(Object.keys(checked.times)).toEqual(['install', 'typecheck', 'build']);
+    const broken = await buildSources(bodyOf({ ...PALETTE, 'tiles/hello/hello.component.tsx': 'export default {' }, [options]), { engine, install: fine, typecheck: fine, workdir: fixtures });
+    expect(broken).toMatchObject({ ok: false, stage: 'build' });
+    expect(leftovers()).toEqual([]);
+  }, 120_000);
+
   it('a step that fails says where it stopped; the lock an install wrote comes back', async () => {
     const failed = await buildSources(bodyOf(PALETTE), { engine, install: () => Promise.resolve({ ok: false, output: 'ERR_PNPM_FETCH_404 nope' }), typecheck: fine, workdir: fixtures });
-    expect(failed).toEqual({ ok: false, stage: 'install', output: 'ERR_PNPM_FETCH_404 nope' });
+    expect(failed).toMatchObject({ ok: false, stage: 'install', output: 'ERR_PNPM_FETCH_404 nope' });
     const writesLock = (dir) => {
       fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n");
       return Promise.resolve({ ok: true, output: '' });

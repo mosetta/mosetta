@@ -57,8 +57,14 @@ publishers read, write and release them:
 GET  /v1/palettes/<brand>/sources    → {snapshot, files} — a new palette's template while there is none
 POST /v1/palettes/<brand>/sources    {"base": <the snapshot read>, "write": {"<path>": "<text>"}, "remove": ["<path>"]}
                                      → the new snapshot; 409 when somebody wrote meanwhile
+POST /v1/palettes/<brand>/check      → the last snapshot built as a release would build it, nothing kept
 POST /v1/palettes/<brand>/release    → the last snapshot built and released as the next patch
 ```
+
+A check is how an author — or an assistant between two edits — learns whether the sources build: it
+installs, checks types and builds exactly as a release does, and answers `200` or `422` with the
+step it stopped at, what it said and how long each step took. It writes no files, spends no version
+and leaves no trace.
 
 A release builds the snapshot in the palette's build container the way a developer builds it: its
 dependencies installed by its lock from the package registry, its types checked, the palette built

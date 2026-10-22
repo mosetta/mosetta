@@ -6,10 +6,11 @@
 // moves.
 //
 //   body: a tar of `sources/<path>` (the palette's files), `released.json` (ids the target already
-//         holds: not built again) and `options.json` ({ "mode": "production" })
-//   →     { ok, stage?, output?, files?, lock? } — `stage` names where a failed build stopped
+//         holds: not built again) and `options.json` ({ "mode": "production", "check": false })
+//   →     { ok, stage?, output?, files?, lock?, times } — `stage` names where a failed build stopped
 //         (install, typecheck, build) and `output` says why; `lock` is the lock the install wrote
-//         when it is not the one the sources brought
+//         when it is not the one the sources brought; `times` — how long each stage took. A CHECK
+//         builds all the same and gives no files: whether it builds, and why not, is the answer
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -111,7 +112,7 @@ function requestOf(body) {
       files.push({ rel, data: entry.data });
     }
   }
-  return { files, released, mode: options.mode === 'development' ? 'development' : 'production' };
+  return { files, released, mode: options.mode === 'development' ? 'development' : 'production', check: options.check === true };
 }
 
 /**
@@ -121,8 +122,17 @@ function requestOf(body) {
  * build is over.
  */
 export async function buildSources(body, { engine, evaluate, log = () => {}, install = installed, typecheck = typechecked, workdir = os.tmpdir() }) {
-  const { files, released, mode } = requestOf(body);
+  const { files, released, mode, check } = requestOf(body);
   if (!files.some((f) => f.rel === 'package.json')) return { ok: false, stage: 'sources', output: 'the sources have no package.json' };
+  const times = {};
+  const timed = async (stage, work) => {
+    const started = Date.now();
+    try {
+      return await work();
+    } finally {
+      times[stage] = Date.now() - started;
+    }
+  };
   const dir = fs.mkdtempSync(path.join(workdir, 'mosetta-forge-'));
   try {
     for (const { rel, data } of files) {
@@ -132,28 +142,29 @@ export async function buildSources(body, { engine, evaluate, log = () => {}, ins
     }
     const lockOf = () => (fs.existsSync(path.join(dir, LOCK)) ? fs.readFileSync(path.join(dir, LOCK), 'utf8') : null);
     const brought = lockOf();
-    const install1 = await install(dir);
-    if (!install1.ok) return { ok: false, stage: 'install', output: install1.output };
+    const install1 = await timed('install', () => install(dir));
+    if (!install1.ok) return { ok: false, stage: 'install', output: install1.output, times };
     const lock = lockOf();
     const moved = lock !== brought ? lock : null;
-    const types = await typecheck(dir);
-    if (!types.ok) return { ok: false, stage: 'typecheck', output: types.output, lock: moved };
+    const types = await timed('typecheck', () => typecheck(dir));
+    if (!types.ok) return { ok: false, stage: 'typecheck', output: types.output, lock: moved, times };
     let host;
     try {
       host = await import(pathToFileURL(createRequire(path.join(dir, 'package.json')).resolve('@mosetta/build/node')).href);
     } catch (e) {
-      return { ok: false, stage: 'build', output: `the palette's @mosetta/build has no node host to build with (@mosetta/build/node, 0.0.10 or later, among its devDependencies): ${String(e?.message ?? e).split('\n')[0]}`, lock: moved };
+      return { ok: false, stage: 'build', output: `the palette's @mosetta/build has no node host to build with (@mosetta/build/node, 0.0.10 or later, among its devDependencies): ${String(e?.message ?? e).split('\n')[0]}`, lock: moved, times };
     }
     const lines = [];
     let state;
     try {
-      state = await host.buildDirectory(dir, { mode, engine, evaluate, released, log: (line) => { lines.push(String(line)); log(line); } });
+      state = await timed('build', () => host.buildDirectory(dir, { mode, engine, evaluate, released, log: (line) => { lines.push(String(line)); log(line); } }));
     } catch (e) {
-      return { ok: false, stage: 'build', output: `${lines.join('\n')}\n${String(e?.stack ?? e?.message ?? e)}`.trim(), lock: moved };
+      return { ok: false, stage: 'build', output: `${lines.join('\n')}\n${String(e?.stack ?? e?.message ?? e)}`.trim(), lock: moved, times };
     }
-    // what a release takes: the build's files, not the page collection a site's own build ships
-    const out = [...state.fs.files.entries()].filter(([name]) => !name.startsWith('public/pages/'));
-    return { ok: true, output: [types.output, ...lines].filter(Boolean).join('\n'), files: out, lock: moved };
+    // what a release takes: the build's files, not the page collection a site's own build ships;
+    // a check takes none
+    const out = check ? [] : [...state.fs.files.entries()].filter(([name]) => !name.startsWith('public/pages/'));
+    return { ok: true, output: [types.output, ...lines].filter(Boolean).join('\n'), files: out, lock: moved, times };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

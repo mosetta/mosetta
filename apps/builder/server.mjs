@@ -8,7 +8,7 @@
 //                       holds: not built again) → a tar: report.json, and every artifact as out/<path>
 //   POST /build-sources body: a palette's own files (sources.mjs) — installed by its lock from the package
 //                       registry, type checked, built by its own build → the same tar, and the lock the
-//                       install wrote (pnpm-lock.yaml) when it moved
+//                       install wrote (pnpm-lock.yaml) when it moved; a check answers with no artifacts
 //
 // One build at a time: a second waits for the first. A build that fails answers 200 too — its
 // report says what went wrong (the log and the error), for whoever wrote the code to read.
@@ -116,7 +116,7 @@ async function buildFromSources(body) {
     const result = await buildSources(body, { engine: await engineOnce(), evaluate, log: (line) => log.push(String(line)) });
     const files = (result.files ?? []).map(([name, value]) => ({ name, data: bytesOf(value) }));
     const artifacts = files.map(({ name, data }) => ({ path: name, size: data.byteLength, sha256: sha256(data) }));
-    const report = { mode: 'production', ms: Date.now() - started, ok: result.ok, ...(result.stage ? { stage: result.stage } : {}), output: result.output ?? '', ...(result.ok ? { artifacts } : {}) };
+    const report = { mode: 'production', ms: Date.now() - started, ok: result.ok, ...(result.stage ? { stage: result.stage } : {}), output: result.output ?? '', times: result.times ?? {}, ...(result.ok ? { artifacts } : {}) };
     return { report, files, lock: result.lock ?? null };
   } catch (e) {
     return { report: { ok: false, stage: 'sources', ms: Date.now() - started, output: String(e?.stack ?? e?.message ?? e) }, files: [], lock: null };
