@@ -51,11 +51,12 @@ describe('typecheck gate', () => {
     const statuses = [];
     watch = startTypecheckWatch({ root, log: (l) => lines.push(l), onResult: (e) => statuses.push(e) });
     expect(watch, 'watch starts when tsconfig + typescript are resolvable').toBeTruthy();
+    // the error line comes first, the run's end ("Found N errors") — and with it the status — after it
     const deadline = Date.now() + 30_000;
-    while (!lines.some((l) => l.includes('error TS2322'))) {
+    while (!lines.some((l) => l.includes('error TS2322')) || !statuses.length) {
       if (Date.now() > deadline) {
         watch.stop();
-        throw new Error(`TIMEOUT waiting for the type error line; got:\n${lines.join('\n')}`);
+        throw new Error(`TIMEOUT waiting for the type error line and the run's end; got:\n${lines.join('\n')}`);
       }
       await new Promise((r) => setTimeout(r, 100));
     }
