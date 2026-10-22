@@ -51,6 +51,9 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
   let actionServer = null;
   let requestOrigin = '';
   let realFetch = null;
+  // fetches started and not yet answered: an answered request has already been counted by the
+  // action server, so zero makes the call count final
+  let fetchesInFlight = 0;
   let server = null;
   let dir = '';
   let outDir = '';
@@ -58,6 +61,14 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
   let serverHtml = '';
   const hydrationErrors = [];
   let origError = null;
+
+  // wait by observation, never by a fixed sleep: under the full suite (many workerd processes at
+  // once) the hydration commit, the post-mount hole fill-in and the client fetch round-trip overrun
+  // any fixed window. The deadline only ends the wait — the assertions then say what never happened
+  async function settle(cond, timeoutMs = 20_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (!cond() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+  }
 
   async function startClient(html) {
     // this harness replicates the boot MANUALLY (resolver/loader/holder/mount below) to pin
@@ -89,7 +100,13 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
 
     const rootEl = dom.window.document.getElementById('root');
     await mountRoot({ loader, distro, rootEl, page: tree });
-    await new Promise((r) => setTimeout(r, 150)); // hydration commit + mount effect + hole fill-in
+    // settled: the hole filled in (the post-mount render ran, so hydration committed), no query
+    // shows its Loading stub, and every fetch the client started has been answered
+    await settle(() => {
+      const rendered = rootEl.innerHTML;
+      return rendered.includes('hole-client') && !rendered.includes('action-loading')
+        && !rendered.includes('client-action=loading') && fetchesInFlight === 0;
+    });
     return rootEl;
   }
 
@@ -111,8 +128,13 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
     // page origin; node's fetch cannot — rebase relative routes onto the action server, so the
     // client-started FROM_CLIENT query actually reaches the endpoint after hydration
     realFetch = globalThis.fetch.bind(globalThis);
-    globalThis.fetch = (input, init) =>
-      realFetch(typeof input === 'string' && input.startsWith('/') ? `${requestOrigin}${input}` : input, init);
+    globalThis.fetch = (input, init) => {
+      fetchesInFlight += 1;
+      const answer = realFetch(typeof input === 'string' && input.startsWith('/') ? `${requestOrigin}${input}` : input, init);
+      const done = () => { fetchesInFlight -= 1; };
+      answer.then(done, done);
+      return answer;
+    };
 
     // ---- server side: real build → composed ssr isolate → HTML (same rig as ssrRender)
     const state = await build(root, { ...nodeBinding, log: () => {} });
