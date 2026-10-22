@@ -47,6 +47,9 @@ export default [
     ignores: [
       '**/node_modules/**',
       '**/dist/**',
+      // working copies of other sessions (git worktrees under .claude/, outside the repository's
+      // history): their half-done work is not this tree's to lint
+      '.claude/**',
       // a Next.js app's build output (tools/fluencypal-next-demo) — generated types included
       '**/.next/**',
       // the ROOT build dir specifically (like `/build` in .gitignore), not any `build/`:
