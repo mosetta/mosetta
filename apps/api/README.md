@@ -107,6 +107,13 @@ without signing in; `share_preview` makes one for somebody who does not edit the
 | `discard_draft` | throws a draft away |
 | `media_upload_url` | a signed address to PUT an image or a video to |
 | `upload_media_from_url` | copies an image from a public address into the site's media |
+| `read_code` | the site's own tile palette: its files, or their lines by ranges, numbered |
+| `search_code` | lines of the palette a regular expression matches, as `file:line` |
+| `edit_code` | exact-text edits, whole files, removals — one snapshot over the one read |
+| `check_code` | builds the palette as a release would and keeps nothing: ok, or where it stopped and why |
+| `release_code` | releases the palette as its next version |
+| `read_package` | a package from the npm registry at the version the palette names — the framework's guide (`@mosetta/react`, `AUTHORING.md`), the UI kit's blocks |
+| `call_action` | calls a server action of the site's own tile as the person |
 
 The tools hold no rights of their own: every call goes to the site's host with the caller's token,
 and the site's own gate admits its editors only — the same check the workbench passes in a
