@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.30
+
+- A block of a project's own tile palette is placed with its default settings, and its page and
+  preview show it: its code is loaded from the palette it comes from.
+
 ## 0.0.29
 
 - Built with the framework 0.0.10: the platform's pages run the framework a new project's tile
