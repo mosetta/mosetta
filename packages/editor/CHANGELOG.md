@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.32
+
+- Built with the framework 0.0.12, whose `@mosetta/react` ships the guide to writing tiles — a new
+  project's tile palette starts on it.
+
 ## 0.0.31
 
 - Built with the framework 0.0.11: a block of a project's own tile palette, placed on a page, loads

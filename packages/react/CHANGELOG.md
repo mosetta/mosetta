@@ -1,5 +1,20 @@
 # @mosetta/react
 
+## 0.0.12
+
+### Patch Changes
+
+- `@mosetta/react` ships AUTHORING.md: what a tile is made of and the rules it lives by — sides,
+  settings and their schema, children and slots, styling, the editor side, server actions with their
+  access, inputs and secrets, and what a project's tile palette on a platform may hold. A catalog entry
+  (`@mosetta/content`) may name the public base of its tile host, for a block of a host other than the
+  site's primary.
+  - @mosetta/server@0.0.12
+  - @mosetta/core@0.0.12
+  - @mosetta/di@0.0.12
+  - @mosetta/runtime@0.0.12
+  - @mosetta/server-action@0.0.12
+
 ## 0.0.11
 
 ### Patch Changes

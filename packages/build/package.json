@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/build",
-  "version": "0.0.11",
+  "version": "0.0.12",
   "license": "MIT",
   "description": "The core of the tile forge: builds a tile palette — its tile side artifacts, their dependency closure, the tile host descriptor. Environment-agnostic — the file system and the bundling engine are supplied from outside.",
   "type": "module",
