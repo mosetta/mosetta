@@ -21,6 +21,8 @@ const DAYJS = '_ns_package_t_package_n_dayjs_v_1_0_0';
 const ZUSTAND = '_ns_package_t_package_n_zustand_v_4_0_0';
 // a package of the host's: a block of shop (a palette built over the host) imports it
 const JSX = '_ns_package_t_package_n_react_jsx-runtime_v_19_2_0';
+// a block of shop the page's slice does not name (placed in the editor), first asked of the host
+const PLACED = '_ns_shop_t_component_n_banner_v_0_0_1';
 const SHOP = 'https://cdn-shop.example/';
 const HOST = 'https://host.example/site/';
 
@@ -61,12 +63,19 @@ describe('tree loading over several code sources', () => {
     };
     globalThis.location = { href: HOST };
 
-    globalThis.fetch = (u) => { fetchedUrls.push(u); return Promise.resolve({ ok: true, json: () => Promise.resolve([]) }); };
+    // the placed block's descriptor lies with shop alone
+    globalThis.fetch = (u) => {
+      fetchedUrls.push(u);
+      const missing = String(u).includes(PLACED) && !String(u).startsWith(SHOP);
+      return Promise.resolve({ ok: !missing, json: () => Promise.resolve({ id: PLACED, dependencies: [] }) });
+    };
 
     globalThis.System = {
       resolve(id) { return `ORIG:${id}`; },
       import(url) {
         importedUrls.push(url);
+        // the placed block is no module where it does not lie
+        if (url.includes(PLACED) && !url.startsWith(SHOP)) return Promise.reject(new Error('404'));
         return Promise.resolve({ default: { Component() {} } }); // namespace stub: grains DEFAULT-export
       },
     };
@@ -123,6 +132,17 @@ describe('tree loading over several code sources', () => {
       globalThis.System.resolve('_ns_package_t_package_n_zustand_v_3_0_0', helloParent),
       'a singleton aligned to a version only shop has: shop, even from a host block',
     ).toBe(`${SHOP}modules/${ZUSTAND}/${ZUSTAND}.js`);
+  });
+
+  it('a block the slice does not name is found at the tile host that has it — a failure asked elsewhere is tried again', async () => {
+    const asked = await boot.holder.loadModule(PLACED, HOST);
+    expect(asked.error, 'not at the host it was asked of — found at shop').toBeUndefined();
+    expect(importedUrls.filter((u) => u.includes(PLACED))).toEqual([`${SHOP}modules/${PLACED}/${PLACED}.js`]);
+    expect(fetchedUrls.filter((u) => String(u).includes(PLACED)), 'the host first, then shop').toEqual([
+      `${HOST}modules/${PLACED}/${PLACED}.json`,
+      `${SHOP}modules/${PLACED}/${PLACED}.json`,
+    ]);
+    expect(boot.holder.getModule(PLACED)?.module, 'handed over').toBeTruthy();
   });
 
   it('start() returns the mount contract: { rootEl, tree, holder }; holder wired', () => {
