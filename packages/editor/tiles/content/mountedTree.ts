@@ -42,8 +42,8 @@ const fallbackOf = (tree: IBlueprintNode): string | null => {
   return typeof named === 'string' ? named : null;
 };
 
-export async function loadModule(holder: ITilesHolder, reference: string) {
-  const loaded = holder.loadModule ? await holder.loadModule(reference) : holder.getModule(reference);
+export async function loadModule(holder: ITilesHolder, reference: string, base?: string) {
+  const loaded = holder.loadModule ? await holder.loadModule(reference, base) : holder.getModule(reference);
   return loaded?.error ? undefined : loaded;
 }
 

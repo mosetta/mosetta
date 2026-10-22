@@ -343,6 +343,7 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
     previewTimer.current = setTimeout(() => setPreview({
       reference: component.id,
       hasEditor: component.hasEditor,
+      ...(component.base ? { base: component.base } : {}),
       libraryRoot: libraryRootOf(component),
       anchor: { top, left, right },
     }), PREVIEW_DELAY_MS);
@@ -357,8 +358,9 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
       session.insertNode(item.key, {});
       return;
     }
+    // a block of a project's tile palette loads from that palette's host
     const loaded: { module?: unknown } | undefined = holder.loadModule
-      ? await holder.loadModule(item.key)
+      ? await holder.loadModule(item.key, item.component?.base)
       : holder.getModule(item.key);
     const mod = loaded?.module as IComponentModuleShape | undefined;
     session.insertNode(item.key, mod?.defaultSettings ? mod.defaultSettings() : {});

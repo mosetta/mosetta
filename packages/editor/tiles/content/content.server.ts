@@ -115,6 +115,12 @@ class CatalogService {
     return typeof file === 'string' && file && base ? `${base.publicBase}modules/${entity.id}/${file}` : undefined;
   }
 
+  /** the public base of an entity's tile host when it is not the primary — where a page loads it from */
+  private baseOf(entity: IModuleDescriptor): string | undefined {
+    const key = (entity as { provider?: string }).provider;
+    return key ? this.hosts.find((h) => h.key === key)?.publicBase : undefined;
+  }
+
   /** palette entries: requested types (default: components), each paired with its editor facet */
   async entries(types?: string[]): Promise<ICatalogEntry[]> {
     const all = await this.descriptors();
@@ -124,7 +130,8 @@ class CatalogService {
       .filter((d) => wanted.has(d.reference.type))
       .map((d) => {
         const iconUrl = this.fileUrl(d, (d as { icon?: unknown }).icon);
-        return { ...d, hasEditor: editors.has(facetKey(d)), ...(iconUrl ? { iconUrl } : {}) };
+        const base = this.baseOf(d);
+        return { ...d, hasEditor: editors.has(facetKey(d)), ...(iconUrl ? { iconUrl } : {}), ...(base ? { base } : {}) };
       });
   }
 

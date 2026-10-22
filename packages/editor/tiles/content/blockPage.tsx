@@ -52,8 +52,8 @@ function useBlockFacets(component: ICatalogEntry): TFacets {
     void (async () => {
       try {
         const [editor, block] = await Promise.all([
-          component.hasEditor ? loadModule(holder, editorReferenceOf(component.id)) : Promise.resolve(undefined),
-          loadModule(holder, component.id),
+          component.hasEditor ? loadModule(holder, editorReferenceOf(component.id), component.base) : Promise.resolve(undefined),
+          loadModule(holder, component.id, component.base),
         ]);
         const defaults = (block?.module as IComponentFacet | undefined)?.defaultSettings?.() ?? {};
         const facet = editor?.module as IEditorFacet | undefined;

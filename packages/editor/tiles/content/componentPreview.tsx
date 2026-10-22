@@ -49,6 +49,8 @@ export interface IPreviewTarget {
   readonly reference: string;
   /** from the catalog: no editor facet, no declaration — nothing to load and nothing to ask */
   readonly hasEditor: boolean;
+  /** where the block's tile host keeps its tiles, when it is not the site's primary */
+  readonly base?: string;
   /** a root module of the block's OWN library, when it ships one (catalog `isRoot`) */
   readonly libraryRoot?: string;
   /** the hovered row, in window coordinates */
@@ -123,8 +125,8 @@ export function usePreviewPlan(target: IPreviewTarget | null, self: { namespace:
     void (async () => {
       try {
         const [editor, component] = await Promise.all([
-          loadModule(holder, editorReferenceOf(target.reference)),
-          loadModule(holder, target.reference),
+          loadModule(holder, editorReferenceOf(target.reference), target.base),
+          loadModule(holder, target.reference, target.base),
         ]);
         const loaded = editor?.module as IEditorFacet | undefined;
         // the facet's own blocks at the facet's own version — the preview was written at some earlier one
