@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.31
+
+- Built with the framework 0.0.11: a block of a project's own tile palette, placed on a page, loads
+  from its palette wherever the workbench asks for it — the picker, the settings, the tree.
+
 ## 0.0.30
 
 - A block of a project's own tile palette is placed with its default settings, and its page and
