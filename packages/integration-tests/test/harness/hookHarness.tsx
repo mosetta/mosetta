@@ -18,6 +18,8 @@ import {
   ServerActionToken,
 } from '@mosetta/server-action/core';
 import { SERVER_DATA_MANAGER, SSR_ACTION_RECORDER_TOKEN, ServerDataManager } from '@mosetta/server-action/client';
+import { DefaultPageManager, PAGE_MANAGER_TOKEN } from '@mosetta/runtime/client';
+import type { IBlueprint } from '@mosetta/core';
 
 // ---- fake transport: every call is recorded and resolved manually by the scenario ----
 // Abort semantics under test control: the fake only MARKS the signal (like a server that keeps
@@ -31,7 +33,7 @@ interface IPendingCall {
 }
 
 export class FakeExecutor {
-  readonly calls: Array<{ fullId: string; actionName: string; input: unknown; signal?: AbortSignal }> = [];
+  readonly calls: Array<{ fullId: string; actionName: string; input: unknown; signal?: AbortSignal; origin?: string | null }> = [];
 
   private readonly pending: IPendingCall[] = [];
 
@@ -41,6 +43,7 @@ export class FakeExecutor {
       actionName: options.request.actionName,
       input: options.request.input,
       signal: options.signal,
+      origin: options.request.origin,
     });
     return new Promise((resolve, reject) => {
       this.pending.push({
@@ -144,6 +147,50 @@ async function until(what: string, cond: () => boolean, timeoutMs = 3000): Promi
     if (Date.now() - startedAt > timeoutMs) throw new Error(`TIMEOUT waiting for: ${what}`);
     await new Promise((r) => setTimeout(r, 10));
   }
+}
+
+/**
+ * 9) Where a call comes from: the node on the page shown, for the host to read the block's
+ * settings itself — a query asks per block (two blocks, one input: two questions), a mutation
+ * says the page shown when it starts.
+ */
+async function origins(log: (line: string) => void): Promise<void> {
+  const fake = new FakeExecutor();
+  const di = new DiContainer();
+  di.registerServices(ServerDataManager);
+  di.registerValueOfToken(SERVER_ACTION_EXECUTOR_TOKEN, fake);
+  di.registerValueOfToken(EXECUTION_ENV_TOKEN, 'browser');
+  di.registerValueOfToken(SSR_ACTION_RECORDER_TOKEN, null);
+  const pages = new DefaultPageManager({ id: 'root', reference: 'r', children: [], origin: 'page=home' } as unknown as IBlueprint);
+  di.registerValueOfToken(PAGE_MANAGER_TOKEN, pages);
+  for (const id of ['form', 'other']) {
+    nodeStatesOf(di).set(id, { node: { id, reference: tileScopeClass(REFERENCE), children: [] }, ssrRendered: false, children: [] });
+  }
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  root.render(
+    <ProvideDi di={di}>
+      <ProvideNode value={{ id: 'form' }}>
+        <Echo q="o"
+              id="o1" />
+        <Bump />
+      </ProvideNode>
+      <ProvideNode value={{ id: 'other' }}>
+        <Echo q="o"
+              id="o2" />
+      </ProvideNode>
+    </ProvideDi>,
+  );
+  await until('both blocks ask', () => fake.countFor('echo#{"q":"o"}') === 2);
+  check(JSON.stringify(fake.calls.map((c) => c.origin).sort()) === JSON.stringify(['page=home&node=form', 'page=home&node=other']), `each block asks from its own node (got ${JSON.stringify(fake.calls.map((c) => c.origin))})`);
+  pages.setCurrentPage({ id: 'root', reference: 'r', children: [], origin: 'page=about' } as unknown as IBlueprint);
+  host.querySelector('[data-id="bump"]')!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await until('the mutation starts', () => fake.calls.some((c) => c.actionName === 'bump'));
+  check(fake.calls.find((c) => c.actionName === 'bump')?.origin === 'page=about&node=form', 'a mutation says the page shown when it starts');
+  log('✅ origin: a call says its block — per node, the page shown');
+  root.unmount();
+  host.remove();
 }
 
 export async function run(log: (line: string) => void): Promise<void> {
@@ -294,4 +341,6 @@ export async function run(log: (line: string) => void): Promise<void> {
 
   root.unmount();
   host.remove();
+  await origins(log);
 }
+

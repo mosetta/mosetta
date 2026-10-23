@@ -91,6 +91,9 @@ export const ProvideNode = NodeContext.Provide;
 
 export const useNode = NodeContext.use;
 
+/** the node a component renders in, or null outside a page's tree (a hosted mount, a tool) */
+export const useNodeOptional = NodeContext.useOptional;
+
 function useNodeState(): INodeState {
   const { id } = useNode();
   const di = useDi(DI_CONTAINER_TOKEN);

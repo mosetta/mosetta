@@ -3,14 +3,17 @@ import { parseStoreConnectors } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import { z, ZodType } from 'zod';
 import {
+  BLOCK_HEADER,
+  BLOCK_TOKEN,
   CALLER_TOKEN,
   IDENTITY_HEADER,
   JsonServerSerializer,
+  parseBlock,
   parseCaller,
   ServerActionToken,
   ServerSerializer,
 } from '../core/core';
-import type { ICaller } from '../core/core';
+import type { IBlock, ICaller } from '../core/core';
 
 // re-export the DI essentials a coder needs — so a server module imports everything from
 // `@mosetta/server-action/server` (not the legacy @mosetta/di directly).
@@ -86,6 +89,12 @@ export interface ICreateSchema {
 
 export interface IServerActionPayload<TIn> {
   input: TIn;
+  /**
+   * the block the call came from, as the HOST read it from the page — its settings to trust (the
+   * hours a booking form offers), where the input is only what the browser sent; null — the call
+   * came from no page, or the host found no such block
+   */
+  block: IBlock | null;
 }
 
 /** what an action's `authorize` decides by */
@@ -96,6 +105,8 @@ export interface IServerActionAccess<TIn> {
   caller: ICaller | null;
   /** the request the action answers (its body already read into `input`) */
   request: Request;
+  /** the block the call came from, as the host read it from the page — or null */
+  block: IBlock | null;
 }
 
 export abstract class ServerAction<TIn, TOut> {
@@ -190,6 +201,9 @@ export function defineServerSide({ services }: IServerSideDefinition): IServerSi
         // the caller: what the trust boundary vouches for, in its words (null — nobody)
         const caller = parseCaller(request.headers.get(IDENTITY_HEADER));
         di.registerValueOfToken(CALLER_TOKEN, caller);
+        // the calling block: what the host read from the page (null — none it could vouch for)
+        const block = parseBlock(request.headers.get(BLOCK_HEADER));
+        di.registerValueOfToken(BLOCK_TOKEN, block);
         di.registerValueOfToken(SECRETS_TOKEN, secretsOf(env?.SECRETS));
         di.registerValueOfToken(REQUEST_TOKEN, request);
 
@@ -209,14 +223,14 @@ export function defineServerSide({ services }: IServerSideDefinition): IServerSi
         }
 
         // the action decides who may call it — before it runs, by the valid input and the caller
-        if (!(await action.authorize({ input: validation.data as unknown, caller, request }))) {
+        if (!(await action.authorize({ input: validation.data as unknown, caller, request, block }))) {
           return caller
             ? json({ error: { code: 'SERVER_ACTION_FORBIDDEN', actionName } }, 403)
             : json({ error: { code: 'SERVER_ACTION_UNAUTHORIZED', actionName } }, 401);
         }
 
         // the action's TOut is erased at this generic call site — pin to unknown for the serializer
-        const output = (await action.action({ input: validation.data as unknown })) as unknown;
+        const output = (await action.action({ input: validation.data as unknown, block })) as unknown;
         const serialized = await serializer.serializeIntoString(output as object);
         return new Response(serialized.content, {
           status: 200,
@@ -232,5 +246,5 @@ export function defineServerSide({ services }: IServerSideDefinition): IServerSi
   };
 }
 
-export { CALLER_TOKEN, IDENTITY_HEADER, parseCaller } from '../core/core';
-export type { ICaller } from '../core/core';
+export { BLOCK_TOKEN, CALLER_TOKEN, IDENTITY_HEADER, parseCaller } from '../core/core';
+export type { IBlock, ICaller } from '../core/core';

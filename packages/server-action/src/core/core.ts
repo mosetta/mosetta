@@ -49,6 +49,68 @@ export function parseCaller(header: string | null | undefined): ICaller | null {
 
 export const CALLER_TOKEN = new SingleDiToken<ICaller | null>('CALLER_TOKEN');
 
+// THE CALLING BLOCK. A block's action may trust what the block is set to on its page — the
+// working hours a booking form offers, the address a contact form writes to — only when the HOST
+// read it from the published page, never when the browser sent it. The browser says WHERE the call
+// comes from (BLOCK_ORIGIN_HEADER: `page=<name>&node=<id>`, `preview=<token>&node=<id>` in a draft's
+// preview); the host finds that node on the page as published — the page's live revision, or the
+// draft for a caller the host lets read drafts (DRAFT_ACCESS_HEADER) — and hands the action what it
+// found (BLOCK_HEADER, stripped from every incoming request like the identity). A call from no page,
+// or from a node the host cannot find, has no block.
+export const BLOCK_ORIGIN_HEADER = 'x-mosetta-block-origin';
+export const BLOCK_HEADER = 'x-mosetta-block';
+// the host's word that this call may read the site's drafts (its editors may): set by the host,
+// stripped from every incoming request
+export const DRAFT_ACCESS_HEADER = 'x-mosetta-draft-access';
+
+/** the block an action was called from, as the host read it from the page */
+export interface IBlock {
+  /** the page's name (a draft's page for a draft) */
+  readonly page: string;
+  /** the node's id on the page (`<prefab node>/<inner>` inside a prefab) */
+  readonly node: string;
+  /** the node's tile — a tile of the action's own palette, not always the action's own tile */
+  readonly reference: string;
+  /** the node's settings as stored: translation references stay references */
+  readonly settings: Readonly<Record<string, unknown>>;
+  /** read from a draft (an editor's preview), not from the page as published */
+  readonly draft: boolean;
+}
+
+export const BLOCK_TOKEN = new SingleDiToken<IBlock | null>('BLOCK_TOKEN');
+
+/** where a call comes from, as the browser says it: the page's origin and the node */
+export function blockOrigin(pageOrigin: string | null | undefined, node: string | null | undefined): string | null {
+  return pageOrigin && node ? `${pageOrigin}&${new URLSearchParams({ node }).toString()}` : null;
+}
+
+const toBase64Url = (text: string): string => {
+  let binary = '';
+  for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+
+const fromBase64Url = (value: string): string => {
+  const binary = atob(value.replace(/-/g, '+').replace(/_/g, '/'));
+  return new TextDecoder().decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
+};
+
+/** the block as its header carries it: JSON, base64url — settings hold any language's words */
+export const encodeBlock = (block: IBlock): string => toBase64Url(JSON.stringify(block));
+
+/** the header's block, or null: absent or not one */
+export function parseBlock(header: string | null | undefined): IBlock | null {
+  if (!header) return null;
+  try {
+    const raw = JSON.parse(fromBase64Url(header)) as Partial<IBlock> | null;
+    if (!raw || typeof raw.page !== 'string' || typeof raw.node !== 'string' || typeof raw.reference !== 'string') return null;
+    const settings = raw.settings && typeof raw.settings === 'object' && !Array.isArray(raw.settings) ? raw.settings : {};
+    return { page: raw.page, node: raw.node, reference: raw.reference, settings, draft: raw.draft === true };
+  } catch {
+    return null;
+  }
+}
+
 // ---- canonical naming ----
 // MUST agree with cli/runtime/naming.js (the build-side single source of truth for artifact ids) —
 // the CLI runtime is plain dependency-free JS bundled into bootstrap, so the encoder is duplicated
@@ -70,6 +132,8 @@ export interface IServerActionRequest {
   readonly fullId: string;
   readonly actionName: string;
   readonly input: unknown;
+  /** where the call comes from — the page and the node (blockOrigin) — absent outside a page */
+  readonly origin?: string | null;
 }
 
 // The error shape ON THE WIRE — exactly what the isolate glue returns ({ error: { code, ... } });

@@ -4,6 +4,7 @@
 // it is not a server outcome — the manager initiated it and discards the whole try.
 import { DiInject, DiService } from '@mosetta/di';
 import {
+  BLOCK_ORIGIN_HEADER,
   CLIENT_SERIALIZER_TOKEN,
   ClientSerializer,
   IExecuteServerActionOptions,
@@ -43,7 +44,11 @@ export class FetchServerActionExecutor extends ServerActionExecutor {
       const response = await this.fetchImpl(this.route(request.fullId, request.actionName), {
         method: 'POST',
         body: body.content,
-        headers: body.contentType ? { 'content-type': body.contentType } : {},
+        headers: {
+          ...(body.contentType ? { 'content-type': body.contentType } : {}),
+          // where the call comes from: the host reads the block's settings there itself
+          ...(request.origin ? { [BLOCK_ORIGIN_HEADER]: request.origin } : {}),
+        },
         signal: options.signal,
       });
 

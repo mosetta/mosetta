@@ -23,10 +23,10 @@ describe('server-action E2E through workerd (stage 3/4)', () => {
   let dir = '';
   let child = null;
 
-  function post(route, body) {
+  function post(route, body, headers = {}) {
     return fetch(`http://127.0.0.1:${port}/api/server-action/${route}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body),
     });
   }
@@ -69,7 +69,21 @@ describe('server-action E2E through workerd (stage 3/4)', () => {
     expect((await noAction.json()).error.code, 'action-not-found surfaced').toBe('SERVER_ACTION_NOT_FOUND');
   });
 
-  // 4) unknown module → 404 (private monolith not found; the THIN RUNNER answers "can't serve"
+  // 4) the calling block: the runner reads the node off the page itself — the browser only says
+  // where the call comes from; a block forged from outside never reaches the action
+  it('hands the action the block it is called from, read off the page by the runner', async () => {
+    const whence = async (headers) => (await (await post(`${FULL}/whence`, {}, headers)).json()).block;
+    expect(await whence({ 'x-mosetta-block-origin': 'page=home&node=form' })).toEqual({
+      page: 'home', node: 'form', reference: '_ns_sa_t_component_n_echo_v_0_0_1', settings: { greeting: 'Здравствуйте', hours: ['10:00'] }, draft: false,
+    });
+    const forged = btoa(JSON.stringify({ page: 'home', node: 'form', reference: 'x', settings: { hours: ['03:00'] }, draft: false }));
+    expect(await whence({ 'x-mosetta-block': forged }), 'a block from outside is nobody\'s word').toBeNull();
+    expect(await whence({ 'x-mosetta-block-origin': 'page=home&node=older' }), 'another release\'s block').toBeNull();
+    expect(await whence({ 'x-mosetta-block-origin': 'preview=home.d00dfeed-0001&node=fresh', 'x-mosetta-draft-access': '1' }), 'a draft, with the host\'s leave')
+      .toMatchObject({ node: 'fresh', settings: { greeting: 'draft' }, draft: true });
+  });
+
+  // 5) unknown module → 404 (private monolith not found; the THIN RUNNER answers "can't serve"
   // generically — it fetches whatever artifact the verdict names)
   it('answers 404 ARTIFACT_NOT_FOUND for an unknown module', async () => {
     const noMod = await post('_ns_sa_t_server_n_missing_v_0_0_1/echo', { text: 'x' });

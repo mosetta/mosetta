@@ -171,6 +171,35 @@ const booking = useServerAction({ token: bookToken, start: EServerActionStart.ST
   never in the code or the environment. The server side of a tile is named like its component
   (`booking.server.ts` beside `booking.component.tsx`).
 
+### The block a call comes from
+
+The input is whatever the browser sent — anybody can send anything. What the site's author set on
+the block (the hours a booking form offers, the address a contact form writes to) is given to the
+action separately, read by the host from the page itself: `block` beside `input`, in `action` and in
+`authorize`.
+
+```ts
+async action({ input, block }: IServerActionPayload<IBookingInput>) {
+  const hours = (block?.settings.hours ?? []) as string[];
+  if (!hours.includes(input.slot)) return { ok: false }; // not a time this form offers
+  // … write the booking
+  return { ok: true };
+}
+```
+
+- `block` is `{ page, node, reference, settings, draft }`: the page's name, the block's id on it, the
+  block's tile, its settings as stored, and whether it was read from a draft. A translated text in
+  the settings stays a reference (`{ $ref: … }`), as the page stores it.
+- The component side does nothing for it: `useServerAction` says which block on which page calls.
+  The host finds that block on the page as published; in a draft's preview, in the draft — for the
+  site's editors only, everybody else gets the published page.
+- `block` is `null` when the call comes from no page, when the block is not on the page as published
+  (a stale tab, a new block not published yet), or when it is not a tile of this palette at the
+  action's own version. An action that needs the block's settings refuses then: never fall back to
+  something the input says.
+- Inside a prefab, the block's id is `<prefab's id on the page>/<id in the prefab>` and its settings
+  are as rendered, the instance's fields filled. A block inside a library's prefab is not read.
+
 ## Rules of a project's palette on the platform
 
 - Its brand is the project's own; it holds the project's tiles (and the packages they import), every

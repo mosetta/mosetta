@@ -196,6 +196,14 @@ function tileHostBasesOf(providers: readonly ITileHostSnapshot[], catalog: TTile
 /** the envelope's `providers` table — only when the site has a source past the host */
 const providersOf = (tileHostBases: Readonly<Record<string, string>>): { providers?: Readonly<Record<string, string>> } => (Object.keys(tileHostBases).length ? { providers: tileHostBases } : {});
 
+/**
+ * Where a page's blocks call their actions from, as they tell the host (server-action core:
+ * blockOrigin, BLOCK_ORIGIN_HEADER) — the page by its name, or a draft's preview by its token;
+ * the host reads the calling block's settings there itself.
+ */
+const pageOrigin = (name: string): string => new URLSearchParams({ page: name }).toString();
+const previewOrigin = (token: string): string => new URLSearchParams({ preview: token }).toString();
+
 const DEP_PREFIX = '_ns_package_t_package_n_';
 const HOLDER = '__mosettaModules__';
 
@@ -554,7 +562,7 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
       // A LIVE page rendered — the html, or its document (ADR-0051): `link` links the page's
       // closure and answers its root's app (a page's isolate links once, the site links more)
       /** `partial` — the closure is linked without modules the isolate could not get */
-      const renderLive = async (view: IAlignedPage<IBlueprint>, languages: ILanguages, link: (ids: readonly string[]) => Promise<ILinkedClosure>, partial = false): Promise<Response> => {
+      const renderLive = async (view: IAlignedPage<IBlueprint>, languages: ILanguages, link: (ids: readonly string[]) => Promise<ILinkedClosure>, partial = false, origin: string | null = null): Promise<Response> => {
         const page = view.doc;
         const { boot, slice } = bootOf(view);
         const url = new URL(request.url);
@@ -571,7 +579,7 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
           preview: false,
         });
         const shellOf = (ssrRendered: boolean): IShellOptions => ({
-          envelope: { ...page, meta, route, hostBase: base, ...providersOf(tileHostBases), ssrRendered, catalog: slice },
+          envelope: { ...page, meta, route, hostBase: base, ...providersOf(tileHostBases), ssrRendered, catalog: slice, ...(origin ? { origin } : {}) },
           preview: false,
           seo,
           boot,
@@ -665,12 +673,12 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
       };
 
       /** a preview rendered: `link` links its closure (the app of its root), or the shell alone */
-      const renderPreview = async (preview: { view: IAlignedPage<IBlueprint>; route: IRouteMatch; languages: ILanguages }, link: ((ids: readonly string[]) => Promise<ILinkedClosure>) | null): Promise<Response> => {
-        const { view, route, languages } = preview;
+      const renderPreview = async (preview: { view: IAlignedPage<IBlueprint>; route: IRouteMatch; languages: ILanguages; origin?: string | null }, link: ((ids: readonly string[]) => Promise<ILinkedClosure>) | null): Promise<Response> => {
+        const { view, route, languages, origin } = preview;
         const doc = view.doc;
         const { boot: previewBoot, slice: previewSlice } = bootOf(view); // the DOC is per-request
         const previewShell = (ssrRendered: boolean): IShellOptions => ({
-          envelope: { ...doc, meta: metaInLanguage((doc as { meta?: IPageMeta }).meta, route.lang ?? languages.defaultLanguage), route, hostBase: base, ...providersOf(tileHostBases), ssrRendered, catalog: previewSlice },
+          envelope: { ...doc, meta: metaInLanguage((doc as { meta?: IPageMeta }).meta, route.lang ?? languages.defaultLanguage), route, hostBase: base, ...providersOf(tileHostBases), ssrRendered, catalog: previewSlice, ...(origin ? { origin } : {}) },
           preview: true, boot: previewBoot, app: null,
           seo: seoHeadTags({ publicOrigin: '', pathname: '/', lang: '', languages, meta: undefined, preview: true }),
         });
@@ -746,7 +754,8 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
           if (handOver) return handOver;
           const link = linkOrAsk(view);
           if (link instanceof Response) return link;
-          return renderPreview({ view, route: preview.route, languages: preview.languages }, link);
+          const token = new URL(request.url).searchParams.get('previewToken');
+          return renderPreview({ view, route: preview.route, languages: preview.languages, origin: token ? previewOrigin(token) : null }, link);
         }
 
         // the content's generation, as the runner read it for this request: the same one keeps
@@ -794,7 +803,7 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
         if (handOver) return handOver;
         const link = linkOrAsk(view);
         if (link instanceof Response) return link;
-        return renderLive(view, languages, link, partial);
+        return renderLive(view, languages, link, partial, pageOrigin(resolved.route.name));
       }
 
       // live page: the doc is an isolate-level constant (env), the collection version keys the cacheId

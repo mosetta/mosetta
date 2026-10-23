@@ -35,13 +35,17 @@ export default defineServerSide({ services: [GreetAction] });
 The component side calls it with `useServerAction` from `@mosetta/react/server-action`; during
 server rendering the same call runs on the server, so the page arrives with the data in it.
 
+Beside the input, an action gets the block it is called from — `block: { page, node, reference,
+settings, draft }`, or `null`. The browser only says which block on which page calls; the host reads
+that block from the page itself, so its settings are the site author's, never the caller's.
+
 ## Entry points
 
 | Entry | What it holds |
 |---|---|
-| `@mosetta/server-action/server` | `defineServerSide`, `ServerAction`, `DiServerAction`, `DiInject`; what an action may ask for: the caller, the request, the project's secrets by name (`SECRETS_TOKEN`), its stores (`PROVIDERS_TOKEN`), the site's tile hosts (`TILE_HOSTS_TOKEN`) |
+| `@mosetta/server-action/server` | `defineServerSide`, `ServerAction`, `DiServerAction`, `DiInject`; what an action may ask for: the caller, the calling block (`BLOCK_TOKEN`), the request, the project's secrets by name (`SECRETS_TOKEN`), its stores (`PROVIDERS_TOKEN`), the site's tile hosts (`TILE_HOSTS_TOKEN`) |
 | `@mosetta/server-action/client` | the browser's call of an action |
-| `@mosetta/server-action/core` | `ServerActionToken` (shared by the server and the component side), serialization, the caller as the host vouches for it |
+| `@mosetta/server-action/core` | `ServerActionToken` (shared by the server and the component side), serialization, the caller and the calling block as the host vouches for them |
 
 An action runs in an isolated line of the factory: its privileges are handed in, never assumed —
 no store key and no secret value sits in its environment.

@@ -38,6 +38,8 @@ export interface ICreateManualOptions {
   readonly actionName: string;
   readonly invalidates: readonly string[];
   readonly customSerializer?: ClientSerializer;
+  /** where each call comes from (blockOrigin), read when it starts — a mounted block can change pages */
+  readonly originOf?: () => string | null;
 }
 
 /** the hook-facing subscription surface — same shape for query entries and manual handles */
@@ -192,7 +194,7 @@ export class ServerDataManager {
 
   /** a per-hook mutation handle (START_MANUAL): never cached, never aborted (the write is already
    *  on the server; killing the .then would silently lose `invalidate`), input arrives at start(input) */
-  createManual<TIn, TOut>({ fullId, actionName, invalidates, customSerializer }: ICreateManualOptions): IServerDataHandle<TOut, TIn> {
+  createManual<TIn, TOut>({ fullId, actionName, invalidates, customSerializer, originOf }: ICreateManualOptions): IServerDataHandle<TOut, TIn> {
     const listeners = new Set<() => void>();
     const notify = () => {
       for (const listener of listeners) listener(); 
@@ -200,7 +202,8 @@ export class ServerDataManager {
 
     let current: ServerData<TOut, TIn>;
     const start: IManualStart<TIn> = (input) => {
-      const request: IServerActionRequest = { fullId, actionName, input };
+      const origin = originOf?.() ?? null;
+      const request: IServerActionRequest = { fullId, actionName, input, ...(origin ? { origin } : {}) };
       const promise = this.executor
         .executeServerAction<TOut>({ request, requestHash: `${fullId}/${actionName}#manual`, customSerializer })
         .then((result) => {

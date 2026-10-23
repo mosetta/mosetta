@@ -19,8 +19,10 @@
 // conditional hooks (branches are value-level), no module-level shared state. Opt-in suspense throws
 // the waiter promise — the legacy protocol both runtimes (and preact's renderToStringAsync) support.
 import { useCallback, useState, useSyncExternalStore } from 'react';
-import { useComponent } from '@mosetta/react';
+import { useComponent, useDiOptional, useNodeOptional } from '@mosetta/react';
 import { useDi } from '@mosetta/react';
+import { PAGE_MANAGER_TOKEN } from '@mosetta/runtime/client';
+import { blockOrigin } from '@mosetta/server-action/core';
 import {
   EServerActionStart,
   EXECUTION_ENV_TOKEN,
@@ -82,6 +84,13 @@ export function useServerAction<TIn extends {}, TOut>(
   ensureServerActionClient(di);
   const manager = useDi(SERVER_DATA_MANAGER);
   const { reference } = useComponent();
+  // where the call comes from — this node on the page shown now — for the host to read the
+  // block's settings itself (core.ts BLOCK_ORIGIN_HEADER); none outside a page. Asked again at
+  // every mutation: a block a move onto another page keeps is that page's block from then on
+  const pages = useDiOptional(PAGE_MANAGER_TOKEN);
+  const nodeId = useNodeOptional()?.id;
+  const originNow = (): string | null => blockOrigin(pages ? (pages.getCurrentPage() as { origin?: string }).origin : null, nodeId);
+  const origin = originNow();
 
   const env = useDi(EXECUTION_ENV_TOKEN);
   const recorder = useDi(SSR_ACTION_RECORDER_TOKEN);
@@ -116,18 +125,21 @@ export function useServerAction<TIn extends {}, TOut>(
         actionName: token.actionName,
         invalidates: mergeTags(token.invalidates, options.invalidates),
         customSerializer: token.customSerializer,
+        originOf: originNow,
       });
     }
     return null;
   });
 
-  const key = localHandle ? null : `${fullId}/${token.actionName}#${stableStringify(options.input)}`;
+  // two blocks of one tile asking with one input are two questions: the host answers each by its
+  // own block's settings
+  const key = localHandle ? null : `${fullId}/${token.actionName}#${stableStringify(options.input)}${origin ? `@${origin}` : ''}`;
   if (key !== null) {
     // render-phase, but idempotent by key (start-on-first-read); a new input → a new key → a new query
     manager.ensureQuery({
       key,
       tags: mergeTags(token.tags, options.tags),
-      request: { fullId, actionName: token.actionName, input: options.input },
+      request: { fullId, actionName: token.actionName, input: options.input, ...(origin ? { origin } : {}) },
       customSerializer: token.customSerializer,
     });
     // the head channel's counter waits for this query from the SAME render that started it

@@ -133,6 +133,12 @@ export async function startStaticProvider({ root, port, contentRoot, fileSystem,
         const doc = readJson(path.join(sourceRoot, 'pages', version[1], 'versions', `${version[2]}.json`));
         return doc ? send(200, { 'Content-Type': CTYPES['.json'] }, JSON.stringify(doc)) : send(404, { 'Content-Type': 'text/plain' }, 'NoSuchKey');
       }
+      // a page's record (its live revision) and its drafts, by their source keys
+      const own = /^pages\/([a-z][A-Za-z0-9]*)\/(page\.json|drafts\/[a-z0-9][a-z0-9-]{5,63}\.json)$/.exec(rest);
+      if (own) {
+        const doc = readJson(path.join(sourceRoot, 'pages', own[1], ...own[2].split('/')));
+        return doc ? send(200, { 'Content-Type': CTYPES['.json'] }, JSON.stringify(doc)) : send(404, { 'Content-Type': 'text/plain' }, 'NoSuchKey');
+      }
       return send(404, { 'Content-Type': 'text/plain' }, 'NoSuchKey');
     }
 

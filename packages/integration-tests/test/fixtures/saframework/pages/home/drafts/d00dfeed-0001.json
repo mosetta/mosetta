@@ -1,0 +1,15 @@
+{
+  "id": "root",
+  "reference": "_ns_sa_t_component_n_root_v_0_0_1",
+  "pattern": "/",
+  "children": [
+    {
+      "id": "fresh",
+      "reference": "_ns_sa_t_component_n_echo_v_0_0_1",
+      "settings": {
+        "greeting": "draft"
+      },
+      "children": []
+    }
+  ]
+}

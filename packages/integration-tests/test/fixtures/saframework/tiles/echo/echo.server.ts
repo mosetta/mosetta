@@ -5,7 +5,7 @@ import {
   IServerActionPayload,
   ServerAction,
 } from '@mosetta/server-action/server';
-import { echoToken } from './echoCommon';
+import { echoToken, whenceToken } from './echoCommon';
 
 @DiServerAction(echoToken)
 class EchoAction extends ServerAction<{ text: string }, { echoed: string }> {
@@ -22,4 +22,19 @@ class EchoAction extends ServerAction<{ text: string }, { echoed: string }> {
   }
 }
 
-export default defineServerSide({ services: [EchoAction] });
+@DiServerAction(whenceToken)
+class WhenceAction extends ServerAction<{}, { block: IServerActionPayload<{}>['block'] }> {
+  authorize() {
+    return true; // a test fixture: anyone
+  }
+
+  action({ block }: IServerActionPayload<{}>) {
+    return Promise.resolve({ block });
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    return builder.object({});
+  }
+}
+
+export default defineServerSide({ services: [EchoAction, WhenceAction] });

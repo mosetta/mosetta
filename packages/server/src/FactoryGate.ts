@@ -32,7 +32,9 @@ import { versionedUrl } from '@mosetta/runtime/resolver';
 import { ignoredQueryOf } from '@mosetta/content/queryPolicy';
 import { parsePreviewToken, previewDocPath } from './previewToken';
 import { parseTar } from '@mosetta/tar';
-import { SESSION_COOKIE } from '@mosetta/server-action/core';
+import { BLOCK_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, encodeBlock, SESSION_COOKIE } from '@mosetta/server-action/core';
+import type { IBlock } from '@mosetta/server-action/core';
+import { BlockReader } from './blockReader';
 import {
   actionGrantIndexOf,
   tileHostsOf,
@@ -287,17 +289,21 @@ function outward(response: Response): Response {
  * is a key — code that runs in an isolate (a render, a module's server action) could carry it off
  * and act as the visitor anywhere it is good; who the caller is arrives verified in the identity
  * header the trust boundary sets. The project's own cookies pass: they are its business. Nor do
- * the runner's own words to an isolate (a replay, a hand-over) ever come from outside.
+ * the runner's own words to an isolate (a replay, a hand-over, the calling block) ever come from
+ * outside, nor the host's word to the runner on who may read drafts.
  */
 function inwardHeaders(from: Headers): Headers {
   const headers = new Headers(from);
-  for (const own of [RECOMPOSED_HEADER, SITE_ENGINE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSE_HEADER, CONTENT_GENERATION_HEADER]) headers.delete(own);
+  for (const own of [RECOMPOSED_HEADER, SITE_ENGINE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSE_HEADER, CONTENT_GENERATION_HEADER, BLOCK_HEADER, DRAFT_ACCESS_HEADER]) headers.delete(own);
   const kept = (from.get('cookie') ?? '').split(';').map((part) => part.trim())
     .filter((part) => part && part.split('=', 1)[0].trim() !== SESSION_COOKIE);
   if (kept.length) headers.set('cookie', kept.join('; '));
   else headers.delete('cookie');
   return headers;
 }
+
+/** the most the calling block may weigh as a header — settings are a block's words, not its media */
+const BLOCK_WORD_MAX = 48 * 1024;
 
 /** a version tag as Server-Timing shows it: quotes and weak marks off, short */
 const shortTag = (tag: string): string => tag.replace(/W\/|"/g, '').split('+').map((part) => part.slice(0, 10)).join('+');
@@ -427,6 +433,9 @@ export class FactoryGate {
    */
   private readonly engines = new Map<string, string>();
 
+  /** the block a server action is called from, read where the call says it is (its pages' revisions kept) */
+  private readonly blocks = new BlockReader();
+
   constructor(
     private readonly loader: IWorkerLoader | null,
     private readonly defaultOrigin: string,
@@ -552,12 +561,21 @@ export class FactoryGate {
     // the distributions this project disconnected — the platform's Worker says, per request
     const disabled = disabledDistributionsOf(request.headers);
     let iso: ILineInstruction;
+    // the block a server action is called from, as the page holds it — its settings vouched for
+    let block: IBlock | null = null;
     if (action) {
       // a module runs only when the site's catalogs name it, read from the source that holds it
       const snap = await timing.measure('catalog', () => this.tileDescriptorFor(manager, registry, selector, epoch));
       const instruction = actionLineInstruction(url.pathname, registry, disabled, grants.actions, snap);
       if (instruction instanceof Response) return instruction;
       iso = instruction;
+      const from = request.headers.get(BLOCK_ORIGIN_HEADER);
+      const content = from ? manager.pick('content', 'get') : null;
+      if (from && content) {
+        const fullId = url.pathname.slice(ACTION_ROUTE_PREFIX.length).split('/').filter(Boolean)[0];
+        const draftAccess = request.headers.get(DRAFT_ACCESS_HEADER) === '1';
+        block = await timing.measure('block', () => this.blocks.read(from, fullId, (key) => content.get(key), { store: selector, draftAccess, generation }));
+      }
     } else {
       const site = await timing.measure('route', () => this.siteFor(manager, selector, epoch, generation, registry, preview, this.engines.get(address) ?? null, url, disabled));
       if (site instanceof Response) return site;
@@ -569,11 +587,17 @@ export class FactoryGate {
     // the live site is told the content generation this request was read at: it keeps what it
     // read while the generation stays the same (it is named by its code, not by the content)
     const vouched = !action && !preview ? generation : null;
+    let blockWord = block ? encodeBlock(block) : null;
+    if (blockWord && blockWord.length > BLOCK_WORD_MAX) {
+      console.warn(`[mosetta factory gate] the calling block's settings are too large to hand over (${blockWord.length} bytes) — the action is told of no block`);
+      blockWord = null;
+    }
     const replay = (flags: { recomposed?: boolean; engine?: string | null }) => {
       const headers = inwardHeaders(request.headers);
       if (flags.recomposed) headers.set(RECOMPOSED_HEADER, '1');
       if (flags.engine) headers.set(SITE_ENGINE_HEADER, flags.engine);
       if (vouched) headers.set(CONTENT_GENERATION_HEADER, vouched);
+      if (blockWord) headers.set(BLOCK_HEADER, blockWord);
       return new Request(url.toString(), { method: request.method, headers, body });
     };
 

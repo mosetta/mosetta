@@ -9,7 +9,7 @@ import type { IHostContext } from './storeCapability';
 import type { IStoreConnector } from '@mosetta/stores';
 import { MEDIA_PREFIX } from '@mosetta/content/media';
 import { echoTranslator, handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n';
-import { IDENTITY_HEADER } from '@mosetta/server-action/core';
+import { DRAFT_ACCESS_HEADER, IDENTITY_HEADER } from '@mosetta/server-action/core';
 import { handleMediaUpload, MEDIA_UPLOAD_PATH } from './mediaUpload';
 
 /**
@@ -538,10 +538,12 @@ export default {
 
     // everything else is rendering (page routes, server actions). Dev is the trust boundary here,
     // and the one at the machine is the site's developer: vouched for in the platform's words, as
-    // an editor of the project — an incoming identity is replaced, never believed
+    // an editor of the project — an incoming identity is replaced, never believed; as an editor,
+    // their server actions read the blocks of drafts too
     {
       const headers = new Headers(request.headers);
       headers.set(IDENTITY_HEADER, DEV_CALLER);
+      headers.set(DRAFT_ACCESS_HEADER, '1');
       request = new Request(request, { headers });
     }
     if (!worker) {

@@ -42,6 +42,7 @@ describe('the document form of a page', () => {
     expect(doc.route.search, 'the marker is the platform\'s, not the page\'s').toEqual({ tab: '2' });
     expect(doc.meta, 'the page\'s words').toMatchObject({ title: 'Nav A' });
     expect(doc.hostBase, 'the host base, as the html stamps it').toMatch(/^http/);
+    expect(doc.origin, 'where its blocks call their actions from: the page by its name').toMatch(/^page=[A-Za-z]/);
     expect(doc.ssrRendered, 'nothing was rendered').toBe(false);
     expect(doc.catalog['_ns_renderfx_t_component_n_counter_v_0_0_1']?.integrity, 'the slice of the catalog, with content addresses').toMatch(/^sha256-/);
     expect(doc.head.map((t) => t.key), 'the head the protocol writes').toContain('seo:canonical');
