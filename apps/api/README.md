@@ -99,8 +99,9 @@ without signing in; `share_preview` makes one for somebody who does not edit the
 | `read_node` | one block whole, its references resolved |
 | `list_blocks` | blocks, page roots and prefabs the site may place, latest versions only |
 | `create_page` | a new page as its first draft, on the site's page root |
+| `create_prefab` | a new prefab — blocks placed on many pages — as its first draft, with its open fields (what each placement sets for itself) |
 | `create_draft` | a draft of an existing page, from its live (or another published) revision |
-| `edit_draft` | changes a draft by operations on blocks by id (set a setting by path, insert, remove, move, meta, route), all or none; names the `seq` it read and is refused over a newer save |
+| `edit_draft` | changes a draft by operations on blocks by id (set a setting by path, insert, remove, move, meta, route; a prefab's open fields), all or none; names the `seq` it read and is refused over a newer save |
 | `save_draft` | replaces a draft's page whole — for a new layout of a small page |
 | `share_preview` | a link that shows a draft to anybody who opens it, without signing in, for up to a week |
 | `publish_page` | makes a draft the live page |
