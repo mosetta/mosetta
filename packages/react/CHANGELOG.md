@@ -1,5 +1,22 @@
 # @mosetta/react
 
+## 0.0.13
+
+### Patch Changes
+
+- A server action learns the block it is called from: `block` — the page, the node, the tile and its
+  settings as the page stores them — beside `input`, in `action` and in `authorize` (and as
+  `BLOCK_TOKEN`). The browser only says which block on which page calls; the runner reads that block
+  off the published page itself (a draft's, for the site's editors), so the settings are the site
+  author's and can be trusted. `useServerAction` sends where the call comes from without the
+  component doing anything.
+- Updated dependencies
+  - @mosetta/server-action@0.0.13
+  - @mosetta/server@0.0.13
+  - @mosetta/core@0.0.13
+  - @mosetta/di@0.0.13
+  - @mosetta/runtime@0.0.13
+
 ## 0.0.12
 
 ### Patch Changes

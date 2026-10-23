@@ -1,5 +1,11 @@
 # @mosetta/editor
 
+## 0.0.35
+
+- Built with the framework 0.0.13: a block's server action is told the block it is called from —
+  its settings as the page stores them, read by the host — so a form's server side can trust what
+  the site's author set on it (the hours a booking form offers).
+
 ## 0.0.34
 
 - A new page starts from the site's page preset: the prefab `pagePreset` — the blocks every page of
