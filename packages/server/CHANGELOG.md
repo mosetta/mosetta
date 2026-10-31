@@ -1,5 +1,24 @@
 # @mosetta/server
 
+## 0.0.16
+
+### Patch Changes
+
+- Draft blocks are looked at per tab and per page. A look is the tab's own: its rules ride the address
+  (`?previewOverride=…`), the client router keeps them from page to page, and a button in the page's
+  corner changes them; the key of a look lets its holder look at the site with any of its drafts. A
+  page draft may take a block from a draft too (`overrides` on the page, `EditingSession.setPageOverrides`):
+  its previews show it, its actions run the draft's server side, and the page is not published until
+  the block is released. `mosetta push --draft` takes a `--note` (the last commit's subject by default).
+- Updated dependencies
+  - @mosetta/content@0.0.16
+  - @mosetta/runtime@0.0.16
+  - @mosetta/server-action@0.0.16
+  - @mosetta/core@0.0.16
+  - @mosetta/stores@0.0.16
+  - @mosetta/router@0.0.16
+  - @mosetta/tar@0.0.16
+
 ## 0.0.15
 
 ### Patch Changes

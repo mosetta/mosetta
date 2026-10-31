@@ -1,5 +1,15 @@
 # @mosetta/editor
 
+## 0.0.39
+
+- A palette's drafts are versions of it: the palette's version menu lists them, with what each is
+  for, above the released ones; a draft picked there shows its blocks and opens the site with them
+  in a tab of its own. The tab's corner menu changes which drafts it shows; the Drafts section and
+  the browser-wide look are gone.
+- A page draft takes a block from a draft: the block's version menu in its settings lists the
+  version the page names and the block's drafts. The page's previews show the draft's block, and
+  the page is published once the block is released and taken back.
+
 ## 0.0.38
 
 - The Distributions tab reads a palette's drafts on the platform too (the pool was asked for in a

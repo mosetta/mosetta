@@ -1,5 +1,15 @@
 # @mosetta/server-action
 
+## 0.0.16
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/runtime@0.0.16
+  - @mosetta/di@0.0.16
+  - @mosetta/stores@0.0.16
+  - @mosetta/router@0.0.16
+
 ## 0.0.15
 
 ### Patch Changes
