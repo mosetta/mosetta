@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.38
+
+- The Distributions tab reads a palette's drafts on the platform too (the pool was asked for in a
+  way the platform's isolates refuse, and no drafts were shown).
+
 ## 0.0.37
 
 - The Distributions tab shows a palette's drafts: turn a block of one on (or the whole draft) and the

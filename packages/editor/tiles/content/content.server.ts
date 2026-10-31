@@ -120,7 +120,8 @@ class CatalogService {
   async drafts(): Promise<IPaletteDrafts[]> {
     const read = await Promise.all(this.hosts.slice(1).map(async ({ key, publicBase }): Promise<IPaletteDrafts | null> => {
       try {
-        const res = await this.fetchImpl(`${publicBase}drafts/pool.json`, { cache: 'no-store' });
+        // kept by nobody long: the store serves it `no-cache` (a fetch's own `cache` is no option in every runtime)
+        const res = await this.fetchImpl(`${publicBase}drafts/pool.json`);
         if (!res.ok) {
           await res.body?.cancel();
           return null;
