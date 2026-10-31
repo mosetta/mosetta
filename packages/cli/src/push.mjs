@@ -14,8 +14,8 @@ import { sectionLog } from './log.mjs';
 // kept (or MOSETTA_TOKEN).
 //
 // `--draft` sends a tile palette's build as a DRAFT instead: the whole build, into the palette's
-// pool of drafts — no version spent, the site unchanged; any page of the site opened with
-// `?previewOverride=<brand>:<draft>` shows its blocks.
+// pool of drafts — no version spent, the site unchanged; the answer is a link to the site with its
+// blocks, for anybody who has it.
 
 /** where the build comes from, as git says — the platform keeps it with the release */
 export function provenanceOf(root) {
@@ -127,6 +127,6 @@ async function pushDraft(build, manifest, { base, authorization, where, dryRun, 
   const { draft } = answer;
   log(`draft #${draft.n} of ${brand} at ${draft.version}: ${draft.blocks.join(', ') || 'no blocks'}`
     + `${answer.evicted?.length ? ` (draft${answer.evicted.length > 1 ? 's' : ''} #${answer.evicted.join(', #')} gone from the pool)` : ''}`);
-  log(`look at any page of the site with ?previewOverride=${brand}:${draft.n} — or one block: ?previewOverride=${brand}.<block>:${draft.n}`);
-  return { draft: draft.n, version: draft.version, blocks: draft.blocks, override: `${brand}:${draft.n}` };
+  if (answer.look) log(`look at the site with its blocks — anybody with the link, for a week: ${answer.look}`);
+  return { draft: draft.n, version: draft.version, blocks: draft.blocks, override: `${brand}:${draft.n}`, ...(answer.look ? { look: answer.look } : {}) };
 }

@@ -17,9 +17,9 @@ mosetta version <patch|minor|major> [--package <brand|name>]
   on a clean type check. `--released` leaves out what a platform already holds.
 - `push` releases the build through a platform's API: no store key on the machine, the platform
   checks every byte against the build's manifest. `--draft` sends a tile palette's build as a draft
-  instead: no version is spent and the site does not change; any page of the site opened with
-  `?previewOverride=<brand>:<draft>` (or `<brand>.<block>:<draft>` for one block) shows the draft's
-  blocks to the site's editors. The palette keeps its last 10 drafts.
+  instead: no version is spent and the site does not change; the answer is a link to the site with
+  the draft's blocks, which works for anybody who has it for a week. The palette keeps its last 10
+  drafts.
 
 A site is a folder with `mosetta.json` (its brand and the tile palettes it uses), `tiles/` and
 `pages/`.

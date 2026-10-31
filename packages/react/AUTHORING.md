@@ -210,8 +210,8 @@ async action({ input, block }: IServerActionPayload<IBookingInput>) {
   error comes back as the checker's line.
 - Every release is the next patch version. Pages keep the version they name; update a block on a
   page to take the new one.
-- A **draft** is a build that is no release: no version spent, the site unchanged. Any page of the
-  site opened with `?previewOverride=<brand>.<block>:<draft>` shows that block from the draft
-  (`<brand>:<draft>` — every block of it), whatever version the page names — its server side
-  included — for the site's editors, or for anybody given a shared link. Release once it is right.
-  The palette keeps its last 10 drafts.
+- A **draft** is a build that is no release: no version spent, the site unchanged. It comes with a
+  link to the site with its blocks: every page shows the draft's blocks, whatever version the page
+  names — their server side included — for anybody who has the link, for a week, nobody signed
+  in. A link for some blocks only (`<brand>.<block>:<draft>`) is made like a shared preview.
+  Release once it is right. The palette keeps its last 10 drafts.
