@@ -1,5 +1,21 @@
 # @mosetta/server
 
+## 0.0.17
+
+### Patch Changes
+
+- A page draft keeps the blocks it takes from drafts as `previewOverride` — the name and the rules a
+  preview's address carries — and `EditingSession.setPreviewOverride` sets them. They were `overrides`,
+  the name a preview page's leads carry too, and a live update of the page laid one over the other.
+- Updated dependencies
+  - @mosetta/content@0.0.17
+  - @mosetta/core@0.0.17
+  - @mosetta/stores@0.0.17
+  - @mosetta/router@0.0.17
+  - @mosetta/runtime@0.0.17
+  - @mosetta/server-action@0.0.17
+  - @mosetta/tar@0.0.17
+
 ## 0.0.16
 
 ### Patch Changes

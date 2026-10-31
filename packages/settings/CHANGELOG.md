@@ -1,5 +1,11 @@
 # @mosetta/settings
 
+## 0.0.17
+
+### Patch Changes
+
+- @mosetta/core@0.0.17
+
 ## 0.0.16
 
 ### Patch Changes

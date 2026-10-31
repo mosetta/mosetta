@@ -1,5 +1,11 @@
 # @mosetta/editor
 
+## 0.0.40
+
+- A block of a page draft taken from a draft stays on the draft while the page is edited (the page's
+  rules no longer take the place of the preview's own leads).
+- The block's version menu keeps a width it can be read at in a narrow settings card.
+
 ## 0.0.39
 
 - A palette's drafts are versions of it: the palette's version menu lists them, with what each is

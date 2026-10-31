@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/server-action",
-  "version": "0.0.16",
+  "version": "0.0.17",
   "license": "MIT",
   "description": "mosetta server actions (RPC): shared token/serializer contract, client hook, server-side action definition. Web-API native (workerd).",
   "type": "module",
