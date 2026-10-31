@@ -1,5 +1,12 @@
 # @mosetta/di
 
+## 0.0.14
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/core@0.0.14
+
 ## 0.0.13
 
 ### Patch Changes

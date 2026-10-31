@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.36
+
+- Built with the framework 0.0.14: a page looked at with draft blocks (`?previewOverride=…`) shows
+  the blocks it overrides from their drafts, wherever the page names them.
+
 ## 0.0.35
 
 - Built with the framework 0.0.13: a block's server action is told the block it is called from —

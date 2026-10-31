@@ -1,5 +1,25 @@
 # @mosetta/server
 
+## 0.0.14
+
+### Patch Changes
+
+- Drafts and looks with draft blocks. A tile palette's build can be a DRAFT — `mosetta push --draft`:
+  no version spent, the site unchanged, the palette keeps its last ten. Any page of the site opened
+  with `?previewOverride=<brand>.<block>:<draft>` shows that block from the draft, whatever version
+  the page names, its server side included — for the site's editors, or anybody with a shared link;
+  `<brand>:<draft>` overrides every block of it. The runner lays the blocks asked for over the
+  palette for that request only (a tile host may now be merged with an OVERLAY over another), and the
+  site leads them to their draft where it aligns every page.
+- Updated dependencies
+  - @mosetta/core@0.0.14
+  - @mosetta/content@0.0.14
+  - @mosetta/runtime@0.0.14
+  - @mosetta/server-action@0.0.14
+  - @mosetta/stores@0.0.14
+  - @mosetta/router@0.0.14
+  - @mosetta/tar@0.0.14
+
 ## 0.0.13
 
 ### Patch Changes
