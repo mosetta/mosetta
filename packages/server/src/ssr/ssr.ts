@@ -205,6 +205,12 @@ const providersOf = (tileHostBases: Readonly<Record<string, string>>): { provide
  * blockOrigin, BLOCK_ORIGIN_HEADER) — the page by its name, or a draft's preview by its token;
  * the host reads the calling block's settings there itself.
  */
+/**
+ * A page in a look with overrides carries the look's leads (ADR-0076): a tree that arrives later in
+ * the browser — the workbench's live updates of a draft — is led the same way there.
+ */
+const lookOf = (env: ISiteLineEnv | undefined): { overrides?: TOverrides } => (env?.OVERRIDES && Object.keys(env.OVERRIDES).length ? { overrides: env.OVERRIDES } : {});
+
 const pageOrigin = (name: string): string => new URLSearchParams({ page: name }).toString();
 const previewOrigin = (token: string): string => new URLSearchParams({ preview: token }).toString();
 
@@ -584,7 +590,7 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
           preview: false,
         });
         const shellOf = (ssrRendered: boolean): IShellOptions => ({
-          envelope: { ...page, meta, route, hostBase: base, ...providersOf(tileHostBases), ssrRendered, catalog: slice, ...(origin ? { origin } : {}) },
+          envelope: { ...page, meta, route, hostBase: base, ...providersOf(tileHostBases), ssrRendered, catalog: slice, ...(origin ? { origin } : {}), ...lookOf(env) },
           preview: false,
           seo,
           boot,
@@ -683,7 +689,7 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
         const doc = view.doc;
         const { boot: previewBoot, slice: previewSlice } = bootOf(view); // the DOC is per-request
         const previewShell = (ssrRendered: boolean): IShellOptions => ({
-          envelope: { ...doc, meta: metaInLanguage((doc as { meta?: IPageMeta }).meta, route.lang ?? languages.defaultLanguage), route, hostBase: base, ...providersOf(tileHostBases), ssrRendered, catalog: previewSlice, ...(origin ? { origin } : {}) },
+          envelope: { ...doc, meta: metaInLanguage((doc as { meta?: IPageMeta }).meta, route.lang ?? languages.defaultLanguage), route, hostBase: base, ...providersOf(tileHostBases), ssrRendered, catalog: previewSlice, ...(origin ? { origin } : {}), ...lookOf(env) },
           preview: true, boot: previewBoot, app: null,
           seo: seoHeadTags({ publicOrigin: '', pathname: '/', lang: '', languages, meta: undefined, preview: true }),
         });

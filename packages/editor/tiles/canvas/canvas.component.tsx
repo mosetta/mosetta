@@ -20,6 +20,7 @@ import { RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, us
 import type { ReactNode } from 'react';
 import { DEFAULT_SLOT, editingSessionHubOf, findNodeDoc, IInsertionPoint, IBlueprintNodeDoc, IPageDoc, unitOf } from '@mosetta/content';
 import type { ContentKind } from '@mosetta/content';
+import { previewOpenHref } from '@mosetta/content/preview';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/client';
 import { createPageDraftToken, listPagesToken, publishPageToken } from '../content/contentCommon';
@@ -1137,13 +1138,38 @@ function ActionBar({ inspecting, chromes, openChrome, onChrome, tools, openTool,
               className="canvas-view__action canvas-view__action--history"
               data-test-id="canvas-share-preview"
               data-action="share-preview"
-              data-tooltip="Copy a link to this preview — anyone who may edit this site can open it"
+              data-tooltip="Copy a link to this preview — anyone with it can open it, for a week, without signing in"
               aria-label="Copy a link to the preview"
               onClick={onShare}>
         {LinkIcon}
       </button>
     </div>
   );
+}
+
+/** a link to a preview with its own key, made by the host — for anybody, for a week */
+async function sharedPreviewLink(previewToken: string, path: string): Promise<string> {
+  const res = await fetch('/__mosetta__/preview/share', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ previewToken, path, hours: 168 }),
+  });
+  if (!res.ok) throw new Error(`share: ${res.status}`);
+  const { url } = await res.json() as { url?: unknown };
+  if (typeof url !== 'string') throw new Error('share: no link');
+  return url;
+}
+
+/**
+ * Text that is not there yet copied: a browser that takes a promised clipboard item (Safari asks
+ * for one — the copy must start in the click) gets it at once, any other is written when it comes.
+ */
+function copyLater(clipboard: Clipboard, text: Promise<string>): Promise<void> {
+  if (typeof ClipboardItem !== 'undefined' && typeof clipboard.write === 'function') {
+    return clipboard.write([new ClipboardItem({ 'text/plain': text.then((t) => new Blob([t], { type: 'text/plain' })) })])
+      .catch(async () => clipboard.writeText(await text));
+  }
+  return text.then((t) => clipboard.writeText(t));
 }
 
 // a function DECLARATION, not an arrow in the module literal: the component carries its own name
@@ -1247,18 +1273,17 @@ function Canvas() {
   // previewToken: the token carries the draft identity; the PATH stays the page's real
   // pattern so modules inside the preview see an honest location. editorBridge NAMES the agent
   // to attach — derived from this module's own reference, so the preview gets the agent of THIS
-  // editor build. The URL shared with observers is the same address without that parameter.
+  // editor build. A preview opens by a KEY in its link, never by who is asking: the frame goes
+  // through the host's open address, which makes the key for this editor and leads on to it.
   const bridgeId = previewBridgeIdOf(useComponent().reference);
   // a draft token for editing, an `r<rev>` token for the read-only inspection of a published
   // revision; a prefab's behind `prefab.` (it previews as a page whose root is its own)
   const tokenEntity = state.kind === 'prefabs' ? `prefab.${state.pageName}` : state.pageName;
   const previewToken = state.revision != null ? `${tokenEntity}.r${state.revision}` : `${tokenEntity}.${state.draftId}`;
-  const src = `${pattern}?previewToken=${previewToken}&editorBridge=${bridgeId}`;
+  const src = previewOpenHref(previewToken, pattern, { editorBridge: bridgeId });
   const frameKey = `${src}#${rebuilds}#${restarts}`;
-  // the address to hand around: the preview without the agent, absolute — a link is for elsewhere
-  const previewHref = typeof window === 'undefined'
-    ? `${pattern}?previewToken=${previewToken}`
-    : new URL(`${pattern}?previewToken=${previewToken}`, window.location.origin).href;
+  // the preview without the agent, for this editor in a tab of its own — opened the same way
+  const previewHref = previewOpenHref(previewToken, pattern);
   // Which side of the selection — or of the page, with nothing selected — the pointer is on: the
   // ghost offered is the one on that side. The pointer reports every frame; only a FLIP of the side
   // re-renders (setState with the same value is dropped), the geometry is read through a ref
@@ -1813,8 +1838,15 @@ function Canvas() {
                        notices?.show('link', 'Copying is not available here');
                        return;
                      }
-                     clipboard.writeText(previewHref)
-                       .then(() => notices?.show('link', 'Preview link copied'))
+                     // a link with its own key, made by the host for a week — the one way a preview
+                     // opens for somebody else; where the host makes none (dev), the open address
+                     const link = sharedPreviewLink(previewToken, pattern)
+                       .then((url) => ({ url, anyone: true }))
+                       .catch(() => ({ url: new URL(previewHref, window.location.origin).href, anyone: false }));
+                     copyLater(clipboard, link.then(({ url }) => url))
+                       .then(async () => notices?.show('link', (await link).anyone
+                         ? 'Preview link copied — it opens for anyone, for a week'
+                         : 'Preview link copied — it opens for this site\'s editors'))
                        .catch(() => notices?.show('link', 'Could not copy the link'));
                    }}
                    onRestart={() => setRestarts((count) => count + 1)}

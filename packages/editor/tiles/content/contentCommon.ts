@@ -131,6 +131,29 @@ export const deletePageToken = new ServerActionToken<
 >({ actionName: 'deletePage', serverModuleName: 'content', invalidates: ['pages'] });
 
 // ---- catalog ----
+/** a draft build of a tile palette (ADR-0076), as the workbench shows it */
+export interface IPaletteDraft {
+  readonly n: number;
+  /** the version its blocks carry — the next release's */
+  readonly version: string;
+  readonly at: string;
+  /** the blocks it holds, by name */
+  readonly blocks: readonly string[];
+}
+
+/** the drafts a tile palette of the site keeps, newest first */
+export interface IPaletteDrafts {
+  /** the palette's brand */
+  readonly palette: string;
+  readonly drafts: readonly IPaletteDraft[];
+}
+
+/** the drafts of the site's own tile palettes — what a look with draft blocks takes them from */
+export const paletteDraftsToken = new ServerActionToken<
+  {},
+  ContentActionResult<{ palettes: IPaletteDrafts[] }>
+>({ actionName: 'paletteDrafts', serverModuleName: 'content', tags: ['catalog'] });
+
 export const listComponentsToken = new ServerActionToken<
   { types?: string[] },
   ContentActionResult<{ components: ICatalogEntry[]; distributions?: IDistributionEntry[]; prefabs?: ILibraryPrefabEntry[] }>

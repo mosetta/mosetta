@@ -7,7 +7,9 @@
 // A draft is NUMBERED: the numbers only grow, a number is written once and never over. The palette
 // keeps the last POOL_SIZE of them — the next one takes the oldest's place, its files gone; what
 // pages or links name is not looked at. The pool's index is `drafts/pool.json` in the private store,
-// written over exactly the copy read (two drafts at once take two numbers).
+// written over exactly the copy read (two drafts at once take two numbers); the public store keeps
+// a copy of what the workbench shows of it — numbers, versions, times, blocks; who and from where
+// stay private.
 //
 // A draft is built at the version the next release will take: it is not in the catalogs, so the
 // rule "a released version never changes" never meets it — but a draft at or below what is released
@@ -111,6 +113,13 @@ async function removeDraft(stores: { public: IDraftStore; private: IDraftStore }
   }
 }
 
+/** what the workbench reads of a palette's pool — the private index's drafts, without who and from where */
+async function mirrorPool(stores: { public: IDraftStore; private: IDraftStore }): Promise<void> {
+  const drafts = (await draftsOf(stores.private)).map(({ n, version, at, blocks }) => ({ n, version, at, blocks }));
+  const res = await stores.public.put(POOL_KEY, JSON.stringify({ drafts }, null, 2), { contentType: 'application/json; charset=utf-8', cacheControl: 'no-cache' });
+  await res.arrayBuffer().catch(() => undefined);
+}
+
 /**
  * A build of `brand` added to its pool as the next draft: its files written under the draft's
  * folder (the catalogs last — a draft whose catalog is there is whole), the pool's index over
@@ -160,5 +169,6 @@ export async function addDraft(
     }
   }
   for (const old of evicted) await removeDraft(stores, old.n);
+  await mirrorPool(stores);
   return { draft, evicted: evicted.map((d) => d.n) };
 }

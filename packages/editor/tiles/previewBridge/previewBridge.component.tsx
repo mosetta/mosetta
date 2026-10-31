@@ -6,6 +6,8 @@
 // A component facet, not a page-level script, on purpose: the agent then arrives, loads and dies
 // through the very protocol it serves — one code path for every module of a page.
 import { defineComponentSide, markInternalTile } from '@mosetta/react';
+import { withOverrides } from '@mosetta/content/preview';
+import type { TOverrides } from '@mosetta/content/preview';
 import { useComponent, usePreviewType, PALETTE_PREVIEW, useSettings, parseReference } from '@mosetta/react';
 import { useDi } from '@mosetta/react';
 import { PAGE_MANAGER_TOKEN, REF_VIEWS_TOKEN } from '@mosetta/runtime/client';
@@ -44,8 +46,10 @@ function BridgeLive({ disconnected }: { disconnected: readonly string[] }) {
     const agent = new PreviewAgent({
       // the editor's tree names a disconnected distribution's blocks as they are: here they stand
       // in, as in the server's first render (standIn.ts)
+      // in a look with draft blocks, the tree the editor holds names the blocks as released: led
+      // to their drafts here as the page the realm was born with was (its envelope's leads)
       applyPage: (page) => pageManager.setCurrentPage(
-        withLanding(withStandIns(withAgentNode(pageManager.getCurrentPage(), page, self), disconnected, self), landing.current, self),
+        withLanding(withStandIns(withAgentNode(pageManager.getCurrentPage(), withOverrides(page, (pageManager.getCurrentPage() as { overrides?: TOverrides }).overrides), self), disconnected, self), landing.current, self),
       ),
       applyLanding: (at) => {
         landing.current = at;

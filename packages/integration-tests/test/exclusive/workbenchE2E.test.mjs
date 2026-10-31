@@ -345,8 +345,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     const revision = q('[data-page="sandbox"] [data-test-id="pages-publish-row"][data-rev="1"]');
     expect([...revision.querySelectorAll('[data-test-id="pages-row-actions"] [data-action]')].map((b) => `${b.getAttribute('data-action')}:${b.textContent}`))
       .toEqual(['duplicate:Clone', 'open-new:Open']);
+    // a preview opens by its key alone: through the host, which makes it (dev leads straight on)
     expect(revision.querySelector('[data-action="open-new"]').getAttribute('href'), 'the preview of that very revision')
-      .toBe('/sandbox?previewToken=sandbox.r1');
+      .toBe('/__mosetta__/preview/open?previewToken=sandbox.r1&path=%2Fsandbox');
     expect(revision.querySelector('[data-action="open-new"]').getAttribute('target')).toBe('_blank');
     expect(q('[data-test-id="workbench-canvas"]'), 'nothing opened in a canvas along the way').toBeNull();
     click(row());
@@ -383,7 +384,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     const draftRow = q(`[data-page="sandbox"] [data-draft-id="${draftId}"]`);
     expect([...draftRow.querySelectorAll('[data-test-id="pages-row-actions"] [data-action]')].map((b) => b.getAttribute('data-action')),
       'the words first, the glyphs (publish, discard) after').toEqual(['duplicate', 'open-new', 'publish', 'delete']);
-    expect(draftRow.querySelector('[data-action="open-new"]').getAttribute('href')).toBe(`/sandbox?previewToken=sandbox.${draftId}`);
+    expect(draftRow.querySelector('[data-action="open-new"]').getAttribute('href')).toBe(`/__mosetta__/preview/open?previewToken=sandbox.${draftId}&path=%2Fsandbox`);
     // "Edit" on the row opens the NEWEST draft — the one already open: its tab comes forward, no second tab
     click(q('[data-page="sandbox"] [data-test-id="pages-route-edit"]'));
     await until('Edit brought the editor into view', () => view() === 'editor');
@@ -408,14 +409,16 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       .toBeGreaterThan(pad('[data-node-id="card"]'));
   });
 
-  it('canvas: isolated preview iframe pointed at /sandbox?previewToken=sandbox.<draftId>', async () => {
+  it('canvas: isolated preview iframe opened through the host onto /sandbox?previewToken=sandbox.<draftId>', async () => {
     // the canvas is an ISOLATED PREVIEW IFRAME on the page's REAL path + previewToken, naming the
     // agent to attach — derived from the canvas's OWN reference, so the preview gets the agent of
-    // this very editor build.
+    // this very editor build. A preview opens by its key alone: the frame goes through the host,
+    // which makes the key and leads on to the page with it (dev leads straight on).
     // matched in parts: jsdom's selector engine does not handle "&" inside an exact attribute match
-    await until('canvas shows the preview iframe', () =>
-      q(`[data-canvas="sandbox"] iframe[data-preview-src^="/sandbox?previewToken=sandbox.${draftId}"]`
-        + `[data-preview-src$="editorBridge=${editorId('component', 'previewBridge')}"]`) !== null);
+    const src = () => q('[data-canvas="sandbox"] iframe')?.getAttribute('data-preview-src') ?? '';
+    await until('canvas shows the preview iframe', () => src().startsWith('/__mosetta__/preview/open?'));
+    const opened = new URL(src(), 'http://dev');
+    expect(Object.fromEntries(opened.searchParams)).toEqual({ previewToken: `sandbox.${draftId}`, path: '/sandbox', editorBridge: editorId('component', 'previewBridge') });
     // and the pointer-transparent overlay it draws selection on, still empty (no agent report yet)
     expect(q('[data-canvas="sandbox"] .canvas-view__overlay'), 'selection overlay layer present').toBeTruthy();
   });
@@ -1560,14 +1563,15 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   it('the bar ends with the preview on its own: a new-tab link and a link to copy', async () => {
     const open = frontCanvas().querySelector('[data-test-id="canvas-open-preview"]');
     expect(open, 'the new-tab link').toBeTruthy();
-    expect(open.getAttribute('href'), 'the preview\'s own address — no agent, absolute').toBe(`${dom.window.location.origin}/sandbox?previewToken=sandbox.r2`);
+    expect(open.getAttribute('href'), 'the preview opened through the host — no agent').toBe('/__mosetta__/preview/open?previewToken=sandbox.r2&path=%2Fsandbox');
     expect(open.getAttribute('target')).toBe('_blank');
-    // the share button copies the same address and says so
+    // the share button copies a link with the preview's key, made by the host — dev makes none:
+    // the address that opens it for this site's editors, and the notice says which it is
     let copied = null;
     Object.defineProperty(dom.window.navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { copied = text; } } });
     click(frontCanvas().querySelector('[data-test-id="canvas-share-preview"]'));
-    await until('the link reached the clipboard', () => copied === `${dom.window.location.origin}/sandbox?previewToken=sandbox.r2`);
-    await until('and a notice said so', () => dom.window.document.body.textContent.includes('Preview link copied'));
+    await until('the link reached the clipboard', () => copied === `${dom.window.location.origin}/__mosetta__/preview/open?previewToken=sandbox.r2&path=%2Fsandbox`);
+    await until('and a notice said so', () => dom.window.document.body.textContent.includes('Preview link copied — it opens for this site\'s editors'));
   });
 
   it('the tree column resizes from its handle, and the width is this document\'s — kept in the address', async () => {

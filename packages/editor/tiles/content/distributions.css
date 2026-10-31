@@ -254,3 +254,148 @@
   font: inherit;
   white-space: pre-wrap;
 }
+
+/* THE LOOK WITH DRAFT BLOCKS (drafts.tsx): the rules on in this browser, above everything while on */
+.distributions__look {
+  margin-bottom: 18px;
+  padding: 10px 12px;
+  border: 1px solid #ef9f27;
+  border-radius: 10px;
+  background: #faeeda;
+  color: #633806;
+}
+
+.distributions__look[data-frozen],
+.distributions__drafts[data-frozen] {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.distributions__look-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.distributions__look-title {
+  font-weight: 600;
+}
+
+.distributions__look-working {
+  color: #854f0b;
+}
+
+.distributions__look-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.distributions__look-button {
+  padding: 4px 10px;
+  border: 1px solid #d4d4d8;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #18181b;
+  font: inherit;
+  cursor: pointer;
+}
+
+.distributions__look-button[data-on] {
+  border-color: #ef9f27;
+  background: #faeeda;
+}
+
+.distributions__look-rules {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.distributions__look-rule {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #18181b;
+}
+
+.distributions__look-remove {
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: #71717a;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* A PALETTE'S DRAFTS: their list, one opened with its blocks to turn on */
+.distributions__drafts {
+  margin-bottom: 24px;
+  padding: 14px 16px;
+  border: 1px solid #e4e4e7;
+  border-radius: 12px;
+  background: #fafafa;
+}
+
+.distributions__drafts-heading {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.distributions__drafts-lead {
+  margin: 4px 0 10px;
+  color: #52525b;
+}
+
+.distributions__draft-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.distributions__draft {
+  display: inline-flex;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+  background: #ffffff;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.distributions__draft[data-opened] {
+  border-color: #18181b;
+}
+
+.distributions__draft-n {
+  font-weight: 600;
+}
+
+.distributions__draft-meta {
+  color: #71717a;
+}
+
+.distributions__draft-blocks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  color: #52525b;
+}
+
+.distributions__draft-block {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  cursor: pointer;
+}

@@ -10,6 +10,7 @@ import type { IStoreConnector } from '@mosetta/stores';
 import { MEDIA_PREFIX } from '@mosetta/content/media';
 import { echoTranslator, handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n';
 import { DRAFT_ACCESS_HEADER, IDENTITY_HEADER } from '@mosetta/server-action/core';
+import { PREVIEW_LOOK_PATH, PREVIEW_OPEN_PATH, previewOpenTarget } from '@mosetta/content/preview';
 import { handleMediaUpload, MEDIA_UPLOAD_PATH } from './mediaUpload';
 
 /**
@@ -500,6 +501,20 @@ export default {
     if (url.pathname === TRANSLATE_PATH) {
       const answered = await handleTranslate(request, echoTranslator);
       return new Response(answered.body, { status: answered.status, headers: { ...CORS, ...Object.fromEntries(answered.headers) } });
+    }
+
+    // a preview opened from the workbench: dev keeps no keys — straight on to the preview
+    if (url.pathname === PREVIEW_OPEN_PATH) {
+      const target = previewOpenTarget(url);
+      return target ? Response.redirect(target.toString(), 302) : new Response('preview: previewToken and path, please', { status: 400 });
+    }
+
+    // looks with draft blocks: dev builds no drafts — none on, none to turn on
+    if (url.pathname === PREVIEW_LOOK_PATH) {
+      return new Response(JSON.stringify(request.method === 'GET' ? { override: null } : { error: { code: 'NO_DRAFTS', message: 'dev builds no drafts' } }), {
+        status: request.method === 'GET' ? 200 : 501,
+        headers: { ...CORS, 'content-type': 'application/json; charset=utf-8' },
+      });
     }
 
     // a media upload, signed by the host: dev has no editors to check — the registry's own

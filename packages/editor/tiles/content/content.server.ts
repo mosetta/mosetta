@@ -56,11 +56,14 @@ import {
   IKindInput,
   IPageDraftListItem,
   IPageListEntry,
+  IPaletteDraft,
+  IPaletteDrafts,
   IPrefabTree,
   listComponentsToken,
   listPagesToken,
   loadPageDraftToken,
   loadPageToken,
+  paletteDraftsToken,
   prefabTreesToken,
   projectConfigToken,
   publishPageToken,
@@ -108,6 +111,30 @@ class CatalogService {
     const merged = mergeTileHosts(parts);
     for (const warning of merged.warnings) console.warn(`[mosetta editor] ${warning}`);
     return [...merged.public.entities];
+  }
+
+  /**
+   * The drafts of the site's tile palettes — every tile host past the primary, as its public pool
+   * says (ADR-0076): a palette that keeps none, or cannot be read, has none.
+   */
+  async drafts(): Promise<IPaletteDrafts[]> {
+    const read = await Promise.all(this.hosts.slice(1).map(async ({ key, publicBase }): Promise<IPaletteDrafts | null> => {
+      try {
+        const res = await this.fetchImpl(`${publicBase}drafts/pool.json`, { cache: 'no-store' });
+        if (!res.ok) {
+          await res.body?.cancel();
+          return null;
+        }
+        const pool = await res.json() as { drafts?: unknown };
+        const drafts = (Array.isArray(pool.drafts) ? pool.drafts as IPaletteDraft[] : [])
+          .filter((d) => typeof d?.n === 'number' && typeof d.version === 'string' && Array.isArray(d.blocks))
+          .sort((a, b) => b.n - a.n);
+        return drafts.length ? { palette: key, drafts } : null;
+      } catch {
+        return null;
+      }
+    }));
+    return read.filter((p): p is IPaletteDrafts => p !== null);
   }
 
   /** where a file of an entity's folder is fetched — beside the entity's own artifact, at its tile host */
@@ -603,6 +630,21 @@ class ListComponentsAction extends ContentAction<{ types?: string[] }, { compone
   }
 }
 
+@DiServerAction(paletteDraftsToken)
+class PaletteDraftsAction extends ContentAction<{}, { palettes: IPaletteDrafts[] }> {
+  constructor(@DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService) {
+    super();
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder']) {
+    return builder.object({});
+  }
+
+  protected async run() {
+    return { palettes: await this.catalog.drafts() };
+  }
+}
+
 // DevContentTransport in `services` is the OPT-IN write capability:
 // the editor is the trusted writer; a module without this line cannot resolve the transport.
 export default defineServerSide({
@@ -624,5 +666,6 @@ export default defineServerSide({
     DiscardPageDraftAction,
     DeletePageAction,
     ListComponentsAction,
+    PaletteDraftsAction,
   ],
 });

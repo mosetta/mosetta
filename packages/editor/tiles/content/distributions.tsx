@@ -5,13 +5,18 @@
 // A block's card opens the block's own page (blockPage.tsx, ADR-0060): its playground and variants.
 //
 // The workbench's list page shows this at `/workbench/distributions`; the distribution opened is
-// the address's `?palette=`, the block `&block=` — shallow moves, Back goes back up.
+// the address's `?palette=`, the block `&block=` — shallow moves, Back goes back up. A site's own
+// palette shows its DRAFTS too (drafts.tsx): builds that are no release, their blocks turned on in
+// this browser's look with draft blocks, on above every card while it is.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useServerAction } from '@mosetta/react/server-action';
 import { useComponent } from '@mosetta/react';
 import { compareVersions } from '@mosetta/content';
 import type { ICatalogEntry, IDistributionEntry } from '@mosetta/content';
-import { listComponentsToken } from './contentCommon';
+import { listComponentsToken, paletteDraftsToken } from './contentCommon';
+import type { IPaletteDrafts } from './contentCommon';
+import { LookPanel, PaletteDrafts, useLook } from './drafts';
+import { TooltipHost } from './tooltips';
 import { useDisabledDistributions } from './disconnected';
 import { usePreviewPlan } from './componentPreview';
 import { STAGE_WIDTH, useScaledStage, useSeen } from './scaledStage';
@@ -21,6 +26,7 @@ import './distributions.css';
 
 const NO_ENTRIES: readonly ICatalogEntry[] = [];
 const NO_DISTRIBUTIONS: readonly IDistributionEntry[] = [];
+const NO_DRAFTS: readonly IPaletteDrafts[] = [];
 
 /** the address parameters naming the tile palette opened, its version, and the block */
 export const DISTRIBUTION_PARAM = 'palette';
@@ -77,7 +83,7 @@ function SourceLink({ href }: { href: string }) {
   );
 }
 
-function DistributionCard({ distribution, blocks, onOpen }: { distribution: IDistributionEntry; blocks: number; onOpen: () => void }) {
+function DistributionCard({ distribution, blocks, drafts, onOpen }: { distribution: IDistributionEntry; blocks: number; drafts: number; onOpen: () => void }) {
   return (
     <button type="button"
             className="distributions__card"
@@ -99,7 +105,7 @@ function DistributionCard({ distribution, blocks, onOpen }: { distribution: IDis
         </span>
         {distribution.description ? <span className="distributions__description">{distribution.description}</span> : null}
         <span className="distributions__meta">
-          <span>{`${blocks} ${blocks === 1 ? 'block' : 'blocks'} · ${distribution.namespace}@${distribution.version}`}</span>
+          <span>{`${blocks} ${blocks === 1 ? 'block' : 'blocks'} · ${distribution.namespace}@${distribution.version}${drafts ? ` · ${drafts} ${drafts === 1 ? 'draft' : 'drafts'}` : ''}`}</span>
           {distribution.source ? <SourceLink href={distribution.source} /> : null}
         </span>
       </span>
@@ -155,8 +161,12 @@ function SpecimenCard({ component, libraryRoot, onOpen }: { component: ICatalogE
   );
 }
 
-export function DistributionsView() {
+function Distributions() {
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
+  const drafted = useServerAction({ token: paletteDraftsToken, input: {} });
+  const look = useLook();
+  const palettes: readonly IPaletteDrafts[] = drafted.isSuccess() && drafted.serverData.ok ? drafted.serverData.palettes : NO_DRAFTS;
+  const draftsOf = (namespace: string) => palettes.find((p) => p.palette === namespace)?.drafts ?? [];
   const [opened, open] = useOpened();
   const disabled = useDisabledDistributions();
   const components: readonly ICatalogEntry[] = catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.components : NO_ENTRIES;
@@ -240,6 +250,12 @@ export function DistributionsView() {
             </div>
           </div>
         </div>
+        <LookPanel look={look} />
+        {draftsOf(shown.namespace).length ? (
+          <PaletteDrafts palette={shown.namespace}
+                         drafts={draftsOf(shown.namespace)}
+                         look={look} />
+        ) : null}
         <div className="distributions__wall">
           {blocks.map((c) => (
             <SpecimenCard key={c.id}
@@ -258,14 +274,24 @@ export function DistributionsView() {
         <h1 className="distributions__heading">Tile palettes</h1>
         <p className="distributions__lead">Where this site's blocks come from — open one to see its blocks.</p>
       </div>
+      <LookPanel look={look} />
       <div className="distributions__cards">
         {distributions.map((d) => (
           <DistributionCard key={d.id}
                             distribution={d}
                             blocks={blocksOf(components, d).length}
+                            drafts={draftsOf(d.namespace).length}
                             onOpen={() => open({ distribution: d.namespace, block: null })} />
         ))}
       </div>
     </div>
+  );
+}
+
+export function DistributionsView() {
+  return (
+    <TooltipHost>
+      <Distributions />
+    </TooltipHost>
   );
 }

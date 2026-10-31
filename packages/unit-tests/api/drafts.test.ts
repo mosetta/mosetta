@@ -71,7 +71,8 @@ describe('a palette\'s drafts', () => {
     const priv = store();
     const made = await addDraft({ public: pub.handle, private: priv.handle }, 'acme', buildAt('0.0.2'), { by: { login: 'octocat' }, provenance: { snapshot: 7 } }, options);
     expect(made).toEqual({ draft: { n: 1, version: '0.0.2', at: '2026-10-31T10:00:00.000Z', by: { login: 'octocat' }, provenance: { snapshot: 7 }, blocks: ['card'] }, evicted: [] });
-    expect(pub.writes).toEqual(['drafts/1/modules/card/card.js', 'drafts/1/modules.json']);
+    expect(pub.writes).toEqual(['drafts/1/modules/card/card.js', 'drafts/1/modules.json', 'drafts/pool.json']);
+    expect(JSON.parse(pub.objects.get('drafts/pool.json')!.body as string), 'what the workbench reads: no who, no from where').toEqual({ drafts: [{ n: 1, version: '0.0.2', at: '2026-10-31T10:00:00.000Z', blocks: ['card'] }] });
     expect(pub.objects.get('drafts/1/modules.json')?.meta).toMatchObject({ contentType: 'application/json', cacheControl: expect.stringContaining('immutable') as string });
     expect(JSON.parse(pub.objects.get('modules.json')!.body as string)).toEqual(catalog('0.0.1'));
     expect(priv.writes).toEqual(['drafts/pool.json', 'drafts/1/modules.json']);

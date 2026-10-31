@@ -10,48 +10,16 @@
 // site's isolate is told which blocks to lead to their draft version, and does so where it aligns
 // every page (versionAlignment.ts).
 import type { IStoreConnector } from '@mosetta/stores';
+import { PREVIEW_OVERRIDE_PARAM, overriddenReference, parsePreviewOverride, withOverrides } from '@mosetta/content/preview';
+import type { IOverrideRule, IPreviewOverride, TOverrides } from '@mosetta/content/preview';
 import type { ITileDescriptor } from './scriptEntries';
+
+// the rules' grammar and the leads of a page are the content model's — the workbench reads them too
+export { PREVIEW_OVERRIDE_PARAM, overriddenReference, parsePreviewOverride, withOverrides };
+export type { IOverrideRule, IPreviewOverride, TOverrides };
 
 /** the host's word naming the overrides of this request — stripped from everything arriving from outside */
 export const PREVIEW_OVERRIDE_HEADER = 'x-mosetta-preview-override';
-
-/** the address parameter that turns an override on (`off` turns it off) */
-export const PREVIEW_OVERRIDE_PARAM = 'previewOverride';
-
-const NAMESPACE = '[a-z0-9][a-z0-9-]{0,62}';
-const RULE_RE = new RegExp(`^(${NAMESPACE})(?:\\.([a-z][A-Za-z0-9]{0,63}))?:([1-9][0-9]{0,8})$`);
-const RULES_MAX = 32;
-
-/** one rule: a block (or every block, `tile` null) of a palette, from one of its drafts */
-export interface IOverrideRule {
-  readonly namespace: string;
-  readonly tile: string | null;
-  readonly draft: number;
-}
-
-export interface IPreviewOverride {
-  readonly rules: readonly IOverrideRule[];
-  /** the rules in one order, one spelling — what names the look */
-  readonly key: string;
-}
-
-const ruleText = (rule: IOverrideRule): string => `${rule.namespace}${rule.tile ? `.${rule.tile}` : ''}:${rule.draft}`;
-
-/** the rules of an override, or null — not one (an unknown spelling is refused whole) */
-export function parsePreviewOverride(text: string | null | undefined): IPreviewOverride | null {
-  if (!text) return null;
-  const parts = text.split(',').map((part) => part.trim()).filter(Boolean);
-  if (!parts.length || parts.length > RULES_MAX) return null;
-  const rules = new Map<string, IOverrideRule>();
-  for (const part of parts) {
-    const match = RULE_RE.exec(part);
-    if (!match) return null;
-    const rule = { namespace: match[1], tile: match[2] ?? null, draft: Number(match[3]) };
-    rules.set(`${rule.namespace}.${rule.tile ?? '*'}`, rule);
-  }
-  const sorted = [...rules.values()].sort((a, b) => ruleText(a).localeCompare(ruleText(b)));
-  return { rules: sorted, key: sorted.map(ruleText).join(',') };
-}
 
 /** the code source a draft is read from */
 export const draftSourceOf = (namespace: string, draft: number): string => `${namespace}/drafts/${draft}`;
@@ -113,9 +81,6 @@ export function overlayOf<T extends ITileDescriptor>(override: IPreviewOverride,
   return { public: catalogs.public.filter((entry) => wanted.has(entry.id)), private: catalogs.private.filter((entry) => wanted.has(entry.id)) };
 }
 
-/** the blocks a look leads elsewhere: `<namespace>/<name>` → the version (as an id spells it) its draft built */
-export type TOverrides = Readonly<Record<string, string>>;
-
 /** the leads of a look, by the components its overlays brought */
 export function overridesOf(overlays: readonly { public: readonly ITileDescriptor[] }[]): TOverrides {
   const leads: Record<string, string> = {};
@@ -126,27 +91,4 @@ export function overridesOf(overlays: readonly { public: readonly ITileDescripto
     }
   }
   return leads;
-}
-
-/** a module reference as the look leads it: a block overridden — at its draft's version */
-export function overriddenReference(reference: string, overrides: TOverrides): string {
-  const match = TILE_ID_RE.exec(reference);
-  const version = match ? overrides[`${match[1]}/${match[3]}`] : undefined;
-  return version && version !== match![4] ? reference.slice(0, reference.length - match![4].length) + version : reference;
-}
-
-/** the document with its overridden blocks led to their drafts */
-export function withOverrides<TDoc>(doc: TDoc, overrides: TOverrides | undefined): TDoc {
-  if (!overrides || !Object.keys(overrides).length) return doc;
-  let changed = false;
-  const visit = (node: Record<string, unknown>): Record<string, unknown> => {
-    const reference = typeof node.reference === 'string' ? overriddenReference(node.reference, overrides) : node.reference;
-    const children = Array.isArray(node.children) ? (node.children as Record<string, unknown>[]).map(visit) : undefined;
-    const same = reference === node.reference && (!children || children.every((child, i) => child === (node.children as unknown[])[i]));
-    if (same) return node;
-    changed = true;
-    return { ...node, reference, ...(children ? { children } : {}) };
-  };
-  const led = visit(doc as unknown as Record<string, unknown>);
-  return changed ? led as unknown as TDoc : doc;
 }

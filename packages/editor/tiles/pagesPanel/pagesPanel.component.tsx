@@ -10,6 +10,7 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useLayout
 import { createPortal } from 'react-dom';
 import { EServerActionStart } from '@mosetta/server-action/client';
 import { ContentKind, EditingSession, editingSessionHubOf, ENTITY_NAME_RE, IPageDoc, PREFAB_CANVAS_PATTERN } from '@mosetta/content';
+import { previewOpenHref } from '@mosetta/content/preview';
 import type { ITileReference } from '@mosetta/core';
 import {
   createPageDraftToken,
@@ -472,9 +473,9 @@ function RouteButton({ testId, action, tooltip, disabled, danger, href, icon, ch
   );
 }
 
-/** the address a version previews at: the page's own path with the version's token (no bridge) */
+/** where a version opens: through the host, which makes its key — on to the page's own path with the version's token */
 function previewHrefOf(kind: ContentKind, pattern: string, name: string, token: string): string {
-  return `${pattern}?previewToken=${kind === 'prefabs' ? `prefab.${name}` : name}.${token}`;
+  return previewOpenHref(`${kind === 'prefabs' ? `prefab.${name}` : name}.${token}`, pattern);
 }
 
 /** a route an address can name: no parameters to fill in */
