@@ -1,5 +1,19 @@
 # @mosetta/content
 
+## 0.0.15
+
+### Patch Changes
+
+- A preview opens by its key alone: the workbench opens its own through the host, which makes the key
+  for a signed-in editor (`/__mosetta__/preview/open`, `@mosetta/content/preview`). A look with draft
+  blocks is turned on from the workbench too (`/__mosetta__/preview/look`), and a page in a look
+  carries its leads, so the workbench's live updates of a draft show the draft blocks as well. The
+  rules of a look and the leading of a page's references live in `@mosetta/content/preview`.
+  - @mosetta/core@0.0.15
+  - @mosetta/di@0.0.15
+  - @mosetta/stores@0.0.15
+  - @mosetta/server-action@0.0.15
+
 ## 0.0.14
 
 ### Patch Changes

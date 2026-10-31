@@ -1,5 +1,14 @@
 # @mosetta/editor
 
+## 0.0.37
+
+- The Distributions tab shows a palette's drafts: turn a block of one on (or the whole draft) and the
+  site shows it from the draft — every page, the canvas included — in this browser; the look's panel
+  takes a block off, copies a link to the look for anybody, or turns it off.
+- Previews open by their key: the canvas and a version opened in a tab go through the site's host,
+  and the copied preview link opens for anybody, for a week, without signing in.
+- A live edit in the canvas keeps the draft blocks of a look.
+
 ## 0.0.36
 
 - Built with the framework 0.0.14: a page looked at with draft blocks (`?previewOverride=…`) shows

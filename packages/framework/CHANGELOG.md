@@ -1,5 +1,12 @@
 # @mosetta/framework
 
+## 0.0.15
+
+### Patch Changes
+
+- @mosetta/react@0.0.15
+- @mosetta/ui@0.0.15
+
 ## 0.0.14
 
 ### Patch Changes
