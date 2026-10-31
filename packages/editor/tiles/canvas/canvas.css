@@ -835,7 +835,11 @@ a.canvas-view__action {
 }
 
 .canvas-view__settings-id {
+  min-width: 0;
+  overflow: hidden;
   color: #a1a1aa;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* where the block comes from — quieter than its id, and the first to give way in a narrow card */
@@ -855,9 +859,15 @@ a.canvas-view__action {
   content: "·";
 }
 
+/* …but a menu stays wide enough to read what is picked: the id gives way first */
+.canvas-view__settings-version--menu {
+  min-width: 104px;
+}
+
 /* the version menu of a block its palette keeps drafts of: quiet like the line it replaces */
 .canvas-view__settings-version-menu {
   min-width: 0;
+  width: 100%;
   max-width: 220px;
   padding: 0 2px;
   border: 1px solid transparent;

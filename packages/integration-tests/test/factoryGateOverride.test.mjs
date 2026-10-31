@@ -4,7 +4,7 @@
 // block and the packages it needs — and the site is told to lead those blocks to the draft's
 // version. Without the host's word the site is as it is; a draft not there, or of a namespace that
 // is none of the site's palettes, changes nothing; a look's isolate is not the live site's. A page
-// DRAFT may name such blocks too (its `overrides`): its previews show them, beside the tab's own
+// DRAFT may name such blocks too (its `previewOverride`): its previews show them, beside the tab's own
 // rules, with no word from the host. Plain node with a fake Worker Loader.
 import crypto from 'node:crypto';
 import http from 'node:http';
@@ -28,7 +28,7 @@ const HELPER_DRAFT = '_ns_package_t_package_n_a_acme_helper_v_0_0_2';
 const ACTION = '_ns_acme_t_server_n_card_v_0_0_1';
 const ACTION_DRAFT = '_ns_acme_t_server_n_card_v_0_0_2';
 const ROOTS = { v: 1, pages: { home: { root: MAIN, refs: [MAIN, CARD] } }, prefabs: {} };
-const pageDraft = (overrides) => ({ id: 'home', reference: MAIN, pattern: '/', children: [{ id: 'c', reference: CARD, children: [] }], ...(overrides ? { overrides } : {}) });
+const pageDraft = (previewOverride) => ({ id: 'home', reference: MAIN, pattern: '/', children: [{ id: 'c', reference: CARD, children: [] }], ...(previewOverride ? { previewOverride } : {}) });
 
 const CODE = {
   card: "export default 'card-released';",

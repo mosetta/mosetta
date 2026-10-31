@@ -509,7 +509,7 @@ class PublishPageAction extends ContentAction<TPublishInput, { live: number }> {
     issues.push(...referenceIssues(refs, known, kind, name));
     issues.push(...treeSettingsIssues(edited, blockSchemas(descriptors as readonly ICatalogSettingsEntry[])).map(settingsIssueLine));
     // blocks taken from drafts (ADR-0076) are a preview's, never the site's: released first
-    const fromDrafts = (doc as IPageDoc).overrides;
+    const fromDrafts = (doc as IPageDoc).previewOverride;
     if (fromDrafts) issues.push(`this page shows blocks from drafts (${fromDrafts}) — release them, then take the released version in each block's version menu`);
 
     if (kind === 'pages') {

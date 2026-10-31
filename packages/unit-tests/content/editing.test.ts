@@ -1390,26 +1390,26 @@ describe('EditingSession: the page draft\'s blocks from drafts', () => {
     const session = new EditingSession();
     session.openPage('home', 'draft-abcdef', page([node('card')]));
 
-    session.setPageOverrides('shop.card:3');
-    expect(session.snapshot().doc!.overrides).toBe('shop.card:3');
+    session.setPreviewOverride('shop.card:3');
+    expect(session.snapshot().doc!.previewOverride).toBe('shop.card:3');
     expect(session.snapshot().doc!.history).toHaveLength(1);
     expect(session.snapshot().dirty).toBe(true);
 
-    session.setPageOverrides(null);
-    expect(session.snapshot().doc!.overrides, 'no rules — no field').toBeUndefined();
-    expect('overrides' in session.snapshot().doc!).toBe(false);
+    session.setPreviewOverride(null);
+    expect(session.snapshot().doc!.previewOverride, 'no rules — no field').toBeUndefined();
+    expect('previewOverride' in session.snapshot().doc!).toBe(false);
 
     session.undo();
-    expect(session.snapshot().doc!.overrides).toBe('shop.card:3');
+    expect(session.snapshot().doc!.previewOverride).toBe('shop.card:3');
   });
 
   it('the same rules again are no step', () => {
     const session = new EditingSession();
-    session.openPage('home', 'draft-abcdef', { ...page([node('card')]), overrides: 'shop.card:3' });
-    session.setPageOverrides('shop.card:3');
-    session.setPageOverrides('');
-    session.setPageOverrides(null);
+    session.openPage('home', 'draft-abcdef', { ...page([node('card')]), previewOverride: 'shop.card:3' });
+    session.setPreviewOverride('shop.card:3');
+    session.setPreviewOverride('');
+    session.setPreviewOverride(null);
     expect(session.snapshot().doc!.history).toHaveLength(1);
-    expect(session.snapshot().doc!.overrides).toBeUndefined();
+    expect(session.snapshot().doc!.previewOverride).toBeUndefined();
   });
 });

@@ -96,7 +96,7 @@ function VersionHead({ placed, drafts, draft, onDraft }: {
     );
   }
   return (
-    <span className="canvas-view__settings-version"
+    <span className="canvas-view__settings-version canvas-view__settings-version--menu"
           data-test-id="canvas-settings-version"
           data-newer={placed.newer ?? undefined}
           data-draft={draft ?? undefined}>

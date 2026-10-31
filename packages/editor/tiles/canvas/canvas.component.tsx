@@ -1351,7 +1351,7 @@ function Canvas() {
   // block's version menu, kept by the page's draft (its rules), shown by its previews only
   const drafted = useServerAction({ token: paletteDraftsToken, input: {} });
   const paletteDrafts = drafted.isSuccess() && drafted.serverData.ok ? drafted.serverData.palettes : NO_PALETTE_DRAFTS;
-  const pageOverrides = state.kind === 'pages' ? state.doc?.overrides : undefined;
+  const pageOverrides = state.kind === 'pages' ? state.doc?.previewOverride : undefined;
   const takesDrafts = state.kind === 'pages' && state.draftId !== null;
 
   /**
@@ -2079,7 +2079,7 @@ function Canvas() {
                              drafts={takesDrafts ? draftsOfBlock(paletteDrafts, selectedNode.reference) : undefined}
                              draft={draftOfBlock(pageOverrides, selectedNode.reference)}
                              onDraft={takesDrafts
-                               ? (draft) => session.setPageOverrides(withBlockDraft(pageOverrides, selectedNode.reference, draft))
+                               ? (draft) => session.setPreviewOverride(withBlockDraft(pageOverrides, selectedNode.reference, draft))
                                : undefined} />
           ) : null}
         </div>

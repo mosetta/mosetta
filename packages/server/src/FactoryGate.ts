@@ -458,8 +458,8 @@ export class FactoryGate {
         await res.body?.cancel();
         return null;
       }
-      const doc = await res.json() as { overrides?: unknown };
-      return typeof doc.overrides === 'string' && doc.overrides ? doc.overrides : null;
+      const doc = await res.json() as { previewOverride?: unknown };
+      return typeof doc.previewOverride === 'string' && doc.previewOverride ? doc.previewOverride : null;
     } catch {
       return null;
     }

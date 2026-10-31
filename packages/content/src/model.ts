@@ -176,10 +176,11 @@ export interface IPageDoc extends IBlueprintNodeDoc, Partial<IDraftFields> {
    */
   readonly fields?: readonly IPrefabField[];
   /**
-   * A page DRAFT's blocks taken from drafts of the site's palettes (ADR-0076, preview.ts rules —
-   * `acme.button:12`): its previews show them, the site never; a page carrying them is not published
+   * A page DRAFT's blocks taken from drafts of the site's palettes (ADR-0076): the rules a preview
+   * address carries as `previewOverride` (preview.ts — `acme.button:12`), kept by the draft. Its
+   * previews show them, the site never; a page carrying them is not published
    */
-  readonly overrides?: string;
+  readonly previewOverride?: string;
   readonly meta?: IPageMeta;
   readonly fallback?: string;
   readonly devOnly?: boolean;

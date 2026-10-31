@@ -195,8 +195,8 @@ describe('editor content API e2e (real workerd)', () => {
 
   it('a draft may take blocks from palette drafts; publishing refuses it until it gives them back', async () => {
     const fromDrafts = (extra) => ({ ...page, id: 'fromDrafts', pattern: '/from-drafts', ...extra });
-    const { draftId } = await ok('createPage', { name: 'fromDrafts', page: fromDrafts({ overrides: 'mosetta-ui.heading:2' }) });
-    expect(readDisk('pages', 'fromDrafts', 'drafts', `${draftId}.json`).overrides, 'the schema keeps the rules').toBe('mosetta-ui.heading:2');
+    const { draftId } = await ok('createPage', { name: 'fromDrafts', page: fromDrafts({ previewOverride: 'mosetta-ui.heading:2' }) });
+    expect(readDisk('pages', 'fromDrafts', 'drafts', `${draftId}.json`).previewOverride, 'the schema keeps the rules').toBe('mosetta-ui.heading:2');
     const refused = await domainFail('publishPage', { name: 'fromDrafts', draftId }, 'PUBLISH_VALIDATION');
     expect(refused.issues.join(' ')).toContain('blocks from drafts (mosetta-ui.heading:2)');
     await ok('savePageDraft', { name: 'fromDrafts', draftId, page: { ...fromDrafts({}), seq: 2 } });
