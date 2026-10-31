@@ -14,6 +14,9 @@
 // - a tile of a host other than the primary is taken only with its TILE INTEGRITY: the bytes the
 //   factory and the browser load from there are checked against it. A tile palette descriptor and a
 //   fragment name no artifact of their own and need none.
+// - an OVERLAY (a draft build laid over a tile host for one look, ADR-0076) is taken over the merge:
+//   its entities of the brands its host owns replace those under the same id and join the rest —
+//   with their integrity, like any host's but the primary's.
 /** what the merge reads of a tile descriptor — the factory's and the editor's carry more */
 export interface ITileDescriptorLike {
   readonly id: string;
@@ -43,6 +46,8 @@ export interface ITileHostDescriptors<T extends ITileDescriptorLike = ITileDescr
   readonly key: string;
   readonly public: readonly T[];
   readonly private: readonly T[];
+  /** an overlay: the key of the tile host it is laid over — taken after every other part */
+  readonly over?: string;
 }
 
 export interface IMergedDescriptors<T extends ITileDescriptorLike = ITileDescriptorLike> {
@@ -71,7 +76,9 @@ function ownersOf(parts: readonly ITileHostDescriptors<ITileDescriptorLike>[]): 
   return owners;
 }
 
-export function mergeTileHosts<T extends ITileDescriptorLike>(parts: readonly ITileHostDescriptors<T>[]): IMergedTileHosts<T> {
+export function mergeTileHosts<T extends ITileDescriptorLike>(all: readonly ITileHostDescriptors<T>[]): IMergedTileHosts<T> {
+  const parts = all.filter((part) => part.over === undefined);
+  const overlays = all.filter((part) => part.over !== undefined);
   const host = parts[0]?.key;
   const owners = ownersOf(parts);
   const warnings: string[] = [];
@@ -104,6 +111,22 @@ export function mergeTileHosts<T extends ITileDescriptorLike>(parts: readonly IT
         }
         taken.set(entity.id, part.key === host ? entity : { ...entity, provider: part.key });
         tileHostOf.set(entity.id, part.key);
+      }
+    }
+    for (const overlay of overlays) {
+      for (const entity of pick(overlay)) {
+        if (!entity || typeof entity.id !== 'string') continue;
+        const ns = brandOfId(entity.id);
+        if (ns !== SHARED_NAMESPACE && (!ns || owners.get(ns) !== overlay.over)) {
+          say(`${overlay.key}: ${entity.id} is no tile of ${String(overlay.over)} — not taken`);
+          continue;
+        }
+        if (!vouched(entity)) {
+          say(`${overlay.key}: ${entity.id} names no integrity — not taken`);
+          continue;
+        }
+        taken.set(entity.id, { ...entity, provider: overlay.key });
+        tileHostOf.set(entity.id, overlay.key);
       }
     }
     return { entities: [...taken.values()], tileHostOf };

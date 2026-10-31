@@ -1,0 +1,164 @@
+// A LOOK WITH OVERRIDES: some blocks of a site taken from a DRAFT BUILD of its tile palette, for the
+// request the host says so of. The draft lies in the palette's stores a folder down
+// (`drafts/<n>/`); the runner lays over the palette only what the rules name — every side of the
+// block and the packages it needs — and the site is told to lead those blocks to the draft's
+// version. Without the host's word the site is as it is; a draft not there, or of a namespace that
+// is none of the site's palettes, changes nothing; a look's isolate is not the live site's. Plain
+// node with a fake Worker Loader.
+import crypto from 'node:crypto';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import esbuild from 'esbuild';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { fakeWorkerLoader } from './fakeWorkerLoader.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const importCode = (code) => import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+const sri = (s) => `sha256-${crypto.createHash('sha256').update(s).digest('base64')}`;
+
+const OVERRIDE = 'x-mosetta-preview-override';
+const MAIN = '_ns_x_t_component_n_main_v_1';
+const ENGINE = '_ns_x_t_ssr_n_main_v_1';
+const CARD = '_ns_acme_t_component_n_card_v_0_0_1';
+const CARD_DRAFT = '_ns_acme_t_component_n_card_v_0_0_2';
+const BANNER_DRAFT = '_ns_acme_t_component_n_banner_v_0_0_2';
+const HELPER_DRAFT = '_ns_package_t_package_n_a_acme_helper_v_0_0_2';
+const ACTION = '_ns_acme_t_server_n_card_v_0_0_1';
+const ACTION_DRAFT = '_ns_acme_t_server_n_card_v_0_0_2';
+const ROOTS = { v: 1, pages: { home: { root: MAIN, refs: [MAIN, CARD] } }, prefabs: {} };
+
+const CODE = {
+  card: "export default 'card-released';",
+  cardDraft: "export default 'card-of-draft-3';",
+  bannerDraft: "export default 'banner-of-draft-3';",
+  helperDraft: "export default 'helper';",
+  action: "export default { fetch: () => new Response('action-released') };",
+  actionDraft: "export default { fetch: () => new Response('action-of-draft-3') };",
+};
+
+// the site's engine says what it was told: the overrides, the sources, where each entity lies, what was composed
+const engine = `export default {
+  async fetch(request, env) {
+    const catalog = (await import('./' + env.CATALOG_MODULE)).default;
+    return new Response(JSON.stringify({
+      overrides: env.OVERRIDES ?? null,
+      providers: env.PROVIDERS.map((p) => p.key ?? null),
+      bases: env.PROVIDERS.map((p) => p.publicBase),
+      placed: Object.fromEntries(catalog.map((e) => [e.id, e.provider ?? null])),
+      composed: [...(env.COMPOSED ?? [])].sort(),
+    }), { headers: { 'content-type': 'application/json' } });
+  },
+};`;
+
+describe('a look with draft blocks', () => {
+  let server = null;
+  let worker = null;
+  let loader = null;
+  const call = (p, override, init = {}) => worker.fetch(new Request(`http://render:3000${p}`, { ...init, headers: { ...(override ? { [OVERRIDE]: override } : {}), ...(init.headers ?? {}) } }));
+  const look = async (override) => (await call('/', override)).json();
+
+  beforeAll(async () => {
+    const bundled = await esbuild.build({
+      entryPoints: [path.resolve(here, '..', '..', 'server', 'src', 'FactoryGate.ts')],
+      bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'silent',
+    });
+    const { FactoryGate } = await importCode(bundled.outputFiles[0].text);
+    const json = (res, value, etag) => res.writeHead(200, { 'content-type': 'application/json', ...(etag ? { ETag: etag } : {}) }).end(JSON.stringify(value));
+    const files = {
+      '/modules.json': [{ id: MAIN, dependencies: [] }],
+      '/private/modules.json': [{ id: ENGINE, dependencies: [] }],
+      [`/private/modules/${ENGINE}/${ENGINE}.js`]: engine,
+      [`/modules/${MAIN}/${MAIN}.js`]: "export default 'main';",
+      // the palette as released
+      '/acme/modules.json': [{ id: CARD, dependencies: [], integrity: sri(CODE.card) }],
+      '/acme/private/modules.json': [{ id: ACTION, dependencies: [], integrity: sri(CODE.action) }],
+      [`/acme/modules/${CARD}/${CARD}.js`]: CODE.card,
+      [`/acme/private/modules/${ACTION}/${ACTION}.js`]: CODE.action,
+      // its draft #3: the card and a banner at the next version, a package of the palette's own
+      '/acme/drafts/3/modules.json': [
+        { id: CARD_DRAFT, reference: { type: 'component' }, dependencies: [HELPER_DRAFT], integrity: sri(CODE.cardDraft) },
+        { id: BANNER_DRAFT, reference: { type: 'component' }, dependencies: [], integrity: sri(CODE.bannerDraft) },
+        { id: HELPER_DRAFT, reference: { type: 'package' }, dependencies: [], integrity: sri(CODE.helperDraft) },
+        { id: '_ns_acme_t_distribution_n_acme_v_0_0_2', reference: { type: 'distribution' } },
+      ],
+      '/acme/private/drafts/3/modules.json': [{ id: ACTION_DRAFT, dependencies: [], integrity: sri(CODE.actionDraft) }],
+      [`/acme/drafts/3/modules/${CARD_DRAFT}/${CARD_DRAFT}.js`]: CODE.cardDraft,
+      [`/acme/drafts/3/modules/${BANNER_DRAFT}/${BANNER_DRAFT}.js`]: CODE.bannerDraft,
+      [`/acme/drafts/3/modules/${HELPER_DRAFT}/${HELPER_DRAFT}.js`]: CODE.helperDraft,
+      [`/acme/private/drafts/3/modules/${ACTION_DRAFT}/${ACTION_DRAFT}.js`]: CODE.actionDraft,
+    };
+    server = http.createServer((req, res) => {
+      const p = new URL(req.url, 'http://x').pathname;
+      if (p === '/__mosetta_s3__/content/roots.json') return json(res, ROOTS);
+      const file = files[p];
+      if (file === undefined) return res.writeHead(404).end('nope');
+      if (typeof file === 'string') return res.writeHead(200).end(file);
+      return json(res, file, `"${crypto.createHash('sha1').update(p).digest('hex').slice(0, 8)}"`);
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const origin = `http://127.0.0.1:${server.address().port}/`;
+    const registry = [
+      { name: 'host', store: 'content', intent: 'read-write', connector: { transport: 's3', endpoint: `${origin}__mosetta_s3__/`, bucket: 'content' } },
+      { name: 'host', store: 'public-code', intent: 'read', connector: { transport: 'web', url: origin } },
+      { name: 'host', store: 'private-code', intent: 'read', connector: { transport: 'web', url: `${origin}private/` } },
+      { name: 'acme', source: 'acme', store: 'public-code', intent: 'read', connector: { transport: 'web', url: `${origin}acme/` } },
+      { name: 'acme', source: 'acme', store: 'private-code', intent: 'read', connector: { transport: 'web', url: `${origin}acme/private/` } },
+    ];
+    loader = fakeWorkerLoader();
+    worker = new FactoryGate(loader, origin, undefined, registry);
+  }, 120_000);
+
+  afterAll(() => server?.close());
+
+  it('without the host\'s word the site is as it is', async () => {
+    const told = await look(null);
+    expect(told.overrides).toBeNull();
+    expect(told.providers).toEqual(['host', 'acme']);
+    expect(told.composed).toContain(CARD);
+    expect(told.placed[CARD_DRAFT]).toBeUndefined();
+  });
+
+  it('a block overridden: its draft laid over the palette with what it needs, the site told to lead it there', async () => {
+    const told = await look('acme.card:3');
+    expect(told.overrides).toEqual({ 'acme/card': '0_0_2' });
+    expect(told.providers).toEqual(['host', 'acme', 'acme/drafts/3']);
+    expect(told.bases[2].endsWith('/acme/drafts/3/')).toBe(true);
+    expect(told.placed[CARD_DRAFT]).toBe('acme/drafts/3');
+    expect(told.placed[HELPER_DRAFT], 'the package it needs comes along').toBe('acme/drafts/3');
+    expect(told.placed[BANNER_DRAFT], 'a block not named stays out').toBeUndefined();
+    expect(told.placed[CARD], 'the released one stays in the catalog').toBe('acme');
+    expect(told.composed, 'the published page\'s card is composed at its draft').toContain(CARD_DRAFT);
+    expect(told.composed).not.toContain(CARD);
+  });
+
+  it('a whole draft: every block of it', async () => {
+    const told = await look('acme:3');
+    expect(told.overrides).toEqual({ 'acme/card': '0_0_2', 'acme/banner': '0_0_2' });
+    expect(told.placed[BANNER_DRAFT]).toBe('acme/drafts/3');
+  });
+
+  it('an overridden block\'s server side runs from the draft — for the look only', async () => {
+    expect(await (await call(`/api/server-action/${ACTION_DRAFT}/run`, 'acme.card:3', { method: 'POST' })).text()).toBe('action-of-draft-3');
+    const outside = await call(`/api/server-action/${ACTION_DRAFT}/run`, null, { method: 'POST' });
+    expect(outside.status).toBe(404);
+    expect(await (await call(`/api/server-action/${ACTION}/run`, 'acme.card:3', { method: 'POST' })).text(), 'the released one still answers').toBe('action-released');
+  });
+
+  it('a draft not there, or of no palette of the site, changes nothing', async () => {
+    expect(await look('acme.card:9')).toMatchObject({ overrides: {}, providers: ['host', 'acme', 'acme/drafts/9'] });
+    expect((await look('acme.card:9')).composed).toContain(CARD);
+    expect(await look('other.card:1')).toMatchObject({ overrides: {}, providers: ['host', 'acme'] });
+    expect(await look('acme.card:nope'), 'not an override at all').toMatchObject({ overrides: null });
+  });
+
+  it('a look\'s isolate is not the live site\'s, nor another look\'s', async () => {
+    await look(null);
+    await look('acme.card:3');
+    await look('acme:3');
+    const names = new Set(loader.log.filter((n) => n.includes(':site:')));
+    expect([...names].filter((n) => n.includes('+o:acme.card:3'))).toHaveLength(1);
+    expect([...names].filter((n) => n.includes('+o:acme:3'))).toHaveLength(1);
+    expect([...names].filter((n) => !n.includes('+o:')).length).toBeGreaterThanOrEqual(1);
+  });
+});

@@ -59,6 +59,7 @@ POST /v1/palettes/<brand>/sources    {"base": <the snapshot read>, "write": {"<p
                                      → the new snapshot; 409 when somebody wrote meanwhile
 POST /v1/palettes/<brand>/check      → the last snapshot built as a release would build it, nothing kept
 POST /v1/palettes/<brand>/release    → the last snapshot built and released as the next patch
+POST /v1/palettes/<brand>/draft      → the last snapshot built as a draft — at the next version, kept apart
 ```
 
 A check is how an author — or an assistant between two edits — learns whether the sources build: it
@@ -72,6 +73,23 @@ by the `@mosetta/build` its lock names. A build that fails answers `422` with th
 at and what it said; otherwise the build is released with the same rules as `mosetta push`, and the
 version and the lock it settled on are kept as a snapshot of their own. A new palette starts on the
 framework the platform's pages run.
+
+### Drafts
+
+A draft is a build of a palette that is no release: built like the next release, at its version,
+but kept in the palette's pool of drafts (`drafts/<n>/` beside its code) instead of its catalogs.
+The site does not change, no version is spent, and a page naming a draft's block cannot be published
+until that version is released. A palette keeps its last 10 drafts; the next one takes the oldest's
+place. A draft comes from the platform's build (`POST /v1/palettes/<brand>/draft`) or from a
+developer's own (`mosetta push --draft`, `POST /v1/code/palettes/<brand>/draft` with the whole
+build); `POST /v1/code/palettes/<brand>/drafts` lists them.
+
+Any page of the site can be looked at with blocks taken from drafts: open it with
+`?previewOverride=acme.card:12` (the block `card` from draft #12; `acme:12` — every block of the
+draft; several, comma-separated). The site's editors turn it on by the link alone; an editor shares
+it with anybody through `POST /__mosetta__/preview/share` with `"previewOverride"`. The look stays
+on in that browser — every page, every server action of an overridden block — until
+`?previewOverride=off`, and it is never cached.
 
 Who pushes is a platform token: `mosetta login [--target stage]` signs the CLI in by a code approved
 in the browser; CI passes one in `MOSETTA_TOKEN` (made under Access tokens in the cabinet).
@@ -112,6 +130,7 @@ without signing in; `share_preview` makes one for somebody who does not edit the
 | `search_code` | lines of the palette a regular expression matches, as `file:line` |
 | `edit_code` | exact-text edits, whole files, removals — one snapshot over the one read |
 | `check_code` | builds the palette as a release would and keeps nothing: ok, or where it stopped and why |
+| `build_draft` | builds the palette as a draft: no version spent, the site unchanged; answers the draft's number and a link to look at the site with its blocks |
 | `release_code` | releases the palette as its next version |
 | `read_package` | a package from the npm registry at the version the palette names — the framework's guide (`@mosetta/react`, `AUTHORING.md`), the UI kit's blocks |
 | `call_action` | calls a server action of the site's own tile as the person |

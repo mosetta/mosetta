@@ -5,7 +5,7 @@ The `mosetta` command: a development server and the build of a deployable tile p
 ```
 mosetta dev   [--root <dir>] [--port <n>] [--write] [--no-typecheck]
 mosetta build [--root <dir>] [--out <dir>] [--no-typecheck] [--released <descriptor url|file>]
-mosetta push  [--root <dir>] [--target <name>] [--dry-run]
+mosetta push  [--root <dir>] [--target <name>] [--dry-run] [--draft]
 mosetta login [--target <name>]
 mosetta version <patch|minor|major> [--package <brand|name>]
 ```
@@ -16,7 +16,10 @@ mosetta version <patch|minor|major> [--package <brand|name>]
   stylesheets, the tile host descriptor) and `dist/private/` (server sides, root renderers), gated
   on a clean type check. `--released` leaves out what a platform already holds.
 - `push` releases the build through a platform's API: no store key on the machine, the platform
-  checks every byte against the build's manifest.
+  checks every byte against the build's manifest. `--draft` sends a tile palette's build as a draft
+  instead: no version is spent and the site does not change; any page of the site opened with
+  `?previewOverride=<brand>:<draft>` (or `<brand>.<block>:<draft>` for one block) shows the draft's
+  blocks to the site's editors. The palette keeps its last 10 drafts.
 
 A site is a folder with `mosetta.json` (its brand and the tile palettes it uses), `tiles/` and
 `pages/`.

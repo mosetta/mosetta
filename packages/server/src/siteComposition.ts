@@ -17,6 +17,8 @@ import { artifactPath, closureHash, isCssEntityId, isRuntimeSubstitutedId, resol
 import type { TDependencyGraph } from './router/closure';
 import type { ITileDescriptor, TTileDescriptors } from './scriptEntries';
 import { toolLeadOf } from './versionAlignment';
+import { overriddenReference } from './previewOverride';
+import type { TOverrides } from './previewOverride';
 
 /** the live site of a project: every page, one isolate per engine and set */
 export const SITE_PREFIX = 'site:';
@@ -76,12 +78,16 @@ export interface IFactoryTileDescriptor {
   readonly sources?: readonly ITileHostBase[];
   /** a private entity's id → the source it is read from; absent from it — not the site's */
   readonly privateTileHostOf?: ReadonlyMap<string, string>;
+  /** in a look with overrides (ADR-0076): the blocks led to their drafts' versions */
+  readonly overrides?: TOverrides;
 }
 
 /** a code source as an isolate is told of it: its key and where browsers load its code */
 export interface ITileHostBase {
   readonly key: string;
   readonly publicBase: string;
+  /** a draft laid over a palette for one look — never a source the site publishes against */
+  readonly overlay?: true;
 }
 
 /** the store a site reads through: a key read, a listing */
@@ -164,10 +170,12 @@ export async function blueprintManifestOf(source: IBlueprintManifestSource): Pro
 /**
  * The roots file with its TOOLS at their latest (versionAlignment.ts): a page's root is the editor's
  * page block at whatever version it was created with, and the site renders it — and picks its
- * engine — at the latest the catalog has, like every other tool. Content references stay.
+ * engine — at the latest the catalog has, like every other tool. Content references stay — but in
+ * a look with overrides, the blocks overridden lead to their drafts.
  */
-export function manifestAtLatestTools(roots: IBlueprintManifest, catalog: TTileDescriptors): IBlueprintManifest {
-  const lead = toolLeadOf(catalog);
+export function manifestAtLatestTools(roots: IBlueprintManifest, catalog: TTileDescriptors, overrides?: TOverrides): IBlueprintManifest {
+  const tools = toolLeadOf(catalog);
+  const lead = overrides ? (reference: unknown) => (typeof reference === 'string' ? overriddenReference(tools(reference) as string, overrides) : tools(reference)) : tools;
   const entries = (of: Readonly<Record<string, IRootsEntry>>) => Object.fromEntries(Object.entries(of).map(([name, entry]) => [name, {
     ...entry,
     ...(entry.root ? { root: lead(entry.root) as string } : {}),
@@ -272,7 +280,8 @@ export function actionLineInstruction(pathname: string, registry: readonly IStor
     data: {
       PROVIDER_ORIGIN: publicBaseOf(registry),
       PROVIDERS: [...capabilityRefs(registry), ...actionGrantRefs(grants)],
-      ...(snap.sources?.length ? { TILE_HOSTS: snap.sources.map(({ key, publicBase }) => ({ key, publicBase })) } : {}),
+      // the sources the site publishes against: a draft laid over for a look is none of them
+      ...(snap.sources?.length ? { TILE_HOSTS: snap.sources.filter((source) => !source.overlay).map(({ key, publicBase }) => ({ key, publicBase })) } : {}),
     },
   };
 }
@@ -286,11 +295,13 @@ export function siteLineInstruction(opts: {
   snap: IFactoryTileDescriptor;
   /** the distributions the project disconnected — the site prunes their blocks from its pages */
   disabled?: readonly string[];
+  /** a look with overrides (ADR-0076): the blocks led to their drafts, named by its rules */
+  override?: { key: string; overrides: TOverrides };
 }): ILineInstruction {
-  const { engine, preview, set, registry, snap, disabled = [] } = opts;
+  const { engine, preview, set, registry, snap, disabled = [], override } = opts;
   const content = capabilityRefs(registry).find((p) => p.store === 'content');
   return {
-    cacheId: `${preview ? SITE_PREVIEW_PREFIX : SITE_PREFIX}${engine}:${set.hash}`,
+    cacheId: `${preview ? SITE_PREVIEW_PREFIX : SITE_PREFIX}${engine}:${set.hash}${override ? `+o:${override.key}` : ''}`,
     modules: { [ISOLATE_ENTRY_MODULE]: privateRef(engine, snap), ...set.siblings },
     // the catalog travels as a module, not in the env: the env is capped at 1 MiB, and the whole
     // platform's catalog in every site's env would take every site down together once it grows
@@ -303,6 +314,7 @@ export function siteLineInstruction(opts: {
       SITE: true,
       ...(preview ? { PREVIEW: true } : {}),
       ...(disabled.length ? { DISABLED_NAMESPACES: [...disabled] } : {}),
+      ...(override ? { OVERRIDES: override.overrides } : {}),
     },
   };
 }

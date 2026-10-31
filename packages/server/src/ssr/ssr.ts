@@ -34,6 +34,8 @@ import type { IBlueprintNodeDoc, IPrefabDoc, IUnitRef, IUnitSource } from '@mose
 import { brandOfId } from '../tileHosts';
 import { bootUrl, collectBrowserBoot, tileDescriptorsOf, mosaicTileSlice, graphOf } from '../scriptEntries';
 import { alignPage } from '../versionAlignment';
+import { withOverrides } from '../previewOverride';
+import type { TOverrides } from '../previewOverride';
 import type { IAlignedPage } from '../versionAlignment';
 import { collectSsrRefs, resolveClosure, isCssEntityId, isRuntimeSubstitutedId, ssrFullIdOf } from '../router/closure';
 import type { TTileDescriptors } from '../scriptEntries';
@@ -139,6 +141,8 @@ export interface ISiteLineEnv {
    * renders — the browser gets the pruned document too, and never asks for them.
    */
   readonly DISABLED_NAMESPACES?: readonly string[];
+  /** a look with overrides (ADR-0076): blocks `<namespace>/<name>` led to their drafts' versions */
+  readonly OVERRIDES?: TOverrides;
   /** the module ids composed into this isolate (the runner's word) — what a page lacks is asked for */
   readonly COMPOSED?: readonly string[];
   /** the ssr facet this site is composed with: a page of another root's facet is handed over */
@@ -491,7 +495,8 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
       const linkIdsOf = (view: IAlignedPage<IBlueprint>): string[] => resolveClosure(collectSsrRefs(view.doc as { ssr?: unknown }), view.graph)
         .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id));
       /** the page made to run one copy of each shared package: its rule resolved, its catalog's edges led by it */
-      const aligned = (doc: IBlueprint): IAlignedPage<IBlueprint> => alignPage(doc, catalog, graph);
+      // in a look with overrides, the blocks overridden first lead to their drafts
+      const aligned = (doc: IBlueprint): IAlignedPage<IBlueprint> => alignPage(withOverrides(doc, env?.OVERRIDES), catalog, graph);
       const render = async (options: IShellOptions) => {
         // the head channel is PER RENDER — the isolate is cached and serves requests
         // concurrently, so no globals

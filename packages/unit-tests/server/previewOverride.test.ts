@@ -1,0 +1,109 @@
+// A look with overrides: some blocks of a site from drafts of its palettes. What is pinned: the
+// rules read in one spelling (a bad one refused whole); a draft is its palette's stores a folder
+// down, a source of its own; what a draft brings is what the rules name with what it needs; an
+// overlay replaces its palette's entries and nothing of another brand; a page's blocks lead to the
+// drafts by name, at any version.
+import { describe, expect, it } from 'vitest';
+import { draftConnectorsOf, overlayOf, overriddenReference, overridesOf, parsePreviewOverride, withOverrides } from '../../server/src/previewOverride';
+import { mergeTileHosts } from '../../server/src/tileHosts';
+import type { IStoreConnector } from '../../stores/src/stores';
+
+const CARD = '_ns_acme_t_component_n_card_v_0_0_2';
+const CARD_EDITOR = '_ns_acme_t_editor_n_card_v_0_0_2';
+const CARD_ACTION = '_ns_acme_t_server_n_card_v_0_0_2';
+const BANNER = '_ns_acme_t_component_n_banner_v_0_0_2';
+const HELPER = '_ns_package_t_package_n_a_acme_helper_v_0_0_2';
+const DAYJS = '_ns_package_t_package_n_dayjs_v_1_0_0';
+
+describe('the rules of a look', () => {
+  it('are read in one order and one spelling; a bad one refuses the whole', () => {
+    expect(parsePreviewOverride('acme.card:3, shop:12,acme.card:4')).toEqual({
+      rules: [{ namespace: 'acme', tile: 'card', draft: 4 }, { namespace: 'shop', tile: null, draft: 12 }],
+      key: 'acme.card:4,shop:12',
+    });
+    for (const bad of ['', 'acme', 'acme.card', 'acme.card:0', 'Acme.card:1', 'acme.card:1,../x:2', 'acme.Card-x:1']) {
+      expect(parsePreviewOverride(bad), bad).toBeNull();
+    }
+  });
+});
+
+describe('a draft\'s stores', () => {
+  const registry: IStoreConnector[] = [
+    { name: 'platform', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.example/platform/' } },
+    { name: 'palette-cdn', source: 'acme', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.example/palettes/acme' } },
+    { name: 'palette-private', source: 'acme', store: 'private-code', intent: 'read', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'code-private', prefix: 'palettes/acme/' } },
+    { name: 'shop', source: 'shop', store: 'public-code', intent: 'read', connector: { transport: 'capability', binding: 'SHOP' } },
+  ];
+
+  it('are its palette\'s a folder down, a source of their own; a namespace of no palette here has none', () => {
+    expect(draftConnectorsOf(registry, parsePreviewOverride('acme.card:3,other:1,shop:2')!)).toEqual([
+      { name: 'palette-cdn:draft-3', source: 'acme/drafts/3', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.example/palettes/acme/drafts/3/' } },
+      { name: 'palette-private:draft-3', source: 'acme/drafts/3', store: 'private-code', intent: 'read', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'code-private', prefix: 'palettes/acme/drafts/3/' } },
+    ]);
+  });
+});
+
+describe('what a draft brings', () => {
+  const draft = {
+    public: [
+      { id: CARD, dependencies: [HELPER], integrity: 'sha256-c' },
+      { id: CARD_EDITOR, dependencies: [], integrity: 'sha256-e' },
+      { id: BANNER, dependencies: [DAYJS], integrity: 'sha256-b' },
+      { id: HELPER, dependencies: [], integrity: 'sha256-h' },
+      { id: '_ns_acme_t_distribution_n_acme_v_0_0_2', reference: { type: 'distribution' } },
+    ],
+    private: [{ id: CARD_ACTION, dependencies: [], integrity: 'sha256-a' }],
+  };
+
+  it('a block named: every side of it and what it needs from the draft', () => {
+    const brought = overlayOf(parsePreviewOverride('acme.card:3')!, 'acme', 3, draft);
+    expect(brought.public.map((e) => e.id)).toEqual([CARD, CARD_EDITOR, HELPER]);
+    expect(brought.private.map((e) => e.id)).toEqual([CARD_ACTION]);
+    expect(overridesOf([brought])).toEqual({ 'acme/card': '0_0_2' });
+  });
+
+  it('a whole draft: every block of it', () => {
+    const brought = overlayOf(parsePreviewOverride('acme:3')!, 'acme', 3, draft);
+    expect(brought.public.map((e) => e.id)).toEqual([CARD, CARD_EDITOR, BANNER, HELPER]);
+    expect(overridesOf([brought])).toEqual({ 'acme/card': '0_0_2', 'acme/banner': '0_0_2' });
+  });
+
+  it('laid over its palette: replaces what has its id, adds the rest — nothing of another brand', () => {
+    const merged = mergeTileHosts<{ id: string; integrity?: string; provider?: string }>([
+      { key: 'host', public: [{ id: DAYJS }], private: [] },
+      { key: 'acme', public: [{ id: '_ns_acme_t_component_n_card_v_0_0_1', integrity: 'sha256-old' }, { id: CARD, integrity: 'sha256-stale' }], private: [] },
+      { key: 'acme/drafts/3', over: 'acme', public: [{ id: CARD, integrity: 'sha256-c' }, { id: '_ns_mosetta-ui_t_component_n_text_v_9', integrity: 'sha256-x' }, { id: HELPER }], private: [] },
+    ]);
+    const placed = Object.fromEntries(merged.public.entities.map((e) => [e.id, [e.provider ?? 'host', e.integrity ?? null]]));
+    expect(placed).toEqual({
+      [DAYJS]: ['host', null],
+      _ns_acme_t_component_n_card_v_0_0_1: ['acme', 'sha256-old'],
+      [CARD]: ['acme/drafts/3', 'sha256-c'],
+    });
+    expect(merged.warnings).toEqual([
+      'acme/drafts/3: _ns_mosetta-ui_t_component_n_text_v_9 is no tile of acme — not taken',
+      `acme/drafts/3: ${HELPER} names no integrity — not taken`,
+    ]);
+  });
+});
+
+describe('a page in a look', () => {
+  const overrides = { 'acme/card': '0_0_2' };
+
+  it('names its overridden blocks at their drafts\' version, whatever version it named', () => {
+    expect(overriddenReference('_ns_acme_t_component_n_card_v_0_0_1', overrides)).toBe(CARD);
+    expect(overriddenReference('_ns_acme_t_component_n_card_v_1_2_0', overrides)).toBe(CARD);
+    expect(overriddenReference('_ns_acme_t_component_n_cards_v_0_0_1', overrides), 'another block').toBe('_ns_acme_t_component_n_cards_v_0_0_1');
+    expect(overriddenReference('_ns_shop_t_component_n_card_v_0_0_1', overrides), 'another palette').toBe('_ns_shop_t_component_n_card_v_0_0_1');
+  });
+
+  it('every node of the tree; a tree with nothing overridden is the same tree', () => {
+    const page = { id: 'home', reference: '_ns_x_t_component_n_page_v_1', children: [{ id: 'a', reference: '_ns_acme_t_component_n_card_v_0_0_1', children: [{ id: 'b', reference: '_ns_acme_t_component_n_card_v_0_0_1', children: [] }] }] };
+    const led = withOverrides(page, overrides);
+    expect(led.children[0].reference).toBe(CARD);
+    expect(led.children[0].children[0].reference).toBe(CARD);
+    expect(page.children[0].reference, 'the given tree untouched').toBe('_ns_acme_t_component_n_card_v_0_0_1');
+    expect(withOverrides(page, { 'acme/banner': '0_0_2' })).toBe(page);
+    expect(withOverrides(page, undefined)).toBe(page);
+  });
+});

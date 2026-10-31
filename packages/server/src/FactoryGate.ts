@@ -35,6 +35,8 @@ import { parseTar } from '@mosetta/tar';
 import { BLOCK_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, encodeBlock, SESSION_COOKIE } from '@mosetta/server-action/core';
 import type { IBlock } from '@mosetta/server-action/core';
 import { BlockReader } from './blockReader';
+import { draftConnectorsOf, draftSourceOf, overlayOf, overridesOf, parsePreviewOverride, PREVIEW_OVERRIDE_HEADER } from './previewOverride';
+import type { IPreviewOverride } from './previewOverride';
 import {
   actionGrantIndexOf,
   tileHostsOf,
@@ -290,11 +292,11 @@ function outward(response: Response): Response {
  * and act as the visitor anywhere it is good; who the caller is arrives verified in the identity
  * header the trust boundary sets. The project's own cookies pass: they are its business. Nor do
  * the runner's own words to an isolate (a replay, a hand-over, the calling block) ever come from
- * outside, nor the host's word to the runner on who may read drafts.
+ * outside, nor the host's words to the runner on who may read drafts and what a look overrides.
  */
 function inwardHeaders(from: Headers): Headers {
   const headers = new Headers(from);
-  for (const own of [RECOMPOSED_HEADER, SITE_ENGINE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSE_HEADER, CONTENT_GENERATION_HEADER, BLOCK_HEADER, DRAFT_ACCESS_HEADER]) headers.delete(own);
+  for (const own of [RECOMPOSED_HEADER, SITE_ENGINE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSE_HEADER, CONTENT_GENERATION_HEADER, BLOCK_HEADER, DRAFT_ACCESS_HEADER, PREVIEW_OVERRIDE_HEADER]) headers.delete(own);
   const kept = (from.get('cookie') ?? '').split(';').map((part) => part.trim())
     .filter((part) => part && part.split('=', 1)[0].trim() !== SESSION_COOKIE);
   if (kept.length) headers.set('cookie', kept.join('; '));
@@ -527,9 +529,14 @@ export class FactoryGate {
     // the runner's registry: the explicit list from the installation env (with credentials) for
     // the default origin, otherwise derived from the origin. The registry is built HERE, never
     // asked from the target.
-    const registry = this.explicitRegistry?.length && withSlash(origin) === withSlash(this.defaultOrigin)
+    let registry = this.explicitRegistry?.length && withSlash(origin) === withSlash(this.defaultOrigin)
       ? this.explicitRegistry
       : connectorsFromSingleOrigin(origin);
+    // a look with some blocks taken from drafts of the site's palettes (ADR-0076) — the host's word:
+    // the drafts are code sources of this request only, laid over their palettes
+    const override = parsePreviewOverride(request.headers.get(PREVIEW_OVERRIDE_HEADER));
+    const ownSources = tileHostsOf(registry);
+    if (override) registry = [...registry, ...draftConnectorsOf(registry, override)];
     const manager = new StoreConnectors(registry, this.fetchImpl);
     // the site's code sources (ADR-0070): the host first, then the rest — catalogs of every one
     const sources = tileHostsOf(registry);
@@ -542,7 +549,7 @@ export class FactoryGate {
     // edge cache), the content's generation — what a kept answer of the live site is valid for
     const selector = withSlash(origin);
     const [epoch, generation] = await Promise.all([
-      timing.measure('epoch', () => this.tileGenerationFor(manager, sources)),
+      timing.measure('epoch', () => this.tileGenerationFor(manager, ownSources)),
       this.mosaicCache ? timing.measure('generation', () => this.blueprintGenerationFor(manager, selector)) : Promise.resolve(null),
     ]);
     // which versions answered — what to compare with the store when an answer looks stale
@@ -565,7 +572,7 @@ export class FactoryGate {
     let block: IBlock | null = null;
     if (action) {
       // a module runs only when the site's catalogs name it, read from the source that holds it
-      const snap = await timing.measure('catalog', () => this.tileDescriptorFor(manager, registry, selector, epoch));
+      const snap = await timing.measure('catalog', () => this.tileDescriptorFor(manager, registry, selector, epoch, override));
       const instruction = actionLineInstruction(url.pathname, registry, disabled, grants.actions, snap);
       if (instruction instanceof Response) return instruction;
       iso = instruction;
@@ -574,10 +581,10 @@ export class FactoryGate {
       if (from && content) {
         const fullId = url.pathname.slice(ACTION_ROUTE_PREFIX.length).split('/').filter(Boolean)[0];
         const draftAccess = request.headers.get(DRAFT_ACCESS_HEADER) === '1';
-        block = await timing.measure('block', () => this.blocks.read(from, fullId, (key) => content.get(key), { store: selector, draftAccess, generation }));
+        block = await timing.measure('block', () => this.blocks.read(from, fullId, (key) => content.get(key), { store: selector, draftAccess, generation, overrides: snap?.overrides }));
       }
     } else {
-      const site = await timing.measure('route', () => this.siteFor(manager, selector, epoch, generation, registry, preview, this.engines.get(address) ?? null, url, disabled));
+      const site = await timing.measure('route', () => this.siteFor(manager, selector, epoch, generation, registry, preview, this.engines.get(address) ?? null, url, disabled, override));
       if (site instanceof Response) return site;
       iso = site;
     }
@@ -606,7 +613,7 @@ export class FactoryGate {
     // (the html pins every artifact by integrity: artifacts rebuilt under the same versioned
     // address would be refused by the browser against a page cached before the deploy)
     // no generation known (a store without the marker): nothing kept — a copy could not be told stale
-    const keyOf = (target: ILineInstruction) => (generation && CACHEABLE_ID_RE.test(target.cacheId)
+    const keyOf = (target: ILineInstruction) => (generation && !override && CACHEABLE_ID_RE.test(target.cacheId)
       ? this.cacheKeyFor(request.method, url, target, epoch, generation)
       : null);
     const keptAt = async (key: Request | null): Promise<Response | null> => {
@@ -625,7 +632,7 @@ export class FactoryGate {
       if (!isEngineId(next)) return text(502, `mosetta factory gate: bad engine hand-over (${next})`);
       this.engines.set(address, next);
       if (this.engines.size > ARTIFACT_LRU * 8) this.engines.delete(this.engines.keys().next().value!);
-      const handed = await this.siteFor(manager, selector, epoch, generation, registry, preview, next, url, disabledDistributionsOf(request.headers));
+      const handed = await this.siteFor(manager, selector, epoch, generation, registry, preview, next, url, disabledDistributionsOf(request.headers), override);
       if (handed instanceof Response) return handed;
       iso = handed;
       engine = next;
@@ -646,7 +653,7 @@ export class FactoryGate {
       if (moved) return moved;
     }
 
-    let answer = await this.runLearning(iso, replay, engine ? { engine } : {}, resolver, selector, epoch, registry, grants, timing);
+    let answer = await this.runLearning(iso, replay, engine ? { engine } : {}, resolver, selector, epoch, registry, grants, timing, override?.key ?? null);
     if (engine === null && isSiteIsolate(iso) && answer.headers.has(SITE_ENGINE_HEADER)) {
       const word = answer.headers.get(SITE_ENGINE_HEADER) ?? '';
       await answer.body?.cancel();
@@ -655,7 +662,7 @@ export class FactoryGate {
       if (cacheKey && isEngineId(word)) waitUntil(this.mosaicCache!.put(cacheKey, handOverRecord(word)).catch(() => undefined));
       const moved = await moveTo(word);
       if (moved) return moved;
-      answer = await this.runLearning(iso, replay, { engine }, resolver, selector, epoch, registry, grants, timing);
+      answer = await this.runLearning(iso, replay, { engine }, resolver, selector, epoch, registry, grants, timing, override?.key ?? null);
       if (answer.headers.has(SITE_ENGINE_HEADER)) return text(502, 'mosetta factory gate: engine hand-over limit (1) exceeded');
     }
     // kept at the edge: a whole page as published — not a degraded render (a fallback, a missing
@@ -692,9 +699,12 @@ export class FactoryGate {
     registry: readonly IStoreConnector[],
     grants: IGrants,
     timing: ServerTiming,
+    // the overrides of a look (ADR-0076): its catalog is its own, and so is what its site learns
+    look: string | null = null,
   ): Promise<Response> {
-    const learnedKey = isSiteIsolate(iso) ? `${this.scope}|${selector}:${epoch}:${siteOf(iso.cacheId)}` : null;
-    const learnedNow = learnedKey ? await this.learnedModules(learnedKey, resolver, epoch, selector) : null;
+    const catalogAt = look ? `${selector}|${look}` : selector;
+    const learnedKey = isSiteIsolate(iso) ? `${this.scope}|${catalogAt}:${epoch}:${siteOf(iso.cacheId)}` : null;
+    const learnedNow = learnedKey ? await this.learnedModules(learnedKey, resolver, epoch, catalogAt) : null;
     const first = await this.runLine(iso, replay(flags), resolver, selector, epoch, registry, grants, learnedNow?.modules ?? null, timing, learnedNow?.key ?? null);
     if (learnedKey && first.headers.has(RECOMPOSE_REFS_HEADER)) {
       let ids: string[];
@@ -707,7 +717,7 @@ export class FactoryGate {
       for (const id of ids) known.add(id);
       this.learned.set(learnedKey, known);
       if (this.learned.size > ARTIFACT_LRU) this.learned.delete(this.learned.keys().next().value!);
-      const grown = await this.learnedModules(learnedKey, resolver, epoch, selector);
+      const grown = await this.learnedModules(learnedKey, resolver, epoch, catalogAt);
       timing.add('recompose', 0, `learned=${grown?.ids.length ?? 0}`);
       const second = await this.runLine(iso, replay({ ...flags, recomposed: true }), resolver, selector, epoch, registry, grants, grown?.modules ?? null, timing, grown?.key ?? null);
       if (second.headers.has(RECOMPOSE_REFS_HEADER) || second.headers.has(RECOMPOSE_HEADER)) {
@@ -752,15 +762,17 @@ export class FactoryGate {
     engine: string | null,
     url: URL,
     disabled: readonly string[] = [],
+    override: IPreviewOverride | null = null,
   ): Promise<ILineInstruction | Response> {
-    const [read, written] = await Promise.all([this.tileDescriptorFor(manager, registry, selector, epoch), this.blueprintManifestFor(manager, selector, generation)]);
+    const [read, written] = await Promise.all([this.tileDescriptorFor(manager, registry, selector, epoch, override), this.blueprintManifestFor(manager, selector, generation)]);
     const snap = read ?? EMPTY_FTD;
     if (!written) return text(503, 'mosetta factory gate: the content store did not answer — try again');
-    // the pages' tools at their latest: the engine is the newest editor's, whatever root a page names
-    const roots = manifestAtLatestTools(written, snap.catalog);
+    // the pages' tools at their latest: the engine is the newest editor's, whatever root a page names;
+    // in a look with overrides, the blocks overridden at their drafts
+    const roots = manifestAtLatestTools(written, snap.catalog, snap.overrides);
     const chosen = engine ?? defaultRootRendererOf(roots) ?? (preview ? await this.previewRootRenderer(manager, url, snap.catalog) : null);
     if (!chosen) return text(404, 'mosetta factory gate: nothing is published here');
-    return siteLineInstruction({ engine: chosen, preview, set: siteLineSet(roots, snap, chosen, disabled), registry, snap, disabled });
+    return siteLineInstruction({ engine: chosen, preview, set: siteLineSet(roots, snap, chosen, disabled), registry, snap, disabled, ...(override && snap.overrides ? { override: { key: override.key, overrides: snap.overrides } } : {}) });
   }
 
   /**
@@ -770,8 +782,10 @@ export class FactoryGate {
    * kept, so the next request reads again (a failure kept for the whole epoch made every page ship
    * without its boot scripts until the next deploy); with nothing read before — null.
    */
-  private async tileDescriptorFor(manager: StoreConnectors, registry: readonly IStoreConnector[], selector: string, epoch: string): Promise<IFactoryTileDescriptor | null> {
-    const kept = this.siteTileDescriptors.get(selector);
+  private async tileDescriptorFor(manager: StoreConnectors, registry: readonly IStoreConnector[], selector: string, epoch: string, override: IPreviewOverride | null = null): Promise<IFactoryTileDescriptor | null> {
+    // a look with overrides is a catalog of its own: the site's, its drafts laid over
+    const at = override ? `${selector}|${override.key}` : selector;
+    const kept = this.siteTileDescriptors.get(at);
     if (kept && kept.epoch === epoch) return kept.snap;
     const read = async (source: string, store: 'public-code' | 'private-code'): Promise<ITileDescriptor[] | null> => {
       const handle = manager.pickIn(source, store, 'get');
@@ -788,23 +802,31 @@ export class FactoryGate {
         return null;
       }
     };
+    // a draft is laid over its palette (ADR-0076): what its rules name, nothing else of it
+    const draftOf = new Map((override?.rules ?? []).map((rule) => [draftSourceOf(rule.namespace, rule.draft), rule]));
     const sources = tileHostsOf(registry);
-    const parts = await Promise.all(sources.map(async (key) => {
+    const parts = await Promise.all(sources.map(async (key): Promise<{ key: string; public: ITileDescriptor[] | null; private: ITileDescriptor[] | null; over?: string }> => {
       const [pub, priv] = await Promise.all([read(key, 'public-code'), read(key, 'private-code')]);
-      return { key, public: pub, private: priv };
+      const draft = draftOf.get(key);
+      if (!draft || pub === null || priv === null) return { key, public: pub, private: priv };
+      return { key, ...overlayOf(override!, draft.namespace, draft.draft, { public: pub, private: priv }), over: draft.namespace };
     }));
     if (parts.some((part) => part.public === null || part.private === null)) return kept?.snap ?? null;
-    const merged = mergeTileHosts(parts.map((part) => ({ key: part.key, public: part.public!, private: part.private! })));
+    const merged = mergeTileHosts(parts.map((part) => ({ key: part.key, public: part.public!, private: part.private!, ...(part.over ? { over: part.over } : {}) })));
     for (const warning of merged.warnings) console.warn(`[mosetta factory gate] ${selector}: ${warning}`);
     const catalog = tileDescriptorsOf(merged.public.entities);
+    const overlays = parts.filter((part) => part.over);
     const snap: IFactoryTileDescriptor = {
       entities: merged.public.entities,
       catalog,
       graph: graphOf(catalog),
-      sources: sources.map((key) => ({ key, publicBase: publicBaseOf(registry, key) })),
+      sources: sources.map((key) => ({ key, publicBase: publicBaseOf(registry, key), ...(draftOf.has(key) ? { overlay: true } : {}) })),
       privateTileHostOf: merged.private.tileHostOf,
+      ...(override ? { overrides: overridesOf(overlays.map((part) => ({ public: part.public! }))) } : {}),
     };
-    this.siteTileDescriptors.set(selector, { epoch, snap });
+    // a draft not there (evicted, not written yet) is read again next time
+    if (overlays.some((part) => !part.public!.length)) return snap;
+    this.siteTileDescriptors.set(at, { epoch, snap });
     if (this.siteTileDescriptors.size > 8) this.siteTileDescriptors.delete(this.siteTileDescriptors.keys().next().value!);
     return snap;
   }
@@ -929,11 +951,11 @@ export class FactoryGate {
    * site can only ever ask for code the project's catalog already serves; an id with no artifact
    * is forgotten. Named by the set of ids, not by their bytes (the epoch pins the bytes).
    */
-  private async learnedModules(key: string, resolver: StoreResolver, epoch: string, selector: string): Promise<{ modules: Record<string, TWorkerModule>; key: string; ids: string[] } | null> {
+  private async learnedModules(key: string, resolver: StoreResolver, epoch: string, catalogAt: string): Promise<{ modules: Record<string, TWorkerModule>; key: string; ids: string[] } | null> {
     const known = this.learned.get(key);
     if (!known || known.size === 0) return null;
     const ids = [...known].sort();
-    const catalog = this.siteTileDescriptors.get(selector)?.snap.catalog ?? {};
+    const catalog = this.siteTileDescriptors.get(catalogAt)?.snap.catalog ?? {};
     const codes = await Promise.all(ids.map(async (id) => {
       const { integrity, provider } = catalog[id] ?? {};
       const located = resolver.locate({ store: 'provider-public', path: artifactPath(id), ...(integrity ? { integrity } : {}), ...(provider ? { provider } : {}) });

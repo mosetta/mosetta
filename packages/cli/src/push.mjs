@@ -12,6 +12,10 @@ import { sectionLog } from './log.mjs';
 // checks every byte and runs the release rules on its side, writing with keys only it holds. Where
 // to push is the app's `publish` target in mosetta.json; who pushes is the token `mosetta login`
 // kept (or MOSETTA_TOKEN).
+//
+// `--draft` sends a tile palette's build as a DRAFT instead: the whole build, into the palette's
+// pool of drafts — no version spent, the site unchanged; any page of the site opened with
+// `?previewOverride=<brand>:<draft>` shows its blocks.
 
 /** where the build comes from, as git says — the platform keeps it with the release */
 export function provenanceOf(root) {
@@ -48,6 +52,7 @@ function failureOf(res, body, doing) {
 export async function push(root, {
   target = 'default',
   dryRun = false,
+  draft = false,
   fetchImpl = fetch,
   env = process.env,
   dir,
@@ -63,6 +68,7 @@ export async function push(root, {
   // a palette's target has a slash of its own (`palettes/<brand>`): each part encoded, the slash kept
   const base = `${new URL(where.api).origin}/v1/code/${where.target.split('/').map(encodeURIComponent).join('/')}`;
   const authorization = `Bearer ${held.token}`;
+  if (draft) return pushDraft(build, manifest, { base, authorization, where, dryRun, fetchImpl, log });
 
   const planned = await fetchImpl(`${base}/plan`, {
     method: 'POST',
@@ -96,4 +102,31 @@ export async function push(root, {
   const { release } = answer;
   log(`released ${release.fresh.join(', ') || 'nothing new'} into "${where.target}" (${release.uploaded.public} public, ${release.uploaded.private} private file(s)); trace ${release.id}`);
   return release;
+}
+
+/** the whole build into the palette's pool of drafts */
+async function pushDraft(build, manifest, { base, authorization, where, dryRun, fetchImpl, log }) {
+  const brand = /^palettes\/([a-z0-9][a-z0-9-]*)$/.exec(where.target)?.[1];
+  if (!brand) throw new Error(`push: a draft goes into a tile palette — "${where.target}" is none (its target is palettes/<brand>)`);
+  const files = [...manifest.files.public.map((f) => ['public', f.key]), ...manifest.files.private.map((f) => ['private', f.key])];
+  log(`draft of ${brand} at ${where.api}: ${files.length} file(s) to send`);
+  if (dryRun) return { dryRun: true, draft: true, files: files.length };
+  const entries = [{ name: 'release.json', data: new TextEncoder().encode(JSON.stringify(manifest)) }];
+  for (const [side, key] of files) {
+    const data = await build.read(side, key);
+    if (data === null) throw new Error(`push: ${side} ${key} is in the manifest but not in the build`);
+    entries.push({ name: `${side}/${key}`, data });
+  }
+  const pushed = await fetchImpl(`${base}/draft`, {
+    method: 'POST',
+    headers: { authorization, 'content-type': 'application/x-tar' },
+    body: writeTar(entries),
+  });
+  const answer = await answerOf(pushed);
+  if (!pushed.ok || !answer.ok) throw failureOf(pushed, answer, 'pushing the draft');
+  const { draft } = answer;
+  log(`draft #${draft.n} of ${brand} at ${draft.version}: ${draft.blocks.join(', ') || 'no blocks'}`
+    + `${answer.evicted?.length ? ` (draft${answer.evicted.length > 1 ? 's' : ''} #${answer.evicted.join(', #')} gone from the pool)` : ''}`);
+  log(`look at any page of the site with ?previewOverride=${brand}:${draft.n} — or one block: ?previewOverride=${brand}.<block>:${draft.n}`);
+  return { draft: draft.n, version: draft.version, blocks: draft.blocks, override: `${brand}:${draft.n}` };
 }

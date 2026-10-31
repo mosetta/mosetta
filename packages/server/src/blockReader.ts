@@ -12,6 +12,7 @@ import { CONFIG_PATH, metaPath, versionPath } from '@mosetta/content/paths';
 import { contentPrefabLoader, expandUnits, projectNamespaceOf } from '@mosetta/content/units';
 import type { IBlueprintNodeDoc, IUnitRef, IUnitSource } from '@mosetta/content/units';
 import { parsePreviewToken, previewDocPath } from './previewToken';
+import type { TOverrides } from './previewOverride';
 
 export { BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER };
 
@@ -70,7 +71,7 @@ export class BlockReader {
    * serves several projects); `generation` — the content's, when the runner knows it (what a
    * page's live revision is kept by).
    */
-  async read(origin: string, fullId: string, get: TContentGet, { store, draftAccess, generation }: { store: string; draftAccess: boolean; generation: string | null }): Promise<IBlock | null> {
+  async read(origin: string, fullId: string, get: TContentGet, { store, draftAccess, generation, overrides }: { store: string; draftAccess: boolean; generation: string | null; overrides?: TOverrides }): Promise<IBlock | null> {
     const module = SERVER_MODULE_RE.exec(fullId);
     const asked = new URLSearchParams(origin);
     const node = asked.get('node');
@@ -101,7 +102,9 @@ export class BlockReader {
     const tree = node.includes('/') ? (await expandUnits(doc, await this.ownPrefabs(get))).doc : doc;
     const found = findNode(tree, node);
     const tile = found ? COMPONENT_RE.exec(found.reference) : null;
-    if (!found || !tile || tile[1] !== module[1] || tile[3] !== module[3]) return null;
+    // in a look with overrides (ADR-0076) a block overridden runs at its draft's version
+    const version = tile ? overrides?.[`${tile[1]}/${tile[2]}`] ?? tile[3] : null;
+    if (!found || !tile || tile[1] !== module[1] || version !== module[3]) return null;
     const settings = found.settings && typeof found.settings === 'object' && !Array.isArray(found.settings) ? found.settings : {};
     return { page, node, reference: found.reference, settings, draft };
   }

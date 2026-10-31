@@ -1,7 +1,9 @@
 // PUBLISHING CODE through the platform — the actions behind `POST /v1/code/<target>/<action>`:
 //
-//   plan  JSON manifest of a build → what a release would do there, and which files to send
-//   push  tar: release.json (the manifest) + the files asked for → the release, done and recorded
+//   plan    JSON manifest of a build → what a release would do there, and which files to send
+//   push    tar: release.json (the manifest) + the files asked for → the release, done and recorded
+//   draft   tar: release.json + every file of a tile palette's build → the palette's next draft (drafts.ts)
+//   drafts  → the drafts a tile palette keeps, newest first
 //
 // The host decided before this code runs who calls and that they may publish into the target: it
 // says both in headers it alone sets. The target's stores arrive as capabilities granted to actions
@@ -12,7 +14,8 @@
 // host says so, naming its brand) takes a build of that brand alone, every tile with its integrity.
 import { parseStoreConnectors, ConnectorHandle } from '@mosetta/stores';
 import { IDENTITY_HEADER, parseCaller, PUBLISH_TARGET_HEADER } from '@mosetta/server-action/core';
-import { checkPaletteBuild, describedBuild, planRelease, pushedBuild, readManifest, release, RELEASE_MANIFEST, ReleaseRefused } from '@mosetta/build/release';
+import { checkPaletteBuild, contentTypeOf, describedBuild, planRelease, pushedBuild, readManifest, release, RELEASE_MANIFEST, ReleaseRefused } from '@mosetta/build/release';
+import { addDraft, DraftRefused, draftsOf } from './drafts';
 import { parseTar } from '@mosetta/tar';
 
 interface ITarget {
@@ -109,6 +112,17 @@ async function push(request: Request, target: ITarget, stores: NonNullable<Retur
   return json(200, { ok: true, release: record, traced: traced.ok });
 }
 
+async function draft(request: Request, target: ITarget, stores: NonNullable<ReturnType<typeof storesOf>>): Promise<Response> {
+  if (!target.palette) return refused(`draft refused: "${target.name}" is no tile palette — a draft goes into a palette`);
+  const { manifest: raw, files } = unpacked(new Uint8Array(await request.arrayBuffer()));
+  const manifest = readManifest(raw);
+  checkPaletteBuild(manifest.catalogs, target.palette);
+  // a draft is the WHOLE build — every file of it, not what a release would still need
+  const build = await pushedBuild(manifest, files) as Parameters<typeof addDraft>[2];
+  const made = await addDraft(stores, target.palette, build, { by: parseCaller(request.headers.get(IDENTITY_HEADER)), provenance: manifest.provenance as Record<string, unknown> }, { contentTypeOf });
+  return json(200, { ok: true, ...made });
+}
+
 export default {
   async fetch(request: Request, env?: IActionEnv): Promise<Response> {
     const action = new URL(request.url).pathname.split('/').filter(Boolean).pop() ?? '';
@@ -119,9 +133,12 @@ export default {
     try {
       if (action === 'plan') return await plan(request, target, stores);
       if (action === 'push') return await push(request, target, stores);
+      if (action === 'draft') return await draft(request, target, stores);
+      if (action === 'drafts') return json(200, { ok: true, drafts: target.palette ? await draftsOf(stores.private) : [] });
       return json(404, { ok: false, error: { code: 'NO_SUCH_ACTION', message: `code has no action "${action}"` } });
     } catch (e) {
       if (e instanceof ReleaseRefused) return refused(e.message, { conflicts: (e as ReleaseRefused & { conflicts?: unknown }).conflicts ?? [] });
+      if (e instanceof DraftRefused) return refused(e.message);
       throw e;
     }
   },

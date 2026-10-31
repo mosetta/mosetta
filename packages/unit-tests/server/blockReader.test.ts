@@ -101,4 +101,13 @@ describe('the calling block', () => {
     expect(await reader.read('page=home&node=form', ACTION, get, { ...at('g2'), store: 'https://another/' }), 'another project\'s pages are its own')
       .toMatchObject({ settings: { hours: ['12:00'] } });
   });
+
+  it('in a look with draft blocks, a block overridden is read for its draft\'s server side', async () => {
+    const { get } = site();
+    const draftAction = '_ns_shop_t_server_n_booking_v_0_0_4';
+    expect(await new BlockReader().read('page=home&node=form', draftAction, get, live), 'no look: another release').toBeNull();
+    expect(await new BlockReader().read('page=home&node=form', draftAction, get, { ...live, overrides: { 'shop/bookingForm': '0_0_4' } }))
+      .toMatchObject({ node: 'form', reference: FORM, settings: { hours: ['10:00', '11:00'] } });
+    expect(await new BlockReader().read('page=home&node=form', ACTION, get, { ...live, overrides: { 'shop/bookingForm': '0_0_4' } }), 'the released server side is not the block\'s in the look').toBeNull();
+  });
 });
