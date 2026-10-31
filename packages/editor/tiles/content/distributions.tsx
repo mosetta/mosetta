@@ -6,8 +6,8 @@
 //
 // The workbench's list page shows this at `/workbench/distributions`; the distribution opened is
 // the address's `?palette=`, the block `&block=` — shallow moves, Back goes back up. A site's own
-// palette shows its DRAFTS too (drafts.tsx): builds that are no release, their blocks turned on in
-// this browser's look with draft blocks, on above every card while it is.
+// palette has DRAFTS too (drafts.tsx): versions that are no release, in the version menu after the
+// released ones.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useServerAction } from '@mosetta/react/server-action';
 import { useComponent } from '@mosetta/react';
@@ -15,7 +15,7 @@ import { compareVersions } from '@mosetta/content';
 import type { ICatalogEntry, IDistributionEntry } from '@mosetta/content';
 import { listComponentsToken, paletteDraftsToken } from './contentCommon';
 import type { IPaletteDrafts } from './contentCommon';
-import { LookPanel, PaletteDrafts, useLook } from './drafts';
+import { DRAFT_VERSION_PREFIX, DraftVersion, draftLabel } from './drafts';
 import { TooltipHost } from './tooltips';
 import { useDisabledDistributions } from './disconnected';
 import { usePreviewPlan } from './componentPreview';
@@ -164,7 +164,6 @@ function SpecimenCard({ component, libraryRoot, onOpen }: { component: ICatalogE
 function Distributions() {
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
   const drafted = useServerAction({ token: paletteDraftsToken, input: {} });
-  const look = useLook();
   const palettes: readonly IPaletteDrafts[] = drafted.isSuccess() && drafted.serverData.ok ? drafted.serverData.palettes : NO_DRAFTS;
   const draftsOf = (namespace: string) => palettes.find((p) => p.palette === namespace)?.drafts ?? [];
   const [opened, open] = useOpened();
@@ -188,7 +187,10 @@ function Distributions() {
   }
   // the distribution opened — at the version the address names, or its latest
   const card = opened.distribution ? distributions.find((d) => d.namespace === opened.distribution) : undefined;
-  const shown = card && opened.version ? versions.distribution(card.namespace, opened.version) ?? card : card;
+  // a draft picked in the version menu (`?version=draft-4`): the palette's latest beside it
+  const draftN = opened.version?.startsWith(DRAFT_VERSION_PREFIX) ? Number(opened.version.slice(DRAFT_VERSION_PREFIX.length)) : null;
+  const draft = card && draftN !== null ? draftsOf(card.namespace).find((d) => d.n === draftN) ?? null : null;
+  const shown = card && opened.version && draftN === null ? versions.distribution(card.namespace, opened.version) ?? card : card;
   // the latest is the address without a version
   const atVersion = (version: string) => (card && compareVersions(version, card.version) !== 0 ? version : null);
   const block = shown && opened.block ? blocksOf(components, shown).find((c) => c.reference.name === opened.block) : undefined;
@@ -205,6 +207,7 @@ function Distributions() {
   if (shown) {
     const blocks = blocksOf(components, shown);
     const deployed = versions.versions(shown.namespace);
+    const drafts = draftsOf(shown.namespace);
     return (
       <div className="distributions"
            data-test-id="distributions"
@@ -224,18 +227,30 @@ function Distributions() {
               {shown.description ? <p className="distributions__lead">{shown.description}</p> : null}
               <p className="distributions__meta">
                 <span>{`${blocks.length} ${blocks.length === 1 ? 'block' : 'blocks'} · ${shown.namespace}`}</span>
-                {deployed.length > 1 ? (
+                {deployed.length > 1 || drafts.length ? (
                   <select className="distributions__version"
                           data-test-id="distribution-version"
                           aria-label={`The version of ${shown.title} to show`}
-                          value={shown.version}
-                          onChange={(e) => open({ distribution: shown.namespace, version: atVersion(e.target.value), block: null })}>
-                    {deployed.map((version, i) => (
-                      <option key={version}
-                              value={version}>
-                        {i === 0 ? `${version} · latest` : version}
-                      </option>
-                    ))}
+                          value={draft ? `${DRAFT_VERSION_PREFIX}${draft.n}` : shown.version}
+                          onChange={(e) => open({ distribution: shown.namespace, version: e.target.value.startsWith(DRAFT_VERSION_PREFIX) ? e.target.value : atVersion(e.target.value), block: null })}>
+                    {drafts.length ? (
+                      <optgroup label="Drafts — not released">
+                        {drafts.map((d) => (
+                          <option key={d.n}
+                                  value={`${DRAFT_VERSION_PREFIX}${d.n}`}>
+                            {draftLabel(d)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
+                    <optgroup label="Released">
+                      {deployed.map((version, i) => (
+                        <option key={version}
+                                value={version}>
+                          {i === 0 ? `${version} · latest` : version}
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                 ) : <span>{shown.version}</span>}
                 {shown.source ? <SourceLink href={shown.source} /> : null}
@@ -250,13 +265,12 @@ function Distributions() {
             </div>
           </div>
         </div>
-        <LookPanel look={look} />
-        {draftsOf(shown.namespace).length ? (
-          <PaletteDrafts palette={shown.namespace}
-                         drafts={draftsOf(shown.namespace)}
-                         look={look} />
+        {draft ? (
+          <DraftVersion palette={shown.namespace}
+                        draft={draft} />
         ) : null}
-        <div className="distributions__wall">
+        <div className="distributions__wall"
+             hidden={draft !== null}>
           {blocks.map((c) => (
             <SpecimenCard key={c.id}
                           component={c}
@@ -274,7 +288,6 @@ function Distributions() {
         <h1 className="distributions__heading">Tile palettes</h1>
         <p className="distributions__lead">Where this site's blocks come from — open one to see its blocks.</p>
       </div>
-      <LookPanel look={look} />
       <div className="distributions__cards">
         {distributions.map((d) => (
           <DistributionCard key={d.id}

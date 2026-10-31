@@ -28,6 +28,15 @@ export function provenanceOf(root) {
   }
 }
 
+/** the last commit's subject — a draft's note when its author gives none */
+function subjectOf(root) {
+  try {
+    return execFileSync('git', ['log', '-1', '--format=%s'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 async function answerOf(res) {
   const text = await res.text();
   try {
@@ -53,6 +62,7 @@ export async function push(root, {
   target = 'default',
   dryRun = false,
   draft = false,
+  note = null,
   fetchImpl = fetch,
   env = process.env,
   dir,
@@ -68,7 +78,12 @@ export async function push(root, {
   // a palette's target has a slash of its own (`palettes/<brand>`): each part encoded, the slash kept
   const base = `${new URL(where.api).origin}/v1/code/${where.target.split('/').map(encodeURIComponent).join('/')}`;
   const authorization = `Bearer ${held.token}`;
-  if (draft) return pushDraft(build, manifest, { base, authorization, where, dryRun, fetchImpl, log });
+  if (draft) {
+    // what the draft is for: the author's words, or what the last commit says
+    const said = note ?? subjectOf(root);
+    const described = said ? { ...manifest, provenance: { ...manifest.provenance, note: said } } : manifest;
+    return pushDraft(build, described, { base, authorization, where, dryRun, fetchImpl, log });
+  }
 
   const planned = await fetchImpl(`${base}/plan`, {
     method: 'POST',

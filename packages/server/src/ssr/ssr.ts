@@ -143,6 +143,8 @@ export interface ISiteLineEnv {
   readonly DISABLED_NAMESPACES?: readonly string[];
   /** a look with overrides (ADR-0076): blocks `<namespace>/<name>` led to their drafts' versions */
   readonly OVERRIDES?: TOverrides;
+  /** the look's rules, as the page's blocks call their actions with them (their origin) */
+  readonly LOOK?: string;
   /** the module ids composed into this isolate (the runner's word) — what a page lacks is asked for */
   readonly COMPOSED?: readonly string[];
   /** the ssr facet this site is composed with: a page of another root's facet is handed over */
@@ -201,18 +203,19 @@ function tileHostBasesOf(providers: readonly ITileHostSnapshot[], catalog: TTile
 const providersOf = (tileHostBases: Readonly<Record<string, string>>): { providers?: Readonly<Record<string, string>> } => (Object.keys(tileHostBases).length ? { providers: tileHostBases } : {});
 
 /**
- * Where a page's blocks call their actions from, as they tell the host (server-action core:
- * blockOrigin, BLOCK_ORIGIN_HEADER) — the page by its name, or a draft's preview by its token;
- * the host reads the calling block's settings there itself.
- */
-/**
  * A page in a look with overrides carries the look's leads (ADR-0076): a tree that arrives later in
  * the browser — the workbench's live updates of a draft — is led the same way there.
  */
 const lookOf = (env: ISiteLineEnv | undefined): { overrides?: TOverrides } => (env?.OVERRIDES && Object.keys(env.OVERRIDES).length ? { overrides: env.OVERRIDES } : {});
 
-const pageOrigin = (name: string): string => new URLSearchParams({ page: name }).toString();
-const previewOrigin = (token: string): string => new URLSearchParams({ preview: token }).toString();
+/**
+ * Where a page's blocks call their actions from, as they tell the host (server-action core:
+ * blockOrigin, BLOCK_ORIGIN_HEADER) — the page by its name, or a draft's preview by its token, and
+ * the look it is seen in (its rules: a block's action runs from the draft the page shows); the host
+ * reads the calling block's settings there itself.
+ */
+const pageOrigin = (name: string, look?: string): string => new URLSearchParams({ page: name, ...(look ? { look } : {}) }).toString();
+const previewOrigin = (token: string, look?: string): string => new URLSearchParams({ preview: token, ...(look ? { look } : {}) }).toString();
 
 const DEP_PREFIX = '_ns_package_t_package_n_';
 const HOLDER = '__mosettaModules__';
@@ -766,7 +769,7 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
           const link = linkOrAsk(view);
           if (link instanceof Response) return link;
           const token = new URL(request.url).searchParams.get('previewToken');
-          return renderPreview({ view, route: preview.route, languages: preview.languages, origin: token ? previewOrigin(token) : null }, link);
+          return renderPreview({ view, route: preview.route, languages: preview.languages, origin: token ? previewOrigin(token, env?.LOOK) : null }, link);
         }
 
         // the content's generation, as the runner read it for this request: the same one keeps
@@ -814,7 +817,7 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
         if (handOver) return handOver;
         const link = linkOrAsk(view);
         if (link instanceof Response) return link;
-        return renderLive(view, languages, link, partial, pageOrigin(resolved.route.name));
+        return renderLive(view, languages, link, partial, pageOrigin(resolved.route.name, env?.LOOK));
       }
 
       // live page: the doc is an isolate-level constant (env), the collection version keys the cacheId

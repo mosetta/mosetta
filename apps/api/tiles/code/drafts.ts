@@ -34,6 +34,8 @@ export interface IDraftRecord {
   readonly by: unknown;
   /** where the build comes from: a snapshot of the palette's sources, a commit */
   readonly provenance: Readonly<Record<string, unknown>>;
+  /** what it is for, as whoever built it said (the assistant's words, a commit's subject) */
+  readonly note?: string;
   /** the blocks it holds — the names a look takes them by */
   readonly blocks: readonly string[];
 }
@@ -49,6 +51,16 @@ const ATTEMPTS = 4;
 export class DraftRefused extends Error {}
 
 const folderOf = (n: number): string => `drafts/${n}/`;
+
+/** the most a draft's note says */
+const NOTE_MAX = 140;
+
+/** a note as kept: one line, not too long — or none */
+const noteOf = (raw: unknown): string | undefined => {
+  if (typeof raw !== 'string') return undefined;
+  const line = raw.split('\n')[0].trim();
+  return line ? line.slice(0, NOTE_MAX) : undefined;
+};
 
 async function readPool(store: IDraftStore): Promise<{ pool: IPool; etag: string | null }> {
   const res = await store.get(POOL_KEY);
@@ -115,7 +127,7 @@ async function removeDraft(stores: { public: IDraftStore; private: IDraftStore }
 
 /** what the workbench reads of a palette's pool — the private index's drafts, without who and from where */
 async function mirrorPool(stores: { public: IDraftStore; private: IDraftStore }): Promise<void> {
-  const drafts = (await draftsOf(stores.private)).map(({ n, version, at, blocks }) => ({ n, version, at, blocks }));
+  const drafts = (await draftsOf(stores.private)).map(({ n, version, at, note, blocks }) => ({ n, version, at, ...(note ? { note } : {}), blocks }));
   const res = await stores.public.put(POOL_KEY, JSON.stringify({ drafts }, null, 2), { contentType: 'application/json; charset=utf-8', cacheControl: 'no-cache' });
   await res.arrayBuffer().catch(() => undefined);
 }
@@ -145,7 +157,8 @@ export async function addDraft(
   for (let attempt = 0; attempt < ATTEMPTS && !draft; attempt++) {
     const { pool, etag } = await readPool(stores.private);
     const n = pool.drafts.reduce((max, d) => Math.max(max, d.n), 0) + 1;
-    const made: IDraftRecord = { n, version, at: now.toISOString(), by: record.by, provenance: record.provenance, blocks: blocksOf(build.catalogs.public, brand) };
+    const note = noteOf(record.provenance.note);
+    const made: IDraftRecord = { n, version, at: now.toISOString(), by: record.by, provenance: record.provenance, blocks: blocksOf(build.catalogs.public, brand), ...(note ? { note } : {}) };
     const kept = [...pool.drafts, made].sort((a, b) => b.n - a.n);
     const next: IPool = { drafts: kept.slice(0, POOL_SIZE) };
     const res = await stores.private.put(POOL_KEY, JSON.stringify(next, null, 2), { contentType: 'application/json; charset=utf-8', ...(etag ? { ifMatch: etag } : { ifNoneMatch: '*' }) });

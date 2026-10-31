@@ -84,12 +84,13 @@ place. A draft comes from the platform's build (`POST /v1/palettes/<brand>/draft
 developer's own (`mosetta push --draft`, `POST /v1/code/palettes/<brand>/draft` with the whole
 build); `POST /v1/code/palettes/<brand>/drafts` lists them.
 
-A draft's answer carries `look`: a link to the site with every block of the draft, which works for
-anybody who has it, for a week — nobody signs in. A link for some blocks — `acme.card:12` (the
-block `card` from draft #12), several comma-separated, `acme:12` for every block — is made by an
-editor through `POST /__mosetta__/preview/share` with `"previewOverride"`: the link carries the
-rules and the key the site signed for them. The look stays on in that browser — every page, every
-server action of an overridden block — until `?previewOverride=off`, and it is never cached.
+A draft can say what it is for (`note`). A draft's answer carries `look`: a link to the site with
+every block of the draft, which works for anybody who has it, for a week — nobody signs in. What a
+tab shows is its address: `?previewOverride=acme.card:12` (the block `card` from draft #12; several
+comma-separated; `acme:12` — every block of the draft), kept as the tab moves about the site; two
+tabs side by side can show two drafts. The link's key lets the browser look at the site with any
+of its drafts, and the page's corner menu switches them. An editor makes such a link through
+`POST /__mosetta__/preview/share` with `"previewOverride"`. Such pages are never cached.
 
 Who pushes is a platform token: `mosetta login [--target stage]` signs the CLI in by a code approved
 in the browser; CI passes one in `MOSETTA_TOKEN` (made under Access tokens in the cabinet).

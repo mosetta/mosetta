@@ -79,6 +79,14 @@ describe('a palette\'s drafts', () => {
     expect(await draftsOf(priv.handle)).toMatchObject([{ n: 1, version: '0.0.2' }]);
   });
 
+  it('a draft says what it is for — one line, not too long — in the pool and its public copy', async () => {
+    const pub = store();
+    const priv = store();
+    const made = await addDraft({ public: pub.handle, private: priv.handle }, 'acme', buildAt('0.0.1'), { by: null, provenance: { note: `green booking title\nand more ${'x'.repeat(200)}` } }, options);
+    expect(made.draft.note).toBe('green booking title');
+    expect(JSON.parse(pub.objects.get('drafts/pool.json')!.body as string).drafts[0].note).toBe('green booking title');
+  });
+
   it('the eleventh takes the oldest\'s place, its files gone', async () => {
     const pub = store();
     const priv = store();

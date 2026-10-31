@@ -7,14 +7,8 @@
 /** the host's address the workbench opens a preview through */
 export const PREVIEW_OPEN_PATH = '/__mosetta__/preview/open';
 
-/**
- * The workbench's look with draft blocks, in this browser: `GET` — the rules on, `POST
- * {"previewOverride": rules}` — on (an editor's: the key is made there), `DELETE` — off.
- */
-export const PREVIEW_LOOK_PATH = '/__mosetta__/preview/look';
-
 /** the parameters of the open address itself — every other goes on to the preview */
-const OWN = new Set(['previewToken', 'path', 'previewGrant', 'previewOverride']);
+const OWN = new Set(['previewToken', 'path', 'previewGrant']);
 
 const TOKEN_RE = /^[A-Za-z0-9.-]{3,160}$/;
 const PATH_RE = /^\/[^?#\s]*$/;
@@ -25,13 +19,23 @@ export function previewOpenHref(previewToken: string, path: string, extra: Reado
   return `${PREVIEW_OPEN_PATH}?${query.toString()}`;
 }
 
-/** the preview an open request leads to — its own address, the request's other parameters along, no key yet — or null */
+/** the workbench's way to a look at a page with draft blocks — the rules, or none chosen yet */
+export function lookOpenHref(path: string, rules = ''): string {
+  return `${PREVIEW_OPEN_PATH}?${new URLSearchParams({ path, previewOverride: rules }).toString()}`;
+}
+
+/**
+ * The preview an open request leads to — its own address, the request's other parameters along
+ * (a look's rules among them), no key yet — or null. A page's draft (`previewToken`), a look at a
+ * page (`previewOverride`), or both.
+ */
 export function previewOpenTarget(url: URL): URL | null {
-  const previewToken = url.searchParams.get('previewToken') ?? '';
+  const previewToken = url.searchParams.get('previewToken');
   const path = url.searchParams.get('path') ?? '/';
-  if (!TOKEN_RE.test(previewToken) || !PATH_RE.test(path)) return null;
+  if (previewToken === null && !url.searchParams.has('previewOverride')) return null;
+  if ((previewToken !== null && !TOKEN_RE.test(previewToken)) || !PATH_RE.test(path)) return null;
   const target = new URL(path, url);
-  target.searchParams.set('previewToken', previewToken);
+  if (previewToken !== null) target.searchParams.set('previewToken', previewToken);
   for (const [name, value] of url.searchParams) if (!OWN.has(name)) target.searchParams.set(name, value);
   return target;
 }

@@ -149,6 +149,17 @@ describe('client router: a move in place', () => {
     expect(browser.scrolled).toEqual([[0, 0]]);
   });
 
+  it('a tab looking at the site with draft blocks keeps its look as it moves', async () => {
+    const { browser, router, documents, b } = setup('/a?previewOverride=acme.card%3A3');
+    documents.set('/b?previewOverride=acme.card%3A3&__mosetta_doc=1', b);
+    expect(await router.navigate('/b')).toBe(true);
+    expect(browser.calls).toEqual(['fetch /b?previewOverride=acme.card%3A3&__mosetta_doc=1', 'push /b?previewOverride=acme.card%3A3']);
+    // a link that names a look of its own is followed as it is
+    documents.set('/a?previewOverride=acme%3A4&__mosetta_doc=1', b);
+    await router.navigate('/a?previewOverride=acme%3A4');
+    expect(browser.calls.at(-1)).toBe('push /a?previewOverride=acme%3A4');
+  });
+
   it('is not the router\'s when the address is of another origin', async () => {
     const { browser, router } = setup();
     expect(await router.navigate('https://elsewhere.test/x')).toBe(false);

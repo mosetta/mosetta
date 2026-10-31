@@ -56,6 +56,12 @@ export interface IRouter {
 
 export const ROUTER_TOKEN = new SingleDiToken<IRouter>('ROUTER_TOKEN');
 
+/**
+ * A look with draft blocks belongs to its TAB (@mosetta/content/preview, ADR-0076): the address
+ * says which drafts the tab looks at, and a move about the site keeps saying it.
+ */
+const LOOK_PARAM = 'previewOverride';
+
 /** what a page's document carries beyond its tree, as the server answers DOCUMENT_QUERY_PARAM */
 export interface IPageDocument extends IBlueprint {
   readonly meta?: { readonly title?: string; readonly description?: string } & Record<string, unknown>;
@@ -229,6 +235,8 @@ export class ClientRouter implements IRouter {
   async navigate(href: string, options: INavigateOptions = {}): Promise<boolean> {
     const target = new URL(href, this.host.href());
     if (target.origin !== this.host.origin()) return false;
+    const look = new URL(this.host.href()).searchParams.get(LOOK_PARAM);
+    if (look !== null && !target.searchParams.has(LOOK_PARAM)) target.searchParams.set(LOOK_PARAM, look);
     const current = this.manager.getCurrentPage() as IPageDocument;
     if (options.shallow) {
       const route = rerouteOf(current, target);

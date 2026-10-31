@@ -314,7 +314,7 @@ export function siteLineInstruction(opts: {
       SITE: true,
       ...(preview ? { PREVIEW: true } : {}),
       ...(disabled.length ? { DISABLED_NAMESPACES: [...disabled] } : {}),
-      ...(override ? { OVERRIDES: override.overrides } : {}),
+      ...(override ? { OVERRIDES: override.overrides, LOOK: override.key } : {}),
     },
   };
 }

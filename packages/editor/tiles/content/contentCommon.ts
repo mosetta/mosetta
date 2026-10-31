@@ -137,6 +137,8 @@ export interface IPaletteDraft {
   /** the version its blocks carry — the next release's */
   readonly version: string;
   readonly at: string;
+  /** what it is for, as whoever built it said */
+  readonly note?: string;
   /** the blocks it holds, by name */
   readonly blocks: readonly string[];
 }

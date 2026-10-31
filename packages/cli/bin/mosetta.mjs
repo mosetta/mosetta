@@ -103,7 +103,7 @@ switch (cmd) {
     // the built distribution released THROUGH the platform's API: no store key here — the token
     // `mosetta login` kept, the target from mosetta.json's publish.<--target|default>
     try {
-      const release = await push(root, { target: opt('--target', 'default'), dryRun: flag('--dry-run'), draft: flag('--draft') });
+      const release = await push(root, { target: opt('--target', 'default'), dryRun: flag('--dry-run'), draft: flag('--draft'), note: opt('--note', null) });
       sectionLog('cli')(`push: ${JSON.stringify(release)}`);
     } catch (e) {
       sectionLog('cli')(e.message);
@@ -137,5 +137,5 @@ switch (cmd) {
     }
     break;
   default:
-    sectionLog('cli')('usage: mosetta <dev|build|deploy|push|login|logout|version> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--released <descriptor url|file>] [--registry <file> | --target <name>] [--content|--force-content|--content-only] [--dry-run] [--draft]; mosetta version <patch|minor|major> [--package <brand|name>]');
+    sectionLog('cli')('usage: mosetta <dev|build|deploy|push|login|logout|version> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--released <descriptor url|file>] [--registry <file> | --target <name>] [--content|--force-content|--content-only] [--dry-run] [--draft [--note <words>]]; mosetta version <patch|minor|major> [--package <brand|name>]');
 }
