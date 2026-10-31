@@ -438,6 +438,33 @@ export class FactoryGate {
   /** the block a server action is called from, read where the call says it is (its pages' revisions kept) */
   private readonly blocks = new BlockReader();
 
+  /**
+   * The blocks a page draft takes from drafts of the site's palettes (ADR-0076) — of the draft a
+   * request previews (its token), or the draft a server action is called from (its origin) — or
+   * null: no draft, none taken. Read anew every time: a draft changes under its id.
+   */
+  private async pageDraftOverridesOf(request: Request, manager: StoreConnectors): Promise<string | null> {
+    const url = new URL(request.url);
+    const reads = request.method === 'GET' || request.method === 'HEAD';
+    const origin = reads ? null : request.headers.get(BLOCK_ORIGIN_HEADER);
+    const token = reads ? url.searchParams.get('previewToken') : origin ? new URLSearchParams(origin).get('preview') : null;
+    const target = token ? parsePreviewToken(token) : null;
+    if (!target || target.kind !== 'pages' || target.rev !== undefined) return null;
+    const content = manager.pick('content', 'get');
+    if (!content) return null;
+    try {
+      const res = await content.get(previewDocPath(target));
+      if (!res.ok) {
+        await res.body?.cancel();
+        return null;
+      }
+      const doc = await res.json() as { overrides?: unknown };
+      return typeof doc.overrides === 'string' && doc.overrides ? doc.overrides : null;
+    } catch {
+      return null;
+    }
+  }
+
   constructor(
     private readonly loader: IWorkerLoader | null,
     private readonly defaultOrigin: string,
@@ -534,7 +561,11 @@ export class FactoryGate {
       : connectorsFromSingleOrigin(origin);
     // a look with some blocks taken from drafts of the site's palettes (ADR-0076) — the host's word:
     // the drafts are code sources of this request only, laid over their palettes
-    const override = parsePreviewOverride(request.headers.get(PREVIEW_OVERRIDE_HEADER));
+    // — and a page DRAFT's own: the blocks its author took from drafts, shown in its previews (the
+    // tab's rules win over the page's for a block both name)
+    const tab = parsePreviewOverride(request.headers.get(PREVIEW_OVERRIDE_HEADER));
+    const page = await this.pageDraftOverridesOf(request, new StoreConnectors(registry, this.fetchImpl));
+    const override = page ? parsePreviewOverride([page, tab?.key].filter(Boolean).join(',')) : tab;
     const ownSources = tileHostsOf(registry);
     if (override) registry = [...registry, ...draftConnectorsOf(registry, override)];
     const manager = new StoreConnectors(registry, this.fetchImpl);
@@ -584,7 +615,7 @@ export class FactoryGate {
         block = await timing.measure('block', () => this.blocks.read(from, fullId, (key) => content.get(key), { store: selector, draftAccess, generation, overrides: snap?.overrides }));
       }
     } else {
-      const site = await timing.measure('route', () => this.siteFor(manager, selector, epoch, generation, registry, preview, this.engines.get(address) ?? null, url, disabled, override));
+      const site = await timing.measure('route', () => this.siteFor(manager, selector, epoch, generation, registry, preview, this.engines.get(address) ?? null, url, disabled, override, tab?.key ?? null));
       if (site instanceof Response) return site;
       iso = site;
     }
@@ -632,7 +663,7 @@ export class FactoryGate {
       if (!isEngineId(next)) return text(502, `mosetta factory gate: bad engine hand-over (${next})`);
       this.engines.set(address, next);
       if (this.engines.size > ARTIFACT_LRU * 8) this.engines.delete(this.engines.keys().next().value!);
-      const handed = await this.siteFor(manager, selector, epoch, generation, registry, preview, next, url, disabledDistributionsOf(request.headers), override);
+      const handed = await this.siteFor(manager, selector, epoch, generation, registry, preview, next, url, disabledDistributionsOf(request.headers), override, tab?.key ?? null);
       if (handed instanceof Response) return handed;
       iso = handed;
       engine = next;
@@ -763,6 +794,8 @@ export class FactoryGate {
     url: URL,
     disabled: readonly string[] = [],
     override: IPreviewOverride | null = null,
+    // the tab's own look — what the page's blocks call their actions with
+    look: string | null = null,
   ): Promise<ILineInstruction | Response> {
     const [read, written] = await Promise.all([this.tileDescriptorFor(manager, registry, selector, epoch, override), this.blueprintManifestFor(manager, selector, generation)]);
     const snap = read ?? EMPTY_FTD;
@@ -772,7 +805,7 @@ export class FactoryGate {
     const roots = manifestAtLatestTools(written, snap.catalog, snap.overrides);
     const chosen = engine ?? defaultRootRendererOf(roots) ?? (preview ? await this.previewRootRenderer(manager, url, snap.catalog) : null);
     if (!chosen) return text(404, 'mosetta factory gate: nothing is published here');
-    return siteLineInstruction({ engine: chosen, preview, set: siteLineSet(roots, snap, chosen, disabled), registry, snap, disabled, ...(override && snap.overrides ? { override: { key: override.key, overrides: snap.overrides } } : {}) });
+    return siteLineInstruction({ engine: chosen, preview, set: siteLineSet(roots, snap, chosen, disabled), registry, snap, disabled, ...(override && snap.overrides ? { override: { key: override.key, overrides: snap.overrides, look } } : {}) });
   }
 
   /**

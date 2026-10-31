@@ -24,10 +24,14 @@
 //
 // VERSION: the head names where the block comes from — its distribution and the version the page
 // names — whatever tab is shown; a newer one deployed is marked beside it (the Main tab says how to
-// move to it). A prefab is live and a tool's block runs at its latest: neither shows one.
+// move to it). A prefab is live and a tool's block runs at its latest: neither shows one. A block
+// whose palette keeps drafts of it gets a menu there instead: the version the page names, or a draft
+// — the page's draft keeps the choice, its previews show the draft's block (ADR-0076).
 import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { EditingSession, IEditingState } from '@mosetta/content';
 import type { IPlacedVersion } from '../content/catalogVersions';
+import type { IPaletteDraft } from '../content/contentCommon';
+import { draftLabel } from '../content/drafts';
 import { NodeSettings } from '../content/nodeSettings';
 import type { IPopoverPlacement, ISeam } from './popoverPlacement';
 import { DEFAULT_POPOVER_SIZE, gripCornerOf, resizeBox, type IPopoverSize, type IResizedBox } from './popoverSize';
@@ -45,6 +49,8 @@ function storageOrNull(): Storage | null {
     return null;
   }
 }
+
+const NO_DRAFTS: readonly IPaletteDraft[] = [];
 
 const nameOf = (reference: string) => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
 
@@ -64,7 +70,61 @@ export interface IPopoverContent {
   readonly wide: boolean;
 }
 
-export function SettingsPopover({ session, state, hidden, placement, size, onResize, onContent, onLoading, onClose, seam, seamGhost, stage, reference, placed }: {
+/** the version menu's value for the version the page names */
+const RELEASED = 'released';
+
+/** where the block comes from — a menu of the version the page names and its drafts, where it has any */
+function VersionHead({ placed, drafts, draft, onDraft }: {
+  placed: IPlacedVersion;
+  drafts: readonly IPaletteDraft[];
+  draft: number | null;
+  onDraft?(draft: number | null): void;
+}) {
+  const named = `${placed.namespace}@${placed.version}`;
+  const newer = placed.newer ? <span className="canvas-view__settings-newer">{`↑ ${placed.newer}`}</span> : null;
+  if (!onDraft || (!drafts.length && draft === null)) {
+    return (
+      <span className="canvas-view__settings-version"
+            data-test-id="canvas-settings-version"
+            data-newer={placed.newer ?? undefined}
+            data-tooltip={placed.newer
+              ? `This page uses ${placed.namespace} ${placed.version}; ${placed.newer} is out — the Main tab updates the block`
+              : 'The tile palette and version this block comes from'}>
+        {named}
+        {newer}
+      </span>
+    );
+  }
+  return (
+    <span className="canvas-view__settings-version"
+          data-test-id="canvas-settings-version"
+          data-newer={placed.newer ?? undefined}
+          data-draft={draft ?? undefined}>
+      <select className={`canvas-view__settings-version-menu${draft === null ? '' : ' canvas-view__settings-version-menu--draft'}`}
+              data-test-id="canvas-settings-version-menu"
+              aria-label="Version of this block"
+              data-tooltip="The version this page names, or a draft of it: a draft shows in this page's previews only, and the page publishes once the draft is released"
+              value={draft === null ? RELEASED : String(draft)}
+              onChange={(e) => onDraft(e.target.value === RELEASED ? null : Number(e.target.value))}>
+        <option value={RELEASED}>{named}</option>
+        <optgroup label="Drafts — not released">
+          {drafts.map((d) => (
+            <option key={d.n}
+                    value={String(d.n)}>
+              {draftLabel(d)}
+            </option>
+          ))}
+          {draft !== null && !drafts.some((d) => d.n === draft)
+            ? <option value={String(draft)}>{`draft ${draft} — no longer kept`}</option>
+            : null}
+        </optgroup>
+      </select>
+      {newer}
+    </span>
+  );
+}
+
+export function SettingsPopover({ session, state, hidden, placement, size, onResize, onContent, onLoading, onClose, seam, seamGhost, stage, reference, placed, drafts, draft, onDraft }: {
   session: EditingSession;
   state: IEditingState;
   /** out of the way for a moment (the page scrolls, the block is out of sight) — kept, not closed */
@@ -86,6 +146,12 @@ export function SettingsPopover({ session, state, hidden, placement, size, onRes
   reference: string;
   /** the distribution and version the block comes from, when it names one */
   placed?: IPlacedVersion | null;
+  /** the drafts of the block its palette keeps, newest first */
+  drafts?: readonly IPaletteDraft[];
+  /** the draft the page's draft takes the block from, if any */
+  draft?: number | null;
+  /** takes the block from a draft (null: the version the page names) — none where the page is not edited */
+  onDraft?(draft: number | null): void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -189,17 +255,10 @@ export function SettingsPopover({ session, state, hidden, placement, size, onRes
       <div className="canvas-view__settings-head">
         <span className="canvas-view__settings-name">{nameOf(reference)}</span>
         <span className="canvas-view__settings-id">{state.selectedNodeId}</span>
-        {placed ? (
-          <span className="canvas-view__settings-version"
-                data-test-id="canvas-settings-version"
-                data-newer={placed.newer ?? undefined}
-                data-tooltip={placed.newer
-                  ? `This page uses ${placed.namespace} ${placed.version}; ${placed.newer} is out — the Main tab updates the block`
-                  : 'The tile palette and version this block comes from'}>
-            {`${placed.namespace}@${placed.version}`}
-            {placed.newer ? <span className="canvas-view__settings-newer">{`↑ ${placed.newer}`}</span> : null}
-          </span>
-        ) : null}
+        {placed ? <VersionHead placed={placed}
+                               drafts={drafts ?? NO_DRAFTS}
+                               draft={draft ?? null}
+                               onDraft={onDraft} /> : null}
         {seamGhost ? <span className="canvas-view__settings-seam-ghost">{seamGhost}</span> : null}
         <button type="button"
                 className="canvas-view__settings-action"

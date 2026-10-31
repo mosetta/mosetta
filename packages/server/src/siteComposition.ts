@@ -295,8 +295,12 @@ export function siteLineInstruction(opts: {
   snap: IFactoryTileDescriptor;
   /** the distributions the project disconnected — the site prunes their blocks from its pages */
   disabled?: readonly string[];
-  /** a look with overrides (ADR-0076): the blocks led to their drafts, named by its rules */
-  override?: { key: string; overrides: TOverrides };
+  /**
+   * a look with overrides (ADR-0076): the blocks led to their drafts, named by its rules — the tab's
+   * look among them (`look`: what the page's actions are called with; a page draft's own the runner
+   * reads again for them)
+   */
+  override?: { key: string; overrides: TOverrides; look?: string | null };
 }): ILineInstruction {
   const { engine, preview, set, registry, snap, disabled = [], override } = opts;
   const content = capabilityRefs(registry).find((p) => p.store === 'content');
@@ -314,7 +318,7 @@ export function siteLineInstruction(opts: {
       SITE: true,
       ...(preview ? { PREVIEW: true } : {}),
       ...(disabled.length ? { DISABLED_NAMESPACES: [...disabled] } : {}),
-      ...(override ? { OVERRIDES: override.overrides, LOOK: override.key } : {}),
+      ...(override ? { OVERRIDES: override.overrides, ...(override.look ? { LOOK: override.look } : {}) } : {}),
     },
   };
 }

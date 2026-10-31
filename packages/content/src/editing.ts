@@ -692,6 +692,17 @@ export class EditingSession {
     this.mutate({ type: 'settings', nodeId: doc.id }, fields.length ? { ...rest, fields } : rest);
   }
 
+  /**
+   * The page draft's blocks from drafts of the site's palettes (ADR-0076) — their rules in their one
+   * spelling, or none. One undoable step; the previews show them, the site never.
+   */
+  setPageOverrides(overrides: string | null): void {
+    const { doc } = this.state;
+    if (!doc || (doc.overrides ?? null) === (overrides || null)) return;
+    const { overrides: _old, ...rest } = doc;
+    this.mutate({ type: 'settings', nodeId: doc.id }, overrides ? { ...rest, overrides } : rest);
+  }
+
   /** the author's view of a reference provider (i18n: the language being edited); null clears it */
   setView(name: string, view: unknown): void {
     if (Object.is(this.state.views[name] ?? null, view ?? null)) return;

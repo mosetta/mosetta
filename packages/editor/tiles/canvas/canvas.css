@@ -855,6 +855,32 @@ a.canvas-view__action {
   content: "·";
 }
 
+/* the version menu of a block its palette keeps drafts of: quiet like the line it replaces */
+.canvas-view__settings-version-menu {
+  min-width: 0;
+  max-width: 220px;
+  padding: 0 2px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.canvas-view__settings-version-menu:hover,
+.canvas-view__settings-version-menu:focus-visible {
+  border-color: #d4d4d8;
+}
+
+/* a draft's block: in the colours a draft wears in Distributions */
+.canvas-view__settings-version-menu--draft {
+  border-color: #ef9f27;
+  background: #faeeda;
+  color: #633806;
+}
+
 /* a newer version deployed: the tree's mark, in the head */
 .canvas-view__settings-newer {
   flex: none;

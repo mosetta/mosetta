@@ -23,7 +23,7 @@ import type { ContentKind } from '@mosetta/content';
 import { previewOpenHref } from '@mosetta/content/preview';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/client';
-import { createPageDraftToken, listPagesToken, publishPageToken } from '../content/contentCommon';
+import { createPageDraftToken, listPagesToken, paletteDraftsToken, publishPageToken, type IPaletteDrafts } from '../content/contentCommon';
 import { TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
 import { PublishModal } from '../content/publishModal';
 import { UpdatesModal, upgradeKey } from '../content/updatesModal';
@@ -38,6 +38,7 @@ import { ensureEditorViews, ensureSettingsDraft } from '../content/settingsDraft
 import { useFeedProjectConfig } from '../content/projectConfig';
 import { ChromeCard, chromeFaceOf, PageSettingsIcon, useChromeNodes } from './providerChrome';
 import type { IChromeNode } from './chromeNodes';
+import { draftOfBlock, draftsOfBlock, withBlockDraft } from './blockDrafts';
 import { SettingsPopover } from './settingsPopover';
 import { EDITOR_TOOLS_TOKEN, toolLabelOf } from './canvasTools';
 import { ToolPanel } from './toolPanel';
@@ -119,6 +120,8 @@ function parentOfNode(root: IPageDoc | IBlueprintNodeDoc, id: string): IBlueprin
 
 /** how often a panel being dragged is worth a fresh measurement of the page inside */
 const RESIZE_MEASURE_MS = 120;
+
+const NO_PALETTE_DRAFTS: readonly IPaletteDrafts[] = [];
 
 interface ICanvasSettings {
   /**
@@ -1344,6 +1347,13 @@ function Canvas() {
   const catalogKnown = upgrades.components.length > 0;
   const realmDoc = useMemo(() => (state.doc && catalogKnown ? withLatestTools(state.doc, upgrades.versions) : null), [state.doc, catalogKnown, upgrades.versions]);
 
+  // the drafts of the site's palettes (ADR-0076): a page's block may come from one — picked in the
+  // block's version menu, kept by the page's draft (its rules), shown by its previews only
+  const drafted = useServerAction({ token: paletteDraftsToken, input: {} });
+  const paletteDrafts = drafted.isSuccess() && drafted.serverData.ok ? drafted.serverData.palettes : NO_PALETTE_DRAFTS;
+  const pageOverrides = state.kind === 'pages' ? state.doc?.overrides : undefined;
+  const takesDrafts = state.kind === 'pages' && state.draftId !== null;
+
   /**
      * LIVE COMPOSITION: the tree the editor holds goes straight into the preview's page manager and
      * the application re-renders around it. No reload, so nothing the realm built up is thrown
@@ -1374,6 +1384,17 @@ function Canvas() {
   useEffect(() => {
     if (state.doc && !state.dirty && !fitsRealm()) setRebuilds((count) => count + 1);
   }, [refsKey, unitsKey, state.dirty]);
+
+  // …and when the page's blocks from drafts change: the modules the realm runs are others now. The
+  // shell renders the saved draft, so the frame is built anew once the change is on disk — the
+  // first sight of a draft (or another one opened) only learns its rules
+  const builtLookRef = useRef<{ draftId: string | null; overrides: string } | null>(null);
+  useEffect(() => {
+    if (!state.doc || state.dirty) return;
+    const built = builtLookRef.current;
+    builtLookRef.current = { draftId: state.draftId, overrides: pageOverrides ?? '' };
+    if (built && built.draftId === state.draftId && built.overrides !== (pageOverrides ?? '')) setRebuilds((count) => count + 1);
+  }, [pageOverrides, state.dirty, state.draftId]);
 
   /**
      * Whether the preview is being INSPECTED right now — the toggle, and full screen.
@@ -2054,7 +2075,12 @@ function Canvas() {
                                                                 onHover={setHoveredAdd} /> : null}
                              stage={stageSize}
                              reference={selectedNode.reference}
-                             placed={upgrades.versions.placedAt(selectedNode.reference)} />
+                             placed={upgrades.versions.placedAt(selectedNode.reference)}
+                             drafts={takesDrafts ? draftsOfBlock(paletteDrafts, selectedNode.reference) : undefined}
+                             draft={draftOfBlock(pageOverrides, selectedNode.reference)}
+                             onDraft={takesDrafts
+                               ? (draft) => session.setPageOverrides(withBlockDraft(pageOverrides, selectedNode.reference, draft))
+                               : undefined} />
           ) : null}
         </div>
       </div>

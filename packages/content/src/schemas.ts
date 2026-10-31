@@ -80,6 +80,8 @@ export function createContentSchemas(z: typeof Z) {
     ssr: z.boolean().optional(),
     // a prefab opened in the editor travels in a page's shape, its open fields along
     fields: prefabFields.optional(),
+    // a page draft's blocks from drafts of the site's palettes (preview.ts rules)
+    overrides: z.string().max(2048).optional(),
   });
 
   const pageAction = z.object({

@@ -3,8 +3,9 @@
 // (`drafts/<n>/`); the runner lays over the palette only what the rules name — every side of the
 // block and the packages it needs — and the site is told to lead those blocks to the draft's
 // version. Without the host's word the site is as it is; a draft not there, or of a namespace that
-// is none of the site's palettes, changes nothing; a look's isolate is not the live site's. Plain
-// node with a fake Worker Loader.
+// is none of the site's palettes, changes nothing; a look's isolate is not the live site's. A page
+// DRAFT may name such blocks too (its `overrides`): its previews show them, beside the tab's own
+// rules, with no word from the host. Plain node with a fake Worker Loader.
 import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
@@ -27,6 +28,7 @@ const HELPER_DRAFT = '_ns_package_t_package_n_a_acme_helper_v_0_0_2';
 const ACTION = '_ns_acme_t_server_n_card_v_0_0_1';
 const ACTION_DRAFT = '_ns_acme_t_server_n_card_v_0_0_2';
 const ROOTS = { v: 1, pages: { home: { root: MAIN, refs: [MAIN, CARD] } }, prefabs: {} };
+const pageDraft = (overrides) => ({ id: 'home', reference: MAIN, pattern: '/', children: [{ id: 'c', reference: CARD, children: [] }], ...(overrides ? { overrides } : {}) });
 
 const CODE = {
   card: "export default 'card-released';",
@@ -87,6 +89,9 @@ describe('a look with draft blocks', () => {
       [`/acme/drafts/3/modules/${BANNER_DRAFT}/${BANNER_DRAFT}.js`]: CODE.bannerDraft,
       [`/acme/drafts/3/modules/${HELPER_DRAFT}/${HELPER_DRAFT}.js`]: CODE.helperDraft,
       [`/acme/private/drafts/3/modules/${ACTION_DRAFT}/${ACTION_DRAFT}.js`]: CODE.actionDraft,
+      // two drafts of the page: one takes the card from draft #3, one names nothing
+      '/__mosetta_s3__/content/pages/home/drafts/withdraft.json': pageDraft('acme.card:3'),
+      '/__mosetta_s3__/content/pages/home/drafts/plaindraft.json': pageDraft(null),
     };
     server = http.createServer((req, res) => {
       const p = new URL(req.url, 'http://x').pathname;
@@ -160,5 +165,22 @@ describe('a look with draft blocks', () => {
     expect([...names].filter((n) => n.includes('+o:acme.card:3'))).toHaveLength(1);
     expect([...names].filter((n) => n.includes('+o:acme:3'))).toHaveLength(1);
     expect([...names].filter((n) => !n.includes('+o:')).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('a page draft\'s own blocks from drafts: its previews show them, with the tab\'s rules beside', async () => {
+    const preview = async (token, override) => (await call(`/?previewToken=${token}`, override)).json();
+    const told = await preview('home.withdraft', null);
+    expect(told.overrides, 'no word from the host needed: the draft names them').toEqual({ 'acme/card': '0_0_2' });
+    expect(told.placed[CARD_DRAFT]).toBe('acme/drafts/3');
+    expect(told.placed[BANNER_DRAFT]).toBeUndefined();
+    expect((await preview('home.withdraft', 'acme:3')).overrides, 'the tab adds its own').toEqual({ 'acme/card': '0_0_2', 'acme/banner': '0_0_2' });
+    expect((await preview('home.plaindraft', null)).overrides).toBeNull();
+    expect((await look(null)).overrides, 'the live site never').toBeNull();
+  });
+
+  it('an action called from such a preview runs the draft\'s server side', async () => {
+    const from = (token) => ({ method: 'POST', headers: { 'x-mosetta-block-origin': `preview=${token}&node=c` } });
+    expect(await (await call(`/api/server-action/${ACTION_DRAFT}/run`, null, from('home.withdraft'))).text()).toBe('action-of-draft-3');
+    expect((await call(`/api/server-action/${ACTION_DRAFT}/run`, null, from('home.plaindraft'))).status).toBe(404);
   });
 });

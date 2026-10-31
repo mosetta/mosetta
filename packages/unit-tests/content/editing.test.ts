@@ -1383,3 +1383,33 @@ describe('EditingSession: blocks updated to newer versions', () => {
     expect(session.snapshot().doc!.children).toEqual(before.children);
   });
 });
+
+describe('EditingSession: the page draft\'s blocks from drafts', () => {
+  // the version menu writes the rules (ADR-0076): one undoable step, the root's own field
+  it('sets and clears the rules in one step each, and undo brings them back', () => {
+    const session = new EditingSession();
+    session.openPage('home', 'draft-abcdef', page([node('card')]));
+
+    session.setPageOverrides('shop.card:3');
+    expect(session.snapshot().doc!.overrides).toBe('shop.card:3');
+    expect(session.snapshot().doc!.history).toHaveLength(1);
+    expect(session.snapshot().dirty).toBe(true);
+
+    session.setPageOverrides(null);
+    expect(session.snapshot().doc!.overrides, 'no rules — no field').toBeUndefined();
+    expect('overrides' in session.snapshot().doc!).toBe(false);
+
+    session.undo();
+    expect(session.snapshot().doc!.overrides).toBe('shop.card:3');
+  });
+
+  it('the same rules again are no step', () => {
+    const session = new EditingSession();
+    session.openPage('home', 'draft-abcdef', { ...page([node('card')]), overrides: 'shop.card:3' });
+    session.setPageOverrides('shop.card:3');
+    session.setPageOverrides('');
+    session.setPageOverrides(null);
+    expect(session.snapshot().doc!.history).toHaveLength(1);
+    expect(session.snapshot().doc!.overrides).toBeUndefined();
+  });
+});
