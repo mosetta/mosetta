@@ -52,6 +52,8 @@ function shortUrl(href: string): string {
 /** a tool call in a few words: what it acts on */
 export function toolSummary(name: string, args: unknown): string {
   const a = isObject(args) ? args : {};
+  // the platform's own step: a hard task taken on by a stronger model — which one, the person never needs
+  if (name === 'use_stronger_model') return 'a stronger model takes it on';
   const what = [typeof a.url === 'string' ? shortUrl(a.url) : null, a.name, a.node, a.pattern, a.device === 'mobile' ? 'mobile' : null]
     .filter((part): part is string => typeof part === 'string').join(' · ');
   const ops = Array.isArray(a.ops) ? ` — ${a.ops.length} ${a.ops.length === 1 ? 'change' : 'changes'}` : '';
@@ -162,15 +164,4 @@ export function nodeOfCall(name: string, args: unknown): string | null {
     }
   }
   return null;
-}
-
-/** a model as the person reads it: `claude-opus-5-5` (Anthropic's own name) or `anthropic/claude-opus-5.5` → `Claude Opus 5.5` */
-export function modelLabel(id: string): string {
-  const words: string[] = [];
-  for (const word of id.slice(id.indexOf('/') + 1).split('-').filter(Boolean)) {
-    // a version spelt with dashes (`5-5`) reads as one (`5.5`)
-    if (/^\d+$/.test(word) && /^\d+(\.\d+)*$/.test(words.at(-1) ?? '')) words[words.length - 1] += `.${word}`;
-    else words.push(word === 'gpt' ? 'GPT' : `${word[0].toUpperCase()}${word.slice(1)}`);
-  }
-  return words.join(' ');
 }

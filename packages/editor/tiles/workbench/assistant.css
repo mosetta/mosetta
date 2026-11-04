@@ -68,21 +68,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.assistant__model {
-  max-width: 11em;
-  padding: 2px 4px;
-  border: 1px solid var(--wb-border, #e4e4e7);
-  border-radius: 6px;
-  background: #ffffff;
-  color: var(--wb-ink, #18181b);
-  font: inherit;
-  font-size: 0.85em;
-}
-
-.assistant__model:disabled {
-  opacity: 0.5;
-}
-
 .assistant__head-button {
   padding: 3px 8px;
   border: 1px solid transparent;
@@ -512,16 +497,6 @@
   .assistant__step--active::before {
     animation: none;
   }
-}
-
-/* moving a site in runs on the platform's build model: named, not chosen */
-.assistant__model--fixed {
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: #eef2fd;
-  color: #2449c9;
-  font-size: 12px;
-  white-space: nowrap;
 }
 
 .assistant__step--stopped {

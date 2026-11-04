@@ -28,7 +28,6 @@ import {
   EMPTY_CHAT,
   IChatState,
   IDraftTouched,
-  modelLabel,
   nodeOfCall,
   TChatItem,
   touchedNodes,
@@ -48,23 +47,6 @@ function readChat(): IChatState {
     if (held && Array.isArray(held.items) && Array.isArray(held.history)) return { items: held.items, history: held.history, cost: Number(held.cost) || 0 };
   } catch { /* storage denied, or not ours */ }
   return EMPTY_CHAT;
-}
-
-/** the model the person chose, kept for this browser — one the platform no longer offers is forgotten */
-const MODEL_KEY = 'mosetta-assistant-model';
-
-function readModel(): string | null {
-  try {
-    return window.localStorage.getItem(MODEL_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function writeModel(model: string): void {
-  try {
-    window.localStorage.setItem(MODEL_KEY, model);
-  } catch { /* storage denied: the choice lives for the page only */ }
 }
 
 function writeChat(state: IChatState): void {
@@ -240,7 +222,7 @@ export interface IAssistantPanelProps {
 export interface IOnboardingLine {
   /** the site being moved in, if there is one */
   readonly from: string | null;
-  /** the model the platform builds it with — its turns take it, whatever the menu says */
+  /** the model the platform builds it with — the platform's choice, never shown or picked */
   readonly model: string | null;
   /** where the person points their own domain here — the cabinet's settings of this site */
   readonly domainHref: string | null;
@@ -313,10 +295,6 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const [working, setWorking] = useState(false);
-  // the models the platform offers, its own first; the one chosen goes with every message
-  const [models, setModels] = useState<readonly string[]>([]);
-  const [chosen, setChosen] = useState<string | null>(readModel);
-  const model = chosen && models.includes(chosen) ? chosen : models[0] ?? null;
   // over Home and the lists the island folds to its input when the person wants the page back
   const [folded, setFolded] = useState(false);
   const abort = useRef<AbortController | null>(null);
@@ -324,19 +302,6 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
   const input = useRef<HTMLTextAreaElement>(null);
   const dictation = useDictation(setDraft, () => draftRef.current, transcription);
   useEffect(() => writeChat(chat), [chat]);
-  useEffect(() => {
-    let live = true;
-    fetch(ASSISTANT_PATH, { headers: { accept: 'application/json' } })
-      .then((res) => (res.ok ? res.json() as Promise<{ models?: unknown }> : null))
-      .then((answer) => {
-        const listed = Array.isArray(answer?.models) ? answer.models.filter((m): m is string => typeof m === 'string') : [];
-        if (live) setModels(listed);
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, []);
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight });
   }, [chat.items, folded]);
@@ -473,7 +438,8 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
         headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
         // while a site is being moved in, its turns ask to count against what moving it may spend —
         // the platform decides (the build's model, more steps) by the site's own record
-        body: JSON.stringify({ history: chat.history, input: { text: message, context: contextNow(), ...(model && model !== models[0] ? { model } : {}), ...(onboarding ? { onboarding: true } : {}) } }),
+        // the platform picks the model: it starts small and hands a hard task to a stronger one
+        body: JSON.stringify({ history: chat.history, input: { text: message, context: contextNow(), ...(onboarding ? { onboarding: true } : {}) } }),
         signal: controller.signal,
       });
       if (!res.ok || !res.body) {
@@ -509,7 +475,7 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
         di.getByToken(SERVER_DATA_MANAGER).invalidate(['pages']);
       }
     }
-  }, [chat, di, dictation, model, models, onboarding, openDraft, reload, sessionsOn, working]);
+  }, [chat, di, dictation, onboarding, openDraft, reload, sessionsOn, working]);
 
   // the first message of a site moved in: sent once, as if the person had written it
   const started = useRef(false);
@@ -532,27 +498,6 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
            data-working={working || undefined}>
       <div className="assistant__head">
         <span className="assistant__title">Assistant</span>
-        {onboarding?.model ? (
-          <span className="assistant__model assistant__model--fixed"
-                data-test-id="assistant-model-fixed"
-                data-tooltip="Moving your site in runs on this model, within what it may spend">{modelLabel(onboarding.model)}</span>
-        ) : models.length > 1 && model ? (
-          <select className="assistant__model"
-                  data-test-id="assistant-model"
-                  aria-label="The model the assistant works with"
-                  data-tooltip="The model the assistant works with — a larger one does better and costs more"
-                  value={model}
-                  disabled={working}
-                  onChange={(e) => {
-                    setChosen(e.target.value);
-                    writeModel(e.target.value);
-                  }}>
-            {models.map((m) => (
-              <option key={m}
-                      value={m}>{modelLabel(m)}</option>
-            ))}
-          </select>
-        ) : null}
         {chat.cost > 0 ? <span className="assistant__cost"
                                data-tooltip="What this conversation has cost">${chat.cost.toFixed(3)}</span> : null}
         <button type="button"

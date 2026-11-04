@@ -58,12 +58,7 @@
     "PROJECTS_DOMAIN": "mosetta.app",
     "PLATFORM_DOMAIN": "mosetta.org",
     "AUTH_ORIGIN": "https://auth.mosetta.org",
-    "EDIT_PAGES": "/workbench",
-    // the assistant thinks with Claude Haiku 5.5 unless the person picks another of these in its
-    // chat: the larger one writes blocks that look better, at 5 to 25 times the price. Anthropic's
-    // own names with its key (ANTHROPIC_API_KEY), OpenRouter's with a slash — while that key is all
-    // there is; the platform offers those its keys reach
-    "ASSISTANT_MODELS": "claude-opus-5-5,anthropic/claude-opus-5.5"
+    "EDIT_PAGES": "/workbench"
   },
   // secrets (wrangler secret put): PLATFORM_PROVIDERS (the store template —
   // platform-stores.example.json), PROJECTS_SESSION_SECRET (the projects' domain key, shared with
@@ -124,11 +119,7 @@
         "CABINET_ORIGIN": "https://platform.mosetta.dev",
         "GITHUB_APP_ID": "5611824",
         "AUTH_ORIGIN": "https://auth.mosetta.dev",
-        "EDIT_PAGES": "/workbench",
-        // the models a message may ask for besides the default (Gemini, Qwen, DeepSeek and GPT
-        // dropped after the model bench: Claude writes blocks best); OpenRouter's names stay for
-        // while there is no Anthropic key
-        "ASSISTANT_MODELS": "claude-opus-5-5,claude-sonnet-5-5,anthropic/claude-opus-5.5,anthropic/claude-sonnet-5.5"
+        "EDIT_PAGES": "/workbench"
       }
     }
   }

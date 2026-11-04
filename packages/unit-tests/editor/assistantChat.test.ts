@@ -8,7 +8,6 @@ import {
   changesContent,
   draftTouched,
   EMPTY_CHAT,
-  modelLabel,
   nodeOfCall,
   toolSummary,
   touchedNodes,
@@ -51,16 +50,6 @@ describe('the assistant\'s conversation', () => {
     expect(chatReduce(state, { type: 'error', message: 'the model failed' }).items.at(-1)).toEqual({ kind: 'error', text: 'the model failed' });
   });
 
-  it('a model named as the person reads it', () => {
-    expect(modelLabel('anthropic/claude-opus-5.5')).toBe('Claude Opus 5.5');
-    expect(modelLabel('claude-opus-5-5'), 'Anthropic\'s own name').toBe('Claude Opus 5.5');
-    expect(modelLabel('claude-haiku-5-5')).toBe('Claude Haiku 5.5');
-    expect(modelLabel('claude-fable-5-1')).toBe('Claude Fable 5.1');
-    expect(modelLabel('anthropic/claude-haiku-5.5')).toBe('Claude Haiku 5.5');
-    expect(modelLabel('openai/gpt-5.6-luna')).toBe('GPT 5.6 Luna');
-    expect(modelLabel('deepseek/deepseek-v4.1-flash')).toBe('Deepseek V4.1 Flash');
-  });
-
   it('the server\'s stream read across chunks that cut lines in half', async () => {
     const got: TChatEvent[] = [];
     for await (const event of chatEvents(stream('data: {"type":"text","delta":"Hel"}\n\ndata: {"type":"text","delta":"lo"}\n\ndata: {"type":"done","usage":{}}\n\n'))) got.push(event);
@@ -76,6 +65,7 @@ describe('the assistant\'s conversation', () => {
     expect(changesContent('publish_page')).toBe(true);
     expect(changesContent('read_node')).toBe(false);
     expect(toolSummary('read_node', { name: 'home', node: 'pp-title' })).toBe('read node home · pp-title');
+    expect(toolSummary('use_stronger_model', { reason: 'a new block' }), 'which model, the person never needs').toBe('a stronger model takes it on');
     expect(toolSummary('look_at_page', { url: 'https://www.fluencypal.com/blog/present-perfect-vs-past-simple?utm=1', device: 'mobile' }))
       .toBe('look at page www.fluencypal.com/blog/present-perfect-vs-past-simple · mobile');
   });
