@@ -1,5 +1,11 @@
 # @mosetta/editor
 
+## 0.0.41
+
+- A site made to move another one in opens its workbench with the assistant already at work: it reads
+  the old site and builds a first home page here, and a line of steps over the conversation shows
+  where it is — reading, building, checking the look, then your turn.
+
 ## 0.0.40
 
 - A block of a page draft taken from a draft stays on the draft while the page is edited (the page's
