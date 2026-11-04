@@ -1,6 +1,6 @@
 // The questions every move starts with, in order — after them the model asks on.
 import { describe, expect, it } from 'vitest';
-import { addressOf, fixed, fixedQuestion, languageOf, roleOf, scopeOf } from '../../../apps/cabinet/tiles/start/interview';
+import { addressOf, fixed, fixedQuestion, languageOf, rankRepositories, roleOf, scopeOf } from '../../../apps/cabinet/tiles/start/interview';
 import type { IPick } from '../../../apps/cabinet/tiles/start/interview';
 
 const pick = (id: string, option: number | null, answer = `#${option}`): IPick => ({ id, question: id, answer, option });
@@ -43,5 +43,12 @@ describe('the interview\'s first questions', () => {
     expect(fixedQuestion(fresh, 'en', true)?.id).toBe('kind');
     expect(addressOf(fresh)).toBeNull();
     expect(fixedQuestion([...fresh, pick('kind', 3)], 'en')).toBeNull();
+  });
+
+  it('the repositories: the one named like the site first, the rest as GitHub listed them', () => {
+    const repo = (fullName: string) => ({ fullName, installationId: 1, private: true, description: null });
+    const listed = [repo('JohnSutray/dotfiles'), repo('JohnSutray/andy-web-old'), repo('JohnSutray/andy-web.dev'), repo('mosetta/mosetta')];
+    expect(rankRepositories(listed, 'https://www.andy-web.dev/').map((r) => r.fullName)).toEqual(['JohnSutray/andy-web.dev', 'JohnSutray/andy-web-old', 'JohnSutray/dotfiles', 'mosetta/mosetta']);
+    expect(rankRepositories(listed, null).map((r) => r.fullName), 'no address: as listed').toEqual(listed.map((r) => r.fullName));
   });
 });

@@ -276,21 +276,32 @@ export async function githubRepositories(): Promise<IRepository[]> {
 }
 
 const REPOSITORY = {
-  en: { question: 'Which repository holds the site\'s code?', hint: 'The assistant reads it to carry the real components over.', none: 'None of these' },
-  ru: { question: 'В каком репозитории код сайта?', hint: 'Ассистент прочитает его, чтобы перенести настоящие компоненты.', none: 'Ни в одном из этих' },
+  en: { question: 'Which repository holds the site\'s code?', hint: 'The assistant reads it to carry the real components and effects over.', none: 'None of these', find: 'Find a repository', nothing: 'No repository by that name.' },
+  ru: { question: 'В каком репозитории код сайта?', hint: 'Ассистент прочитает его, чтобы перенести настоящие компоненты и эффекты.', none: 'Ни в одном из этих', find: 'Найти репозиторий', nothing: 'Репозитория с таким именем нет.' },
 };
 
+/** the words of the repository pick, in the page's language */
+export const repositoryWords = (lang: TLang): (typeof REPOSITORY)['en'] => REPOSITORY[lang];
+
+/** how many repositories the pick shows at once — past that, a search finds the rest */
 export const REPOSITORIES_SHOWN = 8;
 
-/** the question that picks the repository, once some are connected — its last option is none of them */
-export const repositoryQuestion = (repositories: readonly IRepository[], lang: TLang): IQuestion => ({
-  id: 'repository',
-  question: REPOSITORY[lang].question,
-  hint: REPOSITORY[lang].hint,
-  options: [...repositories.slice(0, REPOSITORIES_SHOWN).map((r) => r.fullName), REPOSITORY[lang].none],
-  multi: false,
-  other: false,
-});
+/** the repositories, the one named like the site first (`andy-web.dev` → `someone/andy-web.dev`) */
+export function rankRepositories(repositories: readonly IRepository[], address: string | null): IRepository[] {
+  let host = '';
+  try {
+    host = address ? new URL(/^[a-z]+:\/\//i.test(address) ? address : `https://${address}`).hostname.replace(/^www\./, '').toLowerCase() : '';
+  } catch { /* no address: as GitHub listed them */ }
+  const label = host.split('.')[0] ?? '';
+  const score = (repository: IRepository): number => {
+    const name = repository.fullName.split('/')[1]?.toLowerCase() ?? '';
+    if (!host) return 0;
+    if (name === host) return 3;
+    if (name.includes(host)) return 2;
+    return label.length > 2 && name.includes(label) ? 1 : 0;
+  };
+  return [...repositories].sort((a, b) => score(b) - score(a));
+}
 
 const SAVED = 'mosetta-interview';
 

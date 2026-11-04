@@ -224,6 +224,30 @@
   cursor: pointer;
 }
 
+.iv-find {
+  display: block;
+  width: 100%;
+  margin-top: 20px;
+}
+
+.iv-repo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 15px;
+}
+
+.iv-repo__private {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--cab-canvas);
+  color: var(--cab-muted);
+  font: 500 12px/1.4 var(--cab-body);
+}
+
 /* ---- the person's own words ---- */
 
 .iv-words {
