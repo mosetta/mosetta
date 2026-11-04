@@ -58,6 +58,17 @@ export const WHERE: IQuestion = {
   address: true,
 };
 
+/** asked of a site being moved when the platform has its GitHub app: the code is the best source */
+export const CODE: IQuestion = {
+  id: 'code',
+  question: 'Is the site\'s code on GitHub?',
+  hint: 'Connect it and the assistant carries over the real components and effects, not copies made from pictures. It only reads the repositories you choose.',
+  options: ['No, it is made in a builder (Tilda, Webflow, Wix…)', 'It is on GitHub, but not now', 'I do not know'],
+  multi: false,
+  other: false,
+  connect: 'github',
+};
+
 export const SCOPE: IQuestion = {
   id: 'scope',
   question: 'What should come over?',
@@ -76,14 +87,16 @@ export const KIND: IQuestion = {
   other: true,
 };
 
-/** the questions every move starts with, given the answers so far — null: the model asks on */
-export function fixedQuestion(answers: readonly IAnswer[]): IQuestion | null {
+/** the questions every move starts with, given the answers so far — null: the model asks on.
+ * Where the code is comes right after the address, when the platform can read it from GitHub */
+export function fixedQuestion(answers: readonly IAnswer[], github = false): IQuestion | null {
   const has = answers.find((a) => a.question === HAS_SITE.question);
   if (!has) return HAS_SITE;
   const moving = has.answer === HAS_SITE.options[0];
   const asked = (q: IQuestion): boolean => answers.some((a) => a.question === q.question);
   if (moving) {
     if (!asked(WHERE)) return WHERE;
+    if (github && !asked(CODE)) return CODE;
     if (!asked(SCOPE)) return SCOPE;
     return null;
   }

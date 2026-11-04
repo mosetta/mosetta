@@ -12,7 +12,7 @@ import { defineComponentSide, Link } from '@mosetta/react';
 import { API, PROBLEMS, SignIn, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount } from '../projects/cabinet';
 import { addressFrom } from './startAddress';
-import { addressOf, fixedQuestion, githubRepositories, githubStatus, look, nextQuestion, NO_REPOSITORY, repositoryQuestion, saveInterview, scout, takeSavedInterview, transcribe, WHERE } from './interview';
+import { addressOf, CODE, fixedQuestion, githubRepositories, githubStatus, look, nextQuestion, NO_REPOSITORY, repositoryQuestion, saveInterview, scout, takeSavedInterview, transcribe, WHERE } from './interview';
 import type { IAnswer, IFacts, IQuestion, IRepository } from './interview';
 import '../projects/projects.styles.css';
 import './start.styles.css';
@@ -319,7 +319,7 @@ function Interview({ account }: { account: IAccount }) {
     const saved = takeSavedInterview<ISavedInterview>();
     if (!saved) return;
     const connected = came === 'connected';
-    setGiven([...saved.given, ...(saved.pending ? [{ question: saved.pending, answer: connected ? 'I connected GitHub' : 'I did not connect GitHub', byModel: true }] : [])]);
+    setGiven([...saved.given, ...(saved.pending ? [{ question: saved.pending, answer: connected ? 'I connected GitHub' : 'I did not connect GitHub', byModel: saved.pending !== CODE.question }] : [])]);
     if (saved.facts) {
       setFacts({ state: 'ready', value: saved.facts });
       factsRef.current = Promise.resolve(saved.facts);
@@ -350,7 +350,7 @@ function Interview({ account }: { account: IAccount }) {
   };
   const answers: IAnswer[] = given.map(({ question, answer }) => ({ question, answer }));
   const address = addressOf(answers);
-  const fixed = fixedQuestion(answers);
+  const fixed = fixedQuestion(answers, github);
   const asked = given.filter((g) => g.byModel).length;
   const current = repoQuestion ?? fixed ?? modelQuestion;
 
