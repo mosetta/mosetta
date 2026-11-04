@@ -87,6 +87,8 @@
       ],
       "vars": {
         "PUBLIC_ORIGIN": "https://platform.mosetta.dev",
+        "GITHUB_APP_SLUG": "mosetta",
+        "GITHUB_APP_CLIENT_ID": "Iv23liH38NBNB8SyAJeN",
         "FRONT_HOST": "mosetta.dev",
         "LANDING_SITE": "landing.mosetta.dev",
         "EDIT_PAGES": "/workbench",
