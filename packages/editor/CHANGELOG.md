@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.46
+
+- Moving a site in: the steps line counts reading the code as reading, not as writing blocks.
+
 ## 0.0.45
 
 - Moving a site in: a turn that stops on an error says so on the steps line, and the model the
