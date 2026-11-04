@@ -465,7 +465,9 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
       const res = await fetch(ASSISTANT_PATH, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
-        body: JSON.stringify({ history: chat.history, input: { text: message, context: contextNow(), ...(model && model !== models[0] ? { model } : {}) } }),
+        // while a site is being moved in, its turns ask to count against what moving it may spend —
+        // the platform decides (the build's model, more steps) by the site's own record
+        body: JSON.stringify({ history: chat.history, input: { text: message, context: contextNow(), ...(model && model !== models[0] ? { model } : {}), ...(onboarding ? { onboarding: true } : {}) } }),
         signal: controller.signal,
       });
       if (!res.ok || !res.body) {
@@ -501,7 +503,7 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
         di.getByToken(SERVER_DATA_MANAGER).invalidate(['pages']);
       }
     }
-  }, [chat, di, dictation, model, models, openDraft, reload, sessionsOn, working]);
+  }, [chat, di, dictation, model, models, onboarding, openDraft, reload, sessionsOn, working]);
 
   // the first message of a site moved in: sent once, as if the person had written it
   const started = useRef(false);

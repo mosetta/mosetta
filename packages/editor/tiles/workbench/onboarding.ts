@@ -59,31 +59,42 @@ export function withoutOnboardingParam(href: string): string {
 export type TStepState = 'done' | 'active' | 'waiting';
 
 export interface IOnboardingStep {
-  readonly id: 'read' | 'build' | 'look' | 'yours';
+  readonly id: 'read' | 'blocks' | 'pages' | 'compare' | 'yours';
   readonly label: string;
   readonly state: TStepState;
 }
 
-// what the assistant does while it builds: pages, drafts, prefabs, pictures copied in
+// what the assistant does at each step of moving a site in, by the tools it calls
+const WRITING = new Set(['read_code', 'search_code', 'edit_code', 'check_code', 'build_draft', 'release_code', 'read_package']);
 const BUILDING = new Set(['create_page', 'create_draft', 'edit_draft', 'save_draft', 'create_prefab', 'upload_media_from_url', 'media_upload_url']);
 
-const STEPS: readonly Omit<IOnboardingStep, 'state'>[] = [
-  { id: 'read', label: 'Reading your site' },
-  { id: 'build', label: 'Building the home page' },
-  { id: 'look', label: 'Checking the look' },
-  { id: 'yours', label: 'Your turn' },
-];
+const ORDER: readonly IOnboardingStep['id'][] = ['read', 'blocks', 'pages', 'compare', 'yours'];
 
-/** where the assistant is in moving the site in, from what the conversation shows */
+/**
+ * Where the assistant is in moving the site in, from what the conversation shows — the furthest
+ * step it has reached, read from its tools in order: a look at a page before anything was built is
+ * reading the old site, after it is comparing.
+ */
 export function onboardingSteps(items: readonly TChatItem[], working: boolean, from: string | null): IOnboardingStep[] {
-  const tools = items.filter((item): item is Extract<TChatItem, { kind: 'tool' }> => item.kind === 'tool');
-  const started = (names: (name: string) => boolean): boolean => tools.some((tool) => names(tool.name));
-  const steps = from ? STEPS : STEPS.filter((step) => step.id !== 'read');
-  let at: IOnboardingStep['id'];
-  if (!working && items.length) at = 'yours';
-  else if (started((name) => name === 'look_at_page')) at = 'look';
-  else if (started((name) => BUILDING.has(name)) || !from) at = 'build';
-  else at = 'read';
-  const index = steps.findIndex((step) => step.id === at);
-  return steps.map((step, i) => ({ ...step, state: i < index ? 'done' : i === index ? 'active' : 'waiting' }));
+  const labels: Record<IOnboardingStep['id'], string> = {
+    read: 'Reading your site',
+    blocks: 'Writing its blocks',
+    pages: 'Building the pages',
+    compare: from ? 'Comparing with your site' : 'Checking the look',
+    yours: 'Your turn',
+  };
+  const shown = ORDER.filter((id) => from || id !== 'read');
+  let reached = shown.indexOf(from ? 'read' : 'blocks');
+  let built = false;
+  for (const item of items) {
+    if (item.kind !== 'tool') continue;
+    const id: IOnboardingStep['id'] | null = WRITING.has(item.name) ? 'blocks'
+      : BUILDING.has(item.name) ? 'pages'
+        : item.name === 'look_at_page' && built ? 'compare'
+          : null;
+    if (id === 'blocks' || id === 'pages') built = true;
+    if (id) reached = Math.max(reached, shown.indexOf(id));
+  }
+  if (!working && items.length) reached = shown.indexOf('yours');
+  return shown.map((id, i) => ({ id, label: labels[id], state: i < reached ? 'done' : i === reached ? 'active' : 'waiting' }));
 }

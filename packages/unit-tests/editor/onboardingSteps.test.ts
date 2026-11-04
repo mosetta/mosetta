@@ -8,17 +8,21 @@ const states = (items: TChatItem[], working: boolean, from: string | null = 'htt
 const user: TChatItem = { kind: 'user', text: 'move it' };
 
 describe('moving a site in, step by step', () => {
-  it('follows the assistant: reading, building, looking — then the person\'s turn', () => {
-    expect(states([user], true)).toEqual(['read:active', 'build:waiting', 'look:waiting', 'yours:waiting']);
-    expect(states([user, tool('read_web_page', 'running')], true)).toEqual(['read:active', 'build:waiting', 'look:waiting', 'yours:waiting']);
-    expect(states([user, tool('read_web_page'), tool('edit_draft', 'running')], true)).toEqual(['read:done', 'build:active', 'look:waiting', 'yours:waiting']);
-    expect(states([user, tool('read_web_page'), tool('edit_draft'), tool('look_at_page', 'running')], true)).toEqual(['read:done', 'build:done', 'look:active', 'yours:waiting']);
-    expect(states([user, tool('read_web_page'), tool('edit_draft'), tool('look_at_page'), { kind: 'assistant', text: 'done' }], false))
-      .toEqual(['read:done', 'build:done', 'look:done', 'yours:active']);
+  it('follows the assistant: reading, writing blocks, building pages, comparing — then the person\'s turn', () => {
+    expect(states([user], true)).toEqual(['read:active', 'blocks:waiting', 'pages:waiting', 'compare:waiting', 'yours:waiting']);
+    expect(states([user, tool('read_web_page'), tool('look_at_page', 'running')], true), 'a look before anything is built is reading')
+      .toEqual(['read:active', 'blocks:waiting', 'pages:waiting', 'compare:waiting', 'yours:waiting']);
+    expect(states([user, tool('read_web_page'), tool('edit_code', 'running')], true)).toEqual(['read:done', 'blocks:active', 'pages:waiting', 'compare:waiting', 'yours:waiting']);
+    expect(states([user, tool('edit_code'), tool('release_code'), tool('edit_draft', 'running')], true)).toEqual(['read:done', 'blocks:done', 'pages:active', 'compare:waiting', 'yours:waiting']);
+    expect(states([user, tool('edit_draft'), tool('look_at_page', 'running')], true)).toEqual(['read:done', 'blocks:done', 'pages:done', 'compare:active', 'yours:waiting']);
+    expect(states([user, tool('edit_draft'), tool('look_at_page'), tool('edit_draft', 'running')], true), 'a fix after comparing stays at comparing')
+      .toEqual(['read:done', 'blocks:done', 'pages:done', 'compare:active', 'yours:waiting']);
+    expect(states([user, tool('edit_draft'), tool('look_at_page'), { kind: 'assistant', text: 'done' }], false))
+      .toEqual(['read:done', 'blocks:done', 'pages:done', 'compare:done', 'yours:active']);
   });
 
   it('a site that is only described has nothing to read', () => {
-    expect(states([user], true, null)).toEqual(['build:active', 'look:waiting', 'yours:waiting']);
+    expect(states([user], true, null)).toEqual(['blocks:active', 'pages:waiting', 'compare:waiting', 'yours:waiting']);
   });
 
   it('the address loses its ask, nothing else', () => {

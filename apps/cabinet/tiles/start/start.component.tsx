@@ -1,19 +1,31 @@
-// MOVING A SITE IN — `/start`, where the landing's "move your site" leads: three answers (where the
-// site is now, what it is about, its address here), then a new site whose workbench opens with the
-// assistant already building a first version of it. The answers ride along with the new site
-// (`onboarding` of /__mosetta__/projects): they wait in its own content until its workbench takes
-// them, so nothing in an address can set an assistant to work. Client-rendered: the answer depends
-// on the person's session, which the browser carries.
-import { useState } from 'react';
+// MOVING A SITE IN — `/start`, where the landing's "move your site" leads: an INTERVIEW, a question
+// at a time with answers to pick. The questions every move starts with come at once (is there a
+// site, where, what should come over); the model asks the rest (interview.ts) from the answers and
+// from what scouting the site found meanwhile — shown beside the questions as it arrives, the first
+// sign the site has been understood. Last, the person's own words (typed or said), the site's
+// address here, and the new site, whose workbench opens with the assistant at work on all of it.
+// The answers ride along with the new site (`onboarding` of /__mosetta__/projects): they wait in its
+// own content until its workbench takes them. Client-rendered: it all depends on the person's session.
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { defineComponentSide, Link } from '@mosetta/react';
 import { API, PROBLEMS, SignIn, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount } from '../projects/cabinet';
 import { addressFrom } from './startAddress';
+import { addressOf, fixedQuestion, look, nextQuestion, scout, transcribe, WHERE } from './interview';
+import type { IAnswer, IFacts, IQuestion } from './interview';
 import '../projects/projects.styles.css';
 import './start.styles.css';
 
-/** what was typed in the address bar the person came with — the landing may pass the site along */
+interface IGiven extends IAnswer {
+  /** asked by the model (not one of the questions every move starts with) */
+  readonly byModel: boolean;
+}
+
+type TStage = 'questions' | 'words' | 'name';
+type TLoad<T> = { state: 'idle' } | { state: 'loading' } | { state: 'ready'; value: T } | { state: 'failed'; message: string };
+
+/** what the person came with — the landing passes the site along as `from` */
 const cameWith = (name: string): string => {
   try {
     return new URLSearchParams(window.location.search).get(name) ?? '';
@@ -22,27 +34,344 @@ const cameWith = (name: string): string => {
   }
 };
 
-function Steps({ account }: { account: IAccount }) {
-  const [from, setFrom] = useState(() => cameWith('from'));
+/** one question: its answers to pick, and words of one's own where welcome */
+function Question({ question, onAnswer }: { question: IQuestion; onAnswer: (answer: string) => void }) {
+  const [picked, setPicked] = useState<readonly string[]>([]);
+  const [own, setOwn] = useState(() => (question.address ? cameWith('from') : ''));
+  const submitOwn = (event: FormEvent): void => {
+    event.preventDefault();
+    const words = own.trim();
+    if (question.address) {
+      if (words) onAnswer(words);
+      return;
+    }
+    const all = [...picked, ...(words ? [words] : [])];
+    if (all.length) onAnswer(all.join('; '));
+  };
+  return (
+    <div className="iv-question"
+         data-test-id="interview-question"
+         data-question={question.id}>
+      <h2 className="iv-question__title">{question.question}</h2>
+      {question.hint ? <p className="iv-question__hint">{question.hint}</p> : null}
+      {question.options.length ? (
+        <div className="iv-options">
+          {question.options.map((option) => {
+            const on = picked.includes(option);
+            return (
+              <button key={option}
+                      type="button"
+                      className={`iv-option${on ? ' iv-option--on' : ''}`}
+                      data-test-id="interview-option"
+                      aria-pressed={question.multi ? on : undefined}
+                      onClick={() => {
+                        if (!question.multi) onAnswer(option);
+                        else setPicked(on ? picked.filter((p) => p !== option) : [...picked, option]);
+                      }}>{option}</button>
+            );
+          })}
+        </div>
+      ) : null}
+      {question.address || question.other || question.multi ? (
+        <form className="iv-own"
+              onSubmit={submitOwn}>
+          {question.address || question.other ? (
+            <input className="iv-own__field"
+                   data-test-id={question.address ? 'interview-address' : 'interview-own'}
+                   type="text"
+                   inputMode={question.address ? 'url' : 'text'}
+                   autoComplete={question.address ? 'url' : 'off'}
+                   spellCheck={!question.address}
+                   autoFocus={question.address}
+                   placeholder={question.address ? 'https://your-site.com' : 'Or in your own words'}
+                   value={own}
+                   onChange={(e) => setOwn(e.target.value)} />
+          ) : null}
+          {question.address || own.trim() || picked.length ? (
+            <button className="cab-button cab-button--primary"
+                    data-test-id="interview-next"
+                    type="submit"
+                    disabled={question.address ? !own.trim() : false}>Continue</button>
+          ) : null}
+        </form>
+      ) : null}
+    </div>
+  );
+}
+
+/** the person's own words about the site, typed or said */
+function Words({ value, onChange, onDone }: { value: string; onChange: (value: string) => void; onDone: () => void }) {
+  const [recording, setRecording] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const recorder = useRef<MediaRecorder | null>(null);
+  const toggle = async (): Promise<void> => {
+    if (recording) {
+      recorder.current?.stop();
+      return;
+    }
+    setProblem(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const media = new MediaRecorder(stream);
+      const parts: Blob[] = [];
+      media.ondataavailable = (e) => parts.push(e.data);
+      media.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setRecording(false);
+        setWriting(true);
+        transcribe(new Blob(parts, { type: media.mimeType || 'audio/webm' }))
+          .then((text) => onChange(value ? `${value.trimEnd()} ${text}` : text))
+          .catch((e: unknown) => setProblem(`What you said could not be written down: ${(e as Error).message}`))
+          .finally(() => setWriting(false));
+      };
+      recorder.current = media;
+      media.start();
+      setRecording(true);
+    } catch {
+      setProblem('The microphone is not available here. Type it instead.');
+    }
+  };
+  return (
+    <div className="iv-question"
+         data-test-id="interview-words">
+      <h2 className="iv-question__title">Anything else about the site?</h2>
+      <p className="iv-question__hint">What it is for, who it is for, what you like in it and what you would change. In any language; say it if that is easier.</p>
+      <div className={`iv-words${recording ? ' iv-words--recording' : ''}`}>
+        <textarea className="iv-words__field"
+                  data-test-id="interview-about"
+                  rows={7}
+                  maxLength={2000}
+                  placeholder="My portfolio for clients on Upwork: the demos and the terminal look must stay, the texts can be better."
+                  value={value}
+                  disabled={writing}
+                  onChange={(e) => onChange(e.target.value)} />
+        <button type="button"
+                className={`iv-words__mic${recording ? ' iv-words__mic--on' : ''}`}
+                data-test-id="interview-mic"
+                aria-pressed={recording}
+                aria-label={recording ? 'Stop recording' : 'Say it instead'}
+                disabled={writing}
+                onClick={() => void toggle()}>
+          {writing ? <span className="iv-spinner" /> : (
+            <svg viewBox="0 0 16 16"
+                 aria-hidden="true">
+              <path d="M8 1.75a2.25 2.25 0 0 0-2.25 2.25v4a2.25 2.25 0 0 0 4.5 0V4A2.25 2.25 0 0 0 8 1.75ZM3.75 7.5a4.25 4.25 0 0 0 8.5 0M8 11.75v2.5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round" />
+            </svg>
+          )}
+          <span>{recording ? 'Listening… press to stop' : writing ? 'Writing it down…' : 'Say it'}</span>
+        </button>
+      </div>
+      {problem ? <p className="cab-new__problem"
+                    role="alert">{problem}</p> : null}
+      <div className="iv-actions">
+        <button className="cab-button cab-button--primary"
+                data-test-id="interview-words-done"
+                type="button"
+                disabled={recording || writing}
+                onClick={onDone}>{value.trim() ? 'Continue' : 'Skip'}</button>
+      </div>
+    </div>
+  );
+}
+
+/** what scouting the site found — as it arrives */
+function Found({ address, facts, picture }: { address: string; facts: TLoad<IFacts>; picture: TLoad<string> }) {
+  const host = (() => {
+    try {
+      return new URL(/^[a-z]+:\/\//i.test(address) ? address : `https://${address}`).host;
+    } catch {
+      return address;
+    }
+  })();
+  const f = facts.state === 'ready' ? facts.value : null;
+  const pages = f ? Math.max(f.sitemapPages ?? 0, f.pages.length) : 0;
+  const motion = f ? [f.animations ? `${f.animations} animation${f.animations === 1 ? '' : 's'}` : null, f.canvases ? 'a drawn background' : null, f.videos ? `${f.videos} video${f.videos === 1 ? '' : 's'}` : null].filter(Boolean) : [];
+  return (
+    <aside className="iv-found"
+           data-test-id="interview-found"
+           aria-live="polite">
+      <div className="iv-found__shot">
+        {picture.state === 'ready'
+          ? <img src={picture.value}
+                 alt={`The first screen of ${host}`} />
+          : <span className={`iv-found__ghost${picture.state === 'loading' ? ' iv-found__ghost--busy' : ''}`}>{picture.state === 'failed' ? 'No picture of it this time' : `Opening ${host}…`}</span>}
+      </div>
+      <div className="iv-found__facts">
+        {facts.state === 'loading' || facts.state === 'idle' ? <p className="iv-found__quiet">{`Reading ${host}…`}</p> : null}
+        {facts.state === 'failed' ? <p className="iv-found__quiet">{`${host} could not be read: ${facts.message}. The assistant will try again.`}</p> : null}
+        {f ? (
+          <>
+            <p className="iv-found__title">{f.title ?? host}</p>
+            <dl className="iv-found__list">
+              {f.platform || f.host ? (
+                <>
+                  <dt>Built with</dt>
+                  <dd>{[f.platform, f.host ? `on ${f.host}` : null].filter(Boolean).join(' ')}</dd>
+                </>
+              ) : null}
+              {pages ? (
+                <>
+                  <dt>Pages</dt>
+                  <dd>{pages === 1 ? 'one page' : `${pages} pages`}</dd>
+                </>
+              ) : null}
+              {f.fonts.length ? (
+                <>
+                  <dt>Typefaces</dt>
+                  <dd>{f.fonts.slice(0, 3).join(', ')}</dd>
+                </>
+              ) : null}
+              {f.colors.length ? (
+                <>
+                  <dt>Colours</dt>
+                  <dd className="iv-found__swatches">
+                    {f.colors.slice(0, 6).map((c) => (
+                      <span key={c}
+                            className="iv-found__swatch"
+                            title={c}
+                            style={{ background: c }} />
+                    ))}
+                  </dd>
+                </>
+              ) : null}
+              {motion.length ? (
+                <>
+                  <dt>Motion</dt>
+                  <dd>{motion.join(', ')}</dd>
+                </>
+              ) : null}
+              {f.feeds.length || f.wordpressApi ? (
+                <>
+                  <dt>Articles</dt>
+                  <dd>{f.wordpressApi ? 'a WordPress blog' : 'a feed of articles'}</dd>
+                </>
+              ) : null}
+              {f.github.length ? (
+                <>
+                  <dt>Code</dt>
+                  <dd>{f.github[0].replace('https://github.com/', '')}</dd>
+                </>
+              ) : null}
+            </dl>
+          </>
+        ) : null}
+      </div>
+    </aside>
+  );
+}
+
+function Interview({ account }: { account: IAccount }) {
+  const [given, setGiven] = useState<readonly IGiven[]>([]);
+  const [modelQuestion, setModelQuestion] = useState<IQuestion | null>(null);
+  const [modelDone, setModelDone] = useState(false);
+  const [thinking, setThinking] = useState(false);
+  const [stage, setStage] = useState<TStage>('questions');
+  const [facts, setFacts] = useState<TLoad<IFacts>>({ state: 'idle' });
+  const [picture, setPicture] = useState<TLoad<string>>({ state: 'idle' });
   const [about, setAbout] = useState('');
-  const [subdomain, setSubdomain] = useState(() => addressFrom(cameWith('from')));
-  // the address follows the site's until the person writes one of their own
+  const [subdomain, setSubdomain] = useState('');
   const [named, setNamed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const factsRef = useRef<Promise<IFacts | null> | null>(null);
   const left = account.limit - account.owned;
-  const ready = Boolean(subdomain.trim()) && Boolean(from.trim() || about.trim());
+  const answers: IAnswer[] = given.map(({ question, answer }) => ({ question, answer }));
+  const address = addressOf(answers);
+  const fixed = fixedQuestion(answers);
+  const asked = given.filter((g) => g.byModel).length;
+  const current = fixed ?? modelQuestion;
 
-  const submit = async (event: FormEvent) => {
+  // past the questions every move starts with, the model asks on — once the scouting has answered.
+  // One question in flight at a time; an answer to an older state (the person went back) is dropped
+  const asking = useRef(false);
+  const [retry, setRetry] = useState(0);
+  const generation = useRef(0);
+  generation.current = given.length;
+  useEffect(() => {
+    if (stage !== 'questions' || fixed || modelQuestion || modelDone || asking.current) return;
+    asking.current = true;
+    setThinking(true);
+    const at = given.length;
+    void (async () => {
+      const known = factsRef.current ? await factsRef.current : null;
+      let next: IQuestion | null = null;
+      try {
+        next = await nextQuestion(answers, known, asked);
+      } catch {
+        next = null;
+      }
+      asking.current = false;
+      setThinking(false);
+      // the person went back meanwhile: ask again, for where they are now
+      if (generation.current !== at) return setRetry((n) => n + 1);
+      if (next) setModelQuestion(next);
+      else setModelDone(true);
+    })();
+  }, [stage, fixed, modelQuestion, modelDone, given.length, retry]);
+
+  useEffect(() => {
+    if (stage === 'questions' && !current && modelDone) setStage('words');
+  }, [stage, current, modelDone]);
+
+  const answer = (question: IQuestion, value: string): void => {
+    setGiven([...given, { question: question.question, answer: value, byModel: !fixed }]);
+    if (!fixed) setModelQuestion(null);
+    if (question.id === WHERE.id) {
+      if (!named) setSubdomain(addressFrom(value));
+      setFacts({ state: 'loading' });
+      setPicture({ state: 'loading' });
+      factsRef.current = scout(value)
+        .then((found) => {
+          setFacts({ state: 'ready', value: found });
+          return found;
+        })
+        .catch((e: unknown) => {
+          setFacts({ state: 'failed', message: (e as Error).message });
+          return null;
+        });
+      look(value)
+        .then((shot) => setPicture({ state: 'ready', value: shot.picture }))
+        .catch((e: unknown) => setPicture({ state: 'failed', message: (e as Error).message }));
+    }
+  };
+
+  const back = (): void => {
+    if (stage === 'name') return setStage('words');
+    if (stage === 'words') {
+      setStage('questions');
+      setModelDone(false);
+    }
+    const last = given[given.length - 1];
+    if (!last) return undefined;
+    setGiven(given.slice(0, -1));
+    setModelQuestion(null);
+    setModelDone(false);
+    if (last.question === WHERE.question) {
+      factsRef.current = null;
+      setFacts({ state: 'idle' });
+      setPicture({ state: 'idle' });
+    }
+    return undefined;
+  };
+
+  const build = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
-    if (!ready || busy) return;
+    if (busy || !subdomain.trim()) return;
     setBusy(true);
     setProblem(null);
     try {
       const res = await fetch(API, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ subdomain: subdomain.trim(), onboarding: { from: from.trim(), about: about.trim() } }),
+        body: JSON.stringify({
+          subdomain: subdomain.trim(),
+          onboarding: { from: address ?? '', about: about.trim(), answers, facts: facts.state === 'ready' ? facts.value : null },
+        }),
       });
       const body = (await res.json()) as { workbench?: string; error?: { code: string; message?: string } };
       if (res.ok && body.workbench) {
@@ -66,68 +395,78 @@ function Steps({ account }: { account: IAccount }) {
       </p>
     );
   }
+  const steps = given.length + (stage === 'questions' ? 1 : stage === 'words' ? 1 : 2);
   return (
-    <form className="start-steps"
-          data-test-id="start-steps"
-          aria-busy={busy}
-          onSubmit={(event) => void submit(event)}>
-      <fieldset className="start-step"
-                disabled={busy}>
-        <legend className="start-step__title"><span className="start-step__n">1</span>Where is your site now?</legend>
-        <input className="start-field"
-               data-test-id="start-from"
-               type="url"
-               inputMode="url"
-               placeholder="https://example.com"
-               autoComplete="url"
-               spellCheck={false}
-               value={from}
-               onChange={(e) => {
-                 setFrom(e.target.value);
-                 if (!named) setSubdomain(addressFrom(e.target.value));
-               }} />
-        <p className="start-step__hint">Its page is read and rebuilt here from blocks. Nothing changes on your site. No site yet? Leave it empty and describe it below.</p>
-      </fieldset>
-      <fieldset className="start-step"
-                disabled={busy}>
-        <legend className="start-step__title"><span className="start-step__n">2</span>What is it about?</legend>
-        <textarea className="start-field start-field--words"
-                  data-test-id="start-about"
-                  rows={4}
-                  maxLength={2000}
-                  placeholder="A language school: courses, prices and a blog. The home page and the blog matter most."
-                  value={about}
-                  onChange={(e) => setAbout(e.target.value)} />
-        <p className="start-step__hint">A few words in any language. The assistant answers in the same one.</p>
-      </fieldset>
-      <fieldset className="start-step"
-                disabled={busy}>
-        <legend className="start-step__title"><span className="start-step__n">3</span>Its address here</legend>
-        <div className="cab-new__address start-address">
-          <input className="cab-new__input"
-                 data-test-id="start-subdomain"
-                 placeholder="my-site"
-                 autoComplete="off"
-                 spellCheck={false}
-                 value={subdomain}
-                 onChange={(e) => {
-                   setNamed(true);
-                   setSubdomain(e.target.value.toLowerCase());
-                 }} />
-          <span className="cab-new__domain">.{account.projectsDomain}</span>
+    <div className={`iv${address ? ' iv--found' : ''}`}
+         data-test-id="interview"
+         data-stage={stage}>
+      <section className="iv-card">
+        <div className="iv-card__top">
+          <ol className="iv-progress"
+              aria-label={`Step ${steps}`}>
+            {Array.from({ length: Math.max(steps, 5) }, (_, i) => (
+              <li key={i}
+                  className={`iv-progress__dot${i < steps - 1 ? ' iv-progress__dot--done' : i === steps - 1 ? ' iv-progress__dot--now' : ''}`} />
+            ))}
+          </ol>
+          {given.length || stage !== 'questions' ? (
+            <button type="button"
+                    className="iv-back"
+                    data-test-id="interview-back"
+                    disabled={busy}
+                    onClick={back}>Back</button>
+          ) : null}
         </div>
-        <p className="start-step__hint">Where the new site and its editor live. Your own domain can point here later.</p>
-      </fieldset>
-      {problem ? <p className="cab-new__problem"
-                    role="alert">{problem}</p> : null}
-      <div className="start-go">
-        <button className="cab-button cab-button--primary start-go__button"
-                data-test-id="start-build"
-                type="submit"
-                disabled={!ready || busy}>{busy ? 'Creating your site…' : 'Build my prototype'}</button>
-        <span className="start-go__note">The assistant builds a draft while you watch. Nothing is published until you say so.</span>
-      </div>
-    </form>
+        {stage === 'questions' && current ? <Question key={current.id + given.length}
+                                                      question={current}
+                                                      onAnswer={(value) => answer(current, value)} /> : null}
+        {stage === 'questions' && !current && (thinking || !modelDone) ? (
+          <div className="iv-question iv-question--thinking"
+               data-test-id="interview-thinking">
+            <span className="iv-spinner" />
+            <p>{address ? 'Thinking about your site…' : 'Thinking about what to ask…'}</p>
+          </div>
+        ) : null}
+        {stage === 'words' ? <Words value={about}
+                                    onChange={setAbout}
+                                    onDone={() => setStage('name')} /> : null}
+        {stage === 'name' ? (
+          <form className="iv-question"
+                data-test-id="interview-name"
+                onSubmit={(event) => void build(event)}>
+            <h2 className="iv-question__title">Its address here</h2>
+            <p className="iv-question__hint">Where the new site and its editor live. Your own domain can point here later.</p>
+            <div className="cab-new__address start-address">
+              <input className="cab-new__input"
+                     data-test-id="start-subdomain"
+                     placeholder="my-site"
+                     autoComplete="off"
+                     spellCheck={false}
+                     autoFocus
+                     value={subdomain}
+                     disabled={busy}
+                     onChange={(e) => {
+                       setNamed(true);
+                       setSubdomain(e.target.value.toLowerCase());
+                     }} />
+              <span className="cab-new__domain">.{account.projectsDomain}</span>
+            </div>
+            {problem ? <p className="cab-new__problem"
+                          role="alert">{problem}</p> : null}
+            <div className="iv-actions">
+              <button className="cab-button cab-button--primary iv-build"
+                      data-test-id="start-build"
+                      type="submit"
+                      disabled={busy || !subdomain.trim()}>{busy ? 'Creating your site…' : address ? 'Move my site' : 'Build my site'}</button>
+              <span className="iv-actions__note">The assistant starts at once, and you watch it work. Nothing is published until you say so.</span>
+            </div>
+          </form>
+        ) : null}
+      </section>
+      {address ? <Found address={address}
+                        facts={facts}
+                        picture={picture} /> : null}
+    </div>
   );
 }
 
@@ -142,13 +481,13 @@ export default defineComponentSide<Record<string, never>>({
         <main className="cab-main start">
           <div className="start-head">
             <h1 className="cab-heading__title">Move your site to mosetta</h1>
-            <p className="start-head__lead">Three answers, and the assistant builds a first version of your site from blocks. You see every step on the page and change what you like.</p>
+            <p className="start-head__lead">A few questions, and the assistant builds a first version of your site from blocks. You watch it work and change what you like.</p>
           </div>
           {load.state === 'signed-out' && <SignIn auth={auth} />}
           {load.state === 'failed' && <p className="cab-problem">Your account could not be loaded — {load.message}. Reload the page to try again.</p>}
-          {load.state === 'loading' && <div className="start-steps start-steps--ghost"
+          {load.state === 'loading' && <div className="iv-card iv-card--ghost"
                                             aria-busy="true" />}
-          {account && <Steps account={account} />}
+          {account && <Interview account={account} />}
         </main>
       </div>
     );

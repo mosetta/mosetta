@@ -1,128 +1,382 @@
-/* Moving a site in: the cabinet's tokens (projects.styles.css), the three steps as numbered cards
-   in one column — read top to bottom, answered in that order. */
+/* Moving a site in: the cabinet's tokens (projects.styles.css). The interview's card holds one
+   question at a time, its answers as large buttons; beside it, what scouting the site found —
+   the site's first screen and what it is made of — arrives as it is learned. */
 .start {
-  max-width: 720px;
+  max-width: 1080px;
 }
 
 .start-head {
+  max-width: 640px;
   margin-bottom: 28px;
 }
 
 .start-head__lead {
-  max-width: 560px;
   margin: 12px 0 0;
   color: var(--cab-muted);
   font-size: 16px;
-}
-
-.start-steps {
-  display: grid;
-  gap: 14px;
-}
-
-.start-steps--ghost {
-  height: 420px;
-  border-radius: var(--cab-radius);
-  background: var(--cab-bare);
-}
-
-.start-step {
-  min-width: 0;
-  margin: 0;
-  padding: 18px 20px 16px;
-  border: 1px solid var(--cab-line);
-  border-radius: var(--cab-radius);
-  background: var(--cab-surface);
-}
-
-/* a legend sits on its fieldset's border unless it floats: inside the card, above the field */
-.start-step__title {
-  display: flex;
-  float: left;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 0;
-  margin-bottom: 12px;
-  font: 600 17px/1.2 var(--cab-display);
-}
-
-.start-step__title + * {
-  clear: both;
-}
-
-.start-step__n {
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  background: var(--cab-accent);
-  color: var(--cab-accent-ink);
-  font: 600 13px/1 var(--cab-mono);
-}
-
-.start-step__hint {
-  margin: 8px 0 0;
-  color: var(--cab-muted);
-  font-size: 13px;
-}
-
-.start-field {
-  display: block;
-  width: 100%;
-  height: 40px;
-  padding: 0 12px;
-  border: 1px solid var(--cab-line);
-  border-radius: 10px;
-  background: var(--cab-surface);
-  color: var(--cab-ink);
-  font: 15px/1.4 var(--cab-body);
-  outline: none;
-}
-
-.start-field:focus {
-  border-color: var(--cab-accent);
-  box-shadow: 0 0 0 3px rgb(47 91 234 / 15%);
-}
-
-.start-field--words {
-  height: auto;
-  min-height: 96px;
-  padding: 10px 12px;
-  resize: vertical;
 }
 
 .start-address {
   max-width: none;
 }
 
-.start-go {
+.iv {
+  display: grid;
+  grid-template-columns: minmax(0, 640px);
+  gap: 24px;
+  align-items: start;
+}
+
+.iv--found {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 380px);
+}
+
+/* ---- the question ---- */
+
+.iv-card {
+  padding: 24px 28px 28px;
+  border: 1px solid var(--cab-line);
+  border-radius: 20px;
+  background: var(--cab-surface);
+}
+
+.iv-card--ghost {
+  height: 360px;
+  max-width: 640px;
+  background: var(--cab-bare);
+  border-color: transparent;
+}
+
+.iv-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+  margin-bottom: 18px;
+}
+
+.iv-progress {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.iv-progress__dot {
+  width: 22px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--cab-bare);
+}
+
+.iv-progress__dot--done {
+  background: #9db2f4;
+}
+
+.iv-progress__dot--now {
+  background: var(--cab-accent);
+}
+
+.iv-back {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cab-muted);
+  font: 500 14px/1 var(--cab-body);
+  cursor: pointer;
+}
+
+.iv-back:hover {
+  background: var(--cab-canvas);
+  color: var(--cab-ink);
+}
+
+.iv-question__title {
+  margin: 0;
+  font: 650 28px/1.15 var(--cab-display);
+  letter-spacing: -0.02em;
+}
+
+.iv-question__hint {
+  max-width: 52ch;
+  margin: 10px 0 0;
+  color: var(--cab-muted);
+  font-size: 15px;
+}
+
+.iv-options {
+  display: grid;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.iv-option {
+  padding: 14px 18px;
+  border: 1px solid var(--cab-line);
+  border-radius: 14px;
+  background: var(--cab-surface);
+  color: var(--cab-ink);
+  font: 500 16px/1.35 var(--cab-body);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.iv-option:hover {
+  border-color: var(--cab-accent);
+  background: #f4f6fe;
+}
+
+.iv-option--on {
+  border-color: var(--cab-accent);
+  background: #e8edfd;
+  box-shadow: inset 0 0 0 1px var(--cab-accent);
+}
+
+.iv-own {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.iv-own__field {
+  flex: 1 1 260px;
+  min-width: 0;
+  height: 46px;
+  padding: 0 14px;
+  border: 1px solid var(--cab-line);
+  border-radius: 12px;
+  background: var(--cab-surface);
+  color: var(--cab-ink);
+  font: 15px/1.4 var(--cab-body);
+  outline: none;
+}
+
+.iv-own__field:focus {
+  border-color: var(--cab-accent);
+  box-shadow: 0 0 0 3px rgb(47 91 234 / 15%);
+}
+
+.iv-own .cab-button {
+  height: 46px;
+}
+
+.iv-question--thinking {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 120px;
+  color: var(--cab-muted);
+}
+
+.iv-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--cab-bare);
+  border-top-color: var(--cab-accent);
+  border-radius: 50%;
+  animation: iv-spin 800ms linear infinite;
+}
+
+@keyframes iv-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ---- the person's own words ---- */
+
+.iv-words {
+  position: relative;
+  margin-top: 18px;
+}
+
+.iv-words__field {
+  display: block;
+  width: 100%;
+  min-height: 180px;
+  padding: 14px 16px 62px;
+  border: 1px solid var(--cab-line);
+  border-radius: 16px;
+  background: var(--cab-surface);
+  color: var(--cab-ink);
+  font: 16px/1.5 var(--cab-body);
+  resize: vertical;
+  outline: none;
+}
+
+.iv-words__field:focus {
+  border-color: var(--cab-accent);
+  box-shadow: 0 0 0 3px rgb(47 91 234 / 15%);
+}
+
+.iv-words--recording .iv-words__field {
+  border-color: #e04f43;
+}
+
+.iv-words__mic {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 14px 0 10px;
+  border: 1px solid var(--cab-line);
+  border-radius: 999px;
+  background: var(--cab-surface);
+  color: var(--cab-ink);
+  font: 500 14px/1 var(--cab-body);
+  cursor: pointer;
+}
+
+.iv-words__mic svg {
+  width: 18px;
+  height: 18px;
+}
+
+.iv-words__mic--on {
+  border-color: #e04f43;
+  background: #fdecea;
+  color: #b3261e;
+}
+
+.iv-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 12px 16px;
-  margin-top: 6px;
+  margin-top: 18px;
 }
 
-.start-go__button {
-  height: 44px;
-  padding: 0 22px;
-  font-size: 15px;
-}
-
-.start-go__note {
+.iv-actions__note {
   flex: 1 1 240px;
   color: var(--cab-muted);
   font-size: 13px;
 }
 
-@media (max-width: 600px) {
-  .start-step {
-    padding: 16px;
+.iv-build.cab-button {
+  height: 46px;
+  padding: 0 22px;
+}
+
+/* ---- what scouting found ---- */
+
+.iv-found {
+  position: sticky;
+  top: 24px;
+  border: 1px solid var(--cab-line);
+  border-radius: 20px;
+  background: var(--cab-surface);
+  overflow: hidden;
+}
+
+.iv-found__shot {
+  aspect-ratio: 16 / 10;
+  border-bottom: 1px solid var(--cab-line);
+  background: var(--cab-canvas);
+}
+
+.iv-found__shot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+
+.iv-found__ghost {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--cab-muted);
+  font-size: 14px;
+}
+
+.iv-found__ghost--busy {
+  background: linear-gradient(100deg, var(--cab-canvas) 30%, #f7f8fc 50%, var(--cab-canvas) 70%);
+  background-size: 300% 100%;
+  animation: iv-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes iv-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+
+.iv-found__facts {
+  padding: 16px 18px 18px;
+}
+
+.iv-found__quiet {
+  margin: 0;
+  color: var(--cab-muted);
+  font-size: 14px;
+}
+
+.iv-found__title {
+  margin: 0 0 12px;
+  font: 600 16px/1.3 var(--cab-display);
+}
+
+.iv-found__list {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 14px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.iv-found__list dt {
+  color: var(--cab-muted);
+}
+
+.iv-found__list dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.iv-found__swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.iv-found__swatch {
+  width: 18px;
+  height: 18px;
+  border: 1px solid rgb(27 31 51 / 15%);
+  border-radius: 5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .iv-spinner,
+  .iv-found__ghost--busy {
+    animation: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .iv,
+  .iv--found {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .start-go__button {
-    width: 100%;
+  .iv-found {
+    position: static;
+    order: -1;
+  }
+}
+
+@media (max-width: 560px) {
+  .iv-card {
+    padding: 20px;
+  }
+
+  .iv-question__title {
+    font-size: 24px;
   }
 }

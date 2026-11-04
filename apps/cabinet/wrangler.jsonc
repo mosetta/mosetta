@@ -15,6 +15,10 @@
   "worker_loaders": [
     { "binding": "LOADER" }
   ],
+  // the interview before a site moves in: the platform's model, browser and speech (onboardingEntrypoint.ts)
+  "services": [
+    { "binding": "ONBOARDING", "service": "mosetta-platform", "entrypoint": "Onboarding" }
+  ],
   // the platform's project registry (@mosetta/tenancy): people, projects, memberships. The
   // schema is the package's plain SQL migrations — `wrangler d1 migrations apply mosetta-platform
   // --remote` from here applies the new ones
@@ -63,7 +67,9 @@
         { "pattern": "platform.mosetta.dev/*", "zone_name": "mosetta.dev" }
       ],
       "services": [
-        { "binding": "PLATFORM", "service": "mosetta-platform-stage" }
+        { "binding": "PLATFORM", "service": "mosetta-platform-stage" },
+        // the interview before a site moves in: the platform's model, browser and speech (onboardingEntrypoint.ts)
+        { "binding": "ONBOARDING", "service": "mosetta-platform-stage", "entrypoint": "Onboarding" }
       ],
       "worker_loaders": [
         { "binding": "LOADER" }
