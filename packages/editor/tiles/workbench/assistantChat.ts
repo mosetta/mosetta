@@ -164,8 +164,13 @@ export function nodeOfCall(name: string, args: unknown): string | null {
   return null;
 }
 
-/** a model as the person reads it: `anthropic/claude-opus-5.5` → `Claude Opus 5.5` */
+/** a model as the person reads it: `claude-opus-5-5` (Anthropic's own name) or `anthropic/claude-opus-5.5` → `Claude Opus 5.5` */
 export function modelLabel(id: string): string {
-  return id.slice(id.indexOf('/') + 1).split('-').filter(Boolean)
-    .map((word) => (word === 'gpt' ? 'GPT' : `${word[0].toUpperCase()}${word.slice(1)}`)).join(' ');
+  const words: string[] = [];
+  for (const word of id.slice(id.indexOf('/') + 1).split('-').filter(Boolean)) {
+    // a version spelt with dashes (`5-5`) reads as one (`5.5`)
+    if (/^\d+$/.test(word) && /^\d+(\.\d+)*$/.test(words.at(-1) ?? '')) words[words.length - 1] += `.${word}`;
+    else words.push(word === 'gpt' ? 'GPT' : `${word[0].toUpperCase()}${word.slice(1)}`);
+  }
+  return words.join(' ');
 }

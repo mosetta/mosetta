@@ -53,6 +53,9 @@ describe('the assistant\'s conversation', () => {
 
   it('a model named as the person reads it', () => {
     expect(modelLabel('anthropic/claude-opus-5.5')).toBe('Claude Opus 5.5');
+    expect(modelLabel('claude-opus-5-5'), 'Anthropic\'s own name').toBe('Claude Opus 5.5');
+    expect(modelLabel('claude-haiku-5-5')).toBe('Claude Haiku 5.5');
+    expect(modelLabel('claude-fable-5-1')).toBe('Claude Fable 5.1');
     expect(modelLabel('anthropic/claude-haiku-5.5')).toBe('Claude Haiku 5.5');
     expect(modelLabel('openai/gpt-5.6-luna')).toBe('GPT 5.6 Luna');
     expect(modelLabel('deepseek/deepseek-v4.1-flash')).toBe('Deepseek V4.1 Flash');
