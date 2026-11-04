@@ -344,9 +344,13 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
   }, [draft]);
 
   /** the canvases holding a draft: the workspace's tabs, each with its own session in the hub */
+  // the workbench as it is NOW — a turn outlives the render it began in: begun on Home (no tabs, no
+  // workspace), it goes on in the editor the turn itself opened, and must find the canvases there
+  const now = useRef({ workspace, route, router });
+  now.current = { workspace, route, router };
   const sessionsOn = useCallback((kind: ContentKind, name: string, draftId: string): EditingSession[] => {
     const hub = editingSessionHubOf(di);
-    const tabs = workspace?.snapshot().tabs ?? [];
+    const tabs = now.current.workspace?.snapshot().tabs ?? [];
     const sessions: EditingSession[] = hub
       ? tabs.map((tab) => hub.peek(tab.id)).filter((session): session is EditingSession => session !== null)
       : [ensureEditingSession(di)];
@@ -354,7 +358,7 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
       const state = session.snapshot();
       return state.kind === kind && state.pageName === name && state.draftId === draftId;
     });
-  }, [di, workspace]);
+  }, [di]);
 
   /** a draft the assistant changed, read again into every canvas that holds it unchanged — false: none does */
   const reload = useCallback(async (touched: IDraftTouched, select: string | null): Promise<boolean> => {
@@ -381,15 +385,16 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
    * editor's page (Home and the lists have no tabs) — the way the pages list opens one
    */
   const openDraft = useCallback((doc: IOpenDoc): void => {
-    if (workspace) {
-      workspace.open(doc);
+    const { workspace: tabs, route: at, router: moves } = now.current;
+    if (tabs) {
+      tabs.open(doc);
       return;
     }
-    if (!route || !router?.active) return;
-    const { pathname, version } = pathOfView(basePathOf(route.pattern ?? null, route.path ?? '/'), { view: 'editor', ...doc });
+    if (!at || !moves?.active) return;
+    const { pathname, version } = pathOfView(basePathOf(at.pattern ?? null, at.path ?? '/'), { view: 'editor', ...doc });
     const query = new URLSearchParams(version).toString();
-    void router.navigate(query ? `${pathname}?${query}` : pathname);
-  }, [route, router, workspace]);
+    void moves.navigate(query ? `${pathname}?${query}` : pathname);
+  }, []);
 
   /** the block a tool is about to look at or change, selected where its draft is open */
   const aboutToTouch = (name: string, args: unknown): void => {
