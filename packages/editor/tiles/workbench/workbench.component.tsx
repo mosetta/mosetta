@@ -20,6 +20,7 @@ import { IRecentEntry, readRecent, subscribeRecent } from './recent';
 import { IProjectInfo, useProjectInfo } from './projectInfo';
 import { EDITOR_TOOLS_TOKEN, toolNodesOf } from '../canvas/canvasTools';
 import { AssistantPanel } from './assistant';
+import { ONBOARDING_PARAM, readOnboarding, takeOnboarding, withoutOnboardingParam, writeOnboarding } from './onboarding';
 
 const BackIcon = (
   <svg viewBox="0 0 16 16"
@@ -405,6 +406,30 @@ function Shell() {
     setAssistantOpen(false);
     writeFlag(ASSISTANT_OPEN_KEY, false);
   }, []);
+  // a site just made to move another one in: its first task taken once, the assistant set to it, and
+  // the steps line kept for this tab until it is put away
+  const [starter, setStarter] = useState<string | null>(null);
+  const [onboarding, setOnboarding] = useState(readOnboarding);
+  useEffect(() => {
+    // taken at most once, whatever runs this twice: the task is gone from the site once taken
+    if (!project.described || !project.assistant || !new URLSearchParams(window.location.search).has(ONBOARDING_PARAM)) return;
+    window.history.replaceState(window.history.state, '', withoutOnboardingParam(window.location.href));
+    void takeOnboarding().then((taken) => {
+      if (!taken) return;
+      const line = { from: taken.from };
+      writeOnboarding(line);
+      setOnboarding(line);
+      setAssistantOpen(true);
+      writeFlag(ASSISTANT_OPEN_KEY, true);
+      setStarter(taken.task);
+    });
+  }, [project.described, project.assistant]);
+  const dismissOnboarding = useCallback((): void => {
+    writeOnboarding(null);
+    setOnboarding(null);
+  }, []);
+  const site = project.host.split('.')[0];
+  const domainHref = project.platformOrigin && site ? `${project.platformOrigin}/sites/${encodeURIComponent(site)}/domain` : null;
   // ⌘J / Ctrl+J opens and closes it wherever the focus is
   const hasAssistant = project.assistant;
   useEffect(() => {
@@ -449,7 +474,9 @@ function Shell() {
             {project.assistant && assistantOpen ? <AssistantPanel placement={editor ? 'tree' : 'bottom'}
                                                                   transcription={project.transcription}
                                                                   onClose={closeAssistant}
-                                                                  onWorking={setAssistantWorking} /> : null}
+                                                                  onWorking={setAssistantWorking}
+                                                                  starter={starter}
+                                                                  onboarding={onboarding ? { ...onboarding, domainHref, onDismiss: dismissOnboarding } : null} /> : null}
           </main>
         </ProvideDiScope>
       </div>

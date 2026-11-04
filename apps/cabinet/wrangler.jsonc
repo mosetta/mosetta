@@ -57,8 +57,13 @@
       // routes on proxied records, not Custom Domains: a custom domain's certificate also names
       // the bare domain, and a browser reusing such a connection for another host of the zone
       // gets Cloudflare's 403 — a route is reachable on any connection of the zone
+      // the cabinet at its own host; the bare domain is the front door to the landing (frontDoor.ts)
       "routes": [
-        { "pattern": "mosetta.dev/*", "zone_name": "mosetta.dev" }
+        { "pattern": "mosetta.dev/*", "zone_name": "mosetta.dev" },
+        { "pattern": "platform.mosetta.dev/*", "zone_name": "mosetta.dev" }
+      ],
+      "services": [
+        { "binding": "PLATFORM", "service": "mosetta-platform-stage" }
       ],
       "worker_loaders": [
         { "binding": "LOADER" }
@@ -75,7 +80,9 @@
         { "binding": "SECRETS_KEK", "store_id": "71ce0ca28d5440a4af5d94a373af8fef", "secret_name": "mosetta-secrets-kek-stage" }
       ],
       "vars": {
-        "PUBLIC_ORIGIN": "https://mosetta.dev",
+        "PUBLIC_ORIGIN": "https://platform.mosetta.dev",
+        "FRONT_HOST": "mosetta.dev",
+        "LANDING_SITE": "landing.mosetta.dev",
         "EDIT_PAGES": "/workbench",
         "AUTH_ORIGIN": "https://auth.mosetta.dev",
         "EDITORS": "stage-tester",

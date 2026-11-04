@@ -112,6 +112,12 @@
   letter-spacing: -0.03em;
 }
 
+.cab-heading__aside {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+
 .cab-heading__count {
   color: var(--cab-muted);
   font-size: 14px;

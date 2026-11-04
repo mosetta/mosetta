@@ -35,6 +35,7 @@ import {
   withUserMessage,
 } from './assistantChat';
 import { useDictation } from './dictation';
+import { onboardingSteps } from './onboarding';
 import './assistant.css';
 
 /** the conversation, kept for this tab of this site — a reload keeps it, another tab starts its own */
@@ -230,6 +231,18 @@ export interface IAssistantPanelProps {
   readonly onClose: () => void;
   /** the workbench freezes while the assistant works */
   readonly onWorking: (working: boolean) => void;
+  /** a first message sent as soon as the panel is up — a site just made to move another one in */
+  readonly starter?: string | null;
+  /** moving a site in: the steps line over the conversation, and the way on once it is built */
+  readonly onboarding?: IOnboardingLine | null;
+}
+
+export interface IOnboardingLine {
+  /** the site being moved in, if there is one */
+  readonly from: string | null;
+  /** where the person points their own domain here — the cabinet's settings of this site */
+  readonly domainHref: string | null;
+  readonly onDismiss: () => void;
 }
 
 const INPUT_HEIGHT_MAX = 168;
@@ -237,7 +250,47 @@ const INPUT_HEIGHT_MAX = 168;
 /** a recording's length as a clock: 0:07, 1:42 */
 const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
-export function AssistantPanel({ placement, transcription, onClose, onWorking }: IAssistantPanelProps) {
+/** moving a site in: where the assistant is, and the person's turn once the home page is built */
+function OnboardingLine({ line, items, working }: { line: IOnboardingLine; items: readonly TChatItem[]; working: boolean }) {
+  const steps = onboardingSteps(items, working, line.from);
+  const yours = steps[steps.length - 1].state === 'active';
+  return (
+    <div className="assistant__onboarding"
+         data-test-id="assistant-onboarding">
+      <ol className="assistant__steps">
+        {steps.map((step) => (
+          <li key={step.id}
+              className={`assistant__step assistant__step--${step.state}`}
+              data-step={step.id}
+              data-state={step.state}>{step.label}</li>
+        ))}
+      </ol>
+      {yours ? (
+        <p className="assistant__onboarding-next">
+          Open the draft in Pages and look it over, ask here for changes, publish when it is right.
+          {line.domainHref ? (
+            <>
+              {' '}
+              <a href={line.domainHref}
+                 target="_blank"
+                 rel="noreferrer">Point your domain here</a>
+              {' '}
+              when you are ready.
+            </>
+          ) : null}
+        </p>
+      ) : null}
+      <button type="button"
+              className="assistant__onboarding-close"
+              data-test-id="assistant-onboarding-close"
+              aria-label="Put the steps away"
+              data-tooltip="Put the steps away"
+              onClick={line.onDismiss}>✕</button>
+    </div>
+  );
+}
+
+export function AssistantPanel({ placement, transcription, onClose, onWorking, starter, onboarding }: IAssistantPanelProps) {
   const di = useDi(DI_CONTAINER_TOKEN);
   const workspace = useDiOptional(WORKSPACE_TOKEN);
   const router = useDiOptional(ROUTER_TOKEN);
@@ -426,6 +479,14 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking }:
     }
   }, [chat, di, dictation, model, models, openDraft, reload, sessionsOn, working]);
 
+  // the first message of a site moved in: sent once, as if the person had written it
+  const started = useRef(false);
+  useEffect(() => {
+    if (!starter || started.current || working) return;
+    started.current = true;
+    void send(starter);
+  }, [starter, send, working]);
+
   const startOver = (): void => {
     if (working) return;
     setChat(EMPTY_CHAT);
@@ -478,6 +539,9 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking }:
                 data-tooltip="Close (⌘J opens it again)"
                 onClick={onClose}>✕</button>
       </div>
+      {onboarding ? <OnboardingLine line={onboarding}
+                                    items={chat.items}
+                                    working={working} /> : null}
       {listShown ? (
         <div className="assistant__list"
              ref={list}>
@@ -566,3 +630,4 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking }:
     </aside>
   );
 }
+

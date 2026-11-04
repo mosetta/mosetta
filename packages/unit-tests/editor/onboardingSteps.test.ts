@@ -1,0 +1,28 @@
+// The workbench's line of steps while the assistant moves a site in: read, build, look, then yours.
+import { describe, expect, it } from 'vitest';
+import { onboardingSteps, withoutOnboardingParam } from '../../editor/tiles/workbench/onboarding';
+import type { TChatItem } from '../../editor/tiles/workbench/assistantChat';
+
+const tool = (name: string, status: 'running' | 'ok' | 'failed' = 'ok'): TChatItem => ({ kind: 'tool', id: name, name, summary: name, status });
+const states = (items: TChatItem[], working: boolean, from: string | null = 'https://example.com/') => onboardingSteps(items, working, from).map((s) => `${s.id}:${s.state}`);
+const user: TChatItem = { kind: 'user', text: 'move it' };
+
+describe('moving a site in, step by step', () => {
+  it('follows the assistant: reading, building, looking — then the person\'s turn', () => {
+    expect(states([user], true)).toEqual(['read:active', 'build:waiting', 'look:waiting', 'yours:waiting']);
+    expect(states([user, tool('read_web_page', 'running')], true)).toEqual(['read:active', 'build:waiting', 'look:waiting', 'yours:waiting']);
+    expect(states([user, tool('read_web_page'), tool('edit_draft', 'running')], true)).toEqual(['read:done', 'build:active', 'look:waiting', 'yours:waiting']);
+    expect(states([user, tool('read_web_page'), tool('edit_draft'), tool('look_at_page', 'running')], true)).toEqual(['read:done', 'build:done', 'look:active', 'yours:waiting']);
+    expect(states([user, tool('read_web_page'), tool('edit_draft'), tool('look_at_page'), { kind: 'assistant', text: 'done' }], false))
+      .toEqual(['read:done', 'build:done', 'look:done', 'yours:active']);
+  });
+
+  it('a site that is only described has nothing to read', () => {
+    expect(states([user], true, null)).toEqual(['build:active', 'look:waiting', 'yours:waiting']);
+  });
+
+  it('the address loses its ask, nothing else', () => {
+    expect(withoutOnboardingParam('https://acme.mosetta.app/workbench?onboarding=1')).toBe('/workbench');
+    expect(withoutOnboardingParam('https://acme.mosetta.app/workbench/pages?x=1&onboarding=1#a')).toBe('/workbench/pages?x=1#a');
+  });
+});

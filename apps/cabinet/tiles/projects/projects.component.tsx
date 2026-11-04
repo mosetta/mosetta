@@ -262,6 +262,10 @@ export default defineComponentSide<Record<string, never>>({
   Component() {
     const { load, auth, setAccount } = useAccount();
     const account = load.state === 'ready' ? load.account : null;
+    // the landing's way in to moving a site: its steps, after the sign-in that brought the person here
+    useEffect(() => {
+      if (new URLSearchParams(window.location.search).has('onboarding')) window.location.replace('/start');
+    }, []);
 
     return (
       <div className="cab">
@@ -274,7 +278,12 @@ export default defineComponentSide<Record<string, never>>({
             <>
               <div className="cab-heading">
                 <h1 className="cab-heading__title">Your sites</h1>
-                {account && account.limit > 0 && <span className="cab-heading__count">{account.owned} of {account.limit} created</span>}
+                <span className="cab-heading__aside">
+                  {account && account.limit > account.owned && <Link className="cab-button"
+                                                                     data-test-id="cab-move-site"
+                                                                     href="/start">Move a site here</Link>}
+                  {account && account.limit > 0 && <span className="cab-heading__count">{account.owned} of {account.limit} created</span>}
+                </span>
               </div>
               {account && <NewSite account={account}
                                    onCreated={setAccount} />}
