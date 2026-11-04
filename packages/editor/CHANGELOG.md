@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.42
+
+- A page the assistant makes and changes at once shows the change in the canvas it opened for it
+  (the canvas read the draft before the change, and stayed there).
+
 ## 0.0.41
 
 - A site made to move another one in opens its workbench with the assistant already at work: it reads
