@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.47
+
+- The assistant's model picker reads Anthropic's own model names (`claude-opus-5-5` → Claude Opus 5.5).
+
 ## 0.0.46
 
 - Moving a site in: the steps line counts reading the code as reading, not as writing blocks.
