@@ -246,14 +246,25 @@ export interface IRepository {
   readonly description: string | null;
 }
 
+export interface IGithubStatus {
+  /** the platform has a GitHub app */
+  readonly configured: boolean;
+  /** how many of its installations the platform knows to be the person's */
+  readonly installations: number;
+  /** where the app is installed, or the repositories it reads are chosen */
+  readonly install: string | null;
+}
+
+export const NO_GITHUB: IGithubStatus = { configured: false, installations: 0, install: null };
+
 /** whether the platform has a GitHub app, and whether the person installed it anywhere */
-export async function githubStatus(): Promise<{ configured: boolean; installations: number }> {
+export async function githubStatus(): Promise<IGithubStatus> {
   try {
     const res = await fetch('/__mosetta__/github');
-    const body = (await res.json()) as { configured?: unknown; installations?: unknown };
-    return { configured: body.configured === true, installations: Number(body.installations) || 0 };
+    const body = (await res.json()) as { configured?: unknown; installations?: unknown; install?: unknown };
+    return { configured: body.configured === true, installations: Number(body.installations) || 0, install: typeof body.install === 'string' ? body.install : null };
   } catch {
-    return { configured: false, installations: 0 };
+    return NO_GITHUB;
   }
 }
 

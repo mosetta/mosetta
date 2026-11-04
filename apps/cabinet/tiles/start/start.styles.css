@@ -204,6 +204,26 @@
   to { transform: rotate(360deg); }
 }
 
+.iv-more {
+  margin: 16px 0 0;
+  color: var(--cab-muted);
+  font-size: 14px;
+}
+
+.iv-more a {
+  color: var(--cab-accent);
+}
+
+.iv-more__refresh {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--cab-accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* ---- the person's own words ---- */
 
 .iv-words {

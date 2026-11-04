@@ -8,13 +8,13 @@
 // The answers ride along with the new site (`onboarding` of /__mosetta__/projects): they wait in its
 // own content until its workbench takes them. Client-rendered: it all depends on the person's session.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { defineComponentSide, Link } from '@mosetta/react';
 import { API, PROBLEMS, SignIn, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount } from '../projects/cabinet';
 import { addressFrom } from './startAddress';
-import { addressOf, fixedQuestion, githubRepositories, githubStatus, guessLang, languageOf, look, nextQuestion, REPOSITORIES_SHOWN, repositoryQuestion, roleOf, saveInterview, scopeOf, scout, takeSavedInterview, transcribe } from './interview';
-import type { IAnswer, IFacts, IPick, IQuestion, IRepository } from './interview';
+import { addressOf, fixedQuestion, githubRepositories, githubStatus, NO_GITHUB, guessLang, languageOf, look, nextQuestion, REPOSITORIES_SHOWN, repositoryQuestion, roleOf, saveInterview, scopeOf, scout, takeSavedInterview, transcribe } from './interview';
+import type { IAnswer, IFacts, IGithubStatus, IPick, IQuestion, IRepository } from './interview';
 import { TEXT } from './startText';
 import type { TLang, TText } from './startText';
 import '../projects/projects.styles.css';
@@ -52,12 +52,14 @@ const cameWith = (name: string): string => {
 };
 
 /** one question: its answers to pick, and words of one's own where welcome */
-function Question({ question, text, onAnswer, onConnect }: {
+function Question({ question, text, onAnswer, onConnect, footer }: {
   question: IQuestion;
   text: TText;
   /** the answer, and the option it is (null — own words, or several picked) */
   onAnswer: (answer: string, option: number | null) => void;
   onConnect?: () => void;
+  /** a line under the answers — for the repository, a way to add one */
+  footer?: ReactNode;
 }) {
   const [picked, setPicked] = useState<readonly string[]>([]);
   const [own, setOwn] = useState(() => (question.address ? cameWith('from') : ''));
@@ -131,6 +133,7 @@ function Question({ question, text, onAnswer, onConnect }: {
           ) : null}
         </form>
       ) : null}
+      {footer}
     </div>
   );
 }
@@ -316,7 +319,7 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const factsRef = useRef<Promise<IFacts | null> | null>(null);
-  const [github, setGithub] = useState(false);
+  const [github, setGithub] = useState<IGithubStatus>(NO_GITHUB);
   const [repoQuestion, setRepoQuestion] = useState<IQuestion | null>(null);
   const [repositories, setRepositories] = useState<readonly IRepository[]>([]);
   const [repository, setRepository] = useState<IRepository | null>(null);
@@ -326,10 +329,20 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
   const language = languageOf(given);
   useEffect(() => onLang(language?.lang ?? null), [language?.lang]);
 
+  /** the repositories the person's installations let the app read — asked as the question that picks one */
+  function showRepositories(asked: TLang): void {
+    void githubRepositories()
+      .then((found) => {
+        setRepositories(found);
+        setRepoQuestion(repositoryQuestion(found, asked));
+      })
+      .catch(() => setRepoQuestion(repositoryQuestion([], asked)));
+  }
+
   // back from GitHub: the interview as it was, the question that sent them answered, and their
   // repositories to pick the site's from
   useEffect(() => {
-    void githubStatus().then((status) => setGithub(status.configured));
+    void githubStatus().then(setGithub);
     const came = new URLSearchParams(window.location.search).get('github');
     if (!came) return;
     window.history.replaceState(window.history.state, '', window.location.pathname);
@@ -346,18 +359,17 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
     if (saved.picture) setPicture({ state: 'ready', value: saved.picture });
     setSubdomain(saved.subdomain);
     setNamed(saved.named);
-    if (connected) {
-      void githubRepositories()
-        .then((found) => {
-          setRepositories(found);
-          if (found.length) setRepoQuestion(repositoryQuestion(found, languageOf(saved.given)?.lang ?? guessLang()));
-        })
-        .catch(() => undefined);
-    }
+    if (connected) showRepositories(languageOf(saved.given)?.lang ?? guessLang());
   }, []);
 
-  const fixed = fixedQuestion(given, lang, github);
+  const fixed = fixedQuestion(given, lang, github.configured);
   const connectGithub = (question: IQuestion): void => {
+    // connected before: no trip to GitHub — the repositories at once
+    if (github.installations > 0) {
+      setGiven([...given, { id: question.id, question: question.question, answer: text.githubConnected, option: null, byModel: !fixed }]);
+      showRepositories(lang);
+      return;
+    }
     saveInterview({
       given,
       facts: facts.state === 'ready' ? facts.value : null,
@@ -531,7 +543,20 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
                                                       question={current}
                                                       text={text}
                                                       onAnswer={(value, option) => answer(current, value, option)}
-                                                      onConnect={github ? () => connectGithub(current) : undefined} /> : null}
+                                                      onConnect={github.configured ? () => connectGithub(current) : undefined}
+                                                      footer={current.id === 'repository' && github.install ? (
+                                                        <p className="iv-more"
+                                                           data-test-id="interview-repository-more">
+                                                          {text.notListed}{' '}
+                                                          <a href={github.install}
+                                                             target="_blank"
+                                                             rel="noreferrer">{text.addOnGithub}</a>
+                                                          {' · '}
+                                                          <button type="button"
+                                                                  className="iv-more__refresh"
+                                                                  onClick={() => showRepositories(lang)}>{text.refreshList}</button>
+                                                        </p>
+                                                      ) : null} /> : null}
         {stage === 'questions' && !current && (thinking || !modelDone) ? (
           <div className="iv-question iv-question--thinking"
                data-test-id="interview-thinking">
