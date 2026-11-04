@@ -14,6 +14,8 @@ export interface IOnboardingTask {
   readonly task: string;
   /** the site being moved in, if there is one */
   readonly from: string | null;
+  /** the model the platform builds it with */
+  readonly model: string | null;
 }
 
 /** the task waiting for this person on this site, taken; null — nothing waits (or it was taken) */
@@ -21,8 +23,10 @@ export async function takeOnboarding(fetchImpl: typeof fetch = fetch): Promise<I
   try {
     const res = await fetchImpl(ONBOARDING_PATH, { method: 'POST', headers: { accept: 'application/json' } });
     if (!res.ok) return null;
-    const body = (await res.json()) as { task?: unknown; from?: unknown };
-    return typeof body.task === 'string' && body.task ? { task: body.task, from: typeof body.from === 'string' ? body.from : null } : null;
+    const body = (await res.json()) as { task?: unknown; from?: unknown; model?: unknown };
+    return typeof body.task === 'string' && body.task
+      ? { task: body.task, from: typeof body.from === 'string' ? body.from : null, model: typeof body.model === 'string' ? body.model : null }
+      : null;
   } catch {
     return null;
   }
@@ -31,18 +35,18 @@ export async function takeOnboarding(fetchImpl: typeof fetch = fetch): Promise<I
 /** the steps line, kept for this tab of this site: where the site comes from */
 const storageKey = (): string => `mosetta-onboarding:${window.location.host}`;
 
-export function readOnboarding(): { from: string | null } | null {
+export function readOnboarding(): { from: string | null; model: string | null } | null {
   try {
     const raw = window.sessionStorage.getItem(storageKey());
     if (!raw) return null;
-    const held = JSON.parse(raw) as { from?: unknown };
-    return { from: typeof held.from === 'string' ? held.from : null };
+    const held = JSON.parse(raw) as { from?: unknown; model?: unknown };
+    return { from: typeof held.from === 'string' ? held.from : null, model: typeof held.model === 'string' ? held.model : null };
   } catch {
     return null;
   }
 }
 
-export function writeOnboarding(value: { from: string | null } | null): void {
+export function writeOnboarding(value: { from: string | null; model: string | null } | null): void {
   try {
     if (value) window.sessionStorage.setItem(storageKey(), JSON.stringify(value));
     else window.sessionStorage.removeItem(storageKey());
@@ -56,7 +60,7 @@ export function withoutOnboardingParam(href: string): string {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
-export type TStepState = 'done' | 'active' | 'waiting';
+export type TStepState = 'done' | 'active' | 'waiting' | 'stopped';
 
 export interface IOnboardingStep {
   readonly id: 'read' | 'blocks' | 'pages' | 'compare' | 'yours';
@@ -95,6 +99,8 @@ export function onboardingSteps(items: readonly TChatItem[], working: boolean, f
     if (id === 'blocks' || id === 'pages') built = true;
     if (id) reached = Math.max(reached, shown.indexOf(id));
   }
-  if (!working && items.length) reached = shown.indexOf('yours');
-  return shown.map((id, i) => ({ id, label: labels[id], state: i < reached ? 'done' : i === reached ? 'active' : 'waiting' }));
+  // the turn ended in an error: it stopped where it was, it did not finish
+  const stopped = !working && items[items.length - 1]?.kind === 'error';
+  if (!working && items.length && !stopped) reached = shown.indexOf('yours');
+  return shown.map((id, i) => ({ id, label: labels[id], state: i < reached ? 'done' : i === reached ? (stopped ? 'stopped' : 'active') : 'waiting' }));
 }

@@ -99,6 +99,11 @@
   letter-spacing: -0.02em;
 }
 
+.iv-question__title--long {
+  font-size: 22px;
+  line-height: 1.25;
+}
+
 .iv-question__hint {
   max-width: 52ch;
   margin: 10px 0 0;

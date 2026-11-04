@@ -416,7 +416,7 @@ function Shell() {
     window.history.replaceState(window.history.state, '', withoutOnboardingParam(window.location.href));
     void takeOnboarding().then((taken) => {
       if (!taken) return;
-      const line = { from: taken.from };
+      const line = { from: taken.from, model: taken.model };
       writeOnboarding(line);
       setOnboarding(line);
       setAssistantOpen(true);

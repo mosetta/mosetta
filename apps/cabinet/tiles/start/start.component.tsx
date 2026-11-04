@@ -52,7 +52,7 @@ function Question({ question, onAnswer }: { question: IQuestion; onAnswer: (answ
     <div className="iv-question"
          data-test-id="interview-question"
          data-question={question.id}>
-      <h2 className="iv-question__title">{question.question}</h2>
+      <h2 className={`iv-question__title${question.question.length > 80 ? ' iv-question__title--long' : ''}`}>{question.question}</h2>
       {question.hint ? <p className="iv-question__hint">{question.hint}</p> : null}
       {question.options.length ? (
         <div className="iv-options">

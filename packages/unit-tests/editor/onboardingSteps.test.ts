@@ -21,6 +21,11 @@ describe('moving a site in, step by step', () => {
       .toEqual(['read:done', 'blocks:done', 'pages:done', 'compare:done', 'yours:active']);
   });
 
+  it('a turn that ended in an error stopped where it was — not the person\'s turn yet', () => {
+    expect(states([user, tool('read_web_page'), tool('edit_code'), { kind: 'error', text: 'the model answered 400' }], false))
+      .toEqual(['read:done', 'blocks:stopped', 'pages:waiting', 'compare:waiting', 'yours:waiting']);
+  });
+
   it('a site that is only described has nothing to read', () => {
     expect(states([user], true, null)).toEqual(['blocks:active', 'pages:waiting', 'compare:waiting', 'yours:waiting']);
   });

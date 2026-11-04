@@ -240,6 +240,8 @@ export interface IAssistantPanelProps {
 export interface IOnboardingLine {
   /** the site being moved in, if there is one */
   readonly from: string | null;
+  /** the model the platform builds it with — its turns take it, whatever the menu says */
+  readonly model: string | null;
   /** where the person points their own domain here — the cabinet's settings of this site */
   readonly domainHref: string | null;
   readonly onDismiss: () => void;
@@ -258,6 +260,7 @@ const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String
 function OnboardingLine({ line, items, working }: { line: IOnboardingLine; items: readonly TChatItem[]; working: boolean }) {
   const steps = onboardingSteps(items, working, line.from);
   const yours = steps[steps.length - 1].state === 'active';
+  const stopped = steps.some((step) => step.state === 'stopped');
   return (
     <div className="assistant__onboarding"
          data-test-id="assistant-onboarding">
@@ -269,6 +272,9 @@ function OnboardingLine({ line, items, working }: { line: IOnboardingLine; items
               data-state={step.state}>{step.label}</li>
         ))}
       </ol>
+      {stopped ? (
+        <p className="assistant__onboarding-next">The assistant stopped before it finished. Ask it to go on, or say what to do next.</p>
+      ) : null}
       {yours ? (
         <p className="assistant__onboarding-next">
           Open the draft in Pages and look it over, ask here for changes, publish when it is right.
@@ -526,7 +532,11 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
            data-working={working || undefined}>
       <div className="assistant__head">
         <span className="assistant__title">Assistant</span>
-        {models.length > 1 && model ? (
+        {onboarding?.model ? (
+          <span className="assistant__model assistant__model--fixed"
+                data-test-id="assistant-model-fixed"
+                data-tooltip="Moving your site in runs on this model, within what it may spend">{modelLabel(onboarding.model)}</span>
+        ) : models.length > 1 && model ? (
           <select className="assistant__model"
                   data-test-id="assistant-model"
                   aria-label="The model the assistant works with"

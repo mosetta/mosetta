@@ -513,3 +513,23 @@
     animation: none;
   }
 }
+
+/* moving a site in runs on the platform's build model: named, not chosen */
+.assistant__model--fixed {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #eef2fd;
+  color: #2449c9;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.assistant__step--stopped {
+  color: #9a6400;
+  font-weight: 600;
+}
+
+.assistant__step--stopped::before {
+  border-color: #e0a100;
+  background: #e0a100;
+}
