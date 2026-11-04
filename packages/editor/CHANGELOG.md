@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.48
+
+- The assistant has no model menu: the platform starts every message on a small model and hands a hard task to a stronger one, shown in the chat as "a stronger model takes it on".
+
 ## 0.0.47
 
 - The assistant's model picker reads Anthropic's own model names (`claude-opus-5-5` → Claude Opus 5.5).
