@@ -247,6 +247,10 @@ export interface IOnboardingLine {
 
 const INPUT_HEIGHT_MAX = 168;
 
+// how long a draft the assistant changed is waited for to reach a canvas just opened for it
+const HELD_WAIT_MS = 5000;
+const HELD_POLL_MS = 150;
+
 /** a recording's length as a clock: 0:07, 1:42 */
 const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
@@ -395,7 +399,12 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
     for (const session of sessionsOn(a.kind === 'prefabs' ? 'prefabs' : 'pages', a.name, a.draftId)) session.selectNode(node);
   };
 
-  /** a draft a tool changed, in front of the person: opened when new, read again where open, opened where not */
+  /**
+   * A draft a tool changed, in front of the person: opened when new, read again where open, opened
+   * where not. A canvas still on its way to the draft (opened a moment ago, for a draft the assistant
+   * has just made) reads it as it is when it gets there — maybe before this change was saved — so it
+   * is read again once a canvas holds it.
+   */
   const follow = async (touched: IDraftTouched | null, result: string): Promise<void> => {
     if (!touched) return;
     const doc = { kind: touched.kind, page: touched.name, draftId: touched.draftId };
@@ -403,8 +412,18 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
       openDraft(doc);
       return;
     }
-    const shown = await reload(touched, touchedNodes(result)[0] ?? null);
-    if (!shown) openDraft(doc);
+    const select = touchedNodes(result)[0] ?? null;
+    if (await reload(touched, select)) return;
+    openDraft(doc);
+    void (async () => {
+      for (let waited = 0; waited < HELD_WAIT_MS; waited += HELD_POLL_MS) {
+        await new Promise((resolve) => setTimeout(resolve, HELD_POLL_MS));
+        if (sessionsOn(touched.kind, touched.name, touched.draftId).length) {
+          await reload(touched, select);
+          return;
+        }
+      }
+    })();
   };
 
   /** what the person looks at — the page and the block selected in the canvas in front */

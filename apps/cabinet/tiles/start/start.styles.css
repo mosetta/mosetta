@@ -35,13 +35,20 @@
   background: var(--cab-surface);
 }
 
+/* a legend sits on its fieldset's border unless it floats: inside the card, above the field */
 .start-step__title {
   display: flex;
+  float: left;
   align-items: center;
   gap: 10px;
+  width: 100%;
   padding: 0;
   margin-bottom: 12px;
   font: 600 17px/1.2 var(--cab-display);
+}
+
+.start-step__title + * {
+  clear: both;
 }
 
 .start-step__n {
