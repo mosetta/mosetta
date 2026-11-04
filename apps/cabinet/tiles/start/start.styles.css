@@ -111,6 +111,20 @@
   font-size: 15px;
 }
 
+.iv-connect.cab-button {
+  gap: 10px;
+  height: 46px;
+  margin-top: 20px;
+  padding: 0 20px;
+  background: #1b1f33;
+  border-color: #1b1f33;
+}
+
+.iv-connect svg {
+  width: 18px;
+  height: 18px;
+}
+
 .iv-options {
   display: grid;
   gap: 10px;

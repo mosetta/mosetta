@@ -69,7 +69,8 @@ export interface IOnboardingStep {
 }
 
 // what the assistant does at each step of moving a site in, by the tools it calls
-const WRITING = new Set(['read_code', 'search_code', 'edit_code', 'check_code', 'build_draft', 'release_code', 'read_package']);
+// (reading the code or a package to learn how is still reading)
+const WRITING = new Set(['edit_code', 'check_code', 'build_draft', 'release_code']);
 const BUILDING = new Set(['create_page', 'create_draft', 'edit_draft', 'save_draft', 'create_prefab', 'upload_media_from_url', 'media_upload_url']);
 
 const ORDER: readonly IOnboardingStep['id'][] = ['read', 'blocks', 'pages', 'compare', 'yours'];

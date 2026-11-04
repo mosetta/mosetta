@@ -119,3 +119,61 @@ export async function transcribe(audio: Blob): Promise<string> {
   if (!res.ok || typeof answer?.text !== 'string') throw new Error(answer?.error?.message ?? `the platform answered ${res.status}`);
   return answer.text.trim();
 }
+
+// ---- GitHub: the site's code, connected through the platform's app ----
+
+export interface IRepository {
+  readonly fullName: string;
+  readonly installationId: number;
+  readonly private: boolean;
+  readonly description: string | null;
+}
+
+/** whether the platform has a GitHub app, and whether the person installed it anywhere */
+export async function githubStatus(): Promise<{ configured: boolean; installations: number }> {
+  try {
+    const res = await fetch('/__mosetta__/github');
+    const body = (await res.json()) as { configured?: unknown; installations?: unknown };
+    return { configured: body.configured === true, installations: Number(body.installations) || 0 };
+  } catch {
+    return { configured: false, installations: 0 };
+  }
+}
+
+export async function githubRepositories(): Promise<IRepository[]> {
+  const res = await fetch('/__mosetta__/github/repositories');
+  const body = (await res.json().catch(() => null)) as { repositories?: IRepository[]; error?: { message?: string } } | null;
+  if (!res.ok || !body?.repositories) throw new Error(body?.error?.message ?? `the platform answered ${res.status}`);
+  return body.repositories;
+}
+
+export const NO_REPOSITORY = 'None of these';
+
+/** the question that picks the repository, once some are connected */
+export const repositoryQuestion = (repositories: readonly IRepository[]): IQuestion => ({
+  id: 'repository',
+  question: 'Which repository holds the site\'s code?',
+  hint: 'The assistant reads it to carry the real components over.',
+  options: [...repositories.slice(0, 8).map((r) => r.fullName), NO_REPOSITORY],
+  multi: false,
+  other: false,
+});
+
+const SAVED = 'mosetta-interview';
+
+/** the interview, kept while the person is away on GitHub — read back once */
+export function saveInterview(state: unknown): void {
+  try {
+    window.sessionStorage.setItem(SAVED, JSON.stringify(state));
+  } catch { /* storage denied: the interview starts over */ }
+}
+
+export function takeSavedInterview<T>(): T | null {
+  try {
+    const raw = window.sessionStorage.getItem(SAVED);
+    window.sessionStorage.removeItem(SAVED);
+    return raw ? JSON.parse(raw) as T : null;
+  } catch {
+    return null;
+  }
+}

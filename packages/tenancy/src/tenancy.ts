@@ -34,5 +34,7 @@ export { SqlAccess } from './sqlAccess';
 export { MemorySecrets, ProjectSecrets, scopesOfModule, SECRET_VALUE_MAX, secretNameIssue, secretScopeIssue } from './secrets';
 export type { IProjectSecretsOptions, ISecretEntry, ISecretInput, ISecretsStore, ISecretView, TSecretSetResult } from './secrets';
 export { SqlSecrets } from './sqlSecrets';
+export { MemoryGithubInstallations, SqlGithubInstallations } from './github';
+export type { IGithubInstallation, IGithubInstallations } from './github';
 export { aesGcmSealer, SealingKeyError, sealPlace } from './sealing';
 export type { ISealer } from './sealing';

@@ -21,6 +21,11 @@ describe('moving a site in, step by step', () => {
       .toEqual(['read:done', 'blocks:done', 'pages:done', 'compare:done', 'yours:active']);
   });
 
+  it('reading code and packages to learn how is still reading — a look after it is no comparison', () => {
+    expect(states([user, tool('look_at_page'), tool('read_code'), tool('read_package'), tool('search_code'), tool('look_at_page', 'running')], true))
+      .toEqual(['read:active', 'blocks:waiting', 'pages:waiting', 'compare:waiting', 'yours:waiting']);
+  });
+
   it('a turn that ended in an error stopped where it was — not the person\'s turn yet', () => {
     expect(states([user, tool('read_web_page'), tool('edit_code'), { kind: 'error', text: 'the model answered 400' }], false))
       .toEqual(['read:done', 'blocks:stopped', 'pages:waiting', 'compare:waiting', 'yours:waiting']);

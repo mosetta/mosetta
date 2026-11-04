@@ -12,8 +12,8 @@ import { defineComponentSide, Link } from '@mosetta/react';
 import { API, PROBLEMS, SignIn, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount } from '../projects/cabinet';
 import { addressFrom } from './startAddress';
-import { addressOf, fixedQuestion, look, nextQuestion, scout, transcribe, WHERE } from './interview';
-import type { IAnswer, IFacts, IQuestion } from './interview';
+import { addressOf, fixedQuestion, githubRepositories, githubStatus, look, nextQuestion, NO_REPOSITORY, repositoryQuestion, saveInterview, scout, takeSavedInterview, transcribe, WHERE } from './interview';
+import type { IAnswer, IFacts, IQuestion, IRepository } from './interview';
 import '../projects/projects.styles.css';
 import './start.styles.css';
 
@@ -23,6 +23,17 @@ interface IGiven extends IAnswer {
 }
 
 type TStage = 'questions' | 'words' | 'name';
+
+/** the interview, kept while the person is away installing the GitHub app */
+interface ISavedInterview {
+  readonly given: readonly IGiven[];
+  readonly facts: IFacts | null;
+  readonly picture: string | null;
+  readonly subdomain: string;
+  readonly named: boolean;
+  /** the question that sent them there — answered by going */
+  readonly pending: string | null;
+}
 type TLoad<T> = { state: 'idle' } | { state: 'loading' } | { state: 'ready'; value: T } | { state: 'failed'; message: string };
 
 /** what the person came with — the landing passes the site along as `from` */
@@ -35,7 +46,7 @@ const cameWith = (name: string): string => {
 };
 
 /** one question: its answers to pick, and words of one's own where welcome */
-function Question({ question, onAnswer }: { question: IQuestion; onAnswer: (answer: string) => void }) {
+function Question({ question, onAnswer, onConnect }: { question: IQuestion; onAnswer: (answer: string) => void; onConnect?: () => void }) {
   const [picked, setPicked] = useState<readonly string[]>([]);
   const [own, setOwn] = useState(() => (question.address ? cameWith('from') : ''));
   const submitOwn = (event: FormEvent): void => {
@@ -54,6 +65,19 @@ function Question({ question, onAnswer }: { question: IQuestion; onAnswer: (answ
          data-question={question.id}>
       <h2 className={`iv-question__title${question.question.length > 80 ? ' iv-question__title--long' : ''}`}>{question.question}</h2>
       {question.hint ? <p className="iv-question__hint">{question.hint}</p> : null}
+      {question.connect === 'github' && onConnect ? (
+        <button type="button"
+                className="cab-button cab-button--primary iv-connect"
+                data-test-id="interview-connect-github"
+                onClick={onConnect}>
+          <svg viewBox="0 0 16 16"
+               aria-hidden="true">
+            <path fill="currentColor"
+                  d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.71 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+          </svg>
+          Connect GitHub
+        </button>
+      ) : null}
       {question.options.length ? (
         <div className="iv-options">
           {question.options.map((option) => {
@@ -279,12 +303,56 @@ function Interview({ account }: { account: IAccount }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const factsRef = useRef<Promise<IFacts | null> | null>(null);
+  const [github, setGithub] = useState(false);
+  const [repoQuestion, setRepoQuestion] = useState<IQuestion | null>(null);
+  const [repositories, setRepositories] = useState<readonly IRepository[]>([]);
+  const [repository, setRepository] = useState<IRepository | null>(null);
   const left = account.limit - account.owned;
+
+  // back from GitHub: the interview as it was, the question that sent them answered, and their
+  // repositories to pick the site's from
+  useEffect(() => {
+    void githubStatus().then((status) => setGithub(status.configured));
+    const came = new URLSearchParams(window.location.search).get('github');
+    if (!came) return;
+    window.history.replaceState(window.history.state, '', window.location.pathname);
+    const saved = takeSavedInterview<ISavedInterview>();
+    if (!saved) return;
+    const connected = came === 'connected';
+    setGiven([...saved.given, ...(saved.pending ? [{ question: saved.pending, answer: connected ? 'I connected GitHub' : 'I did not connect GitHub', byModel: true }] : [])]);
+    if (saved.facts) {
+      setFacts({ state: 'ready', value: saved.facts });
+      factsRef.current = Promise.resolve(saved.facts);
+    }
+    if (saved.picture) setPicture({ state: 'ready', value: saved.picture });
+    setSubdomain(saved.subdomain);
+    setNamed(saved.named);
+    if (connected) {
+      void githubRepositories()
+        .then((found) => {
+          setRepositories(found);
+          if (found.length) setRepoQuestion(repositoryQuestion(found));
+        })
+        .catch(() => undefined);
+    }
+  }, []);
+
+  const connectGithub = (question: IQuestion): void => {
+    saveInterview({
+      given,
+      facts: facts.state === 'ready' ? facts.value : null,
+      picture: picture.state === 'ready' ? picture.value : null,
+      subdomain,
+      named,
+      pending: question.question,
+    } satisfies ISavedInterview);
+    window.location.assign(`/__mosetta__/github/connect?return=${encodeURIComponent('/start')}`);
+  };
   const answers: IAnswer[] = given.map(({ question, answer }) => ({ question, answer }));
   const address = addressOf(answers);
   const fixed = fixedQuestion(answers);
   const asked = given.filter((g) => g.byModel).length;
-  const current = fixed ?? modelQuestion;
+  const current = repoQuestion ?? fixed ?? modelQuestion;
 
   // past the questions every move starts with, the model asks on — once the scouting has answered.
   // One question in flight at a time; an answer to an older state (the person went back) is dropped
@@ -293,17 +361,21 @@ function Interview({ account }: { account: IAccount }) {
   const generation = useRef(0);
   generation.current = given.length;
   useEffect(() => {
-    if (stage !== 'questions' || fixed || modelQuestion || modelDone || asking.current) return;
+    if (stage !== 'questions' || repoQuestion || fixed || modelQuestion || modelDone || asking.current) return;
     asking.current = true;
     setThinking(true);
     const at = given.length;
     void (async () => {
       const known = factsRef.current ? await factsRef.current : null;
+      // a failed ask is asked once more before the interview goes on without the model's questions
       let next: IQuestion | null = null;
-      try {
-        next = await nextQuestion(answers, known, asked);
-      } catch {
-        next = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          next = await nextQuestion(answers, known, asked);
+          break;
+        } catch {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+        }
       }
       asking.current = false;
       setThinking(false);
@@ -312,13 +384,19 @@ function Interview({ account }: { account: IAccount }) {
       if (next) setModelQuestion(next);
       else setModelDone(true);
     })();
-  }, [stage, fixed, modelQuestion, modelDone, given.length, retry]);
+  }, [stage, repoQuestion, fixed, modelQuestion, modelDone, given.length, retry]);
 
   useEffect(() => {
     if (stage === 'questions' && !current && modelDone) setStage('words');
   }, [stage, current, modelDone]);
 
   const answer = (question: IQuestion, value: string): void => {
+    if (question.id === 'repository') {
+      setGiven([...given, { question: question.question, answer: value, byModel: false }]);
+      setRepository(value === NO_REPOSITORY ? null : repositories.find((r) => r.fullName === value) ?? null);
+      setRepoQuestion(null);
+      return;
+    }
     setGiven([...given, { question: question.question, answer: value, byModel: !fixed }]);
     if (!fixed) setModelQuestion(null);
     if (question.id === WHERE.id) {
@@ -370,7 +448,13 @@ function Interview({ account }: { account: IAccount }) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           subdomain: subdomain.trim(),
-          onboarding: { from: address ?? '', about: about.trim(), answers, facts: facts.state === 'ready' ? facts.value : null },
+          onboarding: {
+            from: address ?? '',
+            about: about.trim(),
+            answers,
+            facts: facts.state === 'ready' ? facts.value : null,
+            ...(repository ? { repository: { fullName: repository.fullName, installationId: repository.installationId } } : {}),
+          },
         }),
       });
       const body = (await res.json()) as { workbench?: string; error?: { code: string; message?: string } };
@@ -419,7 +503,8 @@ function Interview({ account }: { account: IAccount }) {
         </div>
         {stage === 'questions' && current ? <Question key={current.id + given.length}
                                                       question={current}
-                                                      onAnswer={(value) => answer(current, value)} /> : null}
+                                                      onAnswer={(value) => answer(current, value)}
+                                                      onConnect={github ? () => connectGithub(current) : undefined} /> : null}
         {stage === 'questions' && !current && (thinking || !modelDone) ? (
           <div className="iv-question iv-question--thinking"
                data-test-id="interview-thinking">
