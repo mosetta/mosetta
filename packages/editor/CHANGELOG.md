@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.45
+
+- Moving a site in: a turn that stops on an error says so on the steps line, and the model the
+  platform builds with is named in the assistant's head.
+
 ## 0.0.44
 
 - A site being moved in: the assistant's turns count against what moving it may spend, on the
