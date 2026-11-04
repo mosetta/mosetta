@@ -1,6 +1,13 @@
 // The interview's state and its talk with the cabinet: the questions every move starts with, the
 // model's own after them, and what scouting the site found meanwhile. Kept apart from the page so
 // the order of the questions can be read (and tested) as a list.
+//
+// The first question is the language: the interview goes on in it at once (English and Russian are
+// the page's own; any other the person names, the model asks in it), and the assistant answers in it
+// later. The second is who the person is — the model and the assistant talk to a developer and to
+// somebody who just needs a site differently.
+
+import type { TLang } from './startText';
 
 export interface IAnswer {
   readonly question: string;
@@ -17,6 +24,12 @@ export interface IQuestion {
   /** answered with an address rather than an option */
   readonly address?: boolean;
   readonly connect?: 'github' | null;
+}
+
+/** an answer as the page keeps it: to which question, and which option was picked (null — own words) */
+export interface IPick extends IAnswer {
+  readonly id: string;
+  readonly option: number | null;
 }
 
 /** what scouting tells of a site — the platform's IScoutFacts, as the page shows it */
@@ -39,72 +52,157 @@ export interface IFacts {
   readonly github: readonly string[];
 }
 
-export const HAS_SITE: IQuestion = {
-  id: 'has-site',
-  question: 'Do you have a site already?',
-  hint: null,
-  options: ['Yes, I want to move it here', 'No, I am starting a new one'],
-  multi: false,
-  other: false,
+type TFixedId = 'language' | 'role' | 'has-site' | 'where' | 'code' | 'scope' | 'kind';
+
+const LANGUAGES = ['English', 'Русский'];
+
+/** who the person is, by the role question's options */
+export const ROLES = ['developer', 'product', 'designer', 'owner'] as const;
+/** what should come over, by the scope question's options */
+export const SCOPES = ['whole', 'home', 'some', 'look'] as const;
+
+const FIXED: Record<TLang, Record<TFixedId, Omit<IQuestion, 'id'>>> = {
+  en: {
+    language: { question: 'Which language shall we talk in?', hint: null, options: LANGUAGES, multi: false, other: true },
+    role: {
+      question: 'Who are you?',
+      hint: 'So the questions and the assistant talk to you the right way — plainly or technically.',
+      options: ['A developer', 'A product or project manager', 'A designer', 'I just need a site'],
+      multi: false,
+      other: true,
+    },
+    'has-site': { question: 'Do you have a site already?', hint: null, options: ['Yes, I want to move it here', 'No, I am starting a new one'], multi: false, other: false },
+    where: {
+      question: 'Where is it?',
+      hint: 'Its address. We take a look at it while you answer the next questions; nothing changes there.',
+      options: [],
+      multi: false,
+      other: false,
+      address: true,
+    },
+    code: {
+      question: 'Is the site\'s code on GitHub?',
+      hint: 'Connect it and the assistant carries over the real components and effects, not copies made from pictures. It only reads the repositories you choose.',
+      options: ['No, it is made in a builder (Tilda, Webflow, Wix…)', 'It is on GitHub, but not now', 'I do not know'],
+      multi: false,
+      other: false,
+      connect: 'github',
+    },
+    scope: {
+      question: 'What should come over?',
+      hint: null,
+      options: ['The whole site', 'The home page first', 'Some pages, I will say which', 'Only the look, with new content'],
+      multi: false,
+      other: true,
+    },
+    kind: {
+      question: 'What kind of site is it going to be?',
+      hint: null,
+      options: ['A portfolio or a personal page', 'A business site', 'An online school or courses', 'A blog', 'A landing page for a product'],
+      multi: false,
+      other: true,
+    },
+  },
+  ru: {
+    language: { question: 'На каком языке поговорим?', hint: null, options: LANGUAGES, multi: false, other: true },
+    role: {
+      question: 'Кто вы?',
+      hint: 'Чтобы вопросы и ассистент говорили с вами как надо — просто или технически.',
+      options: ['Разработчик', 'Продакт или менеджер проекта', 'Дизайнер', 'Мне просто нужен сайт'],
+      multi: false,
+      other: true,
+    },
+    'has-site': { question: 'У вас уже есть сайт?', hint: null, options: ['Да, хочу перенести его сюда', 'Нет, начинаю новый'], multi: false, other: false },
+    where: {
+      question: 'Где он?',
+      hint: 'Его адрес. Мы посмотрим на сайт, пока вы отвечаете на следующие вопросы; там ничего не изменится.',
+      options: [],
+      multi: false,
+      other: false,
+      address: true,
+    },
+    code: {
+      question: 'Код сайта лежит на GitHub?',
+      hint: 'Подключите его — и ассистент перенесёт настоящие компоненты и эффекты, а не копии по картинкам. Он только читает репозитории, которые вы выберете.',
+      options: ['Нет, он сделан в конструкторе (Tilda, Webflow, Wix…)', 'На GitHub, но не сейчас', 'Не знаю'],
+      multi: false,
+      other: false,
+      connect: 'github',
+    },
+    scope: {
+      question: 'Что перенести?',
+      hint: null,
+      options: ['Весь сайт', 'Сначала главную', 'Некоторые страницы, скажу какие', 'Только внешний вид, тексты новые'],
+      multi: false,
+      other: true,
+    },
+    kind: {
+      question: 'Какой это будет сайт?',
+      hint: null,
+      options: ['Портфолио или личная страница', 'Сайт компании', 'Онлайн-школа или курсы', 'Блог', 'Лендинг продукта'],
+      multi: false,
+      other: true,
+    },
+  },
 };
 
-export const WHERE: IQuestion = {
-  id: 'where',
-  question: 'Where is it?',
-  hint: 'Its address. We take a look at it while you answer the next questions; nothing changes there.',
-  options: [],
-  multi: false,
-  other: false,
-  address: true,
-};
+/** one of the questions every move starts with, in the page's language */
+export const fixed = (id: TFixedId, lang: TLang): IQuestion => ({ id, ...FIXED[lang][id] });
 
-/** asked of a site being moved when the platform has its GitHub app: the code is the best source */
-export const CODE: IQuestion = {
-  id: 'code',
-  question: 'Is the site\'s code on GitHub?',
-  hint: 'Connect it and the assistant carries over the real components and effects, not copies made from pictures. It only reads the repositories you choose.',
-  options: ['No, it is made in a builder (Tilda, Webflow, Wix…)', 'It is on GitHub, but not now', 'I do not know'],
-  multi: false,
-  other: false,
-  connect: 'github',
-};
+const pickOf = (picks: readonly IPick[], id: string): IPick | undefined => picks.find((p) => p.id === id);
 
-export const SCOPE: IQuestion = {
-  id: 'scope',
-  question: 'What should come over?',
-  hint: null,
-  options: ['The whole site', 'The home page first', 'Some pages, I will say which', 'Only the look, with new content'],
-  multi: false,
-  other: true,
-};
+/** the language picked: the page's own one to show, and its name for the model and the assistant */
+export function languageOf(picks: readonly IPick[]): { lang: TLang; name: string } | null {
+  const pick = pickOf(picks, 'language');
+  if (!pick) return null;
+  if (pick.option === 0) return { lang: 'en', name: 'English' };
+  if (pick.option === 1) return { lang: 'ru', name: 'Russian' };
+  const name = pick.answer.trim().slice(0, 40);
+  return { lang: /^(ru|рус|russ)/i.test(name) ? 'ru' : 'en', name };
+}
 
-export const KIND: IQuestion = {
-  id: 'kind',
-  question: 'What kind of site is it going to be?',
-  hint: null,
-  options: ['A portfolio or a personal page', 'A business site', 'An online school or courses', 'A blog', 'A landing page for a product'],
-  multi: false,
-  other: true,
-};
+/** who the person is: one of ROLES, or their own words */
+export function roleOf(picks: readonly IPick[]): string | null {
+  const pick = pickOf(picks, 'role');
+  if (!pick) return null;
+  return pick.option !== null ? ROLES[pick.option] ?? null : pick.answer.trim().slice(0, 80) || null;
+}
+
+/** what should come over: one of SCOPES, or null (own words — the answer says it) */
+export function scopeOf(picks: readonly IPick[]): string | null {
+  const pick = pickOf(picks, 'scope');
+  return pick?.option != null ? SCOPES[pick.option] ?? null : null;
+}
 
 /** the questions every move starts with, given the answers so far — null: the model asks on.
- * Where the code is comes right after the address, when the platform can read it from GitHub */
-export function fixedQuestion(answers: readonly IAnswer[], github = false): IQuestion | null {
-  const has = answers.find((a) => a.question === HAS_SITE.question);
-  if (!has) return HAS_SITE;
-  const moving = has.answer === HAS_SITE.options[0];
-  const asked = (q: IQuestion): boolean => answers.some((a) => a.question === q.question);
-  if (moving) {
-    if (!asked(WHERE)) return WHERE;
-    if (github && !asked(CODE)) return CODE;
-    if (!asked(SCOPE)) return SCOPE;
+ * Where the code is comes right after the address, when the platform can read it from GitHub —
+ * not for somebody who just needs a site (the model asks if scouting found a repository) */
+export function fixedQuestion(picks: readonly IPick[], lang: TLang, github = false): IQuestion | null {
+  const asked = (id: TFixedId): boolean => Boolean(pickOf(picks, id));
+  if (!asked('language')) return fixed('language', lang);
+  if (!asked('role')) return fixed('role', lang);
+  const has = pickOf(picks, 'has-site');
+  if (!has) return fixed('has-site', lang);
+  if (has.option === 0) {
+    if (!asked('where')) return fixed('where', lang);
+    if (github && roleOf(picks) !== 'owner' && !asked('code')) return fixed('code', lang);
+    if (!asked('scope')) return fixed('scope', lang);
     return null;
   }
-  return asked(KIND) ? null : KIND;
+  return asked('kind') ? null : fixed('kind', lang);
 }
 
 /** the address the person gave, if they move a site */
-export const addressOf = (answers: readonly IAnswer[]): string | null => answers.find((a) => a.question === WHERE.question)?.answer ?? null;
+export const addressOf = (picks: readonly IPick[]): string | null => pickOf(picks, 'where')?.answer ?? null;
+
+/** the browser's language, while the person has not picked one */
+export function guessLang(): TLang {
+  try {
+    return /^ru\b/i.test(navigator.language) ? 'ru' : 'en';
+  } catch {
+    return 'en';
+  }
+}
 
 async function post<T>(step: string, body: unknown): Promise<T> {
   const res = await fetch(`/__mosetta__/onboarding/${step}`, {
@@ -121,8 +219,14 @@ export const scout = (url: string): Promise<IFacts> => post<IFacts>('scout', { u
 
 export const look = (url: string): Promise<{ picture: string }> => post<{ picture: string }>('look', { url });
 
-export async function nextQuestion(answers: readonly IAnswer[], facts: IFacts | null, asked: number): Promise<IQuestion | null> {
-  const next = await post<{ done: boolean; question?: Omit<IQuestion, 'id'> }>('next', { answers, facts, asked });
+export async function nextQuestion(
+  answers: readonly IAnswer[],
+  facts: IFacts | null,
+  asked: number,
+  language: string | null,
+  role: string | null,
+): Promise<IQuestion | null> {
+  const next = await post<{ done: boolean; question?: Omit<IQuestion, 'id'> }>('next', { answers, facts, asked, language, role });
   return next.done || !next.question ? null : { ...next.question, id: `model-${asked}` };
 }
 
@@ -160,14 +264,19 @@ export async function githubRepositories(): Promise<IRepository[]> {
   return body.repositories;
 }
 
-export const NO_REPOSITORY = 'None of these';
+const REPOSITORY = {
+  en: { question: 'Which repository holds the site\'s code?', hint: 'The assistant reads it to carry the real components over.', none: 'None of these' },
+  ru: { question: 'В каком репозитории код сайта?', hint: 'Ассистент прочитает его, чтобы перенести настоящие компоненты.', none: 'Ни в одном из этих' },
+};
 
-/** the question that picks the repository, once some are connected */
-export const repositoryQuestion = (repositories: readonly IRepository[]): IQuestion => ({
+export const REPOSITORIES_SHOWN = 8;
+
+/** the question that picks the repository, once some are connected — its last option is none of them */
+export const repositoryQuestion = (repositories: readonly IRepository[], lang: TLang): IQuestion => ({
   id: 'repository',
-  question: 'Which repository holds the site\'s code?',
-  hint: 'The assistant reads it to carry the real components over.',
-  options: [...repositories.slice(0, 8).map((r) => r.fullName), NO_REPOSITORY],
+  question: REPOSITORY[lang].question,
+  hint: REPOSITORY[lang].hint,
+  options: [...repositories.slice(0, REPOSITORIES_SHOWN).map((r) => r.fullName), REPOSITORY[lang].none],
   multi: false,
   other: false,
 });
