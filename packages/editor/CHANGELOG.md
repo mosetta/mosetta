@@ -1,5 +1,11 @@
 # @mosetta/editor
 
+## 0.0.44
+
+- A site being moved in: the assistant's turns count against what moving it may spend, on the
+  platform's strongest model, and the line of steps follows its plan — reading the old site,
+  writing its blocks, building the pages, comparing with the original.
+
 ## 0.0.43
 
 - The assistant asked from Home now keeps the canvas it opens up to date: a draft it makes and then
