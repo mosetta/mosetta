@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.43
+
+- The assistant asked from Home now keeps the canvas it opens up to date: a draft it makes and then
+  changes shows the change there, not the page as it was before.
+
 ## 0.0.42
 
 - A page the assistant makes and changes at once shows the change in the canvas it opened for it
