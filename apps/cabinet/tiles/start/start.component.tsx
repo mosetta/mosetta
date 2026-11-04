@@ -36,6 +36,8 @@ interface ISavedInterview {
   readonly named: boolean;
   /** the question that sent them there — answered by going */
   readonly pending: { readonly id: string; readonly question: string; readonly byModel: boolean } | null;
+  /** a repository was being picked out of the questions' order — picked on, back from GitHub */
+  readonly picking?: boolean;
 }
 type TLoad<T> = { state: 'idle' } | { state: 'loading' } | { state: 'ready'; value: T } | { state: 'failed'; message: string };
 
@@ -140,7 +142,7 @@ function Question({ question, text, onAnswer, onConnect }: {
  * named like the site first, a search past a few of them, and a way to add one on GitHub (a tab of
  * its own: the interview stays where it is) and read the list again.
  */
-function RepositoryPicker({ id, repositories, address, lang, text, install, onPick, onRefresh }: {
+function RepositoryPicker({ id, repositories, address, lang, text, install, onPick, onRefresh, onAdd }: {
   id: string;
   /** null: still being read */
   repositories: readonly IRepository[] | null;
@@ -150,6 +152,8 @@ function RepositoryPicker({ id, repositories, address, lang, text, install, onPi
   install: string | null;
   onPick: (repository: IRepository | null, answer: string) => void;
   onRefresh: () => void;
+  /** off to GitHub to add one — the interview kept, and picked on once GitHub sends the person back */
+  onAdd: () => void;
 }) {
   const words = repositoryWords(lang);
   const [find, setFind] = useState('');
@@ -198,8 +202,10 @@ function RepositoryPicker({ id, repositories, address, lang, text, install, onPi
              data-test-id="interview-repository-more">
             {text.notListed}{' '}
             {install ? <a href={install}
-                          target="_blank"
-                          rel="noreferrer">{text.addOnGithub}</a> : null}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            onAdd();
+                          }}>{text.addOnGithub}</a> : null}
             {' · '}
             <button type="button"
                     className="iv-more__refresh"
@@ -426,7 +432,7 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
     // fixed one about the code by the pick itself; a question of the model's by its word, then the pick
     const answered = pending && !(connected && pending.id === 'code');
     setGiven([...saved.given, ...(answered ? [{ id: pending.id, question: pending.question, answer: connected ? back.githubConnected : back.githubNotConnected, option: null, byModel: pending.byModel }] : [])]);
-    if (connected && pending?.id !== 'code') setPicking(true);
+    if (connected && (saved.picking || (pending && pending.id !== 'code'))) setPicking(true);
     if (saved.facts) {
       setFacts({ state: 'ready', value: saved.facts });
       factsRef.current = Promise.resolve(saved.facts);
@@ -442,6 +448,19 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
   }, [github.installations]);
 
   const fixed = fixedQuestion(given, lang, github.configured);
+  /** off to GitHub, the interview kept in this tab until GitHub sends the person back (?github=…) */
+  const leaveForGithub = (to: string, pending: ISavedInterview['pending'], picking = false): void => {
+    saveInterview({
+      given,
+      facts: facts.state === 'ready' ? facts.value : null,
+      picture: picture.state === 'ready' ? picture.value : null,
+      subdomain,
+      named,
+      pending,
+      picking,
+    } satisfies ISavedInterview);
+    window.location.assign(to);
+  };
   const connectGithub = (question: IQuestion): void => {
     // connected before: no trip to GitHub — the pick at once
     if (github.installations > 0) {
@@ -450,15 +469,7 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
       setPicking(true);
       return;
     }
-    saveInterview({
-      given,
-      facts: facts.state === 'ready' ? facts.value : null,
-      picture: picture.state === 'ready' ? picture.value : null,
-      subdomain,
-      named,
-      pending: { id: question.id, question: question.question, byModel: !fixed },
-    } satisfies ISavedInterview);
-    window.location.assign(`/__mosetta__/github/connect?return=${encodeURIComponent('/start')}`);
+    leaveForGithub(`/__mosetta__/github/connect?return=${encodeURIComponent('/start')}`, { id: question.id, question: question.question, byModel: !fixed });
   };
   const answers: IAnswer[] = given.map(({ question, answer }) => ({ question, answer }));
   const address = addressOf(given);
@@ -629,7 +640,8 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
                                                                      text={text}
                                                                      install={github.install}
                                                                      onPick={pickRepository}
-                                                                     onRefresh={readRepositories} /> : null}
+                                                                     onRefresh={readRepositories}
+                                                                     onAdd={() => leaveForGithub(github.install ?? '/', null, repositoryStep === 'repository')} /> : null}
         {stage === 'questions' && current ? <Question key={current.id + given.length}
                                                       question={current}
                                                       text={text}
