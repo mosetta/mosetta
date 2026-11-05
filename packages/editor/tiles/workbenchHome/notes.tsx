@@ -25,7 +25,7 @@ const notesOf = (body: unknown): INotes | null => {
 const whenOf = (at: string | null): string => {
   if (!at) return '';
   const date = new Date(at);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en', { day: 'numeric', month: 'short' });
 };
 
 export function NotesCard() {

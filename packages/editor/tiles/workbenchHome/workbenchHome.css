@@ -438,3 +438,8 @@ a.workbench__button {
   font-size: var(--mosetta-wb-font-xs);
   color: var(--wb-muted);
 }
+
+.workbench__home-notes-actions .workbench__button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
