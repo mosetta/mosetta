@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.55
+
+- The assistant's conversations outlive a closed tab: History in its panel lists your earlier ones on this site and reopens them.
+
 ## 0.0.54
 
 - Home shows what changed on the site lately — pages published, blocks released, its icon — as the platform wrote it down.
