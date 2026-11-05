@@ -362,6 +362,16 @@ describe('the factory gate', () => {
     state.generation = 'b';
     expect(await (await hit('/page')).text(), 'a publish (a new marker) is a new key, told to the same site').toBe(`echo:${MAIN_ENGINE}:live:"g-b":hello:/page:`);
     expect(sites(cachedLoader.log), 'the site lives on: it is named by its code and set, not by the content').toHaveLength(before);
+    // the site's icon is part of the render: a page kept under one icon never answers for another
+    await settle();
+    const underB = () => [...store.keys()].filter((k) => k.includes('%22g-b%22'));
+    expect(underB()).toHaveLength(1);
+    await (await hit('/page', { headers: { 'x-mosetta-site-icon': 'https://cdn.example/icons/a.svg' } })).text();
+    await settle();
+    expect(underB(), 'another icon, another key').toHaveLength(2);
+    await (await hit('/page', { headers: { 'x-mosetta-site-icon': 'https://cdn.example/icons/a.svg' } })).text();
+    await settle();
+    expect(underB(), 'the same icon, the same key').toHaveLength(2);
     state.version = String(Number(state.version) + 1);
     state.engine = state.engine.replace("const TAG = 'fresh'", "const TAG = 'deployed'");
     expect(await (await hit('/page')).text(), 'a deploy of the code is a new key').toBe(`deployed:${MAIN_ENGINE}:live:"g-b":hello:/page:`);

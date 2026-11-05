@@ -55,6 +55,14 @@ import type { IRenderEnv, IResponseCache, IWorkerLoader, TWorkerModule } from '.
 import { ServerTiming, withServerTiming } from './serverTiming';
 import { withBoundedBrowserCaching } from './browserCaching';
 import { CONFIG_PATH, GENERATION_PATH } from '@mosetta/content/paths';
+import { SITE_ICON_HEADER } from './seo';
+
+/** a short word for an icon's address — what a cache key carries of it */
+const iconTagOf = (icon: string): string => {
+  let hash = 5381;
+  for (let i = 0; i < icon.length; i++) hash = ((hash * 33) ^ icon.charCodeAt(i)) >>> 0;
+  return hash.toString(36);
+};
 
 // THE THIN RUNNER: a dumb fetch-compose-run shell with a FROZEN list of duties —
 // socket (ping), mapping the request to the app's stores, fetching+caching artifacts,
@@ -644,8 +652,11 @@ export class FactoryGate {
     // (the html pins every artifact by integrity: artifacts rebuilt under the same versioned
     // address would be refused by the browser against a page cached before the deploy)
     // no generation known (a store without the marker): nothing kept — a copy could not be told stale
+    // the site's icon the host handed over is part of the render (the head's link): a copy kept
+    // under one icon never answers for another
+    const icon = request.headers.get(SITE_ICON_HEADER);
     const keyOf = (target: ILineInstruction) => (generation && !override && CACHEABLE_ID_RE.test(target.cacheId)
-      ? this.cacheKeyFor(request.method, url, target, epoch, generation)
+      ? this.cacheKeyFor(request.method, url, target, epoch, icon ? `${generation}@${iconTagOf(icon)}` : generation)
       : null);
     const keptAt = async (key: Request | null): Promise<Response | null> => {
       if (!key) return null;
