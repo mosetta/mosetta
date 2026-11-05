@@ -32,10 +32,95 @@ import {
   TChatItem,
   touchedNodes,
   withUserMessage,
+  CONVERSATIONS_PATH,
+  chatOfKept,
+  conversationTitleOf,
 } from './assistantChat';
 import { useDictation } from './dictation';
 import { onboardingSteps } from './onboarding';
 import './assistant.css';
+
+/** a conversation written down where the platform keeps it — after every turn; a failure keeps it in the tab only */
+async function keepConversation(state: IChatState): Promise<void> {
+  if (!state.id || !state.items.length) return;
+  try {
+    const res = await fetch(`${CONVERSATIONS_PATH}/${encodeURIComponent(state.id)}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ title: conversationTitleOf(state), state }),
+    });
+    await res.body?.cancel();
+  } catch { /* the platform unreachable: the tab keeps it */ }
+}
+
+const newConversationId = (): string => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
+
+interface IKeptHead {
+  readonly id: string;
+  readonly title: string;
+  readonly updatedAt: string;
+}
+
+/** the person's conversations on this site, the newest first — one opened takes the panel's place */
+function History({ current, onOpen, onClose }: { current: string | null; onOpen: (state: IChatState) => void; onClose: () => void }) {
+  const [heads, setHeads] = useState<IKeptHead[] | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetch(CONVERSATIONS_PATH, { headers: { accept: 'application/json' } })
+      .then(async (res) => {
+        const body = (await res.json().catch(() => null)) as { conversations?: IKeptHead[]; error?: { message?: string } } | null;
+        if (!alive) return;
+        if (res.ok && Array.isArray(body?.conversations)) setHeads(body.conversations);
+        else setFailure(body?.error?.message ?? `the platform answered ${res.status}`);
+      })
+      .catch(() => alive && setFailure('the platform could not be reached'));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const open = async (id: string) => {
+    setOpening(id);
+    setFailure(null);
+    try {
+      const res = await fetch(`${CONVERSATIONS_PATH}/${encodeURIComponent(id)}`, { headers: { accept: 'application/json' } });
+      const body = (await res.json().catch(() => null)) as { conversation?: unknown; error?: { message?: string } } | null;
+      const state = chatOfKept(body?.conversation);
+      if (!res.ok || !state) throw new Error(body?.error?.message ?? `the platform answered ${res.status}`);
+      onOpen(state);
+    } catch (e) {
+      setFailure((e as Error).message);
+    } finally {
+      setOpening(null);
+    }
+  };
+  return (
+    <div className="assistant__history"
+         data-test-id="assistant-history">
+      <div className="assistant__history-head">
+        <span>Your conversations on this site</span>
+        <button type="button"
+                className="assistant__head-button"
+                onClick={onClose}>Back</button>
+      </div>
+      {failure ? <div className="assistant__error">{failure}</div> : null}
+      {heads === null && !failure ? <div className="assistant__thinking">Reading them…</div> : null}
+      {heads?.length === 0 ? <p className="assistant__history-empty">Nothing kept yet: a conversation is kept here after its first answer.</p> : null}
+      {heads?.map((head) => (
+        <button key={head.id}
+                type="button"
+                className={`assistant__history-item${head.id === current ? ' assistant__history-item--current' : ''}`}
+                data-test-id="assistant-history-item"
+                disabled={opening !== null}
+                onClick={() => void open(head.id)}>
+          <span className="assistant__history-title">{head.title}</span>
+          <span className="assistant__history-when">{opening === head.id ? 'Opening…' : new Date(head.updatedAt).toLocaleString('en', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
 
 /** the conversation, kept for this tab of this site — a reload keeps it, another tab starts its own */
 const storageKey = (): string => `mosetta-assistant:${window.location.host}`;
@@ -44,7 +129,7 @@ function readChat(): IChatState {
   try {
     const raw = window.sessionStorage.getItem(storageKey());
     const held = raw ? (JSON.parse(raw) as Partial<IChatState>) : null;
-    if (held && Array.isArray(held.items) && Array.isArray(held.history)) return { items: held.items, history: held.history, cost: Number(held.cost) || 0 };
+    if (held && Array.isArray(held.items) && Array.isArray(held.history)) return { items: held.items, history: held.history, cost: Number(held.cost) || 0, ...(typeof held.id === 'string' ? { id: held.id } : {}) };
   } catch { /* storage denied, or not ours */ }
   return EMPTY_CHAT;
 }
@@ -428,7 +513,8 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
     setWorking(true);
     const controller = new AbortController();
     abort.current = controller;
-    let state = withUserMessage(chat, message);
+    // a conversation's first message names it where the platform keeps it
+    let state = withUserMessage(chat.id ? chat : { ...chat, id: newConversationId() }, message);
     setChat(state);
     const calls = new Map<string, { name: string; args: unknown }>();
     let changed = false;
@@ -469,6 +555,8 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
     } finally {
       abort.current = null;
       setWorking(false);
+      // written down where the platform keeps it: a closed tab loses nothing
+      void keepConversation(state);
       // the lists and the pages panel read the site anew
       if (changed) {
         ensureServerActionClient(di);
@@ -485,9 +573,12 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
     void send(starter);
   }, [starter, send, working]);
 
+  // the person's earlier conversations, shown in the list's place
+  const [history, setHistory] = useState(false);
   const startOver = (): void => {
     if (working) return;
     setChat(EMPTY_CHAT);
+    setHistory(false);
   };
 
   const listShown = !(placement === 'bottom' && folded);
@@ -505,6 +596,13 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
                 data-test-id="assistant-new"
                 disabled={working || !chat.items.length}
                 onClick={startOver}>New chat</button>
+        <button type="button"
+                className="assistant__head-button"
+                data-test-id="assistant-history-open"
+                aria-pressed={history}
+                disabled={working}
+                data-tooltip="Your earlier conversations on this site"
+                onClick={() => setHistory(!history)}>History</button>
         {placement === 'bottom' ? (
           <button type="button"
                   className="assistant__head-button"
@@ -523,7 +621,15 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
       {onboarding ? <OnboardingLine line={onboarding}
                                     items={chat.items}
                                     working={working} /> : null}
-      {listShown ? (
+      {listShown && history ? (
+        <History current={chat.id ?? null}
+                 onClose={() => setHistory(false)}
+                 onOpen={(state) => {
+                   setChat(state);
+                   setHistory(false);
+                 }} />
+      ) : null}
+      {listShown && !history ? (
         <div className="assistant__list"
              ref={list}>
           {chat.items.length ? chat.items.map((item, i) => <Item key={i}

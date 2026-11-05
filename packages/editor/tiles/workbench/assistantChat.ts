@@ -5,6 +5,8 @@
 import type { ContentKind } from '@mosetta/content';
 
 export const ASSISTANT_PATH = '/__mosetta__/assistant';
+/** where the platform keeps a person's conversations on this site, past a closed tab */
+export const CONVERSATIONS_PATH = '/__mosetta__/conversations';
 
 /** a picture a tool showed the assistant (a screenshot): its address and what it is */
 export interface IPicture {
@@ -24,6 +26,8 @@ export interface IChatState {
   readonly history: readonly unknown[];
   /** what the conversation has cost so far, in dollars */
   readonly cost: number;
+  /** the conversation's id where the platform keeps it — given when its first message goes */
+  readonly id?: string;
 }
 
 export const EMPTY_CHAT: IChatState = { items: [], history: [], cost: 0 };
@@ -86,6 +90,21 @@ export function chatReduce(state: IChatState, event: TChatEvent): IChatState {
     default:
       return state;
   }
+}
+
+/** a conversation's name in the list of them: the person's first words */
+export function conversationTitleOf(state: IChatState): string {
+  const first = state.items.find((item) => item.kind === 'user');
+  const words = first?.kind === 'user' ? first.text.replace(/\s+/g, ' ').trim() : '';
+  return words.length > 80 ? `${words.slice(0, 79)}…` : words || 'A conversation';
+}
+
+/** a conversation kept by the platform, read back — null: not one */
+export function chatOfKept(kept: unknown): IChatState | null {
+  const held = isObject(kept) ? kept : null;
+  const state = held && isObject(held.state) ? held.state : null;
+  if (!state || !Array.isArray(state.items) || !Array.isArray(state.history) || typeof held?.id !== 'string') return null;
+  return { items: state.items as TChatItem[], history: state.history, cost: Number(state.cost) || 0, id: held.id };
 }
 
 /** the person's message, shown at once — the server's copy of it joins the history when it comes */

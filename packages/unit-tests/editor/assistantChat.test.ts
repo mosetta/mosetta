@@ -12,6 +12,8 @@ import {
   toolSummary,
   touchedNodes,
   withUserMessage,
+  chatOfKept,
+  conversationTitleOf,
 } from '../../editor/tiles/workbench/assistantChat';
 import { dictationLanguages, withSaid } from '../../editor/tiles/workbench/dictation';
 import type { IChatState, TChatEvent } from '../../editor/tiles/workbench/assistantChat';
@@ -87,6 +89,19 @@ describe('the assistant\'s conversation', () => {
     expect(nodeOfCall('list_pages', {})).toBeNull();
     const answer = '{\n "seq": 4,\n "done": [\n  "remove old",\n  "insert node-7 into pp-column",\n  "set pp-i18n › values.t51"\n ]}';
     expect(touchedNodes(answer)).toEqual(['node-7', 'pp-i18n']);
+  });
+});
+
+describe('a conversation kept by the platform', () => {
+  it('is named by the person\'s first words, and read back whole — or not at all', () => {
+    const state: IChatState = { items: [{ kind: 'assistant', text: 'Hi' }, { kind: 'user', text: '  Make me\n a hero  ' }], history: [], cost: 0 };
+    expect(conversationTitleOf(state)).toBe('Make me a hero');
+    expect(conversationTitleOf({ ...state, items: [{ kind: 'user', text: 'x'.repeat(200) }] })).toHaveLength(80);
+    expect(conversationTitleOf({ ...state, items: [] })).toBe('A conversation');
+    expect(chatOfKept({ id: 'c-1', title: 't', updatedAt: '', state: { items: [{ kind: 'user', text: 'hi' }], history: [{ role: 'user', content: 'hi' }], cost: 0.5 } }))
+      .toEqual({ id: 'c-1', items: [{ kind: 'user', text: 'hi' }], history: [{ role: 'user', content: 'hi' }], cost: 0.5 });
+    expect(chatOfKept({ id: 'c-1', state: { items: 'no' } })).toBeNull();
+    expect(chatOfKept(null)).toBeNull();
   });
 });
 

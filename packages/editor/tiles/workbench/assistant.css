@@ -508,3 +508,63 @@
   border-color: #e0a100;
   background: #e0a100;
 }
+
+/* ---- the person's earlier conversations ------------------------------------------------------ */
+
+.assistant__history {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  padding: 12px;
+  overflow: auto;
+}
+
+.assistant__history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  color: var(--wb-muted, #71717a);
+}
+
+.assistant__history-empty {
+  margin: 0;
+  color: var(--wb-muted, #71717a);
+}
+
+.assistant__history-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+}
+
+.assistant__history-item:hover:not(:disabled),
+.assistant__history-item--current {
+  border-color: var(--wb-border, #e4e4e7);
+  background: #ffffff;
+}
+
+.assistant__history-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assistant__history-when {
+  flex: none;
+  color: var(--wb-muted, #71717a);
+  font-size: 0.9em;
+}
