@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.51
+
+- The notes on Home say when they were written in English, and Save looks off while nothing changed.
+
 ## 0.0.50
 
 - Home keeps the project's notes — what the site is, for whom, what was decided — read and edited in place; every conversation with the assistant starts with them.
