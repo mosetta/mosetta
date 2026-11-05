@@ -188,6 +188,7 @@ export class SqlRegistry implements IProjectRegistry {
       this.db.prepare('DELETE FROM members WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM project_secrets WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM project_resources WHERE project_id = ?').bind(id),
+      this.db.prepare('DELETE FROM project_journal WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM projects WHERE id = ?').bind(id),
     ]);
     return changed(done[done.length - 1]) > 0;

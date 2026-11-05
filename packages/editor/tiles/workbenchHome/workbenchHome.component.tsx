@@ -13,6 +13,7 @@ import { IProjectInfo, useProjectInfo } from '../workbench/projectInfo';
 import { ResourcesCard } from './resources';
 import { NotesCard } from './notes';
 import { ProjectIcon } from './projectIcon';
+import { JournalCard } from './journal';
 
 const OutIcon = (
   <svg viewBox="0 0 16 16"
@@ -172,6 +173,7 @@ function HomeView({ project, base }: { project: IProjectInfo; base: string }) {
           ) : null}
           {project.signedIn ? <NotesCard /> : null}
           {project.signedIn ? <ResourcesCard /> : null}
+          {project.signedIn ? <JournalCard /> : null}
         </aside>
       </div>
     </div>

@@ -39,5 +39,7 @@ export { MemoryGithubInstallations, SqlGithubInstallations } from './github';
 export type { IGithubInstallation, IGithubInstallations } from './github';
 export { MemoryProjectResources, resourceIdOf, SqlProjectResources } from './resources';
 export type { IProjectResource, IProjectResources, TResourceLink } from './resources';
+export { JOURNAL_READ_MAX, MemoryProjectJournal, SqlProjectJournal } from './journal';
+export type { IJournalEntry, IProjectJournal } from './journal';
 export { aesGcmSealer, SealingKeyError, sealPlace } from './sealing';
 export type { ISealer } from './sealing';

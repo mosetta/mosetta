@@ -6,8 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { MemoryProjectResources, resourceIdOf, SqlAccess, SqlProjectResources, SqlRegistry } from '../../tenancy/src/tenancy';
-import type { IProjectResource, IProjectResources, ISqlDatabase, ISqlStatement, TResourceLink } from '../../tenancy/src/tenancy';
+import { MemoryProjectJournal, MemoryProjectResources, resourceIdOf, SqlAccess, SqlProjectJournal, SqlProjectResources, SqlRegistry } from '../../tenancy/src/tenancy';
+import type { IProjectJournal, IProjectResource, IProjectResources, ISqlDatabase, ISqlStatement, TResourceLink } from '../../tenancy/src/tenancy';
 import { describeAccessContract } from './accessContract';
 import { describeRegistryContract, steppingClock } from './registryContract';
 
@@ -100,3 +100,29 @@ describe('a project removed', () => {
     expect(await resources.list(made.project.id)).toEqual([]);
   });
 });
+
+function describeJournal(name: string, make: () => Promise<{ journal: IProjectJournal; projectId: string }>) {
+  describe(`a project's journal — ${name}`, () => {
+    it('written as changes happen, read newest first and bounded; another project\'s are its own', async () => {
+      const { journal, projectId } = await make();
+      for (const [i, summary] of ['published the page home', 'released the site\'s blocks 0.0.2', 'set the site\'s icon'].entries()) {
+        await journal.add(projectId, { at: `2026-11-06T10:00:0${i}.000Z`, by: alice, source: 'assistant', action: 'x', summary });
+      }
+      expect((await journal.recent(projectId)).map((e) => e.summary)).toEqual(['set the site\'s icon', 'released the site\'s blocks 0.0.2', 'published the page home']);
+      expect(await journal.recent(projectId, 1)).toEqual([{ at: '2026-11-06T10:00:02.000Z', by: { via: 'github', login: 'alice' }, source: 'assistant', action: 'x', summary: 'set the site\'s icon' }]);
+      expect(await journal.recent('another')).toEqual([]);
+    });
+  });
+}
+
+describeJournal('in memory', () => Promise.resolve({ journal: new MemoryProjectJournal(), projectId: 'p1' }));
+describeJournal('SQL over SQLite', async () => {
+  const db = d1Like(migrated());
+  const registry = new SqlRegistry(db, steppingClock());
+  await registry.setProjectLimit(alice, 1);
+  const made = await registry.create({ subdomain: 'acme', owner: alice });
+  if (!made.ok) throw new Error(made.message);
+  const journal = new SqlProjectJournal(db);
+  return { journal, projectId: made.project.id };
+});
+

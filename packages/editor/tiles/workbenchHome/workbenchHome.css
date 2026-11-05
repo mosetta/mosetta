@@ -574,3 +574,29 @@ a.workbench__button {
   color: inherit;
   text-decoration: underline;
 }
+
+/* what changed lately: a line each, the newest first */
+.workbench__home-journal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workbench__home-journal-entry {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.workbench__home-journal-summary {
+  font-size: var(--mosetta-wb-font-sm);
+  overflow-wrap: anywhere;
+}
+
+.workbench__home-journal-meta {
+  font-size: var(--mosetta-wb-font-xs);
+  color: var(--wb-muted);
+}
