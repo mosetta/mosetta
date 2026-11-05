@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/editor",
-  "version": "0.0.53",
+  "version": "0.0.54",
   "license": "MIT",
   "description": "mosetta visual editor tile palette: block picker, page tree, inspector, isolated draft preview and the content API behind them.",
   "repository": {

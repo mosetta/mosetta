@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.54
+
+- Home shows what changed on the site lately — pages published, blocks released, its icon — as the platform wrote it down.
+
 ## 0.0.53
 
 - The project's icon shows in the sidebar and on Home, where it is drawn, uploaded or removed; a page's settings give it an icon of its own and make it every page's in one click.
