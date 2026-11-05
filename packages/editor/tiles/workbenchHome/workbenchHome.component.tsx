@@ -11,6 +11,7 @@ import '../content/workbenchScale.css';
 import './workbenchHome.css';
 import { basePathOf } from '../workbench/workbenchAddress';
 import { IProjectInfo, useProjectInfo } from '../workbench/projectInfo';
+import { ResourcesCard } from './resources';
 
 const OutIcon = (
   <svg viewBox="0 0 16 16"
@@ -168,6 +169,7 @@ function HomeView({ project, base }: { project: IProjectInfo; base: string }) {
               </ul>
             </div>
           ) : null}
+          {project.signedIn ? <ResourcesCard /> : null}
         </aside>
       </div>
     </div>

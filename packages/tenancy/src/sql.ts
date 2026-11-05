@@ -179,15 +179,16 @@ export class SqlRegistry implements IProjectRegistry {
   }
 
   async remove(id: string): Promise<boolean> {
-    const [, , , , project] = await this.db.batch([
+    const done = await this.db.batch([
       // its own palettes go with it, detached from every site first
       this.db.prepare('DELETE FROM palette_attachments WHERE project_id = ? OR brand IN (SELECT brand FROM tile_palettes WHERE project_id = ?)').bind(id, id),
       this.db.prepare('DELETE FROM tile_palettes WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM members WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM project_secrets WHERE project_id = ?').bind(id),
+      this.db.prepare('DELETE FROM project_resources WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM projects WHERE id = ?').bind(id),
     ]);
-    return changed(project) > 0;
+    return changed(done[done.length - 1]) > 0;
   }
 
   async setPublicOrigin(id: string, origin: string | null): Promise<boolean> {

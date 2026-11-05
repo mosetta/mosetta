@@ -36,5 +36,7 @@ export type { IProjectSecretsOptions, ISecretEntry, ISecretInput, ISecretsStore,
 export { SqlSecrets } from './sqlSecrets';
 export { MemoryGithubInstallations, SqlGithubInstallations } from './github';
 export type { IGithubInstallation, IGithubInstallations } from './github';
+export { MemoryProjectResources, resourceIdOf, SqlProjectResources } from './resources';
+export type { IProjectResource, IProjectResources, TResourceLink } from './resources';
 export { aesGcmSealer, SealingKeyError, sealPlace } from './sealing';
 export type { ISealer } from './sealing';
