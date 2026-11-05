@@ -42,6 +42,7 @@ import type { IOutdatedNode } from './blockUpgrades';
 import { noticesOf } from './editingNotices';
 import type { IPrefabPart } from './prefabParts';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
+import { announceProjectIcon } from '../workbench/projectInfo';
 import { useFeedThemeVariables } from './themeVariables';
 import { FORM_HOST_CLASS, INSPECTOR_TAB_ATTRIBUTE, tabOf } from '../canvas/settingsTabs';
 import { blockSchemas, nodeSettingsIssues } from '@mosetta/settings/check';
@@ -53,6 +54,49 @@ import type { TSettingsTab } from '../canvas/settingsTabs';
 function Section({ tab, children }: { tab: TSettingsTab; children: ReactNode }) {
   return <div {...{ [INSPECTOR_TAB_ATTRIBUTE]: tab }}
               className="settings__section">{children}</div>;
+}
+
+/**
+ * What the page's icon field means (ADR-0082): empty, the page wears the project's icon — which is
+ * every page's; set, this page wears its own, and one click makes it every page's (the project's).
+ */
+function PageIconHint({ icon }: { icon: string | null }) {
+  const [said, setSaid] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
+  if (!icon) return <span className="settings__meta-label">Every page wears the project&apos;s icon unless it names its own — set the project&apos;s on Home.</span>;
+  const everyPage = async () => {
+    setWorking(true);
+    setSaid(null);
+    try {
+      const res = await fetch('/__mosetta__/icon', { method: 'PUT', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ url: icon }) });
+      const body = (await res.json().catch(() => null)) as { icon?: string | null; error?: { message?: string } } | null;
+      if (!res.ok) throw new Error(body?.error?.message ?? `the platform answered ${res.status}`);
+      announceProjectIcon(body?.icon ?? null);
+      setSaid('Every page wears it now — the project\'s icon. Empty this field to follow the project\'s from now on.');
+    } catch (e) {
+      setSaid((e as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  };
+  return (
+    <span className="settings__meta-icon"
+          data-test-id="settings-meta-icon-hint">
+      <img className="settings__meta-icon-picture"
+           src={icon}
+           width={20}
+           height={20}
+           alt="" />
+      <button type="button"
+              className="settings__meta-icon-every"
+              data-test-id="settings-meta-icon-every"
+              disabled={working}
+              onClick={() => void everyPage()}>
+        {working ? 'Setting…' : 'Make it every page\'s icon'}
+      </button>
+      {said ? <span className="settings__meta-label">{said}</span> : null}
+    </span>
+  );
 }
 
 /**
@@ -68,7 +112,7 @@ function PageMetaForm({ session, meta }: { session: EditingSession; meta: IPageM
   const [picked, setPicked] = useState<string | null>(null);
   const lang = picked && picked !== defaultLanguage && languages.includes(picked) ? picked : null;
   const words = lang ? meta.i18n?.[lang] ?? {} : null;
-  const field = (key: 'title' | 'description' | 'image' | 'date' | 'category', label: string, placeholder: string, type = 'text') => {
+  const field = (key: 'title' | 'description' | 'image' | 'icon' | 'date' | 'category', label: string, placeholder: string, type = 'text') => {
     const own = meta[key];
     const value = words ? words[key as 'title' | 'description'] : own;
     return (
@@ -114,6 +158,8 @@ function PageMetaForm({ session, meta }: { session: EditingSession; meta: IPageM
       ) : (
         <>
           {field('image', 'Cover image URL', 'https://…')}
+          {field('icon', 'Icon URL', 'empty: the project\'s icon')}
+          <PageIconHint icon={meta.icon ?? null} />
           {field('date', 'Date', '', 'date')}
           {field('category', 'Category', 'a key: english_grammar')}
           <label className="settings__meta-flag"

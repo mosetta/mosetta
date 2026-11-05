@@ -25,6 +25,18 @@ export interface IProjectInfo {
   readonly transcription: boolean;
   /** the description came from the platform (false: made up from the address bar) */
   readonly described: boolean;
+  /** the project's icon (an image address), null — none: its mosaic stands in */
+  readonly icon: string | null;
+}
+
+/** the project's icon changed in this tab — every face of the project shown follows */
+export const PROJECT_ICON_EVENT = 'mosetta:project-icon';
+
+export function announceProjectIcon(icon: string | null): void {
+  window.dispatchEvent(new CustomEvent(PROJECT_ICON_EVENT, { detail: icon }));
+  // the tab's own icon follows at once, as the next page load would show it
+  const link = document.head.querySelector<HTMLLinkElement>('link[rel="icon"]');
+  if (link && icon) link.href = icon;
 }
 
 const fromLocation = (): IProjectInfo => ({
@@ -38,6 +50,7 @@ const fromLocation = (): IProjectInfo => ({
   assistant: false,
   transcription: false,
   described: false,
+  icon: null,
 });
 
 /** the description, asked once; until it arrives — and where there is none — the address bar's */
@@ -61,11 +74,15 @@ export function useProjectInfo(): IProjectInfo {
           assistant: body.assistant === true,
           transcription: body.transcription === true,
           described: true,
+          icon: typeof body.icon === 'string' ? body.icon : null,
         });
       })
       .catch(() => undefined); // no platform behind this host: the address bar's words stand
+    const changed = (event: Event) => setInfo((was) => ({ ...was, icon: (event as CustomEvent<string | null>).detail ?? null }));
+    window.addEventListener(PROJECT_ICON_EVENT, changed);
     return () => {
       alive = false;
+      window.removeEventListener(PROJECT_ICON_EVENT, changed);
     };
   }, []);
   return info;

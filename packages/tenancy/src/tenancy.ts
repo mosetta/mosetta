@@ -1,5 +1,6 @@
 export {
   asDisabledDistributions,
+  asIconAddress,
   asPublicOrigin,
   normalizeUser,
   PROJECT_STATUSES,

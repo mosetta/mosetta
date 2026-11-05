@@ -215,8 +215,16 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
               href={pathTo('home')}
               data-test-id="workbench-project"
               data-tooltip={compact ? `${name} — Home` : undefined}>
-          <Mosaic seed={name}
-                  size={24} />
+          {project.icon ? (
+            <img className="workbench__project-icon"
+                 src={project.icon}
+                 width={24}
+                 height={24}
+                 alt="" />
+          ) : (
+            <Mosaic seed={name}
+                    size={24} />
+          )}
           <span className="workbench__project-name">{name}</span>
         </Link>
         {compact ? null : (

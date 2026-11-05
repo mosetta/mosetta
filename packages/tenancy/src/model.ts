@@ -53,6 +53,8 @@ export interface IProjectRecord {
   readonly publicOrigin?: string | null;
   /** the distributions the project has disconnected, by namespace — none: every one is connected */
   readonly disabledDistributions?: readonly string[];
+  /** the address of its icon (a picture in its media) — its face, and every page's icon; absent: none chosen */
+  readonly icon?: string | null;
   /**
    * The tile palettes the project's site takes tiles from besides the platform's, by brand, in the
    * order attached. Read with the project by `bySubdomain` and `byId`; absent elsewhere.
@@ -129,6 +131,18 @@ export function subdomainIssue(subdomain: string): string | null {
 /** an https origin (`https://www.acme.com`) — what a public origin must be — or null */
 export function asPublicOrigin(value: string): string | null {
   return /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(value.trim()) ? value.trim().toLowerCase() : null;
+}
+
+/** an icon's address: an https address of a picture, at most 2048 characters, no credentials in it */
+export function asIconAddress(value: string): string | null {
+  const raw = value.trim();
+  if (raw.length > 2048) return null;
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.toString() : null;
+  } catch {
+    return null;
+  }
 }
 
 /** the folder a shared-bucket project's content lives in — by id, so a rename moves nothing */

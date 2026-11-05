@@ -21,8 +21,26 @@ export function publicOriginOf(request: Request): string {
 }
 
 
+/**
+ * The icon the site's pages wear unless a page names its own, as the trust boundary knows it (the
+ * Worker's config) — handed to the render in a header nobody else may set. An https address of a
+ * picture, or an SVG as a `data:` address; absent — a page wears only its own, if any.
+ */
+export const SITE_ICON_HEADER = 'x-mosetta-site-icon';
+
+const ICON_RE = /^(?:https:\/\/[^\s"'<>]{1,2040}|data:image\/svg\+xml,[^\s"'<>]{1,4000})$/;
+
+/** an icon's address, when it may stand in a link tag — else null */
+export const iconAddressOf = (value: unknown): string | null => (typeof value === 'string' && ICON_RE.test(value.trim()) ? value.trim() : null);
+
+export function siteIconOf(request: Request): string | null {
+  return iconAddressOf(request.headers.get(SITE_ICON_HEADER));
+}
+
 export interface ISeoMeta {
   readonly title?: string;
+  /** the page's own icon — else the site's */
+  readonly icon?: string;
   readonly description?: string;
   readonly image?: string;
   readonly date?: string;
@@ -38,6 +56,8 @@ export interface ISeoInput {
   readonly meta: ISeoMeta | undefined;
   /** a draft or revision preview: never indexed, nothing else said */
   readonly preview: boolean;
+  /** the icon the site's pages wear (siteIconOf) — a page's own comes first */
+  readonly icon?: string | null;
 }
 
 export interface IHeadTag {
@@ -49,12 +69,14 @@ export interface IHeadTag {
 }
 
 export function seoHeadTags(input: ISeoInput): IHeadTag[] {
-  if (input.preview) return [{ key: 'seo:robots', tag: 'meta', attributes: { name: 'robots', content: 'noindex, nofollow' } }];
+  const href = iconAddressOf(input.meta?.icon) ?? iconAddressOf(input.icon);
+  const icon: IHeadTag[] = href ? [{ key: 'seo:icon', tag: 'link', attributes: { rel: 'icon', href } }] : [];
+  if (input.preview) return [{ key: 'seo:robots', tag: 'meta', attributes: { name: 'robots', content: 'noindex, nofollow' } }, ...icon];
   const { publicOrigin, pathname, lang, languages } = input;
   const meta = input.meta ?? {};
   const url = (l: string) => `${publicOrigin}${pathInLanguage(pathname, l, languages)}`;
   const canonical = url(lang);
-  const tags: IHeadTag[] = [{ key: 'seo:canonical', tag: 'link', attributes: { rel: 'canonical', href: canonical } }];
+  const tags: IHeadTag[] = [...icon, { key: 'seo:canonical', tag: 'link', attributes: { rel: 'canonical', href: canonical } }];
   if (meta.noindex) tags.push({ key: 'seo:robots', tag: 'meta', attributes: { name: 'robots', content: 'noindex' } });
   if (languages.languages.length > 1) {
     for (const l of languages.languages) tags.push({ key: `seo:alternate:${l}`, tag: 'link', attributes: { rel: 'alternate', hrefLang: l, href: url(l) } });

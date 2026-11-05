@@ -527,3 +527,50 @@ a.workbench__button {
 .workbench__home-picker-close {
   align-self: flex-end;
 }
+
+/* the project's icon: its face, and what to do with it */
+.workbench__home-icon {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.workbench__home-icon--frozen {
+  pointer-events: none;
+  opacity: 0.6;
+}
+
+.workbench__home-icon-picture {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  object-fit: contain;
+}
+
+.workbench__home-icon-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.workbench__home-icon-actions .workbench__home-notes-edit {
+  margin-left: 0;
+}
+
+.workbench__home-icon-upload {
+  position: relative;
+}
+
+.workbench__home-icon-upload input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.workbench__home-icon-upload:focus-within {
+  color: inherit;
+  text-decoration: underline;
+}

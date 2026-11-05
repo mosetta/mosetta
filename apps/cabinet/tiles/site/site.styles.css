@@ -233,3 +233,55 @@
   color: var(--cab-danger);
   font-size: 13px;
 }
+
+/* the site's icon: what to do with it, under its name */
+.cab-icon-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--cab-muted, #6b6b73);
+}
+
+.cab-icon-settings--frozen {
+  pointer-events: none;
+  opacity: 0.6;
+}
+
+.cab-link-button {
+  padding: 0;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: none;
+  cursor: pointer;
+}
+
+.cab-link-button:hover,
+.cab-link-button:focus-visible {
+  color: var(--cab-ink, #111);
+}
+
+.cab-icon-settings__address {
+  display: flex;
+  flex-basis: 100%;
+  gap: 6px;
+}
+
+.cab-icon-settings__address input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--cab-line, #e4e4e7);
+  border-radius: 8px;
+  font: inherit;
+}
+
+.cab-icon-settings__failure {
+  flex-basis: 100%;
+  color: #b91c1c;
+}

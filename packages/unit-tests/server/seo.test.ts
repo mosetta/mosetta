@@ -3,7 +3,7 @@
 // indexed, a hidden page kept out; the sitemap lists concrete server-rendered pages in every
 // language; robots points at it.
 import { describe, expect, it } from 'vitest';
-import { isIndexable, pathInLanguage, PUBLIC_ORIGIN_HEADER, publicOriginOf, robotsTxt, seoHeadTags, sitemapXml } from '../../server/src/seo';
+import { isIndexable, pathInLanguage, PUBLIC_ORIGIN_HEADER, publicOriginOf, robotsTxt, seoHeadTags, SITE_ICON_HEADER, siteIconOf, sitemapXml } from '../../server/src/seo';
 import type { IHeadTag } from '../../server/src/seo';
 
 const one = { languages: ['en'], defaultLanguage: 'en' };
@@ -50,6 +50,19 @@ describe('the head', () => {
     expect(byKey(seoHeadTags({ publicOrigin: 'https://a', pathname: '/', lang: 'en', languages: one, meta: { noindex: true }, preview: false }))['seo:robots'].content).toBe('noindex');
     const preview = seoHeadTags({ publicOrigin: 'https://a', pathname: '/', lang: 'en', languages: three, meta: { title: 'T' }, preview: true });
     expect(preview.map((t) => t.key)).toEqual(['seo:robots']);
+  });
+
+  it('the icon: the page\'s own, else the site\'s the Worker handed over — a preview too; nothing that is no picture\'s address', () => {
+    const head = (meta: { icon?: string } | undefined, icon: string | null, preview = false) => byKey(seoHeadTags({ publicOrigin: 'https://a', pathname: '/', lang: 'en', languages: one, meta, preview, icon }))['seo:icon'];
+    expect(head(undefined, 'https://cdn.example/icons/site.svg')).toEqual({ rel: 'icon', href: 'https://cdn.example/icons/site.svg' });
+    expect(head({ icon: 'https://cdn.example/page.png' }, 'https://cdn.example/icons/site.svg'), 'the page\'s own first').toEqual({ rel: 'icon', href: 'https://cdn.example/page.png' });
+    expect(head({ icon: 'javascript:alert(1)' }, 'data:image/svg+xml,%3Csvg%3E%3C%2Fsvg%3E'), 'no address: the site\'s').toEqual({ rel: 'icon', href: 'data:image/svg+xml,%3Csvg%3E%3C%2Fsvg%3E' });
+    expect(head(undefined, null)).toBeUndefined();
+    expect(head(undefined, 'https://cdn.example/icons/site.svg', true), 'a preview wears it too').toEqual({ rel: 'icon', href: 'https://cdn.example/icons/site.svg' });
+    const asked = (value: string) => siteIconOf(new Request('https://a/', { headers: { [SITE_ICON_HEADER]: value } }));
+    expect(asked('https://cdn.example/i.svg')).toBe('https://cdn.example/i.svg');
+    expect(asked('http://cdn.example/i.svg')).toBeNull();
+    expect(asked('https://x/"><script>')).toBeNull();
   });
 });
 

@@ -16,8 +16,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { defineComponentSide, Link } from '@mosetta/react';
-import { Mosaic } from '@mosetta/ui';
-import { API, ICONS, PROBLEMS, settingsPath, SignIn, STATUS_LABEL, TopBar, useAccount } from './cabinet';
+import { API, ICONS, PROBLEMS, settingsPath, SignIn, SiteFace, STATUS_LABEL, TopBar, useAccount } from './cabinet';
 import type { IAccount, IProject } from './cabinet';
 import './projects.styles.css';
 
@@ -136,8 +135,8 @@ function SiteCard({ site, onAccount }: { site: IProject; onAccount: (account: IA
     <article className="cab-card"
              data-project={site.host}>
       <div className="cab-card__head">
-        <Mosaic seed={site.subdomain}
-                size={44} />
+        <SiteFace site={site}
+                  size={44} />
         <div className="cab-card__title">
           <div className="cab-card__name-row">
             <h2 className="cab-card__name">{site.subdomain}</h2>

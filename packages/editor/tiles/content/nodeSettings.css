@@ -481,3 +481,33 @@ a.settings__part-action {
 .settings__part--off .settings__part-action--main:hover {
   background: #92400e;
 }
+
+/* the page's own icon: what it looks like, and the way to make it every page's */
+.settings__meta-icon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings__meta-icon-picture {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  object-fit: contain;
+}
+
+.settings__meta-icon-every {
+  padding: 2px 8px;
+  border: 1px solid var(--wb-border, #e4e4e7);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.settings__meta-icon-every:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

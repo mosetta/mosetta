@@ -139,6 +139,8 @@ export interface IPageMeta {
   readonly description?: string;
   /** an absolute URL of the cover / share image */
   readonly image?: string;
+  /** an absolute URL of the page's own icon — else the site's (the project's icon) */
+  readonly icon?: string;
   /** ISO date (YYYY-MM-DD) — what an article list sorts by */
   readonly date?: string;
   /** the category an article list filters by (`?category=<key>`) */

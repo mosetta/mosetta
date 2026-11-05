@@ -660,3 +660,10 @@
   gap: 8px;
   margin-top: 4px;
 }
+
+/* a site's own icon in its mosaic's place */
+.cab-face {
+  flex: none;
+  border-radius: 10px;
+  object-fit: contain;
+}

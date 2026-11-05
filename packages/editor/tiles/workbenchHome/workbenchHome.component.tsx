@@ -3,7 +3,6 @@
 // `/workbench/{...rest}`: whatever the sidebar's links name that no other page answers lands here.
 import { defineComponentSide, Link, markInternalTile } from '@mosetta/react';
 import { useIsPreviewMode, useRoute } from '@mosetta/react';
-import { Mosaic } from '@mosetta/ui';
 import { useEffect, useState } from 'react';
 import { useServerAction } from '@mosetta/react/server-action';
 import { listPagesToken } from '../content/contentCommon';
@@ -13,6 +12,7 @@ import { basePathOf } from '../workbench/workbenchAddress';
 import { IProjectInfo, useProjectInfo } from '../workbench/projectInfo';
 import { ResourcesCard } from './resources';
 import { NotesCard } from './notes';
+import { ProjectIcon } from './projectIcon';
 
 const OutIcon = (
   <svg viewBox="0 0 16 16"
@@ -70,9 +70,9 @@ function HomeView({ project, base }: { project: IProjectInfo; base: string }) {
     <div className="workbench__home"
          data-test-id="workbench-home">
       <header className="workbench__home-head">
-        <Mosaic seed={projectNameOf(project.host)}
-                size={48}
-                className="workbench__home-mosaic" />
+        <ProjectIcon name={projectNameOf(project.host)}
+                     icon={project.icon}
+                     editable={Boolean(project.signedIn && project.described)} />
         <div>
           <h1 className="workbench__home-name">{projectNameOf(project.host)}</h1>
           <div className="workbench__home-addresses">

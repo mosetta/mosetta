@@ -78,6 +78,12 @@ export class CachedRegistry implements IProjectRegistry {
     return result;
   }
 
+  async setIcon(id: string, icon: string | null): Promise<boolean> {
+    const result = await this.inner.setIcon(id, icon);
+    this.cache.clear();
+    return result;
+  }
+
   async setDisabledDistributions(id: string, namespaces: readonly string[]): Promise<boolean> {
     const result = await this.inner.setDisabledDistributions(id, namespaces);
     this.cache.clear();

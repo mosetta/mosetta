@@ -43,7 +43,7 @@ import type { IBrowserBoot } from '../scriptEntries';
 import type { IBlueprint } from '../types';
 import { HeadChannel } from './headChannel';
 import { withShippedSettings } from './shipped';
-import { GONE_HTML, isIndexable, publicOriginOf, robotsTxt, SEO_CACHE_CONTROL, seoHeadTags, sitemapXml } from '../seo';
+import { GONE_HTML, isIndexable, publicOriginOf, robotsTxt, SEO_CACHE_CONTROL, seoHeadTags, siteIconOf, sitemapXml } from '../seo';
 import type { ISitemapPage } from '../seo';
 import type { IHeadTag } from '../seo';
 import type { IHeadEntry } from './headChannel';
@@ -591,6 +591,7 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
           languages,
           meta,
           preview: false,
+          icon: siteIconOf(request),
         });
         const shellOf = (ssrRendered: boolean): IShellOptions => ({
           envelope: { ...page, meta, route, hostBase: base, ...providersOf(tileHostBases), ssrRendered, catalog: slice, ...(origin ? { origin } : {}), ...lookOf(env) },
@@ -694,7 +695,7 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
         const previewShell = (ssrRendered: boolean): IShellOptions => ({
           envelope: { ...doc, meta: metaInLanguage((doc as { meta?: IPageMeta }).meta, route.lang ?? languages.defaultLanguage), route, hostBase: base, ...providersOf(tileHostBases), ssrRendered, catalog: previewSlice, ...(origin ? { origin } : {}), ...lookOf(env) },
           preview: true, boot: previewBoot, app: null,
-          seo: seoHeadTags({ publicOrigin: '', pathname: '/', lang: '', languages, meta: undefined, preview: true }),
+          seo: seoHeadTags({ publicOrigin: '', pathname: '/', lang: '', languages, meta: (doc as { meta?: IPageMeta }).meta, preview: true, icon: siteIconOf(request) }),
         });
         const ids = link ? linkIdsOf(view) : [];
         if (link && ids.length) {

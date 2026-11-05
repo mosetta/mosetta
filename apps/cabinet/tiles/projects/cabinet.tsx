@@ -26,6 +26,23 @@ export interface IProject {
   readonly namespace?: string;
   /** the person sets its secrets — its owner, a shared site, on a platform that keeps them */
   readonly secrets?: boolean;
+  /** its icon — its face here and every page's icon; none: its mosaic */
+  readonly icon?: string | null;
+}
+
+/** a site's face: its icon, else the mosaic of its name */
+export function SiteFace({ site, size }: { site: IProject; size: number }) {
+  return site.icon ? (
+    <img className="cab-face"
+         src={site.icon}
+         width={size}
+         height={size}
+         alt=""
+         data-test-id="site-face" />
+  ) : (
+    <Mosaic seed={site.subdomain}
+            size={size} />
+  );
 }
 
 /** a distribution of the platform — what a site's owner connects or disconnects */

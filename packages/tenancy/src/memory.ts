@@ -1,6 +1,6 @@
 // The registry in memory — for unit tests and anything that needs a registry without a database.
 // Single-threaded JS makes every operation atomic by construction.
-import { asDisabledDistributions, asPublicOrigin, normalizeUser, projectPrefix, subdomainIssue, userKey } from './model';
+import { asDisabledDistributions, asIconAddress, asPublicOrigin, normalizeUser, projectPrefix, subdomainIssue, userKey } from './model';
 import type { IMember, IMembership, IPaletteRecord, IProjectRecord, IUserRecord, IUserRef, TProjectStatus, TRole } from './model';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
 
@@ -75,6 +75,7 @@ export class MemoryRegistry implements IProjectRegistry {
       storage: input.storage ?? { bucket: null, prefix: projectPrefix(id) },
       createdAt: this.now(),
       publicOrigin: null,
+      icon: null,
       disabledDistributions: [],
       palettes: [],
     };
@@ -122,6 +123,14 @@ export class MemoryRegistry implements IProjectRegistry {
     const value = origin === null ? null : asPublicOrigin(origin);
     if (!project || (origin !== null && value === null)) return Promise.resolve(false);
     this.projects.set(id, { ...project, publicOrigin: value });
+    return Promise.resolve(true);
+  }
+
+  setIcon(id: string, icon: string | null): Promise<boolean> {
+    const project = this.projects.get(id);
+    const value = icon === null ? null : asIconAddress(icon);
+    if (!project || (icon !== null && value === null)) return Promise.resolve(false);
+    this.projects.set(id, { ...project, icon: value });
     return Promise.resolve(true);
   }
 

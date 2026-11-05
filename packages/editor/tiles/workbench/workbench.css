@@ -374,3 +374,12 @@
   color: inherit;
   text-decoration: none;
 }
+
+/* the project's own icon, where it has one, in its mosaic's place */
+.workbench__project-icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  object-fit: contain;
+}

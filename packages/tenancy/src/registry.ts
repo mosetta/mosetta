@@ -48,6 +48,8 @@ export interface IProjectRegistry {
   remove(id: string): Promise<boolean>;
   /** the project's public origin (an https origin), or null for its own site; false — no such project or not an origin */
   setPublicOrigin(id: string, origin: string | null): Promise<boolean>;
+  /** the project's icon (an https address of a picture), or null for none; false — no such project or not an address */
+  setIcon(id: string, icon: string | null): Promise<boolean>;
   /** the namespaces the project disconnects (an empty list connects every one); false — no such project or not namespaces */
   setDisabledDistributions(id: string, namespaces: readonly string[]): Promise<boolean>;
 
