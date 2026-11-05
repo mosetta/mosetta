@@ -443,3 +443,87 @@ a.workbench__button {
   opacity: 0.45;
   cursor: default;
 }
+
+/* linking more: the person's own repositories, or a site's address */
+.workbench__home-resource-adds {
+  display: flex;
+  gap: 14px;
+  margin-top: 6px;
+}
+
+.workbench__home-resource-adds .workbench__home-notes-edit {
+  margin-left: 0;
+}
+
+.workbench__home-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--wb-border);
+}
+
+.workbench__home-picker--site {
+  flex-direction: row;
+  align-items: center;
+}
+
+.workbench__home-picker-find {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--wb-border);
+  border-radius: 6px;
+  font: inherit;
+  font-size: var(--mosetta-wb-font-sm);
+}
+
+.workbench__home-picker-list {
+  max-height: 240px;
+  overflow: auto;
+}
+
+.workbench__home-picker-list .workbench__home-resource-action {
+  margin-left: auto;
+}
+
+.workbench__home-picker-private,
+.workbench__home-picker-linked {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: var(--mosetta-wb-font-xs);
+  color: var(--wb-muted);
+  background: #f4f4f5;
+}
+
+.workbench__home-picker-linked {
+  margin-left: auto;
+  color: #166534;
+  background: #d3f2dc;
+}
+
+.workbench__home-picker-note {
+  margin: 0;
+  font-size: var(--mosetta-wb-font-xs);
+  color: var(--wb-muted);
+}
+
+.workbench__home-picker-note a {
+  color: inherit;
+}
+
+.workbench__home-picker-refresh {
+  padding: 0;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  background: none;
+  cursor: pointer;
+}
+
+.workbench__home-picker-close {
+  align-self: flex-end;
+}
