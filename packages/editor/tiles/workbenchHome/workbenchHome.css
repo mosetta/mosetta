@@ -360,3 +360,81 @@ a.workbench__button {
   font-size: var(--mosetta-wb-font-xs);
   color: #b91c1c;
 }
+
+/* the project's notes: read at a glance, written in place */
+.workbench__home-notes--frozen {
+  pointer-events: none;
+  opacity: 0.6;
+}
+
+.workbench__home-notes-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.workbench__home-notes-edit {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  font-size: var(--mosetta-wb-font-xs);
+  color: var(--wb-muted);
+  background: none;
+  cursor: pointer;
+}
+
+.workbench__home-notes-edit:hover,
+.workbench__home-notes-edit:focus-visible {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.workbench__home-notes-text {
+  max-height: 240px;
+  margin-top: 6px;
+  overflow: auto;
+  font-size: var(--mosetta-wb-font-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.workbench__home-notes-empty {
+  margin: 6px 0 0;
+  font-size: var(--mosetta-wb-font-sm);
+  color: var(--wb-muted);
+}
+
+.workbench__home-notes-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--wb-border);
+  border-radius: 6px;
+  font: inherit;
+  font-size: var(--mosetta-wb-font-sm);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.workbench__home-notes-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.workbench__home-notes-count {
+  margin-right: auto;
+  font-size: var(--mosetta-wb-font-xs);
+  color: var(--wb-muted);
+}
+
+.workbench__home-notes-by {
+  margin-top: 4px;
+  font-size: var(--mosetta-wb-font-xs);
+  color: var(--wb-muted);
+}
