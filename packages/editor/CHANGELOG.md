@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.52
+
+- Home links a repository of yours or a site's address to the project at any time; connecting GitHub brings you back here.
+
 ## 0.0.51
 
 - The notes on Home say when they were written in English, and Save looks off while nothing changed.
