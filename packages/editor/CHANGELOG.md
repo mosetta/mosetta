@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.50
+
+- Home keeps the project's notes — what the site is, for whom, what was decided — read and edited in place; every conversation with the assistant starts with them.
+
 ## 0.0.49
 
 - Home shows what the project links from outside — the repository its site's code came from, the address of the site it moved away from — each leading there; whoever linked one may unlink it.
