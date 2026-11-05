@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.49
+
+- Home shows what the project links from outside — the repository its site's code came from, the address of the site it moved away from — each leading there; whoever linked one may unlink it.
+
 ## 0.0.48
 
 - The assistant has no model menu: the platform starts every message on a small model and hands a hard task to a stronger one, shown in the chat as "a stronger model takes it on".
