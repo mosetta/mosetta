@@ -1,5 +1,15 @@
 # @mosetta/content
 
+## 0.0.18
+
+### Patch Changes
+
+- A page's head names its icon: the page's own (its meta's `icon`), else the site's icon the host hands to the render in `x-mosetta-site-icon` — previews too. A page's meta keeps an `icon`.
+  - @mosetta/core@0.0.18
+  - @mosetta/di@0.0.18
+  - @mosetta/stores@0.0.18
+  - @mosetta/server-action@0.0.18
+
 ## 0.0.17
 
 ### Patch Changes

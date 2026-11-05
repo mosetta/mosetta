@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.53
+
+- The project's icon shows in the sidebar and on Home, where it is drawn, uploaded or removed; a page's settings give it an icon of its own and make it every page's in one click.
+
 ## 0.0.52
 
 - Home links a repository of yours or a site's address to the project at any time; connecting GitHub brings you back here.

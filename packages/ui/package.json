@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/ui",
-  "version": "0.0.17",
+  "version": "0.0.18",
   "description": "mosetta UI base library: shadcn-style primitives with prefix-scoped tailwind",
   "license": "MIT",
   "type": "commonjs",

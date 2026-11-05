@@ -36,6 +36,7 @@
     "@mosetta/ui-kit-react",
     "@mosetta/cabinet",
     "@mosetta/lab",
+    "@mosetta/landing",
     "@mosetta/platform",
     "@mosetta/playground",
     "@mosetta/integration-tests",
