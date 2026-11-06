@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.62
+
+- A page renders on the server whole when a block of a tile palette imports a package the site keeps with the platform (`@mosetta/ui`): such blocks used to arrive empty and be drawn by the browser.
+
 ## 0.0.61
 
 - The editor offers what the host says it keeps — the assistant, the project's notes, resources, journal and icon, kept conversations, dictation, the palettes switch — at the paths the host gives, and guesses none; built over the framework 0.0.20.
