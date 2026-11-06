@@ -1,0 +1,15 @@
+{
+  "id": "home",
+  "reference": "_ns_vps_t_component_n_main_v_0_0_1",
+  "pattern": "/",
+  "ssr": true,
+  "meta": { "title": "A host of its own" },
+  "children": [
+    {
+      "id": "hi",
+      "reference": "_ns_vps_t_component_n_greeting_v_0_0_1",
+      "settings": { "text": "Served by a host of its own" },
+      "children": []
+    }
+  ]
+}
