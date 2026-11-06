@@ -20,7 +20,8 @@
     "./storeCapability": "./src/storeCapability.ts",
     "./serverTiming": "./src/serverTiming.ts",
     "./browserCaching": "./src/browserCaching.ts",
-    "./previewOverride": "./src/previewOverride.ts"
+    "./previewOverride": "./src/previewOverride.ts",
+    "./secrets": "./src/secrets/index.ts"
   },
   "dependencies": {
     "@mosetta/content": "workspace:*",

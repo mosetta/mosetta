@@ -1,6 +1,7 @@
-// A PROJECT'S SECRETS and plain settings: what its server modules ask for by name. One store for
-// both (a flag tells them apart): a secret is sealed (./sealing.ts) and never shown again, a setting
-// is kept and shown as it is.
+// A PROJECT'S SECRETS and plain settings: what its server modules ask for by name — the HOST's to
+// keep (ADR-0083), on any installation: the platform's on Cloudflare, an installation of its own on
+// a VPS. One store for both (a flag tells them apart): a secret is sealed (./sealing.ts) and never
+// shown again, a setting is kept and shown as it is.
 //
 // Scopes are paths — `/` (the whole project), `/<namespace>` (a distribution), `/<namespace>/<module>`
 // (one server module, without its version, so a new version keeps its secrets). A module is given
@@ -80,8 +81,8 @@ export interface IProjectSecretsOptions {
 }
 
 /**
- * The project secrets the platform serves: set and listed by a site's owner, resolved by name for
- * a server module. Opened values are kept a short while, in this memory only — a store shared by
+ * The project secrets a host serves: set and listed by a site's owner, resolved by name for a
+ * server module. Opened values are kept a short while, in this memory only — a store shared by
  * every project's modules is a place where all their keys meet, so it stays small.
  */
 export class ProjectSecrets {

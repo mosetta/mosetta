@@ -5,8 +5,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { aesGcmSealer, MemorySecrets, ProjectSecrets, sealPlace, SqlRegistry, SqlSecrets } from '../../tenancy/src/tenancy';
-import type { ISecretsStore, ISqlDatabase, ISqlStatement } from '../../tenancy/src/tenancy';
+import { SqlRegistry } from '../../tenancy/src/tenancy';
+import type { ISqlDatabase, ISqlStatement } from '../../tenancy/src/tenancy';
+import { aesGcmSealer, MemorySecrets, ProjectSecrets, sealPlace, SqlSecrets } from '../../server/src/secrets';
+import type { ISecretsStore } from '../../server/src/secrets';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const migrations = path.join(here, '..', '..', 'tenancy', 'migrations');

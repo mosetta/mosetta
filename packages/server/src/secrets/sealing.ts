@@ -1,11 +1,12 @@
-// SEALING a secret's value under the platform's ROOT KEY (envelope encryption, one key for now):
+// SEALING a secret's value under the host's ROOT KEY (envelope encryption, one key for now):
 // AES-GCM with a fresh 96-bit IV per value, and the value's place (project, scope, name) as
 // additional data — a sealed value moved to another project, scope or name does not open. A
 // tampered one fails loudly, never "opens" into something else.
 //
 // The seam is `ISealer`, not "give me the key bytes": a key service that never lets its key out
 // (KMS) seals and opens behind the same two calls. The key here comes from a provider the host
-// names (Cloudflare Secrets Store on the platform); it is imported once, not extractable.
+// names (secretsKeyOf: Cloudflare Secrets Store on the platform, a secret of the host's own on an
+// installation of its own); it is imported once, not extractable.
 
 export interface ISealer {
   /** the value sealed for its place: `v1.<iv>.<ciphertext>`, base64url */

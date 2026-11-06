@@ -1,7 +1,34 @@
-// A project's secrets over SQL — the platform's database (D1), the same portable subset as the
-// registry. The schema is in ../migrations/0006_secrets.sql.
-import type { ISecretEntry, ISecretsStore } from './secrets';
-import type { ISqlDatabase } from './sql';
+// A project's secrets over SQL — the platform's database (D1), or any SQL a host of its own keeps
+// (SQLite, Postgres): the same portable subset. The table is SECRETS_TABLE_SQL (the platform's
+// registry migration 0006 creates the same, with its reference to the projects).
+import type { ISecretEntry, ISecretsStore } from './projectSecrets';
+
+/** what the store needs of a database — D1's shape, which a SQLite or Postgres driver is wrapped to */
+export interface ISqlStatement {
+  bind(...values: unknown[]): ISqlStatement;
+  first<T = Record<string, unknown>>(): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
+  run(): Promise<{ meta: { changes?: number } }>;
+}
+
+export interface ISqlDatabase {
+  prepare(sql: string): ISqlStatement;
+  /** the statements in one transaction: all apply, or none */
+  batch(statements: ISqlStatement[]): Promise<{ meta: { changes?: number } }[]>;
+}
+
+/** the table, for a host of its own to create */
+export const SECRETS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS project_secrets (
+  project_id TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  name TEXT NOT NULL,
+  value TEXT NOT NULL,
+  is_secret INTEGER NOT NULL,
+  key_version INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT,
+  PRIMARY KEY (project_id, scope, name)
+)`;
 
 interface ISecretRow {
   scope: string;
