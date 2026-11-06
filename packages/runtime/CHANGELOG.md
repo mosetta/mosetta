@@ -1,5 +1,13 @@
 # @mosetta/runtime
 
+## 0.0.19
+
+### Patch Changes
+
+- A block loaded outside the page's catalog — a tile palette's block previewed or placed in the editor — reads each package it imports from where that package's descriptor lies (another code source, or the host), not beside the block: a package its own source does not keep no longer fails to load.
+  - @mosetta/core@0.0.19
+  - @mosetta/di@0.0.19
+
 ## 0.0.18
 
 ### Patch Changes
