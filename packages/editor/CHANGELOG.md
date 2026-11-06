@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.60
+
+- A tile palette is turned on and off by a toggle beside its name on its page; the palettes turned off stay in the list, dimmed.
+
 ## 0.0.59
 
 - Tile palettes are turned off and on right in Tile palettes, by the project's owner; a block of a palette turned off points there.
