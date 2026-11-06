@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/di",
-  "version": "0.0.19",
+  "version": "0.0.20",
   "license": "MIT",
   "description": "Dependency injection system",
   "exports": {

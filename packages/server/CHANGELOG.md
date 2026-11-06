@@ -1,5 +1,19 @@
 # @mosetta/server
 
+## 0.0.20
+
+### Patch Changes
+
+- 1352a46: `@mosetta/server/secrets`: a host's secrets — sealing under a root key (`aesGcmSealer`), scopes and resolution for a server module (`ProjectSecrets`), stores over SQL (`SqlSecrets`, `SECRETS_TABLE_SQL`) or an object store (`StoreSecrets`), and `secretsKeyOf` to read the root key from a key service's binding or a secret of the host's own. Any installation keeps its sites' secrets with them, not only the platform.
+- Updated dependencies [8232205]
+  - @mosetta/content@0.0.20
+  - @mosetta/core@0.0.20
+  - @mosetta/stores@0.0.20
+  - @mosetta/router@0.0.20
+  - @mosetta/runtime@0.0.20
+  - @mosetta/server-action@0.0.20
+  - @mosetta/tar@0.0.20
+
 ## 0.0.19
 
 ### Patch Changes

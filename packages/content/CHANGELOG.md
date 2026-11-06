@@ -1,5 +1,15 @@
 # @mosetta/content
 
+## 0.0.20
+
+### Patch Changes
+
+- 8232205: `@mosetta/content/host`: a host describes what it keeps for the editor beyond the protocol's routes — an assistant, the project's notes, its secrets — by name, with the path where each answers (`HOST_CAPABILITIES`, `hostCapabilitiesOf`). A host's project description at `/__mosetta__/project` now carries `capabilities`; the editor offers what is declared and guesses no path.
+  - @mosetta/core@0.0.20
+  - @mosetta/di@0.0.20
+  - @mosetta/stores@0.0.20
+  - @mosetta/server-action@0.0.20
+
 ## 0.0.19
 
 ### Patch Changes

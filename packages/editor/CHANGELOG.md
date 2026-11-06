@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.61
+
+- The editor offers what the host says it keeps — the assistant, the project's notes, resources, journal and icon, kept conversations, dictation, the palettes switch — at the paths the host gives, and guesses none; built over the framework 0.0.20.
+
 ## 0.0.60
 
 - A tile palette is turned on and off by a toggle beside its name on its page; the palettes turned off stay in the list, dimmed.
