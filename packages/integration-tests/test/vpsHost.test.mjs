@@ -1,6 +1,6 @@
 // THE VPS PROFILE: an installation of mosetta with nothing of Cloudflare's — a site deployed by
-// `mosetta deploy` into an S3-compatible store of its own, served by the host of one project on
-// plain workerd with text bindings only (its stores, its root key, its session key, its editors).
+// `mosetta deploy` into an S3-compatible store of its own, served by a host of its own
+// (hostWorker.ts — nothing of the platform's in it) on plain workerd with text bindings only (its stores, its root key, its session key, its editors).
 // No D1, no R2 binding, no KV, no Secrets Store, no Workers AI. While this stays green, code
 // written over mosetta has not grown into the platform or into Cloudflare:
 //   - the site opens, rendered on the server;
@@ -89,7 +89,7 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     const port = await freePort();
     origin = `http://127.0.0.1:${port}`;
     const config = writeHostConfig({
-      workerCode: await bundleHostWorker(),
+      workerCode: (await bundleHostWorker()).code,
       port,
       text: {
         PROVIDERS: JSON.stringify(registry),
