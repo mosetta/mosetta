@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.57
+
+- A block's preview shows the blocks of other kits it holds (the blog's slider holds the UI kit's images) at the versions the site serves, not the long-gone ones it was written with.
+
 ## 0.0.56
 
 - A tile palette's block shows on its page in Tile palettes, and places on a draft, even when it was built over an older framework than the editor's: the packages it imports are read where they lie.
