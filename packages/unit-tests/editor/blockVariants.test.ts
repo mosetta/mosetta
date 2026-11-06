@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   atOwnVersion,
+  latestIn,
   DEFAULT_VARIANT,
   framed,
   frameOf,
@@ -107,5 +108,15 @@ describe('a facet at its own version', () => {
     expect(read.variants?.[0].children?.[0].reference).toBe('_ns_mosetta-blog_t_component_n_slider_v_0_2_0');
     expect(read.variants?.[1], 'a variant naming no contents is left as it is').toBe(facet.variants[1]);
     expect(facet.preview.children[0].reference, 'the loaded facet is not touched').toBe(SLIDER_OLD);
+
+    // with the site's catalog: another distribution's blocks at the newest version it serves — the
+    // version written was built over a framework long gone (the blog's slider over the UI kit's
+    // image 0.0.1 failed on today's: "n is not a function")
+    const latest = latestIn(['_ns_mosetta-ui_t_component_n_image_v_0_0_4', '_ns_mosetta-ui_t_component_n_image_v_0_0_10', '_ns_mosetta-ui_t_component_n_text_v_0_0_9', '_ns_mosetta-ui_t_component_n_image_v_0_0_9']);
+    const served = atOwnVersion(facet, '_ns_mosetta-blog_t_component_n_slider_v_0_2_0', latest);
+    const shown = served.preview as { children: { reference: string; children: { reference: string }[] }[] };
+    expect(shown.children[0].children[0].reference, 'the newest image the catalog has').toBe('_ns_mosetta-ui_t_component_n_image_v_0_0_10');
+    expect(shown.children[0].reference, 'its own distribution\'s still at the facet\'s version').toBe('_ns_mosetta-blog_t_component_n_slider_v_0_2_0');
+    expect(latest('_ns_mosetta-ui_t_component_n_video_v_0_0_1'), 'none of it in the catalog: the version written stays').toBeUndefined();
   });
 });

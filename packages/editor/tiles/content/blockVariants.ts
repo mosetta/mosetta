@@ -13,7 +13,7 @@
 import type { IBlueprintNode } from '@mosetta/core';
 import type { IBlockVariant, ISettingsDraftContract, TPreviewSpec } from '@mosetta/react';
 import { namespaceOfReference } from '@mosetta/content/units';
-import { versionOfReference, withVersion } from '@mosetta/content';
+import { compareVersions, versionOfReference, withVersion } from '@mosetta/content';
 
 export interface ISpecimen {
   readonly name: string;
@@ -32,19 +32,37 @@ export interface IVariantSource {
 
 export const DEFAULT_VARIANT = 'Default';
 
+/** a block at any version → the newest version of it the catalog offers; undefined — the catalog has none of it */
+export type TLatestOf = (reference: string) => string | undefined;
+
+/** the newest version of every block among some catalog ids */
+export function latestIn(ids: Iterable<string>): TLatestOf {
+  const newest = new Map<string, string>();
+  for (const id of ids) {
+    const version = versionOfReference(id);
+    if (!version) continue;
+    const key = withVersion(id, '0');
+    const held = newest.get(key);
+    if (!held || compareVersions(version, versionOfReference(held) ?? '0') > 0) newest.set(key, id);
+  }
+  return (reference) => newest.get(withVersion(reference, '0'));
+}
+
 /**
- * A facet's own trees AT ITS OWN VERSION: a distribution's preview and variants name its blocks
- * with the version they were written at (`…_n_text_v_0_0_1`), and the facet of a later version
- * still says so. Every block of the facet's own distribution is read at the facet's version; a
- * block of another distribution keeps the version written.
+ * A facet's trees AS THE SITE SERVES THEM: a distribution's preview and variants name blocks with
+ * the version they were written at (`…_n_text_v_0_0_1`), and the facet of a later version still
+ * says so. A block of the facet's own distribution is read at the facet's version; a block of
+ * another distribution at the newest version the catalog offers (`latest`) — the version written
+ * may be one built over a framework long gone, which fails on today's ("n is not a function").
+ * Without a catalog, or one with none of it, the version written stays.
  */
-export function atOwnVersion<T extends IVariantSource>(facet: T, reference: string): T {
+export function atOwnVersion<T extends IVariantSource>(facet: T, reference: string, latest?: TLatestOf): T {
   const namespace = namespaceOfReference(reference);
   const version = versionOfReference(reference);
   if (!namespace || !version) return facet;
   const own = (nodes: readonly IBlueprintNode[]): IBlueprintNode[] => nodes.map((node) => ({
     ...node,
-    reference: namespaceOfReference(node.reference) === namespace ? withVersion(node.reference, version) : node.reference,
+    reference: namespaceOfReference(node.reference) === namespace ? withVersion(node.reference, version) : latest?.(node.reference) ?? node.reference,
     children: own(node.children ?? []),
   }));
   return {

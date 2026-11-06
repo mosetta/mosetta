@@ -24,7 +24,8 @@ import { formRootOf } from './formRoot';
 import { useFeedProjectConfig } from './projectConfig';
 import { useMountedTree } from './useMountedTree';
 import { useSeen } from './scaledStage';
-import { atOwnVersion, framed, frameOf, PlaygroundDraft, specimensOf, variantSource } from './blockVariants';
+import { atOwnVersion, framed, frameOf, latestIn, PlaygroundDraft, specimensOf, variantSource } from './blockVariants';
+import type { TLatestOf } from './blockVariants';
 import { serializeBlocks } from './editingClipboard';
 import { noticesOf } from './editingNotices';
 import type { ISpecimen, IVariantFrame } from './blockVariants';
@@ -44,7 +45,7 @@ type TFacets
   | { readonly status: 'ready'; readonly editor: IEditorFacet | undefined; readonly defaults: Record<string, unknown> };
 
 /** the block's two facets: what its editor declares, and its default settings */
-function useBlockFacets(component: ICatalogEntry): TFacets {
+function useBlockFacets(component: ICatalogEntry, latest: TLatestOf): TFacets {
   const holder = useDi(TILES_HOLDER_TOKEN);
   const [facets, setFacets] = useState<TFacets>({ status: 'looking' });
   useEffect(() => {
@@ -57,7 +58,7 @@ function useBlockFacets(component: ICatalogEntry): TFacets {
         ]);
         const defaults = (block?.module as IComponentFacet | undefined)?.defaultSettings?.() ?? {};
         const facet = editor?.module as IEditorFacet | undefined;
-        if (alive) setFacets({ status: 'ready', editor: facet ? atOwnVersion(facet, component.id) : undefined, defaults });
+        if (alive) setFacets({ status: 'ready', editor: facet ? atOwnVersion(facet, component.id, latest) : undefined, defaults });
       } catch {
         if (alive) setFacets({ status: 'failed' });
       }
@@ -65,7 +66,7 @@ function useBlockFacets(component: ICatalogEntry): TFacets {
     return () => {
       alive = false;
     };
-  }, [holder, component.id, component.hasEditor]);
+  }, [holder, component.id, component.hasEditor, latest]);
   return facets;
 }
 
@@ -222,7 +223,9 @@ export function BlockPage({ component, distribution, components, libraryRoot, on
   const di = useDi(DI_CONTAINER_TOKEN);
   // the project's config, for a form that reads it (i18n: which languages) — fed before the door is made
   useFeedProjectConfig();
-  const facets = useBlockFacets(component);
+  // the blocks its preview names, at the versions the site serves
+  const latest = useMemo(() => latestIn(components.map((c) => c.id)), [components]);
+  const facets = useBlockFacets(component, latest);
   const editor = facets.status === 'ready' ? facets.editor : undefined;
   const defaults = facets.status === 'ready' ? facets.defaults : null;
   const specimens = useMemo(() => (defaults ? specimensOf(component.id, editor, defaults) : []), [component.id, editor, defaults]);

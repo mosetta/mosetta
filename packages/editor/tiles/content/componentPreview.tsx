@@ -30,6 +30,7 @@ import { hostedPage, hostFallbackOf, loadModule } from './mountedTree';
 import type { IMountSpec } from './mountedTree';
 import { useMountedTree } from './useMountedTree';
 import { atOwnVersion } from './blockVariants';
+import type { TLatestOf } from './blockVariants';
 import './componentPreview.css';
 
 /** the bubble grows with its content, between these */
@@ -57,6 +58,8 @@ export interface IPreviewTarget {
   readonly anchor: { readonly top: number; readonly left: number; readonly right: number };
   /** a PREFAB's own tree — shown as it is, under its own root, no declaration asked for */
   readonly tree?: { readonly rootReference: string; readonly children: readonly IBlueprintNode[] };
+  /** the newest version of a block the catalog offers — the preview's blocks of other distributions are read at it */
+  readonly latest?: TLatestOf;
 }
 
 export const editorReferenceOf = (reference: string) => reference.replace('_t_component_', '_t_editor_');
@@ -130,7 +133,7 @@ export function usePreviewPlan(target: IPreviewTarget | null, self: { namespace:
         ]);
         const loaded = editor?.module as IEditorFacet | undefined;
         // the facet's own blocks at the facet's own version — the preview was written at some earlier one
-        const facet = loaded ? atOwnVersion(loaded, target.reference) : undefined;
+        const facet = loaded ? atOwnVersion(loaded, target.reference, target.latest) : undefined;
         const spec = facet?.preview;
         if (!spec) {
           if (alive) setPlan({ status: 'none' });

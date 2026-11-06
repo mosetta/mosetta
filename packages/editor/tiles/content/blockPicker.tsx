@@ -27,6 +27,7 @@ import type { IBlueprintNode } from '@mosetta/core';
 import { listComponentsToken } from './contentCommon';
 import { publishVocabulary } from './blockVocabulary';
 import { ComponentPreview, IPreviewTarget } from './componentPreview';
+import { latestIn } from './blockVariants';
 import { useProjectPrefabs } from './projectPrefabs';
 import type { IPrefabTree } from './contentCommon';
 import { rankFuzzy } from './fuzzySearch';
@@ -238,6 +239,8 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
   // every version deployed stays in the catalog: a branch is a distribution, offering ONE version
   // of it — the latest, unless the author chose another (ADR-0061)
   const versions = useMemo(() => catalogVersions(components, distributions), [components, distributions]);
+  // the blocks a preview names, at the versions the site serves
+  const latest = useMemo(() => latestIn(components.map((c) => c.id)), [components]);
   const [chosen, setChosen] = useState<Readonly<Record<string, string>>>({});
   const versionOf = (namespace: string) => chosen[namespace] ?? versions.latest(namespace);
   const offered = (c: ICatalogEntry) => {
@@ -345,6 +348,7 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
       hasEditor: component.hasEditor,
       ...(component.base ? { base: component.base } : {}),
       libraryRoot: libraryRootOf(component),
+      latest,
       anchor: { top, left, right },
     }), PREVIEW_DELAY_MS);
   };

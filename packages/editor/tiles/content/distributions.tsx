@@ -19,6 +19,8 @@ import { DRAFT_VERSION_PREFIX, DraftVersion, draftLabel } from './drafts';
 import { TooltipHost } from './tooltips';
 import { useDisabledDistributions } from './disconnected';
 import { usePreviewPlan } from './componentPreview';
+import { latestIn } from './blockVariants';
+import type { TLatestOf } from './blockVariants';
 import { STAGE_WIDTH, useScaledStage, useSeen } from './scaledStage';
 import { BlockPage } from './blockPage';
 import { catalogVersions } from './catalogVersions';
@@ -117,11 +119,11 @@ function DistributionCard({ distribution, blocks, drafts, onOpen }: { distributi
  * One block, shown live: its declared preview mounted once the card is in sight, laid out at a
  * stage width and scaled to the card's. The card opens the block's page.
  */
-function SpecimenCard({ component, libraryRoot, onOpen }: { component: ICatalogEntry; libraryRoot: string | undefined; onOpen: () => void }) {
+function SpecimenCard({ component, libraryRoot, latest, onOpen }: { component: ICatalogEntry; libraryRoot: string | undefined; latest: TLatestOf; onOpen: () => void }) {
   const self = useComponent().reference;
   const cardRef = useRef<HTMLDivElement>(null);
   const seen = useSeen(cardRef);
-  const [target] = useState(() => ({ reference: component.id, hasEditor: component.hasEditor, libraryRoot, anchor: { top: 0, left: 0, right: 0 } }));
+  const [target] = useState(() => ({ reference: component.id, hasEditor: component.hasEditor, libraryRoot, latest, anchor: { top: 0, left: 0, right: 0 } }));
   const plan = usePreviewPlan(seen ? target : null, self);
   const { stage, failed, scale, height } = useScaledStage(cardRef, plan.status === 'ready' ? plan.spec : null);
   const none = plan.status === 'none' || plan.status === 'failed' || (plan.status === 'ready' && failed);
@@ -172,6 +174,8 @@ function Distributions() {
   const every: readonly IDistributionEntry[] = catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.distributions ?? NO_DISTRIBUTIONS : NO_DISTRIBUTIONS;
   // every version deployed stays in the catalog (ADR-0061): a card per distribution, at its latest
   const versions = useMemo(() => catalogVersions(components, every), [components, every]);
+  // the blocks a preview names, at the versions the site serves
+  const latest = useMemo(() => latestIn(components.map((c) => c.id)), [components]);
   const latestOf = (d: IDistributionEntry) => compareVersions(d.version, versions.latest(d.namespace) ?? d.version) === 0;
   // a disconnected distribution is not this site's any more: no card
   const distributions = every
@@ -275,6 +279,7 @@ function Distributions() {
             <SpecimenCard key={c.id}
                           component={c}
                           libraryRoot={libraryRootOf(shown)}
+                          latest={latest}
                           onOpen={() => open({ distribution: shown.namespace, version: atVersion(shown.version), block: c.reference.name })} />
           ))}
         </div>
