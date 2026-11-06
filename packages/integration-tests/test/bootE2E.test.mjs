@@ -20,6 +20,8 @@ const root = path.join(here, 'fixtures', 'renderapp');
 
 const SCRIPT_MAIN = '_ns_renderfx_t_script_n_main_v_0_0_1';
 const SCRIPT_HELLO = '_ns_renderfx_t_script_n_hello_v_0_0_1';
+const HOST_ONLY_DEP = '_ns_package_t_package_n_host-only_v_1_0_0';
+const PALETTE_BLOCK = '_ns_palette_t_component_n_block_v_0_0_1';
 
 describe('boot-through-entries e2e', () => {
   let distro = '';
@@ -43,6 +45,18 @@ describe('boot-through-entries e2e', () => {
     const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-dist-')); // own dist: tests run CONCURRENTLY
     await staticBuild(root, { ...nodeBinding, outDir, log: () => {} });
     distro = path.join(outDir, 'public');
+    // a TILE PALETTE beside the host (another code source): its block imports a package that only
+    // the host keeps, at a version the page's catalog slice does not name — the workbench previews
+    // such blocks (and places them on drafts) outside the page's catalog
+    const kept = (dir, id, js, descriptor) => {
+      fs.mkdirSync(path.join(dir, 'modules', id), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'modules', id, `${id}.js`), js);
+      fs.writeFileSync(path.join(dir, 'modules', id, `${id}.json`), JSON.stringify(descriptor));
+    };
+    kept(distro, HOST_ONLY_DEP, `System.register(${JSON.stringify(HOST_ONLY_DEP)}, [], function (e) { return { execute: function () { e('answer', 42); } }; });`, { id: HOST_ONLY_DEP });
+    kept(path.join(distro, 'palette'), PALETTE_BLOCK,
+      `System.register(${JSON.stringify(PALETTE_BLOCK)}, [${JSON.stringify(HOST_ONLY_DEP)}], function (e) { var dep; return { setters: [function (m) { dep = m; }], execute: function () { e('default', { answer: dep.answer }); } }; });`,
+      { id: PALETTE_BLOCK, dependencies: [HOST_ONLY_DEP] });
 
     // a plain static provider over the dist (correct content-types — jsdom executes by type)
     const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.svg': 'image/svg+xml' };
@@ -110,6 +124,13 @@ describe('boot-through-entries e2e', () => {
     await ns.startAndMount();
     expect(warns.some((w) => w.includes('already mounted')), 'second startAndMount warned').toBeTruthy();
     expect(rootEl.innerHTML, 'second startAndMount did NOT remount (DOM untouched)').toBe(before);
+  });
+
+  it('a block of another code source, outside the page\'s catalog, loads with a package only the host keeps — read where its descriptor lies, not beside the block', async () => {
+    await until('holder wired', () => Boolean(window.__mosettaModules__));
+    const loaded = await window.__mosettaModules__.loadModule(PALETTE_BLOCK, `${origin}/palette/`);
+    expect(loaded.error, 'no load error').toBeUndefined();
+    expect(loaded.module?.answer, 'the block ran over the host\'s package').toBe(42);
   });
 
   it('dedupes declared css: single link, runtime deduped against the shell', () => {

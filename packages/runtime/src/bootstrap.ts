@@ -84,7 +84,7 @@ function addSources(into: Record<string, string>, table: Record<string, string> 
  * page bootstrap once. `#pageContent` sits ABOVE the loader in head, so it is always parsed by
  * the time any caller runs.
  */
-export function installResolverFromPage(): { tree: IMosaicEnvelope; base: string; catalog: Record<string, ITileDescriptor>; sources: Record<string, string> } {
+export function installResolverFromPage(): { tree: IMosaicEnvelope; base: string; catalog: Record<string, ITileDescriptor>; sources: Record<string, string>; placed: Record<string, string> } {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const g = globalThis as any;
   if (g[PAGE_BOOT]) return g[PAGE_BOOT];
@@ -107,17 +107,22 @@ export function installResolverFromPage(): { tree: IMosaicEnvelope; base: string
   // is read from its base — blocks, packages and singletons alike; later pages add theirs (prepare)
   const sources: Record<string, string> = {};
   addSources(sources, tree.providers, base);
+  // where an entity OUTSIDE the catalog was found — by its descriptor, beside its importer or at
+  // another tile host the realm knows (the holder fills it as it reads a closure): a block of a
+  // tile palette placed or previewed in the workbench imports packages its own source does not
+  // keep, at versions the workbench's slice does not name — they lie with the host
+  const placed: Record<string, string> = {};
   // the catalog's word on where an entity lives: the base of the source its entry names, the
   // host's when the entry names none (a host package imported by another source's block lies with
-  // the host — a tile palette is built over the host's tiles). An id the catalog does not know —
-  // undefined: the resolver co-locates it with its importer
+  // the host — a tile palette is built over the host's tiles); an id the catalog does not know —
+  // where its descriptor was found; else undefined: the resolver co-locates it with its importer
   const baseOf = (id: string): string | undefined => {
     const entry = catalog[id];
-    if (!entry) return undefined;
+    if (!entry) return placed[id];
     return entry.provider ? sources[entry.provider] : base;
   };
   installResolver(g.System, { base, config: tree.settings && tree.settings.versions, integrityOf: (id: string) => catalog[id]?.integrity, baseOf });
-  g[PAGE_BOOT] = { tree, base, catalog, sources };
+  g[PAGE_BOOT] = { tree, base, catalog, sources, placed };
   return g[PAGE_BOOT];
 }
 
@@ -139,7 +144,7 @@ function collect(node: IPageNode, base: string, acc: Map<string, string>, lazy: 
 async function run(): Promise<IStartResult> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const System = (globalThis as any).System;
-  const { tree, base, catalog: realmCatalog, sources } = installResolverFromPage();
+  const { tree, base, catalog: realmCatalog, sources, placed } = installResolverFromPage();
 
   // every reference the realm has seen → its provider base; lazy refs are not preloaded
   const refBases = new Map<string, string>();
@@ -182,6 +187,8 @@ async function run(): Promise<IStartResult> {
           const entity = await descriptorAt(id, at);
           if (entity) {
             foundAt.set(id, at);
+            // the resolver reads the code from where the descriptor lies, too
+            placed[id] = at;
             return entity;
           }
         }
@@ -325,6 +332,9 @@ async function run(): Promise<IStartResult> {
         const target = sourceBaseOf(ref, asked);
         // a failure before (asked where it does not lie) is tried again
         loader.forget(ref);
+        // an entity outside the catalog: its closure read FIRST — every dependency placed where its
+        // descriptor lies before the code that imports it is resolved (the css comes with it)
+        if (!realmCatalog[ref]) await ensureCss(ref, target);
         const [, loaded] = await Promise.all([ensureCss(ref, target), loader.load(ref, target)]);
         handedOver.add(ref);
         handing.delete(ref);
