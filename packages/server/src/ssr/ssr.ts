@@ -174,7 +174,11 @@ interface ILineTileDescriptor {
   readonly graph: ReturnType<typeof graphOf>;
   /** key → base of every code source but the host — the envelope's `providers` */
   readonly tileHostBases: Readonly<Record<string, string>>;
-  /** the base of an entity of another source, or undefined for the host's */
+  /**
+   * Where the catalog places an entity: the base of its source — the host's for an entry that
+   * names none. Undefined for an id the catalog does not know (the resolver co-locates it with its
+   * importer).
+   */
   readonly baseOf: (id: string) => string | undefined;
   /** the base of a namespace held by another source (its prefabs lie with its code) */
   readonly baseOfNamespace: (namespace: string) => string | undefined;
@@ -192,9 +196,17 @@ function tileHostBasesOf(providers: readonly ITileHostSnapshot[], catalog: TTile
     if (ns && ns !== 'package' && !namespaces.has(ns)) namespaces.set(ns, entity.provider!);
   }
   const baseOfKey = (key: string | undefined): string | undefined => (key && Object.hasOwn(tileHostBases, key) ? tileHostBases[key] : undefined);
+  const hostBase = withSlash(providers[0]?.publicBase ?? '') || undefined;
   return {
     tileHostBases,
-    baseOf: (id) => baseOfKey(catalog[id]?.provider),
+    // the browser's resolver reads the catalog the same way (runtime bootstrap): a package the
+    // catalog keeps with the host is linked at the host, whoever imports it — a block of a tile
+    // palette is built over the host's packages (`@mosetta/ui`), and beside it the isolate has none
+    baseOf: (id) => {
+      const entry = catalog[id];
+      if (!entry) return undefined;
+      return entry.provider ? baseOfKey(entry.provider) : hostBase;
+    },
     baseOfNamespace: (ns) => baseOfKey(namespaces.get(ns)),
   };
 }

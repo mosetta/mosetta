@@ -184,6 +184,26 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     expect(html.includes('<div id="root"></div>'), 'degraded to the EMPTY shell (client will render)').toBeTruthy();
   });
 
+  // a block of a tile palette is built over the host's packages: the catalog keeps the package
+  // with the host, and the isolate is composed with the host's copy — the linker must look for it
+  // there, not beside the block (the browser's resolver reads the catalog the same way)
+  it('links the host\'s packages a block of another code source imports at the host', async () => {
+    const SHOP = 'project/p1/shop';
+    const shopBase = 'http://shop.example/code/';
+    const modules = PROVIDERS[0].modules.map((e) => (e.id === HELLO || e.id === HELLO.replace('_t_component_n_', '_t_script_n_') ? { ...e, provider: SHOP } : e));
+    const reactPackage = modules.find((e) => e.id === HELLO).dependencies.find((id) => id.includes('_n_a_mosetta_react_v_'));
+    expect(reactPackage, 'the block imports a package of the host').toBeTruthy();
+    expect(modules.find((e) => e.id === reactPackage).provider, 'the catalog keeps it with the host').toBeUndefined();
+    const ssr = await composeSsr();
+    const res = await ssr.fetch(new Request(`${requestOrigin}/`), { PAGE, PROVIDERS: [{ publicBase: origin, modules }, { key: SHOP, publicBase: shopBase }] });
+    expect(res.headers.has('x-mosetta-degraded'), 'the whole page rendered').toBe(false);
+    const html = await res.text();
+    const root = html.slice(html.indexOf('<div id="root"'), html.indexOf('<script id="pageContent"'));
+    expect(root.includes('hello-box'), 'the block of the other source rendered on the server').toBe(true);
+    expect(root.includes(`${shopBase}modules/${HELLO}/icon`), 'the block itself is linked at its own source').toBe(true);
+    expect(root.includes('<!--$!-->'), 'no boundary left for the client to render').toBe(false);
+  });
+
   // shell-only parity: a non-ssr page is the degenerate case (the signal is an
   // empty COMPUTED closure, a separate CLIENT_MODULES no longer exists)
   it('renders a non-ssr page as the degenerate shell (empty #root)', async () => {
