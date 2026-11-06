@@ -34,14 +34,27 @@ const BackIcon = (
   </svg>
 );
 
+// a painter's palette — the prefabs keep the cube
 const DistributionsIcon = (
   <svg viewBox="0 0 16 16"
        aria-hidden="true">
-    <path d="M8 2.2l5.3 2.9v5.8L8 13.8l-5.3-2.9V5.1zM2.7 5.1L8 8l5.3-2.9M8 8v5.8"
+    <path d="M8 2.5c-3.1 0-5.5 2.3-5.5 5.3S4.9 13 7.9 13c.8 0 1.3-.5 1.3-1.2 0-.4-.2-.7-.4-1-.2-.3-.4-.6-.4-1 0-.7.6-1.2 1.3-1.2h1.4c1.4 0 2.4-1 2.4-2.4 0-2.1-2.4-3.7-5.5-3.7z"
           fill="none"
           stroke="currentColor"
           strokeWidth="1.3"
           strokeLinejoin="round" />
+    <circle cx="5.2"
+            cy="7.7"
+            r="0.95"
+            fill="currentColor" />
+    <circle cx="6.8"
+            cy="5.1"
+            r="0.95"
+            fill="currentColor" />
+    <circle cx="9.9"
+            cy="5.2"
+            r="0.95"
+            fill="currentColor" />
   </svg>
 );
 
