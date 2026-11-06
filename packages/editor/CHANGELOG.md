@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.58
+
+- Tile palettes have an icon of their own in the sidebar, no longer the prefabs' cube.
+
 ## 0.0.57
 
 - A block's preview shows the blocks of other kits it holds (the blog's slider holds the UI kit's images) at the versions the site serves, not the long-gone ones it was written with.
