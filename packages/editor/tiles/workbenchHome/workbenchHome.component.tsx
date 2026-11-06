@@ -73,7 +73,7 @@ function HomeView({ project, base }: { project: IProjectInfo; base: string }) {
       <header className="workbench__home-head">
         <ProjectIcon name={projectNameOf(project.host)}
                      icon={project.icon}
-                     editable={Boolean(project.signedIn && project.described)} />
+                     path={project.signedIn ? project.capabilities.icon ?? null : null} />
         <div>
           <h1 className="workbench__home-name">{projectNameOf(project.host)}</h1>
           <div className="workbench__home-addresses">
@@ -171,9 +171,9 @@ function HomeView({ project, base }: { project: IProjectInfo; base: string }) {
               </ul>
             </div>
           ) : null}
-          {project.signedIn ? <NotesCard /> : null}
-          {project.signedIn ? <ResourcesCard /> : null}
-          {project.signedIn ? <JournalCard /> : null}
+          {project.signedIn && project.capabilities.notes ? <NotesCard path={project.capabilities.notes} /> : null}
+          {project.signedIn && project.capabilities.resources ? <ResourcesCard path={project.capabilities.resources} /> : null}
+          {project.signedIn && project.capabilities.journal ? <JournalCard path={project.capabilities.journal} /> : null}
         </aside>
       </div>
     </div>

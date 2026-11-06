@@ -215,7 +215,6 @@ function useSpeechDictation(onText: (text: string) => void, currentText: () => s
 
 // ---- recorded, written out by the platform ----
 
-export const TRANSCRIBE_PATH = '/__mosetta__/transcribe';
 /** the longest dictation — it stops by itself then, and is written out */
 export const RECORDING_SECONDS_MAX = 300;
 
@@ -234,8 +233,8 @@ export const withSaid = (text: string, said: string): string => {
 };
 
 /** dictation the platform writes out: recorded until the person stops, the words added then */
-function useRecordedDictation(onText: (text: string) => void, currentText: () => string, offered: boolean): IDictation {
-  const supported = offered && typeof window !== 'undefined' && typeof window.MediaRecorder !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
+function useRecordedDictation(onText: (text: string) => void, currentText: () => string, path: string | null): IDictation {
+  const supported = Boolean(path) && typeof window !== 'undefined' && typeof window.MediaRecorder !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
   const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
   const [seconds, setSeconds] = useState(0);
@@ -249,7 +248,8 @@ function useRecordedDictation(onText: (text: string) => void, currentText: () =>
     if (!audio.size) return currentText();
     setBusy(true);
     try {
-      const res = await fetch(TRANSCRIBE_PATH, { method: 'POST', headers: { 'content-type': audio.type || 'audio/webm' }, body: audio });
+      if (!path) return currentText();
+      const res = await fetch(path, { method: 'POST', headers: { 'content-type': audio.type || 'audio/webm' }, body: audio });
       const body = (await res.json().catch(() => null)) as { text?: unknown; error?: { message?: string } } | null;
       if (!res.ok || typeof body?.text !== 'string') {
         setProblem(body?.error?.message ?? `the speech could not be written out (${res.status})`);
@@ -264,7 +264,7 @@ function useRecordedDictation(onText: (text: string) => void, currentText: () =>
     } finally {
       setBusy(false);
     }
-  }, [currentText, onText]);
+  }, [currentText, onText, path]);
 
   const start = useCallback((): void => {
     if (done.current) return;
@@ -345,10 +345,10 @@ function useRecordedDictation(onText: (text: string) => void, currentText: () =>
 
 /**
  * Dictation that writes into a text: `onText` gets the text with what was said added, `currentText`
- * reads it as it is. `transcription` — the platform writes speech out; else the browser does.
+ * reads it as it is. `transcribe` — where the host writes speech out; null — the browser does.
  */
-export function useDictation(onText: (text: string) => void, currentText: () => string, transcription: boolean): IDictation {
+export function useDictation(onText: (text: string) => void, currentText: () => string, transcribe: string | null): IDictation {
   const speech = useSpeechDictation(onText, currentText);
-  const recorded = useRecordedDictation(onText, currentText, transcription);
+  const recorded = useRecordedDictation(onText, currentText, transcribe);
   return recorded.supported ? recorded : speech;
 }

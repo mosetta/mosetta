@@ -4,10 +4,6 @@
 // both. The history only grows: every message is kept exactly as the server sent it.
 import type { ContentKind } from '@mosetta/content';
 
-export const ASSISTANT_PATH = '/__mosetta__/assistant';
-/** where the platform keeps a person's conversations on this site, past a closed tab */
-export const CONVERSATIONS_PATH = '/__mosetta__/conversations';
-
 /** a picture a tool showed the assistant (a screenshot): its address and what it is */
 export interface IPicture {
   readonly url: string;

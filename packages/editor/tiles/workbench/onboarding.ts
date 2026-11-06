@@ -6,7 +6,6 @@
 // for this tab of this site until the person puts it away; the task itself is sent only once.
 import type { TChatItem } from './assistantChat';
 
-export const ONBOARDING_PATH = '/__mosetta__/onboarding';
 export const ONBOARDING_PARAM = 'onboarding';
 
 export interface IOnboardingTask {
@@ -18,10 +17,10 @@ export interface IOnboardingTask {
   readonly model: string | null;
 }
 
-/** the task waiting for this person on this site, taken; null — nothing waits (or it was taken) */
-export async function takeOnboarding(fetchImpl: typeof fetch = fetch): Promise<IOnboardingTask | null> {
+/** the task waiting for this person on this site, taken where the host keeps it; null — nothing waits (or it was taken) */
+export async function takeOnboarding(path: string, fetchImpl: typeof fetch = fetch): Promise<IOnboardingTask | null> {
   try {
-    const res = await fetchImpl(ONBOARDING_PATH, { method: 'POST', headers: { accept: 'application/json' } });
+    const res = await fetchImpl(path, { method: 'POST', headers: { accept: 'application/json' } });
     if (!res.ok) return null;
     const body = (await res.json()) as { task?: unknown; from?: unknown; model?: unknown };
     return typeof body.task === 'string' && body.task

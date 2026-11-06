@@ -1,13 +1,11 @@
 // The project's RESOURCES on Home: what it links from outside — the repository its site's code came
-// from, the address of the site it moved away from — as the platform's Worker lists them to an
-// editor at /__mosetta__/resources. The assistant reads them too. Any editor links more: one of their
+// from, the address of the site it moved away from — as the host lists them to an editor, where it
+// says it keeps them. The assistant reads them too. Any editor links more: one of their
 // own repositories (GitHub is connected, or a repository added to the platform's app, in the cabinet,
-// which sends them back here) or a site's address; whoever linked one may unlink it. A dev server
-// keeps none: the card is not there.
+// which sends them back here) or a site's address; whoever linked one may unlink it. A host that
+// keeps none (a dev server) declares none: the card is not there.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-export const RESOURCES_PATH = '/__mosetta__/resources';
-const REPOSITORIES_PATH = `${RESOURCES_PATH}/repositories`;
 /** back from GitHub, the address says how it went */
 const GITHUB_PARAM = 'github';
 /** past this many, the person's repositories are searched rather than scrolled */
@@ -100,11 +98,11 @@ export function rankOwnRepositories<T extends { fullName: string }>(repositories
 }
 
 /** the resources, asked once — null while asked, and where the platform keeps none (a dev server) */
-function useResources() {
+function useResources(path: string) {
   const [resources, setResources] = useState<IResource[] | null>(null);
   useEffect(() => {
     let alive = true;
-    fetch(RESOURCES_PATH, { headers: { accept: 'application/json' } })
+    fetch(path, { headers: { accept: 'application/json' } })
       .then(async (res) => {
         if (alive && res.ok) setResources(resourcesOf(await res.json()));
       })
@@ -112,11 +110,11 @@ function useResources() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [path]);
   // a change answers with the list as it is now: the card thaws on the new list, not on a word that it went
   const change = useCallback(async (init: RequestInit, query = ''): Promise<string | null> => {
     try {
-      const res = await fetch(`${RESOURCES_PATH}${query}`, { ...init, headers: { accept: 'application/json', 'content-type': 'application/json' } });
+      const res = await fetch(`${path}${query}`, { ...init, headers: { accept: 'application/json', 'content-type': 'application/json' } });
       const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
       if (!res.ok) return body?.error?.message ?? `the platform answered ${res.status}`;
       setResources(resourcesOf(body) ?? []);
@@ -124,7 +122,7 @@ function useResources() {
     } catch {
       return 'the platform could not be reached';
     }
-  }, []);
+  }, [path]);
   return {
     resources,
     unlink: (id: string) => change({ method: 'DELETE' }, `?id=${encodeURIComponent(id)}`),
@@ -133,7 +131,7 @@ function useResources() {
 }
 
 /** the person's own repositories to link one of — or the way to connect GitHub first */
-function RepositoryPicker({ address, onLink, onClose }: { address: string | null; onLink: (repository: IOwnRepository) => void; onClose: () => void }) {
+function RepositoryPicker({ path, address, onLink, onClose }: { path: string; address: string | null; onLink: (repository: IOwnRepository) => void; onClose: () => void }) {
   const [own, setOwn] = useState<IOwnRepositories | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -142,7 +140,7 @@ function RepositoryPicker({ address, onLink, onClose }: { address: string | null
     let alive = true;
     setOwn(null);
     setFailure(null);
-    fetch(`${REPOSITORIES_PATH}?back=${encodeURIComponent(backHere())}`, { headers: { accept: 'application/json' } })
+    fetch(`${path}/repositories?back=${encodeURIComponent(backHere())}`, { headers: { accept: 'application/json' } })
       .then(async (res) => {
         const body = (await res.json().catch(() => null)) as (IOwnRepositories & { error?: { message?: string } }) | null;
         if (!alive) return;
@@ -153,7 +151,7 @@ function RepositoryPicker({ address, onLink, onClose }: { address: string | null
     return () => {
       alive = false;
     };
-  }, [round]);
+  }, [round, path]);
   const ranked = useMemo(() => rankOwnRepositories(own?.repositories ?? [], address), [own, address]);
   const found = query.trim() ? ranked.filter((r) => r.fullName.toLowerCase().includes(query.trim().toLowerCase())) : ranked;
   return (
@@ -225,8 +223,9 @@ function RepositoryPicker({ address, onLink, onClose }: { address: string | null
 }
 
 /** the card — nothing until the list arrives */
-export function ResourcesCard() {
-  const { resources, unlink, link } = useResources();
+/** the card — `path`: where the host keeps the project's resources */
+export function ResourcesCard({ path }: { path: string }) {
+  const { resources, unlink, link } = useResources(path);
   const [asking, setAsking] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -306,7 +305,8 @@ export function ResourcesCard() {
         </p>
       )}
       {adding === 'repository' ? (
-        <RepositoryPicker address={oldSite}
+        <RepositoryPicker path={path}
+                          address={oldSite}
                           onClose={() => setAdding(null)}
                           onLink={(repository) => void run(() => link({ kind: 'github', fullName: repository.fullName, installationId: repository.installationId }), () => setAdding(null))} />
       ) : null}

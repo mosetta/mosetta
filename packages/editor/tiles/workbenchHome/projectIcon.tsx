@@ -1,13 +1,13 @@
 // The project's ICON on Home (ADR-0082): its face here, in the sidebar and the cabinet, and the icon
 // every page wears in the browser's tab unless a page names its own. An editor draws a new one (a
 // model draws it from the site's name and notes), uploads a picture, or removes it — the mosaic and
-// mosetta's own icon stand in again. The platform keeps it at /__mosetta__/icon.
+// mosetta's own icon stand in again. The host keeps it where it says; a host that keeps none shows
+// the face and offers no change.
 import { useState } from 'react';
 import { Mosaic } from '@mosetta/ui';
 import { MEDIA_UPLOAD_PATH } from '@mosetta/content/media';
 import { announceProjectIcon } from '../workbench/projectInfo';
 
-export const ICON_PATH = '/__mosetta__/icon';
 /** what an icon may be uploaded as — the media store keeps no SVG from a browser */
 const ICON_TYPES = 'image/png,image/webp,image/gif,image/jpeg';
 
@@ -33,7 +33,8 @@ async function uploaded(file: File): Promise<string> {
   return signed.url;
 }
 
-export function ProjectIcon({ name, icon, editable }: { name: string; icon: string | null; editable: boolean }) {
+/** `path` — where the host keeps the icon, for a person who may change it; null — shown, not changed */
+export function ProjectIcon({ name, icon, path }: { name: string; icon: string | null; path: string | null }) {
   const [work, setWork] = useState<TWork>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const run = async (kind: NonNullable<TWork>, step: () => Promise<Response>) => {
@@ -51,8 +52,8 @@ export function ProjectIcon({ name, icon, editable }: { name: string; icon: stri
     }
   };
   const upload = (file: File | undefined) => {
-    if (!file) return;
-    void run('uploading', async () => fetch(ICON_PATH, {
+    if (!file || !path) return;
+    void run('uploading', async () => fetch(path, {
       method: 'PUT',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({ url: await uploaded(file) }),
@@ -75,7 +76,7 @@ export function ProjectIcon({ name, icon, editable }: { name: string; icon: stri
                 size={48}
                 className="workbench__home-mosaic" />
       )}
-      {editable ? (
+      {path ? (
         <span className="workbench__home-icon-actions">
           {work ? <span className="workbench__home-fact-label">{WORDS[work]}</span> : (
             <>
@@ -83,7 +84,7 @@ export function ProjectIcon({ name, icon, editable }: { name: string; icon: stri
                       className="workbench__home-notes-edit"
                       data-test-id="workbench-home-icon-draw"
                       data-tooltip="A model draws an icon from the site's name and notes — the tab of every page shows it"
-                      onClick={() => void run('drawing', () => fetch(ICON_PATH, { method: 'POST', headers: { accept: 'application/json' } }))}>
+                      onClick={() => void run('drawing', () => fetch(path, { method: 'POST', headers: { accept: 'application/json' } }))}>
                 {icon ? 'Draw a new icon' : 'Draw an icon'}
               </button>
               <label className="workbench__home-notes-edit workbench__home-icon-upload">
@@ -100,7 +101,7 @@ export function ProjectIcon({ name, icon, editable }: { name: string; icon: stri
                 <button type="button"
                         className="workbench__home-notes-edit"
                         data-test-id="workbench-home-icon-remove"
-                        onClick={() => void run('removing', () => fetch(ICON_PATH, { method: 'DELETE', headers: { accept: 'application/json' } }))}>
+                        onClick={() => void run('removing', () => fetch(path, { method: 'DELETE', headers: { accept: 'application/json' } }))}>
                   Remove
                 </button>
               ) : null}

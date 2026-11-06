@@ -20,7 +20,6 @@ import { WORKSPACE_TOKEN } from './workspace';
 import { basePathOf, pathOfView } from './workbenchAddress';
 import type { IOpenDoc } from './workbenchAddress';
 import {
-  ASSISTANT_PATH,
   changesContent,
   chatEvents,
   chatReduce,
@@ -32,7 +31,6 @@ import {
   TChatItem,
   touchedNodes,
   withUserMessage,
-  CONVERSATIONS_PATH,
   chatOfKept,
   conversationTitleOf,
 } from './assistantChat';
@@ -40,11 +38,11 @@ import { useDictation } from './dictation';
 import { onboardingSteps } from './onboarding';
 import './assistant.css';
 
-/** a conversation written down where the platform keeps it — after every turn; a failure keeps it in the tab only */
-async function keepConversation(state: IChatState): Promise<void> {
+/** a conversation written down where the host keeps them — after every turn; a failure keeps it in the tab only */
+async function keepConversation(path: string, state: IChatState): Promise<void> {
   if (!state.id || !state.items.length) return;
   try {
-    const res = await fetch(`${CONVERSATIONS_PATH}/${encodeURIComponent(state.id)}`, {
+    const res = await fetch(`${path}/${encodeURIComponent(state.id)}`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({ title: conversationTitleOf(state), state }),
@@ -62,13 +60,13 @@ interface IKeptHead {
 }
 
 /** the person's conversations on this site, the newest first — one opened takes the panel's place */
-function History({ current, onOpen, onClose }: { current: string | null; onOpen: (state: IChatState) => void; onClose: () => void }) {
+function History({ path, current, onOpen, onClose }: { path: string; current: string | null; onOpen: (state: IChatState) => void; onClose: () => void }) {
   const [heads, setHeads] = useState<IKeptHead[] | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    fetch(CONVERSATIONS_PATH, { headers: { accept: 'application/json' } })
+    fetch(path, { headers: { accept: 'application/json' } })
       .then(async (res) => {
         const body = (await res.json().catch(() => null)) as { conversations?: IKeptHead[]; error?: { message?: string } } | null;
         if (!alive) return;
@@ -79,12 +77,12 @@ function History({ current, onOpen, onClose }: { current: string | null; onOpen:
     return () => {
       alive = false;
     };
-  }, []);
+  }, [path]);
   const open = async (id: string) => {
     setOpening(id);
     setFailure(null);
     try {
-      const res = await fetch(`${CONVERSATIONS_PATH}/${encodeURIComponent(id)}`, { headers: { accept: 'application/json' } });
+      const res = await fetch(`${path}/${encodeURIComponent(id)}`, { headers: { accept: 'application/json' } });
       const body = (await res.json().catch(() => null)) as { conversation?: unknown; error?: { message?: string } } | null;
       const state = chatOfKept(body?.conversation);
       if (!res.ok || !state) throw new Error(body?.error?.message ?? `the platform answered ${res.status}`);
@@ -291,10 +289,19 @@ const StopIcon = (
 /** where the island floats: at the bottom over Home and the lists, over the tree in the editor */
 export type TAssistantPlacement = 'bottom' | 'tree';
 
+/** where the host answers for what the panel uses (its declared capabilities) */
+export interface IAssistantHost {
+  /** the assistant itself */
+  readonly assistant: string;
+  /** where the person's conversations are kept; null — kept in the tab only, no history */
+  readonly conversations: string | null;
+  /** where dictation is written out (any language, no switch); null — the browser recognizes it */
+  readonly transcribe: string | null;
+}
+
 export interface IAssistantPanelProps {
   readonly placement: TAssistantPlacement;
-  /** the platform writes dictation out (any language, no switch); else the browser recognizes it */
-  readonly transcription: boolean;
+  readonly host: IAssistantHost;
   readonly onClose: () => void;
   /** the workbench freezes while the assistant works */
   readonly onWorking: (working: boolean) => void;
@@ -367,7 +374,7 @@ function OnboardingLine({ line, items, working }: { line: IOnboardingLine; items
   );
 }
 
-export function AssistantPanel({ placement, transcription, onClose, onWorking, starter, onboarding }: IAssistantPanelProps) {
+export function AssistantPanel({ placement, host, onClose, onWorking, starter, onboarding }: IAssistantPanelProps) {
   const di = useDi(DI_CONTAINER_TOKEN);
   const workspace = useDiOptional(WORKSPACE_TOKEN);
   const router = useDiOptional(ROUTER_TOKEN);
@@ -385,7 +392,7 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
   const abort = useRef<AbortController | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const dictation = useDictation(setDraft, () => draftRef.current, transcription);
+  const dictation = useDictation(setDraft, () => draftRef.current, host.transcribe);
   useEffect(() => writeChat(chat), [chat]);
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight });
@@ -519,7 +526,7 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
     const calls = new Map<string, { name: string; args: unknown }>();
     let changed = false;
     try {
-      const res = await fetch(ASSISTANT_PATH, {
+      const res = await fetch(host.assistant, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
         // while a site is being moved in, its turns ask to count against what moving it may spend —
@@ -555,15 +562,15 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
     } finally {
       abort.current = null;
       setWorking(false);
-      // written down where the platform keeps it: a closed tab loses nothing
-      void keepConversation(state);
+      // written down where the host keeps them: a closed tab loses nothing
+      if (host.conversations) void keepConversation(host.conversations, state);
       // the lists and the pages panel read the site anew
       if (changed) {
         ensureServerActionClient(di);
         di.getByToken(SERVER_DATA_MANAGER).invalidate(['pages']);
       }
     }
-  }, [chat, di, dictation, onboarding, openDraft, reload, sessionsOn, working]);
+  }, [chat, di, dictation, host, onboarding, openDraft, reload, sessionsOn, working]);
 
   // the first message of a site moved in: sent once, as if the person had written it
   const started = useRef(false);
@@ -596,13 +603,15 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
                 data-test-id="assistant-new"
                 disabled={working || !chat.items.length}
                 onClick={startOver}>New chat</button>
-        <button type="button"
-                className="assistant__head-button"
-                data-test-id="assistant-history-open"
-                aria-pressed={history}
-                disabled={working}
-                data-tooltip="Your earlier conversations on this site"
-                onClick={() => setHistory(!history)}>History</button>
+        {host.conversations ? (
+          <button type="button"
+                  className="assistant__head-button"
+                  data-test-id="assistant-history-open"
+                  aria-pressed={history}
+                  disabled={working}
+                  data-tooltip="Your earlier conversations on this site"
+                  onClick={() => setHistory(!history)}>History</button>
+        ) : null}
         {placement === 'bottom' ? (
           <button type="button"
                   className="assistant__head-button"
@@ -621,8 +630,9 @@ export function AssistantPanel({ placement, transcription, onClose, onWorking, s
       {onboarding ? <OnboardingLine line={onboarding}
                                     items={chat.items}
                                     working={working} /> : null}
-      {listShown && history ? (
-        <History current={chat.id ?? null}
+      {listShown && history && host.conversations ? (
+        <History path={host.conversations}
+                 current={chat.id ?? null}
                  onClose={() => setHistory(false)}
                  onOpen={(state) => {
                    setChat(state);

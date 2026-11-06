@@ -19,7 +19,8 @@
     "./roots": "./src/roots.ts",
     "./queryPolicy": "./src/queryPolicy.ts",
     "./versions": "./src/versions.ts",
-    "./preview": "./src/preview.ts"
+    "./preview": "./src/preview.ts",
+    "./host": "./src/host.ts"
   },
   "dependencies": {
     "@mosetta/core": "workspace:*",

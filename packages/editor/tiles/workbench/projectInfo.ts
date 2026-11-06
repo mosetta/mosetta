@@ -1,10 +1,13 @@
-// What the shell knows about the PROJECT and the PERSON: the platform's Worker describes the
-// project at /__mosetta__/project (its host, the origin the public sees it under, its published
-// routes, who is signed in). A dev server has no such door — the shell then knows the host from
-// the address bar alone, and nobody is signed in.
+// What the shell knows about the PROJECT and the PERSON: the host describes the project at
+// /__mosetta__/project (its host, the origin the public sees it under, its published routes, who
+// is signed in) and itself — what it keeps for the editor beyond the protocol's routes, and where
+// (`capabilities`). The editor offers that and nothing else. A dev server has no such door — the
+// shell then knows the host from the address bar alone, nobody is signed in, nothing is offered.
 import { useEffect, useState } from 'react';
+import { hostCapabilitiesOf, PROJECT_INFO_PATH } from '@mosetta/content/host';
+import type { THostCapabilities, THostCapability } from '@mosetta/content/host';
 
-export const PROJECT_INFO_PATH = '/__mosetta__/project';
+export { PROJECT_INFO_PATH };
 
 export interface IProjectInfo {
   readonly host: string;
@@ -19,9 +22,11 @@ export interface IProjectInfo {
   readonly platformOrigin: string | null;
   /** the distributions the project disconnected (by namespace) — the editor offers them no more */
   readonly disabledDistributions: readonly string[];
-  /** the platform's assistant is there for this site (`/__mosetta__/assistant`) */
+  /** what the host keeps for the editor, by name → where it answers; nothing declared — nothing offered */
+  readonly capabilities: THostCapabilities;
+  /** the host's assistant is there for this site */
   readonly assistant: boolean;
-  /** the platform writes dictation out (`/__mosetta__/transcribe`) */
+  /** the host writes dictation out */
   readonly transcription: boolean;
   /** the description came from the platform (false: made up from the address bar) */
   readonly described: boolean;
@@ -29,10 +34,15 @@ export interface IProjectInfo {
   readonly icon: string | null;
 }
 
+// asked once a page: the shell, Home and the palettes all read the same answer
+let described: Promise<IProjectInfo | null> | null = null;
+
 /** the project's icon changed in this tab — every face of the project shown follows */
 export const PROJECT_ICON_EVENT = 'mosetta:project-icon';
 
 export function announceProjectIcon(icon: string | null): void {
+  // the description kept for this page follows: a view mounted later shows the new icon too
+  described = described?.then((found) => (found ? { ...found, icon } : found)) ?? null;
   window.dispatchEvent(new CustomEvent(PROJECT_ICON_EVENT, { detail: icon }));
   // the tab's own icon follows at once, as the next page load would show it
   const link = document.head.querySelector<HTMLLinkElement>('link[rel="icon"]');
@@ -47,37 +57,47 @@ const fromLocation = (): IProjectInfo => ({
   authOrigin: null,
   platformOrigin: null,
   disabledDistributions: [],
+  capabilities: {},
   assistant: false,
   transcription: false,
   described: false,
   icon: null,
 });
 
+function describedHost(): Promise<IProjectInfo | null> {
+  described ??= fetch(PROJECT_INFO_PATH, { headers: { accept: 'application/json' } })
+    .then(async (res) => {
+      if (!res.ok) return null;
+      const body = (await res.json()) as Partial<IProjectInfo> & { capabilities?: unknown };
+      if (typeof body.host !== 'string') return null;
+      const capabilities = hostCapabilitiesOf(body.capabilities);
+      return {
+        host: body.host,
+        publicOrigin: typeof body.publicOrigin === 'string' ? body.publicOrigin : null,
+        pages: Array.isArray(body.pages) ? body.pages : [],
+        signedIn: body.signedIn && typeof body.signedIn.login === 'string' ? body.signedIn : null,
+        authOrigin: typeof body.authOrigin === 'string' ? body.authOrigin : null,
+        platformOrigin: typeof body.platformOrigin === 'string' ? body.platformOrigin : null,
+        disabledDistributions: Array.isArray(body.disabledDistributions) ? body.disabledDistributions.filter((n): n is string => typeof n === 'string') : [],
+        capabilities,
+        assistant: Boolean(capabilities.assistant),
+        transcription: Boolean(capabilities.transcribe),
+        described: true,
+        icon: typeof body.icon === 'string' ? body.icon : null,
+      };
+    })
+    .catch(() => null); // no description behind this host: the address bar's words stand
+  return described;
+}
+
 /** the description, asked once; until it arrives — and where there is none — the address bar's */
 export function useProjectInfo(): IProjectInfo {
   const [info, setInfo] = useState<IProjectInfo>(fromLocation);
   useEffect(() => {
     let alive = true;
-    fetch(PROJECT_INFO_PATH, { headers: { accept: 'application/json' } })
-      .then(async (res) => {
-        if (!alive || !res.ok) return;
-        const body = (await res.json()) as Partial<IProjectInfo>;
-        if (!alive || typeof body.host !== 'string') return;
-        setInfo({
-          host: body.host,
-          publicOrigin: typeof body.publicOrigin === 'string' ? body.publicOrigin : null,
-          pages: Array.isArray(body.pages) ? body.pages : [],
-          signedIn: body.signedIn && typeof body.signedIn.login === 'string' ? body.signedIn : null,
-          authOrigin: typeof body.authOrigin === 'string' ? body.authOrigin : null,
-          platformOrigin: typeof body.platformOrigin === 'string' ? body.platformOrigin : null,
-          disabledDistributions: Array.isArray(body.disabledDistributions) ? body.disabledDistributions.filter((n): n is string => typeof n === 'string') : [],
-          assistant: body.assistant === true,
-          transcription: body.transcription === true,
-          described: true,
-          icon: typeof body.icon === 'string' ? body.icon : null,
-        });
-      })
-      .catch(() => undefined); // no platform behind this host: the address bar's words stand
+    void describedHost().then((found) => {
+      if (alive && found) setInfo(found);
+    });
     const changed = (event: Event) => setInfo((was) => ({ ...was, icon: (event as CustomEvent<string | null>).detail ?? null }));
     window.addEventListener(PROJECT_ICON_EVENT, changed);
     return () => {
@@ -86,4 +106,19 @@ export function useProjectInfo(): IProjectInfo {
     };
   }, []);
   return info;
+}
+
+/** where the host answers for one of its capabilities: null — it keeps none (or has not said yet) */
+export function useHostCapability(name: THostCapability): string | null {
+  const [path, setPath] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void describedHost().then((found) => {
+      if (alive) setPath(found?.capabilities[name] ?? null);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [name]);
+  return path;
 }

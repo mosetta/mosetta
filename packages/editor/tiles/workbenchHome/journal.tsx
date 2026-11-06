@@ -3,7 +3,6 @@
 // to show (none yet, or a dev server): the card is not there.
 import { useEffect, useState } from 'react';
 
-export const JOURNAL_PATH = '/__mosetta__/journal';
 const SHOWN = 8;
 
 interface IEntry {
@@ -25,11 +24,12 @@ export function agoOf(at: string, now: number = Date.now()): string {
   return new Date(at).toLocaleDateString('en', { day: 'numeric', month: 'short' });
 }
 
-export function JournalCard() {
+/** what changed lately — `path`: where the host keeps the journal */
+export function JournalCard({ path }: { path: string }) {
   const [entries, setEntries] = useState<IEntry[] | null>(null);
   useEffect(() => {
     let alive = true;
-    fetch(`${JOURNAL_PATH}?limit=${SHOWN}`, { headers: { accept: 'application/json' } })
+    fetch(`${path}?limit=${SHOWN}`, { headers: { accept: 'application/json' } })
       .then(async (res) => {
         const body = (await res.json().catch(() => null)) as { entries?: IEntry[] } | null;
         if (alive && res.ok && Array.isArray(body?.entries)) setEntries(body.entries);
@@ -38,7 +38,7 @@ export function JournalCard() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [path]);
   if (!entries?.length) return null;
   return (
     <div className="workbench__home-fact workbench__home-journal"

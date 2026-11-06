@@ -1,11 +1,10 @@
 // The project's NOTES on Home — its memory across conversations: what the site is and for whom, its
 // tone and look, what was decided. The assistant starts every conversation with them and keeps them
-// as it works; an editor reads and writes them here (/__mosetta__/notes). A write names the revision
+// as it works; an editor reads and writes them here, where the host says it keeps them. A write names the revision
 // it was read at: written meanwhile, the newer notes come back and the editor's own text stays put.
-// A dev server keeps none: the card is not there.
+// A host that keeps none (a dev server) declares none: the card is not there.
 import { useEffect, useState } from 'react';
 
-export const NOTES_PATH = '/__mosetta__/notes';
 const NOTES_MAX = 8_000;
 
 interface INotes {
@@ -28,14 +27,15 @@ const whenOf = (at: string | null): string => {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en', { day: 'numeric', month: 'short' });
 };
 
-export function NotesCard() {
+/** the notes card — `path`: where the host keeps the project's notes */
+export function NotesCard({ path }: { path: string }) {
   const [notes, setNotes] = useState<INotes | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    fetch(NOTES_PATH, { headers: { accept: 'application/json' } })
+    fetch(path, { headers: { accept: 'application/json' } })
       .then(async (res) => {
         if (alive && res.ok) setNotes(notesOf(await res.json()));
       })
@@ -43,14 +43,14 @@ export function NotesCard() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [path]);
   if (!notes) return null;
   const save = async () => {
     if (draft === null) return;
     setSaving(true);
     setSaid(null);
     try {
-      const res = await fetch(NOTES_PATH, {
+      const res = await fetch(path, {
         method: 'PUT',
         headers: { accept: 'application/json', 'content-type': 'application/json' },
         body: JSON.stringify({ text: draft, rev: notes.rev }),

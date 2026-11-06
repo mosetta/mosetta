@@ -11,7 +11,7 @@ import { ProvideDiScope, useChildEntries, useChildren, useDi, useDiScope, useIsP
 import { BlockScope, DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { Mosaic } from '@mosetta/ui';
 import type { ContentKind } from '@mosetta/content';
-import { ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { TooltipHost } from '../content/tooltips';
 import '../content/workbenchScale.css';
 import './workbench.css';
@@ -433,9 +433,10 @@ function Shell() {
   const [onboarding, setOnboarding] = useState(readOnboarding);
   useEffect(() => {
     // taken at most once, whatever runs this twice: the task is gone from the site once taken
-    if (!project.described || !project.assistant || !new URLSearchParams(window.location.search).has(ONBOARDING_PARAM)) return;
+    const taking = project.capabilities.onboarding;
+    if (!project.described || !project.assistant || !taking || !new URLSearchParams(window.location.search).has(ONBOARDING_PARAM)) return;
     window.history.replaceState(window.history.state, '', withoutOnboardingParam(window.location.href));
-    void takeOnboarding().then((taken) => {
+    void takeOnboarding(taking).then((taken) => {
       if (!taken) return;
       const line = { from: taken.from, model: taken.model };
       writeOnboarding(line);
@@ -444,7 +445,7 @@ function Shell() {
       writeFlag(ASSISTANT_OPEN_KEY, true);
       setStarter(taken.task);
     });
-  }, [project.described, project.assistant]);
+  }, [project.described, project.assistant, project.capabilities.onboarding]);
   const dismissOnboarding = useCallback((): void => {
     writeOnboarding(null);
     setOnboarding(null);
@@ -453,6 +454,10 @@ function Shell() {
   const domainHref = project.platformOrigin && site ? `${project.platformOrigin}/sites/${encodeURIComponent(site)}/domain` : null;
   // ⌘J / Ctrl+J opens and closes it wherever the focus is
   const hasAssistant = project.assistant;
+  // where the host answers for the assistant and what it uses — only what it declares
+  const { assistant: assistantPath, conversations, transcribe } = project.capabilities;
+  const assistantHost = useMemo(() => (assistantPath ? { assistant: assistantPath, conversations: conversations ?? null, transcribe: transcribe ?? null } : null),
+    [assistantPath, conversations, transcribe]);
   useEffect(() => {
     if (!hasAssistant) return undefined;
     const onKey = (e: KeyboardEvent): void => {
@@ -492,12 +497,12 @@ function Shell() {
               </div>
             ) : null}
             {/* an island over the page: over the tree in the editor, at the bottom elsewhere */}
-            {project.assistant && assistantOpen ? <AssistantPanel placement={editor ? 'tree' : 'bottom'}
-                                                                  transcription={project.transcription}
-                                                                  onClose={closeAssistant}
-                                                                  onWorking={setAssistantWorking}
-                                                                  starter={starter}
-                                                                  onboarding={onboarding ? { ...onboarding, domainHref, onDismiss: dismissOnboarding } : null} /> : null}
+            {assistantHost && assistantOpen ? <AssistantPanel placement={editor ? 'tree' : 'bottom'}
+                                                              host={assistantHost}
+                                                              onClose={closeAssistant}
+                                                              onWorking={setAssistantWorking}
+                                                              starter={starter}
+                                                              onboarding={onboarding ? { ...onboarding, domainHref, onDismiss: dismissOnboarding } : null} /> : null}
           </main>
         </ProvideDiScope>
       </div>

@@ -2,11 +2,10 @@
 // palette's own page, a toggle beside its name. The project's owner turns one off — its blocks leave
 // every page of the site at once, published or previewed, and the editor stops offering them; the
 // pages keep them, marked, until it is on again. Everyone who edits sees whether it is on; only an
-// owner switches; the base palette stays on. The platform answers at /__mosetta__/distributions —
-// it holds the switch and checks who may turn it; a dev server has none: no toggle shows.
+// owner switches; the base palette stays on. The host answers where it declares `palettes` — it
+// holds the switch and checks who may turn it; a host that declares none (a dev server): no toggle.
 import { useCallback, useEffect, useState } from 'react';
-
-export const DISTRIBUTIONS_PATH = '/__mosetta__/distributions';
+import { useHostCapability } from '../workbench/projectInfo';
 
 interface ISwitchable {
   readonly namespace: string;
@@ -22,12 +21,14 @@ export interface IPalettesSwitch {
   readonly owner: boolean;
 }
 
-/** the switches, asked once — null where the platform has none */
+/** the switches, asked once — null where the host keeps none */
 export function usePalettesSwitch(): { switches: IPalettesSwitch | null; set: (namespace: string, on: boolean) => Promise<string | null> } {
+  const path = useHostCapability('palettes');
   const [switches, setSwitches] = useState<IPalettesSwitch | null>(null);
   useEffect(() => {
+    if (!path) return undefined;
     let alive = true;
-    fetch(DISTRIBUTIONS_PATH, { headers: { accept: 'application/json' } })
+    fetch(path, { headers: { accept: 'application/json' } })
       .then(async (res) => {
         const body = (await res.json().catch(() => null)) as IPalettesSwitch | null;
         if (alive && res.ok && body && Array.isArray(body.distributions)) setSwitches(body);
@@ -36,12 +37,12 @@ export function usePalettesSwitch(): { switches: IPalettesSwitch | null; set: (n
     return () => {
       alive = false;
     };
-  }, []);
+  }, [path]);
   const set = useCallback(async (namespace: string, on: boolean): Promise<string | null> => {
-    if (!switches) return 'the platform switches no tile palettes here';
+    if (!switches || !path) return 'this host switches no tile palettes';
     const disabled = on ? switches.disabled.filter((n) => n !== namespace) : [...switches.disabled, namespace];
     try {
-      const res = await fetch(DISTRIBUTIONS_PATH, {
+      const res = await fetch(path, {
         method: 'PUT',
         headers: { accept: 'application/json', 'content-type': 'application/json' },
         body: JSON.stringify({ disabled }),
@@ -54,7 +55,7 @@ export function usePalettesSwitch(): { switches: IPalettesSwitch | null; set: (n
     } catch {
       return 'the platform could not be reached';
     }
-  }, [switches]);
+  }, [path, switches]);
   return { switches, set };
 }
 
