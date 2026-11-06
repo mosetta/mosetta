@@ -24,7 +24,7 @@ import type { TLatestOf } from './blockVariants';
 import { STAGE_WIDTH, useScaledStage, useSeen } from './scaledStage';
 import { BlockPage } from './blockPage';
 import { catalogVersions } from './catalogVersions';
-import { PaletteSwitch, TurnedOff, usePalettesSwitch } from './palettesSwitch';
+import { PaletteToggle, usePalettesSwitch } from './palettesSwitch';
 import './distributions.css';
 
 const NO_ENTRIES: readonly ICatalogEntry[] = [];
@@ -86,12 +86,13 @@ function SourceLink({ href }: { href: string }) {
   );
 }
 
-function DistributionCard({ distribution, blocks, drafts, onOpen }: { distribution: IDistributionEntry; blocks: number; drafts: number; onOpen: () => void }) {
+function DistributionCard({ distribution, blocks, drafts, off, onOpen }: { distribution: IDistributionEntry; blocks: number; drafts: number; off: boolean; onOpen: () => void }) {
   return (
     <button type="button"
-            className="distributions__card"
+            className={`distributions__card${off ? ' distributions__card--off' : ''}`}
             data-test-id="distribution-card"
             data-distribution={distribution.namespace}
+            data-off={off || undefined}
             onClick={onOpen}>
       <span className="distributions__cover">
         {distribution.coverUrl ? <img src={distribution.coverUrl}
@@ -105,6 +106,7 @@ function DistributionCard({ distribution, blocks, drafts, onOpen }: { distributi
                                        alt=""
                                        draggable={false} /> : null}
           <span className="distributions__title">{distribution.title}</span>
+          {off ? <span className="distributions__off-badge">Off for this site</span> : null}
         </span>
         {distribution.description ? <span className="distributions__description">{distribution.description}</span> : null}
         <span className="distributions__meta">
@@ -180,9 +182,11 @@ function Distributions() {
   // the blocks a preview names, at the versions the site serves
   const latest = useMemo(() => latestIn(components.map((c) => c.id)), [components]);
   const latestOf = (d: IDistributionEntry) => compareVersions(d.version, versions.latest(d.namespace) ?? d.version) === 0;
-  // a disconnected distribution is not this site's any more: no card
+  // every palette the site may take — those turned off after, dimmed: opened, one is turned on again
+  const isOff = (d: IDistributionEntry) => disabled.includes(d.namespace);
   const distributions = every
-    .filter((d) => !d.internal && !disabled.includes(d.namespace) && latestOf(d) && blocksOf(components, d).length > 0);
+    .filter((d) => !d.internal && latestOf(d) && blocksOf(components, d).length > 0)
+    .sort((a, b) => Number(isOff(a)) - Number(isOff(b)));
   const libraryRootOf = (d: IDistributionEntry) => components.find((c) => c.isRoot
     && c.reference.namespace === d.namespace && c.reference.version === d.version)?.id;
 
@@ -270,7 +274,17 @@ function Distributions() {
                 </details>
               ) : null}
             </div>
+            {switches ? <PaletteToggle namespace={shown.namespace}
+                                       title={shown.title}
+                                       switches={switches}
+                                       onSet={setSwitch} /> : null}
           </div>
+          {isOff(shown) ? (
+            <p className="distributions__off-note"
+               data-test-id="distribution-off-note">
+              Off for this site: its blocks show on no page, and the editor does not offer them.
+            </p>
+          ) : null}
         </div>
         {draft ? (
           <DraftVersion palette={shown.namespace}
@@ -298,21 +312,14 @@ function Distributions() {
       </div>
       <div className="distributions__cards">
         {distributions.map((d) => (
-          <div key={d.id}
-               className="distributions__cell">
-            <DistributionCard distribution={d}
-                              blocks={blocksOf(components, d).length}
-                              drafts={draftsOf(d.namespace).length}
-                              onOpen={() => open({ distribution: d.namespace, block: null })} />
-            {switches ? <PaletteSwitch namespace={d.namespace}
-                                       title={d.title}
-                                       switches={switches}
-                                       onSet={setSwitch} /> : null}
-          </div>
+          <DistributionCard key={d.id}
+                            distribution={d}
+                            blocks={blocksOf(components, d).length}
+                            drafts={draftsOf(d.namespace).length}
+                            off={isOff(d)}
+                            onOpen={() => open({ distribution: d.namespace, block: null })} />
         ))}
       </div>
-      {switches ? <TurnedOff switches={switches}
-                             onSet={setSwitch} /> : null}
     </div>
   );
 }

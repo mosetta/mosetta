@@ -303,34 +303,137 @@
   text-decoration: none;
 }
 
-/* turning a palette off and on — an owner's; a cell holds the card and its switch */
-.distributions__cell {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+/* a palette turned off for this site: its card dimmed, said so; its page says what that means */
+.distributions__card--off {
+  opacity: 0.6;
+}
+
+.distributions__card--off:hover {
+  opacity: 1;
+}
+
+.distributions__off-badge {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #52525b;
+  background: #f4f4f5;
+}
+
+.distributions__off-note {
+  margin: 14px 0 0;
+  padding: 8px 12px;
+  border: 1px dashed #d4d4d8;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #52525b;
+}
+
+/* on or off for this site: a toggle on the right of the palette's header */
+.distributions__header-main > div:not(.palette-toggle) {
+  flex: 1;
   min-width: 0;
 }
 
-.distributions__switch {
+.palette-toggle {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 0 4px;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 300px;
+  margin-left: auto;
 }
 
-.distributions__switch--frozen {
+.palette-toggle--frozen {
   pointer-events: none;
   opacity: 0.6;
 }
 
-.distributions__switch-note {
-  font-size: 12px;
-  color: #71717a;
+.palette-toggle__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
-.distributions__switch-button {
-  padding: 3px 10px;
+.palette-toggle__state {
+  font-size: 13px;
+  color: #52525b;
+}
+
+.palette-toggle__switch {
+  position: relative;
+  width: 40px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: #d4d4d8;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.palette-toggle__switch[aria-checked="true"] {
+  background: #16a34a;
+}
+
+.palette-toggle__switch:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.palette-toggle__switch:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.palette-toggle__knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 25%);
+  transition: transform 0.15s ease;
+}
+
+.palette-toggle__switch[aria-checked="true"] .palette-toggle__knob {
+  transform: translateX(18px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .palette-toggle__switch,
+  .palette-toggle__knob {
+    transition: none;
+  }
+}
+
+.palette-toggle__ask {
+  padding: 10px 12px;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fef2f2;
+}
+
+.palette-toggle__words {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #7f1d1d;
+}
+
+.palette-toggle__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.palette-toggle__button {
+  padding: 4px 10px;
   border: 1px solid #e4e4e7;
   border-radius: 6px;
   font: inherit;
@@ -340,57 +443,13 @@
   cursor: pointer;
 }
 
-.distributions__switch-button--quiet {
-  border-color: transparent;
-  color: #71717a;
-  background: transparent;
+.palette-toggle__button--danger {
+  border-color: #dc2626;
+  color: #ffffff;
+  background: #dc2626;
 }
 
-.distributions__switch-button--quiet:hover,
-.distributions__switch-button--quiet:focus-visible {
-  color: inherit;
-  text-decoration: underline;
-}
-
-.distributions__switch-button--danger {
-  border-color: #fca5a5;
-  color: #b91c1c;
-}
-
-.distributions__switch-failure {
-  flex-basis: 100%;
+.palette-toggle__failure {
   font-size: 12px;
   color: #b91c1c;
-}
-
-.distributions__off {
-  margin-top: 32px;
-}
-
-.distributions__off-title {
-  margin: 0 0 4px;
-  font-size: 16px;
-}
-
-.distributions__off-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 12px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.distributions__off-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  max-width: 520px;
-  padding: 8px 12px;
-  border: 1px dashed #d4d4d8;
-  border-radius: 10px;
-}
-
-.distributions__off-item > span:first-child {
-  flex: 1;
 }

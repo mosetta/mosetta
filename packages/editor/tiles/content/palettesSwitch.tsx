@@ -1,8 +1,9 @@
-// CONNECTING AND DISCONNECTING the platform's tile palettes, in the workbench (ADR-0059): the
-// project's owner turns one off — its blocks leave every page of the site at once, published or
-// previewed, and the editor stops offering them; the pages keep them, marked, until it is on again.
-// Everyone who edits sees which are on; only an owner switches. The base palette stays on. The
-// platform answers at /__mosetta__/distributions; a dev server switches nothing — no switches show.
+// CONNECTING AND DISCONNECTING the platform's tile palettes, in the workbench (ADR-0059): on a
+// palette's own page, a toggle beside its name. The project's owner turns one off — its blocks leave
+// every page of the site at once, published or previewed, and the editor stops offering them; the
+// pages keep them, marked, until it is on again. Everyone who edits sees whether it is on; only an
+// owner switches; the base palette stays on. The platform answers at /__mosetta__/distributions —
+// it holds the switch and checks who may turn it; a dev server has none: no toggle shows.
 import { useCallback, useEffect, useState } from 'react';
 
 export const DISTRIBUTIONS_PATH = '/__mosetta__/distributions';
@@ -57,94 +58,77 @@ export function usePalettesSwitch(): { switches: IPalettesSwitch | null; set: (n
   return { switches, set };
 }
 
-/** the switch under a connected palette's card — an owner's; the base palette's says it stays */
-export function PaletteSwitch({ namespace, title, switches, onSet }: { namespace: string; title: string; switches: IPalettesSwitch; onSet: (namespace: string, on: boolean) => Promise<string | null> }) {
+/**
+ * The toggle beside a palette's name: on or off for this site. An owner turns it — off only after
+ * saying what that does; the base palette's stays on; anyone else sees it and cannot turn it.
+ * Nothing for a palette the platform does not switch (a project's own).
+ */
+export function PaletteToggle({ namespace, title, switches, onSet }: { namespace: string; title: string; switches: IPalettesSwitch; onSet: (namespace: string, on: boolean) => Promise<string | null> }) {
   const [asking, setAsking] = useState(false);
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const known = switches.distributions.find((d) => d.namespace === namespace);
-  // a project's own palette, or one the platform does not list: nothing to switch
-  if (!known || !switches.owner) return null;
-  if (known.base) return <span className="distributions__switch-note">Always on — the other palettes are built on it</span>;
-  const turnOff = async () => {
+  if (!known) return null;
+  const on = !switches.disabled.includes(namespace);
+  const locked = known.base || !switches.owner;
+  const why = known.base
+    ? 'Always on — the other palettes are built on it'
+    : !switches.owner ? 'Only an owner of the project turns it on or off' : on ? `Turn ${title} off for this site` : `Turn ${title} on for this site`;
+  const turn = async (next: boolean) => {
     setWorking(true);
-    setFailure(await onSet(namespace, false));
-    setWorking(false);
+    setFailure(null);
+    const failed = await onSet(namespace, next);
+    // done: the page reloads with the new switch; failed: it thaws and says why
+    if (failed) {
+      setFailure(failed);
+      setWorking(false);
+      setAsking(false);
+    }
   };
   return (
-    <span className={`distributions__switch${working ? ' distributions__switch--frozen' : ''}`}
-          data-test-id="distribution-switch"
-          data-distribution={namespace}
-          aria-busy={working || undefined}>
-      {asking ? (
-        <>
-          <span className="distributions__switch-note">
-            {`Turning ${title} off takes its blocks off every page of this site at once. The pages keep them, marked, until it is on again.`}
-          </span>
-          <button type="button"
-                  className="distributions__switch-button distributions__switch-button--danger"
-                  data-test-id="distribution-switch-off"
-                  disabled={working}
-                  onClick={() => void turnOff()}>
-            {working ? 'Turning off…' : 'Turn off'}
-          </button>
-          <button type="button"
-                  className="distributions__switch-button"
-                  disabled={working}
-                  onClick={() => setAsking(false)}>
-            Keep
-          </button>
-        </>
-      ) : (
+    <div className={`palette-toggle${working ? ' palette-toggle--frozen' : ''}`}
+         data-test-id="palette-toggle"
+         data-distribution={namespace}
+         data-on={on || undefined}
+         aria-busy={working || undefined}>
+      <div className="palette-toggle__row">
+        <span className="palette-toggle__state">{on ? 'On for this site' : 'Off for this site'}</span>
         <button type="button"
-                className="distributions__switch-button distributions__switch-button--quiet"
-                data-test-id="distribution-switch-ask"
-                onClick={() => setAsking(true)}>
-          Turn off for this site
+                role="switch"
+                aria-checked={on}
+                aria-label={why}
+                data-tooltip={why}
+                data-test-id="palette-toggle-switch"
+                className="palette-toggle__switch"
+                disabled={locked || working}
+                onClick={() => (on ? setAsking(true) : void turn(true))}>
+          <span className="palette-toggle__knob" />
         </button>
-      )}
-      {failure ? <span className="distributions__switch-failure">{failure}</span> : null}
-    </span>
-  );
-}
-
-/** the palettes this site turned off — each turned on again by an owner */
-export function TurnedOff({ switches, onSet }: { switches: IPalettesSwitch; onSet: (namespace: string, on: boolean) => Promise<string | null> }) {
-  const [working, setWorking] = useState<string | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const off = switches.distributions.filter((d) => switches.disabled.includes(d.namespace));
-  if (!off.length) return null;
-  const turnOn = async (namespace: string) => {
-    setWorking(namespace);
-    setFailure(await onSet(namespace, true));
-    setWorking(null);
-  };
-  return (
-    <section className={`distributions__off${working ? ' distributions__switch--frozen' : ''}`}
-             data-test-id="distributions-off"
-             aria-busy={working ? true : undefined}>
-      <h2 className="distributions__off-title">Turned off for this site</h2>
-      <p className="distributions__lead">Their blocks show on no page, and the editor does not offer them.</p>
-      <ul className="distributions__off-list">
-        {off.map((d) => (
-          <li key={d.namespace}
-              className="distributions__off-item"
-              data-test-id="distribution-off"
-              data-distribution={d.namespace}>
-            <span>{d.title}</span>
-            {switches.owner ? (
-              <button type="button"
-                      className="distributions__switch-button"
-                      data-test-id="distribution-switch-on"
-                      disabled={working !== null}
-                      onClick={() => void turnOn(d.namespace)}>
-                {working === d.namespace ? 'Turning on…' : 'Turn on'}
-              </button>
-            ) : <span className="distributions__switch-note">an owner of the project turns it on</span>}
-          </li>
-        ))}
-      </ul>
-      {failure ? <span className="distributions__switch-failure">{failure}</span> : null}
-    </section>
+      </div>
+      {asking && on ? (
+        <div className="palette-toggle__ask"
+             data-test-id="palette-toggle-ask">
+          <p className="palette-toggle__words">
+            {`Turning ${title} off takes its blocks off every page of this site at once, and the editor stops offering them. The pages keep them, marked, until it is on again.`}
+          </p>
+          <div className="palette-toggle__actions">
+            <button type="button"
+                    className="palette-toggle__button"
+                    disabled={working}
+                    onClick={() => setAsking(false)}>
+              Keep it on
+            </button>
+            <button type="button"
+                    className="palette-toggle__button palette-toggle__button--danger"
+                    data-test-id="palette-toggle-off"
+                    disabled={working}
+                    onClick={() => void turn(false)}>
+              {working ? 'Turning off…' : 'Turn off'}
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {failure ? <span className="palette-toggle__failure">{failure}</span> : null}
+    </div>
   );
 }
