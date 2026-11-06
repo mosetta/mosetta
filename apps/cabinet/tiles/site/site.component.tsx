@@ -8,7 +8,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { defineComponentSide, Link, useRouteParam } from '@mosetta/react';
-import { DistributionSettings, DomainSettings, ICONS, settingsPath, SignIn, SiteFace, STATUS_LABEL, TopBar, useAccount } from '../projects/cabinet';
+import { DomainSettings, ICONS, settingsPath, SignIn, SiteFace, STATUS_LABEL, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount, IDistribution, IProject } from '../projects/cabinet';
 import { SecretsSettings } from './secrets';
 import '../projects/projects.styles.css';
@@ -20,15 +20,9 @@ interface ITab {
   render(): ReactNode;
 }
 
-function tabsOf(site: IProject, distributions: readonly IDistribution[], onAccount: (account: IAccount) => void): ITab[] {
+// the site's tile palettes are switched where its blocks are seen — the workbench's Tile palettes
+function tabsOf(site: IProject, distributions: readonly IDistribution[]): ITab[] {
   return [
-    ...(site.role === 'owner' && site.mode === 'shared' && distributions.length ? [{
-      id: 'palettes',
-      title: 'Tile palettes',
-      render: () => <DistributionSettings site={site}
-                                          distributions={distributions}
-                                          onAccount={onAccount} />,
-    }] : []),
     ...(site.secrets ? [{
       id: 'secrets',
       title: 'Secrets',
@@ -121,7 +115,7 @@ function IconSettings({ site, onAccount }: { site: IProject; onAccount: (account
 
 function SiteSettings({ site, account, onAccount }: { site: IProject; account: IAccount; onAccount: (account: IAccount) => void }) {
   const asked = useRouteParam('tab');
-  const tabs = tabsOf(site, account.distributions ?? [], onAccount);
+  const tabs = tabsOf(site, account.distributions ?? []);
   // a tab the address names, or the first there is
   const tab = tabs.find((candidate) => candidate.id === asked) ?? tabs[0];
   const live = site.status === 'active';

@@ -24,6 +24,7 @@ import type { TLatestOf } from './blockVariants';
 import { STAGE_WIDTH, useScaledStage, useSeen } from './scaledStage';
 import { BlockPage } from './blockPage';
 import { catalogVersions } from './catalogVersions';
+import { PaletteSwitch, TurnedOff, usePalettesSwitch } from './palettesSwitch';
 import './distributions.css';
 
 const NO_ENTRIES: readonly ICatalogEntry[] = [];
@@ -170,6 +171,8 @@ function Distributions() {
   const draftsOf = (namespace: string) => palettes.find((p) => p.palette === namespace)?.drafts ?? [];
   const [opened, open] = useOpened();
   const disabled = useDisabledDistributions();
+  // which are on, and an owner's switches (the platform's palettes only)
+  const { switches, set: setSwitch } = usePalettesSwitch();
   const components: readonly ICatalogEntry[] = catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.components : NO_ENTRIES;
   const every: readonly IDistributionEntry[] = catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.distributions ?? NO_DISTRIBUTIONS : NO_DISTRIBUTIONS;
   // every version deployed stays in the catalog (ADR-0061): a card per distribution, at its latest
@@ -295,13 +298,21 @@ function Distributions() {
       </div>
       <div className="distributions__cards">
         {distributions.map((d) => (
-          <DistributionCard key={d.id}
-                            distribution={d}
-                            blocks={blocksOf(components, d).length}
-                            drafts={draftsOf(d.namespace).length}
-                            onOpen={() => open({ distribution: d.namespace, block: null })} />
+          <div key={d.id}
+               className="distributions__cell">
+            <DistributionCard distribution={d}
+                              blocks={blocksOf(components, d).length}
+                              drafts={draftsOf(d.namespace).length}
+                              onOpen={() => open({ distribution: d.namespace, block: null })} />
+            {switches ? <PaletteSwitch namespace={d.namespace}
+                                       title={d.title}
+                                       switches={switches}
+                                       onSet={setSwitch} /> : null}
+          </div>
         ))}
       </div>
+      {switches ? <TurnedOff switches={switches}
+                             onSet={setSwitch} /> : null}
     </div>
   );
 }

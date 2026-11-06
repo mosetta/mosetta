@@ -302,3 +302,95 @@
   color: #854f0b;
   text-decoration: none;
 }
+
+/* turning a palette off and on — an owner's; a cell holds the card and its switch */
+.distributions__cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.distributions__switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+}
+
+.distributions__switch--frozen {
+  pointer-events: none;
+  opacity: 0.6;
+}
+
+.distributions__switch-note {
+  font-size: 12px;
+  color: #71717a;
+}
+
+.distributions__switch-button {
+  padding: 3px 10px;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.distributions__switch-button--quiet {
+  border-color: transparent;
+  color: #71717a;
+  background: transparent;
+}
+
+.distributions__switch-button--quiet:hover,
+.distributions__switch-button--quiet:focus-visible {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.distributions__switch-button--danger {
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
+.distributions__switch-failure {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: #b91c1c;
+}
+
+.distributions__off {
+  margin-top: 32px;
+}
+
+.distributions__off-title {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.distributions__off-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.distributions__off-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 520px;
+  padding: 8px 12px;
+  border: 1px dashed #d4d4d8;
+  border-radius: 10px;
+}
+
+.distributions__off-item > span:first-child {
+  flex: 1;
+}

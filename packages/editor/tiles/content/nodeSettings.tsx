@@ -43,6 +43,7 @@ import { noticesOf } from './editingNotices';
 import type { IPrefabPart } from './prefabParts';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
 import { announceProjectIcon } from '../workbench/projectInfo';
+import { basePathOf, DISTRIBUTIONS_SEGMENT } from '../workbench/workbenchAddress';
 import { useFeedThemeVariables } from './themeVariables';
 import { FORM_HOST_CLASS, INSPECTOR_TAB_ATTRIBUTE, tabOf } from '../canvas/settingsTabs';
 import { blockSchemas, nodeSettingsIssues } from '@mosetta/settings/check';
@@ -565,8 +566,8 @@ function DisconnectedNotice({ session, nodeId, title, readOnly, platformOrigin }
          data-test-id="settings-disconnected"
          data-disconnected={title}>
       <p className="settings__part-text">
-        <b>{title}</b> is disconnected from this project, so the site does not show this block — not
-        on the page, not in its previews. Delete it, or connect {title} again in the project’s settings.
+        <b>{title}</b> is turned off for this site, so the site does not show this block — not on the
+        page, not in its previews. Delete it, or turn {title} on again in Tile palettes.
       </p>
       <div className="settings__part-actions">
         {readOnly ? null : (
@@ -580,10 +581,8 @@ function DisconnectedNotice({ session, nodeId, title, readOnly, platformOrigin }
         {platformOrigin ? (
           <a className="settings__part-action"
              data-test-id="settings-disconnected-settings"
-             href={`${platformOrigin}/`}
-             target="_blank"
-             rel="noreferrer">
-            Project settings ↗
+             href={`${basePathOf(null, window.location.pathname)}/${DISTRIBUTIONS_SEGMENT}`}>
+            Tile palettes
           </a>
         ) : null}
       </div>
