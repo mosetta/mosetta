@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.59
+
+- Tile palettes are turned off and on right in Tile palettes, by the project's owner; a block of a palette turned off points there.
+
 ## 0.0.58
 
 - Tile palettes have an icon of their own in the sidebar, no longer the prefabs' cube.
