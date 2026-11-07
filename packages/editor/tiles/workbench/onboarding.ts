@@ -62,7 +62,7 @@ export function withoutOnboardingParam(href: string): string {
 export type TStepState = 'done' | 'active' | 'waiting' | 'stopped';
 
 export interface IOnboardingStep {
-  readonly id: 'read' | 'blocks' | 'pages' | 'compare' | 'yours';
+  readonly id: 'read' | 'choose' | 'blocks' | 'pages' | 'compare' | 'yours';
   readonly label: string;
   readonly state: TStepState;
 }
@@ -72,35 +72,53 @@ export interface IOnboardingStep {
 const WRITING = new Set(['edit_code', 'check_code', 'build_draft', 'release_code']);
 const BUILDING = new Set(['create_page', 'create_draft', 'edit_draft', 'save_draft', 'create_prefab', 'upload_media_from_url', 'media_upload_url']);
 
-const ORDER: readonly IOnboardingStep['id'][] = ['read', 'blocks', 'pages', 'compare', 'yours'];
+const ORDER: readonly IOnboardingStep['id'][] = ['read', 'choose', 'blocks', 'pages', 'compare', 'yours'];
+
+/** options shown that the person has not picked from yet — the next turn is theirs, a pick */
+export function waitingForPick(items: readonly TChatItem[]): boolean {
+  let waiting = false;
+  for (const item of items) {
+    if (item.kind === 'tool' && item.name === 'show_options' && item.status === 'ok') waiting = true;
+    else if (item.kind === 'user') waiting = false;
+  }
+  return waiting;
+}
 
 /**
  * Where the assistant is in moving the site in, from what the conversation shows — the furthest
  * step it has reached, read from its tools in order: a look at a page before anything was built is
- * reading the old site, after it is comparing.
+ * reading the old site, after it is comparing. A new site (none moved in) starts with options to
+ * pick a direction from; while they wait for a pick, picking is the step.
  */
 export function onboardingSteps(items: readonly TChatItem[], working: boolean, from: string | null): IOnboardingStep[] {
   const labels: Record<IOnboardingStep['id'], string> = {
     read: 'Reading your site',
+    choose: 'Picking a direction',
     blocks: 'Writing its blocks',
     pages: 'Building the pages',
     compare: from ? 'Comparing with your site' : 'Checking the look',
     yours: 'Your turn',
   };
-  const shown = ORDER.filter((id) => from || id !== 'read');
-  let reached = shown.indexOf(from ? 'read' : 'blocks');
+  const shown = ORDER.filter((id) => (from ? id !== 'choose' : id !== 'read'));
+  let reached = shown.indexOf(from ? 'read' : 'choose');
   let built = false;
-  for (const item of items) {
+  // a new site's options are drafts too: what was made for them is picking a direction, not building
+  const lastOptions = from ? -1 : items.findLastIndex((item) => item.kind === 'tool' && item.name === 'show_options');
+  for (const [at, item] of items.entries()) {
     if (item.kind !== 'tool') continue;
-    const id: IOnboardingStep['id'] | null = WRITING.has(item.name) ? 'blocks'
-      : BUILDING.has(item.name) ? 'pages'
-        : item.name === 'look_at_page' && built ? 'compare'
-          : null;
+    const id: IOnboardingStep['id'] | null = at <= lastOptions ? 'choose'
+      : WRITING.has(item.name) ? 'blocks'
+        : BUILDING.has(item.name) ? 'pages'
+          : item.name === 'look_at_page' && built ? 'compare'
+            : null;
     if (id === 'blocks' || id === 'pages') built = true;
     if (id) reached = Math.max(reached, shown.indexOf(id));
   }
   // the turn ended in an error: it stopped where it was, it did not finish
   const stopped = !working && items[items.length - 1]?.kind === 'error';
-  if (!working && items.length && !stopped) reached = shown.indexOf('yours');
+  // options waiting for the person's pick: picking is where it stands, not the end
+  const picking = !working && !from && waitingForPick(items);
+  if (!working && items.length && !stopped && !picking) reached = shown.indexOf('yours');
+  if (picking) reached = shown.indexOf('choose');
   return shown.map((id, i) => ({ id, label: labels[id], state: i < reached ? 'done' : i === reached ? (stopped ? 'stopped' : 'active') : 'waiting' }));
 }

@@ -3,15 +3,17 @@
 // screenshots it took, the pictures it copied in. What to show is read off the conversation
 // (assistantStage.ts); the stage follows the newest, and a scene the person picks stays until the
 // next turn begins. A page shown again after a change fades in once loaded — never a blank frame.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { lookOpenHref, previewOpenHref } from '@mosetta/content/preview';
 import { PREFAB_CANVAS_PATTERN } from '@mosetta/content';
-import type { IChatState } from './assistantChat';
+import { pickMessage } from './assistantChat';
+import type { IChatState, IStepOption } from './assistantChat';
 import { scenesOf, stageOf } from './assistantStage';
-import type { IStage, IStageCode, IStagePage, TSceneKind } from './assistantStage';
+import type { IStage, IStageCode, IStageOptions, IStagePage, TSceneKind } from './assistantStage';
 import type { IOpenDoc } from './workbenchAddress';
 
 const SCENE_LABEL: Record<TSceneKind, string> = {
+  options: 'Options',
   page: 'Page',
   code: 'Code',
   look: 'Screenshots',
@@ -81,6 +83,87 @@ function usePattern(contentId: string, page: IStagePage | null): string | null |
     };
   }, [contentId, kind, name, draftId, edits]);
   return page ? pattern : null;
+}
+
+// an option is seen as a desktop would show it, shrunk to its card
+const DESKTOP_WIDTH = 1280;
+const DESKTOP_HEIGHT = 900;
+
+/** a page at a desktop's width, scaled down to the box it is given */
+function ScaledFrame({ src, title }: { src: string; title: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(0.25);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    const at = box.current;
+    if (!at || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(([entry]) => setScale(entry.contentRect.width / DESKTOP_WIDTH));
+    observer.observe(at);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div ref={box}
+         className="stage__scaled"
+         style={{ height: `${Math.round(DESKTOP_HEIGHT * scale)}px` }}>
+      <iframe className={`stage__scaled-frame${loaded ? ' stage__frame--shown' : ''}`}
+              title={title}
+              src={src}
+              loading="lazy"
+              tabIndex={-1}
+              style={{ width: `${DESKTOP_WIDTH}px`, height: `${DESKTOP_HEIGHT}px`, transform: `scale(${scale})` }}
+              onLoad={() => setLoaded(true)} />
+      {loaded ? null : <div className="stage__loading"><span className="assistant__spinner" /></div>}
+    </div>
+  );
+}
+
+/** one option: a look at its draft, what sets it apart, the button that picks it */
+function OptionCard({ option, at, contentId, state, onPick }: { option: IStepOption; at: number; contentId: string; state: 'open' | 'picked' | 'passed' | 'busy'; onPick: () => void }) {
+  const page = useMemo(() => ({ kind: option.doc.kind, name: option.doc.name, draftId: option.doc.draftId, edits: 0 }), [option.doc]);
+  const pattern = usePattern(contentId, page);
+  const entity = option.doc.kind === 'prefabs' ? `prefab.${option.doc.name}` : option.doc.name;
+  return (
+    <article className={`stage__option stage__option--${state}`}
+             data-test-id="assistant-option"
+             data-state={state}>
+      {typeof pattern === 'string' ? <ScaledFrame src={previewOpenHref(`${entity}.${option.doc.draftId}`, pattern)}
+                                                  title={option.label} />
+        : <div className="stage__scaled stage__scaled--empty">{pattern === null ? 'Cannot be shown here' : <span className="assistant__spinner" />}</div>}
+      <div className="stage__option-words">
+        <span className="stage__option-label">
+          <span className="stage__option-number">{at + 1}</span>
+          {option.label}
+        </span>
+        {option.note ? <span className="stage__option-note">{option.note}</span> : null}
+      </div>
+      {state === 'picked' ? <span className="stage__option-picked">Picked</span> : (
+        <button type="button"
+                className="stage__option-pick"
+                data-test-id="assistant-option-pick"
+                disabled={state !== 'open'}
+                onClick={onPick}>Take this one</button>
+      )}
+    </article>
+  );
+}
+
+function OptionsScene({ options, contentId, working, onPick }: { options: IStageOptions; contentId: string; working: boolean; onPick: (text: string) => void }) {
+  return (
+    <div className="stage__options"
+         data-test-id="assistant-stage-options">
+      <h2 className="stage__options-question">{options.question}</h2>
+      <div className="stage__options-grid">
+        {options.items.map((option, at) => (
+          <OptionCard key={`${option.doc.name}.${option.doc.draftId}`}
+                      option={option}
+                      at={at}
+                      contentId={contentId}
+                      state={options.picked === at ? 'picked' : options.picked !== null ? 'passed' : working ? 'busy' : 'open'}
+                      onPick={() => onPick(pickMessage(at, option.label))} />
+        ))}
+      </div>
+    </div>
+  );
 }
 
 /** an address as a person reads it in a bar: a route with its parameters left as they are */
@@ -195,9 +278,11 @@ export interface IAssistantStageProps {
   readonly contentId: string;
   /** a draft or a page opened in the editor */
   readonly onOpen: (doc: IOpenDoc) => void;
+  /** the person's pick of an option, sent as their message */
+  readonly onPick: (text: string) => void;
 }
 
-export function AssistantStage({ chat, working, contentId, onOpen }: IAssistantStageProps) {
+export function AssistantStage({ chat, working, contentId, onOpen, onPick }: IAssistantStageProps) {
   const stage = useMemo(() => stageOf(chat.items, chat.live ?? null), [chat.items, chat.live]);
   const scenes = scenesOf(stage);
   const [picked, setPicked] = useState<TSceneKind | null>(null);
@@ -232,24 +317,28 @@ export function AssistantStage({ chat, working, contentId, onOpen }: IAssistantS
         ) : null}
       </div>
       <div className="stage__body">
-        {shown === 'page' && stage.page ? <PageScene page={stage.page}
-                                                     pattern={pattern}
-                                                     onOpen={onOpen} />
-          : shown === 'code' && stage.code ? <CodeScene code={stage.code}
-                                                        pattern={pattern ?? null} />
-            : shown === 'look' ? <LookScene stage={stage} />
-              : shown === 'pictures' ? <PicturesScene stage={stage} />
-                : (
-                  <div className="stage__browser">
-                    <div className="stage__bar">
-                      <span className="stage__address">/</span>
-                      <span className="stage__badge stage__badge--live">published</span>
+        {shown === 'options' && stage.options ? <OptionsScene options={stage.options}
+                                                              contentId={contentId}
+                                                              working={working}
+                                                              onPick={onPick} />
+          : shown === 'page' && stage.page ? <PageScene page={stage.page}
+                                                        pattern={pattern}
+                                                        onOpen={onOpen} />
+            : shown === 'code' && stage.code ? <CodeScene code={stage.code}
+                                                          pattern={pattern ?? null} />
+              : shown === 'look' ? <LookScene stage={stage} />
+                : shown === 'pictures' ? <PicturesScene stage={stage} />
+                  : (
+                    <div className="stage__browser">
+                      <div className="stage__bar">
+                        <span className="stage__address">/</span>
+                        <span className="stage__badge stage__badge--live">published</span>
+                      </div>
+                      <Frame src="/"
+                             version={0}
+                             title="The site's home page" />
                     </div>
-                    <Frame src="/"
-                           version={0}
-                           title="The site's home page" />
-                  </div>
-                )}
+                  )}
       </div>
     </section>
   );

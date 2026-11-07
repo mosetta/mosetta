@@ -1,6 +1,6 @@
 // The workbench's line of steps while the assistant moves a site in: read, build, look, then yours.
 import { describe, expect, it } from 'vitest';
-import { onboardingSteps, withoutOnboardingParam } from '../../editor/tiles/workbench/onboarding';
+import { onboardingSteps, waitingForPick, withoutOnboardingParam } from '../../editor/tiles/workbench/onboarding';
 import type { TChatItem } from '../../editor/tiles/workbench/assistantChat';
 
 const tool = (name: string, status: 'running' | 'ok' | 'failed' = 'ok'): TChatItem => ({ kind: 'tool', id: name, name, summary: name, status });
@@ -31,8 +31,14 @@ describe('moving a site in, step by step', () => {
       .toEqual(['read:done', 'blocks:stopped', 'pages:waiting', 'compare:waiting', 'yours:waiting']);
   });
 
-  it('a site that is only described has nothing to read', () => {
-    expect(states([user], true, null)).toEqual(['blocks:active', 'pages:waiting', 'compare:waiting', 'yours:waiting']);
+  it('a site that is only described has nothing to read: it starts with options to pick a direction from', () => {
+    expect(states([user], true, null)).toEqual(['choose:active', 'blocks:waiting', 'pages:waiting', 'compare:waiting', 'yours:waiting']);
+    const shown = [user, tool('create_draft'), tool('create_draft'), tool('show_options'), { kind: 'assistant', text: 'Pick one.' } as TChatItem];
+    expect(states(shown, false, null), 'options shown: the pick is the person\'s, not the end').toEqual(['choose:active', 'blocks:waiting', 'pages:waiting', 'compare:waiting', 'yours:waiting']);
+    expect(waitingForPick(shown)).toBe(true);
+    const picked = [...shown, { kind: 'user', text: 'I pick option 2: Bold' } as TChatItem, tool('edit_code', 'running')];
+    expect(waitingForPick(picked)).toBe(false);
+    expect(states(picked, true, null)).toEqual(['choose:done', 'blocks:active', 'pages:waiting', 'compare:waiting', 'yours:waiting']);
   });
 
   it('the address loses its ask, nothing else', () => {

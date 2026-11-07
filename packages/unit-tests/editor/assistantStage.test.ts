@@ -2,7 +2,7 @@
 // landed on it), the code it writes and the draft build of it, the screenshots, the pictures it
 // copied in — and which of them the newest step belongs to.
 import { describe, expect, it } from 'vitest';
-import { chatReduce, EMPTY_CHAT, withUserMessage } from '../../editor/tiles/workbench/assistantChat';
+import { chatReduce, EMPTY_CHAT, pickMessage, withUserMessage } from '../../editor/tiles/workbench/assistantChat';
 import type { IChatState, TChatEvent } from '../../editor/tiles/workbench/assistantChat';
 import { scenesOf, stageOf } from '../../editor/tiles/workbench/assistantStage';
 
@@ -80,5 +80,32 @@ describe('the assistant\'s stage', () => {
     expect(stage.pictures).toEqual(['https://cdn/media/p1.png', 'https://cdn/media/p2.png']);
     expect(stage.latest).toBe('pictures');
     expect(scenesOf(stage)).toEqual(['look', 'pictures']);
+  });
+
+  it('options: shown side by side, the newest scene; the person\'s pick marks one', () => {
+    let chat = run([
+      { type: 'tool', id: 'o', name: 'show_options', args: { question: 'Which first screen?', options: [
+        { label: 'Calm', note: 'light, lots of air', name: 'home', draftId: 'd-calm-1' },
+        { label: 'Bold', name: 'home', draftId: 'd-bold-1' },
+        { label: 'broken' },
+      ] } },
+      { type: 'tool_result', id: 'o', name: 'show_options', ok: true, text: 'shown' },
+      { type: 'text', delta: 'Calm is airy, Bold is loud — pick one.' },
+    ]);
+    let stage = stageOf(chat.items);
+    expect(stage.latest).toBe('options');
+    expect(stage.options).toEqual({
+      question: 'Which first screen?',
+      items: [
+        { label: 'Calm', note: 'light, lots of air', doc: { kind: 'pages', name: 'home', draftId: 'd-calm-1' } },
+        { label: 'Bold', doc: { kind: 'pages', name: 'home', draftId: 'd-bold-1' } },
+      ],
+      picked: null,
+    });
+    chat = withUserMessage(chat, pickMessage(1, 'Bold'));
+    stage = stageOf(chat.items);
+    expect(pickMessage(1, 'Bold')).toBe('I pick option 2: Bold');
+    expect(stage.options?.picked).toBe(1);
+    expect(scenesOf(stage)).toEqual(['options']);
   });
 });

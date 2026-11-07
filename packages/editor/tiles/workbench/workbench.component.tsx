@@ -354,6 +354,56 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
   );
 }
 
+/**
+ * The way around in the assistant's room, where no sidebar is drawn — the room is two columns, the
+ * conversation and its stage: the project and the way back to Home, the lists as icons.
+ */
+function StudioNav({ base, project }: { base: string; project: IProjectInfo }) {
+  const name = projectNameOf(project.host);
+  const pathTo = (target: 'home' | 'distributions' | ContentKind): string => pathOfView(base, target === 'home' || target === 'distributions'
+    ? { view: target }
+    : { view: 'list', kind: target }).pathname;
+  return (
+    <nav className="workbench__studio-nav"
+         data-test-id="studio-nav">
+      <Link className="workbench__studio-home"
+            href={pathTo('home')}
+            data-test-id="studio-nav-home"
+            data-tooltip="Back to Home">
+        <span className="workbench__nav-icon">{BackIcon}</span>
+        {project.icon ? (
+          <img className="workbench__project-icon"
+               src={project.icon}
+               width={20}
+               height={20}
+               alt="" />
+        ) : (
+          <Mosaic seed={name}
+                  size={20} />
+        )}
+        <span className="workbench__studio-name">{name}</span>
+      </Link>
+      <span className="workbench__studio-links">
+        <Link className="workbench__studio-link"
+              href={pathTo('pages')}
+              data-test-id="studio-nav-pages"
+              aria-label="Pages"
+              data-tooltip="Pages">{PagesIcon}</Link>
+        <Link className="workbench__studio-link"
+              href={pathTo('prefabs')}
+              data-test-id="studio-nav-prefabs"
+              aria-label="Prefabs"
+              data-tooltip="Prefabs">{PrefabsIcon}</Link>
+        <Link className="workbench__studio-link"
+              href={pathTo('distributions')}
+              data-test-id="studio-nav-palettes"
+              aria-label="Tile palettes"
+              data-tooltip="Tile palettes">{DistributionsIcon}</Link>
+      </span>
+    </nav>
+  );
+}
+
 // ---- the shell ---------------------------------------------------------------------------------
 
 /** the recent list as a store: this window's localStorage, re-read on every write */
@@ -456,7 +506,6 @@ function Shell() {
     });
   }, [project.described, project.assistant, project.capabilities.onboarding, goTo]);
   const expandAssistant = useCallback((): void => goTo({ view: 'studio' }), [goTo]);
-  const leaveStudio = useCallback((): void => goTo({ view: 'home' }), [goTo]);
   const dismissOnboarding = useCallback((): void => {
     writeOnboarding(null);
     setOnboarding(null);
@@ -487,15 +536,18 @@ function Shell() {
            data-view={view.view}
            data-kind={view.view === 'list' || view.view === 'editor' ? view.kind : undefined}
            data-assistant={project.assistant && (assistantOpen || studio) ? (studio ? 'studio' : editor ? 'tree' : 'bottom') : undefined}>
-        <Sidebar view={view}
-                 base={base}
-                 compact={compact}
-                 pinned={pinned}
-                 recent={recent}
-                 project={project}
-                 assistant={project.assistant}
-                 onCompact={setCompact}
-                 onPinned={onPinned} />
+        {/* the assistant's room is two columns — the conversation and its stage: no sidebar there */}
+        {studio ? null : (
+          <Sidebar view={view}
+                   base={base}
+                   compact={compact}
+                   pinned={pinned}
+                   recent={recent}
+                   project={project}
+                   assistant={project.assistant}
+                   onCompact={setCompact}
+                   onPinned={onPinned} />
+        )}
         <ProvideDiScope scope={toolsScope}>
           <main className="workbench__main"
                 data-test-id="workbench-main">
@@ -511,10 +563,12 @@ function Shell() {
                 room of its own; one panel in one place, so a move between them keeps its turn going */}
             {assistantHost && (assistantOpen || studio || assistantWorking) ? <AssistantPanel placement={studio ? 'studio' : editor ? 'tree' : 'bottom'}
                                                                                               host={assistantHost}
-                                                                                              onClose={studio ? leaveStudio : closeAssistant}
+                                                                                              onClose={closeAssistant}
                                                                                               onWorking={setAssistantWorking}
                                                                                               starter={starter}
                                                                                               onExpand={expandAssistant}
+                                                                                              nav={studio ? <StudioNav base={base}
+                                                                                                                       project={project} /> : null}
                                                                                               onboarding={onboarding ? { ...onboarding, domainHref, onDismiss: dismissOnboarding } : null} /> : null}
           </main>
         </ProvideDiScope>

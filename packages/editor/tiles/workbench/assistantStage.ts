@@ -3,12 +3,18 @@
 // visible leaves it here: the draft it changed, the screenshots it took, the pictures it copied in,
 // the code it wrote and the draft build of it. `latest` is the scene the newest such step belongs
 // to — the stage follows it unless the person picked another.
-import type { IPicture, IStepDoc, TChatItem, TChatLive } from './assistantChat';
+import { pickOf } from './assistantChat';
+import type { IPicture, IStepDoc, IStepOptions, TChatItem, TChatLive } from './assistantChat';
 
-export type TSceneKind = 'page' | 'code' | 'look' | 'pictures';
+export type TSceneKind = 'options' | 'page' | 'code' | 'look' | 'pictures';
 
 /** the scenes in the order the stage offers them */
-export const SCENE_ORDER: readonly TSceneKind[] = ['page', 'code', 'look', 'pictures'];
+export const SCENE_ORDER: readonly TSceneKind[] = ['options', 'page', 'code', 'look', 'pictures'];
+
+export interface IStageOptions extends IStepOptions {
+  /** the option the person picked; null — not yet */
+  readonly picked: number | null;
+}
 
 export interface IStagePage {
   readonly kind: IStepDoc['kind'];
@@ -35,6 +41,8 @@ export interface IStage {
   readonly look: readonly IPicture[];
   /** every picture copied in, in order */
   readonly pictures: readonly string[];
+  /** the newest options shown, and the person's pick of them */
+  readonly options: IStageOptions | null;
   readonly latest: TSceneKind | null;
 }
 
@@ -49,9 +57,22 @@ export function stageOf(items: readonly TChatItem[], live: TChatLive | null = nu
   let coded = false;
   let look: readonly IPicture[] = [];
   const pictures: string[] = [];
+  let options: IStageOptions | null = null;
+  const optionsNow = (): IStageOptions | null => options;
   let latest: TSceneKind | null = null;
   for (const item of items) {
+    // the person's pick of the options shown last
+    const offered = optionsNow();
+    if (item.kind === 'user' && offered && offered.picked === null) {
+      const picked = pickOf(item.text);
+      if (picked !== null && picked < offered.items.length) options = { question: offered.question, items: offered.items, picked };
+      continue;
+    }
     if (item.kind !== 'tool' || item.status === 'failed') continue;
+    if (item.options) {
+      options = { ...item.options, picked: null };
+      latest = 'options';
+    }
     if (item.doc) {
       const doc = item.doc;
       const was = pageNow();
@@ -96,14 +117,16 @@ export function stageOf(items: readonly TChatItem[], live: TChatLive | null = nu
     code: coded ? { files, writing: writingCode, override } : null,
     look,
     pictures,
+    options,
     latest,
   };
 }
 
 /** the scenes there is something to show in */
 export function scenesOf(stage: IStage): TSceneKind[] {
-  return SCENE_ORDER.filter((kind) => (kind === 'page' ? stage.page !== null
-    : kind === 'code' ? stage.code !== null
-      : kind === 'look' ? stage.look.length > 0
-        : stage.pictures.length > 0));
+  return SCENE_ORDER.filter((kind) => (kind === 'options' ? stage.options !== null
+    : kind === 'page' ? stage.page !== null
+      : kind === 'code' ? stage.code !== null
+        : kind === 'look' ? stage.look.length > 0
+          : stage.pictures.length > 0));
 }

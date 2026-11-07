@@ -38,8 +38,9 @@ import {
   conversationTitleOf,
 } from './assistantChat';
 import { useDictation } from './dictation';
-import { onboardingSteps } from './onboarding';
+import { onboardingSteps, waitingForPick } from './onboarding';
 import { AssistantStage } from './assistantStageView';
+import { stageOf } from './assistantStage';
 import './assistant.css';
 
 /** a conversation written down where the host keeps them — after every turn; a failure keeps it in the tab only */
@@ -358,6 +359,8 @@ export interface IAssistantPanelProps {
   readonly onboarding?: IOnboardingLine | null;
   /** the island into the assistant's own room; absent — no way there */
   readonly onExpand?: () => void;
+  /** the room's way around, over the conversation — the room draws no sidebar */
+  readonly nav?: ReactNode;
 }
 
 export interface IOnboardingLine {
@@ -393,6 +396,7 @@ const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String
 function OnboardingLine({ line, items, working }: { line: IOnboardingLine; items: readonly TChatItem[]; working: boolean }) {
   const steps = onboardingSteps(items, working, line.from);
   const yours = steps[steps.length - 1].state === 'active';
+  const picking = !working && steps.some((step) => step.id === 'choose' && step.state === 'active') && waitingForPick(items);
   const stopped = steps.some((step) => step.state === 'stopped');
   return (
     <div className="assistant__onboarding"
@@ -407,6 +411,9 @@ function OnboardingLine({ line, items, working }: { line: IOnboardingLine; items
       </ol>
       {stopped ? (
         <p className="assistant__onboarding-next">The assistant stopped before it finished. Ask it to go on, or say what to do next.</p>
+      ) : null}
+      {picking ? (
+        <p className="assistant__onboarding-next">Pick one of the options — the site is built from the one you take. Say here if none of them is right.</p>
       ) : null}
       {yours ? (
         <p className="assistant__onboarding-next">
@@ -445,7 +452,7 @@ const ExpandIcon = (
   </svg>
 );
 
-export function AssistantPanel({ placement, host, onClose, onWorking, starter, onboarding, onExpand }: IAssistantPanelProps) {
+export function AssistantPanel({ placement, host, onClose, onWorking, starter, onboarding, onExpand, nav }: IAssistantPanelProps) {
   // where the panel is NOW — a turn outlives the render it began in, and the room shows drafts on its stage
   const placed = useRef(placement);
   placed.current = placement;
@@ -670,6 +677,8 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
 
   const listShown = !(placement === 'bottom' && folded);
   const live = liveLine(chat, working);
+  // options waiting for a pick: they are seen on the room's stage — the island leads there
+  const waiting = placement !== 'studio' && !working ? stageOf(chat.items).options : null;
   const conversation = (
     <>
       <div className="assistant__head">
@@ -706,12 +715,14 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
                   data-tooltip={folded ? 'Show the conversation' : 'Fold to the input'}
                   onClick={() => setFolded(!folded)}>{folded ? '▴' : '▾'}</button>
         ) : null}
-        <button type="button"
-                className="assistant__head-button"
-                data-test-id="assistant-close"
-                aria-label={placement === 'studio' ? 'Leave the assistant\'s room' : 'Close the assistant'}
-                data-tooltip={placement === 'studio' ? 'Back to Home' : 'Close (⌘J opens it again)'}
-                onClick={onClose}>✕</button>
+        {placement === 'studio' ? null : (
+          <button type="button"
+                  className="assistant__head-button"
+                  data-test-id="assistant-close"
+                  aria-label="Close the assistant"
+                  data-tooltip="Close (⌘J opens it again)"
+                  onClick={onClose}>✕</button>
+        )}
       </div>
       {onboarding ? <OnboardingLine line={onboarding}
                                     items={chat.items}
@@ -746,6 +757,15 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
               ))}
             </div>
           )}
+          {waiting && waiting.picked === null && onExpand ? (
+            <div className="assistant__options-call"
+                 data-test-id="assistant-options-call">
+              <span>{waiting.question} — {waiting.items.length} options to look at</span>
+              <button type="button"
+                      className="assistant__options-open"
+                      onClick={onExpand}>See the options</button>
+            </div>
+          ) : null}
           {live ? (
             <div key={live.key}
                  className="assistant__live"
@@ -829,11 +849,15 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
              data-test-id="assistant-panel"
              data-placement={placement}
              data-working={working || undefined}>
-        <div className="assistant__chat">{conversation}</div>
+        <div className="assistant__chat">
+          {nav}
+          {conversation}
+        </div>
         <AssistantStage chat={chat}
                         working={working}
                         contentId={contentId}
-                        onOpen={openDraft} />
+                        onOpen={openDraft}
+                        onPick={(text) => void send(text)} />
       </aside>
     );
   }

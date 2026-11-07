@@ -1086,3 +1086,231 @@
     animation: none;
   }
 }
+
+/* the room's way around — over the conversation, in the sidebar's place */
+.workbench__studio-nav {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--wb-border, #e4e4e7);
+  background: #ffffff;
+}
+
+.workbench__studio-home {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 7px;
+  color: var(--wb-ink, #18181b);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.workbench__studio-home:hover {
+  background: #f4f4f5;
+}
+
+.workbench__studio-home .workbench__nav-icon {
+  color: var(--wb-muted, #71717a);
+}
+
+.workbench__studio-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workbench__studio-links {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.workbench__studio-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--wb-muted, #71717a);
+}
+
+.workbench__studio-link:hover {
+  background: #f4f4f5;
+  color: var(--wb-ink, #18181b);
+}
+
+.workbench__studio-link svg,
+.workbench__studio-home svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* options waiting for a pick, seen from the island: the way to the room's stage */
+.assistant__options-call {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid #c7d7fe;
+  border-radius: 8px;
+  background: #eef2ff;
+  font-size: 0.92em;
+}
+
+.assistant__options-call > span {
+  flex: 1;
+}
+
+.assistant__options-open {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--wb-blue, #2563eb);
+  color: #ffffff;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* options side by side: each a page as a desktop shows it, shrunk; a button under each */
+.stage__options {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.stage__options-question {
+  margin: 2px 2px 12px;
+  font-size: 1.15em;
+  font-weight: 600;
+}
+
+.stage__options-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.stage__option {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--wb-border, #e4e4e7);
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 6px 20px rgb(24 24 27 / 6%);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.stage__option--open:hover {
+  border-color: #93b4fd;
+  box-shadow: 0 8px 26px rgb(37 99 235 / 12%);
+}
+
+.stage__option--picked {
+  border-color: var(--wb-blue, #2563eb);
+  box-shadow: 0 0 0 2px rgb(37 99 235 / 25%);
+}
+
+.stage__option--passed {
+  opacity: 0.55;
+}
+
+.stage__scaled {
+  position: relative;
+  overflow: hidden;
+  border-bottom: 1px solid var(--wb-border, #e4e4e7);
+  background: #fafafa;
+}
+
+.stage__scaled--empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 160px;
+  color: var(--wb-muted, #71717a);
+  font-size: 0.9em;
+}
+
+.stage__scaled-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 0;
+  background: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+  transform-origin: 0 0;
+  transition: opacity 0.25s ease-out;
+}
+
+.stage__option-words {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px 4px;
+}
+
+.stage__option-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.stage__option-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: #f4f4f5;
+  color: #3f3f46;
+  font-size: 0.82em;
+  font-variant-numeric: tabular-nums;
+}
+
+.stage__option-note {
+  color: var(--wb-muted, #71717a);
+  font-size: 0.9em;
+}
+
+.stage__option-pick,
+.stage__option-picked {
+  margin: 8px 12px 12px;
+  padding: 6px 12px;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 0.92em;
+  font-weight: 500;
+  text-align: center;
+}
+
+.stage__option-pick {
+  border: 1px solid var(--wb-blue, #2563eb);
+  background: var(--wb-blue, #2563eb);
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.stage__option-pick:disabled {
+  border-color: var(--wb-border, #e4e4e7);
+  background: #f4f4f5;
+  color: #a1a1aa;
+  cursor: default;
+}
+
+.stage__option-picked {
+  background: #eff6ff;
+  color: var(--wb-blue, #2563eb);
+}

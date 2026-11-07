@@ -33,7 +33,28 @@ export interface IStepShown {
   readonly files?: readonly string[];
   /** a draft build of the site's blocks: the rules a look at a page with them takes */
   readonly override?: string;
+  /** options shown side by side for the person to pick one */
+  readonly options?: IStepOptions;
 }
+
+/** one option of a few: a draft the assistant made for it */
+export interface IStepOption {
+  readonly label: string;
+  readonly note?: string;
+  readonly doc: Required<IStepDoc>;
+}
+
+export interface IStepOptions {
+  readonly question: string;
+  readonly items: readonly IStepOption[];
+}
+
+/** the person's pick of an option, as their message says it — and back */
+export const pickMessage = (at: number, label: string): string => `I pick option ${at + 1}: ${label}`;
+export const pickOf = (text: string): number | null => {
+  const found = /^I pick option (\d+):/.exec(text);
+  return found ? Number(found[1]) - 1 : null;
+};
 
 /** what the assistant is busy with that the conversation does not show yet: thinking, or writing a call */
 export type TChatLive
@@ -126,6 +147,7 @@ const DOING: Readonly<Record<string, string>> = {
   publish_page: 'Publishing',
   share_preview: 'Making a preview link',
   edit_notes: 'Writing down notes',
+  show_options: 'Showing options',
   call_action: 'Calling a block\'s action',
   use_stronger_model: 'Handing it to a stronger model',
 };
@@ -148,7 +170,7 @@ export function stepDoing(name: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-type TStepKind = 'lookup' | 'screenshot' | 'picture' | 'code' | 'draft' | 'publish' | 'other';
+type TStepKind = 'lookup' | 'screenshot' | 'picture' | 'code' | 'draft' | 'publish' | 'options' | 'other';
 
 const KIND_OF: Readonly<Record<string, TStepKind>> = {
   look_at_page: 'screenshot',
@@ -166,6 +188,7 @@ const KIND_OF: Readonly<Record<string, TStepKind>> = {
   discard_draft: 'draft',
   create_prefab: 'draft',
   publish_page: 'publish',
+  show_options: 'options',
 };
 
 const kindOf = (name: string): TStepKind => KIND_OF[name] ?? (/^(read|list|describe|search)_/.test(name) ? 'lookup' : 'other');
@@ -177,6 +200,7 @@ const COUNTED: readonly [TStepKind, string, string][] = [
   ['code', 'code step', 'code steps'],
   ['draft', 'draft change', 'draft changes'],
   ['publish', 'published', 'published'],
+  ['options', 'set of options', 'sets of options'],
   ['other', 'other step', 'other steps'],
 ];
 
@@ -252,6 +276,14 @@ function shownOfCall(name: string, args: unknown): IStepShown {
   if (DOC_STEPS.has(name) && typeof a.name === 'string') {
     const kind: ContentKind = name !== 'create_page' && a.kind === 'prefabs' ? 'prefabs' : 'pages';
     return { doc: { kind, name: a.name, ...(typeof a.draftId === 'string' ? { draftId: a.draftId } : {}) } };
+  }
+  if (name === 'show_options' && typeof a.question === 'string' && Array.isArray(a.options)) {
+    const items = a.options.flatMap((raw): IStepOption[] => {
+      const o = isObject(raw) ? raw : {};
+      if (typeof o.label !== 'string' || typeof o.name !== 'string' || typeof o.draftId !== 'string') return [];
+      return [{ label: o.label, ...(typeof o.note === 'string' ? { note: o.note } : {}), doc: { kind: o.kind === 'prefabs' ? 'prefabs' : 'pages', name: o.name, draftId: o.draftId } }];
+    });
+    return items.length ? { options: { question: a.question, items } } : {};
   }
   if (name === 'edit_code') {
     const paths = [
