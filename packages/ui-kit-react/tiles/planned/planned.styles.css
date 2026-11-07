@@ -1,0 +1,72 @@
+/* the visitor's view: a quiet line where the part will be */
+.ui-planned {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 40px 24px;
+  text-align: center;
+}
+
+.ui-planned--page {
+  min-height: 60vh;
+}
+
+.ui-planned__soon {
+  font-size: 0.8em;
+  letter-spacing: 0.04em;
+  opacity: 0.6;
+}
+
+.ui-planned__title {
+  font-size: 1.25em;
+  font-weight: 600;
+}
+
+/* the editors' view: construction tape around what is still to be built */
+.ui-planned--tape {
+  padding: 14px;
+  background: repeating-linear-gradient(-45deg, #facc15 0 18px, #18181b 18px 36px);
+}
+
+.ui-planned--tape.ui-planned--page {
+  padding: 22px;
+}
+
+.ui-planned__board {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 28px 20px;
+  border-radius: 6px;
+  background: #fffbea;
+  color: #18181b;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+}
+
+.ui-planned--page .ui-planned__board {
+  min-height: calc(60vh - 44px);
+  justify-content: center;
+}
+
+.ui-planned__label {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #18181b;
+  color: #facc15;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.ui-planned__note {
+  max-width: 520px;
+  color: #52525b;
+  font-size: 14px;
+}
