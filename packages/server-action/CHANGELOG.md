@@ -1,5 +1,14 @@
 # @mosetta/server-action
 
+## 0.0.21
+
+### Patch Changes
+
+- @mosetta/di@0.0.21
+- @mosetta/stores@0.0.21
+- @mosetta/router@0.0.21
+- @mosetta/runtime@0.0.21
+
 ## 0.0.20
 
 ### Patch Changes

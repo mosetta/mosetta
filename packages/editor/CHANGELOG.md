@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.68
+
+- The assistant's field is the Composer of the framework 0.0.21 — the same element, and the same dictation, as everywhere a person puts words in.
+
 ## 0.0.67
 
 - Home's way into the assistant's room sits in the second column, over the published pages and prefabs.

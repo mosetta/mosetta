@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/server",
-  "version": "0.0.20",
+  "version": "0.0.21",
   "license": "MIT",
   "description": "mosetta factory for workerd: the factory gate, site lines and server rendering of tiles, page routing and the development worker. Consumed as TS source.",
   "type": "module",

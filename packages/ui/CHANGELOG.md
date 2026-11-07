@@ -1,5 +1,13 @@
 # @mosetta/ui
 
+## 0.0.21
+
+### Patch Changes
+
+- The Composer: the one element people put content in by — words typed, or said (dictation through the host's speech service, else the browser's own recognition), files later; with `useDictation` and `transcribeAt`, and `@mosetta/ui/composer.css`.
+  - @mosetta/core@0.0.21
+  - @mosetta/di@0.0.21
+
 ## 0.0.20
 
 ### Patch Changes
