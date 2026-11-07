@@ -444,7 +444,12 @@
   }
 }
 
-/* the plan's pages: a row of its own under the interview and what was found, the page's width */
+/* the plan's pages: a row of its own under the interview and what was found, the page's width —
+   with nothing found beside the card, the grid widens for it */
+.iv[data-stage="plan"]:not(.iv--found) {
+  grid-template-columns: minmax(0, 640px) minmax(0, 1fr);
+}
+
 .iv-plan-pages {
   grid-column: 1 / -1;
   min-width: 0;
