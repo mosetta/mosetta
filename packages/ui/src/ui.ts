@@ -26,6 +26,18 @@ export { parseInline, plainTextOf, isSafeHref, type TInlineNode } from './inline
 export { Stack, stackVariants, type IStackProps } from './components/stack';
 export { editorForm, FormLabel } from './components/form';
 export { Mosaic, type IMosaicProps } from './components/mosaic';
+export { Composer, COMPOSER_LABELS, type IComposerHandle, type IComposerLabels, type IComposerProps } from './components/composer';
+export {
+  useDictation,
+  transcribeAt,
+  dictationLanguages,
+  withSaid,
+  DICTATION_WORDS,
+  RECORDING_SECONDS_MAX,
+  type IDictation,
+  type IDictationWords,
+  type TTranscribe,
+} from './dictation';
 export { StylerForm, type IStylerFormProps, type IStylerPart } from './components/styler';
 export {
   serializeArrangement,

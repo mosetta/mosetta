@@ -248,64 +248,6 @@
   font: 500 12px/1.4 var(--cab-body);
 }
 
-/* ---- the person's own words ---- */
-
-.iv-words {
-  position: relative;
-  margin-top: 18px;
-}
-
-.iv-words__field {
-  display: block;
-  width: 100%;
-  min-height: 180px;
-  padding: 14px 16px 62px;
-  border: 1px solid var(--cab-line);
-  border-radius: 16px;
-  background: var(--cab-surface);
-  color: var(--cab-ink);
-  font: 16px/1.5 var(--cab-body);
-  resize: vertical;
-  outline: none;
-}
-
-.iv-words__field:focus {
-  border-color: var(--cab-accent);
-  box-shadow: 0 0 0 3px rgb(47 91 234 / 15%);
-}
-
-.iv-words--recording .iv-words__field {
-  border-color: #e04f43;
-}
-
-.iv-words__mic {
-  position: absolute;
-  bottom: 12px;
-  left: 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 38px;
-  padding: 0 14px 0 10px;
-  border: 1px solid var(--cab-line);
-  border-radius: 999px;
-  background: var(--cab-surface);
-  color: var(--cab-ink);
-  font: 500 14px/1 var(--cab-body);
-  cursor: pointer;
-}
-
-.iv-words__mic svg {
-  width: 18px;
-  height: 18px;
-}
-
-.iv-words__mic--on {
-  border-color: #e04f43;
-  background: #fdecea;
-  color: #b3261e;
-}
-
 .iv-actions {
   display: flex;
   flex-wrap: wrap;
@@ -454,5 +396,20 @@
   grid-column: 1 / -1;
   min-width: 0;
   padding: 0 24px;
+}
+
+/* the composer (@mosetta/ui) in the cabinet's palette */
+.iv {
+  --dui-composer-border: var(--cab-line);
+  --dui-composer-focus: var(--cab-accent);
+  --dui-composer-accent: var(--cab-accent);
+  --dui-composer-ink: var(--cab-ink);
+  --dui-composer-muted: var(--cab-muted);
+  --dui-composer-danger: var(--cab-danger);
+  --dui-composer-radius: 14px;
+}
+
+.iv .dui-composer {
+  font-size: 15px;
 }
 

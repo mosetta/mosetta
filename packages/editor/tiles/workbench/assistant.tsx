@@ -15,7 +15,10 @@ import { fullServerTileId } from '@mosetta/server-action/core';
 import { ensureServerActionClient, SERVER_DATA_MANAGER } from '@mosetta/server-action/client';
 import { useDiOptional, useRoute } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
-import { ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Composer, transcribeAt } from '@mosetta/ui';
+import type { IComposerHandle } from '@mosetta/ui';
+import '@mosetta/ui/composer.css';
 import { WORKSPACE_TOKEN } from './workspace';
 import { basePathOf, pathOfView } from './workbenchAddress';
 import type { IOpenDoc } from './workbenchAddress';
@@ -37,7 +40,6 @@ import {
   chatOfKept,
   conversationTitleOf,
 } from './assistantChat';
-import { useDictation } from './dictation';
 import { onboardingSteps, waitingForPick } from './onboarding';
 import { AssistantStage } from './assistantStageView';
 import { stageOf } from './assistantStage';
@@ -291,25 +293,6 @@ const SUGGESTIONS = [
   'Copy the post at https://… into a new blog page',
 ];
 
-const MicIcon = (
-  <svg viewBox="0 0 16 16"
-       aria-hidden="true">
-    <rect x="5.5"
-          y="1.8"
-          width="5"
-          height="8.4"
-          rx="2.5"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4" />
-    <path d="M3.2 7.6a4.8 4.8 0 0 0 9.6 0M8 12.4v2"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          strokeLinecap="round" />
-  </svg>
-);
-
 const SendIcon = (
   <svg viewBox="0 0 16 16"
        aria-hidden="true">
@@ -373,7 +356,6 @@ export interface IOnboardingLine {
   readonly onDismiss: () => void;
 }
 
-const INPUT_HEIGHT_MAX = 168;
 
 // how long a draft the assistant changed is waited for to reach a canvas just opened for it
 const HELD_WAIT_MS = 5000;
@@ -389,8 +371,6 @@ function taskTitleOf(from: string | null): string {
   }
 }
 
-/** a recording's length as a clock: 0:07, 1:42 */
-const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
 /** moving a site in: where the assistant is, and the person's turn once the home page is built */
 function OnboardingLine({ line, items, working }: { line: IOnboardingLine; items: readonly TChatItem[]; working: boolean }) {
@@ -465,27 +445,21 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
   const contentId = fullServerTileId({ namespace: reference.namespace, version: reference.version, name: 'content' });
   const [chat, setChat] = useState<IChatState>(readChat);
   const [draft, setDraft] = useState('');
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
+  // the dictation running or being written out — sending waits for its words
+  const [dictating, setDictating] = useState(false);
   const [working, setWorking] = useState(false);
   // over Home and the lists the island folds to its input when the person wants the page back
   const [folded, setFolded] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const list = useRef<HTMLDivElement>(null);
-  const input = useRef<HTMLTextAreaElement>(null);
-  const dictation = useDictation(setDraft, () => draftRef.current, host.transcribe);
+  const composer = useRef<IComposerHandle>(null);
+  // speech written out by the host, where it declares the service; else the browser's own recognition
+  const transcribe = useMemo(() => (host.transcribe ? transcribeAt(host.transcribe) : null), [host.transcribe]);
   useEffect(() => writeChat(chat), [chat]);
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight });
   }, [chat.items, chat.live, folded]);
   useEffect(() => onWorking(working), [working, onWorking]);
-  // the field grows with what is written, up to a few lines — never dragged
-  useLayoutEffect(() => {
-    const field = input.current;
-    if (!field) return;
-    field.style.height = 'auto';
-    field.style.height = `${Math.min(field.scrollHeight, INPUT_HEIGHT_MAX)}px`;
-  }, [draft]);
 
   /** the canvases holding a draft: the workspace's tabs, each with its own session in the hub */
   // the workbench as it is NOW — a turn outlives the render it began in: begun on Home (no tabs, no
@@ -595,7 +569,7 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
   const send = useCallback(async (typed: string, task?: string): Promise<void> => {
     if (working) return;
     // sent while dictating: what is being said goes with it
-    const message = (!task && (dictation.listening || dictation.busy) ? await dictation.finish() : typed).trim();
+    const message = (!task && composer.current ? await composer.current.finish() : typed).trim();
     if (!message) return;
     if (!task) setDraft('');
     setFolded(false);
@@ -657,7 +631,7 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
         di.getByToken(SERVER_DATA_MANAGER).invalidate(['pages']);
       }
     }
-  }, [chat, di, dictation, host, onboarding, openDraft, reload, sessionsOn, working]);
+  }, [chat, di, host, onboarding, openDraft, reload, sessionsOn, working]);
 
   // the first message of a site moved in: sent once, as if the person had written it
   const started = useRef(false);
@@ -752,7 +726,7 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
                         className="assistant__suggestion"
                         onClick={() => {
                           setDraft(suggestion);
-                          input.current?.focus();
+                          composer.current?.focus();
                         }}>{suggestion}</button>
               ))}
             </div>
@@ -782,64 +756,31 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
               e.preventDefault();
               void send(draft);
             }}>
-        <div className={`assistant__field${dictation.listening ? ' assistant__field--listening' : ''}`}>
-          <textarea className="assistant__input"
-                    data-test-id="assistant-input"
-                    ref={input}
-                    value={draft}
-                    rows={1}
-                    placeholder={working ? 'The assistant is working…' : dictation.listening ? 'Listening…' : dictation.busy ? 'Writing down what you said…' : 'What should change on the site?'}
-                    disabled={working}
-                    onChange={(e) => setDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                        e.preventDefault();
-                        void send(draft);
-                      }
-                    }} />
-          <div className="assistant__actions">
-            {dictation.supported && !working ? (
-              <>
-                {dictation.listening && !dictation.lang ? (
-                  <span className="assistant__clock"
-                        data-test-id="assistant-dictation-clock">{clock(dictation.seconds)}</span>
-                ) : null}
-                {dictation.lang ? (
-                  <button type="button"
-                          className="assistant__lang"
-                          data-test-id="assistant-dictation-lang"
-                          data-tooltip="The language you dictate in"
-                          onClick={dictation.nextLang}>{dictation.lang.split('-')[0].toUpperCase()}</button>
-                ) : null}
-                <button type="button"
-                        className={`assistant__icon${dictation.listening ? ' assistant__icon--on' : ''}`}
-                        data-test-id="assistant-dictate"
-                        data-busy={dictation.busy || undefined}
-                        aria-pressed={dictation.listening}
-                        aria-label={dictation.listening ? 'Stop dictating' : dictation.busy ? 'Writing down what you said' : 'Dictate'}
-                        data-tooltip={dictation.listening ? 'Stop — the words appear in a moment'
-                          : dictation.lang ? 'Dictate — speak, the words appear here' : 'Dictate in any language — press again when done'}
-                        disabled={dictation.busy}
-                        onClick={dictation.toggle}>{dictation.busy ? <span className="assistant__spinner" /> : MicIcon}</button>
-              </>
-            ) : null}
-            {working ? (
-              <button type="button"
-                      className="assistant__icon assistant__icon--send"
-                      data-test-id="assistant-stop"
-                      aria-label="Stop"
-                      data-tooltip="Stop"
-                      onClick={() => abort.current?.abort()}>{StopIcon}</button>
-            ) : (
-              <button type="submit"
-                      className="assistant__icon assistant__icon--send"
-                      data-test-id="assistant-send"
-                      aria-label="Send"
-                      disabled={!draft.trim() && !dictation.listening && !dictation.busy}>{SendIcon}</button>
-            )}
-          </div>
-        </div>
-        {dictation.problem ? <div className="assistant__hint">{dictation.problem}</div> : null}
+        <Composer ref={composer}
+                  size="compact"
+                  testId="assistant-input"
+                  value={draft}
+                  onChange={setDraft}
+                  placeholder={working ? 'The assistant is working…' : 'What should change on the site?'}
+                  disabled={working}
+                  transcribe={transcribe}
+                  onDictating={setDictating}
+                  onSubmit={() => void send(draft)}
+                  labels={{ dictate: transcribe ? 'Dictate in any language — press again when done' : 'Dictate — speak, the words appear here' }}
+                  actions={working ? (
+                    <button type="button"
+                            className="assistant__icon assistant__icon--send"
+                            data-test-id="assistant-stop"
+                            aria-label="Stop"
+                            data-tooltip="Stop"
+                            onClick={() => abort.current?.abort()}>{StopIcon}</button>
+                  ) : (
+                    <button type="submit"
+                            className="assistant__icon assistant__icon--send"
+                            data-test-id="assistant-send"
+                            aria-label="Send"
+                            disabled={!draft.trim() && !dictating}>{SendIcon}</button>
+                  )} />
       </form>
     </>
   );

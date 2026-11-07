@@ -10,6 +10,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { FormEvent } from 'react';
 import { defineComponentSide, Link } from '@mosetta/react';
+import { Composer } from '@mosetta/ui';
+import type { IComposerHandle, IComposerLabels } from '@mosetta/ui';
+import '@mosetta/ui/composer.css';
 import { API, PROBLEMS, SignIn, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount } from '../projects/cabinet';
 import { addressFrom } from './startAddress';
@@ -218,81 +221,45 @@ function RepositoryPicker({ id, repositories, address, lang, text, install, onPi
   );
 }
 
+/** the composer's words in the page's language */
+const composerLabels = (text: TText): Partial<IComposerLabels> => ({
+  say: text.say,
+  listening: text.listening,
+  writing: text.writing,
+  stop: text.micStop,
+  dictate: text.micStart,
+  noMic: text.noMic,
+  micMissing: () => text.noMic,
+  notWritten: text.notWritten,
+  stopped: text.notWritten,
+});
+
 /** the person's own words about the site, typed or said */
 function Words({ value, text, onChange, onDone }: { value: string; text: TText; onChange: (value: string) => void; onDone: () => void }) {
-  const [recording, setRecording] = useState(false);
-  const [writing, setWriting] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const recorder = useRef<MediaRecorder | null>(null);
-  const toggle = async (): Promise<void> => {
-    if (recording) {
-      recorder.current?.stop();
-      return;
-    }
-    setProblem(null);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const media = new MediaRecorder(stream);
-      const parts: Blob[] = [];
-      media.ondataavailable = (e) => parts.push(e.data);
-      media.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
-        setRecording(false);
-        setWriting(true);
-        transcribe(new Blob(parts, { type: media.mimeType || 'audio/webm' }))
-          .then((text) => onChange(value ? `${value.trimEnd()} ${text}` : text))
-          .catch((e: unknown) => setProblem(text.notWritten((e as Error).message)))
-          .finally(() => setWriting(false));
-      };
-      recorder.current = media;
-      media.start();
-      setRecording(true);
-    } catch {
-      setProblem(text.noMic);
-    }
-  };
+  const composer = useRef<IComposerHandle>(null);
+  const [dictating, setDictating] = useState(false);
   return (
     <div className="iv-question"
          data-test-id="interview-words">
       <h2 className="iv-question__title">{text.wordsTitle}</h2>
       <p className="iv-question__hint">{text.wordsHint}</p>
-      <div className={`iv-words${recording ? ' iv-words--recording' : ''}`}>
-        <textarea className="iv-words__field"
-                  data-test-id="interview-about"
-                  rows={7}
-                  maxLength={2000}
-                  placeholder={text.wordsPlaceholder}
-                  value={value}
-                  disabled={writing}
-                  onChange={(e) => onChange(e.target.value)} />
-        <button type="button"
-                className={`iv-words__mic${recording ? ' iv-words__mic--on' : ''}`}
-                data-test-id="interview-mic"
-                aria-pressed={recording}
-                aria-label={recording ? text.micStop : text.micStart}
-                disabled={writing}
-                onClick={() => void toggle()}>
-          {writing ? <span className="iv-spinner" /> : (
-            <svg viewBox="0 0 16 16"
-                 aria-hidden="true">
-              <path d="M8 1.75a2.25 2.25 0 0 0-2.25 2.25v4a2.25 2.25 0 0 0 4.5 0V4A2.25 2.25 0 0 0 8 1.75ZM3.75 7.5a4.25 4.25 0 0 0 8.5 0M8 11.75v2.5"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round" />
-            </svg>
-          )}
-          <span>{recording ? text.listening : writing ? text.writing : text.say}</span>
-        </button>
-      </div>
-      {problem ? <p className="cab-new__problem"
-                    role="alert">{problem}</p> : null}
+      <Composer ref={composer}
+                size="roomy"
+                testId="interview-about"
+                rows={6}
+                maxLength={2000}
+                placeholder={text.wordsPlaceholder}
+                value={value}
+                onChange={onChange}
+                transcribe={transcribe}
+                labels={composerLabels(text)}
+                onDictating={setDictating} />
       <div className="iv-actions">
         <button className="cab-button cab-button--primary"
                 data-test-id="interview-words-done"
                 type="button"
-                disabled={recording || writing}
-                onClick={onDone}>{value.trim() ? text.next : text.skip}</button>
+                disabled={dictating}
+                onClick={() => void composer.current?.finish().then(onDone)}>{value.trim() ? text.next : text.skip}</button>
       </div>
     </div>
   );
@@ -398,6 +365,8 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
   const [plan, setPlan] = useState<TLoad<IPlan>>({ state: 'idle' });
   const [correcting, setCorrecting] = useState(false);
   const [correction, setCorrection] = useState('');
+  const correctionBox = useRef<IComposerHandle>(null);
+  const [dictatingChange, setDictatingChange] = useState(false);
   const [subdomain, setSubdomain] = useState('');
   const [named, setNamed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -703,15 +672,18 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
             {plan.state === 'ready' && plan.value.summary ? <p className="pl-summary">{plan.value.summary}</p> : null}
             {plan.state === 'failed' ? <p className="iv-question__hint">{text.planFailed}</p> : null}
             {correcting ? (
-              <div className="iv-words">
-                <textarea className="iv-words__field"
-                          data-test-id="interview-plan-correction"
-                          rows={3}
-                          autoFocus
-                          placeholder={text.planChangePlaceholder}
-                          value={correction}
-                          onChange={(e) => setCorrection(e.target.value)} />
-              </div>
+              <Composer ref={correctionBox}
+                        size="roomy"
+                        testId="interview-plan-correction"
+                        rows={3}
+                        autoFocus
+                        maxLength={1000}
+                        placeholder={text.planChangePlaceholder}
+                        value={correction}
+                        onChange={setCorrection}
+                        transcribe={transcribe}
+                        labels={composerLabels(text)}
+                        onDictating={setDictatingChange} />
             ) : null}
             {correcting ? <p className="iv-question__hint">{text.planChangeHint}</p> : null}
             <div className="iv-actions">
@@ -724,8 +696,10 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
                 <button className="cab-button"
                         data-test-id="interview-plan-change"
                         type="button"
-                        disabled={correcting && !correction.trim()}
-                        onClick={() => (correcting ? void draw(correction.trim()) : setCorrecting(true))}>{correcting ? text.planRedraw : text.planChange}</button>
+                        disabled={correcting && (dictatingChange || !correction.trim())}
+                        onClick={() => (correcting
+                          ? void (correctionBox.current?.finish() ?? Promise.resolve(correction)).then((said) => draw(said.trim()))
+                          : setCorrecting(true))}>{correcting ? text.planRedraw : text.planChange}</button>
               ) : null}
             </div>
           </div>

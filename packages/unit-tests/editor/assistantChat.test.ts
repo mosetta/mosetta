@@ -18,7 +18,7 @@ import {
   chatOfKept,
   conversationTitleOf,
 } from '../../editor/tiles/workbench/assistantChat';
-import { dictationLanguages, withSaid } from '../../editor/tiles/workbench/dictation';
+import { dictationLanguages, withSaid } from '../../ui/src/dictation';
 import type { IChatState, TChatEvent } from '../../editor/tiles/workbench/assistantChat';
 
 const stream = (text: string): ReadableStream<Uint8Array> => new ReadableStream({

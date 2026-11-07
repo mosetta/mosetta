@@ -402,52 +402,10 @@
   border-color: var(--wb-blue, #2563eb);
 }
 
-/* ---- the composer ---------------------------------------------------------------------------- */
+/* ---- the composer (@mosetta/ui's Composer) and its send / stop ---------------------------------- */
 
 .assistant__composer {
   padding: 8px 10px 10px;
-}
-
-.assistant__field {
-  display: flex;
-  align-items: flex-end;
-  gap: 6px;
-  padding: 6px 6px 6px 10px;
-  border: 1px solid var(--wb-border, #e4e4e7);
-  border-radius: 12px;
-  background: #ffffff;
-}
-
-.assistant__field:focus-within {
-  border-color: var(--wb-blue, #2563eb);
-  box-shadow: 0 0 0 3px rgb(37 99 235 / 12%);
-}
-
-.assistant__field--listening {
-  border-color: #dc2626;
-  box-shadow: 0 0 0 3px rgb(220 38 38 / 12%);
-}
-
-/* grows with what is written (set from the panel), never dragged by a corner */
-.assistant__input {
-  flex: 1;
-  box-sizing: border-box;
-  min-height: 30px;
-  max-height: 168px;
-  padding: 5px 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  font: inherit;
-  line-height: 1.45;
-  resize: none;
-}
-
-.assistant__actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
 }
 
 .assistant__icon {
@@ -469,17 +427,6 @@
   height: 16px;
 }
 
-.assistant__icon:hover:not(:disabled) {
-  background: #f1f1f3;
-  color: var(--wb-ink, #18181b);
-}
-
-.assistant__icon--on,
-.assistant__icon--on:hover:not(:disabled) {
-  background: #fef2f2;
-  color: #dc2626;
-}
-
 .assistant__icon--send,
 .assistant__icon--send:hover:not(:disabled) {
   background: var(--wb-blue, #2563eb);
@@ -489,36 +436,6 @@
 .assistant__icon:disabled {
   opacity: 0.35;
   cursor: default;
-}
-
-/* how long the recording runs — in place of the language switch, which the platform needs not */
-.assistant__clock {
-  padding: 2px 4px;
-  color: #dc2626;
-  font: 600 10px/1.4 ui-sans-serif, system-ui, sans-serif;
-  font-variant-numeric: tabular-nums;
-}
-
-.assistant__lang {
-  padding: 2px 5px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--wb-muted, #71717a);
-  font: 600 10px/1.4 ui-sans-serif, system-ui, sans-serif;
-  letter-spacing: 0.04em;
-  cursor: pointer;
-}
-
-.assistant__lang:hover {
-  background: #f1f1f3;
-  color: var(--wb-ink, #18181b);
-}
-
-.assistant__hint {
-  margin: 6px 4px 0;
-  color: var(--wb-muted, #71717a);
-  font-size: 0.86em;
 }
 
 /* ---- the workbench while the assistant works: frozen, its work showing through ---------------- */

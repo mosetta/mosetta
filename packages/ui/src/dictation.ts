@@ -1,11 +1,10 @@
-// DICTATION into the assistant. Where the platform writes speech out (`/__mosetta__/transcribe`, a
-// speech recognition model that hears the language by itself), the browser records what the person
-// says and sends it whole when they stop — the words come a moment later, any language, no switch.
-// Elsewhere (a dev server) the browser's own speech recognition (the Web Speech API) turns speech
-// into text as it is said — on the device where the browser has the language (Chrome's
-// `processLocally`; a language it can fetch is fetched in the background for the next time),
-// through the browser's own service otherwise; its language is the person's choice among the ones
-// their browser names, remembered.
+// DICTATION into a text. Where the host writes speech out (`transcribe` — a speech recognition model
+// that hears the language by itself), the browser records what the person says and hands it over
+// whole when they stop — the words come a moment later, any language, no switch. Elsewhere the
+// browser's own speech recognition (the Web Speech API) turns speech into text as it is said — on
+// the device where the browser has the language (Chrome's `processLocally`; a language it can fetch
+// is fetched in the background for the next time), through the browser's own service otherwise; its
+// language is the person's choice among the ones their browser names, remembered.
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 interface ISpeechResult {
@@ -57,6 +56,28 @@ const recognitionClass = (): TRecognitionClass | null => {
 
 const LANG_KEY = 'mosetta-assistant-dictation-lang';
 
+/** what dictation says when it cannot — in the words of the page it is on */
+export interface IDictationWords {
+  /** the microphone was refused */
+  readonly noMic: string;
+  /** there is no microphone to record with */
+  readonly micMissing: (why: string) => string;
+  /** what was said could not be written out */
+  readonly notWritten: (why: string) => string;
+  /** the browser's recognition stopped or could not start */
+  readonly stopped: (why: string) => string;
+}
+
+export const DICTATION_WORDS: IDictationWords = {
+  noMic: 'the microphone is not allowed for this site',
+  micMissing: (why) => `no microphone: ${why}`,
+  notWritten: (why) => `the speech could not be written out: ${why}`,
+  stopped: (why) => `dictation stopped: ${why}`,
+};
+
+/** writes recorded speech out: the words said — the host's service of speech recognition */
+export type TTranscribe = (audio: Blob) => Promise<string>;
+
 /** the languages offered: the browser's own, one per primary language, as it orders them */
 export function dictationLanguages(preferred: readonly string[]): string[] {
   const seen = new Set<string>();
@@ -92,7 +113,7 @@ export interface IDictation {
  * Dictation by the browser's own recognition, written into a text as it is said: what was typed
  * before it began, followed by what has been said so far (the words still being heard included).
  */
-function useSpeechDictation(onText: (text: string) => void, currentText: () => string): IDictation {
+function useSpeechDictation(onText: (text: string) => void, currentText: () => string, words: IDictationWords): IDictation {
   const Recognition = recognitionClass();
   const langs = dictationLanguages(typeof navigator === 'undefined' ? [] : navigator.languages ?? [navigator.language]);
   const [lang, setLang] = useState<string>(() => {
@@ -137,8 +158,8 @@ function useSpeechDictation(onText: (text: string) => void, currentText: () => s
       heard.onerror = (event) => {
         // the device could not after all: the browser's service takes over at once
         if (local && (event.error === 'language-not-supported' || event.error === 'service-not-allowed')) retry = true;
-        else if (event.error === 'not-allowed') setProblem('the microphone is not allowed for this site');
-        else if (event.error !== 'aborted' && event.error !== 'no-speech') setProblem(`dictation stopped: ${event.error}`);
+        else if (event.error === 'not-allowed') setProblem(words.noMic);
+        else if (event.error !== 'aborted' && event.error !== 'no-speech') setProblem(words.stopped(event.error));
       };
       heard.onend = () => {
         if (recognition.current !== heard) return;
@@ -157,7 +178,7 @@ function useSpeechDictation(onText: (text: string) => void, currentText: () => s
       } catch (e) {
         recognition.current = null;
         setListening(false);
-        setProblem(`dictation could not start: ${(e as Error).message}`);
+        setProblem(words.stopped((e as Error).message));
       }
     };
     try {
@@ -165,7 +186,7 @@ function useSpeechDictation(onText: (text: string) => void, currentText: () => s
     } finally {
       starting.current = false;
     }
-  }, [Recognition, currentText, onText]);
+  }, [Recognition, currentText, onText, words]);
 
   /** the recognition running, ended — at once, and for sure: a browser that never says it ended does not keep the button stuck */
   const stop = useCallback((): void => {
@@ -232,9 +253,9 @@ export const withSaid = (text: string, said: string): string => {
   return base && said ? `${base} ${said}` : base || said;
 };
 
-/** dictation the platform writes out: recorded until the person stops, the words added then */
-function useRecordedDictation(onText: (text: string) => void, currentText: () => string, path: string | null): IDictation {
-  const supported = Boolean(path) && typeof window !== 'undefined' && typeof window.MediaRecorder !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
+/** dictation the host writes out: recorded until the person stops, the words added then */
+function useRecordedDictation(onText: (text: string) => void, currentText: () => string, transcribe: TTranscribe | null, words: IDictationWords): IDictation {
+  const supported = Boolean(transcribe) && typeof window !== 'undefined' && typeof window.MediaRecorder !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
   const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
   const [seconds, setSeconds] = useState(0);
@@ -248,23 +269,17 @@ function useRecordedDictation(onText: (text: string) => void, currentText: () =>
     if (!audio.size) return currentText();
     setBusy(true);
     try {
-      if (!path) return currentText();
-      const res = await fetch(path, { method: 'POST', headers: { 'content-type': audio.type || 'audio/webm' }, body: audio });
-      const body = (await res.json().catch(() => null)) as { text?: unknown; error?: { message?: string } } | null;
-      if (!res.ok || typeof body?.text !== 'string') {
-        setProblem(body?.error?.message ?? `the speech could not be written out (${res.status})`);
-        return currentText();
-      }
-      const text = withSaid(currentText(), body.text);
+      if (!transcribe) return currentText();
+      const text = withSaid(currentText(), (await transcribe(audio)).trim());
       onText(text);
       return text;
     } catch (e) {
-      setProblem(`the speech could not be written out: ${(e as Error).message}`);
+      setProblem(words.notWritten((e as Error).message));
       return currentText();
     } finally {
       setBusy(false);
     }
-  }, [currentText, onText, path]);
+  }, [currentText, onText, transcribe, words]);
 
   const start = useCallback((): void => {
     if (done.current) return;
@@ -278,7 +293,7 @@ function useRecordedDictation(onText: (text: string) => void, currentText: () =>
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       } catch (e) {
-        setProblem((e as DOMException).name === 'NotAllowedError' ? 'the microphone is not allowed for this site' : `no microphone: ${(e as Error).message}`);
+        setProblem((e as DOMException).name === 'NotAllowedError' ? words.noMic : words.micMissing((e as Error).message));
         return currentText();
       }
       const type = recordingType();
@@ -300,7 +315,7 @@ function useRecordedDictation(onText: (text: string) => void, currentText: () =>
     })().finally(() => {
       done.current = null;
     });
-  }, [currentText, writeOut]);
+  }, [currentText, writeOut, words]);
 
   const finish = useCallback((): Promise<string> => {
     const running = recorder.current;
@@ -345,10 +360,20 @@ function useRecordedDictation(onText: (text: string) => void, currentText: () =>
 
 /**
  * Dictation that writes into a text: `onText` gets the text with what was said added, `currentText`
- * reads it as it is. `transcribe` — where the host writes speech out; null — the browser does.
+ * reads it as it is. `transcribe` — how the host writes speech out; null — the browser does.
  */
-export function useDictation(onText: (text: string) => void, currentText: () => string, transcribe: string | null): IDictation {
-  const speech = useSpeechDictation(onText, currentText);
-  const recorded = useRecordedDictation(onText, currentText, transcribe);
+export function useDictation(onText: (text: string) => void, currentText: () => string, transcribe: TTranscribe | null, words: IDictationWords = DICTATION_WORDS): IDictation {
+  const speech = useSpeechDictation(onText, currentText, words);
+  const recorded = useRecordedDictation(onText, currentText, transcribe, words);
   return recorded.supported ? recorded : speech;
+}
+
+/** a host's speech service at an address (`/__mosetta__/transcribe`): the recording posted, its words back */
+export function transcribeAt(path: string, fetchImpl: typeof fetch = fetch): TTranscribe {
+  return async (audio) => {
+    const res = await fetchImpl(path, { method: 'POST', headers: { 'content-type': audio.type || 'audio/webm' }, body: audio });
+    const body = (await res.json().catch(() => null)) as { text?: unknown; error?: { message?: string } } | null;
+    if (!res.ok || typeof body?.text !== 'string') throw new Error(body?.error?.message ?? `the service answered ${res.status}`);
+    return body.text;
+  };
 }

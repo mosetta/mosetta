@@ -15,7 +15,8 @@
     "./typography.css": "./css/typography.css",
     "./inline.css": "./css/inline.css",
     "./inline-field.css": "./css/inline-field.css",
-    "./styler.css": "./css/styler.css"
+    "./styler.css": "./css/styler.css",
+    "./composer.css": "./css/composer.css"
   },
   "scripts": {
     "css": "node scripts/buildCss.mjs",
