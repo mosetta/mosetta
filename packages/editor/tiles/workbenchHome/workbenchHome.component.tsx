@@ -90,20 +90,6 @@ function HomeView({ project, base }: { project: IProjectInfo; base: string }) {
           </div>
         </div>
       </header>
-      {/* the assistant's room: the way in for whoever would rather say what they want */}
-      {project.assistant && project.signedIn ? (
-        <Link className="workbench__home-studio"
-              data-test-id="workbench-home-studio"
-              href={`${base}/assistant`}>
-          <span className="workbench__home-studio-mark"
-                aria-hidden="true">✦</span>
-          <span className="workbench__home-studio-words">
-            <span className="workbench__home-studio-title">Start with the assistant</span>
-            <span className="workbench__home-studio-line">Say what the site needs — it builds it while you watch, beside the chat</span>
-          </span>
-          <span className="workbench__home-studio-go">Start</span>
-        </Link>
-      ) : null}
       <div className="workbench__home-body">
         <section className="workbench__home-card">
           <div className="workbench__home-card-head">
@@ -143,6 +129,20 @@ function HomeView({ project, base }: { project: IProjectInfo; base: string }) {
         </section>
         <aside className="workbench__home-facts"
                data-test-id="workbench-home-facts">
+          {/* the assistant's room: the way in for whoever would rather say what they want */}
+          {project.assistant && project.signedIn ? (
+            <Link className="workbench__home-studio"
+                  data-test-id="workbench-home-studio"
+                  href={`${base}/assistant`}>
+              <span className="workbench__home-studio-mark"
+                    aria-hidden="true">✦</span>
+              <span className="workbench__home-studio-words">
+                <span className="workbench__home-studio-title">Start with the assistant</span>
+                <span className="workbench__home-studio-line">Say what the site needs — it builds it while you watch, beside the chat</span>
+              </span>
+              <span className="workbench__home-studio-go">Start</span>
+            </Link>
+          ) : null}
           <div className="workbench__home-fact-row">
             <Link className="workbench__home-fact workbench__home-fact--button"
                   href={`${base}/pages`}>
