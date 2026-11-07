@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.66
+
+- An option's look in the assistant's room shows once its page has loaded (it stayed blank in 0.0.65).
+
 ## 0.0.65
 
 - Options side by side in the assistant's room: a few drafts the assistant made, each shown as a desktop would, with a button to take it; a new site's onboarding starts with them. The room draws no sidebar — its way around sits over the conversation.
