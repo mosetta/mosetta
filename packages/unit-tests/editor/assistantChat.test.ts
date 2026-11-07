@@ -47,7 +47,7 @@ describe('the assistant\'s conversation', () => {
     expect(state.items).toEqual([
       { kind: 'user', text: 'change the title' },
       { kind: 'assistant', text: 'Let me look.' },
-      { kind: 'tool', id: 'c1', name: 'edit_draft', summary: 'edit draft home — 2 changes', target: 'home', status: 'ok', result: '{"seq":3}' },
+      { kind: 'tool', id: 'c1', name: 'edit_draft', summary: 'edit draft home — 2 changes', target: 'home', doc: { kind: 'pages', name: 'home', draftId: 'd-1' }, status: 'ok', result: '{"seq":3}' },
       { kind: 'assistant', text: 'Done.' },
     ]);
     expect(state.history.map((m) => (m as { role: string }).role)).toEqual(['user', 'assistant', 'tool', 'assistant']);

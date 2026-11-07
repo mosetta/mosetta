@@ -14,8 +14,26 @@ export type TChatItem
   /** `task`: a message the workbench wrote for the person (moving a site in) — shown folded under this title */
   = | { readonly kind: 'user'; readonly text: string; readonly task?: string }
   | { readonly kind: 'assistant'; readonly text: string }
-  | { readonly kind: 'tool'; readonly id: string; readonly name: string; readonly summary: string; readonly target?: string; readonly status: 'running' | 'ok' | 'failed'; readonly result?: string; readonly pictures?: readonly IPicture[] }
+  | ({ readonly kind: 'tool'; readonly id: string; readonly name: string; readonly summary: string; readonly target?: string; readonly status: 'running' | 'ok' | 'failed'; readonly result?: string; readonly pictures?: readonly IPicture[] } & IStepShown)
   | { readonly kind: 'error'; readonly text: string };
+
+/** a page's (or prefab's) draft a step acted on — the draft known once the step has answered, for a new one */
+export interface IStepDoc {
+  readonly kind: ContentKind;
+  readonly name: string;
+  readonly draftId?: string;
+}
+
+/** what a step acted on that can be shown (the assistant's stage): a draft, a picture copied in, code files, a draft build */
+export interface IStepShown {
+  readonly doc?: IStepDoc;
+  /** a picture copied into the site's media: its public address */
+  readonly media?: string;
+  /** the code files a step wrote, changed or removed */
+  readonly files?: readonly string[];
+  /** a draft build of the site's blocks: the rules a look at a page with them takes */
+  readonly override?: string;
+}
 
 /** what the assistant is busy with that the conversation does not show yet: thinking, or writing a call */
 export type TChatLive
@@ -226,6 +244,54 @@ export function liveLine(state: IChatState, working: boolean): { readonly text: 
   return null;
 }
 
+const DOC_STEPS = new Set(['create_page', 'create_draft', 'edit_draft', 'save_draft', 'publish_page', 'discard_draft']);
+
+/** what a step is about to act on, from its arguments */
+function shownOfCall(name: string, args: unknown): IStepShown {
+  const a = isObject(args) ? args : {};
+  if (DOC_STEPS.has(name) && typeof a.name === 'string') {
+    const kind: ContentKind = name !== 'create_page' && a.kind === 'prefabs' ? 'prefabs' : 'pages';
+    return { doc: { kind, name: a.name, ...(typeof a.draftId === 'string' ? { draftId: a.draftId } : {}) } };
+  }
+  if (name === 'edit_code') {
+    const paths = [
+      ...(Array.isArray(a.edits) ? a.edits.map((edit) => (isObject(edit) ? edit.path : null)) : []),
+      ...(isObject(a.write) ? Object.keys(a.write) : []),
+      ...(Array.isArray(a.remove) ? a.remove as unknown[] : []),
+    ].filter((path): path is string => typeof path === 'string');
+    return paths.length ? { files: [...new Set(paths)] } : {};
+  }
+  return {};
+}
+
+/** a string field of a tool's answer — the answer may come cut for showing, so it is found, not parsed */
+function answered(result: string, field: string): string | null {
+  const found = new RegExp(`"${field}":\\s*("(?:[^"\\\\]|\\\\.)*")`).exec(result)?.[1];
+  if (!found) return null;
+  try {
+    return JSON.parse(found) as string;
+  } catch {
+    return null;
+  }
+}
+
+/** what a step's answer adds: a new draft's id, a copied picture's address, a draft build's rules */
+function shownOfAnswer(item: Extract<TChatItem, { kind: 'tool' }>, result: string): IStepShown {
+  if ((item.name === 'create_draft' || item.name === 'create_page') && item.doc && !item.doc.draftId) {
+    const draftId = answered(result, 'draftId');
+    return draftId ? { doc: { ...item.doc, draftId } } : {};
+  }
+  if (item.name === 'upload_media_from_url' || item.name === 'media_upload_url') {
+    const url = answered(result, 'url');
+    return url && /^https?:\/\//.test(url) ? { media: url } : {};
+  }
+  if (item.name === 'build_draft') {
+    const override = answered(result, 'override');
+    return override ? { override } : {};
+  }
+  return {};
+}
+
 /** the conversation after one event of the stream */
 export function chatReduce(state: IChatState, event: TChatEvent): IChatState {
   switch (event.type) {
@@ -245,14 +311,14 @@ export function chatReduce(state: IChatState, event: TChatEvent): IChatState {
       return {
         ...state,
         live: state.live?.kind === 'writing' && state.live.id !== event.id ? state.live : null,
-        items: [...state.items, { kind: 'tool', id: event.id, name: event.name, summary: toolSummary(event.name, event.args), ...(target ? { target } : {}), status: 'running' }],
+        items: [...state.items, { kind: 'tool', id: event.id, name: event.name, summary: toolSummary(event.name, event.args), ...(target ? { target } : {}), ...shownOfCall(event.name, event.args), status: 'running' }],
       };
     }
     case 'tool_result':
       return {
         ...state,
         items: state.items.map((item) => (item.kind === 'tool' && item.id === event.id
-          ? { ...item, status: event.ok ? 'ok' : 'failed', result: event.text, ...(event.pictures?.length ? { pictures: event.pictures } : {}) }
+          ? { ...item, status: event.ok ? 'ok' : 'failed', result: event.text, ...(event.pictures?.length ? { pictures: event.pictures } : {}), ...(event.ok ? shownOfAnswer(item, event.text) : {}) }
           : item)),
       };
     case 'done':

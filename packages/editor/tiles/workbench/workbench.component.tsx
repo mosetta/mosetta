@@ -7,7 +7,8 @@
 // TOOLS (ADR-0062): the blocks in the shell's `tools` slot are not drawn here — the shell hands
 // them to the canvases below it (canvasTools.ts), each of which offers them on its bar.
 import { defineComponentSide, Link, markInternalTile } from '@mosetta/react';
-import { ProvideDiScope, useChildEntries, useChildren, useDi, useDiScope, useIsPreviewMode, useRoute } from '@mosetta/react';
+import { ProvideDiScope, useChildEntries, useChildren, useDi, useDiOptional, useDiScope, useIsPreviewMode, useRoute } from '@mosetta/react';
+import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { BlockScope, DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { Mosaic } from '@mosetta/ui';
 import type { ContentKind } from '@mosetta/content';
@@ -191,8 +192,8 @@ interface ISidebarProps {
   pinned: boolean;
   recent: readonly IRecentEntry[];
   project: IProjectInfo;
-  /** the assistant's column: null — the site has no assistant */
-  assistant: { readonly open: boolean; readonly onToggle: () => void } | null;
+  /** whether the site has an assistant — its room is a page of the workbench */
+  assistant: boolean;
   onCompact: (compact: boolean) => void;
   onPinned: (pinned: boolean) => void;
 }
@@ -204,7 +205,7 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
     ? `${project.authOrigin}/logout?return=${encodeURIComponent(`${window.location.origin}/`)}`
     : null;
   const name = projectNameOf(project.host);
-  const pathTo = (target: 'home' | 'distributions' | ContentKind): string => pathOfView(base, target === 'home' || target === 'distributions'
+  const pathTo = (target: 'home' | 'distributions' | 'studio' | ContentKind): string => pathOfView(base, target === 'home' || target === 'distributions' || target === 'studio'
     ? { view: target }
     : { view: 'list', kind: target }).pathname;
   return (
@@ -302,15 +303,13 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
           Tile palettes
         </NavItem>
         {assistant ? (
-          <button type="button"
-                  className={`workbench__nav-item${assistant.open ? ' workbench__nav-item--active' : ''}`}
-                  data-test-id="workbench-nav-assistant"
-                  data-tooltip={compact ? 'Assistant (⌘J)' : '⌘J'}
-                  aria-pressed={assistant.open}
-                  onClick={assistant.onToggle}>
-            <span className="workbench__nav-icon">{AssistantIcon}</span>
-            <span className="workbench__nav-label">Assistant</span>
-          </button>
+          <NavItem active={view.view === 'studio'}
+                   href={pathTo('studio')}
+                   testId="workbench-nav-assistant"
+                   icon={AssistantIcon}
+                   tooltip={compact ? 'Assistant — ⌘J opens it over any page' : '⌘J opens it over any page'}>
+            Assistant
+          </NavItem>
         ) : null}
       </div>
       {recent.length > 0 && !compact ? (
@@ -399,6 +398,14 @@ function Shell() {
   const search = useSyncExternalStore(subscribeToHistory, readSearch, noSearch);
   const view = parseWorkbenchPath(pathname, base, new URLSearchParams(route?.search ?? search));
   const editor = view.view === 'editor';
+  // the assistant's own room: the conversation beside its stage, in the page's place
+  const studio = view.view === 'studio';
+  const router = useDiOptional(ROUTER_TOKEN);
+  const goTo = useCallback((target: TWorkbenchView): void => {
+    const path = pathOfView(base, target).pathname;
+    if (router?.active) void router.navigate(path);
+    else window.location.assign(path);
+  }, [base, router]);
   // the editor wants the room: entering it folds the sidebar to its icons, leaving it unfolds —
   // unless the sidebar is pinned open; a fold or unfold by hand holds until the next crossing
   const [pinned, setPinned] = useState(() => readFlag(SIDEBAR_PINNED_KEY, false));
@@ -444,8 +451,12 @@ function Shell() {
       setAssistantOpen(true);
       writeFlag(ASSISTANT_OPEN_KEY, true);
       setStarter(taken.task);
+      // the site is built in the assistant's room: its work shows beside the conversation
+      goTo({ view: 'studio' });
     });
-  }, [project.described, project.assistant, project.capabilities.onboarding]);
+  }, [project.described, project.assistant, project.capabilities.onboarding, goTo]);
+  const expandAssistant = useCallback((): void => goTo({ view: 'studio' }), [goTo]);
+  const leaveStudio = useCallback((): void => goTo({ view: 'home' }), [goTo]);
   const dismissOnboarding = useCallback((): void => {
     writeOnboarding(null);
     setOnboarding(null);
@@ -475,34 +486,36 @@ function Shell() {
            data-test-id="workbench"
            data-view={view.view}
            data-kind={view.view === 'list' || view.view === 'editor' ? view.kind : undefined}
-           data-assistant={project.assistant && assistantOpen ? (editor ? 'tree' : 'bottom') : undefined}>
+           data-assistant={project.assistant && (assistantOpen || studio) ? (studio ? 'studio' : editor ? 'tree' : 'bottom') : undefined}>
         <Sidebar view={view}
                  base={base}
                  compact={compact}
                  pinned={pinned}
                  recent={recent}
                  project={project}
-                 assistant={project.assistant ? { open: assistantOpen, onToggle: toggleAssistant } : null}
+                 assistant={project.assistant}
                  onCompact={setCompact}
                  onPinned={onPinned} />
         <ProvideDiScope scope={toolsScope}>
           <main className="workbench__main"
                 data-test-id="workbench-main">
-            {children}
+            {studio ? null : children}
             {/* the assistant at work: what it changes shows through, nothing can be changed under it */}
-            {assistantWorking ? (
+            {assistantWorking && !studio ? (
               <div className="workbench__frozen"
                    data-test-id="workbench-frozen">
                 <span className="workbench__frozen-note">The assistant is working…</span>
               </div>
             ) : null}
-            {/* an island over the page: over the tree in the editor, at the bottom elsewhere */}
-            {assistantHost && assistantOpen ? <AssistantPanel placement={editor ? 'tree' : 'bottom'}
-                                                              host={assistantHost}
-                                                              onClose={closeAssistant}
-                                                              onWorking={setAssistantWorking}
-                                                              starter={starter}
-                                                              onboarding={onboarding ? { ...onboarding, domainHref, onDismiss: dismissOnboarding } : null} /> : null}
+            {/* an island over the page: over the tree in the editor, at the bottom elsewhere — or the
+                room of its own; one panel in one place, so a move between them keeps its turn going */}
+            {assistantHost && (assistantOpen || studio || assistantWorking) ? <AssistantPanel placement={studio ? 'studio' : editor ? 'tree' : 'bottom'}
+                                                                                              host={assistantHost}
+                                                                                              onClose={studio ? leaveStudio : closeAssistant}
+                                                                                              onWorking={setAssistantWorking}
+                                                                                              starter={starter}
+                                                                                              onExpand={expandAssistant}
+                                                                                              onboarding={onboarding ? { ...onboarding, domainHref, onDismiss: dismissOnboarding } : null} /> : null}
           </main>
         </ProvideDiScope>
       </div>

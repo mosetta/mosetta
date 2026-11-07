@@ -39,6 +39,7 @@ import {
 } from './assistantChat';
 import { useDictation } from './dictation';
 import { onboardingSteps } from './onboarding';
+import { AssistantStage } from './assistantStageView';
 import './assistant.css';
 
 /** a conversation written down where the host keeps them — after every turn; a failure keeps it in the tab only */
@@ -332,8 +333,8 @@ const StopIcon = (
   </svg>
 );
 
-/** where the island floats: at the bottom over Home and the lists, over the tree in the editor */
-export type TAssistantPlacement = 'bottom' | 'tree';
+/** where the island floats: at the bottom over Home and the lists, over the tree in the editor — or the whole room of its own, beside its stage */
+export type TAssistantPlacement = 'bottom' | 'tree' | 'studio';
 
 /** where the host answers for what the panel uses (its declared capabilities) */
 export interface IAssistantHost {
@@ -355,6 +356,8 @@ export interface IAssistantPanelProps {
   readonly starter?: string | null;
   /** moving a site in: the steps line over the conversation, and the way on once it is built */
   readonly onboarding?: IOnboardingLine | null;
+  /** the island into the assistant's own room; absent — no way there */
+  readonly onExpand?: () => void;
 }
 
 export interface IOnboardingLine {
@@ -430,7 +433,22 @@ function OnboardingLine({ line, items, working }: { line: IOnboardingLine; items
   );
 }
 
-export function AssistantPanel({ placement, host, onClose, onWorking, starter, onboarding }: IAssistantPanelProps) {
+const ExpandIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+          strokeLinejoin="round" />
+  </svg>
+);
+
+export function AssistantPanel({ placement, host, onClose, onWorking, starter, onboarding, onExpand }: IAssistantPanelProps) {
+  // where the panel is NOW — a turn outlives the render it began in, and the room shows drafts on its stage
+  const placed = useRef(placement);
+  placed.current = placement;
   const di = useDi(DI_CONTAINER_TOKEN);
   const workspace = useDiOptional(WORKSPACE_TOKEN);
   const router = useDiOptional(ROUTER_TOKEN);
@@ -530,7 +548,8 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
    * is read again once a canvas holds it.
    */
   const follow = async (touched: IDraftTouched | null, result: string): Promise<void> => {
-    if (!touched) return;
+    // in the assistant's room the stage shows the draft — nothing opens over it
+    if (!touched || placed.current === 'studio') return;
     const doc = { kind: touched.kind, page: touched.name, draftId: touched.draftId };
     if (touched.fresh) {
       openDraft(doc);
@@ -651,11 +670,8 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
 
   const listShown = !(placement === 'bottom' && folded);
   const live = liveLine(chat, working);
-  return (
-    <aside className={`assistant assistant--${placement}${listShown ? '' : ' assistant--folded'}`}
-           data-test-id="assistant-panel"
-           data-placement={placement}
-           data-working={working || undefined}>
+  const conversation = (
+    <>
       <div className="assistant__head">
         <span className="assistant__title">Assistant</span>
         {chat.cost > 0 ? <span className="assistant__cost"
@@ -674,6 +690,14 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
                   data-tooltip="Your earlier conversations on this site"
                   onClick={() => setHistory(!history)}>History</button>
         ) : null}
+        {onExpand && placement !== 'studio' ? (
+          <button type="button"
+                  className="assistant__head-button assistant__head-button--icon"
+                  data-test-id="assistant-expand"
+                  aria-label="Open the assistant's room"
+                  data-tooltip="Full screen — the work shows beside the chat"
+                  onClick={onExpand}>{ExpandIcon}</button>
+        ) : null}
         {placement === 'bottom' ? (
           <button type="button"
                   className="assistant__head-button"
@@ -685,8 +709,8 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
         <button type="button"
                 className="assistant__head-button"
                 data-test-id="assistant-close"
-                aria-label="Close the assistant"
-                data-tooltip="Close (⌘J opens it again)"
+                aria-label={placement === 'studio' ? 'Leave the assistant\'s room' : 'Close the assistant'}
+                data-tooltip={placement === 'studio' ? 'Back to Home' : 'Close (⌘J opens it again)'}
                 onClick={onClose}>✕</button>
       </div>
       {onboarding ? <OnboardingLine line={onboarding}
@@ -797,6 +821,28 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
         </div>
         {dictation.problem ? <div className="assistant__hint">{dictation.problem}</div> : null}
       </form>
+    </>
+  );
+  if (placement === 'studio') {
+    return (
+      <aside className="assistant assistant--studio"
+             data-test-id="assistant-panel"
+             data-placement={placement}
+             data-working={working || undefined}>
+        <div className="assistant__chat">{conversation}</div>
+        <AssistantStage chat={chat}
+                        working={working}
+                        contentId={contentId}
+                        onOpen={openDraft} />
+      </aside>
+    );
+  }
+  return (
+    <aside className={`assistant assistant--${placement}${listShown ? '' : ' assistant--folded'}`}
+           data-test-id="assistant-panel"
+           data-placement={placement}
+           data-working={working || undefined}>
+      {conversation}
     </aside>
   );
 }

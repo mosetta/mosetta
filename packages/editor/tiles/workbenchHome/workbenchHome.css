@@ -600,3 +600,65 @@ a.workbench__button {
   font-size: var(--mosetta-wb-font-xs);
   color: var(--wb-muted);
 }
+
+/* the way into the assistant's room: one wide line under the project's name */
+.workbench__home-studio {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 18px;
+  padding: 14px 16px;
+  border: 1px solid #c7d7fe;
+  border-radius: 12px;
+  background: linear-gradient(100deg, #eef2ff 0%, #f8fafc 70%);
+  color: var(--wb-ink, #18181b);
+  text-decoration: none;
+}
+
+.workbench__home-studio:hover {
+  border-color: var(--wb-blue, #2563eb);
+}
+
+.workbench__home-studio:focus-visible {
+  outline: 2px solid var(--wb-blue, #2563eb);
+  outline-offset: 2px;
+}
+
+.workbench__home-studio-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--wb-blue, #2563eb);
+  color: #ffffff;
+  font-size: 17px;
+}
+
+.workbench__home-studio-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.workbench__home-studio-title {
+  font-weight: 600;
+}
+
+.workbench__home-studio-line {
+  color: var(--wb-muted, #71717a);
+  font-size: var(--mosetta-wb-font-sm);
+}
+
+.workbench__home-studio-go {
+  flex: none;
+  padding: 6px 16px;
+  border-radius: 7px;
+  background: var(--wb-blue, #2563eb);
+  color: #ffffff;
+  font-size: var(--mosetta-wb-font-sm);
+  font-weight: 500;
+}

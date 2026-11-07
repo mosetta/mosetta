@@ -41,6 +41,12 @@ describe('workbench address', () => {
       .toEqual({ view: 'editor', kind: 'pages', page: 'home' });
   });
 
+  it('the assistant\'s room has an address of its own', () => {
+    expect(parseWorkbenchPath('/workbench/assistant', '/workbench', query(''))).toEqual({ view: 'studio' });
+    expect(pathOfView('/workbench', { view: 'studio' }).pathname).toBe('/workbench/assistant');
+    expect(parseWorkbenchPath('/workbench/assistant/x', '/workbench', query('')), 'nothing under it').toEqual({ view: 'home' });
+  });
+
   it('the distributions have an address of their own — the opened one rides the query', () => {
     expect(parseWorkbenchPath('/workbench/palettes', '/workbench', query('?palette=mosetta-ui'))).toEqual({ view: 'distributions' });
     expect(pathOfView('/workbench', { view: 'distributions' })).toEqual({ pathname: '/workbench/palettes', version: {} });
