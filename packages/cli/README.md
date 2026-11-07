@@ -6,7 +6,8 @@ The `mosetta` command: a development server and the build of a deployable tile p
 mosetta dev   [--root <dir>] [--port <n>] [--write] [--no-typecheck]
 mosetta build [--root <dir>] [--out <dir>] [--no-typecheck] [--released <descriptor url|file>]
 mosetta push  [--root <dir>] [--target <name>] [--dry-run] [--draft]
-mosetta login [--target <name>]
+mosetta login [--target <name> | --cabinet <origin>]
+mosetta mcp   [--cabinet <origin> | --target <name>] [--api <origin>]
 mosetta version <patch|minor|major> [--package <brand|name>]
 ```
 
@@ -20,6 +21,19 @@ mosetta version <patch|minor|major> [--package <brand|name>]
   instead: no version is spent and the site does not change; `--note` says what it is for (by
   default, the last commit's subject). The answer is a link to the site with the draft's blocks,
   which works for anybody who has it for a week. The palette keeps its last 10 drafts.
+
+- `mcp` connects an assistant that speaks MCP (Claude Code, Codex, any client that runs a command) to
+  an installation's tools — your sites, pages, drafts, blocks and code — signed in as you with the
+  sign-in `mosetta login` keeps. No token goes into the assistant's settings, and signing in again
+  needs no change there:
+
+  ```
+  mosetta login
+  claude mcp add mosetta -- mosetta mcp
+  ```
+
+  `--cabinet <origin>` picks another installation (its API is `api.<that host>` unless `--api` says
+  otherwise).
 
 A site is a folder with `mosetta.json` (its brand and the tile palettes it uses), `tiles/` and
 `pages/`.

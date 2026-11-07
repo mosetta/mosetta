@@ -4,7 +4,8 @@ import { startDev } from '../src/dev.mjs';
 import { releasedIdsOf, staticBuild } from '../src/staticBuild.mjs';
 import { deploy } from '../src/deploy.mjs';
 import { raiseVersion } from '../src/version.mjs';
-import { forget, login, publishTargetOf } from '../src/login.mjs';
+import { forget, login, publishTargetOf, tokenFor } from '../src/login.mjs';
+import { apiOfCabinet, bridgeMcp } from '../src/mcp.mjs';
 import { push } from '../src/push.mjs';
 import { runTypecheck } from '../src/typecheck.mjs';
 import { NodeFileSystem } from '../src/host/nodeFileSystem.mjs';
@@ -126,6 +127,18 @@ switch (cmd) {
     }
     break;
   }
+  case 'mcp': {
+    // the installation's MCP over stdio for an assistant, signed in with this CLI's own sign-in:
+    // `claude mcp add mosetta -- mosetta mcp`, `--cabinet https://mosetta.dev` for another
+    // installation (or --target <name> of mosetta.json's publish). stdout is JSON-RPC alone.
+    const named = opt('--cabinet', undefined);
+    const target = opt('--target', undefined);
+    const where = named ? { cabinet: named } : target ? publishTargetOf(root, target) : { cabinet: 'https://mosetta.org' };
+    const cabinet = new URL(where.cabinet).origin;
+    const api = (opt('--api', undefined) ?? where.api ?? apiOfCabinet(cabinet)).replace(/\/+$/, '');
+    await bridgeMcp({ api, token: () => tokenFor(cabinet)?.token ?? null, signIn: `mosetta login --cabinet ${cabinet}` });
+    break;
+  }
   case 'version':
     // a deployed version never changes: a change ships under a new one — `mosetta version patch
     // --package mosetta-ui` raises it in the distribution's package.json
@@ -137,5 +150,5 @@ switch (cmd) {
     }
     break;
   default:
-    sectionLog('cli')('usage: mosetta <dev|build|deploy|push|login|logout|version> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--released <descriptor url|file>] [--registry <file> | --target <name>] [--content|--force-content|--content-only] [--dry-run] [--draft [--note <words>]]; mosetta version <patch|minor|major> [--package <brand|name>]');
+    sectionLog('cli')('usage: mosetta <dev|build|deploy|push|login|logout|mcp|version> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--released <descriptor url|file>] [--registry <file> | --target <name>] [--content|--force-content|--content-only] [--dry-run] [--draft [--note <words>]]; mosetta version <patch|minor|major> [--package <brand|name>]');
 }
