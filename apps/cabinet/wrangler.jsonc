@@ -45,6 +45,9 @@
     // the front door: the apex shows the landing site
     "FRONT_HOST": "mosetta.org",
     "LANDING_SITE": "landing.mosetta.app",
+    // the GitHub App `mosetta` (ADR-0079): on only once its client secret is set (GITHUB_APP_CLIENT_SECRET)
+    "GITHUB_APP_SLUG": "mosetta",
+    "GITHUB_APP_CLIENT_ID": "Iv23liH38NBNB8SyAJeN",
     "EDIT_PAGES": "/workbench",
     "AUTH_ORIGIN": "https://auth.mosetta.org",
     "EDITORS": "JohnSutray",

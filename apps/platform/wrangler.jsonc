@@ -59,6 +59,8 @@
     "PLATFORM_DOMAIN": "mosetta.org",
     // the cabinet — the workbench's way back to the person's sites (ADR-0078)
     "CABINET_ORIGIN": "https://platform.mosetta.org",
+    // the GitHub App `mosetta` (ADR-0079): on only once its key is set (GITHUB_APP_PRIVATE_KEY)
+    "GITHUB_APP_ID": "5611824",
     "AUTH_ORIGIN": "https://auth.mosetta.org",
     "EDIT_PAGES": "/workbench"
   },
