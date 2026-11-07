@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.65
+
+- Options side by side in the assistant's room: a few drafts the assistant made, each shown as a desktop would, with a button to take it; a new site's onboarding starts with them. The room draws no sidebar — its way around sits over the conversation.
+
 ## 0.0.64
 
 - The assistant's room (`/workbench/assistant`): the conversation beside a stage that shows its work as it goes — the page it changes, the code it writes and a page with the blocks it built, its screenshots, the pictures it copies in. Home and the island lead there; moving a site in opens there.
