@@ -16,8 +16,8 @@ import '@mosetta/ui/composer.css';
 import { API, PROBLEMS, SignIn, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount } from '../projects/cabinet';
 import { addressFrom } from './startAddress';
-import { addressOf, drawPlan, fixedQuestion, githubRepositories, githubStatus, NO_GITHUB, guessLang, languageOf, look, nextQuestion, rankRepositories, REPOSITORIES_SHOWN, repositoryWords, roleOf, saveInterview, scopeOf, scout, takeSavedInterview, transcribe } from './interview';
-import type { IAnswer, IFacts, IGithubStatus, IPick, IPlan, IQuestion, IRepository } from './interview';
+import { addressOf, drawPlan, fixedQuestion, presetAnswer, presetOf, githubRepositories, githubStatus, NO_GITHUB, guessLang, languageOf, look, nextQuestion, rankRepositories, REPOSITORIES_SHOWN, repositoryWords, roleOf, saveInterview, scopeOf, scout, takeSavedInterview, transcribe } from './interview';
+import type { IAnswer, IFacts, IGithubStatus, IPick, IPlan, IQuestion, IRepository, TPreset } from './interview';
 import { PlanPages } from './planView';
 import { TEXT } from './startText';
 import type { TLang, TText } from './startText';
@@ -42,13 +42,21 @@ interface ISavedInterview {
   readonly pending: { readonly id: string; readonly question: string; readonly byModel: boolean } | null;
   /** a repository was being picked out of the questions' order — picked on, back from GitHub */
   readonly picking?: boolean;
+  /** what the person came with from the landing — its address loses them on the way back */
+  readonly came?: ICame;
 }
 type TLoad<T> = { state: 'idle' } | { state: 'loading' } | { state: 'ready'; value: T } | { state: 'failed'; message: string };
 
 /** the browser's language does not change under the page */
 const noChange = (): (() => void) => () => undefined;
 
-/** what the person came with — the landing passes the site along as `from` */
+/** what the landing sends a person in with: their wish in their own words, the showcase they picked */
+interface ICame {
+  readonly wish: string;
+  readonly preset: TPreset | null;
+}
+
+/** what the person came with — the landing passes the site along as `from`, a wish as `wish`, a showcase as `preset` */
 const cameWith = (name: string): string => {
   try {
     return new URLSearchParams(window.location.search).get(name) ?? '';
@@ -353,6 +361,8 @@ function Found({ address, facts, picture, text }: { address: string; facts: TLoa
 
 function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; onLang: (lang: TLang | null) => void }) {
   const text = TEXT[lang];
+  // what the landing sent the person in with — kept through a trip to GitHub, whose way back drops the address's query
+  const [came, setCame] = useState<ICame>(() => ({ wish: cameWith('wish').trim().slice(0, 2000), preset: presetOf(cameWith('preset')) }));
   const [given, setGiven] = useState<readonly IGiven[]>([]);
   const [modelQuestion, setModelQuestion] = useState<IQuestion | null>(null);
   const [modelDone, setModelDone] = useState(false);
@@ -360,7 +370,7 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
   const [stage, setStage] = useState<TStage>('questions');
   const [facts, setFacts] = useState<TLoad<IFacts>>({ state: 'idle' });
   const [picture, setPicture] = useState<TLoad<string>>({ state: 'idle' });
-  const [about, setAbout] = useState('');
+  const [about, setAbout] = useState(() => cameWith('wish').trim().slice(0, 2000));
   // the plan of the first version — drawn once the person has said all, redrawn when they ask a change
   const [plan, setPlan] = useState<TLoad<IPlan>>({ state: 'idle' });
   const [correcting, setCorrecting] = useState(false);
@@ -412,6 +422,10 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
       factsRef.current = Promise.resolve(saved.facts);
     }
     if (saved.picture) setPicture({ state: 'ready', value: saved.picture });
+    if (saved.came) {
+      setCame(saved.came);
+      setAbout((held) => held || saved.came!.wish);
+    }
     setSubdomain(saved.subdomain);
     setNamed(saved.named);
   }, []);
@@ -432,6 +446,7 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
       named,
       pending,
       picking,
+      came,
     } satisfies ISavedInterview);
     window.location.assign(to);
   };
@@ -446,6 +461,9 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
     leaveForGithub(`/__mosetta__/github/connect?return=${encodeURIComponent('/start')}`, { id: question.id, question: question.question, byModel: !fixed });
   };
   const answers: IAnswer[] = given.map(({ question, answer }) => ({ question, answer }));
+  // the model hears the wish the person came with before anything they answered here
+  const asked0 = came.wish ? [{ question: text.wishQuestion, answer: came.wish }] : [];
+  const told: IAnswer[] = [...asked0, ...answers];
   const address = addressOf(given);
   const role = roleOf(given);
   const asked = given.filter((g) => g.byModel).length;
@@ -475,7 +493,7 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
       let next: IQuestion | null = null;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          next = await nextQuestion(answers, known, asked, language?.name ?? null, role);
+          next = await nextQuestion(told, known, asked, language?.name ?? null, role);
           break;
         } catch {
           await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -523,7 +541,7 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
     setPlan({ state: 'loading' });
     try {
       const known = factsRef.current ? await factsRef.current : null;
-      const drawn = await drawPlan({ answers, facts: known, about: about.trim(), language: language?.name ?? null, role, from: address, correction: change, previous: change ? previous : null });
+      const drawn = await drawPlan({ answers: told, facts: known, about: about.trim(), language: language?.name ?? null, role, from: address, scope: scopeOf(given), correction: change, previous: change ? previous : null });
       setPlan(drawn ? { state: 'ready', value: drawn } : previous ? { state: 'ready', value: previous } : { state: 'failed', message: 'no plan' });
     } catch (e) {
       setPlan(previous ? { state: 'ready', value: previous } : { state: 'failed', message: (e as Error).message });
@@ -534,6 +552,17 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
   useEffect(() => {
     if (stage === 'plan' && plan.state === 'idle') void draw(null);
   }, [stage, plan.state]);
+
+  // a showcase answers for the person what it already says (a shop: no site yet, a shop) — once each;
+  // going back past one shows the question as it is
+  const presetAnswered = useRef(new Set<string>());
+  useEffect(() => {
+    if (!fixed || !came.preset || presetAnswered.current.has(fixed.id)) return;
+    const pre = presetAnswer(came.preset, fixed.id, lang);
+    if (!pre) return;
+    presetAnswered.current.add(fixed.id);
+    answer(fixed, pre.value, pre.option);
+  }, [fixed?.id, came.preset]);
 
   const back = (): void => {
     if (stage === 'name') return setStage('plan');
@@ -761,6 +790,11 @@ export default defineComponentSide<Record<string, never>>({
     const [picked, setPicked] = useState<TLang | null>(null);
     const lang = picked ?? browser;
     const text = TEXT[lang];
+    // sent from the landing with a wish or a showcase: the sign-in comes at once, and leads back here
+    useEffect(() => {
+      if (load.state !== 'signed-out' || !auth || !(cameWith('wish') || cameWith('preset'))) return;
+      window.location.assign(`${auth}/start?return=${encodeURIComponent(window.location.href)}`);
+    }, [load.state, auth]);
     return (
       <div className="cab">
         <TopBar account={account}

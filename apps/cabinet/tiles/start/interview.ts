@@ -58,8 +58,14 @@ const LANGUAGES = ['English', 'Русский'];
 
 /** who the person is, by the role question's options */
 export const ROLES = ['developer', 'product', 'designer', 'owner'] as const;
-/** what should come over, by the scope question's options */
-export const SCOPES = ['whole', 'home', 'some', 'look'] as const;
+/** what should come over, by the scope question's options — `section`: the site stays, a section is added beside it */
+export const SCOPES = ['whole', 'home', 'some', 'look', 'section'] as const;
+
+/** what the landing's showcases start with (`/start?preset=`) — each answers some questions for the person */
+export const PRESETS = ['blog', 'move', 'landing', 'portfolio', 'docs', 'shop'] as const;
+export type TPreset = typeof PRESETS[number];
+
+export const presetOf = (value: string): TPreset | null => ((PRESETS as readonly string[]).includes(value) ? value as TPreset : null);
 
 const FIXED: Record<TLang, Record<TFixedId, Omit<IQuestion, 'id'>>> = {
   en: {
@@ -91,7 +97,7 @@ const FIXED: Record<TLang, Record<TFixedId, Omit<IQuestion, 'id'>>> = {
     scope: {
       question: 'What should come over?',
       hint: null,
-      options: ['The whole site', 'The home page first', 'Some pages, I will say which', 'Only the look, with new content'],
+      options: ['The whole site', 'The home page first', 'Some pages, I will say which', 'Only the look, with new content', 'Keep it, add a section beside it (a blog, a help center)'],
       multi: false,
       other: true,
     },
@@ -132,7 +138,7 @@ const FIXED: Record<TLang, Record<TFixedId, Omit<IQuestion, 'id'>>> = {
     scope: {
       question: 'Что перенести?',
       hint: null,
-      options: ['Весь сайт', 'Сначала главную', 'Некоторые страницы, скажу какие', 'Только внешний вид, тексты новые'],
+      options: ['Весь сайт', 'Сначала главную', 'Некоторые страницы, скажу какие', 'Только внешний вид, тексты новые', 'Оставить его, добавить рядом раздел (блог, справку)'],
       multi: false,
       other: true,
     },
@@ -145,6 +151,26 @@ const FIXED: Record<TLang, Record<TFixedId, Omit<IQuestion, 'id'>>> = {
     },
   },
 };
+
+/** a showcase's answer to one of the questions every move starts with: an option of it, or words of its own */
+const PRESET_WORDS: Record<TLang, Partial<Record<TPreset, string>>> = {
+  en: { docs: 'A help center or documentation for a product', shop: 'An online shop' },
+  ru: { docs: 'Справка или документация продукта', shop: 'Интернет-магазин' },
+};
+
+export function presetAnswer(preset: TPreset, id: string, lang: TLang): { readonly value: string; readonly option: number | null } | null {
+  const pick = (question: TFixedId, option: number) => ({ value: FIXED[lang][question].options[option], option });
+  const moving = preset === 'move' || preset === 'blog';
+  if (id === 'has-site') return pick('has-site', moving ? 0 : 1);
+  if (id === 'scope' && preset === 'blog') return pick('scope', 4);
+  if (id === 'kind' && !moving) {
+    if (preset === 'landing') return pick('kind', 4);
+    if (preset === 'portfolio') return pick('kind', 0);
+    const words = PRESET_WORDS[lang][preset];
+    return words ? { value: words, option: null } : null;
+  }
+  return null;
+}
 
 /** one of the questions every move starts with, in the page's language */
 export const fixed = (id: TFixedId, lang: TLang): IQuestion => ({ id, ...FIXED[lang][id] });
@@ -260,6 +286,8 @@ export interface IPlanAsk {
   readonly language: string | null;
   readonly role: string | null;
   readonly from: string | null;
+  /** what should come over (SCOPES) — `section`: the site stays, a section is planned beside it */
+  readonly scope?: string | null;
   /** what the person asked to change, with the plan they asked it of */
   readonly correction?: string | null;
   readonly previous?: IPlan | null;

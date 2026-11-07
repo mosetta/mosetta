@@ -1,6 +1,6 @@
 // The questions every move starts with, in order — after them the model asks on.
 import { describe, expect, it } from 'vitest';
-import { addressOf, fixed, fixedQuestion, languageOf, rankRepositories, roleOf, scopeOf } from '../../../apps/cabinet/tiles/start/interview';
+import { addressOf, fixed, fixedQuestion, languageOf, presetAnswer, presetOf, rankRepositories, roleOf, scopeOf } from '../../../apps/cabinet/tiles/start/interview';
 import type { IPick } from '../../../apps/cabinet/tiles/start/interview';
 
 const pick = (id: string, option: number | null, answer = `#${option}`): IPick => ({ id, question: id, answer, option });
@@ -51,4 +51,18 @@ describe('the interview\'s first questions', () => {
     expect(rankRepositories(listed, 'https://www.andy-web.dev/').map((r) => r.fullName)).toEqual(['JohnSutray/andy-web.dev', 'JohnSutray/andy-web-old', 'JohnSutray/dotfiles', 'mosetta/mosetta']);
     expect(rankRepositories(listed, null).map((r) => r.fullName), 'no address: as listed').toEqual(listed.map((r) => r.fullName));
   });
+
+  it('a showcase answers what it already says: a shop has no site yet and is a shop; a blog keeps the site and adds a section', () => {
+    expect(presetOf('shop')).toBe('shop');
+    expect(presetOf('rocket')).toBeNull();
+    expect(presetAnswer('shop', 'has-site', 'ru')).toEqual({ value: 'Нет, начинаю новый', option: 1 });
+    expect(presetAnswer('shop', 'kind', 'ru')).toEqual({ value: 'Интернет-магазин', option: null });
+    expect(presetAnswer('landing', 'kind', 'en')).toEqual({ value: 'A landing page for a product', option: 4 });
+    expect(presetAnswer('blog', 'has-site', 'en')).toEqual({ value: 'Yes, I want to move it here', option: 0 });
+    expect(presetAnswer('blog', 'scope', 'en')?.option).toBe(4);
+    expect(scopeOf([pick('scope', 4, 'Keep it, add a section beside it (a blog, a help center)')])).toBe('section');
+    expect(presetAnswer('move', 'scope', 'en'), 'moving a site: what comes over is the person\'s to say').toBeNull();
+    expect(presetAnswer('blog', 'where', 'en'), 'the address is never answered for them').toBeNull();
+  });
 });
+
