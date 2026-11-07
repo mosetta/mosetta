@@ -57,6 +57,8 @@
   "vars": {
     "PROJECTS_DOMAIN": "mosetta.app",
     "PLATFORM_DOMAIN": "mosetta.org",
+    // the cabinet — the workbench's way back to the person's sites (ADR-0078)
+    "CABINET_ORIGIN": "https://platform.mosetta.org",
     "AUTH_ORIGIN": "https://auth.mosetta.org",
     "EDIT_PAGES": "/workbench"
   },

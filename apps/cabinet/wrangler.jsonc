@@ -9,14 +9,19 @@
   // routes on proxied records, not Custom Domains: a custom domain's certificate also names the
   // bare domain, and a browser reusing such a connection for another host of the zone gets
   // Cloudflare's 403 — a route is reachable on any connection of the zone
+  // the apex is the front door (the landing; the cabinet's old addresses sent on), the cabinet lives
+  // on platform.mosetta.org (ADR-0078)
   "routes": [
-    { "pattern": "mosetta.org/*", "zone_name": "mosetta.org" }
+    { "pattern": "mosetta.org/*", "zone_name": "mosetta.org" },
+    { "pattern": "platform.mosetta.org/*", "zone_name": "mosetta.org" }
   ],
   "worker_loaders": [
     { "binding": "LOADER" }
   ],
   // the interview before a site moves in: the platform's model, browser and speech (onboardingEntrypoint.ts)
+  // and the platform's shared Worker, which serves the landing behind the front door like any site
   "services": [
+    { "binding": "PLATFORM", "service": "mosetta-platform" },
     { "binding": "ONBOARDING", "service": "mosetta-platform", "entrypoint": "Onboarding" }
   ],
   // the platform's project registry (@mosetta/tenancy): people, projects, memberships. The
@@ -36,7 +41,10 @@
     { "binding": "SECRETS_KEK", "store_id": "71ce0ca28d5440a4af5d94a373af8fef", "secret_name": "mosetta-secrets-kek" }
   ],
   "vars": {
-    "PUBLIC_ORIGIN": "https://mosetta.org",
+    "PUBLIC_ORIGIN": "https://platform.mosetta.org",
+    // the front door: the apex shows the landing site
+    "FRONT_HOST": "mosetta.org",
+    "LANDING_SITE": "landing.mosetta.app",
     "EDIT_PAGES": "/workbench",
     "AUTH_ORIGIN": "https://auth.mosetta.org",
     "EDITORS": "JohnSutray",
