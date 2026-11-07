@@ -8,7 +8,10 @@ import {
   changesContent,
   draftTouched,
   EMPTY_CHAT,
+  chatSegments,
+  liveLine,
   nodeOfCall,
+  stepsSummary,
   toolSummary,
   touchedNodes,
   withUserMessage,
@@ -44,12 +47,62 @@ describe('the assistant\'s conversation', () => {
     expect(state.items).toEqual([
       { kind: 'user', text: 'change the title' },
       { kind: 'assistant', text: 'Let me look.' },
-      { kind: 'tool', id: 'c1', name: 'edit_draft', summary: 'edit draft home — 2 changes', status: 'ok', result: '{"seq":3}' },
+      { kind: 'tool', id: 'c1', name: 'edit_draft', summary: 'edit draft home — 2 changes', target: 'home', status: 'ok', result: '{"seq":3}' },
       { kind: 'assistant', text: 'Done.' },
     ]);
     expect(state.history.map((m) => (m as { role: string }).role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
     expect(state.cost).toBe(0.0042);
     expect(chatReduce(state, { type: 'error', message: 'the model failed' }).items.at(-1)).toEqual({ kind: 'error', text: 'the model failed' });
+  });
+
+  it('while it works, one line says what it is busy with: thinking, a call being written, steps running at once', () => {
+    let state = withUserMessage(EMPTY_CHAT, 'move my site');
+    expect(liveLine(state, true), 'nothing came yet').toEqual({ text: 'Thinking…', key: 'thinking' });
+    expect(liveLine(state, false), 'not working: no line').toBeNull();
+    state = chatReduce(state, { type: 'thinking' });
+    expect(liveLine(state, true)?.text).toBe('Thinking…');
+    state = chatReduce(state, { type: 'text', delta: 'Writing the blocks.' });
+    expect(state.live, 'its words came in').toBeNull();
+    expect(liveLine(state, true), 'the words themselves show it').toBeNull();
+    state = chatReduce(state, { type: 'writing', id: 'w1', name: 'edit_code', chars: 0 });
+    expect(liveLine(state, true)?.text).toBe('Writing code…');
+    state = chatReduce(state, { type: 'writing', id: 'w1', name: 'edit_code', chars: 18_400 });
+    expect(liveLine(state, true)).toEqual({ text: 'Writing code — 18k characters so far', key: 'writing-w1' });
+    state = chatReduce(state, { type: 'tool', id: 'w1', name: 'edit_code', args: { path: 'tiles/a.tsx' } });
+    expect(state.live, 'the call is written: it shows as a step').toBeNull();
+    expect(liveLine(state, true)?.text).toBe('Writing code');
+    state = chatReduce(state, { type: 'tool_result', id: 'w1', name: 'edit_code', ok: true, text: 'ok' });
+    expect(liveLine(state, true)?.text, 'between steps, deciding').toBe('Thinking…');
+    for (const id of ['p1', 'p2', 'p3']) state = chatReduce(state, { type: 'tool', id, name: 'upload_media_from_url', args: { url: `https://fluencypal.com/${id}.png` } });
+    state = chatReduce(state, { type: 'tool_result', id: 'p1', name: 'upload_media_from_url', ok: true, text: 'ok' });
+    expect(liveLine(state, true)).toEqual({ text: 'Copying pictures — 1 of 3 done', key: 'many-upload_media_from_url' });
+    state = chatReduce(state, { type: 'tool', id: 'l1', name: 'look_at_page', args: { url: 'https://fluencypal.com/blog' } });
+    expect(liveLine(state, true)?.text).toBe('Looking at a page · fluencypal.com/blog');
+    state = chatReduce(state, { type: 'done', usage: {} });
+    expect(state.live).toBeNull();
+  });
+
+  it('the steps between the words show as one run, counted by kind', () => {
+    const state = [
+      { type: 'tool', id: 'a', name: 'read_web_page', args: {} },
+      { type: 'tool', id: 'b', name: 'describe_block', args: {} },
+      { type: 'tool', id: 'c', name: 'upload_media_from_url', args: {} },
+      { type: 'tool', id: 'd', name: 'upload_media_from_url', args: {} },
+      { type: 'text', delta: 'Now the page.' },
+      { type: 'tool', id: 'e', name: 'create_page', args: {} },
+      { type: 'tool', id: 'f', name: 'look_at_page', args: {} },
+      { type: 'tool', id: 'g', name: 'publish_page', args: {} },
+    ].reduce<IChatState>((s, e) => chatReduce(s, e as TChatEvent), withUserMessage(EMPTY_CHAT, 'go'));
+    const segments = chatSegments(state.items);
+    expect(segments.map((s) => s.kind)).toEqual(['item', 'steps', 'item', 'steps']);
+    const runs = segments.flatMap((s) => (s.kind === 'steps' ? [stepsSummary(s.tools)] : []));
+    expect(runs).toEqual(['2 lookups, 2 pictures copied', '1 screenshot, 1 draft change, 1 published']);
+  });
+
+  it('a task the workbench wrote for the person is theirs to open, and names the conversation', () => {
+    const state = withUserMessage(EMPTY_CHAT, 'I am moving my site to mosetta… (4000 characters of answers)', 'Moving fluencypal.com in');
+    expect(state.items).toEqual([{ kind: 'user', text: 'I am moving my site to mosetta… (4000 characters of answers)', task: 'Moving fluencypal.com in' }]);
+    expect(conversationTitleOf(state)).toBe('Moving fluencypal.com in');
   });
 
   it('the server\'s stream read across chunks that cut lines in half', async () => {
@@ -79,7 +132,7 @@ describe('the assistant\'s conversation', () => {
       { type: 'tool_result', id: 'c1', name: 'look_at_page', ok: true, text: '{…}', pictures },
       { type: 'message', message: { role: 'user' } },
     ].reduce<IChatState>((s, e) => chatReduce(s, e as TChatEvent), EMPTY_CHAT);
-    expect(state.items).toEqual([{ kind: 'tool', id: 'c1', name: 'look_at_page', summary: 'look at page x.example', status: 'ok', result: '{…}', pictures }]);
+    expect(state.items).toEqual([{ kind: 'tool', id: 'c1', name: 'look_at_page', summary: 'look at page x.example', target: 'x.example', status: 'ok', result: '{…}', pictures }]);
     expect(state.history, 'the pictures the model saw are kept for the next message').toHaveLength(1);
   });
 

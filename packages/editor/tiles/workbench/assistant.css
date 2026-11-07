@@ -228,6 +228,154 @@
   color: var(--wb-muted, #71717a);
 }
 
+/* a run of steps as one line — opened, each step as it went */
+.assistant__steps-run {
+  border: 1px solid var(--wb-border, #e4e4e7);
+  border-radius: 7px;
+  background: #fafafa;
+  font-size: 0.92em;
+}
+
+.assistant__steps-run > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  color: var(--wb-muted, #71717a);
+  cursor: pointer;
+  list-style: none;
+}
+
+.assistant__steps-run > summary::-webkit-details-marker {
+  display: none;
+}
+
+.assistant__steps-run > summary::after {
+  margin-left: auto;
+  color: #a1a1aa;
+  font-size: 10px;
+  content: "▸";
+}
+
+.assistant__steps-run[open] > summary::after {
+  content: "▾";
+}
+
+.assistant__steps-run--failed .assistant__tool-mark,
+.assistant__steps-failed {
+  color: #dc2626;
+}
+
+.assistant__steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 260px;
+  padding: 6px;
+  border-top: 1px solid var(--wb-border, #e4e4e7);
+  overflow-y: auto;
+}
+
+/* a task the workbench wrote for the person: its title, the text itself folded */
+.assistant__task {
+  align-self: flex-end;
+  max-width: 85%;
+  border-radius: 10px 10px 2px;
+  background: var(--wb-blue, #2563eb);
+  color: #ffffff;
+}
+
+.assistant__task > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 10px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.assistant__task > summary::-webkit-details-marker {
+  display: none;
+}
+
+.assistant__task-title {
+  font-weight: 600;
+}
+
+.assistant__task-open {
+  opacity: 0.75;
+  font-size: 0.9em;
+  white-space: nowrap;
+}
+
+.assistant__task-open::after {
+  content: " ▸";
+}
+
+.assistant__task[open] .assistant__task-open::after {
+  content: " ▾";
+}
+
+.assistant__task-text {
+  max-height: 240px;
+  padding: 0 10px 8px;
+  overflow-y: auto;
+  font-size: 0.92em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* what the assistant is busy with now: one line, a new one coming in for each new thing */
+.assistant__live {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 2px 2px 4px;
+  color: #3f3f46;
+  font-size: 0.92em;
+  animation: assistant-live-in 0.28s ease-out;
+}
+
+.assistant__live-text {
+  overflow: hidden;
+  background: linear-gradient(90deg, #3f3f46 0%, #3f3f46 40%, #a1a1aa 50%, #3f3f46 60%, #3f3f46 100%);
+  background-size: 250% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: assistant-live-shine 2.2s linear infinite;
+}
+
+@keyframes assistant-live-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes assistant-live-shine {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -150% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assistant__live,
+  .assistant__live-text {
+    animation: none;
+  }
+
+  .assistant__live-text {
+    background: none;
+    color: #3f3f46;
+  }
+}
+
 .assistant__empty {
   display: flex;
   flex-direction: column;

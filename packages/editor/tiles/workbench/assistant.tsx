@@ -23,11 +23,14 @@ import {
   changesContent,
   chatEvents,
   chatReduce,
+  chatSegments,
   draftTouched,
   EMPTY_CHAT,
   IChatState,
   IDraftTouched,
+  liveLine,
   nodeOfCall,
+  stepsSummary,
   TChatItem,
   touchedNodes,
   withUserMessage,
@@ -189,46 +192,89 @@ const ToolMark: Record<'running' | 'ok' | 'failed', ReactNode> = {
   failed: <span aria-label="failed">!</span>,
 };
 
-function Item({ item }: { item: TChatItem }) {
+type TToolItem = Extract<TChatItem, { kind: 'tool' }>;
+
+/** one step as it went, opened from its run: what it acted on and what it answered */
+function Step({ tool }: { tool: TToolItem }) {
+  return (
+    <details className={`assistant__tool assistant__tool--${tool.status}`}
+             data-test-id="assistant-tool"
+             data-tool={tool.name}
+             data-status={tool.status}>
+      <summary>
+        <span className="assistant__tool-mark">{ToolMark[tool.status]}</span>
+        <span className="assistant__tool-summary">{tool.summary}</span>
+      </summary>
+      {tool.result ? <pre className="assistant__tool-result">{tool.result}</pre> : null}
+    </details>
+  );
+}
+
+/**
+ * A run of steps between the words, as one line: what they came to, counted by kind; opened, each
+ * step as it went. What the assistant looked at — its screenshots — stays in sight under it.
+ */
+function Steps({ tools }: { tools: readonly TToolItem[] }) {
+  const running = tools.some((tool) => tool.status === 'running');
+  const failed = tools.filter((tool) => tool.status === 'failed').length;
+  const pictures = tools.flatMap((tool) => tool.pictures ?? []);
+  const status = running ? 'running' : failed ? 'failed' : 'ok';
+  return (
+    <>
+      <details className={`assistant__steps-run assistant__steps-run--${status}`}
+               data-test-id="assistant-steps"
+               data-status={status}>
+        <summary>
+          <span className="assistant__tool-mark">{ToolMark[status]}</span>
+          <span className="assistant__tool-summary">
+            {stepsSummary(tools)}
+            {failed ? <span className="assistant__steps-failed">{` · ${failed} failed`}</span> : null}
+          </span>
+        </summary>
+        <div className="assistant__steps-list">
+          {tools.map((tool) => <Step key={tool.id}
+                                     tool={tool} />)}
+        </div>
+      </details>
+      {/* what the assistant looked at, as it saw it */}
+      {pictures.length ? (
+        <div className="assistant__pictures"
+             data-test-id="assistant-pictures">
+          {pictures.map((picture) => (
+            <a key={picture.url}
+               href={picture.url}
+               target="_blank"
+               rel="noreferrer"
+               data-tooltip={picture.caption}>
+              <img src={picture.url}
+                   alt={picture.caption}
+                   loading="lazy" />
+            </a>
+          ))}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function Item({ item }: { item: Exclude<TChatItem, TToolItem> }) {
   switch (item.kind) {
     case 'user':
-      return <div className="assistant__user"
-                  data-test-id="assistant-user">{item.text}</div>;
+      // a task the workbench wrote for the person: theirs to open, the model's to read
+      return item.task ? (
+        <details className="assistant__task"
+                 data-test-id="assistant-task">
+          <summary>
+            <span className="assistant__task-title">{item.task}</span>
+            <span className="assistant__task-open">your answers</span>
+          </summary>
+          <div className="assistant__task-text">{item.text}</div>
+        </details>
+      ) : <div className="assistant__user"
+               data-test-id="assistant-user">{item.text}</div>;
     case 'assistant':
       return <div className="assistant__reply"
                   data-test-id="assistant-reply"><Words text={item.text} /></div>;
-    case 'tool':
-      return (
-        <>
-          <details className={`assistant__tool assistant__tool--${item.status}`}
-                   data-test-id="assistant-tool"
-                   data-tool={item.name}
-                   data-status={item.status}>
-            <summary>
-              <span className="assistant__tool-mark">{ToolMark[item.status]}</span>
-              <span className="assistant__tool-summary">{item.summary}</span>
-            </summary>
-            {item.result ? <pre className="assistant__tool-result">{item.result}</pre> : null}
-          </details>
-          {/* what the assistant looked at, as it saw it */}
-          {item.pictures?.length ? (
-            <div className="assistant__pictures"
-                 data-test-id="assistant-pictures">
-              {item.pictures.map((picture) => (
-                <a key={picture.url}
-                   href={picture.url}
-                   target="_blank"
-                   rel="noreferrer"
-                   data-tooltip={picture.caption}>
-                  <img src={picture.url}
-                       alt={picture.caption}
-                       loading="lazy" />
-                </a>
-              ))}
-            </div>
-          ) : null}
-        </>
-      );
     case 'error':
       return <div className="assistant__error"
                   data-test-id="assistant-error">{item.text}</div>;
@@ -327,6 +373,16 @@ const INPUT_HEIGHT_MAX = 168;
 const HELD_WAIT_MS = 5000;
 const HELD_POLL_MS = 150;
 
+/** what a task the workbench wrote for the person is called in the conversation */
+function taskTitleOf(from: string | null): string {
+  if (!from) return 'Building your site from your answers';
+  try {
+    return `Moving ${new URL(from).host.replace(/^www\./, '')} in`;
+  } catch {
+    return `Moving ${from} in`;
+  }
+}
+
 /** a recording's length as a clock: 0:07, 1:42 */
 const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
@@ -396,7 +452,7 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
   useEffect(() => writeChat(chat), [chat]);
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight });
-  }, [chat.items, folded]);
+  }, [chat.items, chat.live, folded]);
   useEffect(() => onWorking(working), [working, onWorking]);
   // the field grows with what is written, up to a few lines — never dragged
   useLayoutEffect(() => {
@@ -510,18 +566,18 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
     };
   };
 
-  const send = useCallback(async (typed: string): Promise<void> => {
+  const send = useCallback(async (typed: string, task?: string): Promise<void> => {
     if (working) return;
     // sent while dictating: what is being said goes with it
-    const message = (dictation.listening || dictation.busy ? await dictation.finish() : typed).trim();
+    const message = (!task && (dictation.listening || dictation.busy) ? await dictation.finish() : typed).trim();
     if (!message) return;
-    setDraft('');
+    if (!task) setDraft('');
     setFolded(false);
     setWorking(true);
     const controller = new AbortController();
     abort.current = controller;
     // a conversation's first message names it where the platform keeps it
-    let state = withUserMessage(chat.id ? chat : { ...chat, id: newConversationId() }, message);
+    let state = withUserMessage(chat.id ? chat : { ...chat, id: newConversationId() }, message, task);
     setChat(state);
     const calls = new Map<string, { name: string; args: unknown }>();
     let changed = false;
@@ -561,6 +617,11 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
       }
     } finally {
       abort.current = null;
+      // whatever it was busy with is over
+      if (state.live) {
+        state = { ...state, live: null };
+        setChat(state);
+      }
       setWorking(false);
       // written down where the host keeps them: a closed tab loses nothing
       if (host.conversations) void keepConversation(host.conversations, state);
@@ -577,8 +638,8 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
   useEffect(() => {
     if (!starter || started.current || working) return;
     started.current = true;
-    void send(starter);
-  }, [starter, send, working]);
+    void send(starter, taskTitleOf(onboarding?.from ?? null));
+  }, [starter, send, working, onboarding]);
 
   // the person's earlier conversations, shown in the list's place
   const [history, setHistory] = useState(false);
@@ -589,6 +650,7 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
   };
 
   const listShown = !(placement === 'bottom' && folded);
+  const live = liveLine(chat, working);
   return (
     <aside className={`assistant assistant--${placement}${listShown ? '' : ' assistant--folded'}`}
            data-test-id="assistant-panel"
@@ -642,8 +704,11 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
       {listShown && !history ? (
         <div className="assistant__list"
              ref={list}>
-          {chat.items.length ? chat.items.map((item, i) => <Item key={i}
-                                                                 item={item} />) : (
+          {chat.items.length ? chatSegments(chat.items).map((segment) => (segment.kind === 'steps'
+            ? <Steps key={segment.key}
+                     tools={segment.tools} />
+            : <Item key={segment.key}
+                    item={segment.item} />)) : (
             <div className="assistant__empty">
               <p>Ask for what you want on the site — the assistant builds it in a draft you can see here, and publishes only when you say so.</p>
               {SUGGESTIONS.map((suggestion) => (
@@ -657,7 +722,15 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
               ))}
             </div>
           )}
-          {working && chat.items[chat.items.length - 1]?.kind === 'user' ? <div className="assistant__thinking">Thinking…</div> : null}
+          {live ? (
+            <div key={live.key}
+                 className="assistant__live"
+                 data-test-id="assistant-live"
+                 aria-live="polite">
+              <span className="assistant__spinner" />
+              <span className="assistant__live-text">{live.text}</span>
+            </div>
+          ) : null}
         </div>
       ) : null}
       <form className="assistant__composer"
