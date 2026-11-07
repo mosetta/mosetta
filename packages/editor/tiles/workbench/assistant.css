@@ -1253,6 +1253,10 @@
   transition: opacity 0.25s ease-out;
 }
 
+.stage__scaled-frame.stage__frame--shown {
+  opacity: 1;
+}
+
 .stage__option-words {
   display: flex;
   flex-direction: column;
