@@ -13,8 +13,9 @@ import { defineComponentSide, Link } from '@mosetta/react';
 import { API, PROBLEMS, SignIn, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount } from '../projects/cabinet';
 import { addressFrom } from './startAddress';
-import { addressOf, fixedQuestion, githubRepositories, githubStatus, NO_GITHUB, guessLang, languageOf, look, nextQuestion, rankRepositories, REPOSITORIES_SHOWN, repositoryWords, roleOf, saveInterview, scopeOf, scout, takeSavedInterview, transcribe } from './interview';
-import type { IAnswer, IFacts, IGithubStatus, IPick, IQuestion, IRepository } from './interview';
+import { addressOf, drawPlan, fixedQuestion, githubRepositories, githubStatus, NO_GITHUB, guessLang, languageOf, look, nextQuestion, rankRepositories, REPOSITORIES_SHOWN, repositoryWords, roleOf, saveInterview, scopeOf, scout, takeSavedInterview, transcribe } from './interview';
+import type { IAnswer, IFacts, IGithubStatus, IPick, IPlan, IQuestion, IRepository } from './interview';
+import { PlanPages } from './planView';
 import { TEXT } from './startText';
 import type { TLang, TText } from './startText';
 import '../projects/projects.styles.css';
@@ -25,7 +26,7 @@ interface IGiven extends IPick {
   readonly byModel: boolean;
 }
 
-type TStage = 'questions' | 'words' | 'name';
+type TStage = 'questions' | 'words' | 'plan' | 'name';
 
 /** the interview, kept while the person is away installing the GitHub app */
 interface ISavedInterview {
@@ -393,6 +394,10 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
   const [facts, setFacts] = useState<TLoad<IFacts>>({ state: 'idle' });
   const [picture, setPicture] = useState<TLoad<string>>({ state: 'idle' });
   const [about, setAbout] = useState('');
+  // the plan of the first version — drawn once the person has said all, redrawn when they ask a change
+  const [plan, setPlan] = useState<TLoad<IPlan>>({ state: 'idle' });
+  const [correcting, setCorrecting] = useState(false);
+  const [correction, setCorrection] = useState('');
   const [subdomain, setSubdomain] = useState('');
   const [named, setNamed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -543,8 +548,32 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
     }
   };
 
+  /** the plan drawn — anew, or changed as the person asked */
+  const draw = async (change: string | null): Promise<void> => {
+    const previous = plan.state === 'ready' ? plan.value : null;
+    setPlan({ state: 'loading' });
+    try {
+      const known = factsRef.current ? await factsRef.current : null;
+      const drawn = await drawPlan({ answers, facts: known, about: about.trim(), language: language?.name ?? null, role, from: address, correction: change, previous: change ? previous : null });
+      setPlan(drawn ? { state: 'ready', value: drawn } : previous ? { state: 'ready', value: previous } : { state: 'failed', message: 'no plan' });
+    } catch (e) {
+      setPlan(previous ? { state: 'ready', value: previous } : { state: 'failed', message: (e as Error).message });
+    }
+    setCorrecting(false);
+    setCorrection('');
+  };
+  useEffect(() => {
+    if (stage === 'plan' && plan.state === 'idle') void draw(null);
+  }, [stage, plan.state]);
+
   const back = (): void => {
-    if (stage === 'name') return setStage('words');
+    if (stage === 'name') return setStage('plan');
+    if (stage === 'plan') {
+      // what they said may change: the plan is drawn again after it
+      setPlan({ state: 'idle' });
+      setCorrecting(false);
+      return setStage('words');
+    }
     if (stage === 'words') {
       setStage('questions');
       setModelDone(false);
@@ -583,6 +612,7 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
             language: language?.name ?? null,
             role,
             scope: scopeOf(given),
+            ...(plan.state === 'ready' ? { plan: plan.value } : {}),
             ...(repository ? { repository: { fullName: repository.fullName, installationId: repository.installationId } } : {}),
           },
         }),
@@ -609,7 +639,7 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
       </p>
     );
   }
-  const steps = given.length + (stage === 'questions' ? 1 : stage === 'words' ? 1 : 2);
+  const steps = given.length + (stage === 'questions' || stage === 'words' ? 1 : stage === 'plan' ? 2 : 3);
   return (
     <div className={`iv${address ? ' iv--found' : ''}`}
          data-test-id="interview"
@@ -657,7 +687,50 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
         {stage === 'words' ? <Words value={about}
                                     text={text}
                                     onChange={setAbout}
-                                    onDone={() => setStage('name')} /> : null}
+                                    onDone={() => setStage('plan')} /> : null}
+        {stage === 'plan' ? (
+          <div className="iv-question iv-plan"
+               data-test-id="interview-plan">
+            <h2 className="iv-question__title">{text.planTitle}</h2>
+            <p className="iv-question__hint">{text.planLead}</p>
+            {plan.state === 'idle' || plan.state === 'loading' ? (
+              <div className="iv-question iv-question--thinking"
+                   data-test-id="interview-plan-drawing">
+                <span className="iv-spinner" />
+                <p>{text.planDrawing}</p>
+              </div>
+            ) : null}
+            {plan.state === 'ready' ? <PlanPages plan={plan.value}
+                                                 text={text} /> : null}
+            {plan.state === 'failed' ? <p className="iv-question__hint">{text.planFailed}</p> : null}
+            {correcting ? (
+              <div className="iv-words">
+                <textarea className="iv-words__field"
+                          data-test-id="interview-plan-correction"
+                          rows={3}
+                          autoFocus
+                          placeholder={text.planChangePlaceholder}
+                          value={correction}
+                          onChange={(e) => setCorrection(e.target.value)} />
+              </div>
+            ) : null}
+            {correcting ? <p className="iv-question__hint">{text.planChangeHint}</p> : null}
+            <div className="iv-actions">
+              <button className="cab-button cab-button--primary"
+                      data-test-id="interview-plan-accept"
+                      type="button"
+                      disabled={plan.state === 'loading' || plan.state === 'idle'}
+                      onClick={() => setStage('name')}>{plan.state === 'ready' ? text.planAccept : text.planSkip}</button>
+              {plan.state === 'ready' ? (
+                <button className="cab-button"
+                        data-test-id="interview-plan-change"
+                        type="button"
+                        disabled={correcting && !correction.trim()}
+                        onClick={() => (correcting ? void draw(correction.trim()) : setCorrecting(true))}>{correcting ? text.planRedraw : text.planChange}</button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
         {stage === 'name' ? (
           <form className="iv-question"
                 data-test-id="interview-name"

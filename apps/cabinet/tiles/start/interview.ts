@@ -230,6 +230,46 @@ export async function nextQuestion(
   return next.done || !next.question ? null : { ...next.question, id: `model-${asked}` };
 }
 
+/** a section of a planned page, as its outline draws it (the platform's onboardingPlan.ts) */
+export interface IPlanSection {
+  readonly kind: string;
+  readonly title: string;
+  /** built now; false — a placeholder until later */
+  readonly now: boolean;
+}
+
+export interface IPlanPage {
+  readonly path: string;
+  readonly title: string;
+  readonly now: boolean;
+  /** why it waits, for a page built later */
+  readonly why: string | null;
+  readonly sections: readonly IPlanSection[];
+}
+
+/** the first version's plan: what is built now, what waits for later */
+export interface IPlan {
+  readonly summary: string;
+  readonly pages: readonly IPlanPage[];
+}
+
+export interface IPlanAsk {
+  readonly answers: readonly IAnswer[];
+  readonly facts: IFacts | null;
+  readonly about: string;
+  readonly language: string | null;
+  readonly role: string | null;
+  readonly from: string | null;
+  /** what the person asked to change, with the plan they asked it of */
+  readonly correction?: string | null;
+  readonly previous?: IPlan | null;
+}
+
+/** the plan of the first version, drawn by the platform's model — null: none could be drawn */
+export async function drawPlan(ask: IPlanAsk): Promise<IPlan | null> {
+  return (await post<{ plan: IPlan | null }>('plan', ask)).plan;
+}
+
 export async function transcribe(audio: Blob): Promise<string> {
   const res = await fetch('/__mosetta__/onboarding/transcribe', { method: 'POST', headers: { 'content-type': audio.type || 'audio/webm' }, body: audio });
   const answer = (await res.json().catch(() => null)) as { text?: string; error?: { message?: string } } | null;
