@@ -7,7 +7,7 @@
 // The SQL is the subset SQLite and Postgres share: `?` placeholders (a Postgres wrapper numbers
 // them), `INSERT … SELECT … WHERE`, `ON CONFLICT … DO UPDATE/NOTHING`, text timestamps, ids made
 // by the application. Nothing D1-specific. The schema is in ../migrations (plain SQL files).
-import { asDisabledDistributions, asIconAddress, asPublicOrigin, normalizeUser, projectPrefix, subdomainIssue } from './model';
+import { asDisabledDistributions, asIconAddress, asPublicOrigin, limitOf, normalizeUser, projectPrefix, subdomainIssue } from './model';
 import type {
   IMember,
   IMembership,
@@ -144,8 +144,9 @@ export class SqlRegistry implements IProjectRegistry {
     const id = this.newId();
     const storage = input.storage ?? { bucket: null, prefix: projectPrefix(id) };
     const createdAt = this.now();
+    const newcomer = limitOf(input.newcomerLimit);
     // ONE transaction: the project goes in only while its owner owns fewer projects than their
-    // limit (an unknown person's limit is 0), the membership only if the project went in, and a
+    // limit (an unknown person's is the newcomer's), the membership only if the project went in, and a
     // taken subdomain fails the unique constraint — rolling both back
     let results: { meta: { changes?: number } }[];
     try {
@@ -154,10 +155,10 @@ export class SqlRegistry implements IProjectRegistry {
           'INSERT INTO projects (id, subdomain, namespace, status, mode, storage_bucket, storage_prefix, created_at) '
           + 'SELECT ?, ?, ?, ?, ?, ?, ?, ? '
           + 'WHERE (SELECT COUNT(*) FROM members WHERE via = ? AND login = ? AND role = \'owner\') '
-          + '< COALESCE((SELECT project_limit FROM users WHERE via = ? AND login = ?), 0)',
+          + '< COALESCE((SELECT project_limit FROM users WHERE via = ? AND login = ?), ?)',
         ).bind(
           id, input.subdomain, input.namespace ?? input.subdomain, input.status ?? 'provisioning', input.mode ?? 'shared', storage.bucket, storage.prefix, createdAt,
-          owner.via, owner.login, owner.via, owner.login,
+          owner.via, owner.login, owner.via, owner.login, newcomer,
         ),
         this.db.prepare('INSERT INTO members (project_id, via, login, role) SELECT id, ?, ?, \'owner\' FROM projects WHERE id = ?')
           .bind(owner.via, owner.login, id),
@@ -168,7 +169,7 @@ export class SqlRegistry implements IProjectRegistry {
     }
     if (changed(results[0]) === 0) {
       const user = await this.user(owner);
-      return { ok: false, code: 'LIMIT_REACHED', message: `${owner.login} may own ${user?.projectLimit ?? 0} project(s)` };
+      return { ok: false, code: 'LIMIT_REACHED', message: `${owner.login} may own ${user ? user.projectLimit : newcomer} project(s)` };
     }
     return {
       ok: true,
@@ -296,7 +297,7 @@ export class SqlRegistry implements IProjectRegistry {
     await this.db.prepare(
       'INSERT INTO users (via, login, project_limit, created_at) VALUES (?, ?, ?, ?) '
       + 'ON CONFLICT (via, login) DO UPDATE SET project_limit = excluded.project_limit',
-    ).bind(via, login, Math.max(0, Math.floor(limit)), this.now()).run();
+    ).bind(via, login, limitOf(limit), this.now()).run();
     return (await this.user({ via, login }))!;
   }
 }

@@ -15,6 +15,8 @@ export interface ICreateProjectInput {
   readonly storage?: IProjectStorage;
   /** default: provisioning — the caller activates it once the content is seeded */
   readonly status?: TProjectStatus;
+  /** how many projects an owner the registry does not know may own; default 0 — none (a known one has a limit of their own) */
+  readonly newcomerLimit?: number;
 }
 
 export type TCreateProjectResult
@@ -22,7 +24,7 @@ export type TCreateProjectResult
   | {
     readonly ok: false;
     /** INVALID_SUBDOMAIN — malformed or reserved; SUBDOMAIN_TAKEN; LIMIT_REACHED — the owner owns
-     *  as many projects as they may (a person the registry does not know may own none) */
+     *  as many projects as they may (a person the registry does not know may own the newcomer's limit) */
     readonly code: 'INVALID_SUBDOMAIN' | 'SUBDOMAIN_TAKEN' | 'LIMIT_REACHED';
     readonly message: string;
   };

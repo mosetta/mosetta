@@ -104,6 +104,11 @@ export function normalizeUser(user: IUserRef): IUserRef {
   return { via: user.via.toLowerCase(), login: user.login.toLowerCase() };
 }
 
+/** a project limit as kept: a whole number, never below none; anything else — none */
+export function limitOf(limit: number | undefined): number {
+  return typeof limit === 'number' && Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0;
+}
+
 /**
  * Addresses the platform keeps for itself: its own services, and names a visitor would trust as
  * the platform's. A project may not take them.

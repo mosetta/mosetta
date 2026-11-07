@@ -1,6 +1,6 @@
 // The registry in memory — for unit tests and anything that needs a registry without a database.
 // Single-threaded JS makes every operation atomic by construction.
-import { asDisabledDistributions, asIconAddress, asPublicOrigin, normalizeUser, projectPrefix, subdomainIssue, userKey } from './model';
+import { asDisabledDistributions, asIconAddress, asPublicOrigin, limitOf, normalizeUser, projectPrefix, subdomainIssue, userKey } from './model';
 import type { IMember, IMembership, IPaletteRecord, IProjectRecord, IUserRecord, IUserRef, TProjectStatus, TRole } from './model';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
 
@@ -58,8 +58,9 @@ export class MemoryRegistry implements IProjectRegistry {
     const owner = normalizeUser(input.owner);
     const user = this.users.get(userKey(owner));
     const owned = [...this.memberships.values()].filter((members) => members.get(userKey(owner))?.role === 'owner').length;
-    if (!user || owned >= user.projectLimit) {
-      return Promise.resolve({ ok: false, code: 'LIMIT_REACHED', message: `${owner.login} may own ${user?.projectLimit ?? 0} project(s)` });
+    const limit = user ? user.projectLimit : limitOf(input.newcomerLimit);
+    if (owned >= limit) {
+      return Promise.resolve({ ok: false, code: 'LIMIT_REACHED', message: `${owner.login} may own ${limit} project(s)` });
     }
     const namespace = input.namespace ?? input.subdomain;
     if ([...this.projects.values()].some((p) => p.subdomain === input.subdomain || p.namespace === namespace)) {
@@ -192,7 +193,7 @@ export class MemoryRegistry implements IProjectRegistry {
 
   async setProjectLimit(user: IUserRef, limit: number): Promise<IUserRecord> {
     const known = await this.ensureUser(user);
-    const updated: IUserRecord = { ...known, projectLimit: Math.max(0, Math.floor(limit)) };
+    const updated: IUserRecord = { ...known, projectLimit: limitOf(limit) };
     this.users.set(userKey(known), updated);
     return updated;
   }

@@ -54,7 +54,9 @@
     "PLATFORM_DOMAIN": "mosetta.org",
     // new projects: their addresses go under this domain, their content is copied from this project
     "PROJECTS_DOMAIN": "mosetta.app",
-    "TEMPLATE_PROJECT": "template"
+    "TEMPLATE_PROJECT": "template",
+    // a person nobody set a limit for may create this many sites (their own limit, once set, wins)
+    "NEWCOMER_PROJECT_LIMIT": "1"
   },
   // secrets (wrangler secret put): PROVIDERS (the registry — .mosetta/providers.json, folders of
   // the platform buckets under cabinet/), SESSION_SECRET (the platform session key),
@@ -107,7 +109,8 @@
         "EDITORS": "stage-tester",
         "PLATFORM_DOMAIN": "mosetta.dev",
         "PROJECTS_DOMAIN": "mosetta.dev",
-        "TEMPLATE_PROJECT": "template"
+        "TEMPLATE_PROJECT": "template",
+        "NEWCOMER_PROJECT_LIMIT": "1"
       }
     }
   }

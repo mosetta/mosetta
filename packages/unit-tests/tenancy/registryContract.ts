@@ -38,6 +38,18 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
       expect(await registry.create({ subdomain: 'acme-two', owner: alice }), 'one is the limit').toMatchObject({ ok: false, code: 'LIMIT_REACHED' });
     });
 
+    it('a person the registry does not know may own the newcomer\'s limit; a known one keeps their own', async () => {
+      const registry = await make();
+      expect((await registry.create({ subdomain: 'acme', owner: alice, newcomerLimit: 1 })).ok).toBe(true);
+      expect(await registry.create({ subdomain: 'acme-two', owner: alice, newcomerLimit: 1 }), 'one is the newcomer\'s limit')
+        .toMatchObject({ ok: false, code: 'LIMIT_REACHED', message: 'alice may own 1 project(s)' });
+      await registry.setProjectLimit(bob, 0);
+      expect(await registry.create({ subdomain: 'bobs', owner: bob, newcomerLimit: 3 }), 'a limit set for a person is theirs, none included')
+        .toMatchObject({ ok: false, code: 'LIMIT_REACHED', message: 'bob may own 0 project(s)' });
+      expect(await registry.create({ subdomain: 'carols', owner: { via: 'github', login: 'carol' }, newcomerLimit: -2 }), 'never below none')
+        .toMatchObject({ ok: false, code: 'LIMIT_REACHED' });
+    });
+
     it('a created project: provisioning, shared, its own folder of the shared bucket, owned by its creator', async () => {
       const registry = await make();
       await registry.setProjectLimit(alice, 1);
