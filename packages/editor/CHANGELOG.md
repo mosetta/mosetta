@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.63
+
+- The assistant's work shows while it goes: one live line says what it is busy with — thinking, writing a call (with how much is written), steps running at once counted; the steps between its words fold into one line counted by kind; the task written for moving a site in shows as a card.
+
 ## 0.0.62
 
 - A page renders on the server whole when a block of a tile palette imports a package the site keeps with the platform (`@mosetta/ui`): such blocks used to arrive empty and be drawn by the browser.
