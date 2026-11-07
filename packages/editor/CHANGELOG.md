@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.64
+
+- The assistant's room (`/workbench/assistant`): the conversation beside a stage that shows its work as it goes — the page it changes, the code it writes and a page with the blocks it built, its screenshots, the pictures it copies in. Home and the island lead there; moving a site in opens there.
+
 ## 0.0.63
 
 - The assistant's work shows while it goes: one live line says what it is busy with — thinking, writing a call (with how much is written), steps running at once counted; the steps between its words fold into one line counted by kind; the task written for moving a site in shows as a card.
