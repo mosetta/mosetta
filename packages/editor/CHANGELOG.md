@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.67
+
+- Home's way into the assistant's room sits in the second column, over the published pages and prefabs.
+
 ## 0.0.66
 
 - An option's look in the assistant's room shows once its page has loaded (it stayed blank in 0.0.65).
