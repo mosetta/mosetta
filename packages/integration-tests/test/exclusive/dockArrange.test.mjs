@@ -25,8 +25,8 @@ const require = createRequire(import.meta.url);
 const HOLDER = '__mosettaModules__';
 
 const ROOT_REF = '_ns_editorapp_t_component_n_main_v_0_0_1';
-const DOCK_REF = '_ns_mosetta-ui_t_component_n_dock_v_0_0_4';
-const TEXT_REF = '_ns_mosetta-ui_t_component_n_text_v_0_0_4';
+const DOCK_REF = '_ns_mosetta-ui_t_component_n_dock_v_0_0_5';
+const TEXT_REF = '_ns_mosetta-ui_t_component_n_text_v_0_0_5';
 const PARAM = 'arrange-e2e';
 
 describe('dock arrange (the offered left/center/right arrangement)', () => {

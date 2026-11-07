@@ -1,5 +1,9 @@
 # @mosetta/ui-kit-react
 
+## 0.0.5
+
+- A new block, Planned: a part of the site still to be built (a cart, a checkout). The editor and previews show construction tape with what will be here and what it waits for; visitors see a quiet "Coming soon" with its title. The other blocks did not change.
+
 ## 0.0.4
 
 - Built with the framework 0.0.7 and its vocabulary: the blocks are tiles under `tiles/`, their sides
