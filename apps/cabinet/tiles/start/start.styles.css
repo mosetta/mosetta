@@ -443,3 +443,11 @@
     font-size: 24px;
   }
 }
+
+/* the plan's pages: a row of its own under the interview and what was found, the page's width */
+.iv-plan-pages {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding: 0 24px;
+}
+

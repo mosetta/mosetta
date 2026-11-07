@@ -1,5 +1,6 @@
 // THE PLAN of the first version, drawn (ADR-0084 §5): every page of the site the person wants, as an
-// outline of its sections, in a row that slides left and right. What is built now is drawn whole and
+// outline of its sections, in a row that slides left and right — under the interview, the width of
+// the page, an arrow on either side of it. What is built now is drawn whole and
 // bright — a hero, a catalog, a footer in their own shapes; what waits is dashed, with why it waits.
 // Nothing here is the site: the outlines are drawn from the plan alone, before the site exists.
 import { useEffect, useRef, useState } from 'react';
@@ -116,7 +117,7 @@ export function PlanPages({ plan, text }: IPlanViewProps) {
     if (!strip) return undefined;
     const onScroll = (): void => {
       const card = strip.firstElementChild as HTMLElement | null;
-      const step = card ? card.offsetWidth + 14 : 1;
+      const step = card ? card.offsetWidth + 18 : 1;
       setAt(Math.round(strip.scrollLeft / step));
     };
     strip.addEventListener('scroll', onScroll, { passive: true });
@@ -131,19 +132,25 @@ export function PlanPages({ plan, text }: IPlanViewProps) {
   return (
     <div className="pl"
          data-test-id="plan">
-      {plan.summary ? <p className="pl-summary">{plan.summary}</p> : null}
-      <div className="pl-strip"
-           ref={row}>
-        {plan.pages.map((page) => <Page key={page.path}
-                                        page={page}
-                                        text={text} />)}
-      </div>
-      <div className="pl-nav">
+      <div className="pl-viewport">
         <button type="button"
-                className="pl-arrow"
+                className="pl-arrow pl-arrow--prev"
                 aria-label={text.planPrevious}
                 disabled={at <= 0}
                 onClick={() => go(at - 1)}>‹</button>
+        <div className="pl-strip"
+             ref={row}>
+          {plan.pages.map((page) => <Page key={page.path}
+                                          page={page}
+                                          text={text} />)}
+        </div>
+        <button type="button"
+                className="pl-arrow pl-arrow--next"
+                aria-label={text.planNext}
+                disabled={at >= plan.pages.length - 1}
+                onClick={() => go(at + 1)}>›</button>
+      </div>
+      <div className="pl-nav">
         <span className="pl-dots">
           {plan.pages.map((page, i) => <button key={page.path}
                                                type="button"
@@ -151,11 +158,6 @@ export function PlanPages({ plan, text }: IPlanViewProps) {
                                                aria-label={page.title}
                                                onClick={() => go(i)} />)}
         </span>
-        <button type="button"
-                className="pl-arrow"
-                aria-label={text.planNext}
-                disabled={at >= plan.pages.length - 1}
-                onClick={() => go(at + 1)}>›</button>
         <span className="pl-count">{text.planCount(now, plan.pages.length - now)}</span>
       </div>
     </div>

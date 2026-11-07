@@ -700,8 +700,7 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
                 <p>{text.planDrawing}</p>
               </div>
             ) : null}
-            {plan.state === 'ready' ? <PlanPages plan={plan.value}
-                                                 text={text} /> : null}
+            {plan.state === 'ready' && plan.value.summary ? <p className="pl-summary">{plan.value.summary}</p> : null}
             {plan.state === 'failed' ? <p className="iv-question__hint">{text.planFailed}</p> : null}
             {correcting ? (
               <div className="iv-words">
@@ -768,6 +767,13 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
                         facts={facts}
                         picture={picture}
                         text={text} /> : null}
+      {/* the plan's pages, the width of the page under the interview */}
+      {stage === 'plan' && plan.state === 'ready' ? (
+        <div className="iv-plan-pages">
+          <PlanPages plan={plan.value}
+                     text={text} />
+        </div>
+      ) : null}
     </div>
   );
 }
