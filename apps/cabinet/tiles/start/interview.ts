@@ -172,6 +172,32 @@ export function presetAnswer(preset: TPreset, id: string, lang: TLang): { readon
   return null;
 }
 
+/** what a wish the person came with already says (the platform's interview.ts) — null where it does not */
+export interface IWishRead {
+  readonly language: string | null;
+  readonly hasSite: boolean | null;
+  readonly address: string | null;
+  readonly section: boolean;
+  readonly kind: string | null;
+}
+
+/** what the wish says of one of the questions every move starts with — its answer, or null: it is asked */
+export function wishAnswer(read: IWishRead, id: string, lang: TLang): { readonly value: string; readonly option: number | null } | null {
+  if (id === 'language' && read.language) {
+    if (/^(russian|русск)/i.test(read.language)) return { value: LANGUAGES[1], option: 1 };
+    if (/^english/i.test(read.language)) return { value: LANGUAGES[0], option: 0 };
+    return { value: read.language, option: null };
+  }
+  if (id === 'has-site' && read.hasSite !== null) {
+    const option = read.hasSite ? 0 : 1;
+    return { value: FIXED[lang]['has-site'].options[option], option };
+  }
+  if (id === 'where' && read.address) return { value: read.address, option: null };
+  if (id === 'scope' && read.section) return { value: FIXED[lang].scope.options[4], option: 4 };
+  if (id === 'kind' && read.kind) return { value: read.kind, option: null };
+  return null;
+}
+
 /** one of the questions every move starts with, in the page's language */
 export const fixed = (id: TFixedId, lang: TLang): IQuestion => ({ id, ...FIXED[lang][id] });
 
@@ -292,6 +318,9 @@ export interface IPlanAsk {
   readonly correction?: string | null;
   readonly previous?: IPlan | null;
 }
+
+/** what the wish already says, read by the platform's model */
+export const understand = (wish: string): Promise<IWishRead> => post<IWishRead>('understand', { wish });
 
 /** the plan of the first version, drawn by the platform's model — null: none could be drawn */
 export async function drawPlan(ask: IPlanAsk): Promise<IPlan | null> {

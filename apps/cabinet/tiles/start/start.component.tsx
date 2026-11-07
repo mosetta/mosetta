@@ -16,8 +16,8 @@ import '@mosetta/ui/composer.css';
 import { API, PROBLEMS, SignIn, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount } from '../projects/cabinet';
 import { addressFrom } from './startAddress';
-import { addressOf, drawPlan, fixedQuestion, presetAnswer, presetOf, githubRepositories, githubStatus, NO_GITHUB, guessLang, languageOf, look, nextQuestion, rankRepositories, REPOSITORIES_SHOWN, repositoryWords, roleOf, saveInterview, scopeOf, scout, takeSavedInterview, transcribe } from './interview';
-import type { IAnswer, IFacts, IGithubStatus, IPick, IPlan, IQuestion, IRepository, TPreset } from './interview';
+import { addressOf, drawPlan, fixedQuestion, presetAnswer, presetOf, understand, wishAnswer, githubRepositories, githubStatus, NO_GITHUB, guessLang, languageOf, look, nextQuestion, rankRepositories, REPOSITORIES_SHOWN, repositoryWords, roleOf, saveInterview, scopeOf, scout, takeSavedInterview, transcribe } from './interview';
+import type { IAnswer, IFacts, IGithubStatus, IPick, IPlan, IQuestion, IRepository, IWishRead, TPreset } from './interview';
 import { PlanPages } from './planView';
 import { TEXT } from './startText';
 import type { TLang, TText } from './startText';
@@ -44,6 +44,8 @@ interface ISavedInterview {
   readonly picking?: boolean;
   /** what the person came with from the landing — its address loses them on the way back */
   readonly came?: ICame;
+  /** what their wish was read to say */
+  readonly wishRead?: IWishRead | null;
 }
 type TLoad<T> = { state: 'idle' } | { state: 'loading' } | { state: 'ready'; value: T } | { state: 'failed'; message: string };
 
@@ -371,6 +373,22 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
   const [facts, setFacts] = useState<TLoad<IFacts>>({ state: 'idle' });
   const [picture, setPicture] = useState<TLoad<string>>({ state: 'idle' });
   const [about, setAbout] = useState(() => cameWith('wish').trim().slice(0, 2000));
+  // what the wish already says — read once, before the first question: undefined while it is read, null — nothing
+  const [wishRead, setWishRead] = useState<IWishRead | null | undefined>(() => (cameWith('wish').trim() ? undefined : null));
+  useEffect(() => {
+    if (wishRead !== undefined || !came.wish) return undefined;
+    let alive = true;
+    // a reading that takes too long is let go: the questions are asked as they are
+    const late = setTimeout(() => alive && setWishRead(null), 9000);
+    void understand(came.wish)
+      .then((read) => alive && setWishRead(read))
+      .catch(() => alive && setWishRead(null))
+      .finally(() => clearTimeout(late));
+    return () => {
+      alive = false;
+      clearTimeout(late);
+    };
+  }, [came.wish]);
   // the plan of the first version — drawn once the person has said all, redrawn when they ask a change
   const [plan, setPlan] = useState<TLoad<IPlan>>({ state: 'idle' });
   const [correcting, setCorrecting] = useState(false);
@@ -426,6 +444,7 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
       setCame(saved.came);
       setAbout((held) => held || saved.came!.wish);
     }
+    if (saved.wishRead !== undefined) setWishRead(saved.wishRead);
     setSubdomain(saved.subdomain);
     setNamed(saved.named);
   }, []);
@@ -447,6 +466,7 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
       pending,
       picking,
       came,
+      wishRead: wishRead ?? null,
     } satisfies ISavedInterview);
     window.location.assign(to);
   };
@@ -553,16 +573,18 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
     if (stage === 'plan' && plan.state === 'idle') void draw(null);
   }, [stage, plan.state]);
 
-  // a showcase answers for the person what it already says (a shop: no site yet, a shop) — once each;
-  // going back past one shows the question as it is
-  const presetAnswered = useRef(new Set<string>());
+  // a showcase, or the person's wish, answers for them what it already says (a shop: no site yet, a
+  // shop; "a blog for my app at app.io": a site, its address, a section beside it) — once each; going
+  // back past one shows the question as it is
+  const answeredFor = useRef(new Set<string>());
+  const readingWish = wishRead === undefined;
   useEffect(() => {
-    if (!fixed || !came.preset || presetAnswered.current.has(fixed.id)) return;
-    const pre = presetAnswer(came.preset, fixed.id, lang);
+    if (!fixed || readingWish || answeredFor.current.has(fixed.id)) return;
+    const pre = (came.preset ? presetAnswer(came.preset, fixed.id, lang) : null) ?? (wishRead ? wishAnswer(wishRead, fixed.id, lang) : null);
     if (!pre) return;
-    presetAnswered.current.add(fixed.id);
+    answeredFor.current.add(fixed.id);
     answer(fixed, pre.value, pre.option);
-  }, [fixed?.id, came.preset]);
+  }, [fixed?.id, came.preset, wishRead]);
 
   const back = (): void => {
     if (stage === 'name') return setStage('plan');
@@ -670,11 +692,18 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
                                                                      onPick={pickRepository}
                                                                      onRefresh={readRepositories}
                                                                      onAdd={() => leaveForGithub(github.install ?? '/', null, repositoryStep === 'repository')} /> : null}
-        {stage === 'questions' && current ? <Question key={current.id + given.length}
-                                                      question={current}
-                                                      text={text}
-                                                      onAnswer={(value, option) => answer(current, value, option)}
-                                                      onConnect={github.configured ? () => connectGithub(current) : undefined} /> : null}
+        {stage === 'questions' && readingWish ? (
+          <div className="iv-question iv-question--thinking"
+               data-test-id="interview-reading-wish">
+            <span className="iv-spinner" />
+            <p>{text.readingWish}</p>
+          </div>
+        ) : null}
+        {stage === 'questions' && current && !readingWish ? <Question key={current.id + given.length}
+                                                                      question={current}
+                                                                      text={text}
+                                                                      onAnswer={(value, option) => answer(current, value, option)}
+                                                                      onConnect={github.configured ? () => connectGithub(current) : undefined} /> : null}
         {stage === 'questions' && !current && !repositoryStep && (thinking || !modelDone) ? (
           <div className="iv-question iv-question--thinking"
                data-test-id="interview-thinking">

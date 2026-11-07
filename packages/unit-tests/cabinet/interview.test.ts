@@ -1,6 +1,6 @@
 // The questions every move starts with, in order — after them the model asks on.
 import { describe, expect, it } from 'vitest';
-import { addressOf, fixed, fixedQuestion, languageOf, presetAnswer, presetOf, rankRepositories, roleOf, scopeOf } from '../../../apps/cabinet/tiles/start/interview';
+import { addressOf, fixed, fixedQuestion, languageOf, presetAnswer, presetOf, rankRepositories, roleOf, scopeOf, wishAnswer } from '../../../apps/cabinet/tiles/start/interview';
 import type { IPick } from '../../../apps/cabinet/tiles/start/interview';
 
 const pick = (id: string, option: number | null, answer = `#${option}`): IPick => ({ id, question: id, answer, option });
@@ -63,6 +63,20 @@ describe('the interview\'s first questions', () => {
     expect(scopeOf([pick('scope', 4, 'Keep it, add a section beside it (a blog, a help center)')])).toBe('section');
     expect(presetAnswer('move', 'scope', 'en'), 'moving a site: what comes over is the person\'s to say').toBeNull();
     expect(presetAnswer('blog', 'where', 'en'), 'the address is never answered for them').toBeNull();
+  });
+
+  it('a wish answers for the person what it already says; what it does not say is asked', () => {
+    const blog = { language: 'Russian', hasSite: true, address: 'fluencypal.com', section: true, kind: 'блог' };
+    expect(wishAnswer(blog, 'language', 'en')).toEqual({ value: 'Русский', option: 1 });
+    expect(languageOf([pick('language', 1, 'Русский')])?.lang).toBe('ru');
+    expect(wishAnswer(blog, 'has-site', 'ru')).toEqual({ value: 'Да, хочу перенести его сюда', option: 0 });
+    expect(wishAnswer(blog, 'where', 'ru')).toEqual({ value: 'fluencypal.com', option: null });
+    expect(wishAnswer(blog, 'scope', 'ru')?.option).toBe(4);
+    expect(wishAnswer(blog, 'role', 'ru'), 'who they are is always asked').toBeNull();
+    const vague = { language: 'German', hasSite: null, address: null, section: false, kind: null };
+    expect(wishAnswer(vague, 'language', 'en')).toEqual({ value: 'German', option: null });
+    expect(wishAnswer(vague, 'has-site', 'en')).toBeNull();
+    expect(wishAnswer(vague, 'scope', 'en')).toBeNull();
   });
 });
 
