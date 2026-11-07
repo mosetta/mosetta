@@ -128,6 +128,23 @@ export const TOKENS_PAGE = '/tokens';
 export const settingsPath = (site: Pick<IProject, 'subdomain'>, tab?: string): string => `/sites/${encodeURIComponent(site.subdomain)}${tab ? `/${tab}` : ''}`;
 
 /**
+ * A hint, on the platform's domain, of who signed in in this browser — for the landing to show their
+ * name in place of "Sign in" (`mosetta_who`). A name to show, nothing it lets in: the cabinet asks for
+ * a sign-in again whenever the session has gone. null — the hint is taken away (signing out).
+ */
+export function hintSignedIn(login: string | null): void {
+  try {
+    const labels = window.location.hostname.split('.');
+    // platform.mosetta.org leaves it on mosetta.org, where the landing is; a host of two labels or an address keeps it its own
+    const domain = labels.length > 2 && !/^\d+$/.test(labels[labels.length - 1]) ? `; Domain=${labels.slice(1).join('.')}` : '';
+    const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = login
+      ? `mosetta_who=${encodeURIComponent(login)}; Path=/; Max-Age=${60 * 60 * 24 * 30}; SameSite=Lax${domain}${secure}`
+      : `mosetta_who=; Path=/; Max-Age=0; SameSite=Lax${domain}${secure}`;
+  } catch { /* cookies denied: the landing says "Sign in" */ }
+}
+
+/**
  * The person's account and the sign-in service. Client-side: the answer depends on the session the
  * browser carries. `setAccount` takes the account an answer carried (a site created, a switch turned).
  */
@@ -144,9 +161,14 @@ export function useAccount(): { load: TLoad; auth: string | null | undefined; se
     }).catch(() => alive && setAuth(null));
     fetch(API).then(async (res) => {
       if (!alive) return;
-      if (res.status === 401) return setLoad({ state: 'signed-out' });
+      if (res.status === 401) {
+        hintSignedIn(null);
+        return setLoad({ state: 'signed-out' });
+      }
       if (!res.ok) return setLoad({ state: 'failed', message: `the platform answered ${res.status}` });
-      setLoad({ state: 'ready', account: (await res.json()) as IAccount });
+      const account = (await res.json()) as IAccount;
+      hintSignedIn(account.login);
+      setLoad({ state: 'ready', account });
     }).catch((e) => alive && setLoad({ state: 'failed', message: String((e as Error).message ?? e) }));
     return () => {
       alive = false;
@@ -175,7 +197,8 @@ export function TopBar({ account, auth }: { account: IAccount | null; auth: stri
                 data-test-id="cab-tokens-link"
                 href={TOKENS_PAGE}>Access tokens</Link>
           <a className="cab-who__out"
-             href={`${auth}/logout?return=${encodeURIComponent(`${window.location.origin}/`)}`}>Sign out</a>
+             href={`${auth}/logout?return=${encodeURIComponent(`${window.location.origin}/`)}`}
+             onClick={() => hintSignedIn(null)}>Sign out</a>
         </div>
       )}
     </header>

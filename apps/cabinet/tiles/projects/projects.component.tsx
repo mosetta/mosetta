@@ -220,19 +220,21 @@ function NewSite({ account, onCreated }: { account: IAccount; onCreated: (accoun
     }
   }, [subdomain, onCreated]);
 
-  if (left <= 0) {
-    return (
-      <p className="cab-quiet">
-        {account.limit === 0 ? 'Creating sites is by invitation for now.' : `You have created all ${account.limit} of your sites.`}
-      </p>
-    );
-  }
+  if (left <= 0) return null;
+  // the first card of the sites: a site to come
   return (
-    <form className="cab-new"
+    <form className="cab-card cab-new"
+          data-test-id="cab-new-site"
           onSubmit={submit}
           aria-busy={busy}>
-      <label className="cab-new__label"
-             htmlFor="cab-new-subdomain">New site</label>
+      <div className="cab-new__top">
+        <label className="cab-new__label"
+               htmlFor="cab-new-subdomain">New site</label>
+        {problem
+          ? <p className="cab-new__problem"
+               role="alert">{problem}</p>
+          : <p className="cab-new__hint">Letters, digits and hyphens. The site starts with a home page and its editor.</p>}
+      </div>
       <div className="cab-new__row">
         <div className="cab-new__address">
           <input id="cab-new-subdomain"
@@ -249,10 +251,6 @@ function NewSite({ account, onCreated }: { account: IAccount; onCreated: (accoun
                 type="submit"
                 disabled={busy || !subdomain.trim()}>{busy ? 'Creating…' : 'Create the site'}</button>
       </div>
-      {problem
-        ? <p className="cab-new__problem"
-             role="alert">{problem}</p>
-        : <p className="cab-new__hint">Letters, digits and hyphens. The site starts with a home page and its editor.</p>}
     </form>
   );
 }
@@ -284,18 +282,23 @@ export default defineComponentSide<Record<string, never>>({
                   {account && account.limit > 0 && <span className="cab-heading__count">{account.owned} of {account.limit} created</span>}
                 </span>
               </div>
-              {account && <NewSite account={account}
-                                   onCreated={setAccount} />}
+              {account && account.limit <= account.owned ? (
+                <p className="cab-quiet">
+                  {account.limit === 0 ? 'Creating sites is by invitation for now.' : `You have created all ${account.limit} of your sites.`}
+                </p>
+              ) : null}
               {load.state === 'loading' && <Loading />}
-              {account && (account.projects.length
+              {account && (account.projects.length || account.limit > account.owned
                 ? (
                   <div className="cab-grid">
+                    <NewSite account={account}
+                             onCreated={setAccount} />
                     {account.projects.map((site) => <SiteCard key={site.id}
                                                               site={site}
                                                               onAccount={setAccount} />)}
                   </div>
                 )
-                : <p className="cab-quiet">No sites yet — create the first one above.</p>)}
+                : <p className="cab-quiet">No sites yet.</p>)}
             </>
           )}
         </main>
