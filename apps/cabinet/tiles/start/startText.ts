@@ -15,8 +15,8 @@ function ru(n: number, one: string, few: string, many: string): string {
 }
 
 const EN = {
-  title: 'Move your site to mosetta',
-  lead: 'A few questions, and the assistant builds a first version of your site from blocks. You watch it work and change what you like.',
+  title: 'Let\'s build your site',
+  lead: 'A few questions, then the plan: what is built now and what comes later. The assistant builds the first version from blocks while you watch, and you change what you like.',
   back: 'Back',
   next: 'Continue',
   skip: 'Skip',
@@ -92,8 +92,8 @@ const EN = {
 export type TText = typeof EN;
 
 const RU: TText = {
-  title: 'Перенесите свой сайт в mosetta',
-  lead: 'Несколько вопросов — и ассистент соберёт первую версию вашего сайта из блоков. Вы видите, как он работает, и меняете что хотите.',
+  title: 'Соберём ваш сайт',
+  lead: 'Несколько вопросов, потом план: что сделаем сейчас, а что позже. Ассистент соберёт первую версию из блоков у вас на глазах, а вы поменяете что захотите.',
   back: 'Назад',
   next: 'Дальше',
   skip: 'Пропустить',
