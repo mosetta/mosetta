@@ -198,7 +198,7 @@ async function resultOf(response: Response) {
 }
 
 /** the answer to one message; null — nothing to answer (a notification, or a client's response) */
-async function answer(message: unknown, entry: IEndpointEntry, name: string, ports: IMcpEndpointPorts, tools: () => Promise<IServedTool[]>): Promise<IRpcAnswer | null> {
+async function answer(message: unknown, entry: IEndpointEntry, site: string, ports: IMcpEndpointPorts, tools: () => Promise<IServedTool[]>): Promise<IRpcAnswer | null> {
   if (!isObject(message) || message.jsonrpc !== '2.0') return failure(isObject(message) ? idOf(message.id) ?? null : null, INVALID_REQUEST, 'not a JSON-RPC 2.0 message');
   if (typeof message.method !== 'string') return null;
   const id = idOf(message.id);
@@ -214,7 +214,8 @@ async function answer(message: unknown, entry: IEndpointEntry, name: string, por
         result: {
           protocolVersion: MCP_PROTOCOL_VERSIONS.includes(asked) ? asked : MCP_PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: settings.title?.trim() || name, version: '1' },
+          // the name the assistant shows the connector by: the address's own, else the site's
+          serverInfo: { name: settings.title?.trim() || site, version: '1' },
           ...(settings.instructions?.trim() ? { instructions: settings.instructions.trim() } : {}),
         },
       };
@@ -274,9 +275,9 @@ export async function serveMcpEndpoint(request: Request, matched: IMatchedEndpoi
   let listed: Promise<IServedTool[]> | null = null;
   const tools = (): Promise<IServedTool[]> => (listed ??= toolsOf(matched.entry, ports.describe));
   if (Array.isArray(body)) {
-    const answers = (await Promise.all(body.map((m) => answer(m, matched.entry, matched.name, ports, tools)))).filter((a): a is IRpcAnswer => a !== null);
+    const answers = (await Promise.all(body.map((m) => answer(m, matched.entry, url.hostname, ports, tools)))).filter((a): a is IRpcAnswer => a !== null);
     return answers.length ? json(200, answers) : new Response(null, { status: 202 });
   }
-  const one = await answer(body, matched.entry, matched.name, ports, tools);
+  const one = await answer(body, matched.entry, url.hostname, ports, tools);
   return one ? json(200, one) : new Response(null, { status: 202 });
 }

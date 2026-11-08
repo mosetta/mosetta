@@ -112,6 +112,9 @@ describe('the MCP protocol at an address', () => {
   it('the handshake: the revision asked for, the address\'s name and what the assistant is told', async () => {
     const body = await (await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })).json();
     expect(body.result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: 'Shop' }, instructions: 'A shop.', capabilities: { tools: { listChanged: false } } });
+    const untitled = { ...matched, entry: { ...matched.entry, settings: {} } };
+    const named = await (await post({ jsonrpc: '2.0', id: 1, method: 'initialize' }, true, untitled)).json();
+    expect(named.result.serverInfo.name, 'no name of its own: the site\'s').toBe('shop.example');
   });
 
   it('a call goes to the action through the port; a wrapped tool hands over its `input`', async () => {
