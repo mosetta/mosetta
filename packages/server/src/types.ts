@@ -20,6 +20,8 @@ export interface IWorkerCode {
   readonly mainModule: string;
   readonly modules: Record<string, TWorkerModule>;
   readonly env?: Record<string, unknown>;
+  /** where the isolate's own `fetch` goes — a Fetcher the host gives; absent: the network */
+  readonly globalOutbound?: unknown;
 }
 export interface IWorkerStub {
   getEntrypoint(): { fetch(request: Request): Promise<Response> };

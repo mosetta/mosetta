@@ -459,3 +459,9 @@
   line-height: 1.45;
   cursor: pointer;
 }
+
+/* a handler's own form, while its code arrives */
+.api-view__form-host:empty::before {
+  content: 'Loading the form…';
+  color: #71717a;
+}

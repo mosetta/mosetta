@@ -208,7 +208,9 @@ function HostedEndpointForm({ editor, handler, components, draft }: { editor: st
     <div className="api-view__form"
          data-test-id="api-endpoint-form">
       {failed ? <p className="api-view__problem">Could not show this handler's form</p> : null}
-      <div ref={ref} />
+      {/* the form's own application lives in it; while it loads, the element says so (css) */}
+      <div ref={ref}
+           className="api-view__form-host" />
     </div>
   );
 }

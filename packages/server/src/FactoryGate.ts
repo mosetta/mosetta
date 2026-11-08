@@ -78,13 +78,7 @@ const COMPAT_DATE = '2024-11-01';
 // workerd's node:fs (a virtual /bundle, nothing from the host) hides behind a separate flag —
 // the CJS ecosystem (graceful-fs etc.) imports it at the top level
 const COMPAT_FLAGS = ['nodejs_compat', 'enable_nodejs_fs_module'];
-/**
- * A server action's (and a handler's) `fetch` goes the way any visitor's would — through the front
- * door of its own zone too: a handler asks its own site (an MCP handler calls the site's actions
- * with the caller's key), which on Cloudflare a zone's subrequest otherwise skips, going straight
- * to an origin these sites do not have.
- */
-const ACTION_COMPAT_FLAGS = [...COMPAT_FLAGS, 'global_fetch_strictly_public'];
+
 const PROVIDER_HEADER = 'x-mosetta-provider';
 // sized for SSR closures (a site's instruction names dozens of siblings; entries are shared across
 // pages through the same URLs) — still a bound, not a duty change
@@ -379,6 +373,8 @@ interface IGrants {
   readonly actions: readonly IStoreConnector[];
   /** set when the host named this request's own: an isolate holding them is named by them */
   readonly actionsKey: string | null;
+  /** a server action's way out (a Fetcher): its own site back through the host, the rest to the network */
+  readonly outbound: unknown;
 }
 
 const SERVER_MODULE_ID_RE = /^_ns_(.+?)_t_server_n_([A-Za-z0-9]+)_v_[A-Za-z0-9_]+$/;
@@ -537,13 +533,14 @@ export class FactoryGate {
    * platform API publishing into the one tile palette the caller may publish into). An isolate is
    * named by what it was granted: two requests granted differently never share one.
    */
-  async fetch(request: Request, _env?: IRenderEnv, grant?: TCapabilityGrant, waitUntil?: (work: Promise<unknown>) => void, secrets?: TSecretsGrant, actionGrants?: readonly IStoreConnector[]): Promise<Response> {
+  async fetch(request: Request, _env?: IRenderEnv, grant?: TCapabilityGrant, waitUntil?: (work: Promise<unknown>) => void, secrets?: TSecretsGrant, actionGrants?: readonly IStoreConnector[], outbound?: unknown): Promise<Response> {
     const timing = new ServerTiming();
     const grants: IGrants = {
       store: grant ?? ((g) => new StoreCapabilityCore(g, this.fetchImpl)),
       secrets: secrets ?? null,
       actions: actionGrants ?? this.actionGrants,
       actionsKey: actionGrants ? actionGrants.map((g) => g.name).sort().join(',') : null,
+      outbound: outbound ?? null,
     };
     const answer = outward(await this.serve(request, grants, timing, waitUntil ?? ((work) => void work)));
     // no answer may be kept by a browser longer than the bound — whatever the isolate said
@@ -1229,9 +1226,13 @@ export class FactoryGate {
       const composedModules = await modules();
       return {
         compatibilityDate: COMPAT_DATE,
-        compatibilityFlags: iso.cacheId.startsWith('sa:') ? ACTION_COMPAT_FLAGS : COMPAT_FLAGS,
+        compatibilityFlags: COMPAT_FLAGS,
         mainModule: 'index.js',
         modules: composedModules,
+        // a server action's (a handler's) own way out, where the host gives one: its own site comes
+        // back in through the host — an MCP handler calls the site's actions by `fetch`, which a
+        // zone's subrequest to itself would otherwise skip
+        ...(iso.cacheId.startsWith('sa:') && grants.outbound ? { globalOutbound: grants.outbound } : {}),
         env: {
           ...grantedEnv(iso, registry, grants.store, grants.actions),
           ...secretsEnv(iso, grants.secrets),
