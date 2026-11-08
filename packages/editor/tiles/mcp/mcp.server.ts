@@ -18,7 +18,8 @@ const settingsSchema = (z: typeof Z) => z.object({
 });
 
 @DiServerEndpoint('mcp', {
-  description: 'A connector for assistants (MCP): Claude and other assistants connect here and use the tools of the site\'s palettes as the person who signed in',
+  title: 'Connector for assistants (MCP)',
+  description: 'Claude and other assistants connect here and use the tools of the site\'s palettes as the person who signed in',
   route: '/mcp',
   settings: settingsSchema,
 })

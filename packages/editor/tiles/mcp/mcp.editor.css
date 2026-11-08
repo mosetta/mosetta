@@ -92,3 +92,25 @@
   color: #71717a;
   font-size: 0.9em;
 }
+
+.mcp-form__connect {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #fafafa;
+  line-height: 1.55;
+}
+
+.mcp-form__connect summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+
+.mcp-form__connect ol {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.mcp-form__connect code {
+  font-size: 0.9em;
+  word-break: break-all;
+}

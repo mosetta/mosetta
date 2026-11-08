@@ -465,3 +465,10 @@
   content: 'Loading the form…';
   color: #71717a;
 }
+
+.api-view__kind-palette {
+  grid-column: 2;
+  color: #a1a1aa;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8em;
+}

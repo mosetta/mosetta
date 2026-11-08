@@ -170,6 +170,8 @@ export interface IDescribedAction {
 /** a handler as its module says it: what it does, the route it suggests, what an address of it sets */
 export interface IDescribedHandler {
   readonly name: string;
+  /** what its editors call it where they pick it — its name when it says none */
+  readonly title?: string;
   readonly description: string;
   /** the route the handler suggests for its address (`/feed.xml`) — its editors decide */
   readonly route?: string;

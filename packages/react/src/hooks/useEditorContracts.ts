@@ -158,9 +158,17 @@ export function useThemeVariables(): readonly IStyleVariable[] {
   return useSyncExternalStore(contract?.subscribe ?? NO_SUBSCRIPTION, snapshot, snapshot);
 }
 
-/** which handler an `endpoint` mount is about — an address's form of one of the tile's handlers */
-export function useEditorEndpoint(): string | null {
-  return useSettings<{ handler?: string }>().handler ?? null;
+/** what an `endpoint` mount is about: the tile's handler, and the address (its URL) it is set for */
+export interface IEditorEndpoint {
+  readonly handler: string;
+  /** where the address answers — null while it has no route yet */
+  readonly url: string | null;
+}
+
+/** the address an `endpoint` mount is the form of — null anywhere else */
+export function useEditorEndpoint(): IEditorEndpoint | null {
+  const { handler, url } = useSettings<{ handler?: string; url?: string }>();
+  return handler ? { handler, url: url ?? null } : null;
 }
 
 /** what a `chrome` mount is about: the settings of the node whose control it is */

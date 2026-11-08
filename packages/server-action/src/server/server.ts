@@ -157,6 +157,8 @@ export interface IServerActionAbout {
 
 /** what a handler says about itself where its editors pick it */
 export interface IServerEndpointAbout {
+  /** what its editors call it where they pick it (`RSS feed`) — its name when it says none */
+  readonly title?: string;
   readonly description: string;
   /** the route it suggests for its address (`/feed.xml`) — its editors decide */
   readonly route?: string;
@@ -261,6 +263,7 @@ export function describeServices(services: readonly unknown[]): IModuleDescripti
       }
       handlers.push({
         name: endpoint.name,
+        ...(endpoint.about?.title ? { title: endpoint.about.title } : {}),
         description: endpoint.about?.description ?? '',
         ...(endpoint.about?.route ? { route: endpoint.about.route } : {}),
         ...(settings ? { settings } : {}),

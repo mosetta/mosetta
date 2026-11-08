@@ -2,7 +2,7 @@
 // `Endpoint`: the name the assistant shows it by, what the assistant is told, who may come in, and
 // which of the tools the site's palettes offer it serves (all of them unless some are picked).
 import { useEffect, useMemo, useState } from 'react';
-import { defineEditorSide, useSettingsDraft } from '@mosetta/react';
+import { defineEditorSide, useEditorEndpoint, useSettingsDraft } from '@mosetta/react';
 import { toolIdOf } from '@mosetta/server-action/mcp';
 import type { IOfferingModule } from '@mosetta/server-action/mcp';
 import { Composer } from '@mosetta/ui';
@@ -45,14 +45,32 @@ function useToolsOffered(): Map<string, IToolOffered[]> | null {
   }, [modules]);
 }
 
+/** how an assistant is pointed at this connector — what the person pastes where */
+function ConnectHint({ url }: { url: string }) {
+  const name = new URL(url).hostname.split('.')[0] || 'site';
+  return (
+    <details className="mcp-form__connect"
+             data-test-id="mcp-form-connect">
+      <summary>How to connect an assistant</summary>
+      <ol>
+        <li><b>Claude</b> (claude.ai or the app): Settings → Connectors → Add custom connector, paste <code>{url}</code>. Claude opens this site to sign in; allow it.</li>
+        <li><b>Claude Code</b>: <code>{`claude mcp add --transport http ${name} ${url}`}</code>, then <code>/mcp</code> to sign in.</li>
+        <li>Any other MCP client: the address speaks MCP over HTTP and signs in with OAuth.</li>
+      </ol>
+    </details>
+  );
+}
+
 function Endpoint() {
   const { draft, update } = useSettingsDraft<IMcpSettings>();
+  const endpoint = useEditorEndpoint();
   const offered = useToolsOffered();
   const only = draft.tools ?? null;
   const all = useMemo(() => [...(offered?.values() ?? [])].flat().map((t) => t.id), [offered]);
   return (
     <div className="mcp-form"
          data-test-id="mcp-form">
+      {endpoint?.url ? <ConnectHint url={endpoint.url} /> : null}
       <label className="mcp-form__field">
         <span className="mcp-form__label">Name in the assistant</span>
         <input className="mcp-form__input"
