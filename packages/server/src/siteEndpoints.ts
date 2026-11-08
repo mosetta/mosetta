@@ -35,9 +35,25 @@ export function endpointCallOf(matched: IMatchedEndpoint): IEndpointCall {
     address: matched.name,
     pattern: matched.entry.pattern,
     params: matched.params,
-    handler: matched.entry.handler,
+    handler: matched.entry.handler ?? '',
     settings: matched.entry.settings ?? {},
   };
+}
+
+/**
+ * A request to an address bound to an ACTION, as the action takes it: a call at the action's own
+ * route — the body its input; a GET's (a HEAD's) query its input instead, a name given twice a list
+ * — so an action needs nothing new to answer at an address.
+ */
+export function actionCallOf(request: Request, url: URL, actionPath: string): { url: string; method: string; body: string | null } {
+  const reads = request.method === 'GET' || request.method === 'HEAD';
+  if (!reads) return { url: new URL(actionPath, url).toString(), method: request.method, body: null };
+  const input: Record<string, string | string[]> = {};
+  for (const [name, value] of url.searchParams) {
+    const held = input[name];
+    input[name] = held === undefined ? value : Array.isArray(held) ? [...held, value] : [held, value];
+  }
+  return { url: new URL(actionPath, url).toString(), method: 'POST', body: JSON.stringify(input) };
 }
 
 const SERVER_MODULE_RE = /^(_ns_(.+?)_t_server_n_.+)_v_([A-Za-z0-9_]+)$/;
@@ -95,8 +111,8 @@ export interface IOfferingModule extends IModuleDescription {
 
 /**
  * What the site's server modules offer, as their builds described them: the newest version of each
- * module of a palette the site has connected, the ones that offer anything. An action that offers
- * nothing is not listed — it is nobody's business but its blocks'.
+ * module of a palette the site has connected — its actions (each with what it offers: a tool, an
+ * address) and its handlers.
  */
 export function offersOf(offers: ReadonlyMap<string, IModuleDescription>, disabled: readonly string[] = []): IOfferingModule[] {
   const latest = latestServerModules(offers.keys(), (palette) => !disabled.includes(palette));

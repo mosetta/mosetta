@@ -63,6 +63,9 @@ class Feed extends ServerEndpoint {
 }
 ```
 
+Any action may answer at an address too — called as at its own route (the JSON body its input, a
+GET's query its input); `address: { route }` beside its description offers it there.
+
 The site's editors give a handler its route (the workbench's API) and its settings: a handler declares
 them (`settings: (z) => z.object({...})` beside its description) and reads them as
 `endpoint.settings`. What a module offers — its tools with their input as JSON Schema, its handlers

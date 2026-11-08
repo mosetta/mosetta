@@ -153,6 +153,12 @@ export interface IServerActionAbout {
   readonly tool?: boolean | { readonly name?: string };
   /** it only reads — an assistant may call it without asking the person first */
   readonly readOnly?: boolean;
+  /**
+   * offered at an ADDRESS of the site: its editors may give it a route of its own (`/api/orders`),
+   * a request there comes to it as a call (the body its input; a GET's query, its input) — a JSON
+   * API without a handler. `route` — the one it suggests
+   */
+  readonly address?: boolean | { readonly route?: string };
 }
 
 /** what a handler says about itself where its editors pick it */
@@ -251,6 +257,7 @@ export function describeServices(services: readonly unknown[]): IModuleDescripti
         input: inputSchemaOf(service),
         ...(tool ? { tool: typeof tool === 'object' && tool.name ? tool.name : action.name } : {}),
         ...(action.about?.readOnly ? { readOnly: true } : {}),
+        ...(action.about?.address ? { address: typeof action.about.address === 'object' && action.about.address.route ? { route: action.about.address.route } : {} } : {}),
       });
     }
     const endpoint = (service as IMarkedEndpoint | null)?.[ENDPOINT_ABOUT];

@@ -472,3 +472,14 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.8em;
 }
+
+/* what an action at an address takes */
+.api-view__schema {
+  overflow: auto;
+  max-height: 240px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fafafa;
+  font-size: 0.85em;
+}

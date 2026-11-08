@@ -14,7 +14,7 @@ import {
 import { peekToken } from './vaultCommon';
 
 // A module that asks the project's secrets for a value by name — what the host grants this module.
-@DiServerAction(peekToken, { description: 'The value of a setting of the project, by its name', tool: { name: 'peek_setting' }, readOnly: true })
+@DiServerAction(peekToken, { description: 'The value of a setting of the project, by its name', tool: { name: 'peek_setting' }, readOnly: true, address: { route: '/api/peek' } })
 class PeekAction extends ServerAction<{ name: string }, { value: string | null }> {
   constructor(
     @DiInject(SECRETS_TOKEN)

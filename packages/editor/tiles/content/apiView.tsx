@@ -8,8 +8,8 @@
 // drawn from the handler's settings schema.
 //
 // What the site's palettes offer (handlers, tools) the site lists from its catalog
-// (`GET /api/server-action/`). A palette's handler or tool is "installed" from the palettes view: it
-// comes here with `?install=<module>/<name>&as=handler|tool`.
+// (`GET /api/server-action/`). A palette's handler, or an action offering itself at an address, is
+// "installed" from the palettes view: it comes here with `?install=<module>/<name>&as=handler|action`.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, SETTINGS_DRAFT_TOKEN, useComponent } from '@mosetta/react';
 import type { ISettingsDraftContract } from '@mosetta/react';
@@ -68,20 +68,45 @@ export function useSiteOffers(): { modules: readonly IOfferingModule[] | null; f
   return { modules, failed };
 }
 
-/** a handler a module offers, with the module it is of */
-export interface IOfferedHandler {
+/**
+ * What may answer at an address: a HANDLER a module offers (the request whole, a Response of its
+ * own, settings of the address), or one of its ACTIONS (called as at its own route — the body its
+ * input). An action that offers itself at an address says so (`offered`); any other may be bound too.
+ */
+export interface IOffered {
+  readonly kind: 'handler' | 'action';
   readonly module: string;
-  readonly handler: IDescribedHandler;
+  readonly name: string;
+  /** what its editors call it where they pick it */
+  readonly title: string;
+  readonly description: string;
+  /** the route it suggests */
+  readonly route?: string;
+  /** a handler's: what an address of it sets, as JSON Schema */
+  readonly settings?: Readonly<Record<string, unknown>>;
+  /** an action's: what it takes, as JSON Schema */
+  readonly input?: Readonly<Record<string, unknown>>;
+  /** a handler, or an action that offers itself at an address */
+  readonly offered: boolean;
 }
 
-/** every handler the site's palettes offer, as they list */
-const handlersOffered = (modules: readonly IOfferingModule[]): IOfferedHandler[] => modules
-  .flatMap((m) => m.handlers.map((handler) => ({ module: m.module, handler })));
+const handlerOffered = (module: string, h: IDescribedHandler): IOffered => ({
+  kind: 'handler', module, name: h.name, title: h.title ?? `${moduleParts(module).name}.${h.name}`, description: h.description,
+  ...(h.route ? { route: h.route } : {}), ...(h.settings ? { settings: h.settings } : {}), offered: true,
+});
 
-/** what a handler is called where its editors pick it: its own title, else its module's and its name */
-const titleOf = (offered: IOfferedHandler): string => offered.handler.title ?? `${moduleParts(offered.module).name}.${offered.handler.name}`;
+const actionOffered = (module: string, a: IDescribedAction): IOffered => ({
+  kind: 'action', module, name: a.name, title: `${moduleParts(module).name}.${a.name}`, description: a.description,
+  ...(a.address?.route ? { route: a.address.route } : {}), input: a.input, offered: a.address !== undefined,
+});
 
-const keyOf = (offered: { module: string; handler: { name: string } }): string => `${offered.module}/${offered.handler.name}`;
+/** what the site's palettes offer at an address: every handler, every action — those offering themselves first */
+const offeredOf = (modules: readonly IOfferingModule[]): IOffered[] => [
+  ...modules.flatMap((m) => m.handlers.map((h) => handlerOffered(m.module, h))),
+  ...modules.flatMap((m) => m.actions.map((a) => actionOffered(m.module, a))).sort((a, b) => Number(b.offered) - Number(a.offered)),
+];
+
+const keyOf = (offered: { kind: string; module: string; name: string }): string => `${offered.kind}:${offered.module}/${offered.name}`;
 
 /** a storage name for an address at a route: `/hooks/stripe` → `hooksStripe`, never one taken */
 export function addressNameOf(route: string, taken: ReadonlySet<string>): string {
@@ -332,26 +357,36 @@ const editorOf = (module: string, editors: ReadonlySet<string>): string | null =
   return editors.has(editor) ? editor : null;
 };
 
-function AddressSettings({ offered, url, value, onChange, disabled, catalog }: { offered: IOfferedHandler; url: string | null; value: TSettings; onChange: (next: TSettings) => void; disabled: boolean; catalog: ICatalogCtx }) {
-  const editor = editorOf(offered.module, catalog.editors);
+function AddressSettings({ offered, url, value, onChange, disabled, catalog }: { offered: IOffered; url: string | null; value: TSettings; onChange: (next: TSettings) => void; disabled: boolean; catalog: ICatalogCtx }) {
+  const editor = offered.kind === 'handler' ? editorOf(offered.module, catalog.editors) : null;
   // one draft per form shown — the hosted form reads and writes it; its changes reach the address
   const latest = useRef(onChange);
   latest.current = onChange;
   const [draft] = useState(() => new AddressDraft(value, (next) => latest.current(next)));
+  // an action takes no settings of the address: what it takes is its call's input
+  if (offered.kind === 'action') {
+    return (
+      <div className="api-view__field">
+        <span className="api-view__label">What it takes — the request's JSON body, or a GET's query</span>
+        <pre className="api-view__schema"
+             data-test-id="api-action-input">{JSON.stringify(offered.input ?? {}, null, 2)}</pre>
+      </div>
+    );
+  }
   if (editor) {
     return (
       <fieldset className="api-view__fieldset"
                 disabled={disabled}>
         <HostedEndpointForm editor={editor}
-                            handler={offered.handler.name}
+                            handler={offered.name}
                             url={url}
                             components={catalog.components}
                             draft={draft} />
       </fieldset>
     );
   }
-  return offered.handler.settings ? (
-    <SchemaForm schema={offered.handler.settings}
+  return offered.settings ? (
+    <SchemaForm schema={offered.settings}
                 value={value}
                 onChange={onChange}
                 disabled={disabled} />
@@ -386,32 +421,38 @@ const listedOf = (entries: readonly IPageListEntry[]): IAddressListed[] => entri
   .map((e) => ({ name: e.name, route: e.livePattern ?? e.drafts[0]?.pattern ?? null, live: e.meta.live }))
   .sort((a, b) => (a.route ?? '').localeCompare(b.route ?? ''));
 
-/** the handler an address points at, among the offered ones (the same tile at any version) */
-const offeredFor = (doc: IPageDoc, handlers: readonly IOfferedHandler[]): IOfferedHandler | null => {
+/** what an address answers with, among what is offered (the same tile at any version) */
+const offeredFor = (doc: IPageDoc, offers: readonly IOffered[]): IOffered | null => {
   const at = moduleParts(doc.reference);
-  return handlers.find((h) => {
-    const parts = moduleParts(h.module);
-    return parts.palette === at.palette && parts.name === at.name && h.handler.name === doc.endpoint?.handler;
+  const spec = doc.endpoint;
+  const name = spec?.kind === 'action' ? spec.action : spec?.handler;
+  return offers.find((o) => {
+    const parts = moduleParts(o.module);
+    return o.kind === spec?.kind && parts.palette === at.palette && parts.name === at.name && o.name === name;
   }) ?? null;
 };
 
 interface INewAddressProps {
-  readonly handlers: readonly IOfferedHandler[];
+  readonly offers: readonly IOffered[];
   readonly catalog: ICatalogCtx;
   readonly taken: ReadonlySet<string>;
   /** what a palette asked to install */
-  readonly install: { readonly module: string; readonly name: string; readonly as: 'handler' } | null;
+  readonly install: { readonly module: string; readonly name: string; readonly as: 'handler' | 'action' } | null;
   readonly onCreated: (name: string) => void;
   readonly onCancel: () => void;
 }
 
-function NewAddress({ handlers, catalog, taken, install, onCreated, onCancel }: INewAddressProps) {
+function NewAddress({ offers, catalog, taken, install, onCreated, onCancel }: INewAddressProps) {
   const call = useContentCall();
-  const asked = install ? handlers.find((h) => h.module === install.module && h.handler.name === install.name) : undefined;
-  const first = asked ?? handlers[0];
+  const asked = install ? offers.find((o) => o.kind === install.as && o.module === install.module && o.name === install.name) : undefined;
+  // every action may be bound — those offering themselves are shown, the rest on asking
+  const [everyAction, setEveryAction] = useState(Boolean(asked && !asked.offered));
+  const shown = offers.filter((o) => o.offered || everyAction);
+  const hidden = offers.length - offers.filter((o) => o.offered).length;
+  const first = asked ?? shown[0];
   const [chosenKey, setChosenKey] = useState(first ? keyOf(first) : '');
-  const chosen = handlers.find((h) => keyOf(h) === chosenKey) ?? null;
-  const [route, setRoute] = useState(first?.handler.route ?? '');
+  const chosen = offers.find((o) => keyOf(o) === chosenKey) ?? null;
+  const [route, setRoute] = useState(first?.route ?? '');
   const [settings, setSettings] = useState<TSettings>({});
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -422,7 +463,9 @@ function NewAddress({ handlers, catalog, taken, install, onCreated, onCancel }: 
     setBusy(true);
     setProblem(null);
     const name = addressNameOf(route, taken);
-    const page: IPageDoc = { id: name, reference: chosen.module, pattern: route, endpoint: { kind: 'handler', handler: chosen.handler.name }, settings, children: [] };
+    const page: IPageDoc = chosen.kind === 'action'
+      ? { id: name, reference: chosen.module, pattern: route, endpoint: { kind: 'action', action: chosen.name }, children: [] }
+      : { id: name, reference: chosen.module, pattern: route, endpoint: { kind: 'handler', handler: chosen.name }, settings, children: [] };
     try {
       const { draftId } = await call<{ draftId: string }>(createPageToken.actionName, { name, page });
       await call(publishPageToken.actionName, { name, draftId, title: 'Created in the API' });
@@ -433,8 +476,8 @@ function NewAddress({ handlers, catalog, taken, install, onCreated, onCancel }: 
     }
   };
 
-  if (!handlers.length) {
-    return <section className="api-view__pane api-view__pane--note">None of the site's palettes offers a handler yet.</section>;
+  if (!offers.length) {
+    return <section className="api-view__pane api-view__pane--note">None of the site's palettes has server code yet.</section>;
   }
   return (
     <section className={`api-view__pane${busy ? ' api-view__pane--busy' : ''}`}
@@ -443,34 +486,43 @@ function NewAddress({ handlers, catalog, taken, install, onCreated, onCancel }: 
       <h2 className="api-view__title">A new address</h2>
       <fieldset className="api-view__kinds"
                 disabled={busy}>
-        {handlers.map((h) => {
-          const parts = moduleParts(h.module);
+        {shown.map((o) => {
+          const parts = moduleParts(o.module);
           return (
-            <label key={keyOf(h)}
-                   className={`api-view__kind${keyOf(h) === chosenKey ? ' api-view__kind--on' : ''}`}>
+            <label key={keyOf(o)}
+                   className={`api-view__kind${keyOf(o) === chosenKey ? ' api-view__kind--on' : ''}`}>
               <input type="radio"
                      name="api-handler"
-                     data-test-id={`api-new-handler-${parts.palette}-${parts.name}-${h.handler.name}`}
-                     checked={keyOf(h) === chosenKey}
+                     data-test-id={`api-new-${o.kind}-${parts.palette}-${parts.name}-${o.name}`}
+                     checked={keyOf(o) === chosenKey}
                      onChange={() => {
-                       setChosenKey(keyOf(h));
+                       setChosenKey(keyOf(o));
                        setSettings({});
-                       if (h.handler.route && !route) setRoute(h.handler.route);
+                       if (o.route && !route) setRoute(o.route);
                      }} />
-              <span className="api-view__kind-name">{titleOf(h)}</span>
-              <span className="api-view__kind-about">{h.handler.description || 'It says nothing of itself'}</span>
-              <span className="api-view__kind-palette">{`${parts.palette} · ${parts.name}.${h.handler.name}`}</span>
+              <span className="api-view__kind-name">{o.title}</span>
+              <span className="api-view__kind-about">{o.description || 'It says nothing of itself'}</span>
+              <span className="api-view__kind-palette">{`${parts.palette} · ${o.kind} ${parts.name}.${o.name}`}</span>
             </label>
           );
         })}
       </fieldset>
+      {hidden ? (
+        <label className="api-view__check">
+          <input type="checkbox"
+                 data-test-id="api-new-every-action"
+                 checked={everyAction}
+                 onChange={(e) => setEveryAction(e.target.checked)} />
+          <span>{`Show every action of the site's palettes (${hidden} more) — any of them answers at an address as its blocks call it`}</span>
+        </label>
+      ) : null}
 
       <label className="api-view__field">
         <span className="api-view__label">Route</span>
         <input className="api-view__input"
                data-test-id="api-new-route"
                value={route}
-               placeholder={chosen?.handler.route ?? '/hooks/payments'}
+               placeholder={chosen?.route ?? '/hooks/payments'}
                disabled={busy}
                onChange={(e) => setRoute(e.target.value.trim())} />
         {route && routeIssue ? <span className="api-view__hint api-view__hint--bad">{routeIssue}</span> : null}
@@ -505,13 +557,13 @@ function NewAddress({ handlers, catalog, taken, install, onCreated, onCancel }: 
 
 interface IAddressProps {
   readonly listed: IAddressListed;
-  readonly handlers: readonly IOfferedHandler[];
+  readonly offers: readonly IOffered[];
   readonly catalog: ICatalogCtx;
   readonly onChanged: () => void;
   readonly onDeleted: () => void;
 }
 
-function Address({ listed, handlers, catalog, onChanged, onDeleted }: IAddressProps) {
+function Address({ listed, offers, catalog, onChanged, onDeleted }: IAddressProps) {
   const call = useContentCall();
   const [doc, setDoc] = useState<IPageDoc | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -568,9 +620,11 @@ function Address({ listed, handlers, catalog, onChanged, onDeleted }: IAddressPr
 
   if (failed) return <section className="api-view__pane"><p className="api-view__problem">{failed}</p></section>;
   if (!doc || !settings) return <section className="api-view__pane api-view__pane--note">Reading the address…</section>;
-  const offered = offeredFor(doc, handlers);
+  const offered = offeredFor(doc, offers);
   const parts = moduleParts(doc.reference);
-  const called = offered ? titleOf(offered) : `${parts.name}.${doc.endpoint?.handler ?? ''}`;
+  const named = doc.endpoint?.kind === 'action' ? doc.endpoint.action : doc.endpoint?.handler ?? '';
+  const called = offered?.title ?? `${parts.name}.${named}`;
+  const isAction = doc.endpoint?.kind === 'action';
   return (
     <section className={`api-view__pane${busy ? ' api-view__pane--busy' : ''}`}
              data-test-id="api-address"
@@ -584,7 +638,7 @@ function Address({ listed, handlers, catalog, onChanged, onDeleted }: IAddressPr
       {url ? <CopyField value={url}
                         testId="api-address-url" /> : null}
       <p className="api-view__lead">
-        {`Answered by ${called} of the palette ${parts.palette}${offered?.handler.description ? ` — ${offered.handler.description}` : ''}.`}
+        {`Answered by ${isAction ? 'the action ' : ''}${called} of the palette ${parts.palette}${offered?.description ? ` — ${offered.description}` : ''}${isAction ? '. The request\'s JSON body is its input (a GET\'s query too), its answer JSON' : ''}.`}
       </p>
       {offered ? (
         <AddressSettings key={`${listed.name}@${listed.live ?? 0}`}
@@ -594,7 +648,7 @@ function Address({ listed, handlers, catalog, onChanged, onDeleted }: IAddressPr
                          onChange={setSettings}
                          disabled={busy}
                          catalog={catalog} />
-      ) : <p className="api-view__hint">{`The palette ${parts.palette} offers no handler ${doc.endpoint?.handler ?? ''} now (disconnected or changed) — the address answers nothing.`}</p>}
+      ) : <p className="api-view__hint">{`The palette ${parts.palette} has no ${named} now (disconnected or changed) — the address answers nothing.`}</p>}
 
       {problem ? <p className="api-view__problem"
                     role="alert">{problem}</p> : null}
@@ -603,6 +657,7 @@ function Address({ listed, handlers, catalog, onChanged, onDeleted }: IAddressPr
                 className="api-view__button api-view__button--main"
                 data-test-id="api-address-publish"
                 disabled={!changed || busy}
+                hidden={isAction}
                 onClick={() => void publish()}>{busy ? 'Publishing…' : 'Publish the settings'}</button>
         {deleting ? (
           <>
@@ -641,7 +696,8 @@ export function ApiView() {
   const [creating, setCreating] = useState(false);
   const [install, setInstall] = useState<INewAddressProps['install']>(() => {
     const [module, name] = (readParam(INSTALL_PARAM) ?? '').split('/');
-    return module && name && readParam(INSTALL_AS_PARAM) === 'handler' ? { module, name, as: 'handler' } : null;
+    const as = readParam(INSTALL_AS_PARAM);
+    return module && name && (as === 'handler' || as === 'action') ? { module, name, as } : null;
   });
 
   useEffect(() => {
@@ -661,7 +717,7 @@ export function ApiView() {
 
   const addresses = useMemo(() => (entries ? listedOf(entries) : []), [entries]);
   const taken = useMemo(() => new Set((entries ?? []).map((e) => e.name)), [entries]);
-  const handlers = useMemo(() => handlersOffered(offers.modules ?? []), [offers.modules]);
+  const offered = useMemo(() => offeredOf(offers.modules ?? []), [offers.modules]);
   // a handler installed from a palette opens a new address of it
   useEffect(() => {
     if (install && entries && offers.modules) setCreating(true);
@@ -714,7 +770,7 @@ export function ApiView() {
           </ul>
           {creating || !shown ? (
             <NewAddress key={`${install?.module ?? ''}/${install?.name ?? ''}`}
-                        handlers={handlers}
+                        offers={offered}
                         catalog={catalog}
                         taken={taken}
                         install={install}
@@ -726,7 +782,7 @@ export function ApiView() {
           ) : (
             <Address key={shown.name}
                      listed={shown}
-                     handlers={handlers}
+                     offers={offered}
                      catalog={catalog}
                      onChanged={() => setRound((n) => n + 1)}
                      onDeleted={() => {
@@ -741,7 +797,7 @@ export function ApiView() {
 }
 
 /** where a palette's handler or tool is installed: the API view, asked to */
-const installHref = (module: string, name: string, as: 'handler'): string => {
+const installHref = (module: string, name: string, as: 'handler' | 'action'): string => {
   const base = basePathOf(null, typeof window === 'undefined' ? '/workbench' : window.location.pathname);
   const params = new URLSearchParams({ [INSTALL_PARAM]: `${module}/${name}`, [INSTALL_AS_PARAM]: as });
   return `${pathOfView(base, { view: 'api' }).pathname}?${params.toString()}`;
@@ -756,7 +812,8 @@ export function PaletteOffers({ namespace }: { namespace: string }) {
   const own = (modules ?? []).filter((m) => moduleParts(m.module).palette === namespace);
   const handlers = own.flatMap((m) => m.handlers.map((handler) => ({ module: m.module, handler })));
   const tools = own.flatMap((m) => m.actions.filter((a) => a.tool).map((action) => ({ module: m.module, action })));
-  if (!handlers.length && !tools.length) return null;
+  const atAddresses = own.flatMap((m) => m.actions.filter((a) => a.address).map((action) => ({ module: m.module, action })));
+  if (!handlers.length && !tools.length && !atAddresses.length) return null;
   return (
     <section className="api-offers"
              data-test-id="palette-offers">
@@ -772,6 +829,17 @@ export function PaletteOffers({ namespace }: { namespace: string }) {
             <Link className="api-offers__install"
                   data-test-id={`palette-offer-install-${h.handler.name}`}
                   href={installHref(h.module, h.handler.name, 'handler')}>Install</Link>
+          </li>
+        ))}
+        {atAddresses.map((a) => (
+          <li key={`${a.module}/a/${a.action.name}`}
+              className="api-offers__item">
+            <span className="api-view__badge api-view__badge--handler">Action</span>
+            <span className="api-offers__name">{`${moduleParts(a.module).name}.${a.action.name}`}</span>
+            <span className="api-offers__about">{a.action.description}</span>
+            <Link className="api-offers__install"
+                  data-test-id={`palette-offer-install-${a.action.name}`}
+                  href={installHref(a.module, a.action.name, 'action')}>Install</Link>
           </li>
         ))}
         {tools.map((t) => (

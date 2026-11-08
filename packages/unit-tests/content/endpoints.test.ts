@@ -16,6 +16,8 @@ describe('an address of the site', () => {
     expect(endpointEntryOf({ ...connector, reference: '_ns_shop_t_component_n_card_v_1' })).toBeNull();
     expect(endpointEntryOf({ ...connector, endpoint: { kind: 'handler' } })).toBeNull();
     expect(endpointEntryOf({ ...connector, endpoint: { kind: 'mcp' } }), 'no other kind').toBeNull();
+    expect(endpointEntryOf({ ...connector, endpoint: { kind: 'action', action: 'toolListPages' } }), 'an action: no settings of the address')
+      .toEqual({ pattern: '/mcp', kind: 'action', module: MCP, action: 'toolListPages' });
     expect(endpointEntryOf({ id: 'p', reference: '_ns_ui_t_component_n_root_v_1', pattern: '/', children: [] }), 'a page').toBeNull();
   });
 

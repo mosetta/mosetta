@@ -11,7 +11,7 @@ export { DISABLED_DISTRIBUTIONS_HEADER } from './siteComposition';
 import type { IBlueprintManifest } from '@mosetta/content/roots';
 import { BLOCK_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, encodeBlock, encodeEndpoint, ENDPOINT_HEADER, IDENTITY_HEADER, serverActionRoute } from '@mosetta/server-action/core';
 import type { IBlock } from '@mosetta/server-action/core';
-import { endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf } from './siteEndpoints';
+import { actionCallOf, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf } from './siteEndpoints';
 import { BlockReader } from './blockReader';
 import { draftConnectorsOf, parsePreviewOverride, PREVIEW_OVERRIDE_HEADER } from './previewOverride';
 import type { IPreviewOverride } from './previewOverride';
@@ -59,6 +59,8 @@ interface ILineChosen {
   readonly block: IBlock | null;
   /** the address of the site a handler is told it answers */
   readonly endpointWord: string | null;
+  /** an address bound to an action: the call the action gets (its own route; a GET's query as its body) */
+  readonly call?: { readonly url: string; readonly method: string; readonly body: string | null };
 }
 
 export class FactoryGate {
@@ -271,9 +273,14 @@ export class FactoryGate {
       // modules at their latest, the site's as published
       const snap = await catalog();
       const endpoint = ledEndpoint(matched, serverToolLeadOf(snap?.catalog ?? {}, snap?.privateTileHostOf?.keys() ?? []));
-      const iso = actionLineInstruction(serverActionRoute(endpoint.entry.module, endpoint.entry.handler), registry, disabled, grants.actions, snap);
+      const { module, kind } = endpoint.entry;
+      const path = serverActionRoute(module, (kind === 'action' ? endpoint.entry.action : endpoint.entry.handler) ?? '');
+      const iso = actionLineInstruction(path, registry, disabled, grants.actions, snap);
       if (iso instanceof Response) return iso;
-      return { ...chosen, iso, block: null, endpointWord: encodeEndpoint(endpointCallOf(endpoint)) };
+      // an action bound to the address answers it as a call at its own route; a handler, the request whole
+      return kind === 'action'
+        ? { ...chosen, iso, block: null, endpointWord: null, call: actionCallOf(request, url, path) }
+        : { ...chosen, iso, block: null, endpointWord: encodeEndpoint(endpointCallOf(endpoint)) };
     }
     if (action) {
       // a module runs only when the site's catalogs name it, read from the source that holds it
@@ -311,7 +318,9 @@ export class FactoryGate {
     let iso = line.iso;
     // the body is buffered BEFORE dispatching: a recompose response requires REPLAYING the
     // original request into a second composition — a stream cannot be replayed
-    const body = request.method === 'GET' || request.method === 'HEAD' ? null : await request.arrayBuffer();
+    const call = line.call;
+    const method = call?.method ?? request.method;
+    const body = call?.body ?? (request.method === 'GET' || request.method === 'HEAD' ? null : await request.arrayBuffer());
     let blockWord = line.block ? encodeBlock(line.block) : null;
     if (blockWord && blockWord.length > BLOCK_WORD_MAX) {
       console.warn(`[mosetta factory gate] the calling block's settings are too large to hand over (${blockWord.length} bytes) — the action is told of no block`);
@@ -327,13 +336,15 @@ export class FactoryGate {
       if (vouched) headers.set(CONTENT_GENERATION_HEADER, vouched);
       if (blockWord) headers.set(BLOCK_HEADER, blockWord);
       if (endpointWord) headers.set(ENDPOINT_HEADER, endpointWord);
+      // a GET's query made the action's input: it is JSON now
+      if (call?.body) headers.set('content-type', 'application/json');
       // a page's render never learns the person's roles (pageCallerWord)
       if (isSiteIsolate(iso)) {
         const who = pageCallerWord(headers.get(IDENTITY_HEADER));
         if (who) headers.set(IDENTITY_HEADER, who);
         else headers.delete(IDENTITY_HEADER);
       }
-      return new Request(url.toString(), { method: request.method, headers, body });
+      return new Request(call?.url ?? url.toString(), { method, headers, body });
     };
 
     const icon = request.headers.get(SITE_ICON_HEADER);

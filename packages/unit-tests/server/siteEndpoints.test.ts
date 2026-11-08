@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { IBlueprintManifest } from '../../content/src/roots';
 import type { IModuleDescription } from '../../server-action/src/core/core';
-import { descriptorOffers, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf } from '../../server/src/siteEndpoints';
+import { actionCallOf, descriptorOffers, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf } from '../../server/src/siteEndpoints';
 import { pageCallerWord } from '../../server/src/siteComposition';
 
 const MCP = '_ns_mosetta-editor_t_server_n_mcp_v_0_0_69';
@@ -73,5 +73,17 @@ describe('a page\'s render is told who, never what the person is in the project'
     expect(pageCallerWord(plain)).toBe(plain);
     expect(pageCallerWord(null)).toBeNull();
     expect(pageCallerWord('{not json')).toBeNull();
+  });
+});
+
+describe('an address bound to an action', () => {
+  it('a call at the action\'s own route: the body as it came; a GET\'s query as its JSON input, a name given twice a list', () => {
+    const path = `/api/server-action/${ORDERS}/list`;
+    expect(actionCallOf(new Request('https://shop.example/api/orders', { method: 'POST', body: '{"days":3}' }), new URL('https://shop.example/api/orders'), path))
+      .toEqual({ url: `https://shop.example${path}`, method: 'POST', body: null });
+    const url = new URL('https://shop.example/api/orders?days=3&tag=a&tag=b');
+    const call = actionCallOf(new Request(url), url, path);
+    expect(call).toMatchObject({ url: `https://shop.example${path}`, method: 'POST' });
+    expect(JSON.parse(call.body!)).toEqual({ days: '3', tag: ['a', 'b'] });
   });
 });

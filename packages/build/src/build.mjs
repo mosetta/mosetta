@@ -70,9 +70,8 @@ class OutputFS {
  */
 /**
  * What a built server module offers, asked of it the way the runner would (`x-mosetta-describe`):
- * its actions that offer themselves as tools and its handlers — or null when it says nothing (built
- * with a framework before modules could say) or cannot be run here. Only what is offered is kept: an
- * action that offers nothing is nobody's business but its blocks'.
+ * its actions (with what each offers: a tool, an address) and its handlers — or null when it says
+ * nothing (built with a framework before modules could say) or cannot be run here.
  */
 async function offersOf(jsCode, evaluate) {
   try {
@@ -83,8 +82,9 @@ async function offersOf(jsCode, evaluate) {
     if (!res.ok) return null;
     const said = await res.json();
     if (!Array.isArray(said?.actions) || !Array.isArray(said?.handlers)) return null;
-    const tools = said.actions.filter((a) => typeof a?.tool === 'string');
-    return tools.length || said.handlers.length ? { actions: tools, handlers: said.handlers } : null;
+    // every action, with what it offers (a tool, an address) — the site's editors may bind any of them
+    // to an address, those that offer themselves first
+    return said.actions.length || said.handlers.length ? { actions: said.actions, handlers: said.handlers } : null;
   } catch {
     return null;
   }

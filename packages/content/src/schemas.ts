@@ -70,11 +70,12 @@ export function createContentSchemas(z: typeof Z) {
   });
   const prefabFields = z.array(prefabField).max(50);
 
-  // an address of the site (endpoints.ts): a handler of the root's server module
-  const endpoint = z.object({
-    kind: z.literal('handler'),
-    handler: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, 'a handler is named by a word'),
-  });
+  // an address of the site (endpoints.ts): a handler of the root's server module, or one of its actions
+  const word = z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, 'named by a word');
+  const endpoint = z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('handler'), handler: word }),
+    z.object({ kind: z.literal('action'), action: word }),
+  ]);
 
   const pageBody = z.object({
     id: z.string().min(1),
@@ -125,7 +126,7 @@ export function createContentSchemas(z: typeof Z) {
     names: z.record(z.string().regex(/^[1-9][0-9]*$/), z.string().max(80)).optional(),
     type: prefabType.optional(),
     locked: z.boolean().optional(),
-    endpoint: z.literal('handler').optional(),
+    endpoint: z.enum(['handler', 'action']).optional(),
   });
 
   return { canonicalReference, entityName, revision, draftId, prefabType, contentKind, revisionStatus, treeNode, pageDoc, prefabDoc, meta };

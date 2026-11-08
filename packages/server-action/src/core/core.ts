@@ -165,6 +165,8 @@ export interface IDescribedAction {
   readonly tool?: string;
   /** a tool that only reads — an assistant may call it without asking */
   readonly readOnly?: boolean;
+  /** offered at an ADDRESS of the site: the route it suggests (its editors decide), when it names one */
+  readonly address?: { readonly route?: string };
 }
 
 /** a handler as its module says it: what it does, the route it suggests, what an address of it sets */

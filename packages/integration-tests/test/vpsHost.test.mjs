@@ -194,6 +194,7 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
       input: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'], additionalProperties: false },
       tool: 'peek_setting',
       readOnly: true,
+      address: { route: '/api/peek' },
     }]);
     expect(vault.handlers).toEqual([
       { name: 'echo', description: 'Says back what it was sent', route: '/hooks/echo' },
@@ -319,5 +320,21 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     const refreshed = await (await trade({ grant_type: 'refresh_token', refresh_token: keys.refresh_token, client_id: clientId })).json();
     expect(refreshed.access_token).toMatch(/^msa_/);
     expect((await withKey(refreshed.access_token)).status).toBe(200);
+  });
+
+  it('an action at an address of the site: a JSON API at a route of its own — a GET\'s query its input', async () => {
+    await publishPage('peek', { id: 'peek', reference: VAULT, pattern: '/api/peek', endpoint: { kind: 'action', action: 'peek' }, children: [] });
+    const got = await ask('/api/peek?name=MAIL_KEY');
+    expect(got.status).toBe(200);
+    expect(await got.json()).toEqual({ value: 'k3y-from-the-owner' });
+    expect(await (await ask('/api/peek', { method: 'POST', body: { name: 'MAIL_KEY' } })).json()).toEqual({ value: 'k3y-from-the-owner' });
+    expect((await ask('/api/peek')).status, 'an input the action refuses').toBe(400);
+  });
+
+  it('a changing request from another site vouches for nobody by its cookie', async () => {
+    const res = await ask('/hooks/echo', { method: 'POST', cookie: editor, headers: { origin: 'https://evil.example' }, body: {} });
+    expect((await res.json()).caller, 'its cookie came along, its person did not').toBeNull();
+    const own = await ask('/hooks/echo', { method: 'POST', cookie: editor, headers: { origin }, body: {} });
+    expect((await own.json()).caller.login).toBe('octocat');
   });
 });
