@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.70
+
+- The connector for assistants is a handler of this palette (`mcp`): it serves every tool of the site's palettes, or only those an address picks, and calls each as the person who signed in.
+- An address has settings like a block: the API tab shows the handler's own form (`Endpoint` of its tile's editor side) or one drawn from its settings.
+
 ## 0.0.69
 
 - The workbench's API: addresses of the site that answer with its code — a connector for assistants (MCP) with the tools you pick, or a handler of a palette at a route of your choice. Claude connects by the address and signs in on the site itself.
