@@ -1,5 +1,16 @@
 # @mosetta/react
 
+## 0.0.22
+
+### Patch Changes
+
+- Updated dependencies [7e99e44]
+  - @mosetta/server-action@0.0.22
+  - @mosetta/server@0.0.22
+  - @mosetta/core@0.0.22
+  - @mosetta/di@0.0.22
+  - @mosetta/runtime@0.0.22
+
 ## 0.0.21
 
 ### Patch Changes

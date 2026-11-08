@@ -1,5 +1,25 @@
 # @mosetta/server
 
+## 0.0.22
+
+### Patch Changes
+
+- 7e99e44: A site's addresses: routes answered by server code instead of a page, kept and published like pages.
+
+  - `@mosetta/server-action`: handlers (`ServerEndpoint`, `DiServerEndpoint`) get the request whole and answer with their own `Response` — status, headers, a stream; an action may describe itself and offer itself as a tool for assistants (`@DiServerAction(token, { description, tool, readOnly })`); a module says what it offers when the runner asks (`describeServices`, input schemas as JSON Schema via `jsonSchemaOf`).
+  - `@mosetta/content`: a page document with `endpoint` is an address — a module's handler, or an MCP connector whose children are its tools (`@mosetta/content/endpoints`); the roots file keeps what the runner serves; page edits by operations moved here (`@mosetta/content/pageEdits`).
+  - `@mosetta/server`: the runner serves addresses before the site — a handler's request whole, an MCP connector itself (tools are the site's actions, called as the signed-in person); `GET /api/server-action/` lists what the site's modules offer, to its editors; a page's render is never told the person's roles.
+  - `@mosetta/cloudflare`: the host signs programs in itself (OAuth 2.1: metadata, dynamic registration, consent on the site's own page, PKCE, keys good on that site only), so an assistant connects to a site's MCP by its address.
+
+- Updated dependencies [7e99e44]
+  - @mosetta/server-action@0.0.22
+  - @mosetta/content@0.0.22
+  - @mosetta/core@0.0.22
+  - @mosetta/stores@0.0.22
+  - @mosetta/router@0.0.22
+  - @mosetta/runtime@0.0.22
+  - @mosetta/tar@0.0.22
+
 ## 0.0.21
 
 ### Patch Changes

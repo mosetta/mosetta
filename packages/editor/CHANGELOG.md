@@ -1,5 +1,11 @@
 # @mosetta/editor
 
+## 0.0.69
+
+- The workbench's API: addresses of the site that answer with its code — a connector for assistants (MCP) with the tools you pick, or a handler of a palette at a route of your choice. Claude connects by the address and signs in on the site itself.
+- The editor's content tools come with it: an assistant lists and reads pages, opens a draft, changes it by small operations, creates a page and publishes — as the person who signed in.
+- A palette's page shows its server code — handlers and tools — with Install.
+
 ## 0.0.68
 
 - The assistant's field is the Composer of the framework 0.0.21 — the same element, and the same dictation, as everywhere a person puts words in.

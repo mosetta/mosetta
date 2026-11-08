@@ -1,5 +1,16 @@
 # @mosetta/cli
 
+## 0.0.22
+
+### Patch Changes
+
+- 071f383: `mosetta mcp`: an installation's MCP for an assistant that runs a command (Claude Code, Codex), signed in with the CLI's own `mosetta login` — no token in the assistant's settings.
+- Updated dependencies [7e99e44]
+  - @mosetta/server@0.0.22
+  - @mosetta/build@0.0.22
+  - @mosetta/stores@0.0.22
+  - @mosetta/runtime@0.0.22
+
 ## 0.0.21
 
 ### Patch Changes
