@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/runtime",
-  "version": "0.0.23",
+  "version": "0.0.24",
   "license": "MIT",
   "description": "mosetta browser runtime: start() (resolver prolog, tree loading, holder), version resolver, safe tile loader, asset runtime. Framework-agnostic — the react mount (startAndMount) lives in @mosetta/react/start. Ships as an ordinary package tile; the root export is the component-facing asset surface.",
   "type": "module",

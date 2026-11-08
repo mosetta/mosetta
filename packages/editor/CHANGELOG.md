@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.71
+
+- The API tab says a handler's form is loading while its code arrives.
+
 ## 0.0.70
 
 - The connector for assistants is a handler of this palette (`mcp`): it serves every tool of the site's palettes, or only those an address picks, and calls each as the person who signed in.

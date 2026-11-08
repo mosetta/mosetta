@@ -1,5 +1,18 @@
 # @mosetta/server
 
+## 0.0.24
+
+### Patch Changes
+
+- ba3d567: A server action's own way out: where the host gives one (`SiteOutbound`), a request to the action's own site comes back in through the host — a handler calls the site's actions by `fetch` on Cloudflare too, where a zone's subrequest to itself would skip the Worker.
+  - @mosetta/content@0.0.24
+  - @mosetta/core@0.0.24
+  - @mosetta/stores@0.0.24
+  - @mosetta/router@0.0.24
+  - @mosetta/runtime@0.0.24
+  - @mosetta/server-action@0.0.24
+  - @mosetta/tar@0.0.24
+
 ## 0.0.23
 
 ### Patch Changes
