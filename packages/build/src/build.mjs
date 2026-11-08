@@ -68,6 +68,28 @@ class OutputFS {
  * own): a library root whose distribution is there and a published package that is there are not
  * built again. Absent — everything is built, as a local build does.
  */
+/**
+ * What a built server module offers, asked of it the way the runner would (`x-mosetta-describe`):
+ * its actions that offer themselves as tools and its handlers — or null when it says nothing (built
+ * with a framework before modules could say) or cannot be run here. Only what is offered is kept: an
+ * action that offers nothing is nobody's business but its blocks'.
+ */
+async function offersOf(jsCode, evaluate) {
+  try {
+    const module = await evaluate(jsCode);
+    const fetchOf = module?.default?.fetch;
+    if (typeof fetchOf !== 'function') return null;
+    const res = await fetchOf(new Request('https://build.invalid/api/server-action/describe/describe', { method: 'POST', headers: { 'x-mosetta-describe': '1' } }));
+    if (!res.ok) return null;
+    const said = await res.json();
+    if (!Array.isArray(said?.actions) || !Array.isArray(said?.handlers)) return null;
+    const tools = said.actions.filter((a) => typeof a?.tool === 'string');
+    return tools.length || said.handlers.length ? { actions: tools, handlers: said.handlers } : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function build(root, { mode = 'development', log, fileSystem, resolver, engine, frameworkDir, buildConfig = INERT_BUILD_CONFIG, cache = null, evaluate = null, released = null }) {
   const out = new OutputFS();
   const watchFiles = new Set();
@@ -406,8 +428,13 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   let serverCount = 0;
   for (const sm of serverMods) {
     try {
-      const s = await memo(`server:${fullTileName(sm)}`,
-        () => buildServerModule(fileSystem, sm, { resolver, mode, buildConfig, engine, sourceBase: root, frameworkDir }));
+      // what the module OFFERS — its actions that offer themselves as tools, its handlers, their
+      // input and settings as JSON Schema — asked of the built module itself, kept with the build
+      // (and rebuilt with it): the site lists it from the descriptor without running the module
+      const s = await memo(`server:${fullTileName(sm)}`, async () => {
+        const built = await buildServerModule(fileSystem, sm, { resolver, mode, buildConfig, engine, sourceBase: root, frameworkDir });
+        return { ...built, offers: evaluate ? await offersOf(built.jsCode, evaluate) : null };
+      });
       addWatch(s.watchFiles);
       writeJs(`private/modules/${s.full}/${s.full}.js`, s.jsCode, s.map);
       // the facet's wasm imports travel as assets next to the monolith: the runner will declare
@@ -416,7 +443,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
         out.set(`private/modules/${s.full}/${assetName}`, fileSystem.readFile(srcFile));
       }
       recordPrivate(s.full, { namespace: sm.namespace, name: sm.name, type: 'server', version: sm.version },
-        {}, [...s.wasmAssets.keys()]);
+        s.offers ? { offers: s.offers } : {}, [...s.wasmAssets.keys()]);
       record(sm, 'server', s.jsCode.length, 'private'
         + (s.wasmAssets.size ? `, ${s.wasmAssets.size} wasm asset(s)` : ''));
       serverCount++;

@@ -70,7 +70,16 @@ export interface IBlockVariant<TSettings = Record<string, unknown>> {
   readonly children?: readonly IBlueprintNode[];
 }
 
-export interface IEditorSide<TSettings = Record<string, unknown>> extends IWithComponent {
+/**
+ * A tile's EDITOR side — the form of its placements. `Component`: the settings of the tile's block
+ * placed on a page; `Endpoint`: the settings of an ADDRESS of the site pointed at one of the tile's
+ * handlers (its server side) — the address's placement of the handler, as a node is the block's.
+ * Both read and write through `useSettingsDraft`; `useEditorEndpoint` says which handler an address
+ * form is about. A side has the forms its tile needs: a server-only tile, `Endpoint` alone.
+ */
+export interface IEditorSide<TSettings = Record<string, unknown>> extends Partial<IWithComponent> {
+  /** the form of an address's settings — the handler's placement on the site */
+  readonly Endpoint?: FC;
   readonly preview?: TPreviewSpec;
   /**
    * DI services that arrange the SPECIMEN's environment so the LIVE component can render — a

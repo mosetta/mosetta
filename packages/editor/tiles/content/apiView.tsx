@@ -1,25 +1,30 @@
-// THE SITE'S ADDRESSES — its API (`/workbench/api`): routes of the site that answer with server code
-// instead of a page. Two kinds:
-//   - an assistant's CONNECTOR (MCP): the tools on it are actions of the site's modules that offer
-//     themselves as tools (the editor's own content tools among them), called as the person the
-//     assistant signed in as — the address is what a person pastes into Claude's "Add connector";
-//   - a HANDLER of the site's code: the request comes to it whole and it answers itself — a webhook,
-//     a feed, a protocol of its own.
-// What the site's modules offer the runner asks the modules themselves (`GET /api/server-action/`);
-// an address is kept and published like a page (its storage name, its route, its revisions), so
-// an address and a page never take one route. A palette's handler or tool is "installed" from the
-// palettes view: it comes here with `?install=<module>/<name>&as=handler|tool`.
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useComponent } from '@mosetta/react';
+// THE SITE'S ADDRESSES — its API (`/workbench/api`): routes of the site that answer with a HANDLER of
+// one of its palettes instead of a page — an assistant's connector (the editor's own `mcp` handler), a
+// webhook, a feed. An address is kept and published like a page (its storage name, its route, its
+// revisions), so an address and a page never take one route; its root's settings are what the address
+// sets for its handler, as a block's settings are its placement's. Their form is the handler tile's
+// editor side — its `Endpoint()` — mounted the way a block's form is; a tile without one gets a form
+// drawn from the handler's settings schema.
+//
+// What the site's palettes offer (handlers, tools) the site lists from its catalog
+// (`GET /api/server-action/`). A palette's handler or tool is "installed" from the palettes view: it
+// comes here with `?install=<module>/<name>&as=handler|tool`.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, SETTINGS_DRAFT_TOKEN, useComponent } from '@mosetta/react';
+import type { ISettingsDraftContract } from '@mosetta/react';
+import { DiContainer } from '@mosetta/di';
 import { fullServerTileId, serverActionRoute } from '@mosetta/server-action/core';
 import type { IDescribedAction, IDescribedHandler } from '@mosetta/server-action/core';
-import { ENTITY_NAME_RE, MCP_ENDPOINT_REFERENCE } from '@mosetta/content';
-import type { IBlueprintNodeDoc, IPageDoc } from '@mosetta/content';
+import { ENTITY_NAME_RE } from '@mosetta/content';
+import type { ICatalogEntry, IPageDoc } from '@mosetta/content';
 import { Composer } from '@mosetta/ui';
 import '@mosetta/ui/composer.css';
-import { createPageDraftToken, createPageToken, deletePageToken, listPagesToken, loadPageToken, publishPageToken, savePageDraftToken } from './contentCommon';
+import { createPageDraftToken, createPageToken, deletePageToken, listComponentsToken, listPagesToken, loadPageToken, publishPageToken, savePageDraftToken } from './contentCommon';
 import type { IPageListEntry } from './contentCommon';
 import { basePathOf, pathOfView } from '../workbench/workbenchAddress';
+import { formRootOf } from './formRoot';
+import { hostFallbackOf, hostedPage } from './mountedTree';
+import { useMountedTree } from './useMountedTree';
 import './apiView.css';
 
 /** the address parameters: the address opened, and what a palette asked to install */
@@ -27,13 +32,11 @@ export const ADDRESS_PARAM = 'address';
 export const INSTALL_PARAM = 'install';
 export const INSTALL_AS_PARAM = 'as';
 
-/** a module of the site with what it offers, as the runner heard it from the module */
+/** a module of the site with what it offers, as the site lists it */
 export interface IOfferingModule {
   readonly module: string;
   readonly actions: readonly IDescribedAction[];
   readonly handlers: readonly IDescribedHandler[];
-  /** the module could not say (built before modules could describe themselves) */
-  readonly unknown?: boolean;
 }
 
 /** a module's palette and name, read off its full id: `_ns_shop_t_server_n_orders_v_1_2_0` */
@@ -42,11 +45,10 @@ export function moduleParts(module: string): { palette: string; name: string; ve
   return parts ? { palette: parts[1], name: parts[2], version: parts[3].replace(/_/g, '.') } : { palette: '?', name: module, version: '' };
 }
 
-/** what the site's modules offer — read once per view, read again on demand */
-export function useSiteOffers(): { modules: readonly IOfferingModule[] | null; failed: string | null; reload: () => void } {
+/** what the site's palettes offer — read once per view */
+export function useSiteOffers(): { modules: readonly IOfferingModule[] | null; failed: string | null } {
   const [modules, setModules] = useState<readonly IOfferingModule[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const [round, setRound] = useState(0);
   useEffect(() => {
     let live = true;
     fetch('/api/server-action/', { headers: { accept: 'application/json' }, credentials: 'same-origin' })
@@ -61,28 +63,25 @@ export function useSiteOffers(): { modules: readonly IOfferingModule[] | null; f
     return () => {
       live = false;
     };
-  }, [round]);
-  return { modules, failed, reload: useCallback(() => setRound((n) => n + 1), []) };
-}
-
-/** a tool a module offers, with the module it is of */
-interface IOfferedTool {
-  readonly module: string;
-  readonly action: IDescribedAction;
+  }, []);
+  return { modules, failed };
 }
 
 /** a handler a module offers, with the module it is of */
-interface IOfferedHandler {
+export interface IOfferedHandler {
   readonly module: string;
   readonly handler: IDescribedHandler;
 }
 
-const toolsOffered = (modules: readonly IOfferingModule[]): IOfferedTool[] => modules.flatMap((m) => m.actions.filter((a) => a.tool).map((action) => ({ module: m.module, action })));
+/** an assistant's connector: the handler speaks MCP (the editor's own, or any handler called so) */
+const isConnector = (handler: { readonly name: string }): boolean => handler.name === 'mcp';
 
-const handlersOffered = (modules: readonly IOfferingModule[]): IOfferedHandler[] => modules.flatMap((m) => m.handlers.map((handler) => ({ module: m.module, handler })));
+/** every handler the site's palettes offer — the connectors for assistants first */
+const handlersOffered = (modules: readonly IOfferingModule[]): IOfferedHandler[] => modules
+  .flatMap((m) => m.handlers.map((handler) => ({ module: m.module, handler })))
+  .sort((a, b) => Number(isConnector(b.handler)) - Number(isConnector(a.handler)));
 
-/** the editor's own content tools: what a first assistant's address starts with */
-const isContentTool = (tool: IOfferedTool): boolean => moduleParts(tool.module).name === 'content';
+const keyOf = (offered: { module: string; handler: { name: string } }): string => `${offered.module}/${offered.handler.name}`;
 
 /** a storage name for an address at a route: `/hooks/stripe` → `hooksStripe`, never one taken */
 export function addressNameOf(route: string, taken: ReadonlySet<string>): string {
@@ -132,16 +131,6 @@ function setParams(params: Record<string, string | null>): void {
 
 const readParam = (name: string): string | null => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get(name));
 
-/** what a tool node of an MCP address names */
-const toolNodeOf = (id: string, tool: IOfferedTool): IBlueprintNodeDoc => ({ id, reference: tool.module, settings: { action: tool.action.name }, children: [] });
-
-/** a node id not on the page yet */
-const freshId = (prefix: string, taken: ReadonlySet<string>): string => {
-  let id = prefix.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40) || 'tool';
-  for (let n = 2; taken.has(id); n++) id = `${prefix}-${n}`;
-  return id;
-};
-
 function CopyField({ value, testId }: { value: string; testId: string }) {
   const [copied, setCopied] = useState(false);
   return (
@@ -160,109 +149,290 @@ function CopyField({ value, testId }: { value: string; testId: string }) {
   );
 }
 
-interface IAddressListed {
-  readonly name: string;
-  readonly kind: 'handler' | 'mcp';
-  readonly route: string | null;
-  readonly live: number | null;
-  readonly drafts: number;
+// ---- an address's settings: the handler tile's own form, or one drawn from its schema ----
+
+type TSettings = Record<string, unknown>;
+
+/** the draft an address's form edits — the store a hosted form reads through `useSettingsDraft` */
+class AddressDraft implements ISettingsDraftContract<TSettings> {
+  private value: TSettings;
+
+  private readonly listeners = new Set<() => void>();
+
+  constructor(initial: TSettings, private readonly changed: (next: TSettings) => void) {
+    this.value = initial;
+  }
+
+  snapshot = (): TSettings => this.value;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  update = (patch: Partial<TSettings>): void => {
+    const next: TSettings = { ...this.value };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) delete next[key];
+      else next[key] = value;
+    }
+    this.value = next;
+    for (const listener of [...this.listeners]) listener();
+    this.changed(next);
+  };
 }
 
-const listedOf = (entries: readonly IPageListEntry[]): IAddressListed[] => entries
-  .filter((e) => e.meta.endpoint)
-  .map((e) => ({ name: e.name, kind: e.meta.endpoint!, route: e.livePattern ?? e.drafts[0]?.pattern ?? null, live: e.meta.live, drafts: e.drafts.length }))
-  .sort((a, b) => (a.route ?? '').localeCompare(b.route ?? ''));
+/** what a form of an address needs of the catalog: the editor sides there are, the blocks for its root */
+interface ICatalogCtx {
+  readonly components: readonly ICatalogEntry[];
+  readonly editors: ReadonlySet<string>;
+}
 
-function ToolPicker({ tools, picked, disabled, onChange }: { tools: readonly IOfferedTool[]; picked: ReadonlySet<string>; disabled: boolean; onChange: (next: ReadonlySet<string>) => void }) {
-  const byPalette = useMemo(() => {
-    const groups = new Map<string, IOfferedTool[]>();
-    for (const tool of tools) {
-      const { palette } = moduleParts(tool.module);
-      groups.set(palette, [...groups.get(palette) ?? [], tool]);
-    }
-    return [...groups.entries()];
-  }, [tools]);
-  if (!tools.length) return <p className="api-view__hint">None of the site's palettes offers a tool yet.</p>;
+/** the editor side of a handler's tile, mounted for an address (its `Endpoint`), editing `draft` */
+function HostedEndpointForm({ editor, handler, components, draft }: { editor: string; handler: string; components: readonly ICatalogEntry[]; draft: AddressDraft }) {
+  const self = useComponent().reference;
+  const [parentDi] = useState(() => {
+    const di = new DiContainer();
+    di.registerValueOfToken(SETTINGS_DRAFT_TOKEN, draft);
+    return di;
+  });
+  const spec = useMemo(() => {
+    const rootReference = formRootOf(components, editor, self);
+    return {
+      rootReference,
+      tree: hostedPage(rootReference, [{ id: `endpoint-form-${handler}`, reference: editor, settings: { placement: 'endpoint', handler }, children: [] }], hostFallbackOf(self)),
+    };
+  }, [editor, handler, components, self.namespace, self.version]);
+  const { ref, failed } = useMountedTree(spec, parentDi);
   return (
-    <div className="api-view__field"
-         data-test-id="api-tool-picker">
-      <span className="api-view__label">Tools</span>
-      {byPalette.map(([palette, group]) => (
-        <div key={palette}
-             className="api-view__tool-group">
-          <span className="api-view__tool-palette">{palette}</span>
-          {group.map((tool) => {
-            const key = `${tool.module}/${tool.action.name}`;
-            return (
-              <label key={key}
-                     className="api-view__tool">
-                <input type="checkbox"
-                       data-test-id={`api-tool-${tool.action.tool ?? tool.action.name}`}
-                       checked={picked.has(key)}
-                       disabled={disabled}
-                       onChange={(e) => {
-                         const next = new Set(picked);
-                         if (e.target.checked) next.add(key);
-                         else next.delete(key);
-                         onChange(next);
-                       }} />
-                <span className="api-view__tool-name">{tool.action.tool ?? tool.action.name}</span>
-                {tool.action.readOnly ? <span className="api-view__badge">reads</span> : null}
-                <span className="api-view__tool-about">{tool.action.description}</span>
-              </label>
-            );
-          })}
-        </div>
-      ))}
+    <div className="api-view__form"
+         data-test-id="api-endpoint-form">
+      {failed ? <p className="api-view__problem">Could not show this handler's form</p> : null}
+      <div ref={ref} />
     </div>
   );
 }
 
-// ---- a new address ----
+interface ISchemaProperty {
+  readonly type?: string;
+  readonly description?: string;
+  readonly enum?: readonly unknown[];
+  readonly maxLength?: number;
+  readonly items?: ISchemaProperty;
+}
+
+/** a form of a handler's settings drawn from their JSON Schema: words, a choice, a flag, a set of choices */
+function SchemaForm({ schema, value, onChange, disabled }: { schema: Readonly<Record<string, unknown>>; value: TSettings; onChange: (next: TSettings) => void; disabled: boolean }) {
+  const properties = Object.entries((schema.properties ?? {}) as Record<string, ISchemaProperty>);
+  if (!properties.length) return <p className="api-view__hint">This handler takes no settings.</p>;
+  const set = (key: string, next: unknown) => {
+    const out = { ...value };
+    if (next === undefined || next === '') delete out[key];
+    else out[key] = next;
+    onChange(out);
+  };
+  return (
+    <div className="api-view__form"
+         data-test-id="api-schema-form">
+      {properties.map(([key, property]) => {
+        const label = property.description ?? key;
+        const current = value[key];
+        if (property.type === 'boolean') {
+          return (
+            <label key={key}
+                   className="api-view__check">
+              <input type="checkbox"
+                     disabled={disabled}
+                     checked={current === true}
+                     onChange={(e) => set(key, e.target.checked || undefined)} />
+              <span>{label}</span>
+            </label>
+          );
+        }
+        if (property.enum) {
+          return (
+            <label key={key}
+                   className="api-view__field">
+              <span className="api-view__label">{label}</span>
+              <select className="api-view__input"
+                      disabled={disabled}
+                      value={typeof current === 'string' ? current : ''}
+                      onChange={(e) => set(key, e.target.value || undefined)}>
+                <option value="">—</option>
+                {property.enum.map((option) => (
+                  <option key={String(option)}
+                          value={String(option)}>{String(option)}</option>
+                ))}
+              </select>
+            </label>
+          );
+        }
+        if (property.type === 'array' && property.items?.enum) {
+          const held = new Set(Array.isArray(current) ? current.map(String) : []);
+          return (
+            <fieldset key={key}
+                      className="api-view__field">
+              <legend className="api-view__label">{label}</legend>
+              {property.items.enum.map((option) => (
+                <label key={String(option)}
+                       className="api-view__check">
+                  <input type="checkbox"
+                         disabled={disabled}
+                         checked={held.has(String(option))}
+                         onChange={(e) => {
+                           const next = new Set(held);
+                           if (e.target.checked) next.add(String(option));
+                           else next.delete(String(option));
+                           set(key, next.size ? [...next] : undefined);
+                         }} />
+                  <span>{String(option)}</span>
+                </label>
+              ))}
+            </fieldset>
+          );
+        }
+        if (property.type === 'string') {
+          const words = (property.maxLength ?? 0) > 200;
+          return (
+            <div key={key}
+                 className="api-view__field">
+              <span className="api-view__label">{label}</span>
+              {words ? (
+                <Composer size="roomy"
+                          rows={3}
+                          maxHeight={200}
+                          maxLength={property.maxLength}
+                          value={typeof current === 'string' ? current : ''}
+                          disabled={disabled}
+                          onChange={(next) => set(key, next)} />
+              ) : (
+                <input className="api-view__input"
+                       disabled={disabled}
+                       maxLength={property.maxLength}
+                       value={typeof current === 'string' ? current : ''}
+                       onChange={(e) => set(key, e.target.value)} />
+              )}
+            </div>
+          );
+        }
+        return (
+          <p key={key}
+             className="api-view__hint">{`${label}: no field for it here`}</p>
+        );
+      })}
+    </div>
+  );
+}
+
+/** the editor side of the handler's tile, when the catalog has one */
+const editorOf = (module: string, editors: ReadonlySet<string>): string | null => {
+  const editor = module.replace('_t_server_', '_t_editor_');
+  return editors.has(editor) ? editor : null;
+};
+
+function AddressSettings({ offered, value, onChange, disabled, catalog }: { offered: IOfferedHandler; value: TSettings; onChange: (next: TSettings) => void; disabled: boolean; catalog: ICatalogCtx }) {
+  const editor = editorOf(offered.module, catalog.editors);
+  // one draft per form shown — the hosted form reads and writes it; its changes reach the address
+  const latest = useRef(onChange);
+  latest.current = onChange;
+  const [draft] = useState(() => new AddressDraft(value, (next) => latest.current(next)));
+  if (editor) {
+    return (
+      <fieldset className="api-view__fieldset"
+                disabled={disabled}>
+        <HostedEndpointForm editor={editor}
+                            handler={offered.handler.name}
+                            components={catalog.components}
+                            draft={draft} />
+      </fieldset>
+    );
+  }
+  return offered.handler.settings ? (
+    <SchemaForm schema={offered.handler.settings}
+                value={value}
+                onChange={onChange}
+                disabled={disabled} />
+  ) : <p className="api-view__hint">This handler takes no settings.</p>;
+}
+
+function useCatalogCtx(): ICatalogCtx | null {
+  const call = useContentCall();
+  const [ctx, setCtx] = useState<ICatalogCtx | null>(null);
+  useEffect(() => {
+    let live = true;
+    call<{ components: ICatalogEntry[] }>(listComponentsToken.actionName, { types: ['component', 'editor'] })
+      .then(({ components }) => live && setCtx({ components, editors: new Set(components.filter((c) => c.reference.type === 'editor').map((c) => c.id)) }))
+      .catch(() => live && setCtx({ components: [], editors: new Set() }));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return ctx;
+}
+
+// ---- the addresses ----
+
+interface IAddressListed {
+  readonly name: string;
+  readonly route: string | null;
+  readonly live: number | null;
+}
+
+const listedOf = (entries: readonly IPageListEntry[]): IAddressListed[] => entries
+  .filter((e) => e.meta.endpoint)
+  .map((e) => ({ name: e.name, route: e.livePattern ?? e.drafts[0]?.pattern ?? null, live: e.meta.live }))
+  .sort((a, b) => (a.route ?? '').localeCompare(b.route ?? ''));
+
+/** the handler an address points at, among the offered ones (the same tile at any version) */
+const offeredFor = (doc: IPageDoc, handlers: readonly IOfferedHandler[]): IOfferedHandler | null => {
+  const at = moduleParts(doc.reference);
+  return handlers.find((h) => {
+    const parts = moduleParts(h.module);
+    return parts.palette === at.palette && parts.name === at.name && h.handler.name === doc.endpoint?.handler;
+  }) ?? null;
+};
+
+function ConnectHint({ url, name }: { url: string; name: string }) {
+  return (
+    <details className="api-view__connect">
+      <summary>How to connect an assistant</summary>
+      <ol>
+        <li><b>Claude</b> (claude.ai or the app): Settings → Connectors → Add custom connector, paste the address above. Claude opens this site to sign in; allow it.</li>
+        <li><b>Claude Code</b>: <code>{`claude mcp add --transport http ${name} ${url}`}</code>, then <code>/mcp</code> to sign in.</li>
+        <li>Any other MCP client: the address speaks MCP over HTTP and signs in with OAuth.</li>
+      </ol>
+    </details>
+  );
+}
 
 interface INewAddressProps {
-  readonly offers: readonly IOfferingModule[];
+  readonly handlers: readonly IOfferedHandler[];
+  readonly catalog: ICatalogCtx;
   readonly taken: ReadonlySet<string>;
-  readonly hasMcp: boolean;
   /** what a palette asked to install */
   readonly install: { readonly module: string; readonly name: string; readonly as: 'handler' | 'tool' } | null;
   readonly onCreated: (name: string) => void;
   readonly onCancel: () => void;
 }
 
-function NewAddress({ offers, taken, hasMcp, install, onCreated, onCancel }: INewAddressProps) {
+function NewAddress({ handlers, catalog, taken, install, onCreated, onCancel }: INewAddressProps) {
   const call = useContentCall();
-  const handlers = handlersOffered(offers);
-  const tools = toolsOffered(offers);
-  const installedHandler = install?.as === 'handler' ? handlers.find((h) => h.module === install.module && h.handler.name === install.name) ?? null : null;
-  const [kind, setKind] = useState<'mcp' | 'handler'>(installedHandler || (hasMcp && !install) ? 'handler' : 'mcp');
-  const [handlerKey, setHandlerKey] = useState(installedHandler ? `${installedHandler.module}/${installedHandler.handler.name}` : handlers[0] ? `${handlers[0].module}/${handlers[0].handler.name}` : '');
-  const chosenHandler = handlers.find((h) => `${h.module}/${h.handler.name}` === handlerKey) ?? null;
-  const [route, setRoute] = useState(installedHandler?.handler.route ?? (hasMcp ? '' : '/mcp'));
-  const [title, setTitle] = useState('');
-  const [instructions, setInstructions] = useState('');
-  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set(tools
-    .filter((t) => (install?.as === 'tool' ? t.module === install.module && t.action.name === install.name : isContentTool(t)))
-    .map((t) => `${t.module}/${t.action.name}`)));
+  const asked = install?.as === 'handler' ? handlers.find((h) => h.module === install.module && h.handler.name === install.name) : undefined;
+  const first = asked ?? handlers[0];
+  const [chosenKey, setChosenKey] = useState(first ? keyOf(first) : '');
+  const chosen = handlers.find((h) => keyOf(h) === chosenKey) ?? null;
+  const [route, setRoute] = useState(first?.handler.route ?? '');
+  const [settings, setSettings] = useState<TSettings>({});
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const routeIssue = route ? routeProblem(route) : 'Name the route';
-  const ready = !routeIssue && (kind === 'mcp' ? picked.size > 0 : chosenHandler !== null);
 
   const create = async () => {
+    if (!chosen) return;
     setBusy(true);
     setProblem(null);
     const name = addressNameOf(route, taken);
-    const page: IPageDoc = kind === 'mcp'
-      ? {
-        id: name,
-        reference: MCP_ENDPOINT_REFERENCE,
-        pattern: route,
-        endpoint: { kind: 'mcp' },
-        settings: { ...(title.trim() ? { title: title.trim() } : {}), ...(instructions.trim() ? { instructions: instructions.trim() } : {}) },
-        children: tools.filter((t) => picked.has(`${t.module}/${t.action.name}`)).map((t, i, all) => toolNodeOf(freshId(t.action.tool ?? t.action.name, new Set(all.slice(0, i).map((x) => x.action.tool ?? x.action.name))), t)),
-      }
-      : { id: name, reference: chosenHandler!.module, pattern: route, endpoint: { kind: 'handler', handler: chosenHandler!.handler.name }, children: [] };
+    const page: IPageDoc = { id: name, reference: chosen.module, pattern: route, endpoint: { kind: 'handler', handler: chosen.handler.name }, settings, children: [] };
     try {
       const { draftId } = await call<{ draftId: string }>(createPageToken.actionName, { name, page });
       await call(publishPageToken.actionName, { name, draftId, title: 'Created in the API' });
@@ -273,6 +443,9 @@ function NewAddress({ offers, taken, hasMcp, install, onCreated, onCancel }: INe
     }
   };
 
+  if (!handlers.length) {
+    return <section className="api-view__pane api-view__pane--note">None of the site's palettes offers a handler yet.</section>;
+  }
   return (
     <section className={`api-view__pane${busy ? ' api-view__pane--busy' : ''}`}
              data-test-id="api-new"
@@ -280,25 +453,25 @@ function NewAddress({ offers, taken, hasMcp, install, onCreated, onCancel }: INe
       <h2 className="api-view__title">A new address</h2>
       <fieldset className="api-view__kinds"
                 disabled={busy}>
-        <label className={`api-view__kind${kind === 'mcp' ? ' api-view__kind--on' : ''}`}>
-          <input type="radio"
-                 name="api-kind"
-                 data-test-id="api-new-kind-mcp"
-                 checked={kind === 'mcp'}
-                 onChange={() => setKind('mcp')} />
-          <span className="api-view__kind-name">A connector for assistants (MCP)</span>
-          <span className="api-view__kind-about">Claude and other assistants connect here and use the tools you put on it, as the person who signed in.</span>
-        </label>
-        <label className={`api-view__kind${kind === 'handler' ? ' api-view__kind--on' : ''}`}>
-          <input type="radio"
-                 name="api-kind"
-                 data-test-id="api-new-kind-handler"
-                 checked={kind === 'handler'}
-                 disabled={!handlers.length}
-                 onChange={() => setKind('handler')} />
-          <span className="api-view__kind-name">A handler of the site's code</span>
-          <span className="api-view__kind-about">{handlers.length ? 'A webhook, a feed, anything the site\'s code answers by itself.' : 'None of the site\'s palettes offers a handler yet.'}</span>
-        </label>
+        {handlers.map((h) => {
+          const parts = moduleParts(h.module);
+          return (
+            <label key={keyOf(h)}
+                   className={`api-view__kind${keyOf(h) === chosenKey ? ' api-view__kind--on' : ''}`}>
+              <input type="radio"
+                     name="api-handler"
+                     data-test-id={`api-new-handler-${parts.palette}-${parts.name}-${h.handler.name}`}
+                     checked={keyOf(h) === chosenKey}
+                     onChange={() => {
+                       setChosenKey(keyOf(h));
+                       setSettings({});
+                       if (h.handler.route && !route) setRoute(h.handler.route);
+                     }} />
+              <span className="api-view__kind-name">{isConnector(h.handler) ? 'A connector for assistants (MCP)' : `${parts.name}.${h.handler.name}`}</span>
+              <span className="api-view__kind-about">{h.handler.description || `A handler of ${parts.palette}`}</span>
+            </label>
+          );
+        })}
       </fieldset>
 
       <label className="api-view__field">
@@ -306,62 +479,20 @@ function NewAddress({ offers, taken, hasMcp, install, onCreated, onCancel }: INe
         <input className="api-view__input"
                data-test-id="api-new-route"
                value={route}
-               placeholder={kind === 'mcp' ? '/mcp' : '/hooks/payments'}
+               placeholder={chosen?.handler.route ?? '/hooks/payments'}
                disabled={busy}
                onChange={(e) => setRoute(e.target.value.trim())} />
         {route && routeIssue ? <span className="api-view__hint api-view__hint--bad">{routeIssue}</span> : null}
       </label>
 
-      {kind === 'handler' ? (
-        <label className="api-view__field">
-          <span className="api-view__label">What answers there</span>
-          <select className="api-view__input"
-                  data-test-id="api-new-handler"
-                  value={handlerKey}
-                  disabled={busy}
-                  onChange={(e) => {
-                    setHandlerKey(e.target.value);
-                    const next = handlers.find((h) => `${h.module}/${h.handler.name}` === e.target.value);
-                    if (next?.handler.route && !route) setRoute(next.handler.route);
-                  }}>
-            {handlers.map((h) => {
-              const parts = moduleParts(h.module);
-              return (
-                <option key={`${h.module}/${h.handler.name}`}
-                        value={`${h.module}/${h.handler.name}`}>{`${parts.palette} · ${parts.name} · ${h.handler.name}${h.handler.description ? ` — ${h.handler.description}` : ''}`}</option>
-              );
-            })}
-          </select>
-        </label>
-      ) : (
-        <>
-          <label className="api-view__field">
-            <span className="api-view__label">Name in the assistant</span>
-            <input className="api-view__input"
-                   data-test-id="api-new-title"
-                   value={title}
-                   placeholder={typeof window === 'undefined' ? '' : window.location.hostname}
-                   disabled={busy}
-                   onChange={(e) => setTitle(e.target.value)} />
-          </label>
-          <div className="api-view__field">
-            <span className="api-view__label">What the assistant is told about the site</span>
-            <Composer size="roomy"
-                      rows={3}
-                      maxHeight={200}
-                      maxLength={4000}
-                      testId="api-new-instructions"
-                      placeholder="Optional: what the site is, what to be careful with"
-                      value={instructions}
-                      disabled={busy}
-                      onChange={setInstructions} />
-          </div>
-          <ToolPicker tools={tools}
-                      picked={picked}
-                      disabled={busy}
-                      onChange={setPicked} />
-        </>
-      )}
+      {chosen ? (
+        <AddressSettings key={chosenKey}
+                         offered={chosen}
+                         value={settings}
+                         onChange={setSettings}
+                         disabled={busy}
+                         catalog={catalog} />
+      ) : null}
 
       {problem ? <p className="api-view__problem"
                     role="alert">{problem}</p> : null}
@@ -369,7 +500,7 @@ function NewAddress({ offers, taken, hasMcp, install, onCreated, onCancel }: INe
         <button type="button"
                 className="api-view__button api-view__button--main"
                 data-test-id="api-new-create"
-                disabled={!ready || busy}
+                disabled={!chosen || Boolean(routeIssue) || busy}
                 onClick={() => void create()}>{busy ? 'Publishing…' : 'Create and publish'}</button>
         <button type="button"
                 className="api-view__button"
@@ -380,37 +511,32 @@ function NewAddress({ offers, taken, hasMcp, install, onCreated, onCancel }: INe
   );
 }
 
-// ---- one address ----
-
 interface IAddressProps {
   readonly listed: IAddressListed;
-  readonly offers: readonly IOfferingModule[];
-  readonly install: INewAddressProps['install'];
+  readonly handlers: readonly IOfferedHandler[];
+  readonly catalog: ICatalogCtx;
   readonly onChanged: () => void;
   readonly onDeleted: () => void;
 }
 
-function Address({ listed, offers, install, onChanged, onDeleted }: IAddressProps) {
+function Address({ listed, handlers, catalog, onChanged, onDeleted }: IAddressProps) {
   const call = useContentCall();
   const [doc, setDoc] = useState<IPageDoc | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
+  const [settings, setSettings] = useState<TSettings | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const tools = toolsOffered(offers);
 
   useEffect(() => {
     let live = true;
     setDoc(null);
-    setPicked(null);
+    setSettings(null);
     call<{ page: { doc: IPageDoc } }>(loadPageToken.actionName, { name: listed.name })
       .then(({ page }) => {
         if (!live) return;
         setDoc(page.doc);
-        const held = new Set((page.doc.children ?? []).map((c) => `${c.reference}/${String((c.settings as { action?: unknown } | undefined)?.action)}`));
-        if (install?.as === 'tool') held.add(`${install.module}/${install.name}`);
-        setPicked(held);
+        setSettings((page.doc.settings ?? {}));
       })
       .catch((e: unknown) => live && setFailed(String((e as Error)?.message ?? e)));
     return () => {
@@ -419,27 +545,17 @@ function Address({ listed, offers, install, onChanged, onDeleted }: IAddressProp
   }, [listed.name, listed.live]);
 
   const url = typeof window === 'undefined' || !listed.route ? '' : `${window.location.origin}${listed.route}`;
-  const mcp = listed.kind === 'mcp';
-  const held = useMemo(() => new Set((doc?.children ?? []).map((c) => `${c.reference}/${String((c.settings as { action?: unknown } | undefined)?.action)}`)), [doc]);
-  const changed = picked !== null && (picked.size !== held.size || [...picked].some((k) => !held.has(k)));
+  const changed = doc !== null && settings !== null && JSON.stringify(settings) !== JSON.stringify(doc.settings ?? {});
 
-  /** the address as published, changed — a draft of it saved and published at once */
-  const publishTools = async () => {
-    if (!doc || !picked) return;
+  /** the address as published, its settings changed — a draft of it saved and published at once */
+  const publish = async () => {
+    if (!settings) return;
     setBusy(true);
     setProblem(null);
     try {
       const { draftId, page } = await call<{ draftId: string; page: IPageDoc & { seq?: number } }>(createPageDraftToken.actionName, { name: listed.name });
-      const kept = (page.children ?? []).filter((c) => picked.has(`${c.reference}/${String((c.settings as { action?: unknown } | undefined)?.action)}`));
-      const keptKeys = new Set(kept.map((c) => `${c.reference}/${String((c.settings as { action?: unknown } | undefined)?.action)}`));
-      const ids = new Set(kept.map((c) => c.id));
-      const added = tools.filter((t) => picked.has(`${t.module}/${t.action.name}`) && !keptKeys.has(`${t.module}/${t.action.name}`)).map((t) => {
-        const id = freshId(t.action.tool ?? t.action.name, ids);
-        ids.add(id);
-        return toolNodeOf(id, t);
-      });
-      await call(savePageDraftToken.actionName, { name: listed.name, draftId, page: { ...page, seq: (page.seq ?? 1) + 1, children: [...kept, ...added] } });
-      await call(publishPageToken.actionName, { name: listed.name, draftId, title: 'Tools changed in the API' });
+      await call(savePageDraftToken.actionName, { name: listed.name, draftId, page: { ...page, seq: (page.seq ?? 1) + 1, settings } });
+      await call(publishPageToken.actionName, { name: listed.name, draftId, title: 'Settings changed in the API' });
       onChanged();
     } catch (e) {
       setProblem(String((e as Error)?.message ?? e));
@@ -459,9 +575,10 @@ function Address({ listed, offers, install, onChanged, onDeleted }: IAddressProp
   };
 
   if (failed) return <section className="api-view__pane"><p className="api-view__problem">{failed}</p></section>;
-  if (!doc) return <section className="api-view__pane api-view__pane--note">Reading the address…</section>;
-  const target = !mcp ? moduleParts(doc.reference) : null;
-  const unknownTools = (doc.children ?? []).filter((c) => !tools.some((t) => t.module === c.reference && t.action.name === (c.settings as { action?: unknown } | undefined)?.action));
+  if (!doc || !settings) return <section className="api-view__pane api-view__pane--note">Reading the address…</section>;
+  const offered = offeredFor(doc, handlers);
+  const parts = moduleParts(doc.reference);
+  const connector = isConnector({ name: doc.endpoint?.handler ?? '' });
   return (
     <section className={`api-view__pane${busy ? ' api-view__pane--busy' : ''}`}
              data-test-id="api-address"
@@ -469,48 +586,35 @@ function Address({ listed, offers, install, onChanged, onDeleted }: IAddressProp
              aria-busy={busy}>
       <div className="api-view__head">
         <h2 className="api-view__title">{listed.route}</h2>
-        <span className={`api-view__badge api-view__badge--${listed.kind}`}>{mcp ? 'MCP' : 'Handler'}</span>
+        <span className={`api-view__badge api-view__badge--${connector ? 'mcp' : 'handler'}`}>{connector ? 'MCP' : 'Handler'}</span>
         <span className="api-view__status">{listed.live ? `Live · revision ${listed.live}` : 'Not published'}</span>
       </div>
       {url ? <CopyField value={url}
                         testId="api-address-url" /> : null}
-
-      {mcp ? (
-        <>
-          <p className="api-view__lead">An assistant connects here and uses these tools as the person who signs in — each tool decides by itself what that person may do.</p>
-          <details className="api-view__connect"
-                   open={!listed.live || listed.live === 1}>
-            <summary>How to connect an assistant</summary>
-            <ol>
-              <li><b>Claude</b> (claude.ai or the app): Settings → Connectors → Add custom connector, paste the address above. Claude opens this site to sign in; allow it.</li>
-              <li><b>Claude Code</b>: <code>{`claude mcp add --transport http ${listed.name} ${url}`}</code>, then <code>/mcp</code> to sign in.</li>
-              <li>Any other MCP client: the address speaks MCP over HTTP and signs in with OAuth.</li>
-            </ol>
-          </details>
-          {picked ? <ToolPicker tools={tools}
-                                picked={picked}
-                                disabled={busy}
-                                onChange={setPicked} /> : null}
-          {unknownTools.length ? (
-            <p className="api-view__hint">{`${unknownTools.length} tool${unknownTools.length === 1 ? '' : 's'} on this address ${unknownTools.length === 1 ? 'is' : 'are'} not offered by the site's modules now (a palette disconnected or changed) — the assistant does not see ${unknownTools.length === 1 ? 'it' : 'them'}.`}</p>
-          ) : null}
-        </>
-      ) : (
-        <p className="api-view__lead">
-          {`Answered by ${target!.name}.${doc.endpoint?.handler ?? ''} of the palette ${target!.palette} (version ${target!.version}): the request comes to it whole, and it answers by itself.`}
-        </p>
-      )}
+      <p className="api-view__lead">
+        {connector
+          ? 'An assistant connects here and uses the tools of the site\'s palettes as the person who signs in — each tool decides by itself what that person may do.'
+          : `Answered by ${parts.name}.${doc.endpoint?.handler ?? ''} of the palette ${parts.palette}: the request comes to it whole, and it answers by itself.`}
+      </p>
+      {connector && url ? <ConnectHint url={url}
+                                       name={listed.name} /> : null}
+      {offered ? (
+        <AddressSettings key={`${listed.name}@${listed.live ?? 0}`}
+                         offered={offered}
+                         value={settings}
+                         onChange={setSettings}
+                         disabled={busy}
+                         catalog={catalog} />
+      ) : <p className="api-view__hint">{`The palette ${parts.palette} offers no handler ${doc.endpoint?.handler ?? ''} now (disconnected or changed) — the address answers nothing.`}</p>}
 
       {problem ? <p className="api-view__problem"
                     role="alert">{problem}</p> : null}
       <div className="api-view__actions">
-        {mcp ? (
-          <button type="button"
-                  className="api-view__button api-view__button--main"
-                  data-test-id="api-address-publish"
-                  disabled={!changed || busy}
-                  onClick={() => void publishTools()}>{busy ? 'Publishing…' : 'Publish the tools'}</button>
-        ) : null}
+        <button type="button"
+                className="api-view__button api-view__button--main"
+                data-test-id="api-address-publish"
+                disabled={!changed || busy}
+                onClick={() => void publish()}>{busy ? 'Publishing…' : 'Publish the settings'}</button>
         {deleting ? (
           <>
             <span className="api-view__hint">{`Delete ${listed.route}? Whoever calls it gets “gone”.`}</span>
@@ -540,14 +644,14 @@ function Address({ listed, offers, install, onChanged, onDeleted }: IAddressProp
 export function ApiView() {
   const call = useContentCall();
   const offers = useSiteOffers();
+  const catalog = useCatalogCtx();
   const [entries, setEntries] = useState<readonly IPageListEntry[] | null>(null);
   const [listFailed, setListFailed] = useState<string | null>(null);
   const [round, setRound] = useState(0);
   const [opened, setOpened] = useState<string | null>(() => readParam(ADDRESS_PARAM));
   const [creating, setCreating] = useState(false);
-  const installAsked = readParam(INSTALL_PARAM);
   const [install, setInstall] = useState<INewAddressProps['install']>(() => {
-    const [module, name] = (installAsked ?? '').split('/');
+    const [module, name] = (readParam(INSTALL_PARAM) ?? '').split('/');
     const as = readParam(INSTALL_AS_PARAM);
     return module && name && (as === 'handler' || as === 'tool') ? { module, name, as } : null;
   });
@@ -569,18 +673,24 @@ export function ApiView() {
 
   const addresses = useMemo(() => (entries ? listedOf(entries) : []), [entries]);
   const taken = useMemo(() => new Set((entries ?? []).map((e) => e.name)), [entries]);
-  const firstMcp = addresses.find((a) => a.kind === 'mcp') ?? null;
-  // what a palette asked to install decides what opens: a tool goes onto the site's first
-  // assistant's address (a new one when there is none), a handler gets a new address
+  const handlers = useMemo(() => handlersOffered(offers.modules ?? []), [offers.modules]);
+  // a handler installed from a palette opens a new address of it; a TOOL is served by the site's
+  // connector — every tool of the connected palettes, unless the connector names some — so it opens
+  // the connector (a new one when the site has none)
   useEffect(() => {
-    if (!install || !entries) return;
-    if (install.as === 'tool' && firstMcp) {
-      setOpened(firstMcp.name);
-      setCreating(false);
-    } else {
-      setCreating(true);
+    if (!install || !entries || !offers.modules) return;
+    if (install.as === 'tool') {
+      const connector = addresses.find((a) => /mcp/i.test(a.name)) ?? null;
+      if (connector) {
+        setOpened(connector.name);
+        setCreating(false);
+        return;
+      }
+      const editorConnector = handlers.find((h) => isConnector(h.handler));
+      if (editorConnector) setInstall({ module: editorConnector.module, name: editorConnector.handler.name, as: 'handler' });
     }
-  }, [install, entries]);
+    setCreating(true);
+  }, [install, entries, offers.modules]);
   const open = (name: string | null) => {
     setParams({ [ADDRESS_PARAM]: name, [INSTALL_PARAM]: null, [INSTALL_AS_PARAM]: null });
     setInstall(null);
@@ -588,7 +698,7 @@ export function ApiView() {
     setOpened(name);
   };
   const shown = addresses.find((a) => a.name === opened) ?? (creating ? null : addresses[0] ?? null);
-  const loading = entries === null || offers.modules === null;
+  const loading = entries === null || offers.modules === null || catalog === null;
 
   return (
     <div className="api-view"
@@ -621,7 +731,7 @@ export function ApiView() {
                         data-address={a.name}
                         onClick={() => open(a.name)}>
                   <span className="api-view__item-route">{a.route ?? a.name}</span>
-                  <span className="api-view__item-meta">{`${a.kind === 'mcp' ? 'MCP' : 'Handler'} · ${a.live ? 'live' : 'not published'}`}</span>
+                  <span className="api-view__item-meta">{a.live ? 'live' : 'not published'}</span>
                 </button>
               </li>
             ))}
@@ -629,9 +739,9 @@ export function ApiView() {
           </ul>
           {creating || !shown ? (
             <NewAddress key={`${install?.module ?? ''}/${install?.name ?? ''}`}
-                        offers={offers.modules!}
+                        handlers={handlers}
+                        catalog={catalog}
                         taken={taken}
-                        hasMcp={firstMcp !== null}
                         install={install}
                         onCreated={(name) => {
                           open(name);
@@ -641,8 +751,8 @@ export function ApiView() {
           ) : (
             <Address key={shown.name}
                      listed={shown}
-                     offers={offers.modules!}
-                     install={install && install.as === 'tool' && shown.kind === 'mcp' ? install : null}
+                     handlers={handlers}
+                     catalog={catalog}
                      onChanged={() => setRound((n) => n + 1)}
                      onDeleted={() => {
                        open(null);
@@ -669,14 +779,14 @@ const installHref = (module: string, name: string, as: 'handler' | 'tool'): stri
 export function PaletteOffers({ namespace }: { namespace: string }) {
   const { modules } = useSiteOffers();
   const own = (modules ?? []).filter((m) => moduleParts(m.module).palette === namespace);
-  const handlers = handlersOffered(own);
-  const tools = toolsOffered(own);
+  const handlers = own.flatMap((m) => m.handlers.map((handler) => ({ module: m.module, handler })));
+  const tools = own.flatMap((m) => m.actions.filter((a) => a.tool).map((action) => ({ module: m.module, action })));
   if (!handlers.length && !tools.length) return null;
   return (
     <section className="api-offers"
              data-test-id="palette-offers">
       <h2 className="api-offers__title">Server code</h2>
-      <p className="api-offers__lead">What this palette's code can answer for the site: put a handler at an address, or a tool on a connector for assistants.</p>
+      <p className="api-offers__lead">What this palette's code can answer for the site: a handler at an address, or a tool for assistants — served by the site's connector (MCP).</p>
       <ul className="api-offers__list">
         {handlers.map((h) => (
           <li key={`${h.module}/h/${h.handler.name}`}

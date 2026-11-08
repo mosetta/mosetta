@@ -45,7 +45,9 @@ class EchoEndpoint extends ServerEndpoint {
 
   async handle({ request, caller, endpoint }: IServerEndpointCall) {
     const body = request.method === 'POST' ? await request.text() : '';
-    return new Response(JSON.stringify({ method: request.method, body, caller, endpoint }), {
+    // the site's own key, when a program came with one: a handler may call the site's actions with it
+    const keyed = /^Bearer msa_/.test(request.headers.get('authorization') ?? '');
+    return new Response(JSON.stringify({ method: request.method, body, caller, endpoint, keyed }), {
       status: 201,
       headers: { 'content-type': 'application/json', 'x-echo': endpoint.handler },
     });

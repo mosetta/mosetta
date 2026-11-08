@@ -8,6 +8,7 @@ import { actionGrantBinding, capabilityBinding, publicBaseOf } from '@mosetta/st
 import type { IStoreConnector } from '@mosetta/stores';
 import { CATALOG_MODULE, CATALOG_MODULE_ENV, ISOLATE_ENTRY_MODULE } from '@mosetta/router/core';
 import type { ILineInstruction, IArtifactRef } from '@mosetta/router/core';
+import type { IModuleDescription } from '@mosetta/server-action/core';
 import { EMPTY_ROOTS, parseRoots, referencesOfRoots, ROOTS_PATH, rootsEntryOf, withRootsEntry } from '@mosetta/content/roots';
 import type { IRootsEntry, IBlueprintManifest } from '@mosetta/content/roots';
 import { parsePublishedKey, PUBLISHED_PREFIX } from '@mosetta/content/paths';
@@ -99,6 +100,8 @@ export interface IFactoryTileDescriptor {
   readonly privateTileHostOf?: ReadonlyMap<string, string>;
   /** in a look with overrides (ADR-0076): the blocks led to their drafts' versions */
   readonly overrides?: TOverrides;
+  /** what each server module offers (its tools, its handlers), as its build described it */
+  readonly offers?: ReadonlyMap<string, IModuleDescription>;
 }
 
 /** a code source as an isolate is told of it: its key and where browsers load its code */

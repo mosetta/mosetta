@@ -160,6 +160,12 @@ export interface IServerEndpointAbout {
   readonly description: string;
   /** the route it suggests for its address (`/feed.xml`) — its editors decide */
   readonly route?: string;
+  /**
+   * what an address pointed at it keeps in its settings — as a block's settings are its placement's,
+   * an address's are the handler's: the workbench shows a form of them (the tile's editor side
+   * `Endpoint`, else a form drawn from this schema), the handler reads them as `endpoint.settings`
+   */
+  readonly settings?: (builder: typeof z) => ZodType<unknown>;
 }
 
 const ACTION_ABOUT = Symbol.for('mosetta.server-action.about');
@@ -247,10 +253,17 @@ export function describeServices(services: readonly unknown[]): IModuleDescripti
     }
     const endpoint = (service as IMarkedEndpoint | null)?.[ENDPOINT_ABOUT];
     if (endpoint) {
+      let settings: Record<string, unknown> | null = null;
+      try {
+        settings = endpoint.about?.settings ? jsonSchemaOf(endpoint.about.settings(z) as never) : null;
+      } catch {
+        settings = null;
+      }
       handlers.push({
         name: endpoint.name,
         description: endpoint.about?.description ?? '',
         ...(endpoint.about?.route ? { route: endpoint.about.route } : {}),
+        ...(settings ? { settings } : {}),
       });
     }
   }

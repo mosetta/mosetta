@@ -28,7 +28,7 @@ import type { ICaller, IServerActionAccess, ITileHostBase } from '@mosetta/serve
 import { mergeTileHosts } from '@mosetta/core';
 import { DiService, SingleDiToken } from '@mosetta/di';
 import type { ZodType } from 'zod';
-import { endpointEntryOf, endpointSpecOf, isEndpointDoc, isReservedRoute, projectNamespaceOf, toolOfNode, unitOf } from '@mosetta/content';
+import { endpointEntryOf, endpointSpecOf, isEndpointDoc, isReservedRoute, projectNamespaceOf, unitOf } from '@mosetta/content';
 import { CONFIG_PATH } from '@mosetta/content/paths';
 import { PageEditError } from '@mosetta/content/pageEdits';
 import { PAGE_PRESET } from './pagePreset';
@@ -202,20 +202,13 @@ export function referenceIssues(refs: readonly string[], known: ReadonlySet<stri
 }
 
 /**
- * What an ADDRESS must be to go live: a route of the site's own (not the host's), and what answers
- * there named — a handler of a server module, or for an MCP address its tools, each an action of a
- * server module. Whether the module holds them the runner learns from the module itself.
+ * What an ADDRESS must be to go live: a route of the site's own (not the host's), and a handler of a
+ * server module named. Whether the module holds the handler the runner learns from the catalog.
  */
 export function endpointIssues(doc: IPageDoc): string[] {
-  const spec = endpointSpecOf(doc);
-  if (!spec) return [];
+  if (!endpointSpecOf(doc)) return ['an address names a handler: {"kind": "handler", "handler": <its name>}'];
   if (isReservedRoute(doc.pattern)) return [`the route ${doc.pattern} is the host's own — an address cannot take it`];
-  if (spec.kind === 'handler') return endpointEntryOf(doc) ? [] : ['the address names no handler of a server module'];
-  const issues: string[] = [];
-  for (const child of doc.children ?? []) {
-    if (!toolOfNode(child)) issues.push(`the tool ${child.id} names no action of a server module`);
-  }
-  return issues;
+  return endpointEntryOf(doc) ? [] : ['the address names no handler of a server module'];
 }
 
 /** the document as it is stored: a prefab edited in a page's shape goes back to being a prefab */

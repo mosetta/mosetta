@@ -33,8 +33,8 @@ import { ignoredQueryOf } from '@mosetta/content/queryPolicy';
 import { parsePreviewToken, previewDocPath } from './previewToken';
 import { parseTar } from '@mosetta/tar';
 import { BLOCK_HEADER, BLOCK_ORIGIN_HEADER, DESCRIBE_HEADER, DRAFT_ACCESS_HEADER, encodeBlock, encodeEndpoint, ENDPOINT_HEADER, IDENTITY_HEADER, serverActionRoute, SESSION_COOKIE } from '@mosetta/server-action/core';
-import type { IBlock, IModuleDescription } from '@mosetta/server-action/core';
-import { endpointCallOf, ledEndpoint, matchEndpoint, serveMcpEndpoint, serverToolLeadOf } from './siteEndpoints';
+import type { IBlock } from '@mosetta/server-action/core';
+import { descriptorOffers, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf } from './siteEndpoints';
 import { BlockReader } from './blockReader';
 import { draftConnectorsOf, draftSourceOf, overlayOf, overridesOf, parsePreviewOverride, PREVIEW_OVERRIDE_HEADER } from './previewOverride';
 import type { IPreviewOverride } from './previewOverride';
@@ -78,6 +78,13 @@ const COMPAT_DATE = '2024-11-01';
 // workerd's node:fs (a virtual /bundle, nothing from the host) hides behind a separate flag —
 // the CJS ecosystem (graceful-fs etc.) imports it at the top level
 const COMPAT_FLAGS = ['nodejs_compat', 'enable_nodejs_fs_module'];
+/**
+ * A server action's (and a handler's) `fetch` goes the way any visitor's would — through the front
+ * door of its own zone too: a handler asks its own site (an MCP handler calls the site's actions
+ * with the caller's key), which on Cloudflare a zone's subrequest otherwise skips, going straight
+ * to an origin these sites do not have.
+ */
+const ACTION_COMPAT_FLAGS = [...COMPAT_FLAGS, 'global_fetch_strictly_public'];
 const PROVIDER_HEADER = 'x-mosetta-provider';
 // sized for SSR closures (a site's instruction names dozens of siblings; entries are shared across
 // pages through the same URLs) — still a bound, not a duty change
@@ -447,10 +454,6 @@ export class FactoryGate {
   /** the block a server action is called from, read where the call says it is (its pages' revisions kept) */
   private readonly blocks = new BlockReader();
 
-  // what each server module offers (its actions and handlers), per code epoch: asked of the
-  // module once, kept while its code stays the same
-  private readonly descriptions = new Map<string, IModuleDescription | null>();
-
   /**
    * The blocks a page draft takes from drafts of the site's palettes (ADR-0076) — of the draft a
    * request previews (its token), or the draft a server action is called from (its origin) — or
@@ -616,34 +619,24 @@ export class FactoryGate {
     let block: IBlock | null = null;
     // an ADDRESS of the site the request came to (siteEndpoints.ts): a module's handler answers it whole
     let endpointWord: string | null = null;
-    // what the site's modules offer — its editors ask (the workbench's API and palettes)
-    if (action && url.pathname === ACTION_ROUTE_PREFIX && request.headers.get(DRAFT_ACCESS_HEADER) === '1') {
+    // what the site's modules offer — their tools and handlers, as their builds described them
+    if (action && url.pathname === ACTION_ROUTE_PREFIX && (request.method === 'GET' || request.method === 'HEAD')) {
       const snap = await timing.measure('catalog', () => this.tileDescriptorFor(manager, registry, selector, epoch));
-      return this.offeredBy(snap, request, registry, disabled, grants, resolver, selector, epoch, timing);
+      if (!snap) return text(503, 'mosetta factory gate: the catalogs did not answer — try again');
+      return new Response(JSON.stringify({ modules: offersOf(snap.offers ?? new Map(), disabled) }), {
+        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      });
     }
     // read once for both: an address is looked for in them, the site is composed from them (undefined
     // — not read here; null — the store failed, and is not asked twice in one request)
     const written = !action && !preview ? await this.blueprintManifestFor(manager, selector, generation) : undefined;
     const matched = written ? matchEndpoint(written, url) : null;
     if (matched) {
+      // an ADDRESS of the site (siteEndpoints.ts): the handler it points at answers the request whole —
+      // the editor's own modules at their latest, the site's as published
       const snap = await timing.measure('catalog', () => this.tileDescriptorFor(manager, registry, selector, epoch));
-      // the editor's own modules (the content tools) at their latest, the site's as published
       const endpoint = ledEndpoint(matched, serverToolLeadOf(snap?.catalog ?? {}, snap?.privateTileHostOf?.keys() ?? []));
-      if (endpoint.entry.kind === 'mcp') {
-        const describe = (module: string) => this.describeModule(module, snap, request, registry, disabled, grants, resolver, selector, epoch, timing);
-        const call = async (module: string, actionName: string, input: unknown): Promise<Response> => {
-          const path = serverActionRoute(module, actionName);
-          const line = actionLineInstruction(path, registry, disabled, grants.actions, snap);
-          if (line instanceof Response) return line;
-          const headers = inwardHeaders(request.headers);
-          headers.set('content-type', 'application/json');
-          headers.delete('content-length');
-          const body = JSON.stringify(input ?? {});
-          return this.runLearning(line, () => new Request(new URL(path, url).toString(), { method: 'POST', headers, body }), {}, resolver, selector, epoch, registry, grants, timing);
-        };
-        return serveMcpEndpoint(request, endpoint, { describe, call }, request.headers.has(IDENTITY_HEADER));
-      }
-      const line = actionLineInstruction(serverActionRoute(endpoint.entry.module!, endpoint.entry.handler!), registry, disabled, grants.actions, snap);
+      const line = actionLineInstruction(serverActionRoute(endpoint.entry.module, endpoint.entry.handler), registry, disabled, grants.actions, snap);
       if (line instanceof Response) return line;
       iso = line;
       endpointWord = encodeEndpoint(endpointCallOf(endpoint));
@@ -839,51 +832,6 @@ export class FactoryGate {
    * pages and the prefabs name. A preview of a project with nothing published yet takes the
    * engine of its own draft's root.
    */
-  /**
-   * What one server module of the site offers, asked of the module itself (DESCRIBE_HEADER) once per
-   * code epoch. Null — the site's catalogs do not name it, or it cannot say (a module built before
-   * modules could describe themselves answers its question as an action it does not have).
-   */
-  private async describeModule(module: string, snap: IFactoryTileDescriptor | null, request: Request, registry: readonly IStoreConnector[], disabled: readonly string[], grants: IGrants, resolver: StoreResolver, selector: string, epoch: string, timing: ServerTiming): Promise<IModuleDescription | null> {
-    const key = `${this.scope}|${selector}:${epoch}:${module}`;
-    if (this.descriptions.has(key)) return this.descriptions.get(key)!;
-    const path = serverActionRoute(module, 'describe');
-    const line = actionLineInstruction(path, registry, disabled, grants.actions, snap);
-    if (line instanceof Response) {
-      await line.body?.cancel();
-      return null;
-    }
-    const asked = () => new Request(new URL(path, request.url).toString(), { method: 'POST', headers: { [DESCRIBE_HEADER]: '1', 'content-type': 'application/json' }, body: '{}' });
-    let described: IModuleDescription | null = null;
-    try {
-      const res = await this.runLearning(line, asked, {}, resolver, selector, epoch, registry, grants, timing);
-      const body = res.ok ? await res.json() as Partial<IModuleDescription> : null;
-      if (!res.ok) await res.body?.cancel();
-      if (body && Array.isArray(body.actions) && Array.isArray(body.handlers)) described = { actions: body.actions, handlers: body.handlers };
-    } catch {
-      described = null;
-    }
-    this.descriptions.set(key, described);
-    if (this.descriptions.size > ARTIFACT_LRU) this.descriptions.delete(this.descriptions.keys().next().value!);
-    return described;
-  }
-
-  /**
-   * What the site's server modules offer — every module its catalogs name (a disconnected
-   * distribution's none), each with its actions and handlers: what the workbench shows its editors
-   * to point an address at, to put on an assistant's address as a tool.
-   */
-  private async offeredBy(snap: IFactoryTileDescriptor | null, request: Request, registry: readonly IStoreConnector[], disabled: readonly string[], grants: IGrants, resolver: StoreResolver, selector: string, epoch: string, timing: ServerTiming): Promise<Response> {
-    const modules = [...(snap?.privateTileHostOf?.keys() ?? [])]
-      .filter((id) => /_t_server_/.test(id) && !disabled.some((ns) => id.startsWith(`_ns_${ns}_t_`)))
-      .sort();
-    const described = await Promise.all(modules.map(async (module) => ({ module, offers: await this.describeModule(module, snap, request, registry, disabled, grants, resolver, selector, epoch, timing) })));
-    const body = {
-      modules: described.map(({ module, offers }) => ({ module, actions: offers?.actions ?? [], handlers: offers?.handlers ?? [], ...(offers ? {} : { unknown: true }) })),
-    };
-    return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
-  }
-
   private async siteFor(
     manager: StoreConnectors,
     selector: string,
@@ -959,6 +907,11 @@ export class FactoryGate {
       graph: graphOf(catalog),
       sources: sources.map((key) => ({ key, publicBase: publicBaseOf(registry, key), ...(draftOf.has(key) ? { overlay: true } : {}) })),
       privateTileHostOf: merged.private.tileHostOf,
+      // what each server module offers, as its build described it
+      offers: new Map(merged.private.entities.flatMap((entity) => {
+        const offers = descriptorOffers(entity);
+        return offers ? [[entity.id, offers] as const] : [];
+      })),
       ...(override ? { overrides: overridesOf(overlays.map((part) => ({ public: part.public! }))) } : {}),
     };
     // a draft not there (evicted, not written yet) is read again next time
@@ -1276,7 +1229,7 @@ export class FactoryGate {
       const composedModules = await modules();
       return {
         compatibilityDate: COMPAT_DATE,
-        compatibilityFlags: COMPAT_FLAGS,
+        compatibilityFlags: iso.cacheId.startsWith('sa:') ? ACTION_COMPAT_FLAGS : COMPAT_FLAGS,
         mainModule: 'index.js',
         modules: composedModules,
         env: {

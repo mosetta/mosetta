@@ -2,7 +2,6 @@
 // zod, monoliths stay lean) — this package has zero runtime deps. An action embeds these into its input
 // schema via `createSchema({ builder })`, so deep structural validation happens at the RPC boundary.
 import type { z as Z } from 'zod';
-import { MCP_ENDPOINT_REFERENCE } from './endpoints';
 import {
   CANONICAL_REFERENCE_RE,
   DRAFT_ID_RE,
@@ -71,16 +70,15 @@ export function createContentSchemas(z: typeof Z) {
   });
   const prefabFields = z.array(prefabField).max(50);
 
-  // an address of the site (endpoints.ts): a module's handler, or the runner's MCP
+  // an address of the site (endpoints.ts): a handler of the root's server module
   const endpoint = z.object({
-    kind: z.enum(['handler', 'mcp']),
-    handler: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, 'a handler is named by a word').optional(),
+    kind: z.literal('handler'),
+    handler: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, 'a handler is named by a word'),
   });
 
   const pageBody = z.object({
     id: z.string().min(1),
-    // a page's root module — or, for an MCP address, the runner's own word (no module of the site)
-    reference: z.union([canonicalReference, z.literal(MCP_ENDPOINT_REFERENCE)]),
+    reference: canonicalReference,
     pattern: z.string().regex(/^\//, 'route pattern must start with /'),
     endpoint: endpoint.optional(),
     meta: pageMeta.optional(),
@@ -127,7 +125,7 @@ export function createContentSchemas(z: typeof Z) {
     names: z.record(z.string().regex(/^[1-9][0-9]*$/), z.string().max(80)).optional(),
     type: prefabType.optional(),
     locked: z.boolean().optional(),
-    endpoint: z.enum(['handler', 'mcp']).optional(),
+    endpoint: z.literal('handler').optional(),
   });
 
   return { canonicalReference, entityName, revision, draftId, prefabType, contentKind, revisionStatus, treeNode, pageDoc, prefabDoc, meta };

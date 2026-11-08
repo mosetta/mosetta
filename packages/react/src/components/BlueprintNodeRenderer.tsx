@@ -4,6 +4,7 @@ import { usePageOf } from '../hooks/usePage';
 import { IComponentSide } from '../utils/definers';
 import { ComponentErrorHandler } from './ComponentErrorHandler';
 import { memo, Suspense, useEffect, useMemo, useState } from 'react';
+import type { FC } from 'react';
 import { IWithBlueprintNode } from '@mosetta/core';
 import { useTile } from '../hooks/useTile';
 import { BlockScope, DI_CONTAINER_TOKEN, IWithDi } from '@mosetta/di';
@@ -26,12 +27,18 @@ import type { ISsrFlags } from '@mosetta/runtime/client';
  */
 export const NODE_ID_ATTRIBUTE = 'data-mosetta-node';
 
+/** what a module shows where it has nothing to show (an editor side with no form for this placement) */
+const Nothing: FC = () => null;
+
 // Inner body: resolving the module (useTile) and rendering it both happen HERE, INSIDE the error
 // boundary — so a failed module load (useTile throws its ILoadedTile.error) is isolated to this subtree
 // exactly like a render-time error, and falls back instead of crashing the app.
 function ModuleTreeNodeBody({ moduleTreeNode, ssrRendered }: IWithBlueprintNode & { ssrRendered: boolean }) {
-  const module = useTile<IComponentSide<unknown>>(moduleTreeNode.reference);
-  const Component = module.Component;
+  const module = useTile<IComponentSide<unknown> & { readonly Endpoint?: FC }>(moduleTreeNode.reference);
+  // an editor side mounted for an ADDRESS of the site (placement `endpoint`) shows its form of the
+  // address's settings; anywhere else a module shows its Component
+  const placement = (moduleTreeNode.settings as { placement?: unknown } | undefined)?.placement;
+  const Component = (placement === 'endpoint' ? module.Endpoint : module.Component) ?? Nothing;
 
   if (!Component.displayName) {
     Component.displayName = moduleTreeNode.reference;

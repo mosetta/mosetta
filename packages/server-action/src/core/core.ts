@@ -167,12 +167,14 @@ export interface IDescribedAction {
   readonly readOnly?: boolean;
 }
 
-/** a handler as its module says it: what it does and the route it suggests */
+/** a handler as its module says it: what it does, the route it suggests, what an address of it sets */
 export interface IDescribedHandler {
   readonly name: string;
   readonly description: string;
   /** the route the handler suggests for its address (`/feed.xml`) — its editors decide */
   readonly route?: string;
+  /** what an address pointed at it keeps in its settings, as JSON Schema */
+  readonly settings?: Readonly<Record<string, unknown>>;
 }
 
 /** a module's answer to the runner's question */

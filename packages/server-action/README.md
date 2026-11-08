@@ -63,9 +63,15 @@ class Feed extends ServerEndpoint {
 }
 ```
 
-The site's editors give a handler its route (the workbench's API). What a module offers —
-its actions with their input as JSON Schema, its handlers — it says when the runner asks
-(`describeServices`).
+The site's editors give a handler its route (the workbench's API) and its settings: a handler declares
+them (`settings: (z) => z.object({...})` beside its description) and reads them as
+`endpoint.settings`. What a module offers — its tools with their input as JSON Schema, its handlers
+with their settings — its build writes into the site's catalog (`describeServices`); the site lists it
+at `GET /api/server-action/`.
+
+`@mosetta/server-action/mcp` speaks the Model Context Protocol from a handler: `serveMcp(request,
+server)`, and `siteActionTools(request, options)` — a server whose tools are the site's actions,
+each called with an ordinary request carrying the caller's own key.
 
 ## Entry points
 
@@ -73,6 +79,7 @@ its actions with their input as JSON Schema, its handlers — it says when the r
 |---|---|
 | `@mosetta/server-action/server` | `defineServerSide`, `ServerAction`, `DiServerAction`, `ServerEndpoint`, `DiServerEndpoint`, `DiInject`, `jsonSchemaOf`; what an action may ask for: the caller, the calling block (`BLOCK_TOKEN`), the request, the project's secrets by name (`SECRETS_TOKEN`), its stores (`PROVIDERS_TOKEN`), the site's tile hosts (`TILE_HOSTS_TOKEN`) |
 | `@mosetta/server-action/client` | the browser's call of an action |
+| `@mosetta/server-action/mcp` | `serveMcp`, `siteActionTools`, `toolsOfOffers`, `signInFirst` — MCP from a handler |
 | `@mosetta/server-action/core` | `ServerActionToken` (shared by the server and the component side), serialization, the caller and the calling block as the host vouches for them |
 
 An action runs in an isolated line of the factory: its privileges are handed in, never assumed —

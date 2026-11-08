@@ -34,6 +34,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'vpssite');
 const cli = path.resolve(here, '..', '..', 'cli', 'bin', 'mosetta.mjs');
 const CONTENT = editorId('server', 'content');
+const CONNECTOR = editorId('server', 'mcp');
 const VAULT = '_ns_vps_t_server_n_vault_v_0_0_1';
 // the CLI runs beside this process's own S3 store: never block the event loop on it
 const run = promisify(execFile);
@@ -182,8 +183,8 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(published.body, JSON.stringify(published.body)).toMatchObject({ ok: true, live: 1 });
   };
 
-  it('what the site\'s modules offer: their actions and handlers, said by the modules — to its editors', async () => {
-    const res = await ask('/api/server-action/', { cookie: editor });
+  it('what the site\'s modules offer — their tools and handlers, as their builds described them — for anybody', async () => {
+    const res = await ask('/api/server-action/');
     expect(res.status).toBe(200);
     const { modules } = await res.json();
     const vault = modules.find((m) => m.module === VAULT);
@@ -198,7 +199,10 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
       { name: 'echo', description: 'Says back what it was sent', route: '/hooks/echo' },
       { name: 'ticks', description: 'Three ticks as server-sent events' },
     ]);
-    expect((await ask('/api/server-action/', { cookie: stranger })).status, 'not an editor: no listing').not.toBe(200);
+    const connector = modules.find((m) => m.module === CONNECTOR);
+    expect(connector.handlers[0]).toMatchObject({ name: 'mcp', route: '/mcp' });
+    expect(Object.keys(connector.handlers[0].settings.properties), 'what an address of it sets').toEqual(['title', 'instructions', 'signIn', 'tools']);
+    expect(modules.find((m) => m.module === CONTENT).actions.map((a) => a.tool), 'the editor\'s content tools').toContain('edit_draft');
   });
 
   it('an address of the site points at a module\'s handler: it answers the request whole, a stream too', async () => {
@@ -222,14 +226,14 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(JSON.stringify(refused.body), 'the host\'s own routes are no address\'s').toContain('the host\'s own');
   });
 
-  it('an MCP address of the site\'s actions: an assistant lists them and calls them as the person it signed in as', async () => {
+  it('an assistant\'s connector is an ordinary handler: it lists the site\'s tools and calls them by fetch', async () => {
     await publishPage('mcp', {
       id: 'mcp',
-      reference: 'mcp',
+      reference: CONNECTOR,
       pattern: '/mcp',
-      endpoint: { kind: 'mcp' },
-      settings: { title: 'The VPS site', instructions: 'Tools of a site of its own.' },
-      children: [{ id: 'peek', reference: VAULT, settings: { action: 'peek' }, children: [] }],
+      endpoint: { kind: 'handler', handler: 'mcp' },
+      settings: { title: 'The VPS site', instructions: 'Tools of a site of its own.', tools: ['vps/vault.peek'] },
+      children: [],
     });
     const anonymous = await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }, null);
     expect(anonymous.status, 'nobody signed in').toBe(401);
@@ -238,14 +242,14 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     const init = await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
     expect(init.body.result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: 'The VPS site' }, instructions: 'Tools of a site of its own.' });
     const listed = await mcp({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-    expect(listed.body.result.tools).toEqual([{
+    expect(listed.body.result.tools, 'only the tools the address names').toEqual([{
       name: 'peek_setting',
       description: 'The value of a setting of the project, by its name',
       inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'], additionalProperties: false },
       annotations: { readOnlyHint: true },
     }]);
     const called = await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'peek_setting', arguments: { name: 'MAIL_KEY' } } });
-    expect(called.body.result.isError).toBeUndefined();
+    expect(called.body.result.isError, JSON.stringify(called.body)).toBeUndefined();
     expect(JSON.parse(called.body.result.content[0].text)).toEqual({ value: 'k3y-from-the-owner' });
     const bad = await mcp({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'peek_setting', arguments: {} } });
     expect(bad.body.result.isError, 'an input the action refuses is the tool\'s error').toBe(true);
@@ -309,7 +313,7 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(JSON.parse(called.result.content[0].text)).toEqual({ value: 'k3y-from-the-owner' });
     const echoed = await (await ask('/hooks/echo', { method: 'POST', headers: { authorization: `Bearer ${keys.access_token}` }, body: {} })).json();
     expect(echoed.caller.login, 'the key stands for the person who agreed').toBe('octocat');
-    expect(JSON.stringify(echoed), 'module code never sees the key').not.toContain('msa_');
+    expect(echoed.keyed, 'the site\'s own key reaches its handlers: they call its actions with it').toBe(true);
     expect((await withKey(`${keys.access_token}x`)).status, 'a forged key is nobody').toBe(401);
 
     const refreshed = await (await trade({ grant_type: 'refresh_token', refresh_token: keys.refresh_token, client_id: clientId })).json();

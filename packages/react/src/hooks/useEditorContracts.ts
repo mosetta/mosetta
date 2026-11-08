@@ -158,6 +158,11 @@ export function useThemeVariables(): readonly IStyleVariable[] {
   return useSyncExternalStore(contract?.subscribe ?? NO_SUBSCRIPTION, snapshot, snapshot);
 }
 
+/** which handler an `endpoint` mount is about — an address's form of one of the tile's handlers */
+export function useEditorEndpoint(): string | null {
+  return useSettings<{ handler?: string }>().handler ?? null;
+}
+
 /** what a `chrome` mount is about: the settings of the node whose control it is */
 export function useEditorSubject<TSettings>(): TSettings | null {
   return useSettings<{ subject?: TSettings }>().subject ?? null;
@@ -170,10 +175,10 @@ export function useEditorSubjectId(): string | null {
 
 /**
  * Where the host mounted this editor facet: `settings` — the node's settings form; `chrome` — a
- * provider's standing control in the corner of the canvas (i18n's language switch). The host
- * says it in the facet node's own settings.
+ * provider's standing control in the corner of the canvas (i18n's language switch); `endpoint` — an
+ * address's settings form (the facet's `Endpoint`). The host says it in the facet node's own settings.
  */
-export type TEditorPlacement = 'settings' | 'chrome';
+export type TEditorPlacement = 'settings' | 'chrome' | 'endpoint';
 
 export function useEditorPlacement(): TEditorPlacement {
   return useSettings<{ placement?: TEditorPlacement }>().placement ?? 'settings';
