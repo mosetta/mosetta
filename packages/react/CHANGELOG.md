@@ -1,5 +1,17 @@
 # @mosetta/react
 
+## 0.0.25
+
+### Patch Changes
+
+- 794d26a: A handler says what its editors call it (`title` beside its description); an editor side's `Endpoint` form learns the address it is set for (`useEditorEndpoint()` — the handler and the address's URL).
+- Updated dependencies [794d26a]
+  - @mosetta/server-action@0.0.25
+  - @mosetta/server@0.0.25
+  - @mosetta/core@0.0.25
+  - @mosetta/di@0.0.25
+  - @mosetta/runtime@0.0.25
+
 ## 0.0.24
 
 ### Patch Changes

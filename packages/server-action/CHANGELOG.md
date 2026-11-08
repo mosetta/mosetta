@@ -1,5 +1,15 @@
 # @mosetta/server-action
 
+## 0.0.25
+
+### Patch Changes
+
+- 794d26a: A handler says what its editors call it (`title` beside its description); an editor side's `Endpoint` form learns the address it is set for (`useEditorEndpoint()` — the handler and the address's URL).
+  - @mosetta/di@0.0.25
+  - @mosetta/stores@0.0.25
+  - @mosetta/router@0.0.25
+  - @mosetta/runtime@0.0.25
+
 ## 0.0.24
 
 ### Patch Changes

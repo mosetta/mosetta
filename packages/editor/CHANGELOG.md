@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.72
+
+- The API tab shows every handler in its own words — its title, its description, where it comes from; nothing in it is particular to MCP.
+- The connector for assistants says how to connect Claude in its own form.
+
 ## 0.0.71
 
 - The API tab says a handler's form is loading while its code arrives.
