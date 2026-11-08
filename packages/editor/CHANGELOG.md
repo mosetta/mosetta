@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.73
+
+- An action at an address: the API tab offers the actions offering themselves beside the handlers, every other action on asking, and shows what an action takes.
+- A palette's page lists its actions offering themselves at an address, with Install.
+
 ## 0.0.72
 
 - The API tab shows every handler in its own words — its title, its description, where it comes from; nothing in it is particular to MCP.
