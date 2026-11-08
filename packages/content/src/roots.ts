@@ -9,6 +9,8 @@
 // A HINT, not a contract: a module missing from it (a library's prefab, a stale file) is learned
 // by recomposition at the first visit — a render never depends on the file being right.
 import type { ContentKind } from './model';
+import { endpointEntryOf, isEndpointDoc, parseEndpointEntry } from './endpoints';
+import type { IEndpointEntry } from './endpoints';
 
 export const ROOTS_PATH = 'roots.json';
 
@@ -17,6 +19,11 @@ export interface IRootsEntry {
   readonly root?: string;
   /** the component modules (and fallbacks) its server-rendered nodes reference */
   readonly refs: readonly string[];
+  /**
+   * an ADDRESS of the site, not a page (endpoints.ts): its route and what answers there — what the
+   * runner matches a request to before the site is asked. No module of it is the site's to compose
+   */
+  readonly endpoint?: IEndpointEntry;
 }
 
 export interface IBlueprintManifest {
@@ -62,6 +69,11 @@ export function rootsEntryOf(kind: ContentKind, doc: unknown): IRootsEntry {
     if (root && isLinkable(root.fallback)) refs.add(root.fallback);
     return { refs: [...refs].sort() };
   }
+  // an address: the runner serves it, the site composes nothing of it
+  if (isEndpointDoc(doc)) {
+    const endpoint = endpointEntryOf(doc);
+    return { refs: [], ...(endpoint ? { endpoint } : {}) };
+  }
   const page = (doc ?? {}) as INodeLike;
   const root = isLinkable(page.reference) ? page.reference : undefined;
   if (page.ssr === true) serverRefsOf(page, refs);
@@ -84,9 +96,10 @@ export function parseRoots(raw: unknown): IBlueprintManifest {
     const out: Record<string, IRootsEntry> = {};
     if (!value || typeof value !== 'object') return out;
     for (const [name, entry] of Object.entries(value as Record<string, unknown>)) {
-      const e = entry as { root?: unknown; refs?: unknown } | null;
+      const e = entry as { root?: unknown; refs?: unknown; endpoint?: unknown } | null;
       if (!e || !Array.isArray(e.refs)) continue;
-      out[name] = { ...(isLinkable(e.root) ? { root: e.root } : {}), refs: e.refs.filter(isLinkable) };
+      const endpoint = e.endpoint === undefined ? null : parseEndpointEntry(e.endpoint);
+      out[name] = { ...(isLinkable(e.root) ? { root: e.root } : {}), refs: e.refs.filter(isLinkable), ...(endpoint ? { endpoint } : {}) };
     }
     return out;
   };
@@ -102,4 +115,11 @@ export function referencesOfRoots(file: IBlueprintManifest): string[] {
     for (const ref of entry.refs) all.add(ref);
   }
   return [...all].sort();
+}
+
+/** the site's addresses as the runner serves them: by name, each with its route */
+export function endpointsOfRoots(file: IBlueprintManifest): { readonly name: string; readonly entry: IEndpointEntry }[] {
+  return Object.entries(file.pages)
+    .filter(([, entry]) => entry.endpoint !== undefined)
+    .map(([name, entry]) => ({ name, entry: entry.endpoint! }));
 }

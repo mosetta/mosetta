@@ -111,6 +111,76 @@ export function parseBlock(header: string | null | undefined): IBlock | null {
   }
 }
 
+// ---- the site's ADDRESSES --------------------------------------------------------------------
+//
+// An ADDRESS is a route of the site its editors point at a module's HANDLER — `/hooks/stripe` at
+// `payments.stripeHook`, `/feed.xml` at `blog.feed` — kept and published like a page. The runner
+// matches the request to it and hands the module the request whole, with this header saying which
+// address it came to (set by the runner only, stripped from every incoming request); the handler
+// answers with a Response of its own making: status, headers, a stream.
+export const ENDPOINT_HEADER = 'x-mosetta-endpoint';
+
+/** which address a request came to, as the runner read it from the published site */
+export interface IEndpointCall {
+  /** the address's name — the page it is kept as */
+  readonly address: string;
+  /** the route it answers, as its editors wrote it */
+  readonly pattern: string;
+  /** the route's parameters as this request filled them */
+  readonly params: Readonly<Record<string, string | readonly string[]>>;
+  /** the module's handler it is pointed at */
+  readonly handler: string;
+  /** the address's own settings, as published */
+  readonly settings: Readonly<Record<string, unknown>>;
+}
+
+export const encodeEndpoint = (call: IEndpointCall): string => toBase64Url(JSON.stringify(call));
+
+/** the header's address, or null: absent or not one */
+export function parseEndpoint(header: string | null | undefined): IEndpointCall | null {
+  if (!header) return null;
+  try {
+    const raw = JSON.parse(fromBase64Url(header)) as Partial<IEndpointCall> | null;
+    if (!raw || typeof raw.address !== 'string' || typeof raw.pattern !== 'string' || typeof raw.handler !== 'string') return null;
+    const record = (value: unknown): Record<string, never> => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, never> : {});
+    return { address: raw.address, pattern: raw.pattern, handler: raw.handler, params: record(raw.params), settings: record(raw.settings) };
+  } catch {
+    return null;
+  }
+}
+
+// What a module OFFERS: the runner asks it (this header, set by the runner only) and the module
+// answers with its actions and handlers, said in words and input schemas — what the workbench shows
+// in its palette, what an assistant's address lists as its tools.
+export const DESCRIBE_HEADER = 'x-mosetta-describe';
+
+/** an action as its module says it: what it does, what it takes, whether it offers itself as a tool */
+export interface IDescribedAction {
+  readonly name: string;
+  /** a line on what it does — empty when its author said nothing */
+  readonly description: string;
+  /** what it takes, as JSON Schema */
+  readonly input: Readonly<Record<string, unknown>>;
+  /** offered as a tool of the site's assistants: the name it goes by there */
+  readonly tool?: string;
+  /** a tool that only reads — an assistant may call it without asking */
+  readonly readOnly?: boolean;
+}
+
+/** a handler as its module says it: what it does and the route it suggests */
+export interface IDescribedHandler {
+  readonly name: string;
+  readonly description: string;
+  /** the route the handler suggests for its address (`/feed.xml`) — its editors decide */
+  readonly route?: string;
+}
+
+/** a module's answer to the runner's question */
+export interface IModuleDescription {
+  readonly actions: readonly IDescribedAction[];
+  readonly handlers: readonly IDescribedHandler[];
+}
+
 // ---- canonical naming ----
 // MUST agree with cli/runtime/naming.js (the build-side single source of truth for artifact ids) —
 // the CLI runtime is plain dependency-free JS bundled into bootstrap, so the encoder is duplicated

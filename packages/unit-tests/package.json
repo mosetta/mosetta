@@ -11,7 +11,8 @@
   "devDependencies": {
     "vitest": "^3.2.0",
     "@mosetta/di": "workspace:*",
-    "@mosetta/core": "workspace:*"
+    "@mosetta/core": "workspace:*",
+    "zod": "^3"
   },
   "dependencies": {
     "@mosetta/runtime": "workspace:*"

@@ -39,11 +39,39 @@ Beside the input, an action gets the block it is called from — `block: { page,
 settings, draft }`, or `null`. The browser only says which block on which page calls; the host reads
 that block from the page itself, so its settings are the site author's, never the caller's.
 
+## Tools and handlers
+
+An action may offer itself as a **tool** for assistants — a description and a mark beside its
+token: `@DiServerAction(token, { description: 'Orders, newest first', tool: true, readOnly: true })`.
+Editors put tools on a site's MCP address; an assistant calls them as the person who signed in, and
+the action's `authorize` decides as always.
+
+A module may also hold **handlers**: code that answers a route of the site whole — a webhook, a
+feed. A handler extends `ServerEndpoint`, says who may call it (`authorize`) and answers with its own
+`Response` (any status, headers, a stream):
+
+```ts
+@DiServerEndpoint('feed', { description: 'The newest articles as RSS', route: '/feed.xml' })
+class Feed extends ServerEndpoint {
+  authorize() {
+    return true;
+  }
+
+  async handle({ request, endpoint }: IServerEndpointCall) {
+    return new Response(await rssOf(endpoint.settings), { headers: { 'content-type': 'application/rss+xml' } });
+  }
+}
+```
+
+The site's editors give a handler its route (the workbench's API). What a module offers —
+its actions with their input as JSON Schema, its handlers — it says when the runner asks
+(`describeServices`).
+
 ## Entry points
 
 | Entry | What it holds |
 |---|---|
-| `@mosetta/server-action/server` | `defineServerSide`, `ServerAction`, `DiServerAction`, `DiInject`; what an action may ask for: the caller, the calling block (`BLOCK_TOKEN`), the request, the project's secrets by name (`SECRETS_TOKEN`), its stores (`PROVIDERS_TOKEN`), the site's tile hosts (`TILE_HOSTS_TOKEN`) |
+| `@mosetta/server-action/server` | `defineServerSide`, `ServerAction`, `DiServerAction`, `ServerEndpoint`, `DiServerEndpoint`, `DiInject`, `jsonSchemaOf`; what an action may ask for: the caller, the calling block (`BLOCK_TOKEN`), the request, the project's secrets by name (`SECRETS_TOKEN`), its stores (`PROVIDERS_TOKEN`), the site's tile hosts (`TILE_HOSTS_TOKEN`) |
 | `@mosetta/server-action/client` | the browser's call of an action |
 | `@mosetta/server-action/core` | `ServerActionToken` (shared by the server and the component side), serialization, the caller and the calling block as the host vouches for them |
 

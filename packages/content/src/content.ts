@@ -14,3 +14,4 @@ export * from './i18n';
 export * from './versions';
 export * from './names';
 export * from './roots';
+export * from './endpoints';

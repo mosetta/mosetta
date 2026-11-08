@@ -28,6 +28,7 @@ import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
 import type { IRouteMatch } from '@mosetta/core';
 import { contentPrefabLoader, expandUnits, prefabAsPage, prefabLoader, projectNamespaceOf, withoutDistributions } from '@mosetta/content/units';
 import { enrichArticleLists } from '@mosetta/content/articleLists';
+import { isEndpointDoc } from '@mosetta/content/endpoints';
 import type { IPageMeta } from '@mosetta/content/articleLists';
 import { parsePublishedKey, PUBLISHED_PREFIX } from '@mosetta/content/paths';
 import type { IBlueprintNodeDoc, IPrefabDoc, IUnitRef, IUnitSource } from '@mosetta/content/units';
@@ -476,7 +477,8 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
     }
     const made = (async (): Promise<IBlueprint | null> => {
       const stored = await repo.doc(name, rev);
-      if (!stored) return null;
+      // an ADDRESS of the site is the runner's to serve, never a page to render
+      if (!stored || isEndpointDoc(stored)) return null;
       const namespace = await repo.namespace();
       sitePrefabs ??= prefabLoader((ns) => baseOfNamespace(ns) ?? base);
       const library = sitePrefabs;

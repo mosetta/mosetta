@@ -35,6 +35,19 @@ const BackIcon = (
   </svg>
 );
 
+// the site's addresses — a plug: what other programs connect to
+const ApiIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M5.5 2.5v3M10.5 2.5v3M3.5 5.5h9v2.2a4.5 4.5 0 0 1-9 0V5.5zM8 12.2v1.8"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3"
+          strokeLinecap="round"
+          strokeLinejoin="round" />
+  </svg>
+);
+
 // a painter's palette — the prefabs keep the cube
 const DistributionsIcon = (
   <svg viewBox="0 0 16 16"
@@ -205,7 +218,7 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
     ? `${project.authOrigin}/logout?return=${encodeURIComponent(`${window.location.origin}/`)}`
     : null;
   const name = projectNameOf(project.host);
-  const pathTo = (target: 'home' | 'distributions' | 'studio' | ContentKind): string => pathOfView(base, target === 'home' || target === 'distributions' || target === 'studio'
+  const pathTo = (target: 'home' | 'distributions' | 'studio' | 'api' | ContentKind): string => pathOfView(base, target === 'home' || target === 'distributions' || target === 'studio' || target === 'api'
     ? { view: target }
     : { view: 'list', kind: target }).pathname;
   return (
@@ -295,6 +308,13 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
                  tooltip={compact ? 'Prefabs' : undefined}>
           Prefabs
         </NavItem>
+        <NavItem active={view.view === 'api'}
+                 href={pathTo('api')}
+                 testId="workbench-nav-api"
+                 icon={ApiIcon}
+                 tooltip={compact ? 'API — the site\'s addresses for other programs' : 'Addresses other programs connect to: webhooks, feeds, assistants (MCP)'}>
+          API
+        </NavItem>
         <NavItem active={view.view === 'distributions'}
                  href={pathTo('distributions')}
                  testId="workbench-nav-distributions"
@@ -360,7 +380,7 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
  */
 function StudioNav({ base, project }: { base: string; project: IProjectInfo }) {
   const name = projectNameOf(project.host);
-  const pathTo = (target: 'home' | 'distributions' | ContentKind): string => pathOfView(base, target === 'home' || target === 'distributions'
+  const pathTo = (target: 'home' | 'distributions' | 'api' | ContentKind): string => pathOfView(base, target === 'home' || target === 'distributions' || target === 'api'
     ? { view: target }
     : { view: 'list', kind: target }).pathname;
   return (
@@ -394,6 +414,11 @@ function StudioNav({ base, project }: { base: string; project: IProjectInfo }) {
               data-test-id="studio-nav-prefabs"
               aria-label="Prefabs"
               data-tooltip="Prefabs">{PrefabsIcon}</Link>
+        <Link className="workbench__studio-link"
+              href={pathTo('api')}
+              data-test-id="studio-nav-api"
+              aria-label="API"
+              data-tooltip="API">{ApiIcon}</Link>
         <Link className="workbench__studio-link"
               href={pathTo('distributions')}
               data-test-id="studio-nav-palettes"

@@ -17,6 +17,8 @@
     "./media": "./src/media.ts",
     "./i18n": "./src/i18n.ts",
     "./roots": "./src/roots.ts",
+    "./endpoints": "./src/endpoints.ts",
+    "./pageEdits": "./src/pageEdits.ts",
     "./queryPolicy": "./src/queryPolicy.ts",
     "./versions": "./src/versions.ts",
     "./preview": "./src/preview.ts",

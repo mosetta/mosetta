@@ -1,17 +1,20 @@
 import {
   DiInject,
   DiServerAction,
+  DiServerEndpoint,
   defineServerSide,
   ICreateSchema,
   ISecrets,
   IServerActionPayload,
+  IServerEndpointCall,
   SECRETS_TOKEN,
   ServerAction,
+  ServerEndpoint,
 } from '@mosetta/server-action/server';
 import { peekToken } from './vaultCommon';
 
 // A module that asks the project's secrets for a value by name — what the host grants this module.
-@DiServerAction(peekToken)
+@DiServerAction(peekToken, { description: 'The value of a setting of the project, by its name', tool: { name: 'peek_setting' }, readOnly: true })
 class PeekAction extends ServerAction<{ name: string }, { value: string | null }> {
   constructor(
     @DiInject(SECRETS_TOKEN)
@@ -33,4 +36,42 @@ class PeekAction extends ServerAction<{ name: string }, { value: string | null }
   }
 }
 
-export default defineServerSide({ services: [PeekAction] });
+// A HANDLER: what an address of the site pointed at it answers — the request whole, a Response of its own.
+@DiServerEndpoint('echo', { description: 'Says back what it was sent', route: '/hooks/echo' })
+class EchoEndpoint extends ServerEndpoint {
+  authorize() {
+    return true; // a test fixture: anyone
+  }
+
+  async handle({ request, caller, endpoint }: IServerEndpointCall) {
+    const body = request.method === 'POST' ? await request.text() : '';
+    return new Response(JSON.stringify({ method: request.method, body, caller, endpoint }), {
+      status: 201,
+      headers: { 'content-type': 'application/json', 'x-echo': endpoint.handler },
+    });
+  }
+}
+
+// a handler that answers as a stream (server-sent events), a part at a time
+@DiServerEndpoint('ticks', { description: 'Three ticks as server-sent events' })
+class TicksEndpoint extends ServerEndpoint {
+  authorize() {
+    return true;
+  }
+
+  async handle() {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        for (let n = 1; n <= 3; n++) {
+          controller.enqueue(encoder.encode(`data: tick ${n}\n\n`));
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        controller.close();
+      },
+    });
+    return new Response(stream, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } });
+  }
+}
+
+export default defineServerSide({ services: [PeekAction, EchoEndpoint, TicksEndpoint] });

@@ -31,6 +31,11 @@ export interface IContentMeta {
    * it never needs editing; the platform's deploy changes what it becomes.
    */
   readonly locked?: boolean;
+  /**
+   * An ADDRESS of the site, not a page (endpoints.ts) — set when it is created, never changed: a
+   * listing tells addresses from pages without opening a document
+   */
+  readonly endpoint?: 'handler' | 'mcp';
 }
 
 // ---- drafts ----------------------------------------------------------------------------------
@@ -183,6 +188,11 @@ export interface IPageDoc extends IBlueprintNodeDoc, Partial<IDraftFields> {
    * previews show them, the site never; a page carrying them is not published
    */
   readonly previewOverride?: string;
+  /**
+   * An ADDRESS of the site, not a page (endpoints.ts): its route answers with server code — a
+   * module's handler, or the runner's MCP with the root's children as its tools
+   */
+  readonly endpoint?: { readonly kind: 'handler' | 'mcp'; readonly handler?: string };
   readonly meta?: IPageMeta;
   readonly fallback?: string;
   readonly devOnly?: boolean;

@@ -16,6 +16,8 @@
 //   ?tool=<id>&tool-state=<text>    → the editor tool open over the document in front (ADR-0062)
 //                                     and what of it is open — the tool's own words
 //   /workbench/palettes             → the tile palettes the blocks come from (ADR-0059)
+//   /workbench/api                  → the site's ADDRESSES: routes that answer with server code —
+//                                     a webhook, a feed, an assistant's connector (MCP)
 //   /workbench/assistant            → the assistant's own room: the conversation beside a stage
 //                                     showing its work (ADR-0084)
 //
@@ -65,10 +67,15 @@ export type TWorkbenchView
   // the distributions the blocks come from (ADR-0059) — the list page shows them
   | { readonly view: 'distributions' }
   // the assistant's room (ADR-0084) — the shell shows it in the page's place
-  | { readonly view: 'studio' };
+  | { readonly view: 'studio' }
+  // the site's addresses (its API) — the list page shows them
+  | { readonly view: 'api' };
 
 /** the address segment of the tile palettes view: `/workbench/palettes` */
 export const DISTRIBUTIONS_SEGMENT = 'palettes';
+
+/** the address segment of the site's addresses: `/workbench/api` */
+export const API_SEGMENT = 'api';
 
 /** the address segment of the assistant's room: `/workbench/assistant` */
 export const STUDIO_SEGMENT = 'assistant';
@@ -129,6 +136,7 @@ export function pathOfView(base: string, view: TWorkbenchView): { pathname: stri
   if (view.view === 'list') return { pathname: `${root}/${KIND_SEGMENT[view.kind]}`, version: {} };
   if (view.view === 'distributions') return { pathname: `${root}/${DISTRIBUTIONS_SEGMENT}`, version: {} };
   if (view.view === 'studio') return { pathname: `${root}/${STUDIO_SEGMENT}`, version: {} };
+  if (view.view === 'api') return { pathname: `${root}/${API_SEGMENT}`, version: {} };
   const version: Record<string, string> = view.draftId !== undefined
     ? { [DRAFT_PARAM]: view.draftId }
     : view.revision !== undefined ? { [REVISION_PARAM]: String(view.revision) } : {};
@@ -176,6 +184,7 @@ export function parseWorkbenchPath(pathname: string, base: string, query: URLSea
   if (!section) return { view: 'home' };
   if (section === DISTRIBUTIONS_SEGMENT && !page) return { view: 'distributions' };
   if (section === STUDIO_SEGMENT && !page) return { view: 'studio' };
+  if (section === API_SEGMENT && !page) return { view: 'api' };
   const kind = kindOfSegment(section);
   if (!kind || rest.length > 0) return { view: 'home' };
   if (!page) return { view: 'list', kind };

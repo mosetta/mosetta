@@ -18,7 +18,7 @@ import {
   UNIVERSAL_GLUE_SOURCE,
 } from '@mosetta/router/core';
 import { artifactPath, closureHash, ssrFullIdOf } from './router/closure';
-import { ACTION_ROUTE_PREFIX, actionLineInstruction, CACHE_KEY_PARAM, defaultRootRendererOf, disabledDistributionsOf, normalizedSiteUrl, manifestAtLatestTools, blueprintManifestOf, BlueprintManifestUnreadable, SITE_PREFIX, SITE_PREVIEW_PREFIX, siteLineInstruction, siteLineSet } from './siteComposition';
+import { ACTION_ROUTE_PREFIX, actionLineInstruction, CACHE_KEY_PARAM, pageCallerWord, defaultRootRendererOf, disabledDistributionsOf, normalizedSiteUrl, manifestAtLatestTools, blueprintManifestOf, BlueprintManifestUnreadable, SITE_PREFIX, SITE_PREVIEW_PREFIX, siteLineInstruction, siteLineSet } from './siteComposition';
 import { toolLeadOf } from './versionAlignment';
 import type { IFactoryTileDescriptor } from './siteComposition';
 import { mergeTileHosts } from './tileHosts';
@@ -32,8 +32,9 @@ import { versionedUrl } from '@mosetta/runtime/resolver';
 import { ignoredQueryOf } from '@mosetta/content/queryPolicy';
 import { parsePreviewToken, previewDocPath } from './previewToken';
 import { parseTar } from '@mosetta/tar';
-import { BLOCK_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, encodeBlock, SESSION_COOKIE } from '@mosetta/server-action/core';
-import type { IBlock } from '@mosetta/server-action/core';
+import { BLOCK_HEADER, BLOCK_ORIGIN_HEADER, DESCRIBE_HEADER, DRAFT_ACCESS_HEADER, encodeBlock, encodeEndpoint, ENDPOINT_HEADER, IDENTITY_HEADER, serverActionRoute, SESSION_COOKIE } from '@mosetta/server-action/core';
+import type { IBlock, IModuleDescription } from '@mosetta/server-action/core';
+import { endpointCallOf, ledEndpoint, matchEndpoint, serveMcpEndpoint, serverToolLeadOf } from './siteEndpoints';
 import { BlockReader } from './blockReader';
 import { draftConnectorsOf, draftSourceOf, overlayOf, overridesOf, parsePreviewOverride, PREVIEW_OVERRIDE_HEADER } from './previewOverride';
 import type { IPreviewOverride } from './previewOverride';
@@ -304,7 +305,7 @@ function outward(response: Response): Response {
  */
 function inwardHeaders(from: Headers): Headers {
   const headers = new Headers(from);
-  for (const own of [RECOMPOSED_HEADER, SITE_ENGINE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSE_HEADER, CONTENT_GENERATION_HEADER, BLOCK_HEADER, DRAFT_ACCESS_HEADER, PREVIEW_OVERRIDE_HEADER]) headers.delete(own);
+  for (const own of [RECOMPOSED_HEADER, SITE_ENGINE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSE_HEADER, CONTENT_GENERATION_HEADER, BLOCK_HEADER, DRAFT_ACCESS_HEADER, PREVIEW_OVERRIDE_HEADER, ENDPOINT_HEADER, DESCRIBE_HEADER]) headers.delete(own);
   const kept = (from.get('cookie') ?? '').split(';').map((part) => part.trim())
     .filter((part) => part && part.split('=', 1)[0].trim() !== SESSION_COOKIE);
   if (kept.length) headers.set('cookie', kept.join('; '));
@@ -445,6 +446,10 @@ export class FactoryGate {
 
   /** the block a server action is called from, read where the call says it is (its pages' revisions kept) */
   private readonly blocks = new BlockReader();
+
+  // what each server module offers (its actions and handlers), per code epoch: asked of the
+  // module once, kept while its code stays the same
+  private readonly descriptions = new Map<string, IModuleDescription | null>();
 
   /**
    * The blocks a page draft takes from drafts of the site's palettes (ADR-0076) — of the draft a
@@ -609,7 +614,40 @@ export class FactoryGate {
     let iso: ILineInstruction;
     // the block a server action is called from, as the page holds it — its settings vouched for
     let block: IBlock | null = null;
-    if (action) {
+    // an ADDRESS of the site the request came to (siteEndpoints.ts): a module's handler answers it whole
+    let endpointWord: string | null = null;
+    // what the site's modules offer — its editors ask (the workbench's API and palettes)
+    if (action && url.pathname === ACTION_ROUTE_PREFIX && request.headers.get(DRAFT_ACCESS_HEADER) === '1') {
+      const snap = await timing.measure('catalog', () => this.tileDescriptorFor(manager, registry, selector, epoch));
+      return this.offeredBy(snap, request, registry, disabled, grants, resolver, selector, epoch, timing);
+    }
+    // read once for both: an address is looked for in them, the site is composed from them (undefined
+    // — not read here; null — the store failed, and is not asked twice in one request)
+    const written = !action && !preview ? await this.blueprintManifestFor(manager, selector, generation) : undefined;
+    const matched = written ? matchEndpoint(written, url) : null;
+    if (matched) {
+      const snap = await timing.measure('catalog', () => this.tileDescriptorFor(manager, registry, selector, epoch));
+      // the editor's own modules (the content tools) at their latest, the site's as published
+      const endpoint = ledEndpoint(matched, serverToolLeadOf(snap?.catalog ?? {}, snap?.privateTileHostOf?.keys() ?? []));
+      if (endpoint.entry.kind === 'mcp') {
+        const describe = (module: string) => this.describeModule(module, snap, request, registry, disabled, grants, resolver, selector, epoch, timing);
+        const call = async (module: string, actionName: string, input: unknown): Promise<Response> => {
+          const path = serverActionRoute(module, actionName);
+          const line = actionLineInstruction(path, registry, disabled, grants.actions, snap);
+          if (line instanceof Response) return line;
+          const headers = inwardHeaders(request.headers);
+          headers.set('content-type', 'application/json');
+          headers.delete('content-length');
+          const body = JSON.stringify(input ?? {});
+          return this.runLearning(line, () => new Request(new URL(path, url).toString(), { method: 'POST', headers, body }), {}, resolver, selector, epoch, registry, grants, timing);
+        };
+        return serveMcpEndpoint(request, endpoint, { describe, call }, request.headers.has(IDENTITY_HEADER));
+      }
+      const line = actionLineInstruction(serverActionRoute(endpoint.entry.module!, endpoint.entry.handler!), registry, disabled, grants.actions, snap);
+      if (line instanceof Response) return line;
+      iso = line;
+      endpointWord = encodeEndpoint(endpointCallOf(endpoint));
+    } else if (action) {
       // a module runs only when the site's catalogs name it, read from the source that holds it
       const snap = await timing.measure('catalog', () => this.tileDescriptorFor(manager, registry, selector, epoch, override));
       const instruction = actionLineInstruction(url.pathname, registry, disabled, grants.actions, snap);
@@ -623,7 +661,7 @@ export class FactoryGate {
         block = await timing.measure('block', () => this.blocks.read(from, fullId, (key) => content.get(key), { store: selector, draftAccess, generation, overrides: snap?.overrides }));
       }
     } else {
-      const site = await timing.measure('route', () => this.siteFor(manager, selector, epoch, generation, registry, preview, this.engines.get(address) ?? null, url, disabled, override, tab?.key ?? null));
+      const site = await timing.measure('route', () => this.siteFor(manager, selector, epoch, generation, registry, preview, this.engines.get(address) ?? null, url, disabled, override, tab?.key ?? null, written));
       if (site instanceof Response) return site;
       iso = site;
     }
@@ -644,6 +682,13 @@ export class FactoryGate {
       if (flags.engine) headers.set(SITE_ENGINE_HEADER, flags.engine);
       if (vouched) headers.set(CONTENT_GENERATION_HEADER, vouched);
       if (blockWord) headers.set(BLOCK_HEADER, blockWord);
+      if (endpointWord) headers.set(ENDPOINT_HEADER, endpointWord);
+      // a page's render never learns the person's roles (pageCallerWord)
+      if (isSiteIsolate(iso)) {
+        const who = pageCallerWord(headers.get(IDENTITY_HEADER));
+        if (who) headers.set(IDENTITY_HEADER, who);
+        else headers.delete(IDENTITY_HEADER);
+      }
       return new Request(url.toString(), { method: request.method, headers, body });
     };
 
@@ -794,6 +839,51 @@ export class FactoryGate {
    * pages and the prefabs name. A preview of a project with nothing published yet takes the
    * engine of its own draft's root.
    */
+  /**
+   * What one server module of the site offers, asked of the module itself (DESCRIBE_HEADER) once per
+   * code epoch. Null — the site's catalogs do not name it, or it cannot say (a module built before
+   * modules could describe themselves answers its question as an action it does not have).
+   */
+  private async describeModule(module: string, snap: IFactoryTileDescriptor | null, request: Request, registry: readonly IStoreConnector[], disabled: readonly string[], grants: IGrants, resolver: StoreResolver, selector: string, epoch: string, timing: ServerTiming): Promise<IModuleDescription | null> {
+    const key = `${this.scope}|${selector}:${epoch}:${module}`;
+    if (this.descriptions.has(key)) return this.descriptions.get(key)!;
+    const path = serverActionRoute(module, 'describe');
+    const line = actionLineInstruction(path, registry, disabled, grants.actions, snap);
+    if (line instanceof Response) {
+      await line.body?.cancel();
+      return null;
+    }
+    const asked = () => new Request(new URL(path, request.url).toString(), { method: 'POST', headers: { [DESCRIBE_HEADER]: '1', 'content-type': 'application/json' }, body: '{}' });
+    let described: IModuleDescription | null = null;
+    try {
+      const res = await this.runLearning(line, asked, {}, resolver, selector, epoch, registry, grants, timing);
+      const body = res.ok ? await res.json() as Partial<IModuleDescription> : null;
+      if (!res.ok) await res.body?.cancel();
+      if (body && Array.isArray(body.actions) && Array.isArray(body.handlers)) described = { actions: body.actions, handlers: body.handlers };
+    } catch {
+      described = null;
+    }
+    this.descriptions.set(key, described);
+    if (this.descriptions.size > ARTIFACT_LRU) this.descriptions.delete(this.descriptions.keys().next().value!);
+    return described;
+  }
+
+  /**
+   * What the site's server modules offer — every module its catalogs name (a disconnected
+   * distribution's none), each with its actions and handlers: what the workbench shows its editors
+   * to point an address at, to put on an assistant's address as a tool.
+   */
+  private async offeredBy(snap: IFactoryTileDescriptor | null, request: Request, registry: readonly IStoreConnector[], disabled: readonly string[], grants: IGrants, resolver: StoreResolver, selector: string, epoch: string, timing: ServerTiming): Promise<Response> {
+    const modules = [...(snap?.privateTileHostOf?.keys() ?? [])]
+      .filter((id) => /_t_server_/.test(id) && !disabled.some((ns) => id.startsWith(`_ns_${ns}_t_`)))
+      .sort();
+    const described = await Promise.all(modules.map(async (module) => ({ module, offers: await this.describeModule(module, snap, request, registry, disabled, grants, resolver, selector, epoch, timing) })));
+    const body = {
+      modules: described.map(({ module, offers }) => ({ module, actions: offers?.actions ?? [], handlers: offers?.handlers ?? [], ...(offers ? {} : { unknown: true }) })),
+    };
+    return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+  }
+
   private async siteFor(
     manager: StoreConnectors,
     selector: string,
@@ -807,8 +897,11 @@ export class FactoryGate {
     override: IPreviewOverride | null = null,
     // the tab's own look — what the page's blocks call their actions with
     look: string | null = null,
+    // the roots this request read already (an address was looked for in them): null — their store
+    // failed for it; undefined — not read yet
+    readAlready?: IBlueprintManifest | null,
   ): Promise<ILineInstruction | Response> {
-    const [read, written] = await Promise.all([this.tileDescriptorFor(manager, registry, selector, epoch, override), this.blueprintManifestFor(manager, selector, generation)]);
+    const [read, written] = await Promise.all([this.tileDescriptorFor(manager, registry, selector, epoch, override), readAlready !== undefined ? readAlready : this.blueprintManifestFor(manager, selector, generation)]);
     const snap = read ?? EMPTY_FTD;
     if (!written) return text(503, 'mosetta factory gate: the content store did not answer — try again');
     // the pages' tools at their latest: the engine is the newest editor's, whatever root a page names;

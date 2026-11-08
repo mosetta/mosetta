@@ -8,7 +8,12 @@
 //   - its owner sets a secret on the host, and a server action of the site gets it — sealed in
 //     the store, never there in the clear;
 //   - an editor makes a page and publishes it with the editor's own content module, and the page
-//     is served.
+//     is served;
+//   - an editor points an address of the site at a module's handler, and the handler answers it
+//     whole — its status, its headers, a stream;
+//   - an editor makes an MCP address of the site's actions, and an assistant calls them as the
+//     person it signed in as — signed in on the host itself (OAuth: the person agrees on the
+//     site's own page, the program gets a key good on this site only).
 // Real workerd (the Worker Loader is workerd's) — spawned, so not in the node-only run.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -164,5 +169,151 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     const res = await ask('/about', { headers: { accept: 'text/html' } });
     expect(res.status).toBe(200);
     expect(await res.text()).toContain('Written in the editor');
+  });
+
+  const mcp = async (body, cookie = editor) => {
+    const res = await ask('/mcp', { method: 'POST', body, cookie, headers: { accept: 'application/json, text/event-stream' } });
+    return { status: res.status, headers: res.headers, body: await res.json().catch(() => null) };
+  };
+  const publishPage = async (name, page) => {
+    const created = await act(CONTENT, 'createPage', { name, page });
+    expect(created.body?.ok, JSON.stringify(created.body)).toBe(true);
+    const published = await act(CONTENT, 'publishPage', { name, draftId: created.body.draftId });
+    expect(published.body, JSON.stringify(published.body)).toMatchObject({ ok: true, live: 1 });
+  };
+
+  it('what the site\'s modules offer: their actions and handlers, said by the modules — to its editors', async () => {
+    const res = await ask('/api/server-action/', { cookie: editor });
+    expect(res.status).toBe(200);
+    const { modules } = await res.json();
+    const vault = modules.find((m) => m.module === VAULT);
+    expect(vault.actions).toEqual([{
+      name: 'peek',
+      description: 'The value of a setting of the project, by its name',
+      input: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'], additionalProperties: false },
+      tool: 'peek_setting',
+      readOnly: true,
+    }]);
+    expect(vault.handlers).toEqual([
+      { name: 'echo', description: 'Says back what it was sent', route: '/hooks/echo' },
+      { name: 'ticks', description: 'Three ticks as server-sent events' },
+    ]);
+    expect((await ask('/api/server-action/', { cookie: stranger })).status, 'not an editor: no listing').not.toBe(200);
+  });
+
+  it('an address of the site points at a module\'s handler: it answers the request whole, a stream too', async () => {
+    await publishPage('echo', { id: 'echo', reference: VAULT, pattern: '/hooks/echo', endpoint: { kind: 'handler', handler: 'echo' }, settings: { greeting: 'hi' }, children: [] });
+    const res = await ask('/hooks/echo', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: undefined });
+    expect(res.status).toBe(201);
+    expect(res.headers.get('x-echo')).toBe('echo');
+    const sent = await fetch(`${origin}/hooks/echo`, { method: 'POST', body: 'a webhook\'s body', headers: { 'content-type': 'text/plain' } });
+    const said = await sent.json();
+    expect(said).toMatchObject({ method: 'POST', body: 'a webhook\'s body', caller: null, endpoint: { address: 'echo', pattern: '/hooks/echo', handler: 'echo', settings: { greeting: 'hi' } } });
+    const signed = await (await ask('/hooks/echo', { method: 'POST', cookie: editor, body: {} })).json();
+    expect(signed.caller.login, 'who calls, as the host vouches').toBe('octocat');
+
+    await publishPage('ticks', { id: 'ticks', reference: VAULT, pattern: '/live/ticks', endpoint: { kind: 'handler', handler: 'ticks' }, children: [] });
+    const ticks = await ask('/live/ticks');
+    expect(ticks.headers.get('content-type')).toBe('text/event-stream');
+    expect(await ticks.text()).toBe('data: tick 1\n\ndata: tick 2\n\ndata: tick 3\n\n');
+
+    const taken = await act(CONTENT, 'createPage', { name: 'hostOwn', page: { id: 'h', reference: VAULT, pattern: '/__mosetta__/x', endpoint: { kind: 'handler', handler: 'echo' }, children: [] } });
+    const refused = await act(CONTENT, 'publishPage', { name: 'hostOwn', draftId: taken.body.draftId });
+    expect(JSON.stringify(refused.body), 'the host\'s own routes are no address\'s').toContain('the host\'s own');
+  });
+
+  it('an MCP address of the site\'s actions: an assistant lists them and calls them as the person it signed in as', async () => {
+    await publishPage('mcp', {
+      id: 'mcp',
+      reference: 'mcp',
+      pattern: '/mcp',
+      endpoint: { kind: 'mcp' },
+      settings: { title: 'The VPS site', instructions: 'Tools of a site of its own.' },
+      children: [{ id: 'peek', reference: VAULT, settings: { action: 'peek' }, children: [] }],
+    });
+    const anonymous = await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }, null);
+    expect(anonymous.status, 'nobody signed in').toBe(401);
+    expect(anonymous.headers.get('www-authenticate')).toBe(`Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`);
+
+    const init = await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
+    expect(init.body.result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: 'The VPS site' }, instructions: 'Tools of a site of its own.' });
+    const listed = await mcp({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    expect(listed.body.result.tools).toEqual([{
+      name: 'peek_setting',
+      description: 'The value of a setting of the project, by its name',
+      inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'], additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    }]);
+    const called = await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'peek_setting', arguments: { name: 'MAIL_KEY' } } });
+    expect(called.body.result.isError).toBeUndefined();
+    expect(JSON.parse(called.body.result.content[0].text)).toEqual({ value: 'k3y-from-the-owner' });
+    const bad = await mcp({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'peek_setting', arguments: {} } });
+    expect(bad.body.result.isError, 'an input the action refuses is the tool\'s error').toBe(true);
+    expect((await mcp({ jsonrpc: '2.0', method: 'notifications/initialized' })).status).toBe(202);
+  });
+
+  it('an assistant signs in to the site on the host itself: registers, the person agrees, the key calls the tools', async () => {
+    const resource = await (await ask('/.well-known/oauth-protected-resource/mcp')).json();
+    expect(resource).toMatchObject({ resource: `${origin}/mcp`, authorization_servers: [origin] });
+    const server = await (await ask('/.well-known/oauth-authorization-server')).json();
+    expect(server).toMatchObject({ issuer: origin, code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'] });
+
+    const back = 'http://127.0.0.1:9/callback';
+    const registered = await ask(new URL(server.registration_endpoint).pathname, { method: 'POST', body: { redirect_uris: [back], client_name: 'A test assistant' } });
+    expect(registered.status).toBe(201);
+    const { client_id: clientId } = await registered.json();
+    expect((await ask('/__mosetta__/oauth/register', { method: 'POST', body: { redirect_uris: ['http://evil.example/cb'] } })).status, 'a plain-http address elsewhere').toBe(400);
+
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+    const asked = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: back, code_challenge: challenge, code_challenge_method: 'S256', state: 'st-1', resource: `${origin}/mcp` });
+    expect((await ask(`/__mosetta__/oauth/authorize?${asked}`)).status, 'nobody signed in: sign in first').toBe(401);
+    const other = new URLSearchParams(asked);
+    other.set('redirect_uri', 'https://elsewhere.example/cb');
+    const unregistered = await ask(`/__mosetta__/oauth/authorize?${other}`, { cookie: editor });
+    expect(unregistered.status, 'an address it did not register: nothing is sent anywhere').toBe(400);
+    expect(unregistered.headers.get('location')).toBeNull();
+
+    const consentPage = await ask(`/__mosetta__/oauth/authorize?${asked}`, { cookie: editor });
+    expect(consentPage.status).toBe(200);
+    expect(consentPage.headers.get('x-frame-options')).toBe('DENY');
+    const html = await consentPage.text();
+    expect(html).toContain('A test assistant wants to work with 127.0.0.1 as you');
+    const consent = /name="consent" value="([^"]+)"/.exec(html)[1];
+    const agree = (decision, cookie = editor) => fetch(`${origin}/__mosetta__/oauth/authorize`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie },
+      body: new URLSearchParams({ ...Object.fromEntries(asked), consent, decision }).toString(),
+    });
+    expect((await agree('allow', stranger)).status, 'another person cannot use this agreement').toBe(400);
+    const denied = new URL((await agree('deny')).headers.get('location'));
+    expect(denied.searchParams.get('error')).toBe('access_denied');
+    const allowed = await agree('allow');
+    expect(allowed.status).toBe(302);
+    const location = new URL(allowed.headers.get('location'));
+    expect(`${location.origin}${location.pathname}`).toBe(back);
+    expect(location.searchParams.get('state')).toBe('st-1');
+    expect(location.searchParams.get('iss')).toBe(origin);
+    const code = location.searchParams.get('code');
+
+    const trade = (fields) => fetch(`${origin}/__mosetta__/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(fields).toString() });
+    expect((await trade({ grant_type: 'authorization_code', code, redirect_uri: back, client_id: clientId, code_verifier: crypto.randomBytes(32).toString('base64url') })).status, 'a wrong proof').toBe(400);
+    const keys = await (await trade({ grant_type: 'authorization_code', code, redirect_uri: back, client_id: clientId, code_verifier: verifier })).json();
+    expect(keys).toMatchObject({ token_type: 'Bearer', expires_in: 3600 });
+    expect(keys.access_token).toMatch(/^msa_/);
+    expect((await trade({ grant_type: 'authorization_code', code, redirect_uri: back, client_id: clientId, code_verifier: verifier })).status, 'a code is good once').toBe(400);
+
+    const withKey = (token) => ask('/mcp', { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'peek_setting', arguments: { name: 'MAIL_KEY' } } } });
+    const called = await (await withKey(keys.access_token)).json();
+    expect(JSON.parse(called.result.content[0].text)).toEqual({ value: 'k3y-from-the-owner' });
+    const echoed = await (await ask('/hooks/echo', { method: 'POST', headers: { authorization: `Bearer ${keys.access_token}` }, body: {} })).json();
+    expect(echoed.caller.login, 'the key stands for the person who agreed').toBe('octocat');
+    expect(JSON.stringify(echoed), 'module code never sees the key').not.toContain('msa_');
+    expect((await withKey(`${keys.access_token}x`)).status, 'a forged key is nobody').toBe(401);
+
+    const refreshed = await (await trade({ grant_type: 'refresh_token', refresh_token: keys.refresh_token, client_id: clientId })).json();
+    expect(refreshed.access_token).toMatch(/^msa_/);
+    expect((await withKey(refreshed.access_token)).status).toBe(200);
   });
 });

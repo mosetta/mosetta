@@ -20,6 +20,7 @@ import {
 } from './model';
 import { draftPath, draftsPrefix, entityPath, GENERATION_PATH, goneKey, listPrefix, metaPath, parsePublishedKey, PUBLISHED_PREFIX, publishedKey, underFrozenRoute, versionPath } from './paths';
 import { EMPTY_ROOTS, parseRoots, ROOTS_PATH, rootsEntryOf, withRootsEntry } from './roots';
+import { endpointSpecOf } from './endpoints';
 import type { IRootsEntry, IBlueprintManifest } from './roots';
 import { CONTENT_TRANSPORT_TOKEN, ContentTransportError } from './transport';
 import { draftRejection } from './policy';
@@ -121,7 +122,9 @@ export class ContentRepository {
   async create(kind: ContentKind, name: string, doc: unknown, type?: PrefabType): Promise<string> {
     const existing = await this.transport.read(metaPath(kind, name));
     if (existing) throw new ContentError('ALREADY_EXISTS', `${kind}/${name} already exists`);
-    const meta: IContentMeta = { live: null, versions: {}, ...(type ? { type } : {}) };
+    // an address is one for good: the listing tells it from a page by its meta
+    const endpoint = kind === 'pages' ? endpointSpecOf(doc)?.kind : undefined;
+    const meta: IContentMeta = { live: null, versions: {}, ...(type ? { type } : {}), ...(endpoint ? { endpoint } : {}) };
     // meta first: the provider's enforcement admits draft writes only for entities it knows
     await this.transport.write(metaPath(kind, name), meta);
     return this.putFreshDraft(kind, name, doc as object);

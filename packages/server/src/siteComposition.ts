@@ -46,6 +46,25 @@ const disconnected = (id: string, disabled: readonly string[]): boolean => {
   const namespace = /^_ns_(.+?)_t_/.exec(id)?.[1];
   return namespace !== undefined && disabled.includes(namespace);
 };
+/**
+ * The caller as a PAGE's render is told of it: who, without what the person is in the project. A
+ * render may run actions (data fetched on the server) and its page may be kept at the edge for
+ * everybody — an editor's role reaching it would let an editors-only action write drafts' data into a
+ * page any visitor then gets. Actions called by address, and the site's addresses, keep the roles:
+ * their answers are nobody else's.
+ */
+export function pageCallerWord(word: string | null): string | null {
+  if (!word) return word;
+  try {
+    const caller = JSON.parse(word) as Record<string, unknown> | null;
+    if (!caller || typeof caller !== 'object' || Array.isArray(caller) || !('roles' in caller)) return word;
+    const { roles: _roles, ...who } = caller;
+    return JSON.stringify(who);
+  } catch {
+    return null;
+  }
+}
+
 /** the runner's own parameter in an edge key — never anyone's to send */
 export const CACHE_KEY_PARAM = '__mosetta_rev';
 /** the platform's own parameters: never taken off an address, whatever a project lists */

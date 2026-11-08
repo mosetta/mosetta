@@ -25,6 +25,7 @@ import { STAGE_WIDTH, useScaledStage, useSeen } from './scaledStage';
 import { BlockPage } from './blockPage';
 import { catalogVersions } from './catalogVersions';
 import { PaletteToggle, usePalettesSwitch } from './palettesSwitch';
+import { PaletteOffers } from './apiView';
 import './distributions.css';
 
 const NO_ENTRIES: readonly ICatalogEntry[] = [];
@@ -290,6 +291,8 @@ function Distributions() {
           <DraftVersion palette={shown.namespace}
                         draft={draft} />
         ) : null}
+        {/* what the palette's server code offers the site: handlers and tools to install */}
+        {draft ? null : <PaletteOffers namespace={shown.namespace} />}
         <div className="distributions__wall"
              hidden={draft !== null}>
           {blocks.map((c) => (

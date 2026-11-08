@@ -6,14 +6,18 @@ import {
   BLOCK_HEADER,
   BLOCK_TOKEN,
   CALLER_TOKEN,
+  DESCRIBE_HEADER,
+  ENDPOINT_HEADER,
   IDENTITY_HEADER,
   JsonServerSerializer,
   parseBlock,
   parseCaller,
+  parseEndpoint,
   ServerActionToken,
   ServerSerializer,
 } from '../core/core';
-import type { IBlock, ICaller } from '../core/core';
+import type { IBlock, ICaller, IDescribedAction, IDescribedHandler, IEndpointCall, IModuleDescription } from '../core/core';
+import { jsonSchemaOf } from './jsonSchema';
 
 // re-export the DI essentials a coder needs — so a server module imports everything from
 // `@mosetta/server-action/server` (not the legacy @mosetta/di directly).
@@ -134,11 +138,123 @@ export function __createSyntheticServerActionToken<TIn extends {}, TOut>(serverA
   return new SingleDiToken<ServerAction<TIn, TOut>>(`${serverActionName}_server_action`);
 }
 
-export function DiServerAction<TIn extends {}, TOut>(serverActionToken: ServerActionToken<TIn, TOut>) {
+/**
+ * What an action says about itself where people and assistants pick it — the workbench's palette,
+ * an assistant's address (MCP) listing it as a tool. Said once, beside the action's name.
+ */
+export interface IServerActionAbout {
+  /** what it does, in a line a person or an assistant reads to pick it */
+  readonly description: string;
+  /**
+   * offered as a TOOL of the site's assistants: its editors may put it on an assistant's address,
+   * where it goes by this name (the action's own name when true). Who may call it is still its
+   * `authorize`: an assistant calls it as the person it signed in as.
+   */
+  readonly tool?: boolean | { readonly name?: string };
+  /** it only reads — an assistant may call it without asking the person first */
+  readonly readOnly?: boolean;
+}
+
+/** what a handler says about itself where its editors pick it */
+export interface IServerEndpointAbout {
+  readonly description: string;
+  /** the route it suggests for its address (`/feed.xml`) — its editors decide */
+  readonly route?: string;
+}
+
+const ACTION_ABOUT = Symbol.for('mosetta.server-action.about');
+const ENDPOINT_ABOUT = Symbol.for('mosetta.server-endpoint.about');
+
+interface IMarkedAction {
+  [ACTION_ABOUT]?: { readonly name: string; readonly about: IServerActionAbout | null };
+}
+
+interface IMarkedEndpoint {
+  [ENDPOINT_ABOUT]?: { readonly name: string; readonly about: IServerEndpointAbout | null };
+}
+
+export function DiServerAction<TIn extends {}, TOut>(serverActionToken: ServerActionToken<TIn, TOut>, about?: IServerActionAbout) {
   return function DiServerActionDecorator(target: Constructable<ServerAction<TIn, TOut>>) {
     const syntheticToken = __createSyntheticServerActionToken<TIn, TOut>(serverActionToken.actionName);
     DiService(syntheticToken)(target);
+    (target as unknown as IMarkedAction)[ACTION_ABOUT] = { name: serverActionToken.actionName, about: about ?? null };
   };
+}
+
+/** what a handler decides by and answers: the request whole, who calls, and which address it came to */
+export interface IServerEndpointCall {
+  readonly request: Request;
+  /** what the host vouches for about the caller — or null: nobody is vouched for */
+  readonly caller: ICaller | null;
+  /** the address the request came to, as the runner read it from the published site */
+  readonly endpoint: IEndpointCall;
+}
+
+/**
+ * A HANDLER: what answers at one of the site's ADDRESSES — a webhook, a feed, a hand-written
+ * protocol. Its editors point a route at it (the workbench's API), and the request comes to it
+ * whole: method, headers, the body unread. It answers with a Response of its own making — status,
+ * headers, a stream. Like an action, it says who may call it (`authorize`, explicitly): an address
+ * is public, and nothing in front of it decides for it.
+ */
+export abstract class ServerEndpoint {
+  /** `true` lets the request on (anybody); `false` refuses it — 401 when nobody is vouched for, 403 when somebody is */
+  abstract authorize(call: IServerEndpointCall): boolean | Promise<boolean>;
+
+  abstract handle(call: IServerEndpointCall): Promise<Response>;
+}
+
+/** the synthetic DI token a handler is found by */
+export function __createSyntheticServerEndpointToken(name: string) {
+  return new SingleDiToken<ServerEndpoint>(`${name}_server_endpoint`);
+}
+
+/** a handler of this module, by the name its addresses point at */
+export function DiServerEndpoint(name: string, about?: IServerEndpointAbout) {
+  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(name)) throw new Error(`a handler's name is a word: ${name}`);
+  return function DiServerEndpointDecorator(target: Constructable<ServerEndpoint>) {
+    DiService(__createSyntheticServerEndpointToken(name))(target);
+    (target as unknown as IMarkedEndpoint)[ENDPOINT_ABOUT] = { name, about: about ?? null };
+  };
+}
+
+/** the input schema an action declares — read off its prototype: describing never constructs it */
+function inputSchemaOf(target: unknown): Record<string, unknown> {
+  try {
+    const prototype = (target as { prototype?: { createSchema?: (b: ICreateSchema) => ZodType<unknown> } }).prototype;
+    const schema = prototype?.createSchema?.call(Object.create(prototype ?? null), { builder: z });
+    return jsonSchemaOf(schema as never);
+  } catch {
+    return {};
+  }
+}
+
+/** what a module offers: every action and handler it holds, in its author's words */
+export function describeServices(services: readonly unknown[]): IModuleDescription {
+  const actions: IDescribedAction[] = [];
+  const handlers: IDescribedHandler[] = [];
+  for (const service of services) {
+    const action = (service as IMarkedAction | null)?.[ACTION_ABOUT];
+    if (action) {
+      const tool = action.about?.tool;
+      actions.push({
+        name: action.name,
+        description: action.about?.description ?? '',
+        input: inputSchemaOf(service),
+        ...(tool ? { tool: typeof tool === 'object' && tool.name ? tool.name : action.name } : {}),
+        ...(action.about?.readOnly ? { readOnly: true } : {}),
+      });
+    }
+    const endpoint = (service as IMarkedEndpoint | null)?.[ENDPOINT_ABOUT];
+    if (endpoint) {
+      handlers.push({
+        name: endpoint.name,
+        description: endpoint.about?.description ?? '',
+        ...(endpoint.about?.route ? { route: endpoint.about.route } : {}),
+      });
+    }
+  }
+  return { actions, handlers };
 }
 
 export interface IServerSideDefinition {
@@ -172,40 +288,68 @@ function json(body: unknown, status: number): Response {
   });
 }
 
+/** a request's container: the module's services and what the host gives this request */
+function requestScope(services: readonly unknown[], request: Request, env: IServerActionIsolateEnv | undefined) {
+  const di = new DiContainer();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  di.registerServices(...(services as any[]));
+  // low-level isolate context (NON-secret provider origin). The framework does NOT register
+  // any writable content transport — only a TRUSTED module that includes one in its
+  // `services` has write access.
+  if (env?.PROVIDER_ORIGIN) {
+    di.registerValueOfToken(PROVIDER_ORIGIN_TOKEN, env.PROVIDER_ORIGIN);
+  }
+  // providers: ALWAYS registered (empty list by default) so the transport's injection
+  // never fails; the shape is validated — this is composition data
+  di.registerValueOfToken(PROVIDERS_TOKEN, parseStoreConnectors(env?.PROVIDERS, env as Record<string, unknown> | undefined));
+  di.registerValueOfToken(TILE_HOSTS_TOKEN, tileHostBasesOf(env?.TILE_HOSTS, env?.PROVIDER_ORIGIN));
+  // the caller: what the trust boundary vouches for, in its words (null — nobody)
+  const caller = parseCaller(request.headers.get(IDENTITY_HEADER));
+  di.registerValueOfToken(CALLER_TOKEN, caller);
+  // the calling block: what the host read from the page (null — none it could vouch for)
+  const block = parseBlock(request.headers.get(BLOCK_HEADER));
+  di.registerValueOfToken(BLOCK_TOKEN, block);
+  di.registerValueOfToken(SECRETS_TOKEN, secretsOf(env?.SECRETS));
+  di.registerValueOfToken(REQUEST_TOKEN, request);
+  return { di, caller, block };
+}
+
+/** a request that came to one of the site's addresses: its handler answers it whole */
+async function serveEndpoint(services: readonly unknown[], request: Request, env: IServerActionIsolateEnv | undefined, endpoint: IEndpointCall): Promise<Response> {
+  const { di, caller } = requestScope(services, request, env);
+  let handler: ServerEndpoint;
+  try {
+    handler = di.getByToken(__createSyntheticServerEndpointToken(endpoint.handler));
+  } catch {
+    return json({ error: { code: 'SERVER_ENDPOINT_NOT_FOUND', handler: endpoint.handler } }, 404);
+  }
+  const call: IServerEndpointCall = { request, caller, endpoint };
+  if (!(await handler.authorize(call))) {
+    return caller
+      ? json({ error: { code: 'SERVER_ENDPOINT_FORBIDDEN', handler: endpoint.handler } }, 403)
+      : json({ error: { code: 'SERVER_ENDPOINT_UNAUTHORIZED', handler: endpoint.handler } }, 401);
+  }
+  return handler.handle(call);
+}
+
 // The WHOLE execution aspect lives HERE and bundles INTO the monolith: fresh DI per
 // request → resolve the action by its synthetic token → parse input (serializer) → Zod-validate →
 // run → serialize. One copy of di per isolate; the coder updates the framework lib (and zod) on
 // their own release cycle — the glue is pure transport. Errors map to 4xx/5xx JSON.
-// Protocol: POST /api/server-action/<full-id>/<actionName>.
+// Protocol: POST /api/server-action/<full-id>/<actionName>; a request the runner marks as come to
+// one of the site's addresses (ENDPOINT_HEADER) goes to the handler it names; the runner's question
+// what the module offers (DESCRIBE_HEADER) is answered with its actions and handlers.
 export function defineServerSide({ services }: IServerSideDefinition): IServerSide {
   return {
     services,
     async fetch(request: Request, env?: IServerActionIsolateEnv): Promise<Response> {
       try {
+        if (request.headers.get(DESCRIBE_HEADER) === '1') return json(describeServices(services), 200);
+        const endpoint = parseEndpoint(request.headers.get(ENDPOINT_HEADER));
+        if (endpoint) return await serveEndpoint(services, request, env, endpoint);
+
         const actionName = new URL(request.url).pathname.split('/').filter(Boolean).pop() ?? '';
-
-        const di = new DiContainer();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        di.registerServices(...(services as any[]));
-
-        // low-level isolate context (NON-secret provider origin). The framework does NOT register
-        // any writable content transport — only a TRUSTED module that includes one in its
-        // `services` has write access.
-        if (env?.PROVIDER_ORIGIN) {
-          di.registerValueOfToken(PROVIDER_ORIGIN_TOKEN, env.PROVIDER_ORIGIN);
-        }
-        // providers: ALWAYS registered (empty list by default) so the transport's injection
-        // never fails; the shape is validated — this is composition data
-        di.registerValueOfToken(PROVIDERS_TOKEN, parseStoreConnectors(env?.PROVIDERS, env as Record<string, unknown> | undefined));
-        di.registerValueOfToken(TILE_HOSTS_TOKEN, tileHostBasesOf(env?.TILE_HOSTS, env?.PROVIDER_ORIGIN));
-        // the caller: what the trust boundary vouches for, in its words (null — nobody)
-        const caller = parseCaller(request.headers.get(IDENTITY_HEADER));
-        di.registerValueOfToken(CALLER_TOKEN, caller);
-        // the calling block: what the host read from the page (null — none it could vouch for)
-        const block = parseBlock(request.headers.get(BLOCK_HEADER));
-        di.registerValueOfToken(BLOCK_TOKEN, block);
-        di.registerValueOfToken(SECRETS_TOKEN, secretsOf(env?.SECRETS));
-        di.registerValueOfToken(REQUEST_TOKEN, request);
+        const { di, caller, block } = requestScope(services, request, env);
 
         let action: AnyAction;
         try {
@@ -247,4 +391,5 @@ export function defineServerSide({ services }: IServerSideDefinition): IServerSi
 }
 
 export { BLOCK_TOKEN, CALLER_TOKEN, IDENTITY_HEADER, parseCaller } from '../core/core';
-export type { IBlock, ICaller } from '../core/core';
+export type { IBlock, ICaller, IDescribedAction, IDescribedHandler, IEndpointCall, IModuleDescription } from '../core/core';
+export { jsonSchemaOf } from './jsonSchema';
