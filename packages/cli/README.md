@@ -8,6 +8,9 @@ mosetta build [--root <dir>] [--out <dir>] [--no-typecheck] [--released <descrip
 mosetta push  [--root <dir>] [--target <name>] [--dry-run] [--draft]
 mosetta login [--target <name> | --cabinet <origin>]
 mosetta mcp   [--cabinet <origin> | --target <name>] [--api <origin>]
+mosetta secret put <NAME> [--site <address>] [--tile <name> | --scope <path>] [--setting] < file
+mosetta secret list [--site <address>]
+mosetta secret remove <NAME> [--site <address>] [--tile <name> | --scope <path>]
 mosetta version <patch|minor|major> [--package <brand|name>]
 ```
 
@@ -34,6 +37,13 @@ mosetta version <patch|minor|major> [--package <brand|name>]
 
   `--cabinet <origin>` picks another installation (its API is `api.<that host>` unless `--api` says
   otherwise).
+
+- `secret` sets a site's secrets and settings as its Secrets tab does, for a site you own. The value
+  comes from standard input — `< file`, a pipe — and never from an argument, so it is in no shell
+  history and no process list. A secret is sealed on the way in and never shown again; `--setting`
+  keeps a plain setting, shown as it is. It goes to the site's own tiles, to one of them with
+  `--tile`, or to the scope `--scope` names (`/` — every palette). The site is `--site`, else the
+  brand of `mosetta.json`.
 
 A site is a folder with `mosetta.json` (its brand and the tile palettes it uses), `tiles/` and
 `pages/`.

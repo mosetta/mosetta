@@ -24,7 +24,9 @@ project's own secrets, as any project on the platform reads a database of its ow
 | `REGISTRY_ACCOUNT` | setting, `/cabinet/projects` | the Cloudflare account's id |
 | `REGISTRY_DATABASE` | setting, `/cabinet/projects` | the registry's database id |
 
-Without them the list of sites is the one the Worker answers.
+Without them the list of sites is the one the Worker answers. They are set on the site's Secrets tab,
+or from the command line without reading the value — `mosetta secret put REGISTRY_TOKEN --site cabinet
+--tile projects < file` (a setting: `--setting`).
 
 `pages/` holds the pages of the cabinet as it was before it became a site (its own host); they are the
 source `compose.mjs` takes routes and head words from.

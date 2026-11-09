@@ -7,6 +7,7 @@ import { raiseVersion } from '../src/version.mjs';
 import { forget, login, publishTargetOf, tokenFor } from '../src/login.mjs';
 import { apiOfCabinet, bridgeMcp } from '../src/mcp.mjs';
 import { push } from '../src/push.mjs';
+import { secretArgsOf, secretCommand, secretLinesOf } from '../src/secrets.mjs';
 import { runTypecheck } from '../src/typecheck.mjs';
 import { NodeFileSystem } from '../src/host/nodeFileSystem.mjs';
 import { frameworkFileOf } from '../src/scanner.mjs';
@@ -137,6 +138,20 @@ switch (cmd) {
     const cabinet = new URL(where.cabinet).origin;
     const api = (opt('--api', undefined) ?? where.api ?? apiOfCabinet(cabinet)).replace(/\/+$/, '');
     await bridgeMcp({ api, token: () => tokenFor(cabinet)?.token ?? null, signIn: `mosetta login --cabinet ${cabinet}` });
+    break;
+  }
+  case 'secret': {
+    // a site's secrets and settings from here, as its Secrets tab sets them: the value from standard
+    // input (`< file`), never an argument; who sets is the token `mosetta login` kept — the site's
+    // owner only
+    try {
+      const { sub, name, site, tile, scope, setting } = secretArgsOf(args);
+      const done = await secretCommand(root, { sub, name, site, tile, scope, setting: Boolean(setting), target: opt('--target', 'default'), cabinet: opt('--cabinet', undefined) });
+      for (const line of secretLinesOf(done)) sectionLog('secret')(line);
+    } catch (e) {
+      sectionLog('cli')(e.message);
+      process.exitCode = 1;
+    }
     break;
   }
   case 'version':
