@@ -22,7 +22,10 @@
   // and the platform's shared Worker, which serves the landing behind the front door like any site
   "services": [
     { "binding": "PLATFORM", "service": "mosetta-platform" },
-    { "binding": "ONBOARDING", "service": "mosetta-platform", "entrypoint": "Onboarding" }
+    { "binding": "ONBOARDING", "service": "mosetta-platform", "entrypoint": "Onboarding" },
+    // the cabinet's pages are the platform's own site `cabinet` (frontDoor.ts, serveSiteFront): a call
+    // of its actions goes with the person this Worker vouches for (platformWorker.ts, Vouched)
+    { "binding": "PLATFORM_VOUCHED", "service": "mosetta-platform", "entrypoint": "Vouched" }
   ],
   // the platform's project registry (@mosetta/tenancy): people, projects, memberships. The
   // schema is the package's plain SQL migrations — `wrangler d1 migrations apply mosetta-platform
@@ -45,6 +48,8 @@
     // the front door: the apex shows the landing site
     "FRONT_HOST": "mosetta.org",
     "LANDING_SITE": "landing.mosetta.app",
+    // the cabinet's pages: the platform's own site (its endpoints stay this Worker's)
+    "CABINET_SITE": "cabinet.mosetta.app",
     // the GitHub App `mosetta` (ADR-0079): on only once its client secret is set (GITHUB_APP_CLIENT_SECRET)
     "GITHUB_APP_SLUG": "mosetta",
     "GITHUB_APP_CLIENT_ID": "Iv23liH38NBNB8SyAJeN",
@@ -82,7 +87,10 @@
       "services": [
         { "binding": "PLATFORM", "service": "mosetta-platform-stage" },
         // the interview before a site moves in: the platform's model, browser and speech (onboardingEntrypoint.ts)
-        { "binding": "ONBOARDING", "service": "mosetta-platform-stage", "entrypoint": "Onboarding" }
+        { "binding": "ONBOARDING", "service": "mosetta-platform-stage", "entrypoint": "Onboarding" },
+        // the cabinet's pages are the platform's own site `cabinet` (frontDoor.ts, serveSiteFront): a
+        // call of its actions goes with the person this Worker vouches for (platformWorker.ts, Vouched)
+        { "binding": "PLATFORM_VOUCHED", "service": "mosetta-platform-stage", "entrypoint": "Vouched" }
       ],
       "worker_loaders": [
         { "binding": "LOADER" }
@@ -104,6 +112,8 @@
         "GITHUB_APP_CLIENT_ID": "Iv23liH38NBNB8SyAJeN",
         "FRONT_HOST": "mosetta.dev",
         "LANDING_SITE": "landing.mosetta.dev",
+        // the cabinet's pages: the platform's own site (its endpoints stay this Worker's)
+        "CABINET_SITE": "cabinet.mosetta.dev",
         "EDIT_PAGES": "/workbench",
         "AUTH_ORIGIN": "https://auth.mosetta.dev",
         "EDITORS": "stage-tester",

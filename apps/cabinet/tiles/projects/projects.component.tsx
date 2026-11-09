@@ -16,8 +16,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { defineComponentSide, Link } from '@mosetta/react';
+import { useServerAction } from '@mosetta/react/server-action';
 import { API, ICONS, PROBLEMS, settingsPath, SignIn, SiteFace, STATUS_LABEL, TopBar, useAccount } from './cabinet';
 import type { IAccount, IProject } from './cabinet';
+import { mySitesToken } from './projectsCommon';
 import './projects.styles.css';
 
 function Loading() {
@@ -259,6 +261,17 @@ export default defineComponentSide<Record<string, never>>({
   Component() {
     const { load, auth, setAccount } = useAccount();
     const account = load.state === 'ready' ? load.account : null;
+    // the sites themselves come from the site's own code reading the registry (projects.server.ts);
+    // the account's list stands in where that cannot answer, and from the first change on — a site
+    // created or removed is the account's word, the newest one
+    const fromCode = useServerAction({ token: mySitesToken, input: {} });
+    const [changed, setChanged] = useState(false);
+    const onAccount = useCallback((next: IAccount) => {
+      setChanged(true);
+      setAccount(next);
+    }, [setAccount]);
+    const read = !changed && fromCode.isSuccess() && fromCode.serverData.ok ? fromCode.serverData : null;
+    const sites = read?.sites ?? account?.projects ?? [];
     // the landing's way in to moving a site: its steps, after the sign-in that brought the person here
     useEffect(() => {
       if (new URLSearchParams(window.location.search).has('onboarding')) window.location.replace('/start');
@@ -288,14 +301,16 @@ export default defineComponentSide<Record<string, never>>({
                 </p>
               ) : null}
               {load.state === 'loading' && <Loading />}
-              {account && (account.projects.length || account.limit > account.owned
+              {account && (sites.length || account.limit > account.owned
                 ? (
-                  <div className="cab-grid">
+                  <div className="cab-grid"
+                       data-sites-from={read ? 'code' : 'account'}
+                       data-sites-took={read ? read.tookMs : undefined}>
                     <NewSite account={account}
-                             onCreated={setAccount} />
-                    {account.projects.map((site) => <SiteCard key={site.id}
-                                                              site={site}
-                                                              onAccount={setAccount} />)}
+                             onCreated={onAccount} />
+                    {sites.map((site) => <SiteCard key={site.id}
+                                                   site={site}
+                                                   onAccount={onAccount} />)}
                   </div>
                 )
                 : <p className="cab-quiet">No sites yet.</p>)}

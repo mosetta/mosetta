@@ -1,16 +1,30 @@
 # mosetta cabinet
 
-The platform's own tenant: a mosetta application on `mosetta.org` that shows a signed-in person
-their projects and creates new ones. Both are answered by the Worker itself
-(`/__mosetta__/projects`), not by tile code: the project registry and the shared bucket stay
-with the Worker, and no session token reaches a factory line. A new project is a registry record and
-a copy of the template project's content; nothing is deployed for it.
+The platform's own cabinet: a signed-in person's sites, a new one, a site's settings, access tokens
+and the CLI's sign-in. It is two things:
 
-- `pages/home` — `/`: the projects block (client-rendered: it needs the browser's session).
-- `pages/workbench` — `/workbench`: the cabinet's own editing workbench (dogfood).
-- `tiles/projects` — the block: the new-project form (shown while the person's limit allows),
-  cards with the doors to the site and its editor, and the rewrite rules for a client's domain.
+- **The site `cabinet`** — a site of the platform's own (`cabinet.mosetta.app`), made like any site:
+  its pages are blocks of this palette (`cabinet`, `tiles/…`), edited in its own workbench
+  (`cabinet.mosetta.app/workbench`). `tools/cabinet/compose.mjs` lays the pages out; the palette is
+  released with `mosetta push --root apps/cabinet`.
+- **The cabinet's Worker** (`platform.mosetta.org`) in front of it: the cabinet's endpoints — the
+  person's projects (`/__mosetta__/projects`), tokens, the CLI's and GitHub's sign-in, the interview —
+  stay the Worker's, under the platform domain's session; every other address is the site's. A call of
+  the site's actions goes with the person the Worker vouches for: the platform gives the site a key of
+  its own for them, never the platform's session.
 
-Deploying is the same as for any project (`build`, `deploy --content`, `wrangler deploy`); its
-stores are folders `cabinet/` of the platform buckets. Creating projects needs the registry
-database bound and the `PLATFORM_PROVIDERS` secret set (see `wrangler.jsonc`).
+## Server code
+
+`tiles/projects/projects.server.ts` — the person's sites, read from the platform's registry with the
+project's own secrets, as any project on the platform reads a database of its own:
+
+| Name | Where | What |
+|---|---|---|
+| `REGISTRY_TOKEN` | secret, `/cabinet/projects` | a Cloudflare API token that reads D1 |
+| `REGISTRY_ACCOUNT` | setting, `/cabinet/projects` | the Cloudflare account's id |
+| `REGISTRY_DATABASE` | setting, `/cabinet/projects` | the registry's database id |
+
+Without them the list of sites is the one the Worker answers.
+
+`pages/` holds the pages of the cabinet as it was before it became a site (its own host); they are the
+source `compose.mjs` takes routes and head words from.

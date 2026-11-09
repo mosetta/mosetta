@@ -1,21 +1,17 @@
 {
-  "brand": "mosetta",
+  "brand": "cabinet",
   "type": "library",
-  "libraries": [
-    "@mosetta/ui-kit-react",
-    "@mosetta/editor"
-  ],
-  "internal": true,
+  "libraries": [],
   "publish": {
     "default": {
       "cabinet": "https://mosetta.org",
       "api": "https://api.mosetta.org",
-      "target": "cabinet"
+      "target": "palettes/cabinet"
     },
     "stage": {
       "cabinet": "https://mosetta.dev",
       "api": "https://api.mosetta.dev",
-      "target": "cabinet"
+      "target": "palettes/cabinet"
     }
   }
 }
