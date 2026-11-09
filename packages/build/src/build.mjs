@@ -12,6 +12,7 @@ import { INERT_BUILD_CONFIG } from './buildConfig.mjs';
 import { formatBytes } from './format.mjs';
 import { mtimeStamp } from './artifactCache.mjs';
 import { describeSettings, SETTINGS_SUFFIX } from './settings.mjs';
+import { DocIndex, renderPaletteDocs, renderTileDocs, tileDocHref, tileDocModule } from './docs.mjs';
 
 // entry barrel `.`: exposes the build itself and the size formatter for the host's report
 export { formatBytes };
@@ -186,6 +187,23 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   const sharedCssArtifacts = new Map(); // cssFull -> {file, specifier, version}
   const entityDescriptors = []; // descriptors of PACKAGE entities (deps + css) for the aggregate
 
+  // a BLOCK'S PAGE: the doc comments of its sides (docs.mjs) — read for every component side
+  // before the loop, so one block's page may link to another's knowing it is there; every side
+  // file is watched, documented or not
+  const tileDocs = new Map(); // full -> the tile's doc module
+  const fullOfDoc = new Map(); // a doc module's address -> full
+  const docIndex = new DocIndex();
+  for (const m of mods.filter((x) => x.type === 'component')) {
+    const { module: docModule, files } = tileDocModule(fileSystem, path.dirname(m.file), { brand: m.namespace, name: m.name });
+    for (const f of files) watchFiles.add(f);
+    if (!docModule) continue;
+    tileDocs.set(fullTileName(m), docModule);
+    fullOfDoc.set(docModule.address, fullTileName(m));
+    docIndex.add(docModule);
+  }
+  const docFileOf = (full) => `${full}.doc.md`;
+  const docHref = tileDocHref(docIndex, (module) => `${fullOfDoc.get(module.address)}/${docFileOf(fullOfDoc.get(module.address))}`);
+
   const moduleResults = [];
   let skippedSettings = 0;
   for (const m of mods) {
@@ -228,6 +246,13 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
         } else {
           skippedSettings++;
         }
+      }
+      // its PAGE: what its sides say of it in doc comments, as Markdown beside it — `<id>.doc.md`,
+      // named by the descriptor's `doc`; the settings schema, when read, closes it as a table
+      const docModule = tileDocs.get(r.full);
+      if (docModule) {
+        r.descriptor.doc = docFileOf(r.full);
+        out.set(`${PUB}/modules/${r.full}/${r.descriptor.doc}`, renderTileDocs(docModule, { schema: r.descriptor.settings ?? null, href: docHref(docModule) }));
       }
     }
     out.set(`${PUB}/modules/${r.full}/${r.full}.json`, JSON.stringify(r.descriptor, null, 2));
@@ -364,6 +389,17 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
       out.set(`${PUB}/modules/${fullTileName({ namespace: r.namespace, type: 'distribution', name: r.namespace, version: r.version })}/${name}`, bytes);
       return name;
     });
+    // the palette's own page (`doc.md`, named by `doc`): its title and description, its blocks with
+    // a line on each — the block's page's first sentence, else its schema's — and a link to every
+    // block's page
+    const blocks = moduleResults
+      .filter((x) => x.descriptor.reference.namespace === r.namespace && x.descriptor.reference.type === 'component' && !x.descriptor.internal)
+      .map((x) => ({ full: x.full, name: x.descriptor.reference.name, title: tileDocs.get(x.full)?.title ?? x.descriptor.reference.name, summary: tileDocs.get(x.full)?.summary || x.descriptor.settings?.description || '' }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    if (blocks.length) {
+      descriptor.doc = 'doc.md';
+      out.set(`${PUB}/modules/${descriptor.id}/${descriptor.doc}`, renderPaletteDocs({ title: descriptor.title, description: descriptor.description ?? '', version: r.version }, blocks, (b) => (tileDocs.has(b.full) ? `../${b.full}/${docFileOf(b.full)}` : null)));
+    }
     out.set(`${PUB}/modules/${descriptor.id}/${descriptor.id}.json`, JSON.stringify(descriptor, null, 2));
     entityDescriptors.push(descriptor);
   }

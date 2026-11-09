@@ -125,8 +125,9 @@ export class CatalogService {
       .filter((d) => wanted.has(d.reference.type))
       .map((d) => {
         const iconUrl = this.fileUrl(d, (d as { icon?: unknown }).icon);
+        const docUrl = this.fileUrl(d, (d as { doc?: unknown }).doc);
         const base = this.baseOf(d);
-        return { ...d, hasEditor: editors.has(facetKey(d)), ...(iconUrl ? { iconUrl } : {}), ...(base ? { base } : {}) };
+        return { ...d, hasEditor: editors.has(facetKey(d)), ...(iconUrl ? { iconUrl } : {}), ...(docUrl ? { docUrl } : {}), ...(base ? { base } : {}) };
       });
   }
 

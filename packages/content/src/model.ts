@@ -270,6 +270,8 @@ export interface ICatalogEntry extends IModuleDescriptor {
   readonly hasEditor: boolean;
   /** the block's icon (`<name>.icon.svg` beside its module), where it can be fetched; absent — none */
   readonly iconUrl?: string;
+  /** the block's page (what its sides say of it in doc comments, as Markdown), where it can be fetched; absent — none */
+  readonly docUrl?: string;
   /**
    * Where the block's tile host keeps its public tiles, for a block of a host other than the
    * site's primary (a project's tile palette) — what its code is loaded from; absent — the primary's.

@@ -66,6 +66,30 @@ describe('distributions in the catalog', () => {
     expect(logged.some((line) => /settings schema/.test(line)), 'nothing to say when they were read').toBe(false);
   }, 120_000);
 
+  it('a block\'s page ships beside it from the doc comments of its sides, named by `doc`; the palette has a page of its blocks', async () => {
+    const heading = catalog.find((d) => d.id === HEADING);
+    expect(heading.doc).toBe(`${HEADING}.doc.md`);
+    const page = String(state.fs.get(`public/modules/${HEADING}/${heading.doc}`));
+    expect(page.startsWith('# Heading\n\nOne line of words at one of four levels')).toBe(true);
+    expect(page).toContain('<a id="restyling" name="restyling"></a>\n## Restyling\n');
+    expect(page).toContain('## Pitfall: One title per page\n');
+    expect(page, 'no settings table where the host read no schema').not.toContain('## Settings');
+    const described = await build(root, { ...nodeBinding, evaluate: evaluateModule, log: () => {} });
+    const withSettings = String(described.fs.get(`public/modules/${HEADING}/${heading.doc}`));
+    expect(withSettings).toContain('## Settings\n\nA heading: one line of words at one of four levels\n\n| setting | type | what it is |\n|---|---|---|\n| `text` | string, may be a translation reference | ');
+    expect(withSettings).toContain('| `level` | one of `1`, `2`, `3`, `4` | ');
+    const text = catalog.find((d) => d.reference.namespace === 'mosetta-ui' && d.reference.name === 'text' && d.reference.type === 'component');
+    expect(text.doc, 'a block whose sides say nothing has no page').toBeUndefined();
+
+    const ui = catalog.find((d) => d.id === `_ns_mosetta-ui_t_distribution_n_mosetta-ui_v_${KIT_VERSION.replace(/\./g, '_')}`);
+    expect(ui.doc).toBe('doc.md');
+    const palette = String(described.fs.get(`public/modules/${ui.id}/doc.md`));
+    expect(palette.startsWith(`# UI kit\n\nVersion ${KIT_VERSION}.\n\n`)).toBe(true);
+    expect(palette).toContain(`| [heading](../${HEADING}/${HEADING}.doc.md) | One line of words at one of four levels: 1 is the page's title (one per page), 2 a section, 3 and 4 smaller parts. |`);
+    expect(palette, 'an undocumented block is listed by its schema\'s line, without a link').toMatch(/\| `text` \| [^|]+ \|/);
+    expect(String(state.fs.get(`public/modules/${ui.id}/doc.md`)), 'where no schema was read, the line is empty').toContain('| `text` |  |');
+  }, 120_000);
+
   it('a repository field becomes a link to the package\'s folder', () => {
     expect(sourceLinkOf({ type: 'git', url: 'git+https://github.com/o/r.git', directory: 'packages/kit/' })).toBe('https://github.com/o/r/tree/HEAD/packages/kit');
     expect(sourceLinkOf('git@github.com:o/r.git')).toBe('https://github.com/o/r');
