@@ -1,5 +1,5 @@
 import type { IBlueprintNodeDoc, IPageAction, IPageDoc, IPrefabField } from './model';
-import { findNodeDoc, insertChildInDoc, moveNodeInDoc, recordAction, removeNodeFromDoc } from './editing';
+import { findNodeDoc, insertChildInDoc, moveNodeInDoc, recordAction, removeNodeFromDoc, setNodeSsrInDoc } from './editing';
 
 /**
  * A change an assistant asked for that cannot be made as asked — said back to it as the tool's
@@ -487,6 +487,17 @@ export function applyEdits(stored: IPageDoc, rawOps: unknown, kind: 'pages' | 'p
         done.push(`fields ${fields.map((f) => `${f.node}.${f.setting}`).join(', ') || 'none'}`);
         break;
       }
+      case 'ssr': {
+        // whether the server renders — the editor's "server render" box: on the page's root it
+        // decides for the page (its words in its HTML, for search engines and links to a part of
+        // it), false on a block leaves its branch to the browser; null — the block says nothing
+        const node = raw.node === undefined ? page : nodeOf(page, raw.node, at);
+        if (raw.value !== true && raw.value !== false && raw.value !== null) throw new McpToolError(`${at}: value — true, false, or null (the block says nothing)`);
+        page = setNodeSsrInDoc(page, node.id, raw.value === null ? undefined : raw.value);
+        action = { type: 'ssr', nodeId: node.id };
+        done.push(`ssr ${node.id} ${String(raw.value)}`);
+        break;
+      }
       case 'route': {
         if (kind === 'prefabs') throw new McpToolError(`${at}: a prefab has no route — it is placed on pages`);
         if (typeof raw.pattern !== 'string' || !/^\/[^\s#]*$/.test(raw.pattern)) throw new McpToolError(`${at}: pattern — a route starting with /`);
@@ -496,7 +507,7 @@ export function applyEdits(stored: IPageDoc, rawOps: unknown, kind: 'pages' | 'p
         break;
       }
       default:
-        throw new McpToolError(`${at}: op is one of set, unset, insert, remove, move, reference, meta, route, fields`);
+        throw new McpToolError(`${at}: op is one of set, unset, insert, remove, move, reference, upgrade, meta, route, ssr, fields`);
     }
     first ??= action;
   });

@@ -307,6 +307,7 @@ const EDIT_WORDS = [
   '{"op":"reference","node":id,"reference":fullId} — the block takes another version of its tile, its settings kept;',
   '{"op":"upgrade","palette":name,"version":"x.y.z"} — every block of that palette on the page takes that version at once;',
   '{"op":"meta","meta":{title?, description?, image?, icon?, date?, category?, noindex?}} — null removes a field; {"op":"route","pattern":"/path"};',
+  '{"op":"ssr","node"?:id,"value":true|false|null} — whether the server renders: on the page\'s root (no node) true puts the page\'s words in its HTML, for search engines and for links to a part of it (a new page starts with it); false on a block leaves its branch to the browser; null — the block says nothing;',
   '{"op":"fields","fields":[{node, setting, label?}]} — a prefab\'s open fields, all of them.',
   '`seq` is the one last read; the edit is refused when somebody saved after it.',
 ].join(' ');
