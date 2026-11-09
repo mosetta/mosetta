@@ -79,15 +79,18 @@ describe('distributions in the catalog', () => {
     expect(withSettings).toContain('## Settings\n\nA heading: one line of words at one of four levels\n\n| setting | type | what it is |\n|---|---|---|\n| `text` | string, may be a translation reference | ');
     expect(withSettings).toContain('| `level` | one of `1`, `2`, `3`, `4` | ');
     const text = catalog.find((d) => d.reference.namespace === 'mosetta-ui' && d.reference.name === 'text' && d.reference.type === 'component');
-    expect(text.doc, 'a block whose sides say nothing has no page').toBeUndefined();
+    expect(text.doc, 'every block of the kit documents itself').toBe(`${text.id}.doc.md`);
+    const hello = catalog.find((d) => d.reference.namespace === 'renderfx' && d.reference.name === 'hello' && d.reference.type === 'component');
+    expect(hello.doc, 'a block whose sides say nothing has no page').toBeUndefined();
 
     const ui = catalog.find((d) => d.id === `_ns_mosetta-ui_t_distribution_n_mosetta-ui_v_${KIT_VERSION.replace(/\./g, '_')}`);
     expect(ui.doc).toBe('doc.md');
     const palette = String(described.fs.get(`public/modules/${ui.id}/doc.md`));
     expect(palette.startsWith(`# UI kit\n\nVersion ${KIT_VERSION}.\n\n`)).toBe(true);
     expect(palette).toContain(`| [heading](../${HEADING}/${HEADING}.doc.md) | One line of words at one of four levels: 1 is the page's title (one per page), 2 a section, 3 and 4 smaller parts. |`);
-    expect(palette, 'an undocumented block is listed by its schema\'s line, without a link').toMatch(/\| `text` \| [^|]+ \|/);
-    expect(String(state.fs.get(`public/modules/${ui.id}/doc.md`)), 'where no schema was read, the line is empty').toContain('| `text` |  |');
+    expect(palette, 'every block of the kit links to its page').toContain(`| [text](../${text.id}/${text.id}.doc.md) | `);
+    // an undocumented block, listed by its schema's line without a link, is the unit tests' (build/docs.test.ts)
+    expect(String(state.fs.get(`public/modules/${ui.id}/doc.md`)), 'where no schema was read, the line is the page\'s own').toMatch(/\| \[text\]\([^)]+\) \| \S/);
   }, 120_000);
 
   it('a repository field becomes a link to the package\'s folder', () => {
