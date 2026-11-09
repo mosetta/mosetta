@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import {
   DocIndex, moduleIdOf, renderLinks, renderModule, renderPackageDocs, scanDocModules, sectionIdOf, slugOf, tileDocModule,
 } from '../../packages/build/src/docs.mjs';
-import { markdownToHtml } from './markdown.mjs';
+import { inline, markdownToHtml } from './markdown.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -159,7 +159,7 @@ function siteMarkdown() {
 function siteHtml(markdown) {
   const body = markdownToHtml(markdown)
     .replace(/<h4 id="([^"]+)">(How to|Example|Pitfall): /g, (m, id, kind) => `<h4 id="${id}"><span class="kind kind-${kind.toLowerCase().replace(/\s/g, '')}">${kind}</span> `);
-  const nav = documented.map((p) => `<li><a href="#${slugOf(p.name)}">${p.name}</a><ul>${p.modules.map((m) => `<li><a href="#${siteId(m, null)}">${m.title}</a>${m.sections.length ? `<ul>${m.sections.map((s) => `<li class="s-${s.kind}"><a href="#${siteId(m, s)}">${s.title}</a></li>`).join('')}</ul>` : ''}</li>`).join('')}</ul></li>`).join('');
+  const nav = documented.map((p) => `<li><a href="#${slugOf(p.name)}">${p.name}</a><ul>${p.modules.map((m) => `<li><a href="#${siteId(m, null)}">${inline(m.title)}</a>${m.sections.length ? `<ul>${m.sections.map((s) => `<li class="s-${s.kind}"><a href="#${siteId(m, s)}">${inline(s.title)}</a></li>`).join('')}</ul>` : ''}</li>`).join('')}</ul></li>`).join('');
   return `<!doctype html>
 <html lang="en">
 <head>

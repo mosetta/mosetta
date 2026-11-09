@@ -17,6 +17,80 @@
 // - an OVERLAY (a draft build laid over a tile host for one look, ADR-0076) is taken over the merge:
 //   its entities of the brands its host owns replace those under the same id and join the rest —
 //   with their integrity, like any host's but the primary's.
+
+/**
+ * @doc Tile hosts, merged
+ *
+ * Where a site's tiles come from, as one list. A site's tiles may lie with several TILE HOSTS —
+ * the platform's (the primary, always first), a project's own palettes, another vendor's — each
+ * publishing a descriptor of what it holds. `mergeTileHosts(parts)` folds the descriptors into
+ * one, so a page never says where its tiles lie: the merged descriptor does, by id. Conflicts
+ * are decided here, once, never in the browser, and whatever is left out is said in `warnings`.
+ *
+ * A part (`ITileHostDescriptors`) is a host's `key` with its `public` and `private` entities
+ * (`ITileDescriptorLike`: an `id`, a `reference.type`, an `integrity`), or an overlay (`over`).
+ * The result (`IMergedTileHosts`) has both sides merged (`IMergedDescriptors`: the `entities`,
+ * each once, and `tileHostOf`, id → the key it is read from) and the warnings. `brandOfId(id)`
+ * reads the brand — the namespace — off a tile's id
+ * ({@link models/commonModels|tile references and nodes}).
+ */
+
+/**
+ * @topic Who owns a brand
+ *
+ * A brand (a namespace: `acme` in `_ns_acme_t_…`) belongs to one host — the first in order that
+ * has anything of it, over both its sides. Tiles of that brand are read from that host only; a
+ * later host's tiles of it are left out, with a warning naming the owner. The `package`
+ * namespace is the exception — shared libraries, one id of which is one set of bytes — and may
+ * sit with several hosts: the first that has an id is read from, and another host's copy with
+ * other bytes under the same id is said, the first still standing.
+ */
+
+/**
+ * @topic Integrity
+ *
+ * The primary host is trusted as it is. A tile of any other host is taken only with its
+ * `integrity` — `sha256-…`, `sha384-…` or `sha512-…` of its artifact's bytes — which whoever
+ * loads the tile from there checks the bytes against; one without is left out and said. A
+ * palette's own descriptor (`distribution`) and a prefab (`prefab`) name no artifact and need
+ * none. Every entity taken from a host other than the primary carries that host's key as
+ * `provider`.
+ */
+
+/**
+ * @topic Overlays
+ *
+ * A part with `over` is laid over the host it names, after the merge: a build not yet released,
+ * shown in place of the released one for one look. Its entities of the brands that host owns
+ * (and `package` ones) replace what sits under the same id and join the rest; an entity of a
+ * brand the host does not own, or one without integrity, is left out and said. What is taken
+ * carries the overlay's key as `provider`.
+ */
+
+/**
+ * @example Two hosts and an overlay
+ *
+ * ```ts
+ * import { mergeTileHosts } from '@mosetta/core';
+ *
+ * const merged = mergeTileHosts([
+ *   { key: 'platform', public: [{ id: '_ns_mosetta-ui_t_component_n_heading_v_0_0_27' }], private: [] },
+ *   { key: 'acme-site', public: [
+ *     { id: '_ns_acme_t_component_n_hero_v_0_0_1', integrity: 'sha384-…' },
+ *     { id: '_ns_acme_t_component_n_promo_v_0_0_1' },                                 // no integrity
+ *     { id: '_ns_mosetta-ui_t_component_n_heading_v_0_0_27', integrity: 'sha384-…' }, // not its brand
+ *   ], private: [] },
+ *   { key: 'acme-draft', over: 'acme-site', public: [{ id: '_ns_acme_t_component_n_hero_v_0_0_2', integrity: 'sha384-…' }], private: [] },
+ * ]);
+ *
+ * merged.public.entities.map((e) => e.id);
+ * // the heading (from platform), hero 0.0.1 (provider 'acme-site'), hero 0.0.2 (provider 'acme-draft')
+ * merged.warnings;
+ * // ['acme-site: _ns_acme_t_component_n_promo_v_0_0_1 names no integrity — not taken',
+ * //  'acme-site: mosetta-ui belongs to platform — its entities of mosetta-ui are not taken']
+ * ```
+ */
+
 /** what the merge reads of a tile descriptor — the factory's and the editor's carry more */
 export interface ITileDescriptorLike {
   readonly id: string;

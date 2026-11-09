@@ -10,6 +10,132 @@ import type { TStyles, TStyleState } from '@mosetta/core';
 
 export { z };
 
+/**
+ * @doc Settings schemas
+ *
+ * A block's settings, described once as a zod schema beside the block and turned by the build
+ * into the JSON Schema of the block's catalog entry. The schema lives in `<name>.settings.ts`,
+ * exporting `settings`, and is checked against the block's own settings type when it compiles,
+ * so the two cannot drift. The JSON Schema is what an assistant reads before writing a block's
+ * settings and what settings are checked against before they are saved
+ * ({@link check|checking settings}); the zod schema itself is never shipped to a page.
+ *
+ * `settingsOf<TSettings>()(schema)` ties the schema to the type; `bindable(schema)` marks a
+ * setting that may hold a reference to a provider's value instead of a value of its own;
+ * `styles(parts)` is the `styles` setting of a block with restylable parts; `settingsJsonSchema`
+ * is the conversion the build runs. `z` is zod 4, re-exported so a block needs no dependency of
+ * its own. Write a `.describe()` on the schema and on every setting: those words are what a
+ * person and a model read in the catalog, and nothing else is.
+ */
+
+/**
+ * @howto Describe a block's settings
+ *
+ * 1. Declare the settings type where the block's sides share it — `IHeadingSettings` with the
+ *    fields a node keeps, `styles?: TStyles` among them when the block has parts.
+ * 2. Beside the block, in `<name>.settings.ts`, export
+ *    `settings = settingsOf<IHeadingSettings>()(z.object({ … }))` with one zod field per setting:
+ *    `.optional()` where the type has `?`, `z.literal([1, 2])` or `z.enum([…])` where it is a
+ *    union of values.
+ * 3. Give the object and each field a `.describe()` in plain words: what the setting does, the
+ *    values it takes and what each means.
+ * 4. Wrap in `bindable()` the settings a translation may stand in for — texts, mostly.
+ * 5. For a block with restylable parts, add `styles: styles(PARTS).optional()` — the same parts
+ *    list its component marks, see {@link @mosetta/core/styler#parts-and-states|parts and states}.
+ * 6. Build. A schema that disagrees with the type does not compile
+ *    ({@link #the-schema-disagrees-with-the-type|the schema disagrees with the type}); the JSON
+ *    Schema lands in the block's catalog entry on its own.
+ */
+
+/**
+ * @example A heading's settings
+ *
+ * ```ts
+ * import { bindable, settingsOf, styles, z } from '@mosetta/settings';
+ * import type { TStyles } from '@mosetta/core';
+ *
+ * interface IHeadingSettings {
+ *   readonly text: string;
+ *   readonly level: 1 | 2 | 3 | 4;
+ *   readonly styles?: TStyles;
+ * }
+ *
+ * export const settings = settingsOf<IHeadingSettings>()(z.object({
+ *   text: bindable(z.string().describe('the heading\'s words')),
+ *   level: z.literal([1, 2, 3, 4]).describe('1 — the page\'s title (one per page), 2 — a section, 3 and 4 — smaller parts'),
+ *   styles: styles([{ name: 'root', label: 'Heading' }]).optional(),
+ * }).describe('A heading: one line of words at one of four levels'));
+ * ```
+ *
+ * As JSON Schema: `text` is `{ type: 'string', bindable: 'text', description: … }`, `level` is
+ * `{ type: 'number', enum: [1, 2, 3, 4], … }`, `required` is `['text', 'level']`,
+ * `additionalProperties` is false, and the styles' declarations are one definition under `$defs`,
+ * referred to from every state of the one part.
+ */
+
+/**
+ * @topic Bindable settings
+ *
+ * A setting wrapped in `bindable(schema, type)` may hold, besides a value of its own, a reference
+ * to a value a provider block keeps — a translation kept by the i18n block, say, whose
+ * {@link mosetta-i18n/i18n#references|references} look like `{ "$ref": "i18n/t51" }`. The page
+ * resolves it; the block only ever sees the value, so the setting's type stays the value's. The
+ * second argument, `'text'` unless given, names the kind of value a provider may supply. In the
+ * JSON Schema the setting carries `bindable: "text"`, and the settings check lets a reference
+ * through wherever it sees that mark ({@link check#what-is-checked|what is checked}).
+ */
+
+/**
+ * @topic Styles by part
+ *
+ * `styles(parts)` is the schema of the `styles` setting for a block whose parts its users may
+ * restyle: part → state → CSS declarations, typed as the framework's `TStyles`. `parts` is the
+ * block's list of `{ name, label }`; each becomes an optional property described by its label,
+ * with the four states (`base`, `hover`, `mobile`, `current`) described in words — "always",
+ * "under the pointer", "on a narrow screen", "on the link to where the reader is" — and the
+ * declarations as a map whose keys are
+ * {@link @mosetta/core/styler#the-properties|the styler's properties} and whose values are CSS
+ * text. In the JSON Schema
+ * the declarations are written once under `$defs` and referred to from every state of every
+ * part.
+ */
+
+/**
+ * @topic From zod to JSON Schema
+ *
+ * `settingsJsonSchema(schema)` is zod 4's own conversion with two choices: a schema used in
+ * several places is written once under `$defs` and referred to (`reused: 'ref'`), and what JSON
+ * Schema cannot say — a transform, a date — becomes an empty schema, anything, rather than an
+ * error (`unrepresentable: 'any'`); the `$schema` dialect line is dropped. The rest is zod's: an
+ * object lists its `required` fields and allows no others (`additionalProperties: false`),
+ * `.optional()` takes a field out of `required`, `.describe()` becomes `description`, `.meta()`
+ * adds its keys (how `bindable` travels), a literal list or an enum becomes `enum`, `.min()` and
+ * `.max()` become `minimum` and `maximum` or `minLength` and `maxLength`. The checker reads
+ * exactly this subset ({@link check#what-is-checked|what is checked}).
+ */
+
+/**
+ * @pitfall The schema disagrees with the type
+ *
+ * `settingsOf<T>()(schema)` refuses, at compile time, a schema whose output is not the same type
+ * as `T` in both directions: the error names `'the schema disagrees with the settings type'` and
+ * shows the schema's output type beside it. Compare that type with `T`: the usual causes are an
+ * `.optional()` missing where the type has `?` (or present where it has not), a `z.string()`
+ * where the type is a union of literals, a `z.number()` where the type says `1 | 2 | 3`. Fix the
+ * one that is wrong — the type, when the schema says what the block really takes.
+ */
+
+/**
+ * @pitfall Readonly arrays in the settings type
+ *
+ * `readonly` on an object's fields is nothing to `Agrees`; a `readonly string[]` is — a mutable
+ * array schema disagrees with it, and zod's `.readonly()` is the wrong fix: it writes JSON
+ * Schema's `readOnly: true`, "not to be written", and the catalog then marks the setting
+ * read-only for whoever writes settings. Cast instead:
+ * `z.array(z.string()) as unknown as z.ZodType<readonly string[]>` — the JSON Schema stays a
+ * plain array.
+ */
+
 /** whether two types agree — each assignable to the other (readonly aside) */
 export type Agrees<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 

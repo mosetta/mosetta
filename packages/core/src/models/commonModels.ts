@@ -1,3 +1,28 @@
+/**
+ * @doc Tile references and nodes
+ *
+ * The two shapes everything else is built of: how a tile is named, and how a page's tree is made
+ * of nodes. A TILE is a unit of code a site is built from — a block, most of all; its
+ * `ITileReference` names it fully: `namespace` (the palette it comes from, `mosetta-ui`), `type`
+ * (`component` for a block), `name` (`heading`) and `version` (`0.0.27`). Written as one string
+ * the reference is `_ns_<namespace>_t_<type>_n_<name>_v_<version>`, the version's dots as
+ * underscores — `_ns_mosetta-ui_t_component_n_heading_v_0_0_27` — and that string is the tile's
+ * id wherever one is asked for: in a node, in a catalog entry.
+ *
+ * A NODE (`IBlueprintNode`) is one placed tile in a page's tree: its `id`, unique on the page; its
+ * `reference`, that string; its `settings`, what the tile's
+ * {@link @mosetta/settings/settings|settings schema} describes; its `children`, nodes in turn; and
+ * `slot`, the place in its parent it fills when the parent offers more than the default one —
+ * {@link @mosetta/react/hooks/NodeContext#children-and-slots|children and slots} says how a block
+ * offers them. Settings are complete and valid by the time a page is published — seeded from the
+ * tile's defaults when the node is inserted — so the runtime never merges or validates them:
+ * {@link @mosetta/react/hooks/NodeContext#defaults-are-not-merged|defaults are not merged}. On
+ * a page's root the `versions` key of `settings` is reserved. The root of a page is a node with a
+ * route pattern on it ({@link models/pageModels|pages and routes}). The `IWith…` interfaces are
+ * the one-field pieces these are assembled from, for anything that carries an id, a version or a
+ * reference.
+ */
+
 export interface IWithVersion {
   readonly version: string;
 }

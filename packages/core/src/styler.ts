@@ -5,6 +5,118 @@
 // are generated per node — so a hover state and a narrow screen work, and the server render
 // ships them in the head. This module is pure data: the vocabulary, the cleaning, the CSS.
 
+/**
+ * @doc The styler
+ *
+ * What a block lets its users restyle from outside, without touching its code. A block names
+ * its PARTS — the elements worth styling (`root`, `label`, `cover`) — and marks each with one
+ * attribute; a node keeps its overrides in the `styles` setting (`STYLES_SETTING`) as part →
+ * state → CSS declarations from a fixed vocabulary of properties. `stylerCss(nodeId, styles)`
+ * turns a node's overrides into its stylesheet, which the server ships in the page's head, so a
+ * hover state and a narrow screen work with no script. In a React block
+ * {@link @mosetta/react/hooks/useStyler|useStyler} does the marking and the shipping:
+ * `styler.part('root')` spread on an element makes it that part.
+ *
+ * This module is the vocabulary and the CSS: `STYLE_STATES`, `STYLE_PROPERTIES`,
+ * `MOBILE_MAX_WIDTH`; `cleanStyles` and `cleanStyleValue`, which keep only what may enter a
+ * stylesheet; `stylePartKey` and `STYLE_ATTRIBUTE`, the attribute a part carries. A block
+ * declares its parts in its settings schema with `styles(parts)` of
+ * {@link @mosetta/settings/settings#styles-by-part|@mosetta/settings}, so an unknown part or
+ * property is reported before it is saved.
+ */
+
+/**
+ * @topic Parts and states
+ *
+ * A part is a name of the block's choosing — a letter, then letters and digits (`root`,
+ * `coverImage`) — for one element or one kind of element; `root` by convention is the whole
+ * block. Its attribute is `data-mosetta-style="<node id>.<part>"` (`STYLE_ATTRIBUTE`,
+ * `stylePartKey`): unique on the page, whatever nests inside.
+ *
+ * A state says when a part's declarations apply (`TStyleState`):
+ *
+ * | state | applies |
+ * |---|---|
+ * | `base` | always |
+ * | `hover` | under the pointer (`:hover`) |
+ * | `current` | on the element carrying `aria-current` — the link to where the reader is: the current page, category or language |
+ * | `mobile` | at and below 640 px of viewport width (`MOBILE_MAX_WIDTH`) |
+ *
+ * A node's `styles` (`TStyles`) is part → state → declarations (`TPartStyles`,
+ * `TStyleDeclarations`), the properties in camelCase as the settings store them:
+ *
+ * ```ts
+ * const styles: TStyles = {
+ *   root: { base: { padding: '24px', background: 'var(--theme-muted)' }, mobile: { padding: '16px' } },
+ *   label: { hover: { textDecoration: 'underline' } },
+ * };
+ * ```
+ */
+
+/**
+ * @topic The properties
+ *
+ * Deliberately not all of CSS — what shapes a block's look (`STYLE_PROPERTIES`, each with its
+ * `label`, its `group`, how a form edits it and its `choices`):
+ *
+ * | group | properties |
+ * |---|---|
+ * | text | `fontFamily`, `fontSize`, `fontWeight` (300 to 800), `fontStyle`, `lineHeight`, `letterSpacing`, `color`, `textAlign`, `textTransform`, `textDecoration` |
+ * | box | `background`, `padding`, `margin`, `width`, `maxWidth`, `height`, `minHeight`, `aspectRatio`, `objectFit` |
+ * | border | `border`, `borderRadius`, `boxShadow` |
+ * | layout | `display`, `flexDirection`, `flexWrap`, `gap`, `justifyContent`, `alignItems` |
+ * | effects | `opacity`, `filter`, `transition` |
+ *
+ * A value is CSS as text — `24px`, `#111`, `0 8px 24px rgb(0 0 0 / 8%)` — and may name a theme
+ * variable, `var(--theme-accent)` ({@link theme#theme-roles|theme roles}); `IStyleVariable` is
+ * how a form offers the variables the themes around a block declare.
+ */
+
+/**
+ * @topic The css it produces
+ *
+ * `stylerCss(nodeId, styles)` writes a rule per part and state, selecting the part by its
+ * attribute with an id-level weight — `:not(#\#)` matches everything and counts as an id — so an
+ * override wins over the block's own class-scoped css without `!important`: the user's styling
+ * is the last word. `hover` becomes `:hover`, `current` becomes `[aria-current]`, `mobile` wraps
+ * the rule in `@media (max-width:640px)`.
+ *
+ * Everything goes through `cleanStyles` first: an unknown part name, state or property is left
+ * out, and so is a value `cleanStyleValue` refuses — one that could end a declaration or a rule
+ * or open an at-rule, a comment or markup (`;`, `{`, `}`, `<`, `>`, `@`, a backslash, `/*`),
+ * one over 300 characters, or a `url()` that is not an https address. What survives is written
+ * as it is.
+ */
+
+/**
+ * @example A node's styles as a stylesheet
+ *
+ * ```ts
+ * import { stylerCss } from '@mosetta/core';
+ *
+ * stylerCss('n1', {
+ *   root: { base: { padding: '24px' }, hover: { background: 'var(--theme-muted)' }, mobile: { fontSize: '14px' } },
+ * });
+ * // [data-mosetta-style="n1.root"]:not(#\#){padding:24px}
+ * // [data-mosetta-style="n1.root"]:not(#\#):hover{background:var(--theme-muted)}
+ * // @media (max-width:640px){[data-mosetta-style="n1.root"]:not(#\#){font-size:14px}}
+ * ```
+ *
+ * The block's element carries `data-mosetta-style="n1.root"` for the rules to land on.
+ */
+
+/**
+ * @pitfall An override that does nothing
+ *
+ * A declaration that never shows up has been cleaned away, not misapplied: a property outside
+ * the vocabulary (`colour`, `backgroundColor`), a value with a `;` or a `{` in it, an image from
+ * an `http://` address. `cleanStyleValue(value)` returns null for a value that will be dropped,
+ * and the settings check — {@link @mosetta/settings/check|checking settings} — names an unknown
+ * part or property together with the names allowed. Write one value per property —
+ * `background: '#fff'`, not
+ * `background: '#fff; color: #000'` — and images from https only.
+ */
+
 /** the settings key a node keeps its styles under */
 export const STYLES_SETTING = 'styles';
 

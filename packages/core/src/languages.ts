@@ -6,6 +6,112 @@
 // (`/ru/blog/x`) — behind a port, so another (a suffix, a subdomain) is a new scheme, not a change
 // of every block.
 
+/**
+ * @doc Language addressing
+ *
+ * How a page's address names its language, and how a block links to a path of its site without
+ * ever writing the language itself. A project has a set of languages (`ILanguageSet`: two-letter
+ * codes, the default first) and an address carries one of them where the SCHEME puts it. A block
+ * asks for "this path" or "this page in German" and gets the address back with the language in
+ * place: `resolveHref` makes it, `isCurrentPath` tells whether a path is where the reader is. In a
+ * React block both are wrapped by {@link @mosetta/react/hooks/useHref|useHref} and `useIsCurrent`,
+ * which take the context off the page's route ({@link models/pageModels#the-route-match|the route
+ * match}).
+ *
+ * The server reads the language off a request with the scheme (`languageScheme(name).read`),
+ * matches what is left of the path against the pages' {@link routing|route patterns}, and writes
+ * canonical addresses and the sitemap with `pathInLanguage`. `isRightToLeft(lang)` says whether a
+ * page in a language is laid out mirrored (Arabic, Hebrew, Persian, Urdu).
+ */
+
+/**
+ * @topic The prefix scheme
+ *
+ * One scheme exists today, `prefix`: the language is the path's first segment, and the project's
+ * default language has none.
+ *
+ * | address | language | path matched against the routes |
+ * |---|---|---|
+ * | `/blog/x` | the default | `/blog/x` |
+ * | `/ru/blog/x` | `ru` | `/blog/x` |
+ * | `/ru` | `ru` | `/` |
+ * | `/en/blog/x`, English the default | `en`, named | `/blog/x` |
+ * | `/de/blog/x`, German not a project language | the default | `/de/blog/x` |
+ *
+ * `read(pathname, languages)` gives `{ lang, path, named }` (`ILanguageOfAddress`): `named` says
+ * the address spelled the language out, which the default may be too. `write(path, lang,
+ * languages)` puts a language in front of a path, and leaves the path as it is for the default
+ * language and for any language the project has not. `languageScheme(name)` gives a scheme by
+ * name — the default one for any name it does not know — and `pathInLanguage(path, lang,
+ * languages)` is the default scheme's `write`. A scheme is a port (`ILanguageScheme`): a suffix
+ * or a subdomain would be another scheme behind the same two calls, not a change to any block.
+ */
+
+/**
+ * @topic Addresses for blocks
+ *
+ * `resolveHref(context, target, options)` gives the address a block links to. The context
+ * (`IHrefContext`) is where the reader is: the current page's `path` without its language, its
+ * `search` (the whole query, as a map), the reader's `lang`, and the project's `addressing` — the
+ * scheme and the languages, as the server stamped them on the route (`IAddressing`). The target
+ * is a path of this site as its author wrote it, never with a language in it:
+ *
+ * | target | gives |
+ * |---|---|
+ * | `/blog` | that path, in the reader's language |
+ * | `world` | a path relative to the current page: `/blog/world` from `/blog/hello` |
+ * | `?page=3` | the current page with that query |
+ * | nothing | the current page, its query kept |
+ * | `https://…`, `mailto:…`, `#top` | returned as it is — no language of ours belongs there |
+ *
+ * `options.lang` asks for another language than the reader's (a language switcher).
+ * `options.query` is merged into the current page's query when the target is the current page
+ * (`null` removes a key) and is the whole query for any other path. Without `addressing` in the
+ * context — a bare static build no server stamped — the path comes back with no language at all.
+ *
+ * `isCurrentPath(context, target, under)` says whether a path is where the reader is: exactly,
+ * or with `under`, anywhere beneath it (`/blog` is current under `/blog/hello`). The link to it
+ * can then carry `aria-current`, which the styler's `current` state styles
+ * ({@link styler#parts-and-states|parts and states}) — the ui kit's link block does both, see
+ * {@link mosetta-ui/link#current-page|the current page}.
+ */
+
+/**
+ * @example Linking in the reader's language
+ *
+ * ```ts
+ * import { isCurrentPath, resolveHref } from '@mosetta/core';
+ * import type { IHrefContext } from '@mosetta/core';
+ *
+ * // a Russian reader on /ru/blog/hello?page=2 — what the server stamped on the route
+ * const context: IHrefContext = {
+ *   path: '/blog/hello',
+ *   search: { page: '2' },
+ *   lang: 'ru',
+ *   addressing: { scheme: 'prefix', languages: ['en', 'ru', 'de'], defaultLanguage: 'en' },
+ * };
+ *
+ * resolveHref(context, '/blog');                                         // '/ru/blog'
+ * resolveHref(context, '/blog', { lang: 'en' });                         // '/blog' — the default has no prefix
+ * resolveHref(context, undefined, { lang: 'de' });                       // '/de/blog/hello?page=2' — this page in German
+ * resolveHref(context, undefined, { query: { page: null, tag: 'ai' } }); // '/ru/blog/hello?tag=ai'
+ * resolveHref(context, 'https://example.org/x');                         // 'https://example.org/x', untouched
+ *
+ * isCurrentPath(context, '/blog/hello');                                 // true
+ * isCurrentPath(context, '/blog', true);                                 // true — the reader is under /blog
+ * ```
+ */
+
+/**
+ * @pitfall A language written into the target
+ *
+ * A target is a path without its language: `resolveHref` puts the language in, so
+ * `resolveHref(context, '/ru/blog')` gives `/ru/ru/blog` for a Russian reader and `/ru/blog` for
+ * an English one — a wrong page for both. The sign is a doubled prefix in the links, or links
+ * that keep one language whatever the reader's is. Pass the path as the site's author writes it
+ * (`/blog`) and ask for another language through `options.lang`.
+ */
+
 export interface ILanguageSet {
   /** ISO 639-1 codes, the default first */
   readonly languages: readonly string[];
