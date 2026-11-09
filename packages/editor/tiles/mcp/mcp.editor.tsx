@@ -1,10 +1,12 @@
 // The form of an assistant's connector (`mcp.server.ts`) on an address of the site — the tile's
 // `Endpoint`: the name the assistant shows it by, what the assistant is told, who may come in, and
-// which of the tools the site's palettes offer it serves (all of them unless some are picked).
+// which of the tools the site's palettes and its host offer it serves (all of them unless some are
+// picked).
 import { useEffect, useMemo, useState } from 'react';
 import { defineEditorSide, useEditorEndpoint, useSettingsDraft } from '@mosetta/react';
-import { toolIdOf } from '@mosetta/server-action/mcp';
-import type { IOfferingModule } from '@mosetta/server-action/mcp';
+import { hostCapabilitiesOf, PROJECT_INFO_PATH } from '@mosetta/content/host';
+import { HOST_TOOL_PREFIX, toolIdOf } from '@mosetta/server-action/mcp';
+import type { IMcpTool, IOfferingModule } from '@mosetta/server-action/mcp';
 import { Composer } from '@mosetta/ui';
 import '@mosetta/ui/composer.css';
 import type { IMcpSettings } from './mcpCommon';
@@ -45,6 +47,51 @@ function useToolsOffered(): Map<string, IToolOffered[]> | null {
   }, [modules]);
 }
 
+/** the host's own tools for the site (previews, pictures of pages, code, notes), where it declares them — none where it does not */
+function useHostTools(): readonly IMcpTool[] | null {
+  const [tools, setTools] = useState<readonly IMcpTool[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      const info = await fetch(PROJECT_INFO_PATH, { headers: { accept: 'application/json' }, credentials: 'same-origin' });
+      const path = info.ok ? hostCapabilitiesOf(((await info.json()) as { capabilities?: unknown }).capabilities).tools : undefined;
+      if (!path) return [];
+      const res = await fetch(path, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+      });
+      return res.ok ? ((await res.json()) as { result?: { tools?: IMcpTool[] } }).result?.tools ?? [] : [];
+    })()
+      .catch(() => [])
+      .then((found) => live && setTools(found));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return tools;
+}
+
+/** the tools the connector may serve, by where they come from: each palette's, then the host's — a name a palette serves is the palette's */
+function useToolsServed(): Map<string, IToolOffered[]> | null {
+  const offered = useToolsOffered();
+  const host = useHostTools();
+  return useMemo(() => {
+    if (!offered || !host) return null;
+    const served = new Map(offered);
+    const named = new Set([...offered.values()].flat().map((tool) => tool.name));
+    const own = host.filter((tool) => !named.has(tool.name)).map((tool) => ({
+      id: `${HOST_TOOL_PREFIX}${tool.name}`,
+      name: tool.name,
+      description: tool.description,
+      readOnly: tool.annotations?.readOnlyHint === true,
+    }));
+    if (own.length) served.set('the host', own);
+    return served;
+  }, [offered, host]);
+}
+
 /** how an assistant is pointed at this connector — what the person pastes where */
 function ConnectHint({ url }: { url: string }) {
   const name = new URL(url).hostname.split('.')[0] || 'site';
@@ -64,7 +111,7 @@ function ConnectHint({ url }: { url: string }) {
 function Endpoint() {
   const { draft, update } = useSettingsDraft<IMcpSettings>();
   const endpoint = useEditorEndpoint();
-  const offered = useToolsOffered();
+  const offered = useToolsServed();
   const only = draft.tools ?? null;
   const all = useMemo(() => [...(offered?.values() ?? [])].flat().map((t) => t.id), [offered]);
   return (
@@ -118,7 +165,7 @@ function Endpoint() {
                  data-test-id="mcp-form-tools-all"
                  checked={only === null}
                  onChange={() => update({ tools: undefined })} />
-          <span>Every tool of the site's palettes — a palette connected later brings its own</span>
+          <span>Every tool of the site's palettes and of its host — a palette connected later brings its own</span>
         </label>
         <label className="mcp-form__choice">
           <input type="radio"
@@ -129,7 +176,7 @@ function Endpoint() {
           <span>Only these:</span>
         </label>
         {offered === null ? <span className="mcp-form__hint">Reading the site's tools…</span> : null}
-        {offered !== null && !offered.size ? <span className="mcp-form__hint">None of the site's palettes offers a tool yet.</span> : null}
+        {offered !== null && !offered.size ? <span className="mcp-form__hint">Neither the site's palettes nor its host offer a tool yet.</span> : null}
         {[...(offered ?? new Map<string, IToolOffered[]>())].map(([palette, tools]) => (
           <div key={palette}
                className="mcp-form__group">

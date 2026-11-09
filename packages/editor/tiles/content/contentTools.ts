@@ -16,7 +16,8 @@ import {
 import type { ContentKind } from '@mosetta/content';
 import { applyEdits, branchOf, countBlocks, nodesOf, outlineOf } from '@mosetta/content/pageEdits';
 import { compareVersions } from '@mosetta/content/versions';
-import { DiInject, DiServerAction, ICreateSchema } from '@mosetta/server-action/server';
+import { PREFAB_CANVAS_PATTERN } from '@mosetta/content/units';
+import { DiInject, DiServerAction, ICreateSchema, REQUEST_TOKEN } from '@mosetta/server-action/server';
 import { ServerActionToken } from '@mosetta/server-action/core';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
 import type { ZodType } from 'zod';
@@ -34,6 +35,36 @@ const KIND_WORDS = 'pages (default) or prefabs — the site\'s reusable parts';
 function contentOf(doc: object): IPageDoc {
   const { seq: _seq, createdAt: _createdAt, baseRev: _baseRev, title: _title, history: _history, redo: _redo, ...content } = doc as Record<string, unknown>;
   return content as unknown as IPageDoc;
+}
+
+/** where the host makes a preview link — its own route, the canvas's share button's too */
+const PREVIEW_SHARE_PATH = '/__mosetta__/preview/share';
+
+/**
+ * A link that shows a draft for a day to whoever opens it, made by the host as the caller (their
+ * key, or their session) — the assistant gives it to the person; none where the host makes none.
+ */
+async function previewOf(request: Request, kind: ContentKind, name: string, draftId: string, pattern: unknown): Promise<{ preview?: string }> {
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  for (const header of ['authorization', 'cookie']) {
+    const value = request.headers.get(header);
+    if (value) headers[header] = value;
+  }
+  try {
+    const res = await fetch(new URL(PREVIEW_SHARE_PATH, request.url), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        previewToken: kind === 'prefabs' ? `prefab.${name}.${draftId}` : `${name}.${draftId}`,
+        path: kind === 'prefabs' ? PREFAB_CANVAS_PATTERN : typeof pattern === 'string' ? pattern : '/',
+        hours: 24,
+      }),
+    });
+    const { url } = res.ok ? await res.json() as { url?: unknown } : {};
+    return typeof url === 'string' ? { preview: url } : {};
+  } catch {
+    return {};
+  }
 }
 
 /** how many settings issues a write names at most */
@@ -241,7 +272,10 @@ const createDraftToken = token<TCreateDraftArgs, unknown>('toolCreateDraft');
   tool: { name: 'create_draft' },
 })
 class ToolCreateDraft extends ContentAction<TCreateDraftArgs, TArgs> {
-  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
+  constructor(
+    @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
+    @DiInject(REQUEST_TOKEN) private readonly request: Request,
+  ) {
     super();
   }
 
@@ -256,7 +290,7 @@ class ToolCreateDraft extends ContentAction<TCreateDraftArgs, TArgs> {
   protected async run({ name, fromRev, kind = 'pages' }: TCreateDraftArgs) {
     const { id, doc } = await this.content.createDraft(kind, name, fromRev);
     const page = editedFormOf(kind, doc);
-    return { name, draftId: id, seq: (page as { seq?: number }).seq ?? 1, outline: outlineOf(contentOf(page)) };
+    return { name, draftId: id, seq: (page as { seq?: number }).seq ?? 1, ...await previewOf(this.request, kind, name, id, (page as { pattern?: unknown }).pattern), outline: outlineOf(contentOf(page)) };
   }
 }
 
@@ -282,6 +316,7 @@ class ToolEditDraft extends ContentAction<TEditArgs, TArgs> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
+    @DiInject(REQUEST_TOKEN) private readonly request: Request,
   ) {
     super();
   }
@@ -303,7 +338,7 @@ class ToolEditDraft extends ContentAction<TEditArgs, TArgs> {
     if (at !== seq) throw new ContentError('CONFLICT', `the draft is at seq ${at} — somebody saved after seq ${seq}; read it again`);
     const { page, done } = applyEdits(stored, ops, kind);
     await this.content.saveDraft(kind, name, draftId, storedFormOf(kind, { ...page, seq: seq + 1 }));
-    return { name, draftId, seq: seq + 1, done, ...await newSettingsIssues(this.catalog, stored, page) };
+    return { name, draftId, seq: seq + 1, done, ...await previewOf(this.request, kind, name, draftId, page.pattern), ...await newSettingsIssues(this.catalog, stored, page) };
   }
 }
 
@@ -319,6 +354,7 @@ class ToolCreatePage extends ContentAction<TCreatePageArgs, TArgs> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
+    @DiInject(REQUEST_TOKEN) private readonly request: Request,
   ) {
     super();
   }
@@ -375,7 +411,7 @@ class ToolCreatePage extends ContentAction<TCreatePageArgs, TArgs> {
       children: placed?.started ? placed.children : blocks,
     };
     const draftId = await this.content.create('pages', name, page);
-    return { name, draftId, seq: 1, outline: outlineOf(page), ...await newSettingsIssues(this.catalog, null, page) };
+    return { name, draftId, seq: 1, ...await previewOf(this.request, 'pages', name, draftId, page.pattern), outline: outlineOf(page), ...await newSettingsIssues(this.catalog, null, page) };
   }
 }
 
@@ -406,6 +442,33 @@ class ToolPublishPage extends ContentAction<TPublishArgs, TArgs> {
   }
 }
 
+type TDiscardArgs = { name: string; draftId: string } & TKindArg;
+
+const discardToken = token<TDiscardArgs, unknown>('toolDiscardDraft');
+
+@DiServerAction(discardToken, {
+  description: 'Throws a draft away. The live page stays as it is.',
+  tool: { name: 'discard_draft' },
+})
+class ToolDiscardDraft extends ContentAction<TDiscardArgs, TArgs> {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
+    super();
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
+    return builder.object({
+      name: s.entityName.describe('the page'),
+      draftId: s.draftId.describe('the draft to throw away'),
+      kind: s.contentKind.optional().describe(KIND_WORDS),
+    }) as unknown as ZodType<TDiscardArgs>;
+  }
+
+  protected async run({ name, draftId, kind = 'pages' }: TDiscardArgs) {
+    await this.content.discardDraft(kind, name, draftId);
+    return { name, discarded: draftId };
+  }
+}
+
 /** the module's tools — what a site's MCP address offers of its content */
 export const CONTENT_TOOLS = [
   ToolListPages,
@@ -417,4 +480,5 @@ export const CONTENT_TOOLS = [
   ToolEditDraft,
   ToolCreatePage,
   ToolPublishPage,
+  ToolDiscardDraft,
 ];

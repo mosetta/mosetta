@@ -172,8 +172,8 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(await res.text()).toContain('Written in the editor');
   });
 
-  const mcp = async (body, cookie = editor) => {
-    const res = await ask('/mcp', { method: 'POST', body, cookie, headers: { accept: 'application/json, text/event-stream' } });
+  const mcp = async (body, cookie = editor, path = '/mcp') => {
+    const res = await ask(path, { method: 'POST', body, cookie, headers: { accept: 'application/json, text/event-stream' } });
     return { status: res.status, headers: res.headers, body: await res.json().catch(() => null) };
   };
   const publishPage = async (name, page) => {
@@ -255,6 +255,15 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     const bad = await mcp({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'peek_setting', arguments: {} } });
     expect(bad.body.result.isError, 'an input the action refuses is the tool\'s error').toBe(true);
     expect((await mcp({ jsonrpc: '2.0', method: 'notifications/initialized' })).status).toBe(202);
+
+    // an address that names no tools: every tool of the site's palettes — the editor's content ones
+    // among them, with how they are worked with; a host of its own declares no tools of its own
+    await publishPage('mcpAll', { id: 'mcpAll', reference: CONNECTOR, pattern: '/mcp-all', endpoint: { kind: 'handler', handler: 'mcp' }, children: [] });
+    const all = (body) => mcp(body, undefined, '/mcp-all');
+    const hello = await all({ jsonrpc: '2.0', id: 5, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
+    expect(hello.body.result.instructions).toContain('Work like the editor does');
+    const every = (await all({ jsonrpc: '2.0', id: 6, method: 'tools/list' })).body.result.tools.map((t) => t.name);
+    expect(every).toEqual(expect.arrayContaining(['peek_setting', 'list_pages', 'edit_draft', 'discard_draft']));
   });
 
   it('an assistant signs in to the site on the host itself: registers, the person agrees, the key calls the tools', async () => {
@@ -316,6 +325,17 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(echoed.caller.login, 'the key stands for the person who agreed').toBe('octocat');
     expect(echoed.keyed, 'the site\'s own key reaches its handlers: they call its actions with it').toBe(true);
     expect((await withKey(`${keys.access_token}x`)).status, 'a forged key is nobody').toBe(401);
+
+    // the editor's content tools answer the key as the person: a draft opened — with a link the
+    // host made, that shows it for a day — then thrown away
+    const tool = async (name, args) => {
+      const said = await (await ask('/mcp-all', { method: 'POST', headers: { authorization: `Bearer ${keys.access_token}` }, body: { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name, arguments: args } } })).json();
+      expect(said.result.isError, JSON.stringify(said)).toBeUndefined();
+      return JSON.parse(said.result.content[0].text);
+    };
+    const opened = await tool('create_draft', { name: 'mcp' });
+    expect(opened.preview, 'a link to the draft, made by the host').toMatch(new RegExp(`^${origin}/`));
+    expect(await tool('discard_draft', { name: 'mcp', draftId: opened.draftId })).toEqual({ ok: true, name: 'mcp', discarded: opened.draftId });
 
     const refreshed = await (await trade({ grant_type: 'refresh_token', refresh_token: keys.refresh_token, client_id: clientId })).json();
     expect(refreshed.access_token).toMatch(/^msa_/);

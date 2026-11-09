@@ -30,6 +30,11 @@ export const HOST_CAPABILITIES = [
   'palettes',
   /** the project's secrets, managed by its owner */
   'secrets',
+  /**
+   * the host's own tools for the site, spoken as MCP to its editors: previews, pictures of pages,
+   * media, the site's code and notes — what a connector of the site serves beside its actions
+   */
+  'tools',
 ] as const;
 
 export type THostCapability = (typeof HOST_CAPABILITIES)[number];

@@ -9,6 +9,6 @@ export interface IMcpSettings {
   readonly instructions?: string;
   /** `optional` — a caller nobody signed in for comes in too (each tool still decides) */
   readonly signIn?: 'required' | 'optional';
-  /** the tools served, by id (`<palette>/<module>.<action>`); none — every tool the site offers */
+  /** the tools served, by id (`<palette>/<module>.<action>`, a host's `host/<name>`); none — every tool the site and its host offer */
   readonly tools?: readonly string[];
 }

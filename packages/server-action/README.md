@@ -74,7 +74,11 @@ at `GET /api/server-action/`.
 
 `@mosetta/server-action/mcp` speaks the Model Context Protocol from a handler: `serveMcp(request,
 server)`, and `siteActionTools(request, options)` — a server whose tools are the site's actions,
-each called with an ordinary request carrying the caller's own key.
+each called with an ordinary request carrying the caller's own key. `remoteMcpTools(url, options)`
+is a server whose tools are another MCP server's (a host's own tools for the site, for one), every
+list and call forwarded with the caller's key; `joinedMcpServers(name, servers, instructions)` serves
+several as one connector — the first server to name a tool serves it. A tool's answer may carry
+pictures (`{ type: 'image', data, mimeType }`).
 
 ## Entry points
 
@@ -82,7 +86,7 @@ each called with an ordinary request carrying the caller's own key.
 |---|---|
 | `@mosetta/server-action/server` | `defineServerSide`, `ServerAction`, `DiServerAction`, `ServerEndpoint`, `DiServerEndpoint`, `DiInject`, `jsonSchemaOf`; what an action may ask for: the caller, the calling block (`BLOCK_TOKEN`), the request, the project's secrets by name (`SECRETS_TOKEN`), its stores (`PROVIDERS_TOKEN`), the site's tile hosts (`TILE_HOSTS_TOKEN`) |
 | `@mosetta/server-action/client` | the browser's call of an action |
-| `@mosetta/server-action/mcp` | `serveMcp`, `siteActionTools`, `toolsOfOffers`, `signInFirst` — MCP from a handler |
+| `@mosetta/server-action/mcp` | `serveMcp`, `siteActionTools`, `remoteMcpTools`, `joinedMcpServers`, `toolsOfOffers`, `signInFirst` — MCP from a handler |
 | `@mosetta/server-action/core` | `ServerActionToken` (shared by the server and the component side), serialization, the caller and the calling block as the host vouches for them |
 
 An action runs in an isolated line of the factory: its privileges are handed in, never assumed —
