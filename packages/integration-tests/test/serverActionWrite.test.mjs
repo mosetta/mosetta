@@ -23,6 +23,8 @@ describe('server-action write path (stage 3/4)', () => {
 
   beforeAll(async () => {
     contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-content-')); // writes land here (temp)
+    // the project's database survives runs by design (.mosetta/database/ of the app) — a test starts clean
+    fs.rmSync(path.join(root, '.mosetta', 'database'), { recursive: true, force: true });
     port = await freePort();
     // ONE port: dev boots a workerd that serves both rendering and the content
     // channel — no separate provider or manual spawn anymore
@@ -92,6 +94,31 @@ describe('server-action write path (stage 3/4)', () => {
     } finally {
       fs.rmSync(file, { force: true });
     }
+  });
+
+  // the project's database on dev: a SQLite-backed Durable Object in .mosetta/database/, granted to the
+  // action as a D1-shaped client — a table kept across calls, a batch that is all or nothing
+  it('a module keeps a table in the project\'s database: counts across calls, a broken batch leaves nothing', async () => {
+    const ledger = async (op, name) => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/server-action/_ns_sa_t_server_n_ledger_v_0_0_1/ledger`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ op, name }),
+      });
+      const body = await res.json();
+      if (res.status !== 200) throw new Error(`${res.status} ${body.error?.message ?? JSON.stringify(body)}`);
+      return body;
+    };
+    const first = await ledger('tally', 'visits');
+    expect(first, 'the first tally: one row written, counted once').toMatchObject({ count: 1, changes: 1 });
+    expect(first.rowsWritten, 'the write is counted').toBeGreaterThanOrEqual(1);
+    expect((await ledger('tally', 'visits')).count, 'kept between calls').toBe(2);
+    expect(await ledger('rows', 'visits'), 'first(column) and raw({ columnNames }) answer D1\'s way').toEqual({ n: 1, raw: [['name', 'count'], ['visits', 2]] });
+    const broken = await ledger('rollback', 'twice');
+    expect(broken.failed, 'the second row breaks the key').toBe(true);
+    expect(broken.message).toMatch(/UNIQUE|constraint/i);
+    expect((await ledger('rows', 'twice')).n, 'the first row went with it: the batch is one transaction').toBe(0);
+    expect(fs.existsSync(path.join(root, '.mosetta', 'database')), 'the database lives in .mosetta/database/ of the app').toBe(true);
   });
 
   // 3) SECURITY: a module that did NOT opt into a transport is DENIED write access — the framework blesses none

@@ -34,6 +34,9 @@ export function writeWorkerdConfig({
 }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-workerd-'));
   fs.writeFileSync(path.join(dir, 'worker.js'), workerCode);
+  // where the project's database lives between runs (workerd wants the folder there already)
+  const databaseDir = appRoot ? path.join(appRoot, '.mosetta', 'database') : null;
+  if (databaseDir) fs.mkdirSync(databaseDir, { recursive: true });
 
   // ONE PORT in dev: workerd serves static itself, so a single address is exposed outward
   // (cloudflared/ngrok tunnel). The byte source is a DIRECTORY ON DISK written by node: the
@@ -50,7 +53,17 @@ export function writeWorkerdConfig({
     (name = "prefabs", disk = (path = ${JSON.stringify(`${contentRoot ?? appRoot}/prefabs`)}, writable = true)),
     (name = "media", disk = (path = ${JSON.stringify(`${contentRoot ?? appRoot}/media`)}, writable = true)),
     (name = "app", disk = (path = ${JSON.stringify(appRoot)}, writable = false)),
-    (name = "secrets", disk = (path = ${JSON.stringify(path.join(appRoot, '.mosetta'))}, writable = false)),` : '')
+    (name = "secrets", disk = (path = ${JSON.stringify(path.join(appRoot, '.mosetta'))}, writable = false)),
+    (name = "database", disk = (path = ${JSON.stringify(databaseDir)}, writable = true)),` : '')
+    : '';
+  // the project's database on dev: a SQLite-backed Durable Object, its file in .mosetta/database/
+  // (outside git) — the same object class the platform runs, so an action's DATABASE behaves alike
+  const devObjects = staticDir && appRoot
+    ? `
+  durableObjectNamespaces = [
+    (className = "ProjectDatabase", uniqueKey = "mosetta-project-database", enableSql = true),
+  ],
+  durableObjectStorage = (localDisk = "database"),`
     : '';
   const devBindings = staticDir
     ? `
@@ -61,7 +74,9 @@ export function writeWorkerdConfig({
     (name = "MEDIA", service = "media"),
     (name = "APP", service = "app"),
     # the project's dev secrets: .mosetta/secrets.json, read by the DevSecrets entrypoint only
-    (name = "DEV_SECRETS", service = "secrets"),` : '')
+    (name = "DEV_SECRETS", service = "secrets"),
+    # the project's database: the object the DatabaseCapability entrypoint reaches for an action
+    (name = "PROJECT_DATABASE", durableObjectNamespace = "ProjectDatabase"),` : '')
     : '';
 
   const capnp = `using Workerd = import "/workerd/workerd.capnp";
@@ -83,7 +98,7 @@ const mainWorker :Workerd.Worker = (
   compatibilityDate = "${compatibilityDate}",${compatibilityDate < CTX_EXPORTS_DEFAULT_SINCE ? `
   # ctx.exports: the store capability stubs isolates get instead of keys (default since ${CTX_EXPORTS_DEFAULT_SINCE})
   compatibilityFlags = ["enable_ctx_exports"],` : ''}
-  globalOutbound = "internet",
+  globalOutbound = "internet",${devObjects}
   bindings = [
     # the app's provider when no trusted-layer headers arrive (dev default)
     (name = "DEFAULT_PROVIDER_ORIGIN", text = ${JSON.stringify(providerOrigin)}),${providersJson ? `

@@ -23,9 +23,9 @@ import { ServerTiming, withServerTiming } from './serverTiming';
 import { withBoundedBrowserCaching } from './browserCaching';
 import { SITE_ICON_HEADER } from './seo';
 import { ARTIFACT_LRU, BLOCK_WORD_MAX, CACHEABLE_ID_RE, CACHE_STORE_CONTROL, EMPTY_FTD, PROVIDER_HEADER, RENDER_CONTROL_HEADER, StoreResolver, asServed, handOverRecord, iconTagOf, inwardHeaders, isEngineId, isSiteIsolate, outward, shortTag, text, withSlash } from './factory/shared';
-import type { IGrants, TSecretsGrant } from './factory/shared';
+import type { IGrants, TDatabaseGrant, TSecretsGrant } from './factory/shared';
 export { CACHEABLE_ID_RE } from './factory/shared';
-export type { TSecretsGrant } from './factory/shared';
+export type { TDatabaseGrant, TSecretsGrant } from './factory/shared';
 import { SiteKnowledge } from './factory/siteKnowledge';
 import { LineRunner } from './factory/lineRunner';
 
@@ -148,11 +148,16 @@ export class FactoryGate {
    * platform API publishing into the one tile palette the caller may publish into). An isolate is
    * named by what it was granted: two requests granted differently never share one.
    */
-  async fetch(request: Request, _env?: IRenderEnv, grant?: TCapabilityGrant, waitUntil?: (work: Promise<unknown>) => void, secrets?: TSecretsGrant, actionGrants?: readonly IStoreConnector[], outbound?: unknown): Promise<Response> {
+  /**
+   * `database` — the host's grant of the project's own database to a server action's isolate (an
+   * RPC stub fixed to the project). Without it an action has none: asking fails, saying so.
+   */
+  async fetch(request: Request, _env?: IRenderEnv, grant?: TCapabilityGrant, waitUntil?: (work: Promise<unknown>) => void, secrets?: TSecretsGrant, actionGrants?: readonly IStoreConnector[], outbound?: unknown, database?: TDatabaseGrant): Promise<Response> {
     const timing = new ServerTiming();
     const grants: IGrants = {
       store: grant ?? ((g) => new StoreCapabilityCore(g, this.fetchImpl)),
       secrets: secrets ?? null,
+      database: database ?? null,
       actions: actionGrants ?? this.actionGrants,
       actionsKey: actionGrants ? actionGrants.map((g) => g.name).sort().join(',') : null,
       outbound: outbound ?? null,

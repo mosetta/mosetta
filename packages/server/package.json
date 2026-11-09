@@ -21,7 +21,8 @@
     "./serverTiming": "./src/serverTiming.ts",
     "./browserCaching": "./src/browserCaching.ts",
     "./previewOverride": "./src/previewOverride.ts",
-    "./secrets": "./src/secrets/index.ts"
+    "./secrets": "./src/secrets/index.ts",
+    "./database": "./src/database/projectDatabase.ts"
   },
   "dependencies": {
     "@mosetta/content": "workspace:*",

@@ -14,7 +14,7 @@ import type { ILineInstruction, IArtifactRef } from '@mosetta/router/core';
 import type { IResponseCache, IWorkerLoader, TWorkerModule } from '../types';
 import { ServerTiming } from '../serverTiming';
 import { ARTIFACT_LRU, ARTIFACT_STORE_CONTROL, COMPAT_DATE, COMPAT_FLAGS, COMPOSE_WAIT_MS, ENTITY_ID_RE, MODULE_PATH_RE, RECOMPOSE_MAX_BYTES, RECOMPOSE_REFS_MAX, RECOMPOSE_REFS_MAX_BYTES, SAFE_NAME_RE, StoreResolver, asDescriptor, engineOf, errorJson, isSiteIsolate, msg, readCapped, siteOf, sriOf, text, toBase64 } from './shared';
-import { grantedEnv, secretsEnv } from './shared';
+import { databaseEnv, grantedEnv, secretsEnv } from './shared';
 import type { SiteKnowledge } from './siteKnowledge';
 import type { IGrants, ILocated, IPrivateDescriptor } from './shared';
 
@@ -279,6 +279,7 @@ export class LineRunner {
         env: {
           ...grantedEnv(iso, registry, grants.store, grants.actions),
           ...secretsEnv(iso, grants.secrets),
+          ...databaseEnv(iso, grants.database),
           // a site knows its own map (what a page lacks is asked for by reference) and its engine
           // (a page of another root's facet is handed over)
           ...(site ? {

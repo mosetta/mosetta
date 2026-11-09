@@ -321,10 +321,18 @@ export function grantedEnv(iso: ILineInstruction, registry: readonly IStoreConne
  */
 export type TSecretsGrant = (module: { readonly namespace: string; readonly name: string }) => unknown;
 
-/** what the host grants isolates: its stores (every isolate, by kind) and its secrets (server actions only) */
+/**
+ * The host's grant of the project's DATABASE to a server action's isolate (ADR-0087): an RPC stub
+ * fixed to the project's own database, speaking `query` and `batch`. Server actions only, as the
+ * secrets — a page's render is anybody's.
+ */
+export type TDatabaseGrant = () => unknown;
+
+/** what the host grants isolates: its stores (every isolate, by kind), its secrets and its database (server actions only) */
 export interface IGrants {
   readonly store: TCapabilityGrant;
   readonly secrets: TSecretsGrant | null;
+  readonly database: TDatabaseGrant | null;
   /** what actions are granted for this request — the host's own list when it names none */
   readonly actions: readonly IStoreConnector[];
   /** set when the host named this request's own: an isolate holding them is named by them */
@@ -340,6 +348,11 @@ export function secretsEnv(iso: ILineInstruction, secrets: TSecretsGrant | null)
   if (!secrets || !iso.cacheId.startsWith('sa:')) return {};
   const module = SERVER_MODULE_ID_RE.exec(iso.cacheId.slice('sa:'.length));
   return module ? { SECRETS: secrets({ namespace: module[1], name: module[2] }) } : {};
+}
+
+/** the database capability of a server action's isolate — none for any other isolate, or without a grant */
+export function databaseEnv(iso: ILineInstruction, database: TDatabaseGrant | null): Record<string, unknown> {
+  return database && iso.cacheId.startsWith('sa:') ? { DATABASE: database() } : {};
 }
 
 /** the site with no catalog read yet: nothing composed, nothing linked */

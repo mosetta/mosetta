@@ -30,11 +30,15 @@
   // Rate Limiting binding, tried first, let 300 calls a minute through against a limit of 30
   "durable_objects": {
     "bindings": [
-      { "name": "VISITOR_LIMITER", "class_name": "VisitorLimiter" }
+      { "name": "VISITOR_LIMITER", "class_name": "VisitorLimiter" },
+      // the projects' databases (ADR-0087): a SQLite-backed object per project, reached by a server
+      // action through the stub the host grants it — never by a binding of its own
+      { "name": "PROJECT_DATABASE", "class_name": "ProjectDatabase" }
     ]
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["VisitorLimiter"] }
+    { "tag": "v1", "new_sqlite_classes": ["VisitorLimiter"] },
+    { "tag": "v2", "new_sqlite_classes": ["ProjectDatabase"] }
   ],
   // the root key projects' secrets are sealed under (ADR-0068) — Secrets Store, never read back;
   // the platform opens a secret for a server module that asks
@@ -99,7 +103,8 @@
       },
       "durable_objects": {
         "bindings": [
-          { "name": "VISITOR_LIMITER", "class_name": "VisitorLimiter" }
+          { "name": "VISITOR_LIMITER", "class_name": "VisitorLimiter" },
+          { "name": "PROJECT_DATABASE", "class_name": "ProjectDatabase" }
         ]
       },
       "secrets_store_secrets": [

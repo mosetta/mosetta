@@ -5,6 +5,10 @@ import type { IRenderEnv } from './types';
 import { parseStoreConnectors, connectorsFromSingleOrigin, verifyPresigned, verifyRequest } from '@mosetta/stores';
 import { grantThrough, useCapabilityFetch } from './storeCapability';
 import { devSecretsThrough } from './devSecrets';
+import { databaseThrough } from './database/projectDatabase';
+
+/** the one project a dev host serves — its database's name in `.mosetta/database/` */
+const DEV_PROJECT = 'dev';
 import type { IHostContext } from './storeCapability';
 import type { IStoreConnector } from '@mosetta/stores';
 import { MEDIA_PREFIX } from '@mosetta/content/media';
@@ -454,6 +458,8 @@ function localFetch(): typeof fetch {
 export { StoreCapability } from './storeCapability';
 // the project's dev secrets (`.mosetta/secrets.json`) a server module asks for — the stub behind its `SECRETS`
 export { DevSecrets } from './devSecrets';
+// the project's database (`.mosetta/database/`, a SQLite-backed Durable Object) — the stub behind an action's `DATABASE`
+export { DatabaseCapability, ProjectDatabase } from './database/projectDatabase';
 // …and it reaches our own origin the way the runner does: from disk, no loopback socket
 useCapabilityFetch(localFetch());
 
@@ -558,6 +564,6 @@ export default {
         ? new FactoryGate(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '', localFetch(), registryOf(env).providers)
         : FactoryGate.fromEnv(env);
     }
-    return worker.fetch(request, env, grantThrough(ctx), undefined, devSecretsThrough(ctx));
+    return worker.fetch(request, env, grantThrough(ctx), undefined, devSecretsThrough(ctx), undefined, undefined, databaseThrough(ctx, DEV_PROJECT));
   },
 };
