@@ -8,7 +8,7 @@
 // says reaches its own file and nothing else. The D1-shaped client is the framework's, built in the
 // isolate over these two words (@mosetta/server-action/server, database.ts).
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
-import type { IDatabaseQuery, IDatabaseRpc, IDatabaseStatement } from '@mosetta/server-action/server';
+import type { IDatabaseQuery, IDatabaseRpc, IDatabaseStatement, IMigration } from '@mosetta/server-action/server';
 import type { TDatabaseGrant } from '../factory/shared';
 import type { IHostContext } from '../storeCapability';
 
@@ -52,6 +52,26 @@ export class ProjectDatabase extends DurableObject implements IDatabaseRpc {
     return Promise.resolve(this.ctx.storage.transactionSync(() => statements.map((s) => this.run(s.sql, s.params))));
   }
 
+  /**
+   * The schema's steps not applied yet, in order, in one transaction: the database remembers the
+   * names it has (`_mosetta_migrations`), so a step runs once however often the list comes.
+   */
+  migrate(migrations: readonly IMigration[]): Promise<string[]> {
+    return Promise.resolve(this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      sql.exec('CREATE TABLE IF NOT EXISTS _mosetta_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
+      const done = new Set(sql.exec<{ name: string }>('SELECT name FROM _mosetta_migrations').toArray().map((row) => row.name));
+      const applied: string[] = [];
+      for (const step of migrations) {
+        if (done.has(step.name)) continue;
+        sql.exec(step.sql);
+        sql.exec('INSERT INTO _mosetta_migrations (name, applied_at) VALUES (?, ?)', step.name, new Date().toISOString());
+        applied.push(step.name);
+      }
+      return applied;
+    }));
+  }
+
   private run(sql: string, params: readonly unknown[]): IDatabaseQuery {
     const cursor = this.ctx.storage.sql.exec(sql, ...params.map(parameterOf));
     // the rows first: the counts are whole once the cursor is spent
@@ -75,6 +95,10 @@ export class DatabaseCapability extends WorkerEntrypoint<IDatabaseEnv, IDatabase
 
   batch(statements: readonly IDatabaseStatement[]): Promise<IDatabaseQuery[]> {
     return this.own().batch(statements);
+  }
+
+  migrate(migrations: readonly IMigration[]): Promise<string[]> {
+    return this.own().migrate(migrations);
   }
 
   private own(): IDatabaseRpc {

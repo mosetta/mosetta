@@ -125,7 +125,7 @@ import { DATABASE_TOKEN, databaseOf } from './database';
 
 // the project's database (database.ts): the D1-shaped client over the stub the host grants
 export { DATABASE_TOKEN, databaseOf, parameterOf } from './database';
-export type { IDatabase, IDatabaseMeta, IDatabaseQuery, IDatabaseRpc, IDatabaseStatement, IPreparedStatement, TDatabaseValue } from './database';
+export type { IDatabase, IDatabaseMeta, IDatabaseQuery, IDatabaseRpc, IDatabaseStatement, IMigration, IPreparedStatement, TDatabaseValue } from './database';
 
 // re-export the DI essentials a coder needs — so a server module imports everything from
 // `@mosetta/server-action/server` (not the legacy @mosetta/di directly).

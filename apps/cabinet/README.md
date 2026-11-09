@@ -15,18 +15,16 @@ and the CLI's sign-in. It is two things:
 
 ## Server code
 
-`tiles/projects/projects.server.ts` — the person's sites, read from the platform's registry with the
-project's own secrets, as any project on the platform reads a database of its own:
+The platform's registry — projects, members, tokens, secrets, resources, journal — is this project's
+own database (`DATABASE_TOKEN`), the one the Workers read as well; its schema is `@mosetta/tenancy`'s
+migrations.
 
-| Name | Where | What |
-|---|---|---|
-| `REGISTRY_TOKEN` | secret, `/cabinet/projects` | a Cloudflare API token that reads D1 |
-| `REGISTRY_ACCOUNT` | setting, `/cabinet/projects` | the Cloudflare account's id |
-| `REGISTRY_DATABASE` | setting, `/cabinet/projects` | the registry's database id |
-
-Without them the list of sites is the one the Worker answers. They are set on the site's Secrets tab,
-or from the command line without reading the value — `mosetta secret put REGISTRY_TOKEN --site cabinet
---tile projects < file` (a setting: `--setting`).
+- `tiles/projects/projects.server.ts` — the person's sites, read from that database as any project on
+  the platform reads a database of its own. Without the tables (a registry not moved in) the list of
+  sites is the one the Worker answers.
+- `tiles/registry/registry.server.ts` — `importRegistry`: fills the database once from an export of
+  the registry's former home (the schema's steps, then the rows, in one transaction); for the
+  project's editors. `tools/platform/registryCopy.mjs` drives it.
 
 `pages/` holds the pages of the cabinet as it was before it became a site (its own host); they are the
 source `compose.mjs` takes routes and head words from.

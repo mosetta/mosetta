@@ -39,3 +39,5 @@ export { MemoryProjectResources, resourceIdOf, SqlProjectResources } from './res
 export type { IProjectResource, IProjectResources, TResourceLink } from './resources';
 export { JOURNAL_READ_MAX, MemoryProjectJournal, SqlProjectJournal } from './journal';
 export type { IJournalEntry, IProjectJournal } from './journal';
+export { REGISTRY_MIGRATIONS } from './migrations';
+export type { IMigration } from './migrations';

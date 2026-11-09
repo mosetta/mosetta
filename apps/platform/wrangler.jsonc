@@ -61,6 +61,9 @@
   "vars": {
     "PROJECTS_DOMAIN": "mosetta.app",
     "PLATFORM_DOMAIN": "mosetta.org",
+    // the registry is the cabinet project's own database (ADR-0087, registryDatabase.ts); D1 stays behind as a copy
+    "REGISTRY_FROM": "database",
+    "CABINET_PROJECT": "bd52403a-7e1f-4c19-aa6e-2f4f36a2537c",
     // the cabinet — the workbench's way back to the person's sites (ADR-0078)
     "CABINET_ORIGIN": "https://platform.mosetta.org",
     // the GitHub App `mosetta` (ADR-0079): on only once its key is set (GITHUB_APP_PRIVATE_KEY)
@@ -124,6 +127,9 @@
       "vars": {
         "PROJECTS_DOMAIN": "mosetta.dev",
         "PLATFORM_DOMAIN": "mosetta.dev",
+        // the registry is the cabinet project's own database (ADR-0087, registryDatabase.ts); D1 stays behind as a copy
+        "REGISTRY_FROM": "database",
+        "CABINET_PROJECT": "e049e0f9-7736-47b3-9b77-cc4466829a7b",
         // the cabinet's own host: the way back from a workbench, the bare domain's front door beside it
         "CABINET_ORIGIN": "https://platform.mosetta.dev",
         "GITHUB_APP_ID": "5611824",

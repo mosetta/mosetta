@@ -27,6 +27,13 @@
     // of its actions goes with the person this Worker vouches for (platformWorker.ts, Vouched)
     { "binding": "PLATFORM_VOUCHED", "service": "mosetta-platform", "entrypoint": "Vouched" }
   ],
+  // the projects' databases (ADR-0087) — the platform Worker's class; the registry is read from the
+  // cabinet project's one when REGISTRY_FROM says `database` (registryDatabase.ts)
+  "durable_objects": {
+    "bindings": [
+      { "name": "PROJECT_DATABASE", "class_name": "ProjectDatabase", "script_name": "mosetta-platform" }
+    ]
+  },
   // the platform's project registry (@mosetta/tenancy): people, projects, memberships. The
   // schema is the package's plain SQL migrations — `wrangler d1 migrations apply mosetta-platform
   // --remote` from here applies the new ones
@@ -45,6 +52,9 @@
   ],
   "vars": {
     "PUBLIC_ORIGIN": "https://platform.mosetta.org",
+    // the registry is the cabinet project's own database (ADR-0087, registryDatabase.ts)
+    "REGISTRY_FROM": "database",
+    "CABINET_PROJECT": "bd52403a-7e1f-4c19-aa6e-2f4f36a2537c",
     // the front door: the apex shows the landing site
     "FRONT_HOST": "mosetta.org",
     "LANDING_SITE": "landing.mosetta.app",
@@ -95,6 +105,11 @@
       "worker_loaders": [
         { "binding": "LOADER" }
       ],
+      "durable_objects": {
+        "bindings": [
+          { "name": "PROJECT_DATABASE", "class_name": "ProjectDatabase", "script_name": "mosetta-platform-stage" }
+        ]
+      },
       "d1_databases": [
         {
           "binding": "PLATFORM_DB",
@@ -108,6 +123,9 @@
       ],
       "vars": {
         "PUBLIC_ORIGIN": "https://platform.mosetta.dev",
+        // the registry is the cabinet project's own database (ADR-0087, registryDatabase.ts)
+        "REGISTRY_FROM": "database",
+        "CABINET_PROJECT": "e049e0f9-7736-47b3-9b77-cc4466829a7b",
         "GITHUB_APP_SLUG": "mosetta",
         "GITHUB_APP_CLIENT_ID": "Iv23liH38NBNB8SyAJeN",
         "FRONT_HOST": "mosetta.dev",

@@ -20,6 +20,7 @@ function stub(answers: IDatabaseQuery[]) {
       batched.push(statements);
       return Promise.resolve(statements.map(() => answers.shift() ?? answer([], [])));
     },
+    migrate: () => Promise.resolve([]),
   };
   return { rpc, asked, batched };
 }
@@ -71,11 +72,29 @@ describe('the database client', () => {
     expect(done).toEqual({ count: 2, meta: { changes: 0, last_row_id: 0, rows_read: 0, rows_written: 2 } });
   });
 
+  it('migrate hands the schema\'s steps to the database and tells which were applied now', async () => {
+    const migrated: unknown[] = [];
+    const rpc: IDatabaseRpc = {
+      query: () => Promise.resolve(answer([], [])),
+      batch: () => Promise.resolve([]),
+      migrate: (steps) => {
+        migrated.push(steps);
+        return Promise.resolve(['0002_more']);
+      },
+    };
+    const steps = [{ name: '0001_init', sql: 'CREATE TABLE a (x)' }, { name: '0002_more', sql: 'CREATE TABLE b (y)' }];
+    expect(await databaseOf(rpc).migrate(steps)).toEqual({ applied: ['0002_more'] });
+    expect(migrated).toEqual([steps]);
+    const older = { query: rpc.query, batch: rpc.batch } as unknown as IDatabaseRpc;
+    await expect(databaseOf(older).migrate(steps), 'a stub without the word').rejects.toThrow(/takes no migrations/);
+  });
+
   it('without a grant every call says there is no database here', async () => {
     const db = databaseOf(undefined);
     expect(() => db.prepare('SELECT 1')).toThrow(/no database here/);
     await expect(db.batch([])).rejects.toThrow(/no database here/);
     await expect(db.exec('SELECT 1')).rejects.toThrow(/no database here/);
+    await expect(db.migrate([])).rejects.toThrow(/no database here/);
     expect(() => databaseOf({ query: 1 }).prepare('SELECT 1'), 'a stub that lacks the words is none').toThrow(/no database here/);
   });
 });

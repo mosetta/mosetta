@@ -76,12 +76,20 @@ export interface IDatabaseStatement {
   readonly params: readonly unknown[];
 }
 
+/** one step of a schema, by name — applied once, in order */
+export interface IMigration {
+  readonly name: string;
+  readonly sql: string;
+}
+
 /** the words of the stub the host grants — the whole of what an isolate may say to its database */
 export interface IDatabaseRpc {
   /** one statement (or a script of several without parameters — the last one's rows come back) */
   query(sql: string, params: readonly unknown[]): Promise<IDatabaseQuery>;
   /** the statements in one transaction: all apply, or none */
   batch(statements: readonly IDatabaseStatement[]): Promise<IDatabaseQuery[]>;
+  /** the schema's steps not applied yet, in order, in one transaction — the names of those applied now */
+  migrate(migrations: readonly IMigration[]): Promise<string[]>;
 }
 
 /** a statement prepared, D1's way: parameters bound, then read or run */
@@ -104,6 +112,11 @@ export interface IDatabase {
   batch<T = Record<string, TDatabaseValue>>(statements: IPreparedStatement[]): Promise<{ results: T[]; success: true; meta: IDatabaseMeta }[]>;
   /** a script of statements without parameters — a schema; the counts of the whole */
   exec(script: string): Promise<{ count: number; meta: IDatabaseMeta }>;
+  /**
+   * Beyond D1: the schema as steps by name, each applied once, in order, in one transaction — the
+   * database remembers which it has. Answers the names applied this time.
+   */
+  migrate(migrations: readonly IMigration[]): Promise<{ applied: string[] }>;
 }
 
 export const DATABASE_TOKEN = new SingleDiToken<IDatabase>('DATABASE_TOKEN');
@@ -165,10 +178,14 @@ export function databaseOf(binding: unknown): IDatabase {
     const refuse = (): never => {
       throw new Error(NO_DATABASE);
     };
-    return { prepare: refuse, batch: () => Promise.reject(new Error(NO_DATABASE)), exec: () => Promise.reject(new Error(NO_DATABASE)) };
+    return { prepare: refuse, batch: () => Promise.reject(new Error(NO_DATABASE)), exec: () => Promise.reject(new Error(NO_DATABASE)), migrate: () => Promise.reject(new Error(NO_DATABASE)) };
   }
   return {
     prepare: (sql) => new PreparedStatement(rpc, sql),
+    async migrate(migrations) {
+      if (typeof rpc.migrate !== 'function') throw new Error('this host\'s database takes no migrations');
+      return { applied: await rpc.migrate(migrations) };
+    },
     async batch<T>(statements: IPreparedStatement[]) {
       const asked = statements.map((s) => {
         if (!(s instanceof PreparedStatement)) throw new Error('batch takes statements made by this database\'s prepare()');

@@ -1,23 +1,21 @@
 // The cabinet's own server code — the platform as a project of its own (docs: the platform as a
-// tenant): what the cabinet's Worker answered itself is asked here of the infrastructure with the
-// project's own secrets, as any business project on the platform would. The first of it: the
-// person's sites, read from the platform's registry (Cloudflare D1, through its HTTP API) with a
-// token the project keeps among its secrets.
-//
-// Secrets: REGISTRY_TOKEN (a Cloudflare API token that reads D1), REGISTRY_ACCOUNT (the account's
-// id), REGISTRY_DATABASE (the registry's database id).
+// tenant): what the cabinet's Worker answered itself is asked here of the project's own database,
+// as any project on the platform reads a database of its own. The registry — projects, members,
+// tokens — is the cabinet project's database since ADR-0087; the first thing read from it here is
+// the person's sites. Until the registry has moved in, the table is not there and the block falls
+// back to the Worker's answer.
 import {
+  DATABASE_TOKEN,
   defineServerSide,
   DiInject,
   DiServerAction,
   ICreateSchema,
   REQUEST_TOKEN,
-  SECRETS_TOKEN,
   ServerAction,
 } from '@mosetta/server-action/server';
 import { CALLER_TOKEN } from '@mosetta/server-action/core';
 import type { ICaller } from '@mosetta/server-action/core';
-import type { IServerActionAccess, ISecrets } from '@mosetta/server-action/server';
+import type { IDatabase, IServerActionAccess } from '@mosetta/server-action/server';
 import type { IProject } from './cabinet';
 import { mySitesToken } from './projectsCommon';
 import type { TMySites } from './projectsCommon';
@@ -54,7 +52,7 @@ const listOf = (raw: string | null): string[] => {
 @DiServerAction(mySitesToken, { description: 'The sites of the person signed in, as the platform\'s registry knows them' })
 class MySitesAction extends ServerAction<{}, TMySites> {
   constructor(
-    @DiInject(SECRETS_TOKEN) private readonly secrets: ISecrets,
+    @DiInject(DATABASE_TOKEN) private readonly db: IDatabase,
     @DiInject(CALLER_TOKEN) private readonly caller: ICaller | null,
     @DiInject(REQUEST_TOKEN) private readonly request: Request,
   ) {
@@ -72,19 +70,18 @@ class MySitesAction extends ServerAction<{}, TMySites> {
   async action(): Promise<TMySites> {
     const caller = this.caller;
     if (!signedIn(caller)) return { ok: false, code: 'REGISTRY_FAILED', message: 'nobody is signed in' };
-    const [token, account, database] = await Promise.all([this.secrets.get('REGISTRY_TOKEN'), this.secrets.get('REGISTRY_ACCOUNT'), this.secrets.get('REGISTRY_DATABASE')]);
-    if (!token || !account || !database) return { ok: false, code: 'NO_REGISTRY', message: 'the project keeps no REGISTRY_TOKEN, REGISTRY_ACCOUNT and REGISTRY_DATABASE among its secrets' };
     const started = Date.now();
-    const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(account)}/d1/database/${encodeURIComponent(database)}/query`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ sql: SITES_SQL, params: [caller.via.toLowerCase(), caller.login.toLowerCase()] }),
-    });
-    const said = await res.json().catch(() => null) as { success?: boolean; result?: { results?: IRow[] }[]; errors?: { message?: string }[] } | null;
-    if (!res.ok || !said?.success) return { ok: false, code: 'REGISTRY_FAILED', message: said?.errors?.[0]?.message ?? `the registry answered ${res.status}` };
+    let rows: IRow[];
+    try {
+      ({ results: rows } = await this.db.prepare(SITES_SQL).bind(caller.via.toLowerCase(), caller.login.toLowerCase()).all<IRow>());
+    } catch (e) {
+      const message = String((e as Error).message ?? e);
+      // no database granted, or the registry not moved in yet (no such table): the Worker's list stands in
+      return { ok: false, code: /no database here|no such table/i.test(message) ? 'NO_REGISTRY' : 'REGISTRY_FAILED', message };
+    }
     // a shared site lives under the domain this one does (`cabinet.<domain>`)
     const domain = new URL(this.request.url).hostname.split('.').slice(1).join('.');
-    const sites = (said.result?.[0]?.results ?? []).map((row): IProject => ({
+    const sites = rows.map((row): IProject => ({
       id: row.id,
       subdomain: row.subdomain,
       namespace: row.namespace ?? row.subdomain,
