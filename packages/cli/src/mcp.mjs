@@ -1,3 +1,29 @@
+/**
+ * @doc mosetta mcp
+ *
+ * `mosetta mcp [--cabinet <origin> | --target <name>] [--api <origin>]` — an installation's MCP
+ * server for an assistant that speaks MCP over stdio: Claude Code, Codex, anything that runs a
+ * command. The bridge forwards each message to `<api>/mcp` with the token
+ * {@link login|mosetta login} keeps, read on every request — no token is copied into the
+ * assistant's settings, and signing in again needs no change there. The installation is
+ * `mosetta.org` unless `--cabinet` or a `publish.<target>` of `mosetta.json` names another; its
+ * API is `api.<that host>` unless `--api` says otherwise. Standard output carries JSON-RPC alone;
+ * everything else goes to standard error.
+ */
+
+/**
+ * @howto Connect Claude Code to your sites
+ *
+ * ```sh
+ * mosetta login
+ * claude mcp add mosetta -- mosetta mcp
+ * ```
+ *
+ * The assistant then has the installation's tools — your sites, pages, drafts, blocks and code —
+ * as the person you signed in as. Another installation: `claude mcp add mosetta-stage -- mosetta
+ * mcp --cabinet https://mosetta.dev`.
+ */
+
 import readline from 'node:readline';
 
 // `mosetta mcp`: an installation's MCP server (`<api>/mcp`, streamable HTTP) for an assistant that

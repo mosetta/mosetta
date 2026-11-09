@@ -1,3 +1,24 @@
+/**
+ * @doc mosetta dev
+ *
+ * `mosetta dev [--root <dir>] [--port <n>] [--write] [--no-typecheck]` — the development server
+ * of a tile palette or a site. One process owns one port: the factory runs in workerd and serves
+ * the rendered pages, the tile artifacts, the content write channel the editor saves through and
+ * live reload; node only builds, watches the files and writes generations of the build to disk —
+ * it opens no socket. Every build is all or nothing: a failed build keeps the previous one
+ * serving, and the page shows the error in an overlay. A type check runs beside it (`tsc --watch`),
+ * its errors shown in the same overlay; `--no-typecheck` turns it off. `--write` mirrors the build
+ * to `<root>/dist` for inspection.
+ */
+
+/**
+ * @pitfall The port is already taken
+ *
+ * A busy port is almost always a workerd left over from a previous run. The server says so at
+ * start instead of waiting for a readiness that never comes: stop the old one, or pick another
+ * port with `--port`.
+ */
+
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

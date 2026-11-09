@@ -1,3 +1,17 @@
+/**
+ * @doc mosetta login
+ *
+ * `mosetta login [--target <name> | --cabinet <origin>] [--no-browser]` — the CLI signs in to a
+ * platform installation the way `gh auth login` does: it asks the installation's cabinet for a
+ * sign-in, shows a code and opens the cabinet's page for it; the person, signed in there, allows
+ * it, and the CLI gets a token of the platform. The token is kept in the person's config folder
+ * (`~/.config/mosetta`, or `$MOSETTA_CONFIG_DIR`), readable by them only, one per installation;
+ * `MOSETTA_TOKEN` in the environment (CI, an assistant) wins over it. The installation is the
+ * `publish.<target>` entry of `mosetta.json` — its `cabinet` — or the origin `--cabinet` names.
+ * `mosetta logout` forgets the token here; revoke it in the cabinet's access tokens to end it
+ * everywhere.
+ */
+
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

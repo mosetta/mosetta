@@ -1,3 +1,18 @@
+/**
+ * @doc mosetta deploy
+ *
+ * `mosetta deploy [--root <dir>] [--registry <file> | --target <name>] [--content | --force-content
+ * | --content-only] [--dry-run]` — the built distribution goes straight to the project's stores
+ * by a provider registry, with no platform in between: public code to the CDN store, private code
+ * to the private store, and, on request, the content seed (pages, prefabs, `config.json`) to the
+ * content store. The registry is the same description of the stores the site's Worker gets, so a
+ * self-hosted S3 deploys the same way as R2. The release rules hold here as on a platform: a
+ * deployed version never changes, the catalogs only grow, two deploys at once cannot drop each
+ * other's entries. `--target <name>` picks `.mosetta/providers.<name>.json` (a stage beside
+ * production); `--content` seeds pages without overwriting edits, `--force-content` overwrites
+ * them, `--content-only` sends no code.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';

@@ -1,3 +1,16 @@
+/**
+ * @doc mosetta build
+ *
+ * `mosetta build [--root <dir>] [--out <dir>] [--no-typecheck] [--released <descriptor url|file>]`
+ * — the deployable build of a tile palette or a site into `<root>/dist`, in two folders that
+ * never cross the trust boundary: `dist/public/` is what browsers may load (tile side artifacts,
+ * package tiles, stylesheets, the tile host descriptor `modules.json`, the pages as HTML), and
+ * `dist/private/` holds what only the factory runs (server sides, root renderers). A clean type
+ * check gates it — nothing is emitted over a type error (`--no-typecheck` to bypass).
+ * `--released` points at a tile host descriptor the build goes into: the palettes and packages it
+ * already holds are not built again, which is how a project's palette is built over a platform's.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import { build } from '@mosetta/build';

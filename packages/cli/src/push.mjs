@@ -1,3 +1,35 @@
+/**
+ * @doc mosetta push
+ *
+ * `mosetta push [--root <dir>] [--target <name>] [--dry-run] [--draft [--note <words>]]` — the
+ * built distribution released through a platform's API, with no store key on this machine. The
+ * CLI describes the build (both catalogs, every file with its SHA-256, the commit it comes from),
+ * asks the platform for a plan, and sends the files the plan asks for; the platform checks every
+ * byte and applies the release rules on its side. Where to push is the `publish.<target>` entry
+ * of `mosetta.json` (`default` when no target is named); who pushes is the token
+ * {@link login|mosetta login} kept, or `MOSETTA_TOKEN`. `--dry-run` shows the plan and sends
+ * nothing.
+ */
+
+/**
+ * @topic Drafts
+ *
+ * `--draft` sends a tile palette's build as a draft instead of a release: no version is spent and
+ * the site does not change. The answer is a link to the site with the draft's blocks — the tab
+ * shows them on every page, whatever version the pages name, their server sides included — which
+ * works for anybody who has it, for a week, nobody signed in. `--note` says what the draft is for;
+ * without one, the last commit's subject. A palette keeps its last ten drafts; release once a
+ * draft is right.
+ */
+
+/**
+ * @pitfall A released version never changes
+ *
+ * The platform refuses a push whose version it already holds with other bytes. Raise the version
+ * first ({@link version|mosetta version}) — every tile is named after it, so a page keeps the
+ * version it placed until its author updates the block.
+ */
+
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { manifestOf } from '@mosetta/build/release';

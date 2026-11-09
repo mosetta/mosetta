@@ -1,3 +1,13 @@
+/**
+ * @doc mosetta version
+ *
+ * `mosetta version <patch|minor|major> [--package <brand | package name>]` — raises the version
+ * of a tile palette where it lives, the `version` of its `package.json`, and nothing else: the
+ * build names every tile after it. Without `--package`, the palette at the root; with one, the
+ * palette the name or brand points at. A deployed version never changes — a change ships under a
+ * new one, so this comes before {@link push|mosetta push} or a deploy.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
