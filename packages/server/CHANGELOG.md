@@ -1,5 +1,18 @@
 # @mosetta/server
 
+## 0.0.27
+
+### Patch Changes
+
+- Updated dependencies [53659dc]
+  - @mosetta/server-action@0.0.27
+  - @mosetta/content@0.0.27
+  - @mosetta/core@0.0.27
+  - @mosetta/stores@0.0.27
+  - @mosetta/router@0.0.27
+  - @mosetta/runtime@0.0.27
+  - @mosetta/tar@0.0.27
+
 ## 0.0.26
 
 ### Patch Changes

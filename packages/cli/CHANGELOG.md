@@ -1,5 +1,14 @@
 # @mosetta/cli
 
+## 0.0.27
+
+### Patch Changes
+
+- @mosetta/build@0.0.27
+- @mosetta/server@0.0.27
+- @mosetta/stores@0.0.27
+- @mosetta/runtime@0.0.27
+
 ## 0.0.26
 
 ### Patch Changes

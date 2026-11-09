@@ -1,5 +1,11 @@
 # @mosetta/editor
 
+## 0.0.74
+
+- The connector for assistants serves the host's own tools beside the palettes' — on mosetta's platform: a preview link to share, a picture of a page, media copied in, a web page read, the site's own code, its notes, resources, icon and journal. A tool a palette offers under the same name is the palette's; the form lists the host's tools apart.
+- The connector tells the assistant how the content tools are worked with when the host does not.
+- A draft can be thrown away by a tool (`discard_draft`); a draft a tool opens, changes or creates comes with a link that shows it for a day.
+
 ## 0.0.73
 
 - An action at an address: the API tab offers the actions offering themselves beside the handlers, every other action on asking, and shows what an action takes.
