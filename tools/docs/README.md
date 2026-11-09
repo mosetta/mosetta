@@ -16,4 +16,25 @@ A `/** */` comment whose first line opens with `@doc`, `@topic`, `@howto`, `@exa
 tile's author are in `packages/react/AUTHORING.md` ("Documenting a tile"); a package's module is a
 source file under `src` with a `@doc`, addressed `<package>/<path without extension>`.
 
-`markdown.mjs` is the small Markdown renderer the site uses — enough for text written in comments.
+`gather.mjs` gathers the documentation (the packages, their modules, one index of links);
+`markdown.mjs` reads Markdown into blocks and draws them as HTML — enough for text written in
+comments.
+
+## The documentation site
+
+The same documentation as a site on the platform: the platform's own site `docs`, a page for each
+documented package (`/core`, `/ui-kit-react`) and a home page listing them. Prose is the tile kit's
+blocks; a heading a link lands on and a code sample are the site palette's own (`apps/docs`,
+brand `docs`). A `{@link}` leads to `#anchor` on its own page and to `/<package>#anchor` across
+pages; a block's page ends with its settings, as its released version describes them.
+
+```
+node tools/docs/compose.mjs --cabinet https://mosetta.dev --api https://api.mosetta.dev            # drafts, preview links printed
+node tools/docs/compose.mjs --cabinet https://mosetta.dev --api https://api.mosetta.dev --publish  # and published
+node tools/docs/compose.mjs … --only core,react                                                    # some pages only
+```
+
+It goes through the installation's MCP server, signed in as the CLI is (`mosetta login`). The
+pages are the code's: a run puts the code's content inside the site's frame (its theme) and a hand
+edit does not survive the next run. `sitePages.mjs` lays the pages out and reads nothing — the
+composer names the blocks (the newest the site has) and sends the pages.

@@ -1,0 +1,131 @@
+#!/usr/bin/env node
+// THE DOCUMENTATION SITE'S PAGES on an installation: the platform's own site `docs`, a page for each
+// documented package and a home page (sitePages.mjs), made from the doc comments in the code
+// (gather.mjs). Through the installation's MCP server, signed in as the CLI is (`mosetta login`):
+// every page gets a draft whose content inside the site's frame is the code's — the blocks there
+// before go — and is published with --publish.
+//
+//   node tools/docs/compose.mjs --cabinet https://mosetta.dev --api https://api.mosetta.dev [--only core,react] [--publish]
+//
+// The site's pages are the code's: a hand edit is overwritten by the next run. A published page's
+// open drafts are discarded before its new one is made; a page never published keeps its newest
+// draft, filled anew (with no revision, a draft is all it has). Without --publish the drafts stay for a look;
+// their preview links are printed. The blocks are the newest the site has (list_blocks): the tile
+// kit's and the site palette `docs` (apps/docs) — release a new version of the palette first when
+// its blocks change.
+import { execFileSync } from 'node:child_process';
+import { mcpClient, tokenFor } from '../assistant-bench/platform.mjs';
+import { gatherDocs } from './gather.mjs';
+import { docsSitePages } from './sitePages.mjs';
+
+const SITE = 'docs';
+
+const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, word, i, all) => (word.startsWith('--') ? [...pairs, [word.slice(2), all[i + 1]?.startsWith('--') ? 'yes' : all[i + 1] ?? 'yes']] : pairs), []));
+const { cabinet, api } = args;
+if (!cabinet || !api) throw new Error('--cabinet <origin> and --api <origin> are needed');
+const only = args.only && args.only !== 'yes' ? new Set(args.only.split(',')) : null;
+
+const { repo, documented, index } = gatherDocs();
+const git = (...words) => execFileSync('git', words, { cwd: repo, encoding: 'utf8' }).trim();
+const commit = git('rev-parse', '--short', 'HEAD');
+const dirty = git('status', '--porcelain', '--', 'packages') !== '';
+
+const mcp = mcpClient(api, tokenFor(cabinet));
+await mcp.initialize();
+const call = (name, input) => mcp.json(name, { site: SITE, ...input });
+
+// the blocks the pages are made of: the newest version of each the site has
+const { blocks } = await call('list_blocks', {});
+const newest = new Map(blocks.map((b) => [`${b.distribution}/${b.name}`, b.reference]));
+const referenceOf = (palette) => (name) => {
+  const reference = newest.get(`${palette}/${name}`);
+  if (!reference) throw new Error(`the site has no block ${palette}/${name} — is the palette ${palette} released to it?`);
+  return reference;
+};
+const refs = { ui: referenceOf('mosetta-ui'), docs: referenceOf('docs') };
+
+// a block's settings, as its released version describes them — where the site has its palette
+const schemas = new Map();
+for (const pkg of documented) {
+  for (const module of pkg.modules) {
+    const reference = module.kind === 'tile' ? newest.get(module.address) : null;
+    if (!reference) continue;
+    const described = await call('describe_block', { reference });
+    if (described.settings) schemas.set(module, described.settings);
+  }
+}
+
+const pages = docsSitePages({
+  documented,
+  index,
+  refs,
+  schemaOf: (module) => schemas.get(module) ?? null,
+  generated: `Made from the code at commit \`${commit}\`${dirty ? ' with changes not committed yet' : ''} on ${new Date().toISOString().slice(0, 10)}.`,
+});
+if (only) {
+  const unknown = [...only].filter((name) => !pages.some((page) => page.name === name));
+  if (unknown.length) throw new Error(`--only: no page ${unknown.join(', ')} — the pages are ${pages.map((page) => page.name).join(', ')}`);
+}
+
+const listed = await call('list_pages', {});
+const existing = new Map((Array.isArray(listed) ? listed : listed.pages ?? []).map((page) => [page.name, page]));
+let refused = 0;
+
+for (const page of pages) {
+  if (only && !only.has(page.name)) continue;
+  const held = existing.get(page.name);
+  let draftId;
+  let seq;
+  let issues;
+  let preview;
+  if (held) {
+    // a published page gets a fresh draft of its live revision, its open drafts gone; one never
+    // published has no revision to start from — its newest draft is the one filled, the rest go
+    const drafts = [...held.drafts ?? []].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    const kept = held.live ? null : drafts.shift();
+    if (!held.live && !kept) throw new Error(`${page.name} was never published and has no draft to fill — delete it in the workbench (Pages) and run again`);
+    for (const draft of drafts) await call('discard_draft', { name: page.name, draftId: draft.draftId });
+    ({ draftId, seq } = kept ?? await call('create_draft', { name: page.name }));
+    const read = await call('read_page', { name: page.name, draftId, format: 'nodes' });
+    // the frame: the prefab the page's root places (the site's theme), else the root itself —
+    // what is inside it is the code's, all of it
+    const root = read.nodes.find((n) => n.depth === 0);
+    const frame = read.nodes.find((n) => n.depth === 1 && /_t_prefab_/.test(n.reference)) ?? root;
+    const inside = read.nodes.filter((n) => n.parent === frame.id);
+    const edited = await call('edit_draft', {
+      name: page.name,
+      draftId,
+      seq: read.seq ?? seq,
+      ops: [
+        ...inside.map((n) => ({ op: 'remove', node: n.id })),
+        { op: 'insert', parent: frame.id, block: page.layout },
+        { op: 'meta', meta: page.meta },
+        { op: 'route', pattern: page.route },
+        // rendered on the server: the words in the HTML, a link to a part of a page lands at once
+        { op: 'ssr', value: true },
+      ],
+    });
+    ({ seq, preview } = edited);
+    issues = edited.settingsIssues;
+  } else {
+    // a new page starts in the frame of the home page (the site has no page preset)
+    const made = await call('create_page', { name: page.name, pattern: page.route, meta: page.meta, children: [page.layout] });
+    ({ draftId, seq, preview } = made);
+    issues = made.settingsIssues;
+  }
+  console.log(`${page.name} ${page.route}: draft ${draftId} seq ${seq}${preview ? ` ${preview}` : ''}`);
+  if (issues && (!Array.isArray(issues) || issues.length)) {
+    refused += 1;
+    console.error(`  settings issues — not published: ${JSON.stringify(issues).slice(0, 2000)}`);
+    continue;
+  }
+  if (args.publish) {
+    const published = await call('publish_page', { name: page.name, draftId, title: `From the code at ${commit}` });
+    console.log(`  published: live ${published.live}${published.address ? ` ${published.address}` : ''}`);
+  }
+}
+
+if (refused) {
+  console.error(`${refused} page(s) came with settings issues`);
+  process.exit(1);
+}
