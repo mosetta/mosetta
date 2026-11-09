@@ -1,0 +1,17 @@
+{
+  "brand": "docs",
+  "type": "library",
+  "libraries": [],
+  "publish": {
+    "default": {
+      "cabinet": "https://mosetta.org",
+      "api": "https://api.mosetta.org",
+      "target": "palettes/docs"
+    },
+    "stage": {
+      "cabinet": "https://mosetta.dev",
+      "api": "https://api.mosetta.dev",
+      "target": "palettes/docs"
+    }
+  }
+}

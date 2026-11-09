@@ -1,0 +1,21 @@
+{
+  "name": "@mosetta/docs-site",
+  "version": "0.0.2",
+  "private": true,
+  "description": "The blocks of mosetta's documentation site: a site on the platform whose pages are made from the doc comments in the framework's code",
+  "scripts": {
+    "build": "node ../../packages/cli/bin/mosetta.mjs build --root .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mosetta/core": "workspace:*",
+    "@mosetta/react": "workspace:*",
+    "@mosetta/settings": "workspace:*",
+    "@mosetta/ui": "workspace:*",
+    "react": "*"
+  },
+  "devDependencies": {
+    "@types/react": "*",
+    "typescript": "*"
+  }
+}
