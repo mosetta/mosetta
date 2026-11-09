@@ -1,3 +1,59 @@
+/**
+ * @doc Defining a tile's sides
+ *
+ * A tile's sides are plain objects given to a definer, one per side: `defineComponentSide` (what
+ * the visitor sees, with its `defaultSettings()`), `defineEditorSide` (its form, preview and
+ * variants in the editor), `defineFallbackSide` (what renders when a block fails),
+ * `defineRootComponentSide` (a page root: the chrome around a page's tree and the way to mount it).
+ * A definer only types the object; the build reads which definer a side imported to know what the
+ * side is. `markInternalTile` wraps any of them for a block of the tooling that no author is
+ * offered. The hooks a side reads with are in {@link @mosetta/react/hooks/NodeContext|settings and children}.
+ */
+
+/**
+ * @topic The component side
+ *
+ * `Component` renders the block; `defaultSettings()` is copied into a node when the block is
+ * placed. `bindable` names the settings that may hold a reference instead of a value, each with
+ * the type it holds (`{ text: 'text', href: 'url' }`): the editor offers a provider of that type —
+ * translations for texts — and `useSettings` resolves the reference before the block sees it.
+ * `provides` makes the block such a provider: a name and a pure adapter over its own settings that
+ * other blocks' settings may reference as `{ "$ref": "<name>/<key>" }`. `editorChrome` says the
+ * editor side has a part for the page's toolbar.
+ */
+
+/**
+ * @topic The editor side
+ *
+ * Optional: without one the block's settings are edited by their schema. `Component` is the form
+ * (it reads and writes through `useSettingsDraft`); `Endpoint` is the form of an address of the
+ * site pointed at one of the tile's handlers. `preview` says how the block is shown before it is
+ * placed — `'self'` (itself with default settings) or a small tree; without one the picker shows
+ * no preview. `previewServices` arrange the specimen's environment (a seeded session, canned
+ * data) so the real component renders. `variants` are its states worth seeing side by side, by
+ * name, as settings over `defaultSettings()` and children. `upgrade(settings, from)` moves
+ * settings written for an earlier version when an author updates the block on a page; without
+ * it the settings move as they are and what the new version added comes from `defaultSettings()`.
+ */
+
+/**
+ * @topic The page root
+ *
+ * A page's root is a component side whose `Component` takes the page's tree (`moduleTreeNode`)
+ * and renders the chrome around it; the application's container is born inside it, so the same
+ * code serves the browser and the server. `mount(element, { tree })` puts a tree into an element
+ * for a host that is not the page — the editor previewing a block, a panel showing a form — and
+ * answers a handle that renders another tree or unmounts. A root is never offered as a block.
+ */
+
+/**
+ * @pitfall Rendering on the server
+ *
+ * Pages are rendered on the server first. Do not touch `window`, `document` or `localStorage`
+ * while rendering or at the top of a module — only in effects and event handlers. What must reach
+ * the page's head goes through `useAddToHead` during render, not through an effect.
+ */
+
 import type { IBlueprintNode } from '@mosetta/core';
 import type { IMountPreview, IRefProviderDeclaration, ISsrRenderChannel, TBindableType } from '@mosetta/runtime/client';
 import type { Constructable, DiContainer } from '@mosetta/di';

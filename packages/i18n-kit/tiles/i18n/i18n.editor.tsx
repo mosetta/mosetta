@@ -1,3 +1,33 @@
+/**
+ * @topic Editing a language
+ *
+ * In a project with several languages a switch sits in the canvas corner: which language the
+ * author is editing. With one picked, every text linked to the block shows and writes that
+ * language, in the forms and in the preview; with none, the original. The switch warns per
+ * language how many texts it still lacks. The block's own form shows the languages as a grid,
+ * each with its flag: the original marked, the one being edited picked by a click, a check where
+ * everything is in that language and a count where it is not. The original language sits under
+ * Other — changing it changes what every translation is made from, and is rarely needed. With one
+ * language in the project the switch is hidden and there is nothing to translate.
+ */
+
+/**
+ * @topic Translating
+ *
+ * A click on a language's count translates that language; "Translate all" fills every one. Either
+ * first links every translatable text in the block's reach to it — a text still holding its own
+ * words becomes a value keyed after its block's id and, for a setting other than `text`, the
+ * setting (`hero-title`, `hero-image.alt`; `t1`, `t2`… without a block to name) — then sends
+ * what is missing to the host's translator in short requests side by side, each text with what
+ * shows it (a heading, a button), the page's title and description, and the author's notes from
+ * `instructions`. The page's own title and description are translated too, into the page's meta,
+ * so article lists and search results show them in the reader's language. What comes back is
+ * written only where nothing stands yet: a text typed meanwhile is kept, and a failed request
+ * leaves its texts for the next "Translate". The form lists what is not translated yet, text by
+ * text, and pointing at a line lights up the block that shows it. Only settings declared as
+ * translatable text are linked — an address, a colour or a count never, even when it holds words.
+ */
+
 // The i18n block in the editor, in two places.
 // - `chrome` — the canvas corner: which language the author is editing. The choice is the
 //   editor's view of this provider; every text bound to i18n shows and writes that language, in

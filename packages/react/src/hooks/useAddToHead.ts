@@ -1,3 +1,13 @@
+/**
+ * @doc useAddToHead
+ *
+ * Writes a tag into the page's head from a block: `addToHead(key, tag, attributes, html)` — a
+ * `<link>`, a `<script>`, a `<meta>`, a `<style>`. Call it during render, not in an effect: on the
+ * server the tag must land before the page ships. The write is idempotent by `key` on both sides —
+ * the same key again replaces the tag, so a re-render is harmless. Keys the framework reserves for
+ * itself are ignored with a warning.
+ */
+
 import { useMemo } from 'react';
 import { useDi } from './di';
 import { HEAD_WRITER_TOKEN, IHeadWriter, RESERVED_HEAD_KEYS } from '@mosetta/runtime/client';

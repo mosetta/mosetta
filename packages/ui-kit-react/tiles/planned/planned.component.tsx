@@ -1,3 +1,30 @@
+/**
+ * @doc Planned part
+ *
+ * A stand-in for a part of the site still to be built — a cart, a checkout, a reviews section —
+ * so the site is whole in its structure and its gaps stay in sight. Editors see a construction-tape
+ * box saying what will be here and what it waits for; visitors see a quiet "Coming soon" with the
+ * title alone. It can stand for a part of a page or for a whole page. The title may be a
+ * translation reference; it holds no other blocks and needs no theme.
+ */
+
+/**
+ * @topic Two views
+ *
+ * The server renders the visitors' view — "Coming soon" and the title — for everybody alike; in
+ * the editor's canvas and in previews the block turns to the construction tape once the page is up
+ * in the browser, with the label, the title and the note. The `note` is for the site's editors and
+ * is not rendered for visitors. Size `page` makes either view fill most of the window's height, so
+ * a page that is nothing but this block does not look broken.
+ */
+
+/**
+ * @topic Restyling
+ *
+ * One part, `root` — the whole box in either view: its padding, background and height. The tape's
+ * own colours are fixed.
+ */
+
 // A part of the site PLANNED FOR LATER: what moving a site in left out on purpose (a cart, a checkout
 // — what the platform cannot build yet, or what the first build had no room for) stands here, so
 // the site is whole in its structure and its holes are in sight. Its editors (the workbench, a

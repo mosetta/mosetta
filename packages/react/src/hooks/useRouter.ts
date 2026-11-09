@@ -1,3 +1,15 @@
+/**
+ * @doc useRouter
+ *
+ * The client router: `navigate(href)` moves to another page of the site in place — the document
+ * is fetched as data and the page re-renders without a reload — `replace` does the same over the
+ * current history entry, `back()` goes back, `pending` says a move is in flight, `href` is where
+ * the router last moved. Where moves do not happen in place — the server, a preview in the editor,
+ * a hosted mount — `active` is false and `navigate` answers false: the block then lets the browser
+ * go (`useNavigate` in {@link useHref|addresses} does that for you). Most blocks need neither:
+ * {@link Link} is an anchor that moves in place by itself.
+ */
+
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import type { INavigateOptions, IRouter, IRouterSnapshot } from '@mosetta/runtime/client';

@@ -1,3 +1,12 @@
+/**
+ * @topic In the editor
+ *
+ * The tag is never written in the editor's preview — the analytics would count every keystroke
+ * as a visit. The preview shows a grey line with the address instead ("script · https://…"), or
+ * "set an https:// address" while the address is empty or not `https://`. A visitor sees no such
+ * line: on a published page the block draws nothing.
+ */
+
 import { defineEditorSide } from '@mosetta/react';
 import { useSettingsDraft } from '@mosetta/react';
 import { editorForm, FormLabel, Input } from '@mosetta/ui';

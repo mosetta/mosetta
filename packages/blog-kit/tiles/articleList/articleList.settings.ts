@@ -1,3 +1,22 @@
+/**
+ * @pitfall Never write `entries`
+ *
+ * `entries` is read-only: the server fills it from the published pages before every render and
+ * replaces whatever the setting holds, so a card written by hand never shows and a card cannot be
+ * edited in place. To change a card, change its article page's meta — title, description, image,
+ * date, category — and publish the page.
+ */
+
+/**
+ * @pitfall An empty list
+ *
+ * With no published page under the folder — or none in the chosen category — a visitor sees
+ * nothing at all; only the editor's preview says "No published articles under /blog/ yet". A list
+ * that stays empty on a live site usually names the wrong folder: check that the articles'
+ * addresses start with `prefix`, slash included, and that they are published — the preview shows
+ * published articles only, a draft article appears once it is published.
+ */
+
 // What an article list's node keeps — checked against IArticleListSettings; the build puts it into
 // the block's catalog entry.
 import { bindable, settingsOf, styles, z } from '@mosetta/settings';

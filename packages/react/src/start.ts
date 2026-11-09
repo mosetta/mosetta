@@ -1,3 +1,16 @@
+/**
+ * @doc Starting a page in the browser
+ *
+ * How a tree gets put somewhere (`@mosetta/react/start`). A page boots through its script side,
+ * a one-liner over `startAndMount()`: it reads the page's envelope, installs the module resolver
+ * and hydrates the page's root into the document. A host that is not the page — the editor
+ * showing a block, a panel showing a form — has an element and a tree and asks the root to
+ * `mount` it there. `reactRoot(Component)` makes a page root out of a chrome component;
+ * `defaultReactRoot` is the one with the framework's default chrome. Hydration is used even into
+ * an empty element: a node the server did not render is a hole that fills in after mount, so one
+ * code path serves a page that arrived with HTML and a panel that arrived empty.
+ */
+
 // @mosetta/runtime/react — the react-specific start surface: how a tree gets PUT somewhere.
 //
 // Two callers, one implementation. A page boots through its script facet, which is a one-liner

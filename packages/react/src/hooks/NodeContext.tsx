@@ -1,3 +1,45 @@
+/**
+ * @doc A block's settings and children
+ *
+ * What a block reads about the node it renders: `useSettings()` — the node's settings as the block
+ * uses them (a setting that references a value another block hands out, such as a translation,
+ * arrives as that value); `useRawSettings()` — the settings exactly as the page stores them;
+ * `useChildren({ max })` — the blocks placed inside it, rendered; `useComponent()` — the block's
+ * own tile reference; `useError()` — under a fallback, what the node's own render died of. A block
+ * never receives these as props: the renderer keeps them per node, and a block re-reads them
+ * exactly when the renderer renders it again.
+ */
+
+/**
+ * @topic Children and slots
+ *
+ * A block holds other blocks only where it calls `useChildren`. The call declares the place: its
+ * `slot` (omitted — the default slot), how many blocks fit (`max`: a number or `'many'`) and how
+ * many it needs to look right (`min`, default 0 — publishing warns below it). A second named slot
+ * (`useChildren({ slot: 'footer', max: 'many' })`) is a second place. The editor offers an
+ * insertion point exactly where a slot is rendered and while there is room — a slot exists when
+ * the block renders it, not before. `useChildEntries()` gives every child with its node document,
+ * for a block that manages its children rather than lays them out (tabs by name).
+ */
+
+/**
+ * @pitfall Capacity is a declaration, not a filter
+ *
+ * Whatever the page holds in a slot is rendered as it is: `max` and `min` tell the editor what to
+ * offer, they never drop content. A block that lowers its `max` in a new version still shows the
+ * extra children a page placed under the old one — handle them, or move them in the editor
+ * side's `upgrade` ({@link @mosetta/react/utils/definers#the-editor-side|the editor side}).
+ */
+
+/**
+ * @pitfall Defaults are not merged
+ *
+ * `defaultSettings()` is copied into a node when the block is placed; nothing merges defaults
+ * later. A node saved by an older version lacks the settings a newer version added, and a node
+ * the editor never touched reads as `{}`. Read every setting defensively, or move old settings
+ * with the editor side's `upgrade`.
+ */
+
 // THE node pointer — the second of the two contexts (with DI) that everything module-facing
 // derives from. One provider per rendered node instead of a layer cake of six — and the pointer
 // carries ONLY what never changes for a living node: its id (plus, under a fallback, the error).

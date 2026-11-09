@@ -1,3 +1,16 @@
+/**
+ * @doc Link
+ *
+ * An ordinary `<a href>` whose plain left click asks the client router to move in place instead of
+ * loading a document; a click the browser should keep — a modifier key, a middle button, a
+ * `target`, a `download` — stays the browser's. Where the router is inert (the server, a preview,
+ * a hosted mount) or does not take the address (another origin), the browser does what it always
+ * does. The same markup everywhere, so hydration never disagrees. The address is taken as given:
+ * resolve a path of the site (language, query) with {@link useHref|useHref} first. `replace`
+ * replaces the history entry, `scroll` (default true) scrolls to the top once there, `newTab`
+ * opens a plain link in a new tab.
+ */
+
 import { forwardRef, type AnchorHTMLAttributes, type MouseEvent } from 'react';
 import { useRouter } from '../hooks/useRouter';
 

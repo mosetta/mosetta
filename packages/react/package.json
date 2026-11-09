@@ -1,7 +1,7 @@
 {
   "name": "@mosetta/react",
   "version": "0.0.27",
-  "description": "React binding of the mosetta protocol: side definers, hooks, blueprint renderer, DI adapter, server-action hook, startAndMount. Subpath exports only (no barrel) — each entry ships as its own package tile; ./context is the internal state-singleton entry the others re-export from.",
+  "description": "React binding of the mosetta protocol: the side definers, the hooks a block reads its settings, children, route, styles and theme with, the blueprint renderer and the page root, the server-action hook and the browser start. One entry; `/start`, `/ssr` and `/server-action` stay apart to keep a block's closure small.",
   "license": "MIT",
   "type": "commonjs",
   "exports": {

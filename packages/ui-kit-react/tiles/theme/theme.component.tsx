@@ -1,3 +1,59 @@
+/**
+ * @doc Theme
+ *
+ * Wraps a part of the page — usually all of it, from the prefab every page of the site starts
+ * from — and gives every block inside the colours, fonts and corner radius of the active theme, as
+ * CSS variables. One theme block holds one or more themes (light and dark, say) over one set of
+ * variables: it names the default, follows the reader's system if told to, and remembers the
+ * reader's own pick in their browser. It draws no box of its own, only its children show. A
+ * {@link themeSwitch} inside lets the reader change it.
+ */
+
+/**
+ * @topic Variables and roles
+ *
+ * Every variable lands on the theme's element as `--theme-<key>`, read by a style as
+ * `var(--theme-<key>)`; the styler offers them by name. Eleven keys are roles the kit's blocks
+ * read on their own: `background`, `text`, `muted`, `muted-text`, `primary`, `primary-text`,
+ * `accent`, `border`, `radius`, `font-body`, `font-heading`. A {@link button}'s fill is `primary`,
+ * a {@link card}'s frame is `border` and its corners `radius`, a {@link heading} takes
+ * `font-heading`. A role removed from the variables leaves the blocks with the kit's own look for
+ * it. Variables of the site's own — a brand colour, a second accent — are for the author's styles.
+ * A font variable marked `google` is fetched from Google Fonts by its family name; the page's head
+ * gets the link.
+ */
+
+/**
+ * @topic Which theme is on
+ *
+ * `defaultTheme` is on when nothing else decides. With `followSystem`, the reader's system — light
+ * or dark — picks the theme of that scheme instead, where there is one. A pick made through a theme
+ * switch wins over both and is kept in the reader's browser under `storageKey`; the same name on
+ * every page shares one pick, and a short script in the head applies it before the page paints, so
+ * nothing flashes. With `paintPage` on the page's own background and the browser's controls follow
+ * the theme too; off, only the blocks inside do.
+ */
+
+/**
+ * @topic In the editor
+ *
+ * The canvas gets a control among its tools to look at the page in any of the theme's themes — the
+ * author's view, never kept for readers; it appears once the block holds two themes or more. The
+ * form has two halves: the themes as tabs, each with its name, light or dark and the default mark,
+ * and the variables with their value in the theme picked. A new theme starts as a copy of the one
+ * on screen.
+ */
+
+/**
+ * @pitfall Names the theme cannot render
+ *
+ * Theme ids, variable keys and the storage name are lowercase letters, digits and dashes, starting
+ * with a letter, 32 characters at most. A theme or a variable with another name is dropped from
+ * the page silently; a `defaultTheme` naming no theme falls back to the first; a block whose themes
+ * are all dropped renders no theme at all, and the blocks show the kit's own look. Values are plain
+ * CSS: a colour as `#rrggbb`, a font as its family name alone.
+ */
+
 // Theme node: wraps a part of the page — the whole of it, from the root — and puts the active
 // theme's variables (`--theme-<key>`) on its element, which every block inside inherits. It
 // renders no box of its own (`display: contents`): only its children show. The themes, the

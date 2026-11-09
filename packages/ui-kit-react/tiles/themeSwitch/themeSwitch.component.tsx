@@ -1,3 +1,32 @@
+/**
+ * @doc Theme switch
+ *
+ * Lets the reader pick the theme of the {@link theme} block around it: a row of buttons, one per
+ * theme, or a single button that moves to the next theme. The pick is kept in the reader's browser
+ * and applied at once; where the theme follows the system, the row may also offer "System", which
+ * forgets the pick. Its words are the themes' labels; the "System" label may be a translation
+ * reference. Outside any theme there is nothing to switch and it renders nothing.
+ */
+
+/**
+ * @topic Looks
+ *
+ * `buttons` — every theme as a button in a bordered row, the active one filled with the theme's
+ * primary colour; "System" comes first when `showSystem` is on and the theme follows the system,
+ * and is marked while no pick is made. `toggle` — one button showing the current theme's label; a
+ * click moves to the next theme in the block's order, round and round, so with two themes it is a
+ * light/dark toggle, and it offers no "System". Two parts: `root` — the row or the toggle button;
+ * `option` — each button of the row.
+ */
+
+/**
+ * @pitfall Outside a theme
+ *
+ * Placed where no theme block is above it, the switch renders nothing on the published page; the
+ * editor's canvas shows a dashed hint in its stead. Put it inside the theme — in the header of the
+ * frame that holds the theme, as a rule.
+ */
+
 // Theme switch node: lets the reader pick the theme of the theme block around it — a row of its
 // themes (plus "as the system" where the theme follows the system), or one button that moves to
 // the next. The pick is the theme control's business (`useTheme`): kept in the reader's browser,

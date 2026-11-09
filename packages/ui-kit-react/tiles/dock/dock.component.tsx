@@ -1,3 +1,54 @@
+/**
+ * @doc Dock
+ *
+ * A workspace of tabbed panels the reader can drag, resize, close and reopen — the layout of an
+ * application rather than of a page. Its child blocks are the contents of the panels, and the
+ * `panels` setting pairs each panel with the child that fills it, gives it a title and a side. The
+ * reader's own arrangement rides in the address bar, so it survives a reload and travels in a
+ * shared link. It fills the height of the window and needs at least 420px of width.
+ */
+
+/**
+ * @topic Panels and children
+ *
+ * The children take no slots: they are a list of possible panel contents, and `panels` says which
+ * child opens where on a first visit. The first `center` panel anchors the grid; every other panel
+ * docks beside it — left, right or below — and a second panel on the same side splits that side
+ * rather than becoming a tab, so both stay in view. A panel with `tabWith` joins another panel's
+ * group as a tab behind it instead; one with `onDemand` is not opened at first and appears only
+ * when something asks for it. `emptyChild` names the child shown when the last tab is closed and
+ * inside every new blank tab; `tabActionsChild` the child shown at the right end of every row of
+ * tabs — a "new tab" button, say. The editor's form sets only the parameter's name: the panels
+ * are written in the settings.
+ */
+
+/**
+ * @topic The reader's arrangement
+ *
+ * Moving, resizing, closing and opening panels changes the query parameter named by `storageKey`
+ * in the address bar — never the page. A reader who returns, reloads or duplicates the tab gets the
+ * arrangement back, and a link copied from the address bar carries it to another person. Closing
+ * every panel removes the parameter, so the next visit starts from the first-visit layout again. A
+ * tab that names a panel the dock no longer declares is dropped when the arrangement is restored.
+ * In the editor's preview the dock neither reads nor writes the address: a previewed dock always
+ * shows the first-visit layout.
+ */
+
+/**
+ * @pitfall A tab behind another is not on screen
+ *
+ * Only the front tab of a group is rendered. Content that must stay in view while the reader works
+ * in another panel belongs in a split of its own, not in a tab behind it — so `tabWith` is for
+ * panels used one at a time.
+ */
+
+/**
+ * @pitfall Two docks with one name
+ *
+ * Two docks on one page with the same `storageKey` write the same query parameter and overwrite
+ * each other's arrangement. Give each its own name.
+ */
+
 // The unity-like docking node. A tab's CONTENT is a component: the dock's authored CHILDREN are
 // only the offered first-visit layout (no slots — a child list plus a panels config pairing
 // children with tabs), and at runtime ANY component may be opened by reference through the DI

@@ -1,3 +1,42 @@
+/**
+ * @doc useServerAction
+ *
+ * Calls a server action of the tile from its component side (`@mosetta/react/server-action`). The
+ * token is shared with the server side and lives in the tile's common file. `start` says who
+ * begins: `EServerActionStart.START_FROM_CLIENT` (the default) starts as the block renders and
+ * caches by token and input — a query; `START_MANUAL` waits for `data.start(input)` and caches
+ * nothing — a mutation; `START_FROM_SERVER` runs during the server render, so the page arrives
+ * with the data in it and the browser hydrates from a seed in the head. The answer is a state:
+ * `isIdle()`, `isLoading()`, `isSuccess()` with `serverData`, `isError()` with `serverError`, and
+ * `start` on a manual action.
+ */
+
+/**
+ * @example Reading for a page, sending from a form
+ *
+ * ```tsx
+ * import { EServerActionStart } from '@mosetta/server-action/core';
+ * import { useServerAction } from '@mosetta/react/server-action';
+ *
+ * // data the page shows: fetched as the block renders, rendered on the server when asked
+ * const list = useServerAction({ token: listToken, input: { prefix }, start: EServerActionStart.START_FROM_SERVER });
+ * if (list.isSuccess()) return <ul>{list.serverData.items.map(…)}</ul>;
+ *
+ * // a form: nothing happens until the visitor sends it
+ * const booking = useServerAction({ token: bookToken, start: EServerActionStart.START_MANUAL });
+ * <button onClick={() => booking.start?.({ name, email, slot })} disabled={booking.isLoading()}>Book</button>
+ * ```
+ */
+
+/**
+ * @pitfall The start axis is fixed at mount
+ *
+ * `start` is read once, like a hook's position: changing it between renders is a programming
+ * error. A manual action cannot be started during a server render — the server ships it idle and
+ * the browser takes over. `tags` and `invalidates` merge with the token's: a mutation that
+ * invalidates a tag refreshes every cached query that carries it.
+ */
+
 // useServerAction v2. ONE hook, the `start` axis:
 //   START_FROM_CLIENT (default) — query: auto-starts, cached by <full-id>/<action>#<stable-input>
 //   START_MANUAL               — mutation: no cache, input arrives at data.start(input)

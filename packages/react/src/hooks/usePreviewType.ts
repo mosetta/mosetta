@@ -1,3 +1,15 @@
+/**
+ * @doc useIsPreviewMode
+ *
+ * Whether the block renders inside the editor — on the canvas, or as a specimen in the block
+ * picker — rather than on a page a visitor sees. `useIsPreviewMode()` answers yes or no;
+ * `usePreviewType()` says which kind (`FULL_APP_PREVIEW` — the whole page on the canvas,
+ * `PALETTE_PREVIEW` — a lone specimen), null on a live page. A preview is the real component in
+ * an arranged environment: branch on it only to substitute data a live backend would supply, to
+ * show an author a hint where a visitor sees nothing, or to keep a block from navigating or
+ * starting something of its own inside the canvas.
+ */
+
 // Previewness is a CONTAINER fact, not a react context: PREVIEW_TYPE_TOKEN is computed once per
 // application in createAppContainer — from the typed mount option (IMountOptions.preview — the
 // palette's bubble mounts a specimen) or from the realm mark the preview shell writes before

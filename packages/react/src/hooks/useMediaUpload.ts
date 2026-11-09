@@ -1,3 +1,11 @@
+/**
+ * @doc useMediaUpload
+ *
+ * For a settings form (the editor side) that offers "upload a picture": the host's uploader, when
+ * the host has one — `upload(file, onProgress)` stores the file and answers its public URL. Null
+ * where the form is shown by a host without one; the form then shows the URL field alone.
+ */
+
 import { SingleDiToken } from '@mosetta/di';
 import { PARENT_DI_TOKEN } from '@mosetta/runtime/client';
 import { useDi } from './di';

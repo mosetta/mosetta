@@ -200,6 +200,54 @@ async action({ input, block }: IServerActionPayload<IBookingInput>) {
 - Inside a prefab, the block's id is `<prefab's id on the page>/<id in the prefab>` and its settings
   are as rendered, the instance's fields filled. A block inside a library's prefab is not read.
 
+## Documenting a tile
+
+A tile's documentation lives in its code, in `/** */` comments that open with a tag. Every other
+comment is for whoever edits the code and is never published. The build renders the tagged
+comments of all a tile's sides into one Markdown page shipped beside the tile; the editor and
+assistants read it (`describe_block` gives it with the settings schema), and the palette's page
+lists every block with a line from it.
+
+```tsx
+// tiles/greeting/greeting.component.tsx
+/**
+ * @doc Greeting
+ *
+ * A heading on a coloured band, with blocks under it. The words may be a translation reference,
+ * so a site in several languages greets each reader in theirs.
+ */
+
+/**
+ * @howto Put a call to action under it
+ *
+ * Place a {@link button} inside the greeting: its children render under the heading, as many as
+ * you like. Give the button the same tone as the band.
+ */
+
+/**
+ * @pitfall A band without words
+ *
+ * An empty `text` renders an empty band. Keep a default in `defaultSettings()` and show a hint in
+ * the preview (`useIsPreviewMode()`) when the author cleared it.
+ */
+```
+
+| tag | what it opens |
+|---|---|
+| `@doc Title` | the tile's page: what the block is and does — one per tile, usually in the component side |
+| `@topic Title` | a titled section: how a part of it works |
+| `@howto Title` | a recipe: the steps to get something done with it |
+| `@example Title` | a worked example — code in a fence |
+| `@pitfall Title` | what goes wrong, how to tell, what to do instead |
+
+The body is Markdown. `{@link target|words}` links to another block's page or a section of it:
+`{@link button}` (a block of the same palette), `{@link mosetta-ui/card#slots}` (a block by its
+palette's brand and a section's anchor — the section's title as a slug), `{@link #a-band-without-words}`
+(a section of this page). A link to a framework module names the package and the file:
+`{@link @mosetta/react/hooks/useStyler}`. Write for a reader who sees the page alone — an author
+in the editor, an assistant choosing a block — and describe the settings in the schema, not here:
+the page ends with a table made from the schema.
+
 ## Rules of a project's palette on the platform
 
 - Its brand is the project's own; it holds the project's tiles (and the packages they import), every

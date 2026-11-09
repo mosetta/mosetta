@@ -1,3 +1,23 @@
+/**
+ * @doc useTheme
+ *
+ * What a theme block hands to the blocks inside it: the themes there are, the one that is on, and
+ * the way to switch. `useTheme()` answers `{ themes, active, chosen, followSystem, select }` — or
+ * null outside any theme, where a block offers nothing. `select(id)` picks a theme and keeps the
+ * pick in the reader's browser for the next visit; `select(null)` goes back to the system's
+ * scheme, or the theme's default. The pick is put on the document root, where the theme's CSS
+ * reads it, so a block never styles itself by the theme: it uses the theme's CSS variables.
+ */
+
+/**
+ * @pitfall The first render knows no pick
+ *
+ * Until the page has started in the browser the control knows neither the reader's pick nor the
+ * system's scheme — exactly what the server knew — so the first browser render agrees with the
+ * server's and hydration is clean; a small script in the head has already put the right theme on
+ * screen meanwhile. Do not read `active` to decide markup that must be right before hydration.
+ */
+
 // THE THEME CONTROL: what a theme block hands to the blocks inside it through DI — the themes
 // there are, the one that is on, and the way to switch. A theme switcher (or any block) picks one;
 // the pick is kept in the reader's browser and put on the document root, where the theme's CSS

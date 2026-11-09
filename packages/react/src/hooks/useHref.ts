@@ -1,3 +1,28 @@
+/**
+ * @doc Addresses of the site
+ *
+ * A block names a path of the site as its author wrote it — `/blog`, `blog/x`, or nothing for the
+ * page itself — and gets the address in the reader's language, or in the one it asks for:
+ * `useHref('/blog')` is `/ru/blog` for a Russian reader. Where the language goes in an address is
+ * the site's business, stamped into the route by the server; no block writes it. `useHrefBuilder()`
+ * gives the same as a function for a block that makes many addresses (a list, a language switcher);
+ * `useNavigate()` goes there — in place through the client router, or by a whole document load
+ * where the router is inert; `useIsCurrent(path, { under })` says whether the reader is there;
+ * `useLanguages()` names the project's languages and the one being read. The route itself is
+ * {@link useRoute}.
+ */
+
+/**
+ * @example This page in another language, with a query
+ *
+ * ```ts
+ * const german = useHref(undefined, { lang: 'de' }); // this page in German, its query kept
+ * const narrowed = useHref(undefined, { query: { category: 'ai' } }); // this page, ?category=ai
+ * const hrefOf = useHrefBuilder();
+ * const links = articles.map((a) => hrefOf(a.pattern)); // many addresses, one hook
+ * ```
+ */
+
 import { useMemo } from 'react';
 import { isCurrentPath, resolveHref } from '@mosetta/core';
 import type { IHrefContext, IHrefOptions } from '@mosetta/core';

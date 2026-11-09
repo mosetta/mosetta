@@ -1,3 +1,61 @@
+/**
+ * @doc Article list
+ *
+ * A list of article cards — cover, title, date, description and a "read more" link — for the
+ * published pages under a route folder, newest first. It takes no children and holds no articles
+ * of its own: before every render the server fills its `entries` from the site's published pages
+ * under the folder, each card from its page's meta (title, description, cover image, date,
+ * category), so a visitor's browser requests nothing. Place it on the blog's index page; a
+ * {@link categories} row beside it narrows it to one category.
+ */
+
+/**
+ * @topic The route folder
+ *
+ * `prefix` is a folder of the site's addresses: `/blog/` lists every published page whose address
+ * starts with it — `/blog/my-first-post`, `/blog/2026/hello` — but not `/blog` itself, which is
+ * where the list usually sits. A prefix without the closing slash gets one. The server hands over
+ * up to 500 pages under the folder, sorted by their meta's `date` descending (two with one date,
+ * by title), and the block then cuts the list to `limit` — `0` means every one it was given. A
+ * page without a date sorts last; one without a title shows its name. Every published page under
+ * the folder counts — one whose address carries a parameter (`/blog/{slug}`) too, and its link
+ * leads nowhere — so keep such pages out of the folder.
+ *
+ * The list follows publishing: an article appears once its page is published and leaves when it
+ * is unpublished; the page holding the list is not republished for it.
+ */
+
+/**
+ * @topic Categories
+ *
+ * When the page's address carries `?category=<key>`, the list shows only the articles whose meta
+ * names that category — exactly that key. A {@link category} link sets the parameter (an empty
+ * key clears it), a {@link categories} row holds those links, and `filterByCategory` off makes
+ * the list ignore the parameter. The server still hands over every article under the folder: the
+ * narrowing happens in the block, so one page serves every category.
+ */
+
+/**
+ * @topic The reader's language
+ *
+ * A site in several languages keeps an article's title and description per language in its
+ * page's meta — the i18n block of the Languages palette fills them when it translates the page.
+ * The list shows the reader's language where the article has it, the original otherwise, and
+ * writes the date out in that language. A published page carries only the words of its reader's
+ * language; the editor's preview keeps every language, so the author switches live. The "read
+ * more" words may be a translation reference like any text.
+ */
+
+/**
+ * @topic Restyling
+ *
+ * The author restyles the list through its parts: `root` (the list), `card`, `cover` (the link
+ * around the picture), `image`, `body` (the text box), `title`, `date`, `description` and `more`
+ * (the "read more" link). With `coverBackdrop` on, the cover sits on a blurred copy of itself
+ * that fills the card's width — drawn only for an `https://` or a site address; off, the picture
+ * is shown as it is. A card without a cover has no picture and no backdrop.
+ */
+
 // The list of articles. The block renders ONLY what the server put into its settings: the route
 // strategy fills `entries` from the route table and the pages' metadata before every render,
 // so a public page makes no request of its own (it may be served through a foreign proxy). At

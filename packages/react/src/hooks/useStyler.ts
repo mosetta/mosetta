@@ -1,3 +1,28 @@
+/**
+ * @doc useStyler
+ *
+ * The runtime half of the styler: a block calls `useStyler()` once and spreads `part('<name>')`
+ * on each element it lets authors restyle. The node's overrides (`settings.styles`, per part and
+ * state — as it is, hovered, current, on a phone) become one stylesheet in the page's head,
+ * written during render so the server ships it with the page, and rewritten when the settings
+ * change in the editor. Declare the parts in the settings schema with `styles(PARTS)` so the
+ * editor knows what to offer; colours and fonts come from the theme's variables unless a part
+ * overrides them.
+ */
+
+/**
+ * @example A block with two parts
+ *
+ * ```tsx
+ * const styler = useStyler();
+ * return (
+ *   <section {...styler.part('root')} className="greeting">
+ *     <h2 {...styler.part('title')}>{text}</h2>
+ *   </section>
+ * );
+ * ```
+ */
+
 import { useRef } from 'react';
 import { STYLE_ATTRIBUTE, STYLES_SETTING, stylePartKey, stylerCss } from '@mosetta/core';
 import { useNode, useRawSettings } from './NodeContext';

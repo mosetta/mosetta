@@ -1,3 +1,13 @@
+/**
+ * @doc useShippedSettings
+ *
+ * What of this node's settings ships to the browser. The server renders with the full settings;
+ * the page's envelope then carries `transform(settings)` in this node's place. A block that
+ * stores data for every visitor but shows each one a slice (every language's words, one read)
+ * ships only the slice. The result must keep everything the render read — the browser hydrates
+ * from the envelope. In the browser, and on a node the server did not render, it does nothing.
+ */
+
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { SSR_RENDER_CHANNEL_TOKEN } from '@mosetta/runtime/client';
 import { useDi } from './di';
