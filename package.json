@@ -11,11 +11,14 @@
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "test:integration:exclusive": "vitest run --project integration-exclusive --no-file-parallelism",
-    "check": "pnpm run lint && pnpm run typecheck && pnpm run test:unit",
+    "check": "pnpm run lint && pnpm run typecheck && pnpm run test:unit && pnpm run docs:check",
     "test": "pnpm run check && pnpm run test:integration && pnpm run test:integration:exclusive",
     "release:version": "changeset version && pnpm install --lockfile-only",
     "release:publish": "pnpm -r publish",
-    "start:playground:dev": "node packages/cli/bin/mosetta.mjs dev --root apps/playground --write"
+    "start:playground:dev": "node packages/cli/bin/mosetta.mjs dev --root apps/playground --write",
+    "docs": "node tools/docs/docs.mjs emit",
+    "docs:check": "node tools/docs/docs.mjs check",
+    "docs:site": "node tools/docs/docs.mjs site"
   },
   "dependencies": {
     "@stylistic/eslint-plugin": "^5.5.0",

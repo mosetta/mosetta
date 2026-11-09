@@ -13,22 +13,59 @@ import type { IRouteMatch } from './models/pageModels';
  */
 export const DOCUMENT_QUERY_PARAM = '__mosetta_doc';
 
-// Route PATTERNS. A page's pattern is a path with parameters, optionally followed by query
-// requirements:
-//
-//   /blog/{slug}                      one segment, captured
-//   /{lang}/blog/{slug}               two captures
-//   /files/{...path}                  a REST: zero or more segments, captured as an array
-//   /{lang}/{...path}/edit            a rest in the middle: the segments before it match from the
-//                                     left, the ones after it from the right, it takes what is between
-//   /search?q={query}                 a query value captured when present
-//   /promo/{id}?kind=static&ref={r}   a query literal REQUIRED to match, a capture beside it
-//
-// Matching never reads page documents: the pattern lives in the published listing's key. When
-// several routes match, the most SPECIFIC one wins — compared segment by segment (a literal
-// beats a capture, a capture beats a rest), then by the number of query requirements, then by
-// the pattern text, so the choice is deterministic whatever the store's order. No match is no
-// page: an honest 404, never "the first route".
+/**
+ * @doc Route patterns
+ *
+ * A page's pattern is a path with parameters, optionally followed by query requirements:
+ *
+ * | pattern | matches |
+ * |---|---|
+ * | `/blog/{slug}` | one segment, captured as `slug` |
+ * | `/{lang}/blog/{slug}` | two captures |
+ * | `/files/{...path}` | a rest: zero or more segments, captured as an array |
+ * | `/{lang}/{...path}/edit` | a rest in the middle: the segments before it match from the left, the ones after it from the right, it takes what is between |
+ * | `/search?q={query}` | a query value, captured when present |
+ * | `/promo/{id}?kind=static&ref={r}` | a query literal required to match, a capture beside it |
+ *
+ * Matching never reads page documents: the pattern lives in the published listing's key, so the
+ * server picks a page by its address alone. No match is no page — an honest 404, never "the first
+ * route". The same matcher runs in the browser: on a shallow move a client router re-reads the
+ * route of the page it already shows ({@link @mosetta/react/hooks/useRoute|useRoute} gives it to a
+ * block).
+ */
+
+/**
+ * @topic Specificity
+ *
+ * When several patterns match one address, the most specific wins — compared segment by segment: a
+ * literal beats a capture, a capture beats a rest, and a pattern that ends where the other still
+ * swallows a rest is the more exact of the two (`/` over `/{...all}`). Then by the number of query
+ * literals, then by the number of query rules, then by the pattern text — so the choice is
+ * deterministic whatever order the store lists the pages in.
+ */
+
+/**
+ * @example Matching an address
+ *
+ * ```ts
+ * import { compareSpecificity, matchPattern, parsePattern } from '@mosetta/core';
+ *
+ * const article = parsePattern('/blog/{slug}');
+ * matchPattern(article, new URL('https://example.org/blog/hello'));
+ * // → { pattern: '/blog/{slug}', params: { slug: 'hello' }, query: {} }
+ *
+ * const all = parsePattern('/{...path}');
+ * [all, article].sort(compareSpecificity)[0] === article; // the literal segment wins
+ * ```
+ */
+
+/**
+ * @pitfall One rest, each name once
+ *
+ * `parsePattern` throws on a pattern with two `{...rest}` segments (the split between them would
+ * be a guess) and on a name captured twice (`/{a}/{a}`). Validate a pattern an author typed before
+ * saving it, and show the message: it names the pattern and what is wrong.
+ */
 
 type TSegment
   = | { readonly kind: 'literal'; readonly text: string }

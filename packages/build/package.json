@@ -12,7 +12,8 @@
     "./scanner": "./src/scanner.mjs",
     "./archive": "./src/archive.mjs",
     "./release": "./src/release.mjs",
-    "./node": "./src/node.mjs"
+    "./node": "./src/node.mjs",
+    "./docs": "./src/docs.mjs"
   },
   "dependencies": {
     "@mosetta/router": "workspace:*",
