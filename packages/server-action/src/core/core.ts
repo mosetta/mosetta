@@ -1,3 +1,38 @@
+/**
+ * @doc The server-action contract
+ *
+ * What a tile's browser side and server side share (`@mosetta/server-action/core`): the
+ * `ServerActionToken` — the carrier of one action's name and its input and output types, kept in
+ * the tile's common file and imported by both sides; `EServerActionStart` — who starts a call
+ * (the browser as the block renders, the block by hand, the server during a render); the request
+ * and result shapes on the wire, and the serializers that read and write them. An action is
+ * reached at `/api/server-action/<server tile id>/<action>`: the id names the palette, the tile and
+ * its version, so a page always calls the server side released with its blocks.
+ */
+
+/**
+ * @topic The token
+ *
+ * `new ServerActionToken<TIn, TOut>({ actionName })` names the action; the server side implements
+ * it under that name, the browser side calls it through the token. `serverModuleName` points at
+ * another tile's server side when the action does not live beside the calling block (left out,
+ * the server side of the same tile). `tags` label what a query of the action answers, and
+ * `invalidates` names the tags a successful mutation makes stale — every cached query carrying one
+ * is fetched again. A `customSerializer` replaces JSON on the wire for both sides.
+ */
+
+/**
+ * @topic Who calls, from which block
+ *
+ * The host puts two things beside the input that the browser cannot be trusted with: the `caller`
+ * — what the host vouches for about the person (`via`, `login`, their `roles` on the site), null
+ * when nobody is vouched for — and the `block` the call came from, read by the host off the page
+ * itself: `{ page, node, reference, settings, draft }`. The browser sends only the page and the
+ * node; the host finds the block on the published page (in a draft's preview, for the site's
+ * editors, in the draft) and refuses to invent one. An action trusts the block's settings and
+ * validates the input.
+ */
+
 import { SingleDiToken } from '@mosetta/di';
 
 // @mosetta/server-action / core — the shared contract, imported by BOTH the client hook and the server
