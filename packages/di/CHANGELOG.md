@@ -1,5 +1,11 @@
 # @mosetta/di
 
+## 0.0.30
+
+### Patch Changes
+
+- @mosetta/core@0.0.30
+
 ## 0.0.29
 
 ### Patch Changes
