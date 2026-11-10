@@ -5,9 +5,14 @@
 // its workbench, and its icon: the old site's favicon copied in, else one drawn. The words are the
 // platform's (@mosetta/cloudflare: interview, onboardingPlan, scout, onboarding, notes, icons).
 //
+// A look at the old site (Browser Rendering) and the person's words said aloud (Whisper on Workers
+// AI) are Cloudflare's services reached over its REST API with the account's token, as any program
+// outside Cloudflare reaches them (@mosetta/cloudflare/cloudflareRest).
+//
 // Secrets (scope /cabinet): ANTHROPIC_API_KEY (or OPENROUTER_API_KEY for a model named with a
-// slash), PLATFORM_PROVIDERS; settings INTERVIEW_MODEL (default claude-haiku-5-5), ICON_MODEL
-// (default claude-sonnet-5-5).
+// slash), PLATFORM_PROVIDERS, CLOUDFLARE_API_TOKEN (Browser Rendering: Edit, Workers AI: Read);
+// settings CLOUDFLARE_ACCOUNT_ID, INTERVIEW_MODEL (default claude-haiku-5-5), ICON_MODEL (default
+// claude-sonnet-5-5).
 import {
   DATABASE_TOKEN,
   defineServerSide,
@@ -27,12 +32,16 @@ import { providersFor } from '@mosetta/cloudflare/provisioning';
 import { nextQuestion, readWish } from '@mosetta/cloudflare/interview';
 import type { IInterviewModel } from '@mosetta/cloudflare/interview';
 import { onboardingPlan, planOf } from '@mosetta/cloudflare/onboardingPlan';
-import { scoutSite } from '@mosetta/cloudflare/scout';
+import { scoutSite, siteAddress } from '@mosetta/cloudflare/scout';
+import { aiOverRest, browserOverRest } from '@mosetta/cloudflare/cloudflareRest';
+import type { ICloudflareRest } from '@mosetta/cloudflare/cloudflareRest';
+import { firstScreen } from '@mosetta/cloudflare/screenshots';
+import { RECORDING_MAX, WorkersAiTranscriber } from '@mosetta/cloudflare/transcriber';
 import type { IScoutFacts } from '@mosetta/cloudflare/scout';
 import { iconFrom, projectIconWith } from '@mosetta/cloudflare/icons';
 import { NO_PROVISIONING, provisioningOf } from '../projects/platformProvisioning';
 import { moveIn } from './moveInLogic';
-import { moveInToken, nextQuestionToken, planToken, scoutToken, understandToken } from './startCommon';
+import { lookToken, moveInToken, nextQuestionToken, planToken, scoutToken, transcribeToken, understandToken } from './startCommon';
 import type { IInterviewAsk, IPlanAskInput, TMoveIn, TNext } from './startCommon';
 import type { IFacts, IPlan, IWishRead } from './interview';
 
@@ -52,6 +61,19 @@ async function modelOf(secrets: ISecrets, setting: string, fallback: string): Pr
   const model = named?.trim() || fallback;
   return keys[model.includes('/') ? 'openrouter' : 'anthropic'] ? { keys, model } : null;
 }
+
+/** Cloudflare's REST API as this project's secrets reach it — null: no token or no account here */
+async function cloudflareOf(secrets: ISecrets): Promise<ICloudflareRest | null> {
+  const [token, accountId] = await Promise.all([secrets.get('CLOUDFLARE_API_TOKEN'), secrets.get('CLOUDFLARE_ACCOUNT_ID')]);
+  return token?.trim() && accountId?.trim() ? { token: token.trim(), accountId: accountId.trim() } : null;
+}
+
+const base64Of = (bytes: ArrayBuffer): string => {
+  const view = new Uint8Array(bytes);
+  let binary = '';
+  for (let at = 0; at < view.length; at += 0x8000) binary += String.fromCharCode(...view.subarray(at, at + 0x8000));
+  return btoa(binary);
+};
 
 const words = (value: string | null | undefined, max: number): string | null => (typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null);
 
@@ -74,6 +96,51 @@ class ScoutAction extends ServerAction<{ url: string }, IFacts> {
 
   async action({ input }: IServerActionPayload<{ url: string }>): Promise<IFacts> {
     return await scoutSite(input.url);
+  }
+}
+
+@DiServerAction(lookToken, { description: 'The first screen of a site, small — a picture to show the person' })
+class LookAction extends ServerAction<{ url: string }, { picture: string }> {
+  constructor(@DiInject(SECRETS_TOKEN) private readonly secrets: ISecrets) {
+    super();
+  }
+
+  authorize(access: IServerActionAccess<{ url: string }>) {
+    return signedIn(access);
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    return builder.object({ url: builder.string().min(1).max(2048) });
+  }
+
+  async action({ input }: IServerActionPayload<{ url: string }>): Promise<{ picture: string }> {
+    const rest = await cloudflareOf(this.secrets);
+    if (!rest) throw new Error('this project keeps no CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID — no browser here');
+    const shot = await firstScreen(browserOverRest(rest), siteAddress(input.url).toString());
+    return { picture: `data:${shot.type};base64,${base64Of(shot.bytes)}` };
+  }
+}
+
+@DiServerAction(transcribeToken, { description: 'The person\'s words said aloud, written out — the language found by the model' })
+class TranscribeAction extends ServerAction<{ audio: string }, { text: string; language: string | null }> {
+  constructor(@DiInject(SECRETS_TOKEN) private readonly secrets: ISecrets) {
+    super();
+  }
+
+  authorize(access: IServerActionAccess<{ audio: string }>) {
+    return signedIn(access);
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    // a recording up to RECORDING_MAX bytes, base64 — a third longer
+    return builder.object({ audio: builder.string().min(1).max(Math.ceil(RECORDING_MAX / 3) * 4) });
+  }
+
+  async action({ input }: IServerActionPayload<{ audio: string }>): Promise<{ text: string; language: string | null }> {
+    const rest = await cloudflareOf(this.secrets);
+    if (!rest) throw new Error('this project keeps no CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID — no speech model here');
+    const bytes = Uint8Array.from(atob(input.audio), (c) => c.charCodeAt(0));
+    return new WorkersAiTranscriber(aiOverRest(rest)).transcribe(bytes.buffer);
   }
 }
 
@@ -216,4 +283,4 @@ class MoveInAction extends ServerAction<{ subdomain: string; onboarding: Record<
   }
 }
 
-export default defineServerSide({ services: [ScoutAction, NextQuestionAction, UnderstandAction, PlanAction, MoveInAction] });
+export default defineServerSide({ services: [ScoutAction, LookAction, TranscribeAction, NextQuestionAction, UnderstandAction, PlanAction, MoveInAction] });

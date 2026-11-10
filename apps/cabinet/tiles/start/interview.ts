@@ -7,14 +7,14 @@
 // later. The second is who the person is — the model and the assistant talk to a developer and to
 // somebody who just needs a site differently.
 //
-// The steps that ask a model, read another site or GitHub are the cabinet's own code
-// (start.server.ts, github.server.ts), called and awaited (useInterviewSteps); a look at the site and
-// the person's words said aloud are still the cabinet Worker's (/__mosetta__/onboarding/look, /transcribe).
+// Every step — a model asked, another site read or looked at, the person's words said aloud, GitHub —
+// is the cabinet's own code (start.server.ts, github.server.ts), called and awaited
+// (useInterviewSteps, useTranscribe).
 
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useServerActionCall } from '@mosetta/react/server-action';
 import type { TLang } from './startText';
-import { nextQuestionToken, planToken, scoutToken, understandToken } from './startCommon';
+import { lookToken, nextQuestionToken, planToken, scoutToken, transcribeToken, understandToken } from './startCommon';
 import { githubRepositoriesToken, githubStatusToken } from '../github/githubCommon';
 import type { IGithubStatus, IRepository } from '../github/githubCommon';
 
@@ -265,19 +265,6 @@ export function guessLang(): TLang {
   }
 }
 
-async function post<T>(step: string, body: unknown): Promise<T> {
-  const res = await fetch(`/__mosetta__/onboarding/${step}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const answer = (await res.json().catch(() => null)) as (T & { error?: { message?: string } }) | null;
-  if (!res.ok || !answer) throw new Error(answer?.error?.message ?? `the platform answered ${res.status}`);
-  return answer;
-}
-
-export const look = (url: string): Promise<{ picture: string }> => post<{ picture: string }>('look', { url });
-
 /** a section of a planned page, as its outline draws it (the platform's onboardingPlan.ts) */
 export interface IPlanSection {
   readonly kind: string;
@@ -321,6 +308,8 @@ export const NO_GITHUB: IGithubStatus = { configured: false, installations: 0, i
 export interface IInterviewSteps {
   /** what the site tells of itself */
   scout(url: string): Promise<IFacts>;
+  /** its first screen, small — a data address */
+  look(url: string): Promise<{ picture: string }>;
   /** the model's next question, or null: it asked enough */
   nextQuestion(answers: readonly IAnswer[], facts: IFacts | null, asked: number, language: string | null, role: string | null): Promise<IQuestion | null>;
   /** what the wish already says */
@@ -335,6 +324,7 @@ export interface IInterviewSteps {
 
 export function useInterviewSteps(): IInterviewSteps {
   const scout = useServerActionCall(scoutToken);
+  const look = useServerActionCall(lookToken);
   const next = useServerActionCall(nextQuestionToken);
   const understand = useServerActionCall(understandToken);
   const plan = useServerActionCall(planToken);
@@ -342,6 +332,7 @@ export function useInterviewSteps(): IInterviewSteps {
   const repositories = useServerActionCall(githubRepositoriesToken);
   return useMemo(() => ({
     scout: (url) => scout({ url }),
+    look: (url) => look({ url }),
     nextQuestion: async (answers, facts, asked, language, role) => {
       const said = await next({ answers, facts, asked, language, role });
       return said.done ? null : { ...said.question, id: `model-${asked}` };
@@ -350,14 +341,21 @@ export function useInterviewSteps(): IInterviewSteps {
     drawPlan: async (ask) => (await plan({ ...ask, answers: ask.answers.map(({ question, answer }) => ({ question, answer })) })).plan,
     githubStatus: () => github({}).catch(() => NO_GITHUB),
     githubRepositories: async () => (await repositories({})).repositories,
-  }), [scout, next, understand, plan, github, repositories]);
+  }), [scout, look, next, understand, plan, github, repositories]);
 }
 
-export async function transcribe(audio: Blob): Promise<string> {
-  const res = await fetch('/__mosetta__/onboarding/transcribe', { method: 'POST', headers: { 'content-type': audio.type || 'audio/webm' }, body: audio });
-  const answer = (await res.json().catch(() => null)) as { text?: string; error?: { message?: string } } | null;
-  if (!res.ok || typeof answer?.text !== 'string') throw new Error(answer?.error?.message ?? `the platform answered ${res.status}`);
-  return answer.text.trim();
+/** a recording as base64 — the action's input is JSON */
+async function base64Of(audio: Blob): Promise<string> {
+  const view = new Uint8Array(await audio.arrayBuffer());
+  let binary = '';
+  for (let at = 0; at < view.length; at += 0x8000) binary += String.fromCharCode(...view.subarray(at, at + 0x8000));
+  return btoa(binary);
+}
+
+/** the person's words said aloud, written out by the cabinet's own code — for the Composer's dictation */
+export function useTranscribe(): (audio: Blob) => Promise<string> {
+  const written = useServerActionCall(transcribeToken);
+  return useCallback(async (audio: Blob) => (await written({ audio: await base64Of(audio) })).text.trim(), [written]);
 }
 
 // ---- GitHub: the site's code, connected through the platform's app ----

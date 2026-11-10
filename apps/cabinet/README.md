@@ -7,8 +7,8 @@ and the CLI's sign-in. It is two things:
   its pages are blocks of this palette (`cabinet`, `tiles/…`), edited in its own workbench
   (`cabinet.mosetta.app/workbench`). `tools/cabinet/compose.mjs` lays the pages out; the palette is
   released with `mosetta push --root apps/cabinet`.
-- **The cabinet's Worker** (`platform.mosetta.org`) in front of it: the CLI's sign-in, a look at a
-  site and words said aloud in the interview stay the Worker's, under the platform domain's session;
+- **The cabinet's Worker** (`platform.mosetta.org`) in front of it: only the CLI's two session-less
+  sign-in calls stay the Worker's own;
   GitHub's addresses of the platform's app (`/__mosetta__/github/<step>`) only lead to this site's
   page `/github/<step>`, and a site's secrets (`/__mosetta__/sites/<name>/secrets`) are that site's
   own host's word, the person vouched for on the way — the cabinet never holds the root key; every other address is the site's. A call of
@@ -31,8 +31,9 @@ migrations.
   drawn by a model, or none; kept in the site's media. A module of its own, so the model's SDK rides
   only there.
 
-- `tiles/start/start.server.ts` — moving a site in: the interview's steps asked of a model (`scout`,
-  `nextQuestion`, `understand`, `plan`) and the new site made with the person's words riding along
+- `tiles/start/start.server.ts` — moving a site in: the interview's steps (`scout`, a look at the old
+  site — `look`, the person's words said aloud — `transcribe`, the model's `nextQuestion`,
+  `understand`, `plan`; the browser and the speech model are Cloudflare's, over its REST API) and the new site made with the person's words riding along
   (`moveIn`: its record and the template's content, its repository and old address linked, its first
   notes, the task waiting for its workbench, its icon). The page awaits each step
   (`useServerActionCall`). The words themselves are in `moveInLogic.ts` and `siteIconLogic.ts`,
@@ -49,7 +50,8 @@ The secrets these read (scope `/cabinet`): `PLATFORM_PROVIDERS` (the store templ
 `TEMPLATE_PROJECT`, `NEWCOMER_PROJECT_LIMIT`, `ICON_MODEL` (default `claude-sonnet-5-5`),
 `INTERVIEW_MODEL` (default `claude-haiku-5-5`); for GitHub — secrets `GITHUB_APP_PRIVATE_KEY` (PKCS#8),
 `GITHUB_APP_CLIENT_SECRET`, `GITHUB_STATE_SECRET`, settings `GITHUB_APP_ID`, `GITHUB_APP_SLUG`,
-`GITHUB_APP_CLIENT_ID`, `GITHUB_CALLBACK_URL`.
+`GITHUB_APP_CLIENT_ID`, `GITHUB_CALLBACK_URL`; for a look and dictation — secret `CLOUDFLARE_API_TOKEN`
+(Browser Rendering: Edit, Workers AI: Read), setting `CLOUDFLARE_ACCOUNT_ID`.
 - `tiles/registry/registry.server.ts` — `importRegistry`: fills the database once from an export of
   the registry's former home (the schema's steps, then the rows, in one transaction); for the
   project's editors. `tools/platform/registryCopy.mjs` drives it.

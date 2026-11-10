@@ -1,7 +1,7 @@
 // What the start page and its server module (`start.server.ts`) share: the interview's steps —
-// what a site tells of itself, the next question, what a wish already says, the plan of the first
-// version — and a site made with the person's words riding along, all as actions of the cabinet's
-// own code.
+// what a site tells of itself and how it looks, the person's words said aloud, the next question,
+// what a wish already says, the plan of the first version — and a site made with the person's words
+// riding along, all as actions of the cabinet's own code.
 import { ServerActionToken } from '@mosetta/server-action/core';
 import { ACCOUNT_TAG } from '../projects/projectsCommon';
 import type { IAnswer, IFacts, IPlan, IQuestion, IWishRead } from './interview';
@@ -38,6 +38,10 @@ export type TMoveIn
   | { readonly ok: false; readonly code: string; readonly message: string };
 
 export const scoutToken = new ServerActionToken<{ url: string }, IFacts>({ actionName: 'scout', serverModuleName: START });
+/** the site's first screen, small — a data address of a JPEG, to show the person */
+export const lookToken = new ServerActionToken<{ url: string }, { picture: string }>({ actionName: 'look', serverModuleName: START });
+/** the person's words said aloud — `audio`: the recording, base64 */
+export const transcribeToken = new ServerActionToken<{ audio: string }, { text: string; language: string | null }>({ actionName: 'transcribe', serverModuleName: START });
 export const nextQuestionToken = new ServerActionToken<IInterviewAsk, TNext>({ actionName: 'nextQuestion', serverModuleName: START });
 export const understandToken = new ServerActionToken<{ wish: string }, IWishRead>({ actionName: 'understand', serverModuleName: START });
 export const planToken = new ServerActionToken<IPlanAskInput, { plan: IPlan | null }>({ actionName: 'plan', serverModuleName: START });

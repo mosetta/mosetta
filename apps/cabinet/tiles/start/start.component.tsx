@@ -18,7 +18,7 @@ import '@mosetta/ui/composer.css';
 import { PROBLEMS, SignIn, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount } from '../projects/cabinet';
 import { addressFrom } from './startAddress';
-import { addressOf, fixedQuestion, presetAnswer, presetOf, wishAnswer, NO_GITHUB, guessLang, languageOf, look, rankRepositories, REPOSITORIES_SHOWN, repositoryWords, roleOf, saveInterview, scopeOf, takeSavedInterview, transcribe, useInterviewSteps } from './interview';
+import { addressOf, fixedQuestion, presetAnswer, presetOf, wishAnswer, NO_GITHUB, guessLang, languageOf, rankRepositories, REPOSITORIES_SHOWN, repositoryWords, roleOf, saveInterview, scopeOf, takeSavedInterview, useInterviewSteps, useTranscribe } from './interview';
 import { moveInToken } from './startCommon';
 import type { IAnswer, IFacts, IGithubStatus, IPick, IPlan, IQuestion, IRepository, IWishRead, TPreset } from './interview';
 import { PlanPages } from './planView';
@@ -250,6 +250,7 @@ const composerLabels = (text: TText): Partial<IComposerLabels> => ({
 /** the person's own words about the site, typed or said */
 function Words({ value, text, onChange, onDone }: { value: string; text: TText; onChange: (value: string) => void; onDone: () => void }) {
   const composer = useRef<IComposerHandle>(null);
+  const transcribe = useTranscribe();
   const [dictating, setDictating] = useState(false);
   return (
     <div className="iv-question"
@@ -367,7 +368,8 @@ function Found({ address, facts, picture, text }: { address: string; facts: TLoa
 function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; onLang: (lang: TLang | null) => void }) {
   const text = TEXT[lang];
   // the steps that ask a model or read the old site — the cabinet's own code, awaited one by one
-  const { scout, nextQuestion, understand, drawPlan, githubStatus, githubRepositories } = useInterviewSteps();
+  const { scout, look, nextQuestion, understand, drawPlan, githubStatus, githubRepositories } = useInterviewSteps();
+  const transcribe = useTranscribe();
   const moveIn = useServerActionCall(moveInToken);
   // what the landing sent the person in with — kept through a trip to GitHub, whose way back drops the address's query
   const [came, setCame] = useState<ICame>(() => ({ wish: cameWith('wish').trim().slice(0, 2000), preset: presetOf(cameWith('preset')) }));
