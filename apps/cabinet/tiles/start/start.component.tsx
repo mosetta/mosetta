@@ -5,18 +5,21 @@
 // from what scouting the site found meanwhile — shown beside the questions as it arrives, the first
 // sign the site has been understood. Last, the person's own words (typed or said), the site's
 // address here, and the new site, whose workbench opens with the assistant at work on all of it.
-// The answers ride along with the new site (`onboarding` of /__mosetta__/projects): they wait in its
-// own content until its workbench takes them. Client-rendered: it all depends on the person's session.
+// The answers ride along with the new site (`moveIn`, start.server.ts — the cabinet's own code): they
+// wait in its own content until its workbench takes them. Client-rendered: it all depends on the
+// person's session.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { FormEvent } from 'react';
 import { defineComponentSide, Link } from '@mosetta/react';
+import { useServerActionCall } from '@mosetta/react/server-action';
 import { Composer } from '@mosetta/ui';
 import type { IComposerHandle, IComposerLabels } from '@mosetta/ui';
 import '@mosetta/ui/composer.css';
-import { API, PROBLEMS, SignIn, TopBar, useAccount } from '../projects/cabinet';
+import { PROBLEMS, SignIn, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount } from '../projects/cabinet';
 import { addressFrom } from './startAddress';
-import { addressOf, drawPlan, fixedQuestion, presetAnswer, presetOf, understand, wishAnswer, githubRepositories, githubStatus, NO_GITHUB, guessLang, languageOf, look, nextQuestion, rankRepositories, REPOSITORIES_SHOWN, repositoryWords, roleOf, saveInterview, scopeOf, scout, takeSavedInterview, transcribe } from './interview';
+import { addressOf, fixedQuestion, presetAnswer, presetOf, wishAnswer, githubRepositories, githubStatus, NO_GITHUB, guessLang, languageOf, look, rankRepositories, REPOSITORIES_SHOWN, repositoryWords, roleOf, saveInterview, scopeOf, takeSavedInterview, transcribe, useInterviewSteps } from './interview';
+import { moveInToken } from './startCommon';
 import type { IAnswer, IFacts, IGithubStatus, IPick, IPlan, IQuestion, IRepository, IWishRead, TPreset } from './interview';
 import { PlanPages } from './planView';
 import { TEXT } from './startText';
@@ -363,6 +366,9 @@ function Found({ address, facts, picture, text }: { address: string; facts: TLoa
 
 function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; onLang: (lang: TLang | null) => void }) {
   const text = TEXT[lang];
+  // the steps that ask a model or read the old site — the cabinet's own code, awaited one by one
+  const { scout, nextQuestion, understand, drawPlan } = useInterviewSteps();
+  const moveIn = useServerActionCall(moveInToken);
   // what the landing sent the person in with — kept through a trip to GitHub, whose way back drops the address's query
   const [came, setCame] = useState<ICame>(() => ({ wish: cameWith('wish').trim().slice(0, 2000), preset: presetOf(cameWith('preset')) }));
   const [given, setGiven] = useState<readonly IGiven[]>([]);
@@ -619,32 +625,26 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
     setBusy(true);
     setProblem(null);
     try {
-      const res = await fetch(API, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          subdomain: subdomain.trim(),
-          onboarding: {
-            from: address ?? '',
-            about: about.trim(),
-            answers,
-            facts: facts.state === 'ready' ? facts.value : null,
-            language: language?.name ?? null,
-            role,
-            scope: scopeOf(given),
-            ...(plan.state === 'ready' ? { plan: plan.value } : {}),
-            ...(repository ? { repository: { fullName: repository.fullName, installationId: repository.installationId } } : {}),
-          },
-        }),
+      const made = await moveIn({
+        subdomain: subdomain.trim(),
+        onboarding: {
+          from: address ?? '',
+          about: about.trim(),
+          answers,
+          facts: facts.state === 'ready' ? facts.value : null,
+          language: language?.name ?? null,
+          role,
+          scope: scopeOf(given),
+          ...(plan.state === 'ready' ? { plan: plan.value } : {}),
+          ...(repository ? { repository: { fullName: repository.fullName, installationId: repository.installationId } } : {}),
+        },
       });
-      const body = (await res.json()) as { workbench?: string; error?: { code: string; message?: string } };
-      if (res.ok && body.workbench) {
+      if (made.ok) {
         // the page stays frozen until the workbench replaces it
-        window.location.assign(body.workbench);
+        window.location.assign(made.workbench);
         return;
       }
-      const code = body.error?.code ?? `${res.status}`;
-      setProblem(`${PROBLEMS[code] ?? text.notCreated}${body.error?.message ? ` — ${body.error.message}` : ''}`);
+      setProblem(`${PROBLEMS[made.code] ?? text.notCreated}${made.message ? ` — ${made.message}` : ''}`);
     } catch (e) {
       setProblem(`${text.notCreated} — ${String((e as Error).message ?? e)}`);
     }

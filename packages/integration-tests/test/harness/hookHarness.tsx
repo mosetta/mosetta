@@ -5,8 +5,8 @@
 import { tileScopeClass, nodeStatesOf, ProvideNode } from '@mosetta/react';
 import type { INodePointer } from '@mosetta/react';
 import { ProvideDi } from '@mosetta/react';
-import { useServerAction } from '@mosetta/react/server-action';
-import { Suspense, type ReactNode } from 'react';
+import { ServerActionCallError, useServerAction, useServerActionCall } from '@mosetta/react/server-action';
+import { Suspense, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DiContainer } from '@mosetta/di';
 import {
@@ -126,6 +126,22 @@ function Bump() {
   );
 }
 
+/** an awaited call: its answer, or the refusal's code, lands in the button's own attribute */
+function Ask() {
+  const ask = useServerActionCall(bumpToken);
+  const [said, setSaid] = useState('none');
+  return (
+    <button type="button"
+            data-id="ask"
+            data-said={said}
+            onClick={() => {
+              ask({ v: 2 }).then((answer) => setSaid(`ok:${answer.done}`), (e: unknown) => setSaid(e instanceof ServerActionCallError ? `refused:${e.code}` : `threw:${String(e)}`));
+            }}>
+      ask
+    </button>
+  );
+}
+
 // ---- helpers ----
 const REFERENCE = { namespace: 'ed', name: 'ui', version: '0.0.1', type: 'component' };
 // the node POINTER the hooks under test derive from (NodeContext) — id only; the node's DATA
@@ -189,6 +205,51 @@ async function origins(log: (line: string) => void): Promise<void> {
   await until('the mutation starts', () => fake.calls.some((c) => c.actionName === 'bump'));
   check(fake.calls.find((c) => c.actionName === 'bump')?.origin === 'page=about&node=form', 'a mutation says the page shown when it starts');
   log('✅ origin: a call says its block — per node, the page shown');
+  root.unmount();
+  host.remove();
+}
+
+/**
+ * 10) An awaited call (useServerActionCall): its answer comes back where it is awaited, a refusal is
+ * thrown with the server's code, and a call that succeeds refreshes the queries its token invalidates.
+ */
+async function awaited(log: (line: string) => void): Promise<void> {
+  const fake = new FakeExecutor();
+  const di = new DiContainer();
+  di.registerServices(ServerDataManager);
+  di.registerValueOfToken(SERVER_ACTION_EXECUTOR_TOKEN, fake);
+  di.registerValueOfToken(EXECUTION_ENV_TOKEN, 'browser');
+  di.registerValueOfToken(SSR_ACTION_RECORDER_TOKEN, null);
+  primeNode(di);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  root.render(
+    <ProvideDi di={di}>
+      <ProvideNode value={NODE}>
+        <Echo q="w"
+              id="w" />
+        <Ask />
+      </ProvideNode>
+    </ProvideDi>,
+  );
+  const attr = (id: string, name: string) => host.querySelector(`[data-id="${id}"]`)?.getAttribute(name);
+  await until('the query asks', () => fake.countFor('echo#{"q":"w"}') === 1);
+  fake.resolve('{"q":"w"}', { output: { a: 'W' } });
+  await until('the query lands', () => attr('w', 'data-state') === 'success');
+  const click = () => host.querySelector('[data-id="ask"]')!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  click();
+  await until('the call goes out', () => fake.calls.some((c) => c.actionName === 'bump' && JSON.stringify(c.input) === '{"v":2}'));
+  fake.resolve('bump#call', { output: { done: true } });
+  await until('the answer is awaited', () => attr('ask', 'data-said') === 'ok:true');
+  await until('a success refreshes what the token invalidates', () => fake.countFor('echo#{"q":"w"}') === 2);
+  fake.resolve('{"q":"w"}', { output: { a: 'W2' } });
+  click();
+  await until('the second call goes out', () => fake.calls.filter((c) => c.actionName === 'bump').length === 2);
+  fake.resolve('bump#call', { error: { code: 'FORBIDDEN', message: 'no' } });
+  await until('a refusal is thrown with its code', () => attr('ask', 'data-said') === 'refused:FORBIDDEN');
+  check(fake.countFor('echo#{"q":"w"}') === 2, 'a refusal invalidates nothing');
+  log('✅ awaited call: the answer where it is awaited, a refusal thrown, a success invalidates');
   root.unmount();
   host.remove();
 }
@@ -342,5 +403,6 @@ export async function run(log: (line: string) => void): Promise<void> {
   root.unmount();
   host.remove();
   await origins(log);
+  await awaited(log);
 }
 

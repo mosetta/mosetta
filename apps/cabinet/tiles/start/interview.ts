@@ -6,8 +6,15 @@
 // the page's own; any other the person names, the model asks in it), and the assistant answers in it
 // later. The second is who the person is — the model and the assistant talk to a developer and to
 // somebody who just needs a site differently.
+//
+// The steps that ask a model or read another site are the cabinet's own code (start.server.ts),
+// called and awaited (useInterviewSteps); a look at the site and the person's words said aloud are
+// still the cabinet Worker's (/__mosetta__/onboarding/look, /transcribe).
 
+import { useMemo } from 'react';
+import { useServerActionCall } from '@mosetta/react/server-action';
 import type { TLang } from './startText';
+import { nextQuestionToken, planToken, scoutToken, understandToken } from './startCommon';
 
 export interface IAnswer {
   readonly question: string;
@@ -267,20 +274,7 @@ async function post<T>(step: string, body: unknown): Promise<T> {
   return answer;
 }
 
-export const scout = (url: string): Promise<IFacts> => post<IFacts>('scout', { url });
-
 export const look = (url: string): Promise<{ picture: string }> => post<{ picture: string }>('look', { url });
-
-export async function nextQuestion(
-  answers: readonly IAnswer[],
-  facts: IFacts | null,
-  asked: number,
-  language: string | null,
-  role: string | null,
-): Promise<IQuestion | null> {
-  const next = await post<{ done: boolean; question?: Omit<IQuestion, 'id'> }>('next', { answers, facts, asked, language, role });
-  return next.done || !next.question ? null : { ...next.question, id: `model-${asked}` };
-}
 
 /** a section of a planned page, as its outline draws it (the platform's onboardingPlan.ts) */
 export interface IPlanSection {
@@ -319,12 +313,32 @@ export interface IPlanAsk {
   readonly previous?: IPlan | null;
 }
 
-/** what the wish already says, read by the platform's model */
-export const understand = (wish: string): Promise<IWishRead> => post<IWishRead>('understand', { wish });
+/** the interview's steps as the cabinet's own code answers them — each called and awaited */
+export interface IInterviewSteps {
+  /** what the site tells of itself */
+  scout(url: string): Promise<IFacts>;
+  /** the model's next question, or null: it asked enough */
+  nextQuestion(answers: readonly IAnswer[], facts: IFacts | null, asked: number, language: string | null, role: string | null): Promise<IQuestion | null>;
+  /** what the wish already says */
+  understand(wish: string): Promise<IWishRead>;
+  /** the plan of the first version — null: none could be drawn */
+  drawPlan(ask: IPlanAsk): Promise<IPlan | null>;
+}
 
-/** the plan of the first version, drawn by the platform's model — null: none could be drawn */
-export async function drawPlan(ask: IPlanAsk): Promise<IPlan | null> {
-  return (await post<{ plan: IPlan | null }>('plan', ask)).plan;
+export function useInterviewSteps(): IInterviewSteps {
+  const scout = useServerActionCall(scoutToken);
+  const next = useServerActionCall(nextQuestionToken);
+  const understand = useServerActionCall(understandToken);
+  const plan = useServerActionCall(planToken);
+  return useMemo(() => ({
+    scout: (url) => scout({ url }),
+    nextQuestion: async (answers, facts, asked, language, role) => {
+      const said = await next({ answers, facts, asked, language, role });
+      return said.done ? null : { ...said.question, id: `model-${asked}` };
+    },
+    understand: (wish) => understand({ wish }),
+    drawPlan: async (ask) => (await plan({ ...ask, answers: ask.answers.map(({ question, answer }) => ({ question, answer })) })).plan,
+  }), [scout, next, understand, plan]);
 }
 
 export async function transcribe(audio: Blob): Promise<string> {

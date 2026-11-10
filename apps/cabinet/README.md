@@ -8,8 +8,8 @@ and the CLI's sign-in. It is two things:
   (`cabinet.mosetta.app/workbench`). `tools/cabinet/compose.mjs` lays the pages out; the palette is
   released with `mosetta push --root apps/cabinet`.
 - **The cabinet's Worker** (`platform.mosetta.org`) in front of it: what is not the project's own
-  code yet — a site moved in, a site's secrets, the CLI's and GitHub's sign-in, the interview — stays
-  the Worker's, under the platform domain's session; every other address is the site's. A call of
+  code yet — a site's secrets, the CLI's and GitHub's sign-in, a look at a site and words said aloud
+  in the interview — stays the Worker's, under the platform domain's session; every other address is the site's. A call of
   the site's actions goes with the person the Worker vouches for: the platform gives the site a key of
   its own for them, never the platform's session.
 
@@ -29,9 +29,17 @@ migrations.
   drawn by a model, or none; kept in the site's media. A module of its own, so the model's SDK rides
   only there.
 
+- `tiles/start/start.server.ts` — moving a site in: the interview's steps asked of a model (`scout`,
+  `nextQuestion`, `understand`, `plan`) and the new site made with the person's words riding along
+  (`moveIn`: its record and the template's content, its repository and old address linked, its first
+  notes, the task waiting for its workbench, its icon). The page awaits each step
+  (`useServerActionCall`). The words themselves are in `moveInLogic.ts` and `siteIconLogic.ts`,
+  tested apart.
+
 The secrets these read (scope `/cabinet`): `PLATFORM_PROVIDERS` (the store template, a secret),
 `ANTHROPIC_API_KEY` (a secret; or `OPENROUTER_API_KEY` for a model named with a slash), settings
-`TEMPLATE_PROJECT`, `NEWCOMER_PROJECT_LIMIT`, `ICON_MODEL` (default `claude-sonnet-5-5`).
+`TEMPLATE_PROJECT`, `NEWCOMER_PROJECT_LIMIT`, `ICON_MODEL` (default `claude-sonnet-5-5`),
+`INTERVIEW_MODEL` (default `claude-haiku-5-5`).
 - `tiles/registry/registry.server.ts` — `importRegistry`: fills the database once from an export of
   the registry's former home (the schema's steps, then the rows, in one transaction); for the
   project's editors. `tools/platform/registryCopy.mjs` drives it.

@@ -13,7 +13,7 @@ import { SERVER_DATA_MANAGER } from './manager';
 export * from './serverData';
 export * from './stableStringify';
 export { SERVER_DATA_MANAGER, ServerDataManager } from './manager';
-export type { IServerDataHandle } from './manager';
+export type { ICallOptions, IServerDataHandle } from './manager';
 export { FetchServerActionExecutor, OriginFetchServerActionExecutor } from './executor';
 export * from './ssrRecorder';
 // the pieces a consumer typically re-exports from core

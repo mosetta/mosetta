@@ -1,0 +1,68 @@
+// MOVING A SITE IN, the words without the action around them (start.server.ts holds the action):
+// the person's word checked, a repository kept only through an installation of theirs, the site
+// made as any new one, its repository and old address linked to it, its first notes and the task for
+// its workbench written into its content, and its icon — never the reason the site is not made.
+import { hostOf, provision } from '@mosetta/cloudflare/provisioning';
+import type { IProvisioning } from '@mosetta/cloudflare/provisioning';
+import { ONBOARDING_KEY, onboardingNotes, onboardingOf, onboardingResources } from '@mosetta/cloudflare/onboarding';
+import { writeNotes } from '@mosetta/cloudflare/notes';
+import type { IGithubInstallations, IProjectRecord, IProjectResources, IUserRef } from '@mosetta/tenancy';
+import type { TMoveIn } from './startCommon';
+
+/** where the person goes on in the new site */
+export const WORKBENCH = '/workbench';
+
+/** what the old site's facts tell its icon to start from */
+export interface IIconBrief {
+  /** its favicon, to copy in */
+  readonly url: string | null;
+  readonly about: string | null;
+  readonly colors: readonly string[];
+}
+
+export interface IMoveInWorld {
+  readonly p: IProvisioning;
+  readonly installations: Pick<IGithubInstallations, 'list'>;
+  readonly resources: Pick<IProjectResources, 'put'>;
+  /** its icon, once the site is made */
+  readonly icon?: (project: IProjectRecord, brief: IIconBrief) => Promise<void>;
+}
+
+/** the icon's brief from what scouting the old site found */
+export function iconBriefOf(facts: Record<string, unknown> | null, about: string | null): IIconBrief {
+  const told = [about, typeof facts?.title === 'string' ? facts.title : null, typeof facts?.description === 'string' ? facts.description : null].filter(Boolean).join(' — ');
+  return {
+    url: typeof facts?.icon === 'string' ? facts.icon : null,
+    about: told || null,
+    colors: Array.isArray(facts?.colors) ? (facts.colors as unknown[]).filter((c): c is string => typeof c === 'string') : [],
+  };
+}
+
+export async function moveIn(world: IMoveInWorld, person: IUserRef, subdomain: string, given: unknown): Promise<TMoveIn> {
+  const told = onboardingOf(given, person.login);
+  if (typeof told === 'string') return { ok: false, code: 'BAD_REQUEST', message: told };
+  let onboarding = told;
+  // a repository rides along only through an installation that is the person's own
+  const repository = onboarding.repository;
+  if (repository) {
+    const own = await world.installations.list(person);
+    if (!own.some((i) => i.installationId === repository.installationId)) onboarding = { ...onboarding, repository: null };
+  }
+  const made = await provision(world.p, person, subdomain);
+  if (!made.ok) return { ok: false, code: made.code, message: made.message };
+  const { project } = made;
+  // its repository and old address stay the project's, past moving in — a failure here loses only those
+  for (const resource of onboardingResources(onboarding, person)) {
+    await world.resources.put(project.id, resource).catch((e: unknown) => console.error('moveIn: a resource of the site moved in was not linked', e));
+  }
+  const content = world.p.contentOf(project);
+  // the project's first notes: who works on it, what they asked for, what the original is
+  await writeNotes(content, onboardingNotes(onboarding), person.login, 0)
+    .catch((e: unknown) => console.error('moveIn: the notes of the site moved in were not written', e));
+  // the person's word waits in the new site's own content for its workbench to take
+  const written = await content.put(ONBOARDING_KEY, JSON.stringify(onboarding), { contentType: 'application/json; charset=utf-8' });
+  await written.body?.cancel();
+  if (world.icon) await world.icon(project, iconBriefOf(onboarding.facts, onboarding.about)).catch((e: unknown) => console.error('moveIn: no icon for the new site', e));
+  const host = hostOf(project, world.p);
+  return { ok: true, id: project.id, host, workbench: `https://${host}${WORKBENCH}${written.ok ? '?onboarding=1' : ''}`, onboarding: written.ok };
+}

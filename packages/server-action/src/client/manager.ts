@@ -15,6 +15,7 @@ import { DiInject, DiService, SingleDiToken } from '@mosetta/di';
 import {
   ClientSerializer,
   IServerActionRequest,
+  IServerActionResult,
   SERVER_ACTION_EXECUTOR_TOKEN,
   ServerActionExecutor,
 } from '../core/core';
@@ -40,6 +41,16 @@ export interface ICreateManualOptions {
   readonly customSerializer?: ClientSerializer;
   /** where each call comes from (blockOrigin), read when it starts — a mounted block can change pages */
   readonly originOf?: () => string | null;
+}
+
+export interface ICallOptions {
+  readonly fullId: string;
+  readonly actionName: string;
+  readonly input: unknown;
+  readonly invalidates: readonly string[];
+  readonly customSerializer?: ClientSerializer;
+  /** where the call comes from (blockOrigin) */
+  readonly origin?: string | null;
 }
 
 /** the hook-facing subscription surface — same shape for query entries and manual handles */
@@ -190,6 +201,15 @@ export class ServerDataManager {
         entry.invalidated = true;
       }
     }
+  }
+
+  /** one call awaited by its caller — no cache entry, no snapshot: its answer, and, once it succeeds,
+   *  the tags it invalidates (a mutation's contract). Never aborted, like a mutation. */
+  async call<TOut>({ fullId, actionName, input, invalidates, customSerializer, origin }: ICallOptions): Promise<IServerActionResult<TOut>> {
+    const request: IServerActionRequest = { fullId, actionName, input, ...(origin ? { origin } : {}) };
+    const result = await this.executor.executeServerAction<TOut>({ request, requestHash: `${fullId}/${actionName}#call`, customSerializer });
+    if (!result.error) this.invalidate(invalidates);
+    return result;
   }
 
   /** a per-hook mutation handle (START_MANUAL): never cached, never aborted (the write is already

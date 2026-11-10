@@ -212,3 +212,40 @@ export function useServerAction<TIn extends {}, TOut>(
 
   return data;
 }
+
+/** a call's refusal, thrown where it is awaited: the server's code and words */
+export class ServerActionCallError extends Error {
+  constructor(readonly code: string, message?: string, readonly issues?: readonly unknown[]) {
+    super(message ?? code);
+    this.name = 'ServerActionCallError';
+  }
+}
+
+/**
+ * An action CALLED and awaited where the next step needs its answer — a wizard's step, a flow of
+ * several calls in a row — rather than a state to render: `const ask = useServerActionCall(token);`
+ * then `const answer = await ask(input)` in an event handler. A refusal is thrown as
+ * ServerActionCallError. A call that succeeds invalidates the token's tags as a mutation does. The
+ * function keeps its identity while the token and the block stay.
+ */
+export function useServerActionCall<TIn extends {}, TOut>(
+  token: ServerActionToken<TIn, TOut>,
+  options: { readonly invalidates?: readonly string[] } = {},
+): (input: TIn) => Promise<TOut> {
+  const di = useDi(DI_CONTAINER_TOKEN);
+  ensureServerActionClient(di);
+  const manager = useDi(SERVER_DATA_MANAGER);
+  const { reference } = useComponent();
+  const pages = useDiOptional(PAGE_MANAGER_TOKEN);
+  const nodeId = useNodeOptional()?.id;
+  const fullId = fullServerTileId({ namespace: reference.namespace, version: reference.version, name: token.serverModuleName ?? reference.name });
+  const invalidates = mergeTags(token.invalidates, options.invalidates);
+  const invalidatesKey = invalidates.join('\n');
+  return useCallback(async (input: TIn): Promise<TOut> => {
+    // where the call comes from, asked when it starts — a block a move onto another page keeps is that page's
+    const origin = blockOrigin(pages ? (pages.getCurrentPage() as { origin?: string }).origin : null, nodeId);
+    const result = await manager.call<TOut>({ fullId, actionName: token.actionName, input, invalidates: invalidatesKey ? invalidatesKey.split('\n') : [], customSerializer: token.customSerializer, origin });
+    if (result.error) throw new ServerActionCallError(result.error.code, result.error.message, result.error.issues);
+    return result.output as TOut;
+  }, [manager, fullId, token, invalidatesKey, pages, nodeId]);
+}
