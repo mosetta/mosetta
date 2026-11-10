@@ -6,7 +6,8 @@
  * value comes from standard input and never from an argument — `mosetta secret put D1_TOKEN <
  * token.txt`, or a pipe — so it is in no shell history and no process list. By default the value
  * is a secret, sealed on the way in and never shown again; `--setting` keeps it a plain setting,
- * shown as it is. It is given to the site's own tiles (`/<brand>`), to one of them with
+ * shown as it is. It is given to the site's own tiles (`/<brand>` — the brand of `mosetta.json`, else
+ * the site's name), to one of them with
  * `--tile <name>` (`/<brand>/<tile>`), or to the scope `--scope` names (`/` — every tile palette of
  * the site). `mosetta secret list` shows what is set — a secret's value never comes back — and
  * `mosetta secret remove <NAME>` removes the one of the same scope. The site is `--site <address>`
@@ -20,7 +21,7 @@
  * @howto Set a secret without seeing it
  *
  * ```sh
- * mosetta secret put REGISTRY_TOKEN --site cabinet --tile projects < ~/.config/mosetta/registry-token
+ * mosetta secret put REGISTRY_TOKEN --site cabinet --scope /cabinet < ~/.config/mosetta/registry-token
  * ```
  *
  * The file's bytes go to the platform, where the value is sealed under the platform's root key;
@@ -32,8 +33,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { installationOf, publishTargetOf, tokenFor } from './login.mjs';
 
-// `mosetta secret`: a site's secrets and settings from the command line, through the cabinet's
-// projects API with the token `mosetta login` kept. The value is read from standard input alone —
+// `mosetta secret`: a site's secrets and settings from the command line, through the cabinet to the
+// site's own host (`/__mosetta__/sites/<name>/secrets`) with the token `mosetta login` kept — the
+// host seals them and decides who may set them. The value is read from standard input alone —
 // `< file`, a pipe — and never taken from an argument: a value on the command line is in the
 // shell's history and the process list. The installation's front door may send the call on to
 // the cabinet's own host (308): it is followed within the installation's domain only, the token
@@ -153,14 +155,12 @@ export async function secretCommand(root, {
   if (!subdomain) throw new Error('secret: which site? --site <its address> — or run it in an app whose mosetta.json names a brand');
 
   const call = (url, init = {}) => callOf(fetchImpl, origin, url, { ...init, headers: { authorization: `Bearer ${held.token}`, ...(init.headers ?? {}) } });
-  const account = await answerOf(await call(`${origin}/__mosetta__/projects`));
-  const projects = account?.projects ?? [];
-  const project = projects.find((p) => p.subdomain === subdomain);
-  if (!project) throw new Error(`secret: no site "${subdomain}" of yours at ${origin}${projects.length ? ` — yours: ${projects.map((p) => p.subdomain).join(', ')}` : ''}`);
-  if (!project.secrets) throw new Error(`secret: only the owner of ${subdomain} sets its secrets — or this platform keeps none`);
-
-  const at = `${origin}/__mosetta__/projects/${project.id}/secrets`;
-  const given = scope ?? (tile ? `/${project.namespace}/${tile}` : `/${project.namespace}`);
+  // the site's own host answers — it seals the secrets and decides who may set them; the cabinet
+  // only vouches for the token's holder on the way there
+  const at = `${origin}/__mosetta__/sites/${encodeURIComponent(subdomain)}/secrets`;
+  // its own code's scope: the palette's brand — the app's here, else the site's name (--scope for another)
+  const namespace = brandOf(root) ?? subdomain;
+  const given = scope ?? (tile ? `/${namespace}/${tile}` : `/${namespace}`);
   const withBody = (method, body) => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   let answer;
   if (sub === 'list') answer = await answerOf(await call(at));
@@ -169,7 +169,6 @@ export async function secretCommand(root, {
   return {
     sub,
     site: subdomain,
-    host: project.host,
     ...(sub === 'list' ? {} : { scope: given, name, ...(sub === 'put' ? { secret: !setting } : {}) }),
     secrets: answer?.secrets ?? [],
   };

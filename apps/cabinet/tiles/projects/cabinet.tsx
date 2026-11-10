@@ -7,8 +7,6 @@ import { useServerAction } from '@mosetta/react/server-action';
 import { Mosaic } from '@mosetta/ui';
 import { myAccountToken } from './projectsCommon';
 
-/** the Worker's endpoints of the account still answered there — a site moved in, a site's secrets */
-export const API = '/__mosetta__/projects';
 /** the host's description of itself — its sign-in service among the rest */
 const PROJECT = '/__mosetta__/project';
 const FONTS = 'https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..750&family=IBM+Plex+Mono:wght@400;500&display=swap';

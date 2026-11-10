@@ -1,16 +1,9 @@
 // `mosetta secret`: a site's secrets and settings from the command line — the value from standard
-// input alone, the call through the installation's front door on to the cabinet's own host with the
-// CLI's token, the scope the site's own code or one tile of it.
+// input alone, the call through the installation's front door on to the cabinet, which takes it to
+// the site's own host for the token's holder; the scope the site's own code or one tile of it.
 import { Readable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { secretArgsOf, secretCommand, secretLinesOf, valueFromStdin } from '../../cli/src/secrets.mjs';
-
-const ACCOUNT = {
-  projects: [
-    { id: 'p-1', subdomain: 'acme', namespace: 'acme', host: 'acme.example.app', secrets: true },
-    { id: 'p-2', subdomain: 'shared', namespace: 'shared', host: 'shared.example.app', secrets: false },
-  ],
-};
 
 interface IHeld { scope?: string; name?: string; secret?: boolean; value?: string }
 interface IAsked { url: string; method: string; authorization: string | null; body: IHeld | null }
@@ -26,8 +19,9 @@ function installation() {
     asked.push({ url: url.href, method: init.method ?? 'GET', authorization: headers.get('authorization'), body });
     if (url.hostname === 'example.org') return Promise.resolve(new Response(null, { status: 308, headers: { location: `https://platform.example.org${url.pathname}` } }));
     if (headers.get('authorization') !== 'Bearer t-1') return Promise.resolve(new Response(JSON.stringify({ error: { code: 'SIGN_IN_REQUIRED' } }), { status: 401 }));
-    if (url.pathname === '/__mosetta__/projects') return Promise.resolve(Response.json(ACCOUNT));
-    if (url.pathname === '/__mosetta__/projects/p-1/secrets') {
+    // a site the token's holder does not own: its host says so
+    if (url.pathname === '/__mosetta__/sites/shared/secrets') return Promise.resolve(Response.json({ error: { code: 'OWNER_ONLY', message: 'only an owner of the project manages its secrets' } }, { status: 403 }));
+    if (url.pathname === '/__mosetta__/sites/acme/secrets') {
       if (init.method === 'PUT') held.push({ scope: body?.scope, name: body?.name, secret: body?.secret, ...(body?.secret ? {} : { value: body?.value }) });
       if (init.method === 'DELETE') held.splice(held.findIndex((s) => s.scope === body?.scope && s.name === body?.name), 1);
       return Promise.resolve(Response.json({ secrets: held }));
@@ -53,13 +47,11 @@ describe('mosetta secret', () => {
     const done = await run(fetchImpl, ['put', 'D1_TOKEN', '--site', 'acme'], Readable.from(['tok-', '123\n']));
     expect(held).toEqual([{ scope: '/acme', name: 'D1_TOKEN', secret: true }]);
     expect(asked.map((a) => `${a.method} ${a.url}`)).toEqual([
-      'GET https://example.org/__mosetta__/projects',
-      'GET https://platform.example.org/__mosetta__/projects',
-      'PUT https://example.org/__mosetta__/projects/p-1/secrets',
-      'PUT https://platform.example.org/__mosetta__/projects/p-1/secrets',
+      'PUT https://example.org/__mosetta__/sites/acme/secrets',
+      'PUT https://platform.example.org/__mosetta__/sites/acme/secrets',
     ]);
     expect(asked.every((a) => a.authorization === 'Bearer t-1'), 'the token goes along').toBe(true);
-    expect(asked[3].body?.value, 'the value whole, its line break dropped').toBe('tok-123');
+    expect(asked[1].body?.value, 'the value whole, its line break dropped').toBe('tok-123');
     expect(secretLinesOf(done)).toEqual(['secret D1_TOKEN set for acme at /acme', '/acme  D1_TOKEN  (secret)']);
   });
 
@@ -77,11 +69,11 @@ describe('mosetta secret', () => {
     await expect(valueFromStdin({ isTTY: true } as unknown as Readable)).rejects.toThrow(/standard input/);
     await expect(valueFromStdin(Readable.from(['\n']))).rejects.toThrow(/no value/);
     const { fetchImpl } = installation();
-    await expect(run(fetchImpl, ['put', 'X', '--site', 'shared'], Readable.from(['v']))).rejects.toThrow(/only the owner of shared/);
-    await expect(run(fetchImpl, ['put', 'X', '--site', 'nobody'], Readable.from(['v']))).rejects.toThrow(/no site "nobody" of yours .* yours: acme, shared/);
+    await expect(run(fetchImpl, ['put', 'X', '--site', 'shared'], Readable.from(['v']))).rejects.toThrow(/403 OWNER_ONLY — only an owner/);
+    await expect(run(fetchImpl, ['put', 'X', '--site', 'nobody'], Readable.from(['v']))).rejects.toThrow(/404 nothing here/);
     await expect(run(fetchImpl, ['put', '--site', 'acme'])).rejects.toThrow(/needs the NAME/);
     await expect(run(fetchImpl, ['rotate', 'X'])).rejects.toThrow(/put <NAME>/);
-    const elsewhere = (() => Promise.resolve(new Response(null, { status: 308, headers: { location: 'https://evil.example.net/__mosetta__/projects' } }))) as unknown as typeof fetch;
+    const elsewhere = (() => Promise.resolve(new Response(null, { status: 308, headers: { location: 'https://evil.example.net/__mosetta__/sites/acme/secrets' } }))) as unknown as typeof fetch;
     await expect(run(elsewhere, ['list', '--site', 'acme'])).rejects.toThrow(/outside its domain \(evil.example.net\)/);
     const signedOut = (() => Promise.resolve(new Response(JSON.stringify({ error: { code: 'SIGN_IN_REQUIRED' } }), { status: 401 }))) as unknown as typeof fetch;
     await expect(run(signedOut, ['list', '--site', 'acme'])).rejects.toThrow(/401 SIGN_IN_REQUIRED/);

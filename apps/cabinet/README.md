@@ -7,10 +7,11 @@ and the CLI's sign-in. It is two things:
   its pages are blocks of this palette (`cabinet`, `tiles/…`), edited in its own workbench
   (`cabinet.mosetta.app/workbench`). `tools/cabinet/compose.mjs` lays the pages out; the palette is
   released with `mosetta push --root apps/cabinet`.
-- **The cabinet's Worker** (`platform.mosetta.org`) in front of it: what is not the project's own
-  code yet — a site's secrets, the CLI's sign-in, a look at a site and words said aloud in the
-  interview — stays the Worker's, under the platform domain's session; GitHub's addresses of the
-  platform's app (`/__mosetta__/github/<step>`) only lead to this site's page `/github/<step>`; every other address is the site's. A call of
+- **The cabinet's Worker** (`platform.mosetta.org`) in front of it: the CLI's sign-in, a look at a
+  site and words said aloud in the interview stay the Worker's, under the platform domain's session;
+  GitHub's addresses of the platform's app (`/__mosetta__/github/<step>`) only lead to this site's
+  page `/github/<step>`, and a site's secrets (`/__mosetta__/sites/<name>/secrets`) are that site's
+  own host's word, the person vouched for on the way — the cabinet never holds the root key; every other address is the site's. A call of
   the site's actions goes with the person the Worker vouches for: the platform gives the site a key of
   its own for them, never the platform's session.
 

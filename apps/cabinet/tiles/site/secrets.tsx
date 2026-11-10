@@ -6,7 +6,6 @@
 // The tab is frozen while a change is on its way, until the list the platform answers arrives.
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { API } from '../projects/cabinet';
 import type { IDistribution, IProject } from '../projects/cabinet';
 
 interface ISecret {
@@ -42,7 +41,8 @@ async function answered(res: Response): Promise<readonly ISecret[]> {
 
 export function SecretsSettings({ site, distributions }: { site: IProject; distributions: readonly IDistribution[] }) {
   const own = site.namespace ?? site.subdomain;
-  const url = `${API}/${encodeURIComponent(site.id)}/secrets`;
+  // the site's own host answers — its root key seals them; the cabinet's Worker only vouches for the person
+  const url = `/__mosetta__/sites/${encodeURIComponent(site.subdomain)}/secrets`;
   const [list, setList] = useState<TList>({ state: 'loading' });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
