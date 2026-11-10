@@ -1,14 +1,16 @@
 // THE CLI'S SIGN-IN, approved in the cabinet — `/cli/<code>`: `mosetta login` opens this page with
 // the code it also shows in the terminal. The person, signed in, sees what asks to act as them and
-// allows it; the CLI, polling, then gets its token. Nothing is approved by opening the page.
+// allows it — through the cabinet's own access module, over the registry; the CLI, polling, then
+// gets its token. Nothing is approved by opening the page.
 import { useEffect, useState } from 'react';
 import { defineComponentSide, Link, useRouteParam } from '@mosetta/react';
+import { useServerAction } from '@mosetta/react/server-action';
+import { EServerActionStart } from '@mosetta/server-action/core';
 import { ICONS, PROBLEMS, SignIn, TOKENS_PAGE, TopBar, useAccount } from '../projects/cabinet';
+import { approveSignInToken, signInAskedToken } from '../access/accessCommon';
 import '../projects/projects.styles.css';
 import '../site/site.styles.css';
 import '../tokens/tokens.styles.css';
-
-const SIGN_IN_API = '/__mosetta__/sign-in';
 
 type TAsk
   = | { state: 'loading' }
@@ -17,35 +19,21 @@ type TAsk
   | { state: 'allowed' };
 
 function Approve({ code, login }: { code: string; login: string }) {
+  const asked = useServerAction({ token: signInAskedToken, input: { code } });
+  const allow = useServerAction({ token: approveSignInToken, start: EServerActionStart.START_MANUAL });
   const [ask, setAsk] = useState<TAsk>({ state: 'loading' });
-  const [busy, setBusy] = useState(false);
   useEffect(() => {
-    let alive = true;
-    fetch(`${SIGN_IN_API}/${encodeURIComponent(code)}`).then(async (res) => {
-      if (!alive) return;
-      const body = (await res.json().catch(() => null)) as { label?: string; approved?: boolean; error?: { code?: string } } | null;
-      if (!res.ok || !body?.label) return setAsk({ state: 'gone', message: PROBLEMS[body?.error?.code ?? ''] ?? PROBLEMS.SIGN_IN_GONE });
-      setAsk(body.approved ? { state: 'allowed' } : { state: 'asking', label: body.label });
-    }).catch((e) => alive && setAsk({ state: 'gone', message: String((e as Error).message ?? e) }));
-    return () => {
-      alive = false;
-    };
-  }, [code]);
-  const allow = async () => {
-    setBusy(true);
-    try {
-      const res = await fetch(`${SIGN_IN_API}/${encodeURIComponent(code)}`, { method: 'POST' });
-      if (res.ok) setAsk({ state: 'allowed' });
-      else {
-        const body = (await res.json().catch(() => null)) as { error?: { code?: string } } | null;
-        setAsk({ state: 'gone', message: PROBLEMS[body?.error?.code ?? ''] ?? `The sign-in was not allowed (${res.status})` });
-      }
-    } catch (e) {
-      setAsk({ state: 'gone', message: String((e as Error).message ?? e) });
-    } finally {
-      setBusy(false);
-    }
-  };
+    if (asked.isSuccess()) {
+      const said = asked.serverData;
+      if (!said.ok) setAsk({ state: 'gone', message: PROBLEMS[said.code] ?? PROBLEMS.SIGN_IN_GONE });
+      else setAsk(said.approved ? { state: 'allowed' } : { state: 'asking', label: said.label });
+    } else if (asked.isError()) setAsk({ state: 'gone', message: PROBLEMS[asked.serverError.code ?? ''] ?? asked.serverError.message ?? PROBLEMS.SIGN_IN_GONE });
+  }, [asked]);
+  useEffect(() => {
+    if (allow.isSuccess()) setAsk(allow.serverData.ok ? { state: 'allowed' } : { state: 'gone', message: PROBLEMS[allow.serverData.code] ?? PROBLEMS.SIGN_IN_GONE });
+    else if (allow.isError()) setAsk({ state: 'gone', message: PROBLEMS[allow.serverError.code ?? ''] ?? `The sign-in was not allowed — ${allow.serverError.message ?? allow.serverError.code ?? 'no answer'}` });
+  }, [allow]);
+  const busy = allow.isLoading();
   return (
     <section className="cab-settings__section"
              data-test-id="cab-cli"
@@ -65,7 +53,7 @@ function Approve({ code, login }: { code: string; login: string }) {
                     className="cab-button cab-button--primary"
                     data-test-id="cab-cli-allow"
                     disabled={busy}
-                    onClick={() => void allow()}>
+                    onClick={() => allow.start?.({ code })}>
               {ICONS.key}
               Allow
             </button>

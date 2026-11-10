@@ -25,6 +25,10 @@ migrations.
 - `tiles/registry/registry.server.ts` — `importRegistry`: fills the database once from an export of
   the registry's former home (the schema's steps, then the rows, in one transaction); for the
   project's editors. `tools/platform/registryCopy.mjs` drives it.
+- `tiles/access/access.server.ts` — a person's access from programs: their tokens (`listTokens`,
+  `createToken`, `revokeToken`) and the CLI's sign-in they allow by its code (`signInAsked`,
+  `approveSignIn`), over tenancy's `SqlAccess`; the tokens and `/cli/<code>` pages call them. The
+  Worker keeps only the CLI's two session-less calls (`POST /__mosetta__/sign-in`, `/poll`).
 
 `pages/` holds the pages of the cabinet as it was before it became a site (its own host); they are the
 source `compose.mjs` takes routes and head words from.

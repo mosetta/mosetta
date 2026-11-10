@@ -41,3 +41,4 @@ export { JOURNAL_READ_MAX, MemoryProjectJournal, SqlProjectJournal } from './jou
 export type { IJournalEntry, IProjectJournal } from './journal';
 export { REGISTRY_MIGRATIONS } from './migrations';
 export type { IMigration } from './migrations';
+export { issueToken, labelOf, MAX_TOKEN_DAYS, newSecret, newUserCode, sha256Hex, TOKEN_DAYS, TOKEN_PREFIX, USER_CODE_RE } from './tokens';

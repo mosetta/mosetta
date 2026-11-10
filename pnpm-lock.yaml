@@ -105,6 +105,9 @@ importers:
       '@mosetta/server-action':
         specifier: workspace:*
         version: link:../../packages/server-action
+      '@mosetta/tenancy':
+        specifier: workspace:*
+        version: link:../../packages/tenancy
       '@mosetta/ui':
         specifier: workspace:*
         version: link:../../packages/ui
