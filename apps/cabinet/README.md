@@ -19,9 +19,13 @@ The platform's registry — projects, members, tokens, secrets, resources, journ
 own database (`DATABASE_TOKEN`), the one the Workers read as well; its schema is `@mosetta/tenancy`'s
 migrations.
 
-- `tiles/projects/projects.server.ts` — the person's sites, read from that database as any project on
-  the platform reads a database of its own. Without the tables (a registry not moved in) the list of
-  sites is the one the Worker answers.
+- `tiles/projects/projects.server.ts` — the person's sites (`mySites`), read from that database as any
+  project on the platform reads a database of its own, and making and removing one (`createSite`,
+  `removeSite`): the record in the registry and the template's content copied into the new project's
+  folder with the platform's store template from this project's secrets — `PLATFORM_PROVIDERS` (the
+  template, a secret), `TEMPLATE_PROJECT` and `NEWCOMER_PROJECT_LIMIT` (settings), scope
+  `/cabinet/projects`. Without the tables (a registry not moved in) the list of sites is the one the
+  Worker answers.
 - `tiles/registry/registry.server.ts` — `importRegistry`: fills the database once from an export of
   the registry's former home (the schema's steps, then the rows, in one transaction); for the
   project's editors. `tools/platform/registryCopy.mjs` drives it.

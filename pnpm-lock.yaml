@@ -84,6 +84,9 @@ importers:
 
   apps/cabinet:
     dependencies:
+      '@mosetta/cloudflare':
+        specifier: workspace:*
+        version: link:../../packages/cloudflare
       '@mosetta/content':
         specifier: workspace:*
         version: link:../../packages/content
@@ -105,6 +108,9 @@ importers:
       '@mosetta/server-action':
         specifier: workspace:*
         version: link:../../packages/server-action
+      '@mosetta/stores':
+        specifier: workspace:*
+        version: link:../../packages/stores
       '@mosetta/tenancy':
         specifier: workspace:*
         version: link:../../packages/tenancy

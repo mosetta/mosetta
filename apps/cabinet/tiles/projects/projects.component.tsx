@@ -17,9 +17,19 @@ import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { defineComponentSide, Link } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
+import { EServerActionStart } from '@mosetta/server-action/core';
 import { API, ICONS, PROBLEMS, settingsPath, SignIn, SiteFace, STATUS_LABEL, TopBar, useAccount } from './cabinet';
 import type { IAccount, IProject } from './cabinet';
-import { mySitesToken } from './projectsCommon';
+import { createSiteToken, mySitesToken, removeSiteToken } from './projectsCommon';
+
+/** the account as the platform counts it now — the list and the limit after a site came or went */
+const accountNow = async (): Promise<IAccount | null> => {
+  const res = await fetch(API);
+  return res.ok ? (await res.json()) as IAccount : null;
+};
+
+/** the words for a refused action: the platform's code, else what it said */
+const problemOf = (code: string, message: string | undefined, fallback: string): string => `${PROBLEMS[code] ?? fallback}${message && !PROBLEMS[code] ? ` — ${message}` : ''}`;
 import './projects.styles.css';
 
 function Loading() {
@@ -39,9 +49,11 @@ function Loading() {
  */
 function RemoveSite({ site, onRemoved, onClose }: { site: IProject; onRemoved: (account: IAccount) => void; onClose: () => void }) {
   const [typed, setTyped] = useState('');
-  const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const named = typed.trim().toLowerCase() === site.subdomain;
+  // the cabinet's own code removes it (projects.server.ts); the account is read anew once it is gone
+  const remove = useServerAction({ token: removeSiteToken, start: EServerActionStart.START_MANUAL });
+  const busy = remove.isLoading();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !busy) onClose();
@@ -49,28 +61,18 @@ function RemoveSite({ site, onRemoved, onClose }: { site: IProject; onRemoved: (
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [busy, onClose]);
-  const submit = async (event: FormEvent) => {
+  useEffect(() => {
+    if (remove.isSuccess()) {
+      const said = remove.serverData;
+      if (said.ok) void accountNow().then((account) => account && onRemoved(account));
+      else setProblem(problemOf(said.code, said.message, 'The site was not removed'));
+    } else if (remove.isError()) setProblem(problemOf(remove.serverError.code, remove.serverError.message, 'The site was not removed'));
+  }, [remove, onRemoved]);
+  const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!named || busy) return;
-    setBusy(true);
     setProblem(null);
-    try {
-      const res = await fetch(`${API}/${encodeURIComponent(site.id)}`, {
-        method: 'DELETE',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ confirm: typed.trim() }),
-      });
-      const body = (await res.json()) as { account?: IAccount; error?: { code: string; message?: string } };
-      if (res.ok && body.account) {
-        onRemoved(body.account);
-        return;
-      }
-      setProblem(PROBLEMS[body.error?.code ?? ''] ?? `The site was not removed (${res.status})`);
-    } catch (e) {
-      setProblem(`The site was not removed — ${String((e as Error).message ?? e)}`);
-    } finally {
-      setBusy(false);
-    }
+    remove.start?.({ id: site.id, confirm: typed.trim() });
   };
   return (
     <div className="cab-modal"
@@ -196,31 +198,26 @@ function SiteCard({ site, onAccount }: { site: IProject; onAccount: (account: IA
 
 function NewSite({ account, onCreated }: { account: IAccount; onCreated: (account: IAccount) => void }) {
   const [subdomain, setSubdomain] = useState('');
-  const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const left = account.limit - account.owned;
-
-  const submit = useCallback(async (event: FormEvent) => {
-    event.preventDefault();
-    setBusy(true);
-    setProblem(null);
-    try {
-      const res = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ subdomain }) });
-      const body = (await res.json()) as { account?: IAccount; error?: { code: string; message?: string } };
-      if (res.ok && body.account) {
+  // the cabinet's own code makes it (projects.server.ts); the account is read anew once it is there
+  const create = useServerAction({ token: createSiteToken, start: EServerActionStart.START_MANUAL });
+  const busy = create.isLoading();
+  useEffect(() => {
+    if (create.isSuccess()) {
+      const said = create.serverData;
+      if (said.ok) {
         setSubdomain('');
-        onCreated(body.account);
-      } else {
-        const code = body.error?.code ?? `${res.status}`;
-        setProblem(`${PROBLEMS[code] ?? 'The site could not be created'}${body.error?.message ? ` — ${body.error.message}` : ''}`);
-      }
-    } catch (e) {
-      setProblem(`The site could not be created — ${String((e as Error).message ?? e)}`);
-    } finally {
-      // the list the answer carried is already in place: nothing stale is left to unfreeze
-      setBusy(false);
-    }
-  }, [subdomain, onCreated]);
+        void accountNow().then((refreshed) => refreshed && onCreated(refreshed));
+      } else setProblem(problemOf(said.code, said.message, 'The site could not be created'));
+    } else if (create.isError()) setProblem(problemOf(create.serverError.code, create.serverError.message, 'The site could not be created'));
+  }, [create, onCreated]);
+  const submit = useCallback((event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setProblem(null);
+    create.start?.({ subdomain });
+  }, [subdomain, busy, create]);
 
   if (left <= 0) return null;
   // the first card of the sites: a site to come
