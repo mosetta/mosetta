@@ -1,5 +1,19 @@
 # @mosetta/react
 
+## 0.0.28
+
+### Patch Changes
+
+- 81174bd: `useServerActionCall(token)` — an action called and awaited where the next step needs its answer (a wizard's step, several calls in a row): `const ask = useServerActionCall(token); const answer = await ask(input)`. A refusal is thrown as `ServerActionCallError` with the server's code; a call that succeeds invalidates the token's tags as a mutation does. The data manager gains `call()` for it — one request, no cache entry, never aborted.
+- Updated dependencies [81174bd]
+- Updated dependencies [d63601e]
+- Updated dependencies [b88a5d8]
+  - @mosetta/server-action@0.0.28
+  - @mosetta/server@0.0.28
+  - @mosetta/core@0.0.28
+  - @mosetta/di@0.0.28
+  - @mosetta/runtime@0.0.28
+
 ## 0.0.27
 
 ### Patch Changes

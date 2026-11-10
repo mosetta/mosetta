@@ -1,5 +1,22 @@
 # @mosetta/server
 
+## 0.0.28
+
+### Patch Changes
+
+- d63601e: Server-action isolates are composed with `node:os` as well as `node:fs` (`enable_nodejs_os_module`): packages that import it at the top level — the AI SDK's gateway does, through `@vercel/oidc` — load in a server action. `@mosetta/cloudflare/icons` is exported: a project's icon set from a picture or drawn by a model (`projectIconWith` over the registry, the project's stores and a model's keys, `iconFrom`), the words the platform's Worker speaks — the cabinet's own code sets a site's icon with them, and reads the person's account (`accountOf`) itself.
+- b88a5d8: Every project has a SQL database of its own, kept by the host and granted to its server actions: `DATABASE_TOKEN` gives a client shaped as Cloudflare D1's (`prepare().bind().first()/all()/raw()/run()`, `batch`, `exec`), so code and ORM drivers written for D1 run unchanged, plus `migrate(steps)` — the schema as named steps, each applied once. The database is SQLite in a Durable Object per project (`ProjectDatabase`, `PROJECT_DATABASE` binding) — the engine keeps the projects apart; the isolate holds a stub fixed to its project and names no database. `mosetta dev` runs the same object on local workerd, its file in `.mosetta/database/`. A platform may keep its registry in the cabinet project's database (`REGISTRY_FROM=database`, `CABINET_PROJECT`), read through the same client; `@mosetta/tenancy` exports its migrations as `REGISTRY_MIGRATIONS` for that, and how a token is made (`issueToken`, `labelOf`, the `mst_` prefix, the sign-in code) — the cabinet's own code manages a person's tokens, approves the CLI's sign-in, and makes and removes sites with the platform's store template from its own secrets (`@mosetta/cloudflare/provisioning` is exported for it: `provision`, `removeProject`, the stores of a project from the template); the cabinet's Worker answers the CLI's two session-less calls, the account, a site moved in, its icon and its secrets.
+- Updated dependencies [81174bd]
+- Updated dependencies [8c92e38]
+- Updated dependencies [b88a5d8]
+  - @mosetta/server-action@0.0.28
+  - @mosetta/content@0.0.28
+  - @mosetta/core@0.0.28
+  - @mosetta/stores@0.0.28
+  - @mosetta/router@0.0.28
+  - @mosetta/runtime@0.0.28
+  - @mosetta/tar@0.0.28
+
 ## 0.0.27
 
 ### Patch Changes

@@ -1,5 +1,15 @@
 # docs
 
+## 0.0.3
+
+### Patch Changes
+
+- Updated dependencies [81174bd]
+  - @mosetta/react@0.0.28
+  - @mosetta/core@0.0.28
+  - @mosetta/settings@0.0.28
+  - @mosetta/ui@0.0.28
+
 ## 0.0.2
 
 - The anchored heading wraps a long word instead of running past the page, and its sizes step down on a phone.
