@@ -7,9 +7,9 @@ and the CLI's sign-in. It is two things:
   its pages are blocks of this palette (`cabinet`, `tiles/…`), edited in its own workbench
   (`cabinet.mosetta.app/workbench`). `tools/cabinet/compose.mjs` lays the pages out; the palette is
   released with `mosetta push --root apps/cabinet`.
-- **The cabinet's Worker** (`platform.mosetta.org`) in front of it: the cabinet's endpoints — the
-  person's projects (`/__mosetta__/projects`), tokens, the CLI's and GitHub's sign-in, the interview —
-  stay the Worker's, under the platform domain's session; every other address is the site's. A call of
+- **The cabinet's Worker** (`platform.mosetta.org`) in front of it: what is not the project's own
+  code yet — a site moved in, a site's secrets, the CLI's and GitHub's sign-in, the interview — stays
+  the Worker's, under the platform domain's session; every other address is the site's. A call of
   the site's actions goes with the person the Worker vouches for: the platform gives the site a key of
   its own for them, never the platform's session.
 
@@ -19,13 +19,19 @@ The platform's registry — projects, members, tokens, secrets, resources, journ
 own database (`DATABASE_TOKEN`), the one the Workers read as well; its schema is `@mosetta/tenancy`'s
 migrations.
 
-- `tiles/projects/projects.server.ts` — the person's sites (`mySites`), read from that database as any
-  project on the platform reads a database of its own, and making and removing one (`createSite`,
-  `removeSite`): the record in the registry and the template's content copied into the new project's
-  folder with the platform's store template from this project's secrets — `PLATFORM_PROVIDERS` (the
-  template, a secret), `TEMPLATE_PROJECT` and `NEWCOMER_PROJECT_LIMIT` (settings), scope
-  `/cabinet/projects`. Without the tables (a registry not moved in) the list of sites is the one the
-  Worker answers.
+- `tiles/projects/projects.server.ts` — the person's account (`myAccount`: their sites, how many they
+  may make, the platform's palettes), read from that database as any project on the platform reads a
+  database of its own, and making and removing a site (`createSite`, `removeSite`): the record in the
+  registry and the template's content copied into the new project's folder with the platform's store
+  template from this project's secrets. A site made or removed asks the account again by itself (the
+  actions invalidate its tag).
+- `tiles/site/site.server.ts` — a site's icon (`siteIcon`): a picture copied in from an address, one
+  drawn by a model, or none; kept in the site's media. A module of its own, so the model's SDK rides
+  only there.
+
+The secrets these read (scope `/cabinet`): `PLATFORM_PROVIDERS` (the store template, a secret),
+`ANTHROPIC_API_KEY` (a secret; or `OPENROUTER_API_KEY` for a model named with a slash), settings
+`TEMPLATE_PROJECT`, `NEWCOMER_PROJECT_LIMIT`, `ICON_MODEL` (default `claude-sonnet-5-5`).
 - `tiles/registry/registry.server.ts` — `importRegistry`: fills the database once from an export of
   the registry's former home (the schema's steps, then the rows, in one transaction); for the
   project's editors. `tools/platform/registryCopy.mjs` drives it.

@@ -1,5 +1,5 @@
-// The cabinet: a signed-in person's sites, and a new one. The platform's Worker answers both itself
-// (/__mosetta__/projects): the registry and the buckets stay there, no module code holds them.
+// The cabinet: a signed-in person's sites, and a new one — the cabinet's own code reads the account
+// from the registry and makes and removes a site (projects.server.ts).
 // Client-rendered: the answer depends on the person's session, which the browser carries.
 // Where to sign in and out is the HOST's knowledge (/__mosetta__/project names its sign-in
 // service, as it does for the workbench): this block names no domain, so it works unchanged on
@@ -18,15 +18,9 @@ import type { FormEvent } from 'react';
 import { defineComponentSide, Link } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/core';
-import { API, ICONS, PROBLEMS, settingsPath, SignIn, SiteFace, STATUS_LABEL, TopBar, useAccount } from './cabinet';
+import { ICONS, PROBLEMS, settingsPath, SignIn, SiteFace, STATUS_LABEL, TopBar, useAccount } from './cabinet';
 import type { IAccount, IProject } from './cabinet';
-import { createSiteToken, mySitesToken, removeSiteToken } from './projectsCommon';
-
-/** the account as the platform counts it now — the list and the limit after a site came or went */
-const accountNow = async (): Promise<IAccount | null> => {
-  const res = await fetch(API);
-  return res.ok ? (await res.json()) as IAccount : null;
-};
+import { createSiteToken, removeSiteToken } from './projectsCommon';
 
 /** the words for a refused action: the platform's code, else what it said */
 const problemOf = (code: string, message: string | undefined, fallback: string): string => `${PROBLEMS[code] ?? fallback}${message && !PROBLEMS[code] ? ` — ${message}` : ''}`;
@@ -47,11 +41,11 @@ function Loading() {
  * Removing a site, asked for once more: its name typed again. Everything of it goes — its pages,
  * drafts, prefabs and media — and its address stops answering at once.
  */
-function RemoveSite({ site, onRemoved, onClose }: { site: IProject; onRemoved: (account: IAccount) => void; onClose: () => void }) {
+function RemoveSite({ site, onClose }: { site: IProject; onClose: () => void }) {
   const [typed, setTyped] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const named = typed.trim().toLowerCase() === site.subdomain;
-  // the cabinet's own code removes it (projects.server.ts); the account is read anew once it is gone
+  // the cabinet's own code removes it (projects.server.ts); the account is read anew by itself once it is gone
   const remove = useServerAction({ token: removeSiteToken, start: EServerActionStart.START_MANUAL });
   const busy = remove.isLoading();
   useEffect(() => {
@@ -64,10 +58,10 @@ function RemoveSite({ site, onRemoved, onClose }: { site: IProject; onRemoved: (
   useEffect(() => {
     if (remove.isSuccess()) {
       const said = remove.serverData;
-      if (said.ok) void accountNow().then((account) => account && onRemoved(account));
+      if (said.ok) onClose();
       else setProblem(problemOf(said.code, said.message, 'The site was not removed'));
     } else if (remove.isError()) setProblem(problemOf(remove.serverError.code, remove.serverError.message, 'The site was not removed'));
-  }, [remove, onRemoved]);
+  }, [remove, onClose]);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!named || busy) return;
@@ -131,7 +125,7 @@ function RemoveSite({ site, onRemoved, onClose }: { site: IProject; onRemoved: (
   );
 }
 
-function SiteCard({ site, onAccount }: { site: IProject; onAccount: (account: IAccount) => void }) {
+function SiteCard({ site }: { site: IProject }) {
   const live = site.status === 'active';
   const published = site.publicOrigin ? site.publicOrigin.replace(/^https:\/\//, '') : null;
   const [removing, setRemoving] = useState(false);
@@ -187,31 +181,25 @@ function SiteCard({ site, onAccount }: { site: IProject; onAccount: (account: IA
         </div>
       )}
       {removing ? <RemoveSite site={site}
-                              onClose={() => setRemoving(false)}
-                              onRemoved={(account) => {
-                                setRemoving(false);
-                                onAccount(account);
-                              }} /> : null}
+                              onClose={() => setRemoving(false)} /> : null}
     </article>
   );
 }
 
-function NewSite({ account, onCreated }: { account: IAccount; onCreated: (account: IAccount) => void }) {
+function NewSite({ account }: { account: IAccount }) {
   const [subdomain, setSubdomain] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const left = account.limit - account.owned;
-  // the cabinet's own code makes it (projects.server.ts); the account is read anew once it is there
+  // the cabinet's own code makes it (projects.server.ts); the account is read anew by itself once it is there
   const create = useServerAction({ token: createSiteToken, start: EServerActionStart.START_MANUAL });
   const busy = create.isLoading();
   useEffect(() => {
     if (create.isSuccess()) {
       const said = create.serverData;
-      if (said.ok) {
-        setSubdomain('');
-        void accountNow().then((refreshed) => refreshed && onCreated(refreshed));
-      } else setProblem(problemOf(said.code, said.message, 'The site could not be created'));
+      if (said.ok) setSubdomain('');
+      else setProblem(problemOf(said.code, said.message, 'The site could not be created'));
     } else if (create.isError()) setProblem(problemOf(create.serverError.code, create.serverError.message, 'The site could not be created'));
-  }, [create, onCreated]);
+  }, [create]);
   const submit = useCallback((event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
@@ -256,19 +244,9 @@ function NewSite({ account, onCreated }: { account: IAccount; onCreated: (accoun
 
 export default defineComponentSide<Record<string, never>>({
   Component() {
-    const { load, auth, setAccount } = useAccount();
+    const { load, auth } = useAccount();
     const account = load.state === 'ready' ? load.account : null;
-    // the sites themselves come from the site's own code reading the registry (projects.server.ts);
-    // the account's list stands in where that cannot answer, and from the first change on — a site
-    // created or removed is the account's word, the newest one
-    const fromCode = useServerAction({ token: mySitesToken, input: {} });
-    const [changed, setChanged] = useState(false);
-    const onAccount = useCallback((next: IAccount) => {
-      setChanged(true);
-      setAccount(next);
-    }, [setAccount]);
-    const read = !changed && fromCode.isSuccess() && fromCode.serverData.ok ? fromCode.serverData : null;
-    const sites = read?.sites ?? account?.projects ?? [];
+    const sites = account?.projects ?? [];
     // the landing's way in to moving a site: its steps, after the sign-in that brought the person here
     useEffect(() => {
       if (new URLSearchParams(window.location.search).has('onboarding')) window.location.replace('/start');
@@ -300,14 +278,10 @@ export default defineComponentSide<Record<string, never>>({
               {load.state === 'loading' && <Loading />}
               {account && (sites.length || account.limit > account.owned
                 ? (
-                  <div className="cab-grid"
-                       data-sites-from={read ? 'code' : 'account'}
-                       data-sites-took={read ? read.tookMs : undefined}>
-                    <NewSite account={account}
-                             onCreated={onAccount} />
+                  <div className="cab-grid">
+                    <NewSite account={account} />
                     {sites.map((site) => <SiteCard key={site.id}
-                                                   site={site}
-                                                   onAccount={onAccount} />)}
+                                                   site={site} />)}
                   </div>
                 )
                 : <p className="cab-quiet">No sites yet.</p>)}

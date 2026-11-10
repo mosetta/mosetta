@@ -1,16 +1,20 @@
 // A SITE'S SETTINGS in the cabinet — `/sites/<name>/<tab>`: the site on top with its doors (the
 // editor, the site), and what can be set of it, a tab each. The list of sites keeps its cards
 // compact and leads here; a new setting is a new tab, not a longer card. Client-rendered like the
-// list: the answer depends on the person's session (the same /__mosetta__/projects).
+// list: the answer depends on the person's session (the same account, read by the cabinet's own code).
 //
 // The tabs a person sees are the ones that apply: the distributions and the secrets are a shared
 // site's owner's (a dedicated site has its own code and keys); the own-domain rules are anyone's to read.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { defineComponentSide, Link, useRouteParam } from '@mosetta/react';
+import { useServerAction } from '@mosetta/react/server-action';
+import { EServerActionStart } from '@mosetta/server-action/core';
 import { DomainSettings, ICONS, settingsPath, SignIn, SiteFace, STATUS_LABEL, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount, IDistribution, IProject } from '../projects/cabinet';
 import { SecretsSettings } from './secrets';
+import { siteIconToken } from './siteCommon';
+import type { IIconAsk } from './siteCommon';
 import '../projects/projects.styles.css';
 import './site.styles.css';
 
@@ -42,26 +46,31 @@ function tabsOf(site: IProject, distributions: readonly IDistribution[]): ITab[]
  * browser's tab unless a page names its own: a new one drawn, a picture from an address copied in,
  * or none.
  */
-function IconSettings({ site, onAccount }: { site: IProject; onAccount: (account: IAccount) => void }) {
+function IconSettings({ site }: { site: IProject }) {
   const [work, setWork] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [address, setAddress] = useState('');
-  const run = async (words: string, init: RequestInit) => {
-    setWork(words);
-    setFailure(null);
-    try {
-      const res = await fetch(`/__mosetta__/projects/${encodeURIComponent(site.id)}/icon`, { ...init, headers: { accept: 'application/json', 'content-type': 'application/json' } });
-      const body = (await res.json().catch(() => null)) as { account?: IAccount; error?: { message?: string } } | null;
-      if (!res.ok || !body?.account) throw new Error(body?.error?.message ?? `the platform answered ${res.status}`);
-      onAccount(body.account);
-      setAsking(false);
-      setAddress('');
-    } catch (e) {
-      setFailure((e as Error).message);
-    } finally {
+  // the cabinet's own code sets it (site.server.ts); the account is read anew by itself once it is set
+  const setIcon = useServerAction({ token: siteIconToken, start: EServerActionStart.START_MANUAL });
+  useEffect(() => {
+    if (!work) return;
+    if (setIcon.isSuccess()) {
+      const answer = setIcon.serverData;
+      if (answer.ok) {
+        setAsking(false);
+        setAddress('');
+      } else setFailure(answer.message);
+      setWork(null);
+    } else if (setIcon.isError()) {
+      setFailure(setIcon.serverError.message ?? setIcon.serverError.code);
       setWork(null);
     }
+  }, [setIcon, work]);
+  const run = (words: string, ask: Omit<IIconAsk, 'id'>) => {
+    setWork(words);
+    setFailure(null);
+    setIcon.start?.({ id: site.id, ...ask });
   };
   return (
     <div className={`cab-icon-settings${work ? ' cab-icon-settings--frozen' : ''}`}
@@ -72,7 +81,7 @@ function IconSettings({ site, onAccount }: { site: IProject; onAccount: (account
           <button type="button"
                   className="cab-link-button"
                   data-test-id="site-icon-draw"
-                  onClick={() => void run('Drawing a new icon…', { method: 'POST' })}>
+                  onClick={() => run('Drawing a new icon…', { draw: true })}>
             {site.icon ? 'Draw a new icon' : 'Draw an icon'}
           </button>
           <button type="button"
@@ -84,7 +93,7 @@ function IconSettings({ site, onAccount }: { site: IProject; onAccount: (account
             <button type="button"
                     className="cab-link-button"
                     data-test-id="site-icon-remove"
-                    onClick={() => void run('Removing…', { method: 'DELETE' })}>
+                    onClick={() => run('Removing…', { remove: true })}>
               Remove
             </button>
           ) : null}
@@ -94,7 +103,7 @@ function IconSettings({ site, onAccount }: { site: IProject; onAccount: (account
         <form className="cab-icon-settings__address"
               onSubmit={(e) => {
                 e.preventDefault();
-                void run('Copying the picture in…', { method: 'PUT', body: JSON.stringify({ url: address.trim() }) });
+                run('Copying the picture in…', { url: address.trim() });
               }}>
           <input type="url"
                  placeholder="https://example.com/favicon.png"
@@ -113,7 +122,7 @@ function IconSettings({ site, onAccount }: { site: IProject; onAccount: (account
   );
 }
 
-function SiteSettings({ site, account, onAccount }: { site: IProject; account: IAccount; onAccount: (account: IAccount) => void }) {
+function SiteSettings({ site, account }: { site: IProject; account: IAccount }) {
   const asked = useRouteParam('tab');
   const tabs = tabsOf(site, account.distributions ?? []);
   // a tab the address names, or the first there is
@@ -135,8 +144,7 @@ function SiteSettings({ site, account, onAccount }: { site: IProject; account: I
             {!live ? <span className="cab-chip">{STATUS_LABEL[site.status]}</span> : null}
           </div>
           <span className="cab-card__host">{site.host}</span>
-          {live ? <IconSettings site={site}
-                                onAccount={onAccount} /> : null}
+          {live ? <IconSettings site={site} /> : null}
         </div>
         {live ? (
           <div className="cab-settings__doors">
@@ -177,7 +185,7 @@ function SiteSettings({ site, account, onAccount }: { site: IProject; account: I
 
 export default defineComponentSide<Record<string, never>>({
   Component() {
-    const { load, auth, setAccount } = useAccount();
+    const { load, auth } = useAccount();
     const name = useRouteParam('name');
     const account = load.state === 'ready' ? load.account : null;
     const site = account?.projects.find((candidate) => candidate.subdomain === name) ?? null;
@@ -190,8 +198,7 @@ export default defineComponentSide<Record<string, never>>({
           {load.state === 'failed' && <p className="cab-problem">The site could not be loaded — {load.message}. Reload the page to try again.</p>}
           {load.state === 'loading' && <div className="cab-card cab-card--ghost cab-settings__ghost" />}
           {account && site && <SiteSettings site={site}
-                                            account={account}
-                                            onAccount={setAccount} />}
+                                            account={account} />}
           {account && !site && (
             <p className="cab-quiet">
               {`None of your sites is called ${name ?? '…'} — `}

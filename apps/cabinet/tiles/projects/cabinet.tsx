@@ -1,10 +1,13 @@
-// What the cabinet's pages share: the person's account as the platform's Worker answers it
-// (/__mosetta__/projects), the bar on top, the sign-in, and the settings of a site — the pages
-// are the list of sites (projects) and one site's settings (site).
-import { useCallback, useEffect, useState } from 'react';
+// What the cabinet's pages share: the person's account as the cabinet's own code reads it from the
+// registry (`myAccount`, projects.server.ts), the bar on top, the sign-in, and the settings of a
+// site — the pages are the list of sites (projects) and one site's settings (site).
+import { useEffect, useState } from 'react';
 import { Link, useAddToHead } from '@mosetta/react';
+import { useServerAction } from '@mosetta/react/server-action';
 import { Mosaic } from '@mosetta/ui';
+import { myAccountToken } from './projectsCommon';
 
+/** the Worker's endpoints of the account still answered there — a site moved in, a site's secrets */
 export const API = '/__mosetta__/projects';
 /** the host's description of itself — its sign-in service among the rest */
 const PROJECT = '/__mosetta__/project';
@@ -145,13 +148,13 @@ export function hintSignedIn(login: string | null): void {
 }
 
 /**
- * The person's account and the sign-in service. Client-side: the answer depends on the session the
- * browser carries. `setAccount` takes the account an answer carried (a site created, a switch turned).
+ * The person's account and the sign-in service. Client-side: the answer depends on the person the
+ * browser's session names. Read by the cabinet's own code; a site made, removed or changed asks it
+ * again by itself (the actions invalidate the account's tag).
  */
-export function useAccount(): { load: TLoad; auth: string | null | undefined; setAccount: (account: IAccount) => void } {
+export function useAccount(): { load: TLoad; auth: string | null | undefined } {
   const addToHead = useAddToHead();
   addToHead('cab-fonts', 'link', { rel: 'stylesheet', href: FONTS });
-  const [load, setLoad] = useState<TLoad>({ state: 'loading' });
   const [auth, setAuth] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     let alive = true;
@@ -159,23 +162,25 @@ export function useAccount(): { load: TLoad; auth: string | null | undefined; se
       const described = res.ok ? (await res.json()) as { authOrigin?: unknown } : null;
       if (alive) setAuth(typeof described?.authOrigin === 'string' ? described.authOrigin : null);
     }).catch(() => alive && setAuth(null));
-    fetch(API).then(async (res) => {
-      if (!alive) return;
-      if (res.status === 401) {
-        hintSignedIn(null);
-        return setLoad({ state: 'signed-out' });
-      }
-      if (!res.ok) return setLoad({ state: 'failed', message: `the platform answered ${res.status}` });
-      const account = (await res.json()) as IAccount;
-      hintSignedIn(account.login);
-      setLoad({ state: 'ready', account });
-    }).catch((e) => alive && setLoad({ state: 'failed', message: String((e as Error).message ?? e) }));
     return () => {
       alive = false;
     };
   }, []);
-  const setAccount = useCallback((account: IAccount) => setLoad({ state: 'ready', account }), []);
-  return { load, auth, setAccount };
+  const read = useServerAction({ token: myAccountToken, input: {} });
+  const load: TLoad = read.isSuccess()
+    ? read.serverData.ok
+      ? { state: 'ready', account: read.serverData.account }
+      : read.serverData.code === 'SIGN_IN_REQUIRED'
+        ? { state: 'signed-out' }
+        : { state: 'failed', message: read.serverData.message }
+    : read.isError()
+      ? { state: 'failed', message: read.serverError.message ?? read.serverError.code }
+      : { state: 'loading' };
+  const login = load.state === 'ready' ? load.account.login : load.state === 'signed-out' ? null : undefined;
+  useEffect(() => {
+    if (login !== undefined) hintSignedIn(login);
+  }, [login]);
+  return { load, auth };
 }
 
 export function TopBar({ account, auth }: { account: IAccount | null; auth: string | null | undefined }) {

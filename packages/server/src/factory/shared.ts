@@ -31,9 +31,10 @@ export const iconTagOf = (icon: string): string => {
 export const COMPAT_DATE = '2024-11-01';
 // isolates are composed with nodejs_compat: the build monolith (@mosetta/build inside an
 // isolate) uses node:path/node:crypto deliberately NOT behind a port — workerd provides them.
-// workerd's node:fs (a virtual /bundle, nothing from the host) hides behind a separate flag —
-// the CJS ecosystem (graceful-fs etc.) imports it at the top level
-export const COMPAT_FLAGS = ['nodejs_compat', 'enable_nodejs_fs_module'];
+// workerd's node:fs (a virtual /bundle, nothing from the host) and node:os hide behind flags of
+// their own at this date — the npm ecosystem imports both at the top level (graceful-fs; the AI SDK's
+// gateway through @vercel/oidc), and one such import fails the whole module
+export const COMPAT_FLAGS = ['nodejs_compat', 'enable_nodejs_fs_module', 'enable_nodejs_os_module'];
 
 export const PROVIDER_HEADER = 'x-mosetta-provider';
 // sized for SSR closures (a site's instruction names dozens of siblings; entries are shared across

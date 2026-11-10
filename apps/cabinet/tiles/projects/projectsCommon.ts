@@ -1,14 +1,17 @@
-// What the cabinet's server module (`projects.server.ts`) and its blocks share: the action that
-// lists the person's sites as the platform's registry knows them.
+// What the cabinet's server module (`projects.server.ts`) and its blocks share: the person's account
+// as the platform's registry knows it, and making and removing a site.
 import { ServerActionToken } from '@mosetta/server-action/core';
-import type { IProject } from './cabinet';
+import type { IAccount } from './cabinet';
 
-/** the person's sites, read from the registry by the site's own code — or why they were not */
-export type TMySites
-  = | { readonly ok: true; readonly sites: readonly IProject[]; readonly tookMs: number }
-  | { readonly ok: false; readonly code: 'NO_REGISTRY' | 'REGISTRY_FAILED'; readonly message: string };
+/** the queries of the account carry it: a site made, removed or changed asks them again */
+export const ACCOUNT_TAG = 'account';
 
-export const mySitesToken = new ServerActionToken<{}, TMySites>({ actionName: 'mySites', serverModuleName: 'projects' });
+/** the person's account — their sites, how many they may make, the platform's palettes — or why not */
+export type TMyAccount
+  = | { readonly ok: true; readonly account: IAccount }
+  | { readonly ok: false; readonly code: 'SIGN_IN_REQUIRED' | 'NO_PROVISIONING' | 'REGISTRY_FAILED'; readonly message: string };
+
+export const myAccountToken = new ServerActionToken<{}, TMyAccount>({ actionName: 'myAccount', serverModuleName: 'projects', tags: [ACCOUNT_TAG] });
 
 /** a new site: its record in the registry and the template's content copied into its folder — or why not */
 export type TCreateSite
@@ -20,5 +23,5 @@ export type TRemoveSite
   = | { readonly ok: true }
   | { readonly ok: false; readonly code: string; readonly message: string };
 
-export const createSiteToken = new ServerActionToken<{ subdomain: string }, TCreateSite>({ actionName: 'createSite', serverModuleName: 'projects' });
-export const removeSiteToken = new ServerActionToken<{ id: string; confirm: string }, TRemoveSite>({ actionName: 'removeSite', serverModuleName: 'projects' });
+export const createSiteToken = new ServerActionToken<{ subdomain: string }, TCreateSite>({ actionName: 'createSite', serverModuleName: 'projects', invalidates: [ACCOUNT_TAG] });
+export const removeSiteToken = new ServerActionToken<{ id: string; confirm: string }, TRemoveSite>({ actionName: 'removeSite', serverModuleName: 'projects', invalidates: [ACCOUNT_TAG] });
