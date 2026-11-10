@@ -13,6 +13,9 @@ import { editingSessionHubOf, ensureEditingSession } from '@mosetta/content';
 import type { ContentKind, EditingSession, ILoadedDraft, IPageDoc } from '@mosetta/content';
 import { fullServerTileId } from '@mosetta/server-action/core';
 import { ensureServerActionClient, SERVER_DATA_MANAGER } from '@mosetta/server-action/client';
+import { useServerActionCall } from '@mosetta/react/server-action';
+import { keepConversationToken, listConversationsToken, readConversationToken } from '../memory/memoryCommon';
+import type { IConversationHead } from '../memory/memoryCommon';
 import { useDiOptional, useRoute } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -45,54 +48,32 @@ import { AssistantStage } from './assistantStageView';
 import { stageOf } from './assistantStage';
 import './assistant.css';
 
-/** a conversation written down where the host keeps them — after every turn; a failure keeps it in the tab only */
-async function keepConversation(path: string, state: IChatState): Promise<void> {
-  if (!state.id || !state.items.length) return;
-  try {
-    const res = await fetch(`${path}/${encodeURIComponent(state.id)}`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ title: conversationTitleOf(state), state }),
-    });
-    await res.body?.cancel();
-  } catch { /* the platform unreachable: the tab keeps it */ }
-}
-
 const newConversationId = (): string => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
 
-interface IKeptHead {
-  readonly id: string;
-  readonly title: string;
-  readonly updatedAt: string;
-}
-
 /** the person's conversations on this site, the newest first — one opened takes the panel's place */
-function History({ path, current, onOpen, onClose }: { path: string; current: string | null; onOpen: (state: IChatState) => void; onClose: () => void }) {
-  const [heads, setHeads] = useState<IKeptHead[] | null>(null);
+function History({ current, onOpen, onClose }: { current: string | null; onOpen: (state: IChatState) => void; onClose: () => void }) {
+  // kept by the editor's own memory module, in the site's content (memory.server.ts)
+  const list = useServerActionCall(listConversationsToken);
+  const read = useServerActionCall(readConversationToken);
+  const [heads, setHeads] = useState<readonly IConversationHead[] | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    fetch(path, { headers: { accept: 'application/json' } })
-      .then(async (res) => {
-        const body = (await res.json().catch(() => null)) as { conversations?: IKeptHead[]; error?: { message?: string } } | null;
-        if (!alive) return;
-        if (res.ok && Array.isArray(body?.conversations)) setHeads(body.conversations);
-        else setFailure(body?.error?.message ?? `the platform answered ${res.status}`);
-      })
-      .catch(() => alive && setFailure('the platform could not be reached'));
+    list({}).then(
+      (answer) => alive && setHeads(answer.conversations),
+      (e: unknown) => alive && setFailure((e as Error).message || 'the site could not be reached'),
+    );
     return () => {
       alive = false;
     };
-  }, [path]);
+  }, [list]);
   const open = async (id: string) => {
     setOpening(id);
     setFailure(null);
     try {
-      const res = await fetch(`${path}/${encodeURIComponent(id)}`, { headers: { accept: 'application/json' } });
-      const body = (await res.json().catch(() => null)) as { conversation?: unknown; error?: { message?: string } } | null;
-      const state = chatOfKept(body?.conversation);
-      if (!res.ok || !state) throw new Error(body?.error?.message ?? `the platform answered ${res.status}`);
+      const state = chatOfKept((await read({ id })).conversation);
+      if (!state) throw new Error('that conversation is gone');
       onOpen(state);
     } catch (e) {
       setFailure((e as Error).message);
@@ -324,8 +305,8 @@ export type TAssistantPlacement = 'bottom' | 'tree' | 'studio';
 export interface IAssistantHost {
   /** the assistant itself */
   readonly assistant: string;
-  /** where the person's conversations are kept; null — kept in the tab only, no history */
-  readonly conversations: string | null;
+  /** the person's conversations are kept (the editor's own memory module); false — in the tab only, no history */
+  readonly conversations: boolean;
   /** where dictation is written out (any language, no switch); null — the browser recognizes it */
   readonly transcribe: string | null;
 }
@@ -433,6 +414,7 @@ const ExpandIcon = (
 );
 
 export function AssistantPanel({ placement, host, onClose, onWorking, starter, onboarding, onExpand, nav }: IAssistantPanelProps) {
+  const keep = useServerActionCall(keepConversationToken);
   // where the panel is NOW — a turn outlives the render it began in, and the room shows drafts on its stage
   const placed = useRef(placement);
   placed.current = placement;
@@ -623,8 +605,8 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
         setChat(state);
       }
       setWorking(false);
-      // written down where the host keeps them: a closed tab loses nothing
-      if (host.conversations) void keepConversation(host.conversations, state);
+      // written down where the site keeps them: a closed tab loses nothing — a failure keeps it in the tab only
+      if (host.conversations && state.id && state.items.length) void keep({ id: state.id, title: conversationTitleOf(state), state }).catch(() => undefined);
       // the lists and the pages panel read the site anew
       if (changed) {
         ensureServerActionClient(di);
@@ -702,8 +684,7 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
                                     items={chat.items}
                                     working={working} /> : null}
       {listShown && history && host.conversations ? (
-        <History path={host.conversations}
-                 current={chat.id ?? null}
+        <History current={chat.id ?? null}
                  onClose={() => setHistory(false)}
                  onOpen={(state) => {
                    setChat(state);

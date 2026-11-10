@@ -1,12 +1,16 @@
 // MOVING A SITE IN, the words without the action around them (start.server.ts holds the action):
 // the person's word checked, a repository kept only through an installation of theirs, the site
-// made as any new one, its repository and old address linked to it, its first notes and the task for
-// its workbench written into its content, and its icon — never the reason the site is not made.
+// made as any new one, and into its content: its repository and old address to link (the site's own
+// memory takes them in on first reading — RESOURCES_SEED_KEY, the editor's memory module), its first
+// notes and the task for its workbench; and its icon — never the reason the site is not made.
 import { hostOf, provision } from '@mosetta/cloudflare/provisioning';
 import type { IProvisioning } from '@mosetta/cloudflare/provisioning';
 import { ONBOARDING_KEY, onboardingNotes, onboardingOf, onboardingResources } from '@mosetta/cloudflare/onboarding';
 import { writeNotes } from '@mosetta/cloudflare/notes';
-import type { IGithubInstallations, IProjectRecord, IProjectResources, IUserRef } from '@mosetta/tenancy';
+import type { IGithubInstallations, IProjectRecord, IUserRef } from '@mosetta/tenancy';
+
+/** where the new site's memory finds what it links, to take in once — the editor's own name for it (memoryLogic.ts) */
+export const RESOURCES_SEED_KEY = 'resources.seed.json';
 import type { TMoveIn } from './startCommon';
 
 /** where the person goes on in the new site */
@@ -23,7 +27,6 @@ export interface IIconBrief {
 export interface IMoveInWorld {
   readonly p: IProvisioning;
   readonly installations: Pick<IGithubInstallations, 'list'>;
-  readonly resources: Pick<IProjectResources, 'put'>;
   /** its icon, once the site is made */
   readonly icon?: (project: IProjectRecord, brief: IIconBrief) => Promise<void>;
 }
@@ -51,11 +54,14 @@ export async function moveIn(world: IMoveInWorld, person: IUserRef, subdomain: s
   const made = await provision(world.p, person, subdomain);
   if (!made.ok) return { ok: false, code: made.code, message: made.message };
   const { project } = made;
-  // its repository and old address stay the project's, past moving in — a failure here loses only those
-  for (const resource of onboardingResources(onboarding, person)) {
-    await world.resources.put(project.id, resource).catch((e: unknown) => console.error('moveIn: a resource of the site moved in was not linked', e));
-  }
   const content = world.p.contentOf(project);
+  // its repository and old address stay the project's, past moving in — a failure here loses only those
+  const seeded = await content.put(RESOURCES_SEED_KEY, JSON.stringify(onboardingResources(onboarding, person)), { contentType: 'application/json; charset=utf-8' })
+    .catch((e: unknown) => {
+      console.error('moveIn: what the site moved in links was not left for it', e);
+      return null;
+    });
+  await seeded?.body?.cancel();
   // the project's first notes: who works on it, what they asked for, what the original is
   await writeNotes(content, onboardingNotes(onboarding), person.login, 0)
     .catch((e: unknown) => console.error('moveIn: the notes of the site moved in were not written', e));

@@ -4,7 +4,7 @@
 // No D1, no R2 binding, no KV, no Secrets Store, no Workers AI. While this stays green, code
 // written over mosetta has not grown into the platform or into Cloudflare:
 //   - the site opens, rendered on the server;
-//   - the host says what it keeps for the editor (notes, conversations, secrets — no assistant);
+//   - the host says what it keeps for the editor (secrets — no assistant; notes and conversations are the editor's own);
 //   - its owner sets a secret on the host, and a server action of the site gets it — sealed in
 //     the store, never there in the clear;
 //   - an editor makes a page and publishes it with the editor's own content module, and the page
@@ -35,6 +35,7 @@ const root = path.join(here, 'fixtures', 'vpssite');
 const cli = path.resolve(here, '..', '..', 'cli', 'bin', 'mosetta.mjs');
 const CONTENT = editorId('server', 'content');
 const CONNECTOR = editorId('server', 'mcp');
+const MEMORY = editorId('server', 'memory');
 const VAULT = '_ns_vps_t_server_n_vault_v_0_0_1';
 // the CLI runs beside this process's own S3 store: never block the event loop on it
 const run = promisify(execFile);
@@ -127,14 +128,26 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(html).toContain('<title>A host of its own</title>');
   });
 
-  it('the host says what it keeps for the editor: notes, conversations, secrets — no assistant, no journal', async () => {
+  it('the host says what it keeps for the editor: secrets — no assistant; notes and conversations are the editor\'s own code', async () => {
     const described = await (await ask('/__mosetta__/project', { cookie: editor })).json();
     expect(described.signedIn).toEqual({ via: 'github', login: 'octocat' });
     expect(described.capabilities).toEqual({
-      notes: '/__mosetta__/notes',
-      conversations: '/__mosetta__/conversations',
       secrets: '/__mosetta__/secrets',
     });
+  });
+
+  it('the site\'s memory is the editor\'s own code: notes in its content, what it links and its journal in its own database', async () => {
+    expect((await act(MEMORY, 'readNotes', {}, stranger)).status, 'not an editor').toBe(403);
+    expect((await act(MEMORY, 'readNotes', {})).body).toEqual({ notes: { text: '', rev: 0, at: null, by: null } });
+    expect((await act(MEMORY, 'writeNotes', { text: 'A shop of stickers.', rev: 0 })).body).toMatchObject({ ok: true, notes: { text: 'A shop of stickers.', rev: 1, by: 'octocat' } });
+    expect((await act(MEMORY, 'writeNotes', { text: 'stale', rev: 0 })).body).toMatchObject({ ok: false, code: 'CONFLICT' });
+    const linked = await act(MEMORY, 'linkResource', { kind: 'web', url: 'acme.com' });
+    expect(linked.body).toMatchObject({ ok: true, resources: [{ id: 'web:https://acme.com/', title: 'acme.com', removable: true, addedBy: { login: 'octocat' } }] });
+    expect((await act(MEMORY, 'addJournal', { source: 'editor', action: 'publish_page', summary: 'published the page home' })).body).toEqual({ ok: true });
+    expect((await act(MEMORY, 'readJournal', { limit: 5 })).body).toMatchObject({ entries: [{ by: { login: 'octocat' }, source: 'editor', summary: 'published the page home' }] });
+    const kept = await act(MEMORY, 'keepConversation', { id: 'aaaaaaaa-1', title: 'First talk', state: { items: [{ said: 'hi' }], history: [] } });
+    expect(kept.body).toMatchObject({ ok: true, conversations: [{ id: 'aaaaaaaa-1', title: 'First talk' }] });
+    expect((await act(MEMORY, 'listConversations', {}, stranger)).status).toBe(403);
   });
 
   it('its owner sets a secret on the host; a server action of the site gets it; the store keeps it sealed', async () => {

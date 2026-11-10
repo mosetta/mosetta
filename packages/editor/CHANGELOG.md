@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.76
+
+- The site's memory is the editor's own code: a server module `memory` keeps the site's notes and each person's conversations with the assistant in the site's content, and what the site links from outside and its journal in the site's own database. The workbench's Home cards and the assistant's history ask it; the assistant and any program working on the site reach it as the person.
+
 ## 0.0.75
 
 - A block's page — what it is for, its settings as a table, how to restyle it — ships beside it, and the catalog names it: the workbench and assistants open it from the block.

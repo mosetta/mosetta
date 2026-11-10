@@ -26,7 +26,7 @@ import {
 import { CALLER_TOKEN } from '@mosetta/server-action/core';
 import type { ICaller } from '@mosetta/server-action/core';
 import type { IDatabase, ISecrets, IServerActionAccess, IServerActionPayload } from '@mosetta/server-action/server';
-import { SqlGithubInstallations, SqlProjectResources, SqlRegistry } from '@mosetta/tenancy';
+import { SqlGithubInstallations, SqlRegistry } from '@mosetta/tenancy';
 import type { IUserRef } from '@mosetta/tenancy';
 import { providersFor } from '@mosetta/cloudflare/provisioning';
 import { nextQuestion, readWish } from '@mosetta/cloudflare/interview';
@@ -263,7 +263,6 @@ class MoveInAction extends ServerAction<{ subdomain: string; onboarding: Record<
     return moveIn({
       p,
       installations: new SqlGithubInstallations(this.db),
-      resources: new SqlProjectResources(this.db),
       // its icon: the old site's favicon copied in, else one drawn — the person waits for it a while at most
       icon: async (project, brief) => {
         const icon = projectIconWith(registry, project, providersFor(template, project), await modelOf(this.secrets, 'ICON_MODEL', ICON_MODEL));

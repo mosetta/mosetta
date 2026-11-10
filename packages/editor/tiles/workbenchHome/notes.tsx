@@ -1,25 +1,14 @@
 // The project's NOTES on Home — its memory across conversations: what the site is and for whom, its
 // tone and look, what was decided. The assistant starts every conversation with them and keeps them
-// as it works; an editor reads and writes them here, where the host says it keeps them. A write names the revision
-// it was read at: written meanwhile, the newer notes come back and the editor's own text stays put.
-// A host that keeps none (a dev server) declares none: the card is not there.
+// as it works; an editor reads and writes them here, through the editor's own memory module
+// (memory.server.ts, kept in the site's content). A write names the revision it was read at: written
+// meanwhile, the newer notes come back and the editor's own text stays put. Where the site's code
+// cannot keep them (no content store), the card is not there.
 import { useEffect, useState } from 'react';
-
-const NOTES_MAX = 8_000;
-
-interface INotes {
-  readonly text: string;
-  readonly rev: number;
-  readonly at: string | null;
-  readonly by: string | null;
-}
-
-const notesOf = (body: unknown): INotes | null => {
-  const notes = (body as { notes?: Partial<INotes> } | null)?.notes;
-  return notes && typeof notes.text === 'string' && typeof notes.rev === 'number'
-    ? { text: notes.text, rev: notes.rev, at: notes.at ?? null, by: notes.by ?? null }
-    : null;
-};
+import { useServerActionCall } from '@mosetta/react/server-action';
+import { NOTES_MAX } from '../memory/memoryLogic';
+import { readNotesToken, writeNotesToken } from '../memory/memoryCommon';
+import type { INotes } from '../memory/memoryCommon';
 
 const whenOf = (at: string | null): string => {
   if (!at) return '';
@@ -27,48 +16,40 @@ const whenOf = (at: string | null): string => {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en', { day: 'numeric', month: 'short' });
 };
 
-/** the notes card — `path`: where the host keeps the project's notes */
-export function NotesCard({ path }: { path: string }) {
+/** the notes card */
+export function NotesCard() {
+  const read = useServerActionCall(readNotesToken);
+  const write = useServerActionCall(writeNotesToken);
   const [notes, setNotes] = useState<INotes | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    fetch(path, { headers: { accept: 'application/json' } })
-      .then(async (res) => {
-        if (alive && res.ok) setNotes(notesOf(await res.json()));
-      })
-      .catch(() => undefined);
+    read({}).then((answer) => alive && setNotes(answer.notes), () => undefined);
     return () => {
       alive = false;
     };
-  }, [path]);
+  }, [read]);
   if (!notes) return null;
   const save = async () => {
     if (draft === null) return;
     setSaving(true);
     setSaid(null);
     try {
-      const res = await fetch(path, {
-        method: 'PUT',
-        headers: { accept: 'application/json', 'content-type': 'application/json' },
-        body: JSON.stringify({ text: draft, rev: notes.rev }),
-      });
-      const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
-      const fresh = notesOf(body);
-      if (res.ok && fresh) {
-        setNotes(fresh);
+      const written = await write({ text: draft, rev: notes.rev });
+      if (written.ok) {
+        setNotes(written.notes);
         setDraft(null);
-      } else if (res.status === 409 && fresh) {
+      } else if (written.code === 'CONFLICT') {
         // theirs come in under the editor's own text: saving again writes this text over them
-        setNotes(fresh);
-        setSaid(`${fresh.by ?? 'Somebody'} changed the notes meanwhile. Your text is still here — save again to put it over theirs, or cancel to read theirs.`);
+        setNotes(written.notes);
+        setSaid(`${written.notes.by ?? 'Somebody'} changed the notes meanwhile. Your text is still here — save again to put it over theirs, or cancel to read theirs.`);
       } else {
-        setSaid(body?.error?.message ?? `the platform answered ${res.status}`);
+        setSaid(written.message);
       }
-    } catch {
-      setSaid('the platform could not be reached');
+    } catch (e) {
+      setSaid((e as Error).message || 'the site could not be reached');
     } finally {
       setSaving(false);
     }

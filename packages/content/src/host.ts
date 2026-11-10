@@ -1,6 +1,7 @@
 // A HOST DESCRIBES ITSELF. Every installation answers the protocol's own routes (the pages, the
 // content, a media upload, the translator); beyond them each keeps what it can — an assistant, the
-// project's notes, its secrets, a journal of changes. At `/__mosetta__/project` it says which, by
+// project's secrets, the person's own repositories to link. (The project's notes, its journal, what
+// it links and the conversations are the editor's own code since ADR-0088, not the host's.) At `/__mosetta__/project` it says which, by
 // name, with the path where each answers. The editor offers what is declared, where it is declared,
 // and guesses no path: a host that declares nothing (a dev server has no description) is offered
 // none of them, and a host of its own may keep them anywhere it likes.
@@ -16,14 +17,8 @@ export const HOST_CAPABILITIES = [
   'onboarding',
   /** speech written out (else the browser's own recognition) */
   'transcribe',
-  /** what the project links from outside: its repository, its old site */
-  'resources',
-  /** the project's notes — its memory across conversations */
-  'notes',
-  /** a person's conversations with the assistant, kept past a closed tab */
-  'conversations',
-  /** what was changed on the site and when */
-  'journal',
+  /** the person's own repositories the platform's GitHub app reads — one to link to the project */
+  'repositories',
   /** the project's icon, set and drawn */
   'icon',
   /** the tile palettes the site takes, switched by its owner */

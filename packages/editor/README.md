@@ -3,6 +3,10 @@
 The visual editor of mosetta, itself an ordinary tile palette: the workbench (pages, prefabs, tile
 palettes), the canvas with an isolated preview of the draft, the block picker, the page tree, the
 settings inspector, undo, publishing — and the content API behind them, a server side of its own.
+Beside the content it keeps the site's memory (its `memory` server module): the site's notes and each
+person's conversations with the assistant in the site's content, and what the site links from outside
+(its repository, the site it moved from) and its journal of changes in the site's own database — the
+host needs to grant a database for those two.
 
 A site names it among its development libraries; the editor's pages are served at `/workbench`:
 

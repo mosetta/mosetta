@@ -185,9 +185,9 @@ function HomeView({ project, base }: { project: IProjectInfo; base: string }) {
               </ul>
             </div>
           ) : null}
-          {project.signedIn && project.capabilities.notes ? <NotesCard path={project.capabilities.notes} /> : null}
-          {project.signedIn && project.capabilities.resources ? <ResourcesCard path={project.capabilities.resources} /> : null}
-          {project.signedIn && project.capabilities.journal ? <JournalCard path={project.capabilities.journal} /> : null}
+          {project.signedIn ? <NotesCard /> : null}
+          {project.signedIn ? <ResourcesCard repositories={project.capabilities.repositories ?? null} /> : null}
+          {project.signedIn ? <JournalCard /> : null}
         </aside>
       </div>
     </div>

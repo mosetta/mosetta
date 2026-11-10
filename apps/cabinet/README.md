@@ -34,8 +34,9 @@ migrations.
 - `tiles/start/start.server.ts` — moving a site in: the interview's steps (`scout`, a look at the old
   site — `look`, the person's words said aloud — `transcribe`, the model's `nextQuestion`,
   `understand`, `plan`; the browser and the speech model are Cloudflare's, over its REST API) and the new site made with the person's words riding along
-  (`moveIn`: its record and the template's content, its repository and old address linked, its first
-  notes, the task waiting for its workbench, its icon). The page awaits each step
+  (`moveIn`: its record and the template's content, its repository and old address left in its
+  content for the site's own memory to link — the editor's memory module — its first notes, the task
+  waiting for its workbench, its icon). The page awaits each step
   (`useServerActionCall`). The words themselves are in `moveInLogic.ts` and `siteIconLogic.ts`,
   tested apart.
 

@@ -1,16 +1,12 @@
 // The project's JOURNAL on Home (ADR-0081): what was changed on the site and when — pages published,
-// blocks released, its icon — as the platform wrote it down when the assistant changed it. Nothing
-// to show (none yet, or a dev server): the card is not there.
+// blocks released, its icon — written down as the assistant changed it, kept in the site's own
+// database by the editor's memory module (memory.server.ts). Nothing to show: the card is not there.
 import { useEffect, useState } from 'react';
+import { useServerActionCall } from '@mosetta/react/server-action';
+import { readJournalToken } from '../memory/memoryCommon';
+import type { IJournalEntry } from '../memory/memoryCommon';
 
 const SHOWN = 8;
-
-interface IEntry {
-  readonly at: string;
-  readonly by: string;
-  readonly source: string;
-  readonly summary: string;
-}
 
 /** how long ago, in the workbench's words */
 export function agoOf(at: string, now: number = Date.now()): string {
@@ -24,21 +20,17 @@ export function agoOf(at: string, now: number = Date.now()): string {
   return new Date(at).toLocaleDateString('en', { day: 'numeric', month: 'short' });
 }
 
-/** what changed lately — `path`: where the host keeps the journal */
-export function JournalCard({ path }: { path: string }) {
-  const [entries, setEntries] = useState<IEntry[] | null>(null);
+/** what changed lately */
+export function JournalCard() {
+  const read = useServerActionCall(readJournalToken);
+  const [entries, setEntries] = useState<readonly IJournalEntry[] | null>(null);
   useEffect(() => {
     let alive = true;
-    fetch(`${path}?limit=${SHOWN}`, { headers: { accept: 'application/json' } })
-      .then(async (res) => {
-        const body = (await res.json().catch(() => null)) as { entries?: IEntry[] } | null;
-        if (alive && res.ok && Array.isArray(body?.entries)) setEntries(body.entries);
-      })
-      .catch(() => undefined);
+    read({ limit: SHOWN }).then((answer) => alive && setEntries(answer.entries), () => undefined);
     return () => {
       alive = false;
     };
-  }, [path]);
+  }, [read]);
   if (!entries?.length) return null;
   return (
     <div className="workbench__home-fact workbench__home-journal"
@@ -51,7 +43,7 @@ export function JournalCard({ path }: { path: string }) {
               data-test-id="workbench-home-journal-entry">
             <span className="workbench__home-journal-summary">{entry.summary}</span>
             <span className="workbench__home-journal-meta">
-              {`${entry.source === 'assistant' ? `the assistant for ${entry.by}` : entry.by} · ${agoOf(entry.at)}`}
+              {`${entry.source === 'assistant' ? `the assistant for ${entry.by.login}` : entry.by.login} · ${agoOf(entry.at)}`}
             </span>
           </li>
         ))}

@@ -540,9 +540,10 @@ function Shell() {
   // ⌘J / Ctrl+J opens and closes it wherever the focus is
   const hasAssistant = project.assistant;
   // where the host answers for the assistant and what it uses — only what it declares
-  const { assistant: assistantPath, conversations, transcribe } = project.capabilities;
-  const assistantHost = useMemo(() => (assistantPath ? { assistant: assistantPath, conversations: conversations ?? null, transcribe: transcribe ?? null } : null),
-    [assistantPath, conversations, transcribe]);
+  const { assistant: assistantPath, transcribe } = project.capabilities;
+  // the person's conversations are the editor's own memory module's (kept in the site's content)
+  const assistantHost = useMemo(() => (assistantPath ? { assistant: assistantPath, conversations: true, transcribe: transcribe ?? null } : null),
+    [assistantPath, transcribe]);
   useEffect(() => {
     if (!hasAssistant) return undefined;
     const onKey = (e: KeyboardEvent): void => {

@@ -1,34 +1,24 @@
 // The project's RESOURCES on Home: what it links from outside — the repository its site's code came
-// from, the address of the site it moved away from — as the host lists them to an editor, where it
-// says it keeps them. The assistant reads them too. Any editor links more: one of their
-// own repositories (GitHub is connected, or a repository added to the platform's app, in the cabinet,
-// which sends them back here) or a site's address; whoever linked one may unlink it. A host that
-// keeps none (a dev server) declares none: the card is not there.
+// from, the address of the site it moved away from — kept in the site's own database by the editor's
+// memory module (memory.server.ts). The assistant reads them too. Any editor links more: one of their
+// own repositories (the host lists them — the platform's GitHub app is its; GitHub is connected, or a
+// repository added to the app, in the cabinet, which sends them back here) or a site's address;
+// whoever linked one may unlink it.
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useServerActionCall } from '@mosetta/react/server-action';
+import { linkResourceToken, listResourcesToken, unlinkResourceToken } from '../memory/memoryCommon';
+import type { IResource, TResourceLink, TResourcesChange } from '../memory/memoryCommon';
+import { resourceIdOf } from '../memory/memoryLogic';
 
 /** back from GitHub, the address says how it went */
 const GITHUB_PARAM = 'github';
 /** past this many, the person's repositories are searched rather than scrolled */
 const REPOSITORIES_SHOWN = 8;
 
-export interface IResource {
-  readonly id: string;
-  /** github — a repository; web — a site's address */
-  readonly kind: string;
-  readonly title: string;
-  readonly href: string;
-  /** who linked it */
-  readonly addedBy: string;
-  readonly addedAt: string;
-  /** this person linked it, and so may unlink it */
-  readonly removable: boolean;
-}
-
 interface IOwnRepository {
   readonly fullName: string;
   readonly installationId: number;
   readonly private: boolean;
-  readonly linked: boolean;
 }
 
 interface IOwnRepositories {
@@ -68,10 +58,6 @@ const SiteIcon = (
   </svg>
 );
 
-const resourcesOf = (body: unknown): IResource[] | null => {
-  const listed = (body as { resources?: unknown } | null)?.resources;
-  return Array.isArray(listed) ? listed.filter((r): r is IResource => typeof (r as IResource)?.id === 'string' && typeof (r as IResource).href === 'string') : null;
-};
 
 /** this page, as GitHub's round trip comes back to it — without the word of how it went */
 const backHere = (): string => {
@@ -97,41 +83,39 @@ export function rankOwnRepositories<T extends { fullName: string }>(repositories
   return [...repositories].sort((a, b) => score(b) - score(a));
 }
 
-/** the resources, asked once — null while asked, and where the platform keeps none (a dev server) */
-function useResources(path: string) {
-  const [resources, setResources] = useState<IResource[] | null>(null);
+/** the resources, asked once — null while asked, and where the site's code cannot keep them */
+function useResources() {
+  const list = useServerActionCall(listResourcesToken);
+  const linkCall = useServerActionCall(linkResourceToken);
+  const unlinkCall = useServerActionCall(unlinkResourceToken);
+  const [resources, setResources] = useState<readonly IResource[] | null>(null);
   useEffect(() => {
     let alive = true;
-    fetch(path, { headers: { accept: 'application/json' } })
-      .then(async (res) => {
-        if (alive && res.ok) setResources(resourcesOf(await res.json()));
-      })
-      .catch(() => undefined);
+    list({}).then((answer) => alive && setResources(answer.resources), () => undefined);
     return () => {
       alive = false;
     };
-  }, [path]);
+  }, [list]);
   // a change answers with the list as it is now: the card thaws on the new list, not on a word that it went
-  const change = useCallback(async (init: RequestInit, query = ''): Promise<string | null> => {
+  const change = useCallback(async (work: () => Promise<TResourcesChange>): Promise<string | null> => {
     try {
-      const res = await fetch(`${path}${query}`, { ...init, headers: { accept: 'application/json', 'content-type': 'application/json' } });
-      const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
-      if (!res.ok) return body?.error?.message ?? `the platform answered ${res.status}`;
-      setResources(resourcesOf(body) ?? []);
+      const said = await work();
+      if (!said.ok) return said.message;
+      setResources(said.resources);
       return null;
-    } catch {
-      return 'the platform could not be reached';
+    } catch (e) {
+      return (e as Error).message || 'the site could not be reached';
     }
-  }, [path]);
+  }, []);
   return {
     resources,
-    unlink: (id: string) => change({ method: 'DELETE' }, `?id=${encodeURIComponent(id)}`),
-    link: (body: unknown) => change({ method: 'POST', body: JSON.stringify(body) }),
+    unlink: (id: string) => change(() => unlinkCall({ id })),
+    link: (asked: TResourceLink) => change(() => linkCall(asked)),
   };
 }
 
 /** the person's own repositories to link one of — or the way to connect GitHub first */
-function RepositoryPicker({ path, address, onLink, onClose }: { path: string; address: string | null; onLink: (repository: IOwnRepository) => void; onClose: () => void }) {
+function RepositoryPicker({ path, address, linked, onLink, onClose }: { path: string; address: string | null; linked: ReadonlySet<string>; onLink: (repository: IOwnRepository) => void; onClose: () => void }) {
   const [own, setOwn] = useState<IOwnRepositories | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -140,7 +124,7 @@ function RepositoryPicker({ path, address, onLink, onClose }: { path: string; ad
     let alive = true;
     setOwn(null);
     setFailure(null);
-    fetch(`${path}/repositories?back=${encodeURIComponent(backHere())}`, { headers: { accept: 'application/json' } })
+    fetch(`${path}?back=${encodeURIComponent(backHere())}`, { headers: { accept: 'application/json' } })
       .then(async (res) => {
         const body = (await res.json().catch(() => null)) as (IOwnRepositories & { error?: { message?: string } }) | null;
         if (!alive) return;
@@ -186,7 +170,7 @@ function RepositoryPicker({ path, address, onLink, onClose }: { path: string; ad
                 <span className="workbench__home-resource-icon">{RepositoryIcon}</span>
                 <span className="workbench__home-resource-title">{repository.fullName}</span>
                 {repository.private ? <span className="workbench__home-picker-private">private</span> : null}
-                {repository.linked ? (
+                {linked.has(resourceIdOf({ kind: 'github', fullName: repository.fullName, installationId: repository.installationId })) ? (
                   <span className="workbench__home-picker-linked">linked</span>
                 ) : (
                   <button type="button"
@@ -223,9 +207,9 @@ function RepositoryPicker({ path, address, onLink, onClose }: { path: string; ad
 }
 
 /** the card — nothing until the list arrives */
-/** the card — `path`: where the host keeps the project's resources */
-export function ResourcesCard({ path }: { path: string }) {
-  const { resources, unlink, link } = useResources(path);
+/** the card — `repositories`: where the host lists the person's own repositories; null — no GitHub app here */
+export function ResourcesCard({ repositories }: { repositories: string | null }) {
+  const { resources, unlink, link } = useResources();
   const [asking, setAsking] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -270,7 +254,7 @@ export function ResourcesCard({ path }: { path: string }) {
                  href={resource.href}
                  target="_blank"
                  rel="noreferrer"
-                 data-tooltip={`${resource.kind === 'github' ? 'The repository' : 'The site'} — linked by ${resource.addedBy}`}>
+                 data-tooltip={`${resource.kind === 'github' ? 'The repository' : 'The site'} — linked by ${resource.addedBy.login}`}>
                 {resource.title}
               </a>
               {resource.removable ? (asking === resource.id ? (
@@ -304,9 +288,10 @@ export function ResourcesCard({ path }: { path: string }) {
           Nothing yet. Link the repository your site&apos;s code is in, or the site you are moving from — the assistant reads them when you ask it to.
         </p>
       )}
-      {adding === 'repository' ? (
-        <RepositoryPicker path={path}
+      {adding === 'repository' && repositories ? (
+        <RepositoryPicker path={repositories}
                           address={oldSite}
+                          linked={new Set(resources.map((r) => r.id))}
                           onClose={() => setAdding(null)}
                           onLink={(repository) => void run(() => link({ kind: 'github', fullName: repository.fullName, installationId: repository.installationId }), () => setAdding(null))} />
       ) : null}
@@ -341,12 +326,14 @@ export function ResourcesCard({ path }: { path: string }) {
       ) : null}
       {adding === null ? (
         <span className="workbench__home-resource-adds">
-          <button type="button"
-                  className="workbench__home-notes-edit"
-                  data-test-id="workbench-home-link-repository"
-                  onClick={() => setAdding('repository')}>
-            Link a repository
-          </button>
+          {repositories ? (
+            <button type="button"
+                    className="workbench__home-notes-edit"
+                    data-test-id="workbench-home-link-repository"
+                    onClick={() => setAdding('repository')}>
+              Link a repository
+            </button>
+          ) : null}
           <button type="button"
                   className="workbench__home-notes-edit"
                   data-test-id="workbench-home-link-site"

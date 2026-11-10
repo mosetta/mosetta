@@ -2,10 +2,10 @@
 // (apps/cabinet tiles/start moveInLogic, tiles/site siteIconLogic) — over the registry's port and a
 // bucket, here in memory.
 import { describe, expect, it } from 'vitest';
-import { MemoryGithubInstallations, MemoryProjectResources, MemoryRegistry } from '../../tenancy/src/tenancy';
+import { MemoryGithubInstallations, MemoryRegistry } from '../../tenancy/src/tenancy';
 import type { IProjectRecord } from '../../tenancy/src/tenancy';
 import type { IContentStore, IProvisioning } from '../../cloudflare/src/provisioning';
-import { moveIn } from '../../../apps/cabinet/tiles/start/moveInLogic';
+import { moveIn, RESOURCES_SEED_KEY } from '../../../apps/cabinet/tiles/start/moveInLogic';
 import type { IIconBrief } from '../../../apps/cabinet/tiles/start/moveInLogic';
 import { setSiteIcon } from '../../../apps/cabinet/tiles/site/siteIconLogic';
 
@@ -46,7 +46,7 @@ describe('moving a site in, as the cabinet\'s own code', () => {
   it('the person\'s word waits in the new site\'s content, its notes are written, its workbench is where to go', async () => {
     const { registry, objects, p } = await platform();
     await registry.setProjectLimit(owner, 3);
-    const world = { p, installations: new MemoryGithubInstallations(), resources: new MemoryProjectResources() };
+    const world = { p, installations: new MemoryGithubInstallations() };
     expect(await moveIn(world, owner, 'acme', { from: 'javascript:alert(1)' }), 'no web address — and no site made').toMatchObject({ ok: false, code: 'BAD_REQUEST' });
     expect((await registry.listFor(owner)).length).toBe(0);
 
@@ -60,22 +60,22 @@ describe('moving a site in, as the cabinet\'s own code', () => {
     expect(await moveIn(world, owner, 'acme', { from: 'acme.com' }), 'the address is taken').toMatchObject({ ok: false, code: 'SUBDOMAIN_TAKEN' });
   });
 
-  it('links its repository and old address for good — a repository through the person\'s own installation only', async () => {
+  it('leaves its repository and old address for the site\'s memory to link — a repository through the person\'s own installation only', async () => {
     const { registry, objects, p } = await platform();
     await registry.setProjectLimit(owner, 2);
     const installations = new MemoryGithubInstallations();
     await installations.add(owner, { installationId: 7, account: 'Octocat', createdAt: '2026-11-05T00:00:00Z' });
-    const resources = new MemoryProjectResources();
-    const world = { p, installations, resources };
+    const world = { p, installations };
+    const seedOf = async (id: string) => (JSON.parse(objects.get(`${(await registry.byId(id))!.storage.prefix}${RESOURCES_SEED_KEY}`)!) as { id: string; title: string; addedBy: { login: string } }[]);
     const acme = await moveIn(world, owner, 'acme', { from: 'acme.com', repository: { fullName: 'Octocat/acme-site', installationId: 7 } });
     if (!acme.ok) throw new Error(acme.message);
-    expect((await resources.list(acme.id)).map((r) => [r.id, r.title, r.addedBy.login])).toEqual([
-      ['github:octocat/acme-site', 'Octocat/acme-site', 'octocat'],
-      ['web:https://acme.com/', 'acme.com', 'octocat'],
+    expect((await seedOf(acme.id)).map((r) => [r.id, r.title, r.addedBy.login])).toEqual([
+      ['github:octocat/acme-site', 'Octocat/acme-site', 'Octocat'],
+      ['web:https://acme.com/', 'acme.com', 'Octocat'],
     ]);
     const other = await moveIn(world, owner, 'other', { from: 'other.com', repository: { fullName: 'mallory/secret', installationId: 99 } });
     if (!other.ok) throw new Error(other.message);
-    expect((await resources.list(other.id)).map((r) => r.id), 'not the person\'s installation: not linked').toEqual(['web:https://other.com/']);
+    expect((await seedOf(other.id)).map((r) => r.id), 'not the person\'s installation: not linked').toEqual(['web:https://other.com/']);
     const prefix = (await registry.byId(other.id))!.storage.prefix;
     expect(JSON.parse(objects.get(`${prefix}onboarding.json`)!).repository, 'and dropped from the task').toBeNull();
   });
@@ -87,7 +87,6 @@ describe('moving a site in, as the cabinet\'s own code', () => {
     const world = {
       p,
       installations: new MemoryGithubInstallations(),
-      resources: new MemoryProjectResources(),
       icon: (_project: IProjectRecord, brief: IIconBrief) => {
         briefs.push(brief);
         return Promise.reject(new Error('the model is away'));
