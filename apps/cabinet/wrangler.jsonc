@@ -70,8 +70,8 @@
   },
   // secrets (wrangler secret put): PROVIDERS (the registry — .mosetta/providers.json, folders of
   // the platform buckets under cabinet/), SESSION_SECRET (the platform session key),
-  // PLATFORM_PROVIDERS (the shared Worker's store template — apps/platform/.mosetta/platform-stores.json;
-  // new projects' content is written through it)
+  // PLATFORM_PROVIDERS (the shared Worker's store template — tools/platform/secrets.mjs; the cabinet
+  // site's provisioning reads its own copy from the site's secrets, `site:cabinet`)
   "observability": {
     "enabled": true
   },
