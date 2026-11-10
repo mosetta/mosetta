@@ -8,8 +8,9 @@ and the CLI's sign-in. It is two things:
   (`cabinet.mosetta.app/workbench`). `tools/cabinet/compose.mjs` lays the pages out; the palette is
   released with `mosetta push --root apps/cabinet`.
 - **The cabinet's Worker** (`platform.mosetta.org`) in front of it: what is not the project's own
-  code yet — a site's secrets, the CLI's and GitHub's sign-in, a look at a site and words said aloud
-  in the interview — stays the Worker's, under the platform domain's session; every other address is the site's. A call of
+  code yet — a site's secrets, the CLI's sign-in, a look at a site and words said aloud in the
+  interview — stays the Worker's, under the platform domain's session; GitHub's addresses of the
+  platform's app (`/__mosetta__/github/<step>`) only lead to this site's page `/github/<step>`; every other address is the site's. A call of
   the site's actions goes with the person the Worker vouches for: the platform gives the site a key of
   its own for them, never the platform's session.
 
@@ -36,10 +37,18 @@ migrations.
   (`useServerActionCall`). The words themselves are in `moveInLogic.ts` and `siteIconLogic.ts`,
   tested apart.
 
+- `tiles/github/github.server.ts` — connecting GitHub: whether the platform's app is there and the
+  person installed it (`githubStatus`), the repositories it reads for them (`githubRepositories`), and
+  the steps (`githubGo` — to GitHub's authorize or install page with a signed state, `githubDone` —
+  back from it, the installations GitHub lists for the person's own token kept). The page
+  `/github/<step>` walks them; the words are in `githubLogic.ts`.
+
 The secrets these read (scope `/cabinet`): `PLATFORM_PROVIDERS` (the store template, a secret),
 `ANTHROPIC_API_KEY` (a secret; or `OPENROUTER_API_KEY` for a model named with a slash), settings
 `TEMPLATE_PROJECT`, `NEWCOMER_PROJECT_LIMIT`, `ICON_MODEL` (default `claude-sonnet-5-5`),
-`INTERVIEW_MODEL` (default `claude-haiku-5-5`).
+`INTERVIEW_MODEL` (default `claude-haiku-5-5`); for GitHub — secrets `GITHUB_APP_PRIVATE_KEY` (PKCS#8),
+`GITHUB_APP_CLIENT_SECRET`, `GITHUB_STATE_SECRET`, settings `GITHUB_APP_ID`, `GITHUB_APP_SLUG`,
+`GITHUB_APP_CLIENT_ID`, `GITHUB_CALLBACK_URL`.
 - `tiles/registry/registry.server.ts` — `importRegistry`: fills the database once from an export of
   the registry's former home (the schema's steps, then the rows, in one transaction); for the
   project's editors. `tools/platform/registryCopy.mjs` drives it.

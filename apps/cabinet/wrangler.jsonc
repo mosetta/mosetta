@@ -60,9 +60,6 @@
     "LANDING_SITE": "landing.mosetta.app",
     // the cabinet's pages: the platform's own site (its endpoints stay this Worker's)
     "CABINET_SITE": "cabinet.mosetta.app",
-    // the GitHub App `mosetta` (ADR-0079): on only once its client secret is set (GITHUB_APP_CLIENT_SECRET)
-    "GITHUB_APP_SLUG": "mosetta",
-    "GITHUB_APP_CLIENT_ID": "Iv23liH38NBNB8SyAJeN",
     "EDIT_PAGES": "/workbench",
     "AUTH_ORIGIN": "https://auth.mosetta.org",
     "EDITORS": "JohnSutray",
@@ -126,8 +123,6 @@
         // the registry is the cabinet project's own database (ADR-0087, registryDatabase.ts)
         "REGISTRY_FROM": "database",
         "CABINET_PROJECT": "e049e0f9-7736-47b3-9b77-cc4466829a7b",
-        "GITHUB_APP_SLUG": "mosetta",
-        "GITHUB_APP_CLIENT_ID": "Iv23liH38NBNB8SyAJeN",
         "FRONT_HOST": "mosetta.dev",
         "LANDING_SITE": "landing.mosetta.dev",
         // the cabinet's pages: the platform's own site (its endpoints stay this Worker's)

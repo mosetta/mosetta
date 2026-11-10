@@ -7,14 +7,16 @@
 // later. The second is who the person is — the model and the assistant talk to a developer and to
 // somebody who just needs a site differently.
 //
-// The steps that ask a model or read another site are the cabinet's own code (start.server.ts),
-// called and awaited (useInterviewSteps); a look at the site and the person's words said aloud are
-// still the cabinet Worker's (/__mosetta__/onboarding/look, /transcribe).
+// The steps that ask a model, read another site or GitHub are the cabinet's own code
+// (start.server.ts, github.server.ts), called and awaited (useInterviewSteps); a look at the site and
+// the person's words said aloud are still the cabinet Worker's (/__mosetta__/onboarding/look, /transcribe).
 
 import { useMemo } from 'react';
 import { useServerActionCall } from '@mosetta/react/server-action';
 import type { TLang } from './startText';
 import { nextQuestionToken, planToken, scoutToken, understandToken } from './startCommon';
+import { githubRepositoriesToken, githubStatusToken } from '../github/githubCommon';
+import type { IGithubStatus, IRepository } from '../github/githubCommon';
 
 export interface IAnswer {
   readonly question: string;
@@ -313,6 +315,8 @@ export interface IPlanAsk {
   readonly previous?: IPlan | null;
 }
 
+export const NO_GITHUB: IGithubStatus = { configured: false, installations: 0, install: null };
+
 /** the interview's steps as the cabinet's own code answers them — each called and awaited */
 export interface IInterviewSteps {
   /** what the site tells of itself */
@@ -323,6 +327,10 @@ export interface IInterviewSteps {
   understand(wish: string): Promise<IWishRead>;
   /** the plan of the first version — null: none could be drawn */
   drawPlan(ask: IPlanAsk): Promise<IPlan | null>;
+  /** whether the platform has a GitHub app, and whether the person installed it anywhere */
+  githubStatus(): Promise<IGithubStatus>;
+  /** the repositories the person's installations let the app read */
+  githubRepositories(): Promise<IRepository[]>;
 }
 
 export function useInterviewSteps(): IInterviewSteps {
@@ -330,6 +338,8 @@ export function useInterviewSteps(): IInterviewSteps {
   const next = useServerActionCall(nextQuestionToken);
   const understand = useServerActionCall(understandToken);
   const plan = useServerActionCall(planToken);
+  const github = useServerActionCall(githubStatusToken);
+  const repositories = useServerActionCall(githubRepositoriesToken);
   return useMemo(() => ({
     scout: (url) => scout({ url }),
     nextQuestion: async (answers, facts, asked, language, role) => {
@@ -338,7 +348,9 @@ export function useInterviewSteps(): IInterviewSteps {
     },
     understand: (wish) => understand({ wish }),
     drawPlan: async (ask) => (await plan({ ...ask, answers: ask.answers.map(({ question, answer }) => ({ question, answer })) })).plan,
-  }), [scout, next, understand, plan]);
+    githubStatus: () => github({}).catch(() => NO_GITHUB),
+    githubRepositories: async () => (await repositories({})).repositories,
+  }), [scout, next, understand, plan, github, repositories]);
 }
 
 export async function transcribe(audio: Blob): Promise<string> {
@@ -350,41 +362,7 @@ export async function transcribe(audio: Blob): Promise<string> {
 
 // ---- GitHub: the site's code, connected through the platform's app ----
 
-export interface IRepository {
-  readonly fullName: string;
-  readonly installationId: number;
-  readonly private: boolean;
-  readonly description: string | null;
-}
-
-export interface IGithubStatus {
-  /** the platform has a GitHub app */
-  readonly configured: boolean;
-  /** how many of its installations the platform knows to be the person's */
-  readonly installations: number;
-  /** where the app is installed, or the repositories it reads are chosen */
-  readonly install: string | null;
-}
-
-export const NO_GITHUB: IGithubStatus = { configured: false, installations: 0, install: null };
-
-/** whether the platform has a GitHub app, and whether the person installed it anywhere */
-export async function githubStatus(): Promise<IGithubStatus> {
-  try {
-    const res = await fetch('/__mosetta__/github');
-    const body = (await res.json()) as { configured?: unknown; installations?: unknown; install?: unknown };
-    return { configured: body.configured === true, installations: Number(body.installations) || 0, install: typeof body.install === 'string' ? body.install : null };
-  } catch {
-    return NO_GITHUB;
-  }
-}
-
-export async function githubRepositories(): Promise<IRepository[]> {
-  const res = await fetch('/__mosetta__/github/repositories');
-  const body = (await res.json().catch(() => null)) as { repositories?: IRepository[]; error?: { message?: string } } | null;
-  if (!res.ok || !body?.repositories) throw new Error(body?.error?.message ?? `the platform answered ${res.status}`);
-  return body.repositories;
-}
+export type { IGithubStatus, IRepository } from '../github/githubCommon';
 
 const REPOSITORY = {
   en: { question: 'Which repository holds the site\'s code?', hint: 'The assistant reads it to carry the real components and effects over.', none: 'None of these', find: 'Find a repository', nothing: 'No repository by that name.' },

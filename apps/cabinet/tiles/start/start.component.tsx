@@ -18,7 +18,7 @@ import '@mosetta/ui/composer.css';
 import { PROBLEMS, SignIn, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount } from '../projects/cabinet';
 import { addressFrom } from './startAddress';
-import { addressOf, fixedQuestion, presetAnswer, presetOf, wishAnswer, githubRepositories, githubStatus, NO_GITHUB, guessLang, languageOf, look, rankRepositories, REPOSITORIES_SHOWN, repositoryWords, roleOf, saveInterview, scopeOf, takeSavedInterview, transcribe, useInterviewSteps } from './interview';
+import { addressOf, fixedQuestion, presetAnswer, presetOf, wishAnswer, NO_GITHUB, guessLang, languageOf, look, rankRepositories, REPOSITORIES_SHOWN, repositoryWords, roleOf, saveInterview, scopeOf, takeSavedInterview, transcribe, useInterviewSteps } from './interview';
 import { moveInToken } from './startCommon';
 import type { IAnswer, IFacts, IGithubStatus, IPick, IPlan, IQuestion, IRepository, IWishRead, TPreset } from './interview';
 import { PlanPages } from './planView';
@@ -367,7 +367,7 @@ function Found({ address, facts, picture, text }: { address: string; facts: TLoa
 function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; onLang: (lang: TLang | null) => void }) {
   const text = TEXT[lang];
   // the steps that ask a model or read the old site — the cabinet's own code, awaited one by one
-  const { scout, nextQuestion, understand, drawPlan } = useInterviewSteps();
+  const { scout, nextQuestion, understand, drawPlan, githubStatus, githubRepositories } = useInterviewSteps();
   const moveIn = useServerActionCall(moveInToken);
   // what the landing sent the person in with — kept through a trip to GitHub, whose way back drops the address's query
   const [came, setCame] = useState<ICame>(() => ({ wish: cameWith('wish').trim().slice(0, 2000), preset: presetOf(cameWith('preset')) }));
@@ -484,7 +484,7 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
       setPicking(true);
       return;
     }
-    leaveForGithub(`/__mosetta__/github/connect?return=${encodeURIComponent('/start')}`, { id: question.id, question: question.question, byModel: !fixed });
+    leaveForGithub(`/github/connect?return=${encodeURIComponent('/start')}`, { id: question.id, question: question.question, byModel: !fixed });
   };
   const answers: IAnswer[] = given.map(({ question, answer }) => ({ question, answer }));
   // the model hears the wish the person came with before anything they answered here
