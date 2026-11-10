@@ -1,5 +1,9 @@
 # @mosetta/ui-kit-react
 
+## 0.0.6
+
+- Every block has its page: what it is for, its settings, how to restyle it, the pitfalls — shipped beside the block and named in the catalog, so the workbench and assistants read it. Nothing a page shows changed; a page on 0.0.5 keeps it until its author updates it.
+
 ## 0.0.5
 
 - A new block, Planned: a part of the site still to be built (a cart, a checkout). The editor and previews show construction tape with what will be here and what it waits for; visitors see a quiet "Coming soon" with its title. The other blocks did not change.

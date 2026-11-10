@@ -89,9 +89,9 @@ describe('editor content API e2e (real workerd)', () => {
       'a marked fallback module → internal too').toBe(true);
     expect(byFull.get(editorId('component', 'page'))?.isRoot,
       'defineRootComponentSide → isRoot').toBe(true);
-    expect('internal' in byFull.get('_ns_mosetta-ui_t_component_n_heading_v_0_0_5'),
+    expect('internal' in byFull.get('_ns_mosetta-ui_t_component_n_heading_v_0_0_6'),
       'a plain block is not marked').toBe(false);
-    const uiHeading = byFull.get('_ns_mosetta-ui_t_component_n_heading_v_0_0_5');
+    const uiHeading = byFull.get('_ns_mosetta-ui_t_component_n_heading_v_0_0_6');
     expect(uiHeading, 'mosetta-ui modules joined the app catalog (libraries root)').toBeTruthy();
     expect(uiHeading.hasEditor, 'editor facet shipped → hasEditor=true (pairing positive)').toBe(true);
     const scripts = await ok('listComponents', { types: ['script'] });
@@ -179,7 +179,7 @@ describe('editor content API e2e (real workerd)', () => {
   });
 
   it('a draft may hold settings a block does not take; publishing refuses them, naming each', async () => {
-    const HEADING = '_ns_mosetta-ui_t_component_n_heading_v_0_0_5';
+    const HEADING = '_ns_mosetta-ui_t_component_n_heading_v_0_0_6';
     const probe = (settings) => ({ id: 'settingsProbe', reference: APP_REF, pattern: '/settings-probe', children: [{ id: 'h1', reference: HEADING, settings, children: [] }] });
     const { draftId } = await ok('createPage', { name: 'settingsProbe', page: probe({ text: 'Hi', level: 7, badge: 'new' }) });
     const refused = await domainFail('publishPage', { name: 'settingsProbe', draftId }, 'PUBLISH_VALIDATION');
@@ -259,7 +259,7 @@ describe('editor content API e2e (real workerd)', () => {
   });
 
   it('a new page starts from the site\'s preset — copied, its own blocks in the outlet; a site without one, in its home page\'s frame', async () => {
-    const OUTLET = '_ns_mosetta-ui_t_component_n_outlet_v_0_0_5';
+    const OUTLET = '_ns_mosetta-ui_t_component_n_outlet_v_0_0_6';
     // published by the test before: a prefab of the project's
     const FRAME = '_ns_editorapp_t_prefab_n_banner_v_live';
     const own = [{ id: 'hello', reference: CMP_REF, children: [] }];

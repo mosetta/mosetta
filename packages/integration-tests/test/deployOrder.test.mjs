@@ -402,7 +402,7 @@ describe('a tile palette of the platform', () => {
     let refused;
     try {
       checkPaletteBuild({
-        public: [own('component', 'card'), { id: '_ns_mosetta-ui_t_component_n_text_v_0_0_5', ...sri }, own('prefab', 'hero')],
+        public: [own('component', 'card'), { id: '_ns_mosetta-ui_t_component_n_text_v_0_0_6', ...sri }, own('prefab', 'hero')],
         private: [],
       }, 'acme');
     } catch (e) {
@@ -411,7 +411,7 @@ describe('a tile palette of the platform', () => {
     expect(refused).toBeInstanceOf(ReleaseRefused);
     expect(refused.message).toMatch(/not a tile palette of acme/);
     expect(refused.message).toMatch(/_ns_acme_t_component_n_card_v_1_0_0 names no integrity/);
-    expect(refused.message).toMatch(/_ns_mosetta-ui_t_component_n_text_v_0_0_5 is not of the brand acme/);
+    expect(refused.message).toMatch(/_ns_mosetta-ui_t_component_n_text_v_0_0_6 is not of the brand acme/);
     expect(refused.message).toMatch(/_ns_acme_t_prefab_n_hero_v_1_0_0 is a fragment/);
   });
 });

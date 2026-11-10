@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.75
+
+- A block's page — what it is for, its settings as a table, how to restyle it — ships beside it, and the catalog names it: the workbench and assistants open it from the block.
+- The assistant's `edit_draft` names the `ssr` operation: whether a page, or one branch of it, renders on the server.
+
 ## 0.0.74
 
 - The connector for assistants serves the host's own tools beside the palettes' — on mosetta's platform: a preview link to share, a picture of a page, media copied in, a web page read, the site's own code, its notes, resources, icon and journal. A tool a palette offers under the same name is the palette's; the form lists the host's tools apart.

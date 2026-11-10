@@ -1,5 +1,9 @@
 # @mosetta/blog-kit
 
+## 0.0.4
+
+- Every block has its page — what it is for, its settings, how to use it — shipped beside the block and named in the catalog. Nothing a page shows changed.
+
 ## 0.0.3
 
 - Built with the framework 0.0.7 and its vocabulary: the blocks are tiles under `tiles/`, their sides

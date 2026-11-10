@@ -16,8 +16,8 @@ import { nodeBinding } from './harness/buildBinding.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
 
-const BTN = '_ns_mosetta-ui_t_component_n_button_v_0_0_5';
-const CARD = '_ns_mosetta-ui_t_component_n_card_v_0_0_5';
+const BTN = '_ns_mosetta-ui_t_component_n_button_v_0_0_6';
+const CARD = '_ns_mosetta-ui_t_component_n_card_v_0_0_6';
 const HELLO = '_ns_renderfx_t_component_n_hello_v_0_0_1';
 
 describe('shared css entities', () => {

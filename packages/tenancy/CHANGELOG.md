@@ -1,5 +1,7 @@
 # @mosetta/tenancy
 
+## 0.0.29
+
 ## 0.0.28
 
 ### Patch Changes
