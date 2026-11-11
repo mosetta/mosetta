@@ -5,9 +5,9 @@
 // whatever escapes the monolith becomes a loud 500 error JSON.
 export const UNIVERSAL_GLUE_SOURCE = `import module from './module.js';
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     try {
-      return await module.fetch(request, env);
+      return await module.fetch(request, env, ctx);
     } catch (e) {
       return new Response(
         JSON.stringify({ error: { code: 'ISOLATE_FAILED', message: String((e && e.message) || e) } }),

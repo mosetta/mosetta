@@ -29,6 +29,35 @@
  */
 
 /**
+ * @topic useServerActionStream
+ *
+ * A streaming action (a `ServerActionStreamToken`) is read with
+ * `const run = useServerActionStream(token)`: `await run.start(input, onEvent)` calls it, hands
+ * every event to `onEvent` as it comes and answers how the stream ended — `{}` finished,
+ * `{ error }` refused or failed or cut, `{ stopped: true }` stopped. `run.stop()` stops it, and the
+ * server's action stops with it; so does leaving the page or unmounting the block. `run.running`
+ * re-renders the block as it starts and ends. A new `start` stops the run before it. When a stream
+ * ends, however it ended, the tags the token `invalidates` are fetched again.
+ */
+
+/**
+ * @example A chat that shows an answer as it is written
+ *
+ * ```tsx
+ * import { useServerActionStream } from '@mosetta/react/server-action';
+ *
+ * const answer = useServerActionStream(askToken);
+ * const [words, setWords] = useState('');
+ * const send = async (question: string) => {
+ *   setWords('');
+ *   const end = await answer.start({ question }, (event) => setWords((was) => was + event.text));
+ *   if (end.error) setWords((was) => `${was}\n(${end.error.message ?? end.error.code})`);
+ * };
+ * <button onClick={answer.running ? answer.stop : () => send(text)}>{answer.running ? 'Stop' : 'Ask'}</button>
+ * ```
+ */
+
+/**
  * @pitfall The start axis is fixed at mount
  *
  * `start` is read once, like a hook's position: changing it between renders is a programming
@@ -57,7 +86,7 @@
 // cross-safe primitives: useSyncExternalStore + basic hooks. NO `use()` (absent in preact), no
 // conditional hooks (branches are value-level), no module-level shared state. Opt-in suspense throws
 // the waiter promise — the legacy protocol both runtimes (and preact's renderToStringAsync) support.
-import { useCallback, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useComponent, useDiOptional, useNodeOptional } from '@mosetta/react';
 import { useDi } from '@mosetta/react';
 import { PAGE_MANAGER_TOKEN } from '@mosetta/runtime/client';
@@ -66,8 +95,10 @@ import {
   EServerActionStart,
   EXECUTION_ENV_TOKEN,
   fullServerTileId,
+  ServerActionStreamToken,
   ServerActionToken,
 } from '@mosetta/server-action/core';
+import type { IServerActionStreamEnd } from '@mosetta/server-action/core';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import {
   ensureServerActionClient,
@@ -78,6 +109,7 @@ import {
   ServerData,
   SSR_ACTION_RECORDER_TOKEN,
   stableStringify,
+  streamServerAction,
 } from '@mosetta/server-action/client';
 
 export interface IUseServerActionOptions<TIn extends {}, TOut> {
@@ -248,4 +280,58 @@ export function useServerActionCall<TIn extends {}, TOut>(
     if (result.error) throw new ServerActionCallError(result.error.code, result.error.message, result.error.issues);
     return result.output as TOut;
   }, [manager, fullId, token, invalidatesKey, pages, nodeId]);
+}
+
+/** a streaming action as a block holds it */
+export interface IServerActionStreamRun<TIn, TEvent> {
+  /** calls it: every event to `onEvent` as it comes; answers how the stream ended */
+  start(input: TIn, onEvent: (event: TEvent) => void): Promise<IServerActionStreamEnd>;
+  /** stops the run in progress — the server's action stops with it */
+  stop(): void;
+  /** a run is in progress */
+  readonly running: boolean;
+}
+
+/**
+ * A STREAMING action of the tile — events as the server sends them (an answer written word by word,
+ * a build's steps). One run at a time: a new `start` stops the one before; unmounting stops it.
+ */
+export function useServerActionStream<TIn extends {}, TEvent>(token: ServerActionStreamToken<TIn, TEvent>): IServerActionStreamRun<TIn, TEvent> {
+  const di = useDi(DI_CONTAINER_TOKEN);
+  ensureServerActionClient(di);
+  const manager = useDi(SERVER_DATA_MANAGER);
+  const { reference } = useComponent();
+  const pages = useDiOptional(PAGE_MANAGER_TOKEN);
+  const nodeId = useNodeOptional()?.id;
+  const fullId = fullServerTileId({ namespace: reference.namespace, version: reference.version, name: token.serverModuleName ?? reference.name });
+  const [running, setRunning] = useState(false);
+  const current = useRef<AbortController | null>(null);
+  // leaving the block stops what it started: nobody would read it
+  useEffect(() => () => current.current?.abort(), []);
+
+  const start = useCallback(async (input: TIn, onEvent: (event: TEvent) => void): Promise<IServerActionStreamEnd> => {
+    current.current?.abort();
+    const mine = new AbortController();
+    current.current = mine;
+    setRunning(true);
+    try {
+      // where the call comes from, asked when it starts (as useServerActionCall)
+      const origin = blockOrigin(pages ? (pages.getCurrentPage() as { origin?: string }).origin : null, nodeId);
+      return await streamServerAction<TEvent>({
+        request: { fullId, actionName: token.actionName, input, ...(origin ? { origin } : {}) },
+        onEvent,
+        signal: mine.signal,
+      });
+    } finally {
+      if (current.current === mine) {
+        current.current = null;
+        setRunning(false);
+      }
+      // a run may have changed what queries show, finished or not
+      if (token.invalidates?.length) manager.invalidate(token.invalidates);
+    }
+  }, [fullId, token, pages, nodeId, manager]);
+
+  const stop = useCallback(() => current.current?.abort(), []);
+  return { start, stop, running };
 }

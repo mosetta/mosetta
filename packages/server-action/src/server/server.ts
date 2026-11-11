@@ -57,6 +57,20 @@
  */
 
 /**
+ * @topic Streaming actions on the server
+ *
+ * A `ServerStreamAction` marked `@DiServerStreamAction(token, about)` answers with events: its
+ * `stream({ input, block, signal, emit })` sends each with `emit` and returns when it is done — the
+ * stream ends then; a throw ends it with an error the browser side reads. `authorize` and
+ * `createSchema` are an action's: a refused call never starts a stream. `signal` aborts when the
+ * reader goes away — pass it to the model call or the fetch in flight and stop; `emit` after that
+ * does nothing. The work is not cut off mid-step when the reader leaves: it gets the signal and
+ * finishes cleanly (`finally` runs — count what it spent there). While the action is quiet the
+ * stream says nothing every few seconds: a long step (a build of a minute) keeps its connection,
+ * and a reader who left is noticed within those seconds.
+ */
+
+/**
  * @example A booking action with a secret
  *
  * ```ts
@@ -116,8 +130,14 @@ import {
   parseBlock,
   parseCaller,
   parseEndpoint,
+  ServerActionStreamToken,
   ServerActionToken,
   ServerSerializer,
+  STREAM_BEAT_FRAME,
+  STREAM_CONTENT_TYPE,
+  STREAM_END_FRAME,
+  streamErrorFrame,
+  streamEventFrame,
 } from '../core/core';
 import type { IBlock, ICaller, IDescribedAction, IDescribedHandler, IEndpointCall, IModuleDescription } from '../core/core';
 import { jsonSchemaOf } from './jsonSchema';
@@ -240,6 +260,31 @@ export abstract class ServerAction<TIn, TOut> {
   }
 }
 
+/** what a streaming action works with */
+export interface IServerStreamPayload<TIn, TEvent> {
+  input: TIn;
+  /** the block the call came from, as the host read it from the page — or null (as an action's) */
+  block: IBlock | null;
+  /** aborted when nobody reads any more — the tab closed, the reader stopped it: stop working and spending */
+  signal: AbortSignal;
+  /** sends an event; once the reader left, it does nothing */
+  emit(event: TEvent): void;
+}
+
+/**
+ * An action that answers with a STREAM of events (`ServerActionStreamToken`): who may call it and
+ * what it takes are decided as for any action, before the stream begins; `stream` sends events with
+ * `emit` and returns when it is done. A throw ends the stream with an error frame.
+ */
+export abstract class ServerStreamAction<TIn, TEvent> {
+  /** who may call it — as an action's `authorize`: decided before the stream begins */
+  abstract authorize(access: IServerActionAccess<TIn>): boolean | Promise<boolean>;
+
+  abstract createSchema(builder: ICreateSchema): ZodType<TIn>;
+
+  abstract stream(payload: IServerStreamPayload<TIn, TEvent>): Promise<void>;
+}
+
 // Synthetic per-action DI token (derived from the action name) — how the isolate glue resolves the
 // concrete action out of the request-scoped container.
 export function __createSyntheticServerActionToken<TIn extends {}, TOut>(serverActionName: string) {
@@ -288,7 +333,7 @@ const ACTION_ABOUT = Symbol.for('mosetta.server-action.about');
 const ENDPOINT_ABOUT = Symbol.for('mosetta.server-endpoint.about');
 
 interface IMarkedAction {
-  [ACTION_ABOUT]?: { readonly name: string; readonly about: IServerActionAbout | null };
+  [ACTION_ABOUT]?: { readonly name: string; readonly about: IServerActionAbout | null; readonly stream?: boolean };
 }
 
 interface IMarkedEndpoint {
@@ -300,6 +345,17 @@ export function DiServerAction<TIn extends {}, TOut>(serverActionToken: ServerAc
     const syntheticToken = __createSyntheticServerActionToken<TIn, TOut>(serverActionToken.actionName);
     DiService(syntheticToken)(target);
     (target as unknown as IMarkedAction)[ACTION_ABOUT] = { name: serverActionToken.actionName, about: about ?? null };
+  };
+}
+
+/**
+ * A streaming action of this module, by its token's name. `about.description` says what it does;
+ * it is offered neither as a tool nor at an address — an assistant and a route take one answer.
+ */
+export function DiServerStreamAction<TIn extends {}, TEvent>(token: ServerActionStreamToken<TIn, TEvent>, about?: Pick<IServerActionAbout, 'description'>) {
+  return function DiServerStreamActionDecorator(target: Constructable<ServerStreamAction<TIn, TEvent>>) {
+    DiService(__createSyntheticServerActionToken(token.actionName))(target as unknown as Constructable<ServerAction<TIn, unknown>>);
+    (target as unknown as IMarkedAction)[ACTION_ABOUT] = { name: token.actionName, about: about ? { description: about.description } : null, stream: true };
   };
 }
 
@@ -357,7 +413,9 @@ export function describeServices(services: readonly unknown[]): IModuleDescripti
   const handlers: IDescribedHandler[] = [];
   for (const service of services) {
     const action = (service as IMarkedAction | null)?.[ACTION_ABOUT];
-    if (action) {
+    if (action?.stream) {
+      actions.push({ name: action.name, description: action.about?.description ?? '', input: inputSchemaOf(service), stream: true });
+    } else if (action) {
       const tool = action.about?.tool;
       actions.push({
         name: action.name,
@@ -405,14 +463,96 @@ export interface IServerActionIsolateEnv {
   readonly DATABASE?: unknown;
 }
 
+/** what the runtime lends a request beyond its answer: work that goes on after it (as a Worker's ctx) */
+export interface IIsolateContext {
+  waitUntil(work: Promise<unknown>): void;
+}
+
 // what the monolith exports and the transport glue calls (same shape as a router module:
 // every module kind carries its own aspect and exposes fetch)
 export interface IServerSide extends IServerSideDefinition {
-  fetch(request: Request, env?: IServerActionIsolateEnv): Promise<Response>;
+  fetch(request: Request, env?: IServerActionIsolateEnv, ctx?: IIsolateContext): Promise<Response>;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyAction = ServerAction<any, any>;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AnyStreamAction = ServerStreamAction<any, any>;
+
+/**
+ * How often a quiet stream says nothing. Twice useful: the way does not close a silent connection
+ * (Cloudflare drops ~100 s of silence), and a reader who left is noticed only when something is
+ * written to them — so a quiet action learns it within this long and stops.
+ */
+const STREAM_BEAT_MS = 5_000;
+
+/**
+ * A streaming action's answer: events as `emit` sends them, the end or the failure last. The work
+ * goes on while somebody reads; when the reader goes away (the stream is cancelled — the tab closed,
+ * the reader stopped) or the request's own signal aborts, the action's signal aborts.
+ */
+function streamAnswer(action: AnyStreamAction, request: Request, input: unknown, block: IBlock | null, ctx: IIsolateContext | undefined): Response {
+  const encoder = new TextEncoder();
+  const stop = new AbortController();
+  let open = true;
+  let beat: ReturnType<typeof setInterval> | null = null;
+  let channel!: ReadableStreamDefaultController<Uint8Array>;
+  const finish = (): void => {
+    open = false;
+    if (beat !== null) clearInterval(beat);
+    beat = null;
+  };
+  const send = (frame: string): void => {
+    if (!open) return;
+    try {
+      channel.enqueue(encoder.encode(frame));
+    } catch {
+      finish();
+      stop.abort();
+    }
+  };
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      channel = controller;
+    },
+    cancel() {
+      finish();
+      stop.abort();
+    },
+  });
+  const gone = (): void => {
+    finish();
+    stop.abort();
+  };
+  request.signal?.addEventListener?.('abort', gone);
+  beat = setInterval(() => send(STREAM_BEAT_FRAME), STREAM_BEAT_MS);
+  const work = (async () => {
+    try {
+      await action.stream({ input, block, signal: stop.signal, emit: (event: unknown) => send(streamEventFrame(event)) });
+      send(STREAM_END_FRAME);
+    } catch (e) {
+      send(streamErrorFrame({ code: 'SERVER_ACTION_FAILED', message: String((e as Error)?.message ?? e) }));
+    } finally {
+      request.signal?.removeEventListener?.('abort', gone);
+      const wasOpen = open;
+      finish();
+      if (wasOpen) {
+        try {
+          channel.close();
+        } catch {
+          // the reader cancelled meanwhile
+        }
+      }
+    }
+  })();
+  // the work is lent past the answer: a reader who leaves would otherwise take it down mid-step —
+  // with no chance to stop cleanly (its signal) and finish what must be (counting what it spent)
+  ctx?.waitUntil(work);
+  return new Response(body, {
+    status: 200,
+    headers: { 'content-type': `${STREAM_CONTENT_TYPE}; charset=utf-8`, 'cache-control': 'no-store', 'x-accel-buffering': 'no' },
+  });
+}
 
 function json(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {
@@ -476,7 +616,7 @@ async function serveEndpoint(services: readonly unknown[], request: Request, env
 export function defineServerSide({ services }: IServerSideDefinition): IServerSide {
   return {
     services,
-    async fetch(request: Request, env?: IServerActionIsolateEnv): Promise<Response> {
+    async fetch(request: Request, env?: IServerActionIsolateEnv, ctx?: IIsolateContext): Promise<Response> {
       try {
         if (request.headers.get(DESCRIBE_HEADER) === '1') return json(describeServices(services), 200);
         const endpoint = parseEndpoint(request.headers.get(ENDPOINT_HEADER));
@@ -485,12 +625,25 @@ export function defineServerSide({ services }: IServerSideDefinition): IServerSi
         const actionName = new URL(request.url).pathname.split('/').filter(Boolean).pop() ?? '';
         const { di, caller, block } = requestScope(services, request, env);
 
-        let action: AnyAction;
+        let found: AnyAction | AnyStreamAction;
         try {
-          action = di.getByToken(__createSyntheticServerActionToken(actionName)) as AnyAction;
+          found = di.getByToken(__createSyntheticServerActionToken(actionName));
         } catch {
           return json({ error: { code: 'SERVER_ACTION_NOT_FOUND', actionName } }, 404);
         }
+
+        if (found instanceof ServerStreamAction) {
+          const input = await new JsonServerSerializer().parse(request);
+          const valid = found.createSchema({ builder: z }).safeParse(input);
+          if (!valid.success) return json({ error: { code: 'SERVER_ACTION_VALIDATION', issues: valid.error.issues } }, 400);
+          if (!(await found.authorize({ input: valid.data as unknown, caller, request, block }))) {
+            return caller
+              ? json({ error: { code: 'SERVER_ACTION_FORBIDDEN', actionName } }, 403)
+              : json({ error: { code: 'SERVER_ACTION_UNAUTHORIZED', actionName } }, 401);
+          }
+          return streamAnswer(found, request, valid.data as unknown, block, ctx);
+        }
+        const action = found;
 
         const serializer: ServerSerializer = action.customSerializer() ?? new JsonServerSerializer();
         const input = await serializer.parse(request);
@@ -524,6 +677,6 @@ export function defineServerSide({ services }: IServerSideDefinition): IServerSi
   };
 }
 
-export { BLOCK_TOKEN, CALLER_TOKEN, IDENTITY_HEADER, parseCaller } from '../core/core';
+export { BLOCK_TOKEN, CALLER_TOKEN, IDENTITY_HEADER, parseCaller, ServerActionStreamToken } from '../core/core';
 export type { IBlock, ICaller, IDescribedAction, IDescribedHandler, IEndpointCall, IModuleDescription } from '../core/core';
 export { jsonSchemaOf } from './jsonSchema';

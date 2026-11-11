@@ -42,7 +42,7 @@ export default defineEditorSide({
 | Entry | What it holds |
 |---|---|
 | `@mosetta/react` | side definers (`defineComponentSide`, `defineEditorSide`, `defineFallbackSide`, `defineRootComponentSide`), hooks (`useSettings`, `useChildren`, `useSettingsDraft`, `useTile`, `useRoute`, `useRouter`, `useHref`, `useStyler`, `useTheme`, `useAddToHead`, `useMediaUpload`, …), `Link`, the blueprint renderer |
-| `@mosetta/react/server-action` | `useServerAction` — a tile's call of its server side, run on the server during server rendering |
+| `@mosetta/react/server-action` | `useServerAction` — a tile's call of its server side, run on the server during server rendering; `useServerActionCall` — called and awaited; `useServerActionStream` — a streaming action's events as they come, with Stop |
 | `@mosetta/react/ssr` | the root renderer a tile palette's server rendering is made with |
 | `@mosetta/react/start` | `startAndMount` — the browser entry of a page's root tile |
 

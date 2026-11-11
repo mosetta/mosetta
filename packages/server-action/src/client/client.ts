@@ -15,9 +15,12 @@ export * from './stableStringify';
 export { SERVER_DATA_MANAGER, ServerDataManager } from './manager';
 export type { ICallOptions, IServerDataHandle } from './manager';
 export { FetchServerActionExecutor, OriginFetchServerActionExecutor } from './executor';
+export { streamServerAction } from './stream';
+export type { IStreamServerActionOptions } from './stream';
 export * from './ssrRecorder';
 // the pieces a consumer typically re-exports from core
-export { EServerActionStart, EXECUTION_ENV_TOKEN } from '../core/core';
+export { EServerActionStart, EXECUTION_ENV_TOKEN, ServerActionStreamToken } from '../core/core';
+export type { IServerActionStreamEnd } from '../core/core';
 
 /**
  * Wire the client slice into an app's container. The app calls this from its Component

@@ -34,7 +34,9 @@ export const COMPAT_DATE = '2024-11-01';
 // workerd's node:fs (a virtual /bundle, nothing from the host) and node:os hide behind flags of
 // their own at this date — the npm ecosystem imports both at the top level (graceful-fs; the AI SDK's
 // gateway through @vercel/oidc), and one such import fails the whole module
-export const COMPAT_FLAGS = ['nodejs_compat', 'enable_nodejs_fs_module', 'enable_nodejs_os_module'];
+// enable_request_signal: an isolate's request signal aborts when its caller goes away — a streaming
+// action stops working for a reader who left
+export const COMPAT_FLAGS = ['nodejs_compat', 'enable_nodejs_fs_module', 'enable_nodejs_os_module', 'enable_request_signal'];
 
 export const PROVIDER_HEADER = 'x-mosetta-provider';
 // sized for SSR closures (a site's instruction names dozens of siblings; entries are shared across

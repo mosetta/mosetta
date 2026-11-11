@@ -202,6 +202,8 @@ export interface IDescribedAction {
   readonly readOnly?: boolean;
   /** offered at an ADDRESS of the site: the route it suggests (its editors decide), when it names one */
   readonly address?: { readonly route?: string };
+  /** it answers with a stream of events, not one result — offered neither as a tool nor at an address */
+  readonly stream?: boolean;
 }
 
 /** a handler as its module says it: what it does, the route it suggests, what an address of it sets */
@@ -375,6 +377,143 @@ export class ServerActionToken<TIn extends {}, TOut> {
     this.tags = tags;
     this.invalidates = invalidates;
     this.customSerializer = customSerializer;
+  }
+}
+
+/**
+ * @topic Streaming actions
+ *
+ * An action that works for a while and has something to say along the way — a model's answer word
+ * by word, a build's steps, an import's progress — answers with a STREAM of events rather than one
+ * result. Its token is a `ServerActionStreamToken<TIn, TEvent>`; the server side extends
+ * `ServerStreamAction` and sends events with `emit`; the browser side reads them with
+ * {@link @mosetta/react/serverAction|useServerActionStream} (`streamServerAction` outside React).
+ * Who may call it and what it takes are decided as for any action, before the stream begins — a
+ * refusal is the usual 4xx answer. On the wire it is `text/event-stream`: an event a `data:` frame
+ * of JSON, the end an `end` frame, a failure along the way an `error` frame; a stream that stops
+ * without its end frame was cut. When the reader goes away — the tab closed, the person pressed
+ * Stop — the action's `signal` aborts: it stops working and spending.
+ */
+
+/** the contract of an action that answers with a stream of events — shared by both sides, as a ServerActionToken */
+export class ServerActionStreamToken<TIn extends {}, TEvent> {
+  readonly inputType!: TIn;
+
+  readonly eventType!: TEvent;
+
+  readonly actionName: string;
+
+  /** the server tile implementing it — the calling block's own tile when left out (as ServerActionToken) */
+  readonly serverModuleName?: string;
+
+  /** cache tags made stale when a stream ends — it may have changed what queries show, even when cut */
+  readonly invalidates?: readonly string[];
+
+  constructor({ actionName, serverModuleName, invalidates }: {
+    readonly actionName: string;
+    readonly serverModuleName?: string;
+    readonly invalidates?: readonly string[];
+  }) {
+    this.actionName = actionName;
+    this.serverModuleName = serverModuleName;
+    this.invalidates = invalidates;
+  }
+}
+
+export const STREAM_CONTENT_TYPE = 'text/event-stream';
+
+/** one event of a stream, as a frame */
+export const streamEventFrame = (event: unknown): string => `data: ${JSON.stringify(event)}\n\n`;
+/** the frame a stream ends with when the action finished */
+export const STREAM_END_FRAME = 'event: end\ndata: {}\n\n';
+/** the frame a stream ends with when the action failed along the way */
+export const streamErrorFrame = (error: IServerActionError): string => `event: error\ndata: ${JSON.stringify(error)}\n\n`;
+/** a frame of nothing, sent while the action is quiet: a connection with no bytes for long is closed on the way */
+export const STREAM_BEAT_FRAME = ': beat\n\n';
+
+/** how a stream ended, as its reader saw it: `{}` — the action finished */
+export interface IServerActionStreamEnd {
+  /** refused before it began, failed along the way, or cut */
+  readonly error?: IServerActionError;
+  /** the reader stopped it */
+  readonly stopped?: boolean;
+}
+
+/**
+ * An action's stream read to its end: every event to `onEvent` as it comes. Never rejects with what
+ * the stream said or how it broke — that is the answer; a throw of `onEvent` cancels the stream and
+ * is thrown. `signal` — the reader stopping it: `{ stopped: true }`.
+ */
+export async function readServerActionStream<TEvent>(
+  body: ReadableStream<Uint8Array>,
+  onEvent: (event: TEvent) => void,
+  signal?: AbortSignal,
+): Promise<IServerActionStreamEnd> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffered = '';
+  const stopped = (): IServerActionStreamEnd => {
+    reader.cancel().catch(() => undefined);
+    return { stopped: true };
+  };
+  /** a frame read: the end it says, or null — an event or nothing, read on */
+  const frame = (raw: string): IServerActionStreamEnd | null => {
+    let name = 'message';
+    const data: string[] = [];
+    for (const line of raw.split('\n')) {
+      if (!line || line.startsWith(':')) continue;
+      const colon = line.indexOf(':');
+      const field = colon < 0 ? line : line.slice(0, colon);
+      const value = colon < 0 ? '' : line.slice(colon + 1).replace(/^ /, '');
+      if (field === 'event') name = value;
+      else if (field === 'data') data.push(value);
+    }
+    if (name === 'end') return {};
+    if (name === 'error') {
+      let error: IServerActionError = { code: 'SERVER_ACTION_FAILED' };
+      try {
+        const said = JSON.parse(data.join('\n')) as Partial<IServerActionError>;
+        if (typeof said.code === 'string') error = { code: said.code, ...(typeof said.message === 'string' ? { message: said.message } : {}) };
+      } catch {
+        // a broken error frame is still a failure
+      }
+      return { error };
+    }
+    if (!data.length) return null;
+    onEvent(JSON.parse(data.join('\n')) as TEvent);
+    return null;
+  };
+  try {
+    for (;;) {
+      if (signal?.aborted) return stopped();
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (e) {
+        if (signal?.aborted) return stopped();
+        return { error: { code: 'SERVER_ACTION_STREAM_CUT', message: String((e as Error)?.message ?? e) } };
+      }
+      if (chunk.done) {
+        buffered += decoder.decode();
+        const last = buffered.trim() ? frame(buffered.replace(/\r\n?/g, '\n')) : null;
+        return last ?? { error: { code: 'SERVER_ACTION_STREAM_CUT', message: 'the stream stopped before its end' } };
+      }
+      buffered = (buffered + decoder.decode(chunk.value, { stream: true })).replace(/\r\n?/g, '\n');
+      let at: number;
+      while ((at = buffered.indexOf('\n\n')) >= 0) {
+        const raw = buffered.slice(0, at);
+        buffered = buffered.slice(at + 2);
+        const end = frame(raw);
+        if (end) {
+          reader.cancel().catch(() => undefined);
+          return end;
+        }
+      }
+    }
+  } catch (e) {
+    // onEvent threw (or an event was not JSON): nobody reads on
+    reader.cancel().catch(() => undefined);
+    throw e;
   }
 }
 

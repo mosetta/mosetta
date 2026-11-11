@@ -349,7 +349,8 @@ export class FactoryGate {
         if (who) headers.set(IDENTITY_HEADER, who);
         else headers.delete(IDENTITY_HEADER);
       }
-      return new Request(call?.url ?? url.toString(), { method, headers, body });
+      // the caller's leaving goes along: the isolate's request signal aborts with it (a stream stops)
+      return new Request(call?.url ?? url.toString(), { method, headers, body, signal: request.signal });
     };
 
     const icon = request.headers.get(SITE_ICON_HEADER);

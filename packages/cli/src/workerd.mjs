@@ -95,9 +95,12 @@ const mainWorker :Workerd.Worker = (
   modules = [
     (name = "worker.js", esModule = embed "worker.js"),
   ],
-  compatibilityDate = "${compatibilityDate}",${compatibilityDate < CTX_EXPORTS_DEFAULT_SINCE ? `
+  compatibilityDate = "${compatibilityDate}",
+  # enable_request_signal: a request's signal aborts when its client goes away (as on the platform's
+  # Worker) — a streaming action's isolate learns its reader left${compatibilityDate < CTX_EXPORTS_DEFAULT_SINCE ? `
   # ctx.exports: the store capability stubs isolates get instead of keys (default since ${CTX_EXPORTS_DEFAULT_SINCE})
-  compatibilityFlags = ["enable_ctx_exports"],` : ''}
+  compatibilityFlags = ["enable_request_signal", "enable_ctx_exports"],` : `
+  compatibilityFlags = ["enable_request_signal"],`}
   globalOutbound = "internet",${devObjects}
   bindings = [
     # the app's provider when no trusted-layer headers arrive (dev default)

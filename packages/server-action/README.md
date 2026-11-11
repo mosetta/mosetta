@@ -39,6 +39,37 @@ Beside the input, an action gets the block it is called from — `block: { page,
 settings, draft }`, or `null`. The browser only says which block on which page calls; the host reads
 that block from the page itself, so its settings are the site author's, never the caller's.
 
+## Streaming actions
+
+An action that works for a while and has something to say along the way — an answer written word by
+word, a build's steps — answers with a stream of events. Its token is a
+`ServerActionStreamToken<TIn, TEvent>`; the server side extends `ServerStreamAction` and sends events
+with `emit`:
+
+```ts
+@DiServerStreamAction(askToken, { description: 'Answers a question as it is written' })
+class Ask extends ServerStreamAction<{ question: string }, { text: string }> {
+  authorize({ caller }: IServerActionAccess<{ question: string }>) {
+    return Boolean(caller);
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    return builder.object({ question: builder.string().min(1) });
+  }
+
+  async stream({ input, signal, emit }: IServerStreamPayload<{ question: string }, { text: string }>) {
+    for await (const words of answer(input.question, { signal })) emit({ text: words });
+  }
+}
+```
+
+Who may call it and what it takes are decided before the stream begins — a refusal is the usual 4xx.
+A throw along the way ends the stream with an error the reader gets. When the reader goes away (the
+tab closed, Stop pressed) the action's `signal` aborts and it finishes cleanly; a quiet stream beats
+every few seconds, so a long step keeps its connection and a reader who left is noticed. The component
+side reads it with `useServerActionStream` from `@mosetta/react/server-action`; anything else with a
+`fetch` — `streamServerAction` from `@mosetta/server-action/client`.
+
 ## Tools and handlers
 
 An action may offer itself as a **tool** for assistants — a description and a mark beside its
@@ -84,10 +115,10 @@ pictures (`{ type: 'image', data, mimeType }`).
 
 | Entry | What it holds |
 |---|---|
-| `@mosetta/server-action/server` | `defineServerSide`, `ServerAction`, `DiServerAction`, `ServerEndpoint`, `DiServerEndpoint`, `DiInject`, `jsonSchemaOf`; what an action may ask for: the caller, the calling block (`BLOCK_TOKEN`), the request, the project's secrets by name (`SECRETS_TOKEN`), its stores (`PROVIDERS_TOKEN`), the site's tile hosts (`TILE_HOSTS_TOKEN`) |
-| `@mosetta/server-action/client` | the browser's call of an action |
+| `@mosetta/server-action/server` | `defineServerSide`, `ServerAction`, `DiServerAction`, `ServerStreamAction`, `DiServerStreamAction`, `ServerEndpoint`, `DiServerEndpoint`, `DiInject`, `jsonSchemaOf`; what an action may ask for: the caller, the calling block (`BLOCK_TOKEN`), the request, the project's secrets by name (`SECRETS_TOKEN`), its stores (`PROVIDERS_TOKEN`), the site's tile hosts (`TILE_HOSTS_TOKEN`) |
+| `@mosetta/server-action/client` | the browser's call of an action; `streamServerAction` — a streaming action read from anywhere with a `fetch` |
 | `@mosetta/server-action/mcp` | `serveMcp`, `siteActionTools`, `remoteMcpTools`, `joinedMcpServers`, `toolsOfOffers`, `signInFirst` — MCP from a handler |
-| `@mosetta/server-action/core` | `ServerActionToken` (shared by the server and the component side), serialization, the caller and the calling block as the host vouches for them |
+| `@mosetta/server-action/core` | `ServerActionToken` and `ServerActionStreamToken` (shared by the server and the component side), `readServerActionStream`, serialization, the caller and the calling block as the host vouches for them |
 
 An action runs in an isolated line of the factory: its privileges are handed in, never assumed —
 no store key and no secret value sits in its environment.

@@ -5,6 +5,7 @@
 // Needs real workerd (Worker Loader is workerd-only) — spawns it, so this test is NOT in the node-only run.
 import path from 'node:path';
 import fs from 'node:fs';
+import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startStaticProvider } from './harness/staticProvider.mjs';
@@ -12,6 +13,7 @@ import { buildRenderWorker } from '../../cli/src/buildWorker.mjs';
 import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from '../../cli/src/workerd.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { freePort } from './harness/freePort.mjs';
+import { readServerActionStream } from '../../server-action/src/core/core.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'saframework');
@@ -23,11 +25,12 @@ describe('server-action E2E through workerd (stage 3/4)', () => {
   let dir = '';
   let child = null;
 
-  function post(route, body, headers = {}) {
+  function post(route, body, headers = {}, signal = undefined) {
     return fetch(`http://127.0.0.1:${port}/api/server-action/${route}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body),
+      signal,
     });
   }
 
@@ -81,6 +84,45 @@ describe('server-action E2E through workerd (stage 3/4)', () => {
     expect(await whence({ 'x-mosetta-block-origin': 'page=home&node=older' }), 'another release\'s block').toBeNull();
     expect(await whence({ 'x-mosetta-block-origin': 'preview=home.d00dfeed-0001&node=fresh', 'x-mosetta-draft-access': '1' }), 'a draft, with the host\'s leave')
       .toMatchObject({ node: 'fresh', settings: { greeting: 'draft' }, draft: true });
+  });
+
+  // 4b) a streaming action: its events come one by one through the runner, as the isolate sends them
+  it('streams a streaming action\'s events through the runner, the end frame last', async () => {
+    const started = Date.now();
+    const res = await post(`${FULL}/count`, { upTo: 4 }, { accept: 'text/event-stream' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toMatch(/^text\/event-stream/);
+    const seen = [];
+    const end = await readServerActionStream(res.body, (event) => seen.push({ ...event, at: Date.now() - started }));
+    expect(end).toEqual({});
+    expect(seen.map((e) => e.n)).toEqual([1, 2, 3, 4]);
+    // not held back to the end: the first event came well before the last (30 ms apart in the isolate)
+    expect(seen[3].at - seen[0].at).toBeGreaterThanOrEqual(60);
+  });
+
+  // 4c) a reader that goes away stops the action in the isolate: its signal aborts. The socket is
+  // closed outright (node:http) — a fetch's abort may keep the connection for the pool
+  it('tells the streaming action its reader went away', async () => {
+    const id = `w-${Date.now()}`;
+    const first = await new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: `/api/server-action/${FULL}/wait`, headers: { 'content-type': 'application/json', accept: 'text/event-stream' } }, (res) => {
+        res.once('data', (chunk) => {
+          resolve(String(chunk));
+          req.destroy();
+        });
+      });
+      req.on('error', () => undefined);
+      req.end(JSON.stringify({ id }));
+      setTimeout(() => reject(new Error('no first event')), 5000);
+    });
+    expect(first).toContain('data: {"n":1}');
+    let stopped = false;
+    // the action is quiet: the reader's leaving is noticed at the stream's next beat (every 5 s)
+    for (let i = 0; i < 90 && !stopped; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      stopped = (await (await post(`${FULL}/stopped`, { id })).json()).stopped;
+    }
+    expect(stopped, 'the action\'s signal aborted once the reader left').toBe(true);
   });
 
   // 5) unknown module → 404 (private monolith not found; the THIN RUNNER answers "can't serve"
