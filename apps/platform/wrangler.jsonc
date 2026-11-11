@@ -69,7 +69,9 @@
     // the GitHub App `mosetta` (ADR-0079): on only once its key is set (GITHUB_APP_PRIVATE_KEY)
     "GITHUB_APP_ID": "5611824",
     "AUTH_ORIGIN": "https://auth.mosetta.org",
-    "EDIT_PAGES": "/workbench"
+    "EDIT_PAGES": "/workbench",
+    // the services every site takes: the assistant, from its own site (ADR-0090) — connected as an editor opens the workbench
+    "DEFAULT_SERVICES": "[{\"publisher\":\"https://assistant.mosetta.app\",\"brand\":\"assistant\"}]"
   },
   // secrets (wrangler secret put): PLATFORM_PROVIDERS (the store template —
   // platform-stores.example.json), PROJECTS_SESSION_SECRET (the projects' domain key, shared with
