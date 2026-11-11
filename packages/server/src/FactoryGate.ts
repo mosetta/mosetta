@@ -11,7 +11,7 @@ export { DISABLED_DISTRIBUTIONS_HEADER } from './siteComposition';
 import type { IBlueprintManifest } from '@mosetta/content/roots';
 import { BLOCK_GIVEN_HEADER, BLOCK_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, encodeBlock, encodeEndpoint, ENDPOINT_HEADER, IDENTITY_HEADER, parseBlock, serverActionRoute, SERVICE_CALL_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
 import type { IBlock } from '@mosetta/server-action/core';
-import { actionCallOf, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf } from './siteEndpoints';
+import { actionCallOf, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf, servicesOffered } from './siteEndpoints';
 import { BlockReader, blockFitsModule } from './blockReader';
 import { draftConnectorsOf, parsePreviewOverride, PREVIEW_OVERRIDE_HEADER } from './previewOverride';
 import type { IPreviewOverride, TOverrides } from './previewOverride';
@@ -277,7 +277,9 @@ export class FactoryGate {
     if (action && url.pathname === ACTION_ROUTE_PREFIX && (request.method === 'GET' || request.method === 'HEAD')) {
       const snap = await catalog();
       if (!snap) return text(503, 'mosetta factory gate: the catalogs did not answer — try again');
-      return new Response(JSON.stringify({ modules: offersOf(snap.offers ?? new Map(), disabled) }), {
+      // and the palettes it offers other sites as services (the publisher's own: it holds their server)
+      const services = servicesOffered(snap.entities, (id) => snap.privateTileHostOf?.has(id) ?? false);
+      return new Response(JSON.stringify({ modules: offersOf(snap.offers ?? new Map(), disabled), ...(services.length ? { services } : {}) }), {
         headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
       });
     }

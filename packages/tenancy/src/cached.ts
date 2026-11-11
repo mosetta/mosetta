@@ -100,6 +100,17 @@ export class CachedRegistry implements IProjectRegistry {
     return result;
   }
 
+  async attachServed(projectId: string, brand: string, servedBy: string): Promise<boolean> {
+    const result = await this.inner.attachServed(projectId, brand, servedBy);
+    this.cache.clear();
+    return result;
+  }
+
+  async detachServed(projectId: string, brand: string): Promise<void> {
+    await this.inner.detachServed(projectId, brand);
+    this.cache.clear();
+  }
+
   listFor(user: IUserRef): Promise<IMembership[]> {
     return this.inner.listFor(user);
   }

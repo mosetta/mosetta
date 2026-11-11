@@ -21,6 +21,9 @@ export class MemoryRegistry implements IProjectRegistry {
 
   private readonly palettes = new Map<string, IPaletteRecord>();
 
+  /** project → the palettes it takes as services, by brand → their publisher */
+  private readonly served = new Map<string, Map<string, string>>();
+
   /** projectId → the brands attached, in order */
   private readonly attachments = new Map<string, string[]>();
 
@@ -49,7 +52,9 @@ export class MemoryRegistry implements IProjectRegistry {
   }
 
   private withPalettes(project: IProjectRecord): IProjectRecord {
-    return { ...project, palettes: [...(this.attachments.get(project.id) ?? [])] };
+    const palettes = [...(this.attachments.get(project.id) ?? [])];
+    const served = this.served.get(project.id) ?? new Map<string, string>();
+    return { ...project, palettes, servedPalettes: palettes.filter((brand) => served.has(brand)) };
   }
 
   create(input: ICreateProjectInput): Promise<TCreateProjectResult> {
@@ -79,6 +84,7 @@ export class MemoryRegistry implements IProjectRegistry {
       icon: null,
       disabledDistributions: [],
       palettes: [],
+      servedPalettes: [],
     };
     this.projects.set(id, project);
     this.memberships.set(id, new Map([[userKey(owner), { user: owner, role: 'owner' }]]));
@@ -117,6 +123,24 @@ export class MemoryRegistry implements IProjectRegistry {
     const attached = this.attachments.get(projectId) ?? [];
     if (!attached.includes(palette.brand)) this.attachments.set(projectId, [...attached, palette.brand]);
     return Promise.resolve(palette);
+  }
+
+  attachServed(projectId: string, brand: string, servedBy: string): Promise<boolean> {
+    const palette = this.palettes.get(brand);
+    if (!this.projects.has(projectId) || !palette || palette.projectId === projectId) return Promise.resolve(false);
+    const attached = this.attachments.get(projectId) ?? [];
+    if (!attached.includes(brand)) this.attachments.set(projectId, [...attached, brand]);
+    const served = this.served.get(projectId) ?? new Map<string, string>();
+    served.set(brand, servedBy);
+    this.served.set(projectId, served);
+    return Promise.resolve(true);
+  }
+
+  detachServed(projectId: string, brand: string): Promise<void> {
+    if (this.served.get(projectId)?.delete(brand)) {
+      this.attachments.set(projectId, (this.attachments.get(projectId) ?? []).filter((b) => b !== brand));
+    }
+    return Promise.resolve();
   }
 
   setPublicOrigin(id: string, origin: string | null): Promise<boolean> {

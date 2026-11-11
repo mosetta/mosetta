@@ -114,6 +114,15 @@ describe('a palette taken as a service: two sites on workerd', () => {
     expect((await callAtShop('work', {})).status).not.toBe(200);
   });
 
+  it('the helper says what it offers as a service; the shop\'s editors ask it so', async () => {
+    const listed = await (await sites.helper.ask('/api/server-action/')).json();
+    expect(listed.services).toEqual([{ brand: 'helper', version: '0.0.1', title: 'Helper', description: 'Works on the shop\'s orders for the person who asks', grant: ['shop/orders'] }]);
+    const asked = await sites.shop.ask(`/__mosetta__/services?publisher=${encodeURIComponent(sites.helper.origin)}`, { cookie: await sites.shop.cookieOf('ann') });
+    expect(await asked.json()).toEqual({ publisher: sites.helper.origin, offered: listed.services });
+    // the shop offers nothing: it publishes no service
+    expect((await (await sites.shop.ask('/api/server-action/')).json()).services).toBeUndefined();
+  });
+
   it('is taken by the shop\'s owner in the hosts\' handshake; the shop keeps the key where no code reads it', async () => {
     expect((await connect('stranger')).status, 'not an editor of the shop').toBe(403);
     const res = await connect('ann');
@@ -121,6 +130,7 @@ describe('a palette taken as a service: two sites on workerd', () => {
     expect(res.status, JSON.stringify(said)).toBe(200);
     expect(said.service).toMatchObject({ brand: 'helper', publisher: sites.helper.origin, version: '0.0.1', grant: ['shop/orders'], by: 'ann' });
     expect(said.service).not.toHaveProperty('key');
+    expect(said.composed, 'a host of its own keeps no composition to add its blocks to').toBe(false);
     const listed = await (await sites.shop.ask('/__mosetta__/services', { cookie: await sites.shop.cookieOf('ann') })).json();
     expect(listed.services.map((s) => s.brand)).toEqual(['helper']);
     // sealed in the shop's own store: the key is in no file in the clear

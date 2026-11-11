@@ -148,7 +148,8 @@ export class CatalogService {
     return (await this.descriptors())
       .filter((d) => d.reference.type === 'distribution')
       .map((d) => {
-        const own = d as unknown as { title?: unknown; description?: unknown; source?: unknown; icon?: unknown; cover?: unknown; internal?: unknown; base?: unknown; changes?: unknown };
+        const own = d as unknown as { title?: unknown; description?: unknown; source?: unknown; icon?: unknown; cover?: unknown; internal?: unknown; base?: unknown; changes?: unknown; service?: { grant?: unknown } };
+        const grant = Array.isArray(own.service?.grant) ? own.service.grant.filter((g): g is string => typeof g === 'string') : null;
         const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
         const iconUrl = this.fileUrl(d, own.icon);
         const coverUrl = this.fileUrl(d, own.cover);
@@ -164,6 +165,7 @@ export class CatalogService {
           ...(own.internal === true ? { internal: true } : {}),
           ...(own.base === true ? { base: true } : {}),
           ...(text(own.changes) ? { changes: text(own.changes) } : {}),
+          ...(grant ? { service: { grant } } : {}),
         };
       });
   }

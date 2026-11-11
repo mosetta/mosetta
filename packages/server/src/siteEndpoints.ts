@@ -122,6 +122,40 @@ export function offersOf(offers: ReadonlyMap<string, IModuleDescription>, disabl
     .filter((m) => m.actions.length || m.handlers.length);
 }
 
+/** a palette this site offers other sites as a service: its newest version, what it asks to call there */
+export interface IOfferedService {
+  readonly brand: string;
+  readonly version: string;
+  readonly title: string;
+  readonly description?: string;
+  readonly grant: readonly string[];
+}
+
+/**
+ * The palettes this site offers as services: a distribution that says so (`service`) and whose
+ * `service` server tile this site holds — the publisher's own (a site that takes a palette as a
+ * service holds none of its server code). Its newest version each.
+ */
+export function servicesOffered(entities: readonly unknown[], holds: (id: string) => boolean): IOfferedService[] {
+  const newest = new Map<string, IOfferedService>();
+  for (const entity of entities) {
+    const e = entity as { reference?: { type?: string; namespace?: string; version?: string }; title?: unknown; description?: unknown; service?: { grant?: unknown } } | null;
+    const ref = e?.reference;
+    if (ref?.type !== 'distribution' || !ref.namespace || !ref.version || !Array.isArray(e?.service?.grant)) continue;
+    if (!holds(`_ns_${ref.namespace}_t_server_n_service_v_${ref.version.replace(/[^a-zA-Z0-9]/g, '_')}`)) continue;
+    const held = newest.get(ref.namespace);
+    if (held && compareVersions(held.version, ref.version) >= 0) continue;
+    newest.set(ref.namespace, {
+      brand: ref.namespace,
+      version: ref.version,
+      title: typeof e.title === 'string' ? e.title : ref.namespace,
+      ...(typeof e.description === 'string' ? { description: e.description } : {}),
+      grant: e.service.grant.filter((g): g is string => typeof g === 'string'),
+    });
+  }
+  return [...newest.values()].sort((a, b) => a.brand.localeCompare(b.brand));
+}
+
 /** a private descriptor's offers, when its build wrote any */
 export function descriptorOffers(descriptor: unknown): IModuleDescription | null {
   const offers = (descriptor as { offers?: { actions?: unknown; handlers?: unknown } } | null)?.offers;

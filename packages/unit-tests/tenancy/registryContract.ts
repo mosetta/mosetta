@@ -228,6 +228,27 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
       expect((await registry.byId(again.project.id))?.palettes, 'a new project of the same name starts with none').toEqual([]);
     });
 
+    it('another site\'s palette taken as a service: attached served, its own palette never; detached, it goes — a palette taken as code stays', async () => {
+      const registry = await make();
+      await registry.setProjectLimit(alice, 2);
+      const shop = await registry.create({ subdomain: 'shop', owner: alice });
+      const helper = await registry.create({ subdomain: 'helper', owner: alice });
+      if (!shop.ok || !helper.ok) throw new Error('not created');
+      await registry.ensureOwnPalette(shop.project.id);
+      await registry.ensureOwnPalette(helper.project.id);
+      expect(await registry.attachServed(shop.project.id, 'helper', 'https://helper.example')).toBe(true);
+      expect(await registry.bySubdomain('shop')).toMatchObject({ palettes: ['shop', 'helper'], servedPalettes: ['helper'] });
+      expect(await registry.attachServed(shop.project.id, 'helper', 'https://helper.example'), 'again: the same attachment').toBe(true);
+      expect((await registry.byId(shop.project.id))?.palettes).toEqual(['shop', 'helper']);
+      expect(await registry.attachServed(shop.project.id, 'shop', 'https://shop.example'), 'its own palette is its code').toBe(false);
+      expect(await registry.attachServed(shop.project.id, 'nobody', 'https://x.example'), 'no such palette').toBe(false);
+      expect(await registry.attachServed('no-such-project', 'helper', 'https://helper.example')).toBe(false);
+      await registry.detachServed(shop.project.id, 'shop');
+      expect((await registry.byId(shop.project.id))?.palettes, 'a palette taken as code is not detached so').toEqual(['shop', 'helper']);
+      await registry.detachServed(shop.project.id, 'helper');
+      expect(await registry.byId(shop.project.id)).toMatchObject({ palettes: ['shop'], servedPalettes: [] });
+    });
+
     it('a limit is never negative or fractional', async () => {
       const registry = await make();
       expect((await registry.setProjectLimit(alice, -3)).projectLimit).toBe(0);

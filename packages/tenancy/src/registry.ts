@@ -62,6 +62,13 @@ export interface IProjectRegistry {
    * attached to the project's site, made on the first call. null — no such project.
    */
   ensureOwnPalette(projectId: string): Promise<IPaletteRecord | null>;
+  /**
+   * Another project's palette attached to the project's site as a SERVICE its publisher serves (ADR-0090):
+   * the site takes its public code only. false — no such project or palette.
+   */
+  attachServed(projectId: string, brand: string, servedBy: string): Promise<boolean>;
+  /** a palette taken as a service detached from the project's site; one taken as code stays */
+  detachServed(projectId: string, brand: string): Promise<void>;
 
   /** the projects a person is a member of, with their role, newest first */
   listFor(user: IUserRef): Promise<IMembership[]>;

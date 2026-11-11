@@ -1,0 +1,44 @@
+// What a site offers other sites as services (ADR-0090): a palette whose build says so
+// (mosetta.json `service`) and whose `service` server tile the site holds — the publisher's own. A
+// site that takes a palette as a service holds none of its server code, so it never offers it on.
+import { describe, expect, it } from 'vitest';
+import { servicesOffered } from '../../server/src/siteEndpoints';
+import { serviceOf } from '../../build/src/build.mjs';
+
+const distribution = (namespace: string, version: string, extra: Record<string, unknown> = {}) => ({
+  id: `_ns_${namespace}_t_distribution_n_${namespace}_v_${version.replace(/\./g, '_')}`,
+  reference: { type: 'distribution', namespace, name: namespace, version },
+  title: `The ${namespace}`,
+  ...extra,
+});
+
+describe('the services a site offers', () => {
+  it('its own palettes that say so, the newest version each', () => {
+    const held = new Set(['_ns_helper_t_server_n_service_v_0_1_0', '_ns_helper_t_server_n_service_v_0_2_0']);
+    const entities = [
+      distribution('helper', '0.1.0', { service: { grant: ['mosetta-editor/content'] } }),
+      distribution('helper', '0.2.0', { service: { grant: ['mosetta-editor/content', '@previews'] }, description: 'Helps' }),
+      // says so, but its server is somebody else's: taken here as a service
+      distribution('assistant', '0.3.0', { service: { grant: ['mosetta-editor'] } }),
+      // its server is here, but it offers nothing
+      distribution('shop', '0.0.1'),
+    ];
+    expect(servicesOffered(entities, (id) => held.has(id) || id.startsWith('_ns_shop_'))).toEqual([
+      { brand: 'helper', version: '0.2.0', title: 'The helper', description: 'Helps', grant: ['mosetta-editor/content', '@previews'] },
+    ]);
+  });
+});
+
+describe('a palette\'s offer of itself as a service, as its build reads it', () => {
+  it('what it asks to call on a site that takes it — palettes, tiles, the host\'s doors', () => {
+    expect(serviceOf(undefined)).toBeNull();
+    expect(serviceOf({ grant: ['mosetta-editor/content', 'mosetta-editor/memory', '@previews', '@previews'] })).toEqual({ grant: ['mosetta-editor/content', 'mosetta-editor/memory', '@previews'] });
+    expect(serviceOf({})).toEqual({ grant: [] });
+  });
+
+  it('anything else is refused, loudly', () => {
+    expect(() => serviceOf({ grant: 'mosetta-editor' })).toThrow(/service\.grant/);
+    expect(() => serviceOf({ grant: ['@secrets'] })).toThrow(/service\.grant/);
+    expect(() => serviceOf({ grant: ['Bad Brand'] })).toThrow(/service\.grant/);
+  });
+});

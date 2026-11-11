@@ -375,8 +375,10 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   for (const r of builtRoots) {
     // the APP's own prefabs are its site's content (the picker's "prefabs of this site"), not a
     // distribution: the app counts only for blocks of its own
+    // (a palette offering itself as a service is named too: the sites taking it read its offer here)
     const brings = mods.some((m) => m.namespace === r.namespace)
-      || (r.dir !== root && discoverPrefabsIn(fileSystem, r.dir, () => {}).length > 0);
+      || (r.dir !== root && discoverPrefabsIn(fileSystem, r.dir, () => {}).length > 0)
+      || readConfig(fileSystem, r.dir)?.service !== undefined;
     if (!brings) continue;
     const descriptor = distributionDescriptor(fileSystem, r, (key, file) => {
       watchFiles.add(file);
@@ -554,6 +556,23 @@ export function sourceLinkOf(repository) {
   return directory ? `${base}/tree/HEAD/${directory}` : base;
 }
 
+/** what a service may be granted on a site that takes it: palettes, a palette's tile, or the host's doors */
+const SERVICE_GRANT_RE = /^(?:@(?:previews|media)|[a-z][a-z0-9-]{0,62}(?:\/[a-z][A-Za-z0-9]{0,63})?)$/;
+
+/**
+ * A distribution's offer of itself as a service (mosetta.json `service: { grant: [...] }`): what it
+ * asks to call on a site that takes it, as the person a call comes from. Anything else is no offer —
+ * loudly: a palette that meant one must not ship without it.
+ */
+export function serviceOf(raw) {
+  if (raw === undefined) return null;
+  const grant = raw?.grant ?? [];
+  if (!Array.isArray(grant) || grant.length > 32 || !grant.every((g) => typeof g === 'string' && SERVICE_GRANT_RE.test(g))) {
+    throw new Error('mosetta.json: service.grant is up to 32 palettes (`brand`), tiles (`brand/tile`) or host doors (`@previews`, `@media`) the service asks to call');
+  }
+  return { grant: [...new Set(grant)] };
+}
+
 /**
  * A distribution's catalog entity: what it calls itself, from its mosetta.json (title,
  * description, icon, cover, source) with package.json behind the description and the source.
@@ -582,6 +601,8 @@ export function distributionDescriptor(fileSystem, root, ship) {
     ...(cfg.internal === true ? { internal: true } : {}),
     // the distribution others are built on (the UI kit): always connected, no switch
     ...(cfg.base === true ? { base: true } : {}),
+    // offered to other sites as a SERVICE: what it asks to call on a site that takes it
+    ...(serviceOf(cfg.service) ? { service: serviceOf(cfg.service) } : {}),
     ...(text(cfg.description) ?? text(pkg.description) ? { description: text(cfg.description) ?? text(pkg.description) } : {}),
     ...(text(cfg.source) ?? sourceLinkOf(pkg.repository) ? { source: text(cfg.source) ?? sourceLinkOf(pkg.repository) } : {}),
     ...(changesOf(fileSystem, root) ? { changes: changesOf(fileSystem, root) } : {}),

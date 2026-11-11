@@ -1,4 +1,9 @@
 {
   "type": "library",
-  "brand": "helper"
+  "brand": "helper",
+  "title": "Helper",
+  "description": "Works on the shop's orders for the person who asks",
+  "service": {
+    "grant": ["shop/orders"]
+  }
 }

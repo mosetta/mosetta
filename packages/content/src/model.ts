@@ -311,6 +311,8 @@ export interface IDistributionEntry {
   readonly base?: boolean;
   /** what this version says it changed — its section of the distribution's CHANGELOG.md */
   readonly changes?: string;
+  /** offered to other sites as a service: what it asks to call on a site that takes it */
+  readonly service?: { readonly grant: readonly string[] };
 }
 
 // Validation primitives shared by the zod factories and any plain-JS consumer (the node provider).

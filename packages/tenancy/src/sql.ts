@@ -59,7 +59,7 @@ interface IUserRow {
 const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.mode, p.storage_bucket, p.storage_prefix, p.created_at, p.public_origin, p.icon, p.namespace, p.disabled_distributions';
 
 /** a project with the palettes attached to it: a row per palette (one with none when there is none) */
-const PROJECT_WITH_PALETTES = `SELECT ${PROJECT_COLUMNS}, a.brand AS palette FROM projects p LEFT JOIN palette_attachments a ON a.project_id = p.id`;
+const PROJECT_WITH_PALETTES = `SELECT ${PROJECT_COLUMNS}, a.brand AS palette, a.served_by AS served_by FROM projects p LEFT JOIN palette_attachments a ON a.project_id = p.id`;
 const PALETTE_ORDER = 'ORDER BY a.attached_at, a.brand';
 
 interface IPaletteRow {
@@ -93,9 +93,10 @@ const projectOf = (row: IProjectRow): IProjectRecord => ({
 });
 
 /** the rows of one project and its palettes as one record */
-function projectWithPalettes(rows: (IProjectRow & { palette: string | null })[]): IProjectRecord | null {
+function projectWithPalettes(rows: (IProjectRow & { palette: string | null; served_by?: string | null })[]): IProjectRecord | null {
   if (!rows.length) return null;
-  return { ...projectOf(rows[0]), palettes: rows.map((row) => row.palette).filter((brand): brand is string => Boolean(brand)) };
+  const attached = rows.filter((row): row is typeof row & { palette: string } => Boolean(row.palette));
+  return { ...projectOf(rows[0]), palettes: attached.map((row) => row.palette), servedPalettes: attached.filter((row) => row.served_by).map((row) => row.palette) };
 }
 
 const paletteOf = (row: IPaletteRow): IPaletteRecord => ({ brand: row.brand, projectId: row.project_id, createdAt: row.created_at });
@@ -173,7 +174,7 @@ export class SqlRegistry implements IProjectRegistry {
     }
     return {
       ok: true,
-      project: { id, subdomain: input.subdomain, namespace: input.namespace ?? input.subdomain, status: input.status ?? 'provisioning', mode: input.mode ?? 'shared', storage, createdAt, publicOrigin: null, icon: null, disabledDistributions: [], palettes: [] },
+      project: { id, subdomain: input.subdomain, namespace: input.namespace ?? input.subdomain, status: input.status ?? 'provisioning', mode: input.mode ?? 'shared', storage, createdAt, publicOrigin: null, icon: null, disabledDistributions: [], palettes: [], servedPalettes: [] },
     };
   }
 
@@ -240,6 +241,20 @@ export class SqlRegistry implements IProjectRegistry {
       + 'WHERE p.id = ? AND t.brand = COALESCE(p.namespace, p.subdomain)',
     ).bind(projectId).first<IPaletteRow>();
     return row ? paletteOf(row) : null;
+  }
+
+  async attachServed(projectId: string, brand: string, servedBy: string): Promise<boolean> {
+    // taken as a service where it was taken as code: the same attachment, served now
+    const done = await this.db.prepare(
+      'INSERT INTO palette_attachments (project_id, brand, attached_at, served_by) SELECT p.id, t.brand, ?, ? FROM projects p '
+      + 'JOIN tile_palettes t ON t.brand = ? WHERE p.id = ? AND t.project_id <> p.id '
+      + 'ON CONFLICT (project_id, brand) DO UPDATE SET served_by = excluded.served_by',
+    ).bind(this.now(), servedBy, brand, projectId).run();
+    return changed(done) > 0;
+  }
+
+  async detachServed(projectId: string, brand: string): Promise<void> {
+    await this.db.prepare('DELETE FROM palette_attachments WHERE project_id = ? AND brand = ? AND served_by IS NOT NULL').bind(projectId, brand).run();
   }
 
   async listFor(user: IUserRef): Promise<IMembership[]> {
