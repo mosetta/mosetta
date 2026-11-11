@@ -30,7 +30,7 @@
   "ignore": [
     "@mosetta/api",
     "@mosetta/assistant",
-    "@mosetta/docs",
+    "@mosetta/docs-site",
     "@mosetta/builder",
     "@mosetta/blog-kit",
     "@mosetta/editor",
