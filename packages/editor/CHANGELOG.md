@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.78
+
+- The workbench's assistant can be a service the site takes: where a service says it is the workbench's assistant, the panel asks its turn at the site's own address and the site sends it on to the service's publisher. A site that takes none keeps the host's assistant.
+- The catalog's distributions say what they ask of a site as a service.
+
 ## 0.0.77
 
 - Everything an assistant works on a site with is the site's own tools: replace a draft whole (`save_draft`), make a prefab (`create_prefab`), share a preview for up to a week (`share_preview`), put a picture in the media store (`media_upload_url`, `upload_media_from_url`), read and change the site's notes (`read_notes`, `edit_notes`), see what it links (`list_resources`) and what changed (`read_journal`).

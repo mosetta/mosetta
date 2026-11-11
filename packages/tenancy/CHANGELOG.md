@@ -1,5 +1,11 @@
 # @mosetta/tenancy
 
+## 0.0.32
+
+### Patch Changes
+
+- A palette can offer itself as a service in its mosetta.json (`service: { grant, workbench }`): what it asks to call on a site that takes it, and the part it plays in that site's workbench (the assistant: which of its actions a turn of the conversation is). The site that publishes it lists it among its offers; a site that takes it keeps the part from the offer, takes the palette's blocks (its public code only), and declares where its services are (host capability `services`).
+
 ## 0.0.31
 
 ## 0.0.30

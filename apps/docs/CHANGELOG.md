@@ -1,5 +1,14 @@
 # docs
 
+## 0.0.7
+
+### Patch Changes
+
+- @mosetta/react@0.0.32
+- @mosetta/core@0.0.32
+- @mosetta/settings@0.0.32
+- @mosetta/ui@0.0.32
+
 ## 0.0.6
 
 ### Patch Changes
