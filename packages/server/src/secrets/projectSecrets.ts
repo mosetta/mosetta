@@ -50,6 +50,9 @@ export function secretScopeIssue(scope: string): string | null {
   return 'a scope is /, /<brand> or /<brand>/<tile>';
 }
 
+/** the host's own scope (ProjectSecrets.hold): never a module's, never one a setting may name */
+export const HOST_HELD_SCOPE = '/@host';
+
 /** the scopes a server module is given, the widest first */
 export const scopesOfModule = (namespace: string, module: string): string[] => ['/', `/${namespace}`, `/${namespace}/${module}`];
 
@@ -144,6 +147,39 @@ export class ProjectSecrets {
     this.opened.set(key, { value, at: this.now() });
     if (this.opened.size > this.cacheMax) this.opened.delete(this.opened.keys().next().value!);
     return value;
+  }
+
+  /**
+   * What the HOST keeps for itself (the keys of the services the site takes): sealed, in a scope no
+   * module's lookup ever reaches and no setting of the site's may name.
+   */
+  async hold(projectId: string, name: string, value: string, by: string | null): Promise<void> {
+    const issue = secretNameIssue(name) ?? (value.length > SECRET_VALUE_MAX ? `a value holds ${SECRET_VALUE_MAX} characters at most` : null);
+    if (issue) throw new Error(issue);
+    await this.store.put(projectId, {
+      scope: HOST_HELD_SCOPE,
+      name,
+      secret: true,
+      value: await this.sealer.seal(value, sealPlace(projectId, HOST_HELD_SCOPE, name)),
+      keyVersion: 0,
+      updatedAt: new Date(this.now()).toISOString(),
+      updatedBy: by,
+    });
+  }
+
+  /** a value the host keeps for itself, or null */
+  async held(projectId: string, name: string): Promise<string | null> {
+    const found = (await this.store.lookup(projectId, name, [HOST_HELD_SCOPE]))[0];
+    return found ? this.sealer.open(found.value, sealPlace(projectId, HOST_HELD_SCOPE, found.name)) : null;
+  }
+
+  /** the names of what the host keeps for itself */
+  async heldNames(projectId: string): Promise<string[]> {
+    return (await this.store.list(projectId)).filter((entry) => entry.scope === HOST_HELD_SCOPE).map((entry) => entry.name);
+  }
+
+  async release(projectId: string, name: string): Promise<boolean> {
+    return this.store.remove(projectId, HOST_HELD_SCOPE, name);
   }
 
   /** a project's values change: what this memory opened of it goes */

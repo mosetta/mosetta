@@ -4,7 +4,7 @@
 // or in an object store, resolved for a module by the narrowest scope that names it.
 export { aesGcmSealer, SealingKeyError, sealPlace } from './sealing';
 export type { ISealer } from './sealing';
-export { MemorySecrets, ProjectSecrets, scopesOfModule, SECRET_VALUE_MAX, secretNameIssue, secretScopeIssue } from './projectSecrets';
+export { HOST_HELD_SCOPE, MemorySecrets, ProjectSecrets, scopesOfModule, SECRET_VALUE_MAX, secretNameIssue, secretScopeIssue } from './projectSecrets';
 export type { IProjectSecretsOptions, ISecretEntry, ISecretInput, ISecretsStore, ISecretView, TSecretSetResult } from './projectSecrets';
 export { SECRETS_TABLE_SQL, SqlSecrets } from './sqlSecrets';
 export type { ISqlDatabase, ISqlStatement } from './sqlSecrets';
