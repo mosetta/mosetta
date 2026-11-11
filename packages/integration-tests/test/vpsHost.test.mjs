@@ -276,7 +276,7 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     const hello = await all({ jsonrpc: '2.0', id: 5, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
     expect(hello.body.result.instructions).toContain('Work like the editor does');
     const every = (await all({ jsonrpc: '2.0', id: 6, method: 'tools/list' })).body.result.tools.map((t) => t.name);
-    expect(every).toEqual(expect.arrayContaining(['peek_setting', 'list_pages', 'edit_draft', 'discard_draft']));
+    expect(every).toEqual(expect.arrayContaining(['peek_setting', 'list_pages', 'edit_draft', 'discard_draft', 'save_draft', 'create_prefab', 'share_preview', 'media_upload_url', 'upload_media_from_url', 'read_notes', 'edit_notes', 'list_resources', 'read_journal']));
   });
 
   it('an assistant signs in to the site on the host itself: registers, the person agrees, the key calls the tools', async () => {
@@ -349,6 +349,29 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     const opened = await tool('create_draft', { name: 'mcp' });
     expect(opened.preview, 'a link to the draft, made by the host').toMatch(new RegExp(`^${origin}/`));
     expect(await tool('discard_draft', { name: 'mcp', draftId: opened.draftId })).toEqual({ ok: true, name: 'mcp', discarded: opened.draftId });
+
+    // the rest of what an assistant works with — once the host's own tools, now the site's own code:
+    // a prefab, a draft replaced whole, a preview for longer, the notes, and the journal of it
+    const prefab = await tool('create_prefab', {
+      name: 'callout',
+      children: [{ id: 'say', reference: '_ns_vps_t_component_n_greeting_v_0_0_1', settings: { text: 'Hi' } }],
+      fields: [{ node: 'say', setting: 'text' }],
+    });
+    // (a host of its own names the site no prefab namespace in its content: no reference to place by)
+    expect(prefab).toMatchObject({ ok: true, name: 'callout', seq: 1, outline: expect.stringContaining('say') });
+    expect(prefab.preview).toMatch(new RegExp(`^${origin}/`));
+    const draft = await tool('create_draft', { name: 'about' });
+    const { page } = await tool('read_page', { name: 'about', draftId: draft.draftId, format: 'full' });
+    const saved = await tool('save_draft', { name: 'about', draftId: draft.draftId, seq: draft.seq, page: { ...page, meta: { title: 'About the shop' } } });
+    expect(saved).toMatchObject({ ok: true, seq: draft.seq + 1 });
+    expect((await tool('read_page', { name: 'about', draftId: draft.draftId, format: 'full' })).page.meta).toEqual({ title: 'About the shop' });
+    const shared = await tool('share_preview', { name: 'about', hours: 48 });
+    expect(shared.url, 'the live page, for two days').toMatch(new RegExp(`^${origin}/`));
+    await tool('discard_draft', { name: 'about', draftId: draft.draftId });
+    expect(await tool('edit_notes', { append: 'Ships to the EU.' })).toMatchObject({ ok: true, rev: 2 });
+    expect((await tool('read_notes', {})).notes).toMatchObject({ text: 'A shop of stickers.\nShips to the EU.', by: 'octocat (assistant)' });
+    const { entries } = await tool('read_journal', { limit: 5 });
+    expect(entries[0]).toMatchObject({ by: { login: 'octocat' }, source: 'assistant', action: 'create_prefab', summary: 'made the prefab callout (a draft)' });
 
     const refreshed = await (await trade({ grant_type: 'refresh_token', refresh_token: keys.refresh_token, client_id: clientId })).json();
     expect(refreshed.access_token).toMatch(/^msa_/);

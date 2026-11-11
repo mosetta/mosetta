@@ -30,10 +30,17 @@ const CONTENT_RULES = `This site is built of blocks. A page is a tree of blocks:
 
 Work like the editor does: never change a live page directly. Open a draft (create_draft, or create_page for a new page), change it, and publish_page only when the person asks for it; discard_draft throws away a draft nobody needs. Read a page as an OUTLINE (read_page): a block a line with its id and settings in short; read_node gives one block whole. Texts are often REFERENCES to a translation block — the outline says where their words live, by language: changing the original-language text of a translated value drops its translations unless you write the whole by-language map in one operation.
 
-Change a draft with edit_draft: small operations by block id — never rewrite a whole page to change a part of it. Every edit names the seq it read; a refused edit means somebody else saved meanwhile — read again. Before writing a block's settings, read what it takes with describe_block (list_blocks names the blocks); edits answer with settingsIssues — the change is saved, fix what they name.`;
+Change a draft with edit_draft: small operations by block id — never rewrite a whole page to change a part of it (save_draft replaces a small page whole). Every edit names the seq it read; a refused edit means somebody else saved meanwhile — read again. Before writing a block's settings, read what it takes with describe_block (list_blocks names the blocks); edits answer with settingsIssues — the change is saved, fix what they name.
+
+When a part repeats across pages, make it a prefab (create_prefab) rather than copying blocks; publish it (publish_page, kind "prefabs") before placing it. Every draft comes with a day-long preview link; share_preview makes one for up to a week. Pictures come in with upload_media_from_url (from an address) or media_upload_url (a place to PUT a file).
+
+The site's notes are its memory across conversations (read_notes, edit_notes): keep them short and true — what the site is and for whom, what was decided and why. read_journal says what changed lately; list_resources, what the site links from outside.`;
 
 /** the editor's content tools, by name — the rules above are theirs */
-const CONTENT_TOOL_NAMES = new Set(['list_pages', 'read_page', 'read_node', 'list_blocks', 'describe_block', 'create_draft', 'edit_draft', 'create_page', 'publish_page', 'discard_draft']);
+const CONTENT_TOOL_NAMES = new Set([
+  'list_pages', 'read_page', 'read_node', 'list_blocks', 'describe_block', 'create_draft', 'edit_draft', 'save_draft', 'create_page', 'create_prefab',
+  'publish_page', 'discard_draft', 'share_preview', 'media_upload_url', 'upload_media_from_url',
+]);
 
 /** the host's own tools for the site, where it declares them — found out the first time they are needed */
 function hostTools(request: Request, only: ReadonlySet<string> | null): IMcpServer {

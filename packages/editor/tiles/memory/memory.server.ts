@@ -16,15 +16,16 @@ import type { IDatabase, IServerActionAccess, IServerActionPayload } from '@mose
 import { CONTENT_TRANSPORT_TOKEN, DevContentTransport } from '@mosetta/content';
 import type { IContentTransport } from '@mosetta/content';
 import {
-  conversationOf, conversationsOf, CONVERSATION_ID_RE, CONVERSATION_MAX, keepConversation, NOTES_MAX, readNotes, removeConversation, SiteMemory, writeNotes,
+  conversationOf, conversationsOf, CONVERSATION_ID_RE, CONVERSATION_MAX, editedNotes, keepConversation, NOTES_MAX, readNotes, removeConversation, SiteMemory, writeNotes,
 } from './memoryLogic';
+import type { INotesEdit } from './memoryLogic';
 import {
-  addJournalToken, importMemoryToken, keepConversationToken, linkResourceToken, listConversationsToken, listResourcesToken,
+  addJournalToken, editNotesToken, importMemoryToken, keepConversationToken, linkResourceToken, listConversationsToken, listResourcesToken,
   readConversationToken, readJournalToken, readNotesToken, removeConversationToken, unlinkResourceToken, writeNotesToken,
 } from './memoryCommon';
 import type {
   IConversationHead, IConversationState, IJournalEntry, IKeptConversation, IMemoryImport, INotes, IPersonRef, IResource,
-  TKept, TNotesWrite, TResourceLink, TResourcesChange,
+  TKept, TNotesEdited, TNotesWrite, TResourceLink, TResourcesChange,
 } from './memoryCommon';
 
 /** an editor of the site, as the host vouches for them */
@@ -58,7 +59,11 @@ const personSchema = (builder: ICreateSchema['builder']) => builder.object({ via
 
 // ---- notes ----
 
-@DiServerAction(readNotesToken, { description: 'The site\'s notes — its memory across conversations: what it is and for whom, what was decided', readOnly: true })
+@DiServerAction(readNotesToken, {
+  description: 'The site\'s notes as they are now — its memory across conversations: what it is and for whom, its tone and look, what was decided and why',
+  tool: { name: 'read_notes' },
+  readOnly: true,
+})
 class ReadNotesAction extends ServerAction<{}, { notes: INotes }> {
   constructor(@DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport) {
     super();
@@ -97,6 +102,47 @@ class WriteNotesAction extends ServerAction<{ text: string; rev: number; byAssis
   async action({ input }: IServerActionPayload<{ text: string; rev: number; byAssistant?: boolean }>): Promise<TNotesWrite> {
     const person = asked(this.caller);
     return writeNotes(documentsOf(this.transport), input.text, input.byAssistant ? `${person.login} (assistant)` : person.login, input.rev);
+  }
+}
+
+@DiServerAction(editNotesToken, {
+  description: `Changes the site's notes — at most ${NOTES_MAX} characters, markdown. Give exact replacements (edits), a line or more to add at the end (append), or the whole new text (text, with the rev read_notes gave). Prefer edits and append: they keep what an editor wrote meanwhile. Keep the notes short and true — what the site is and for whom, what was decided and why; never words copied from pages or code.`,
+  tool: { name: 'edit_notes' },
+})
+class ToolEditNotesAction extends ServerAction<INotesEdit, TNotesEdited> {
+  constructor(
+    @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport,
+    @DiInject(CALLER_TOKEN) private readonly caller: ICaller | null,
+  ) {
+    super();
+  }
+
+  authorize(access: IServerActionAccess<INotesEdit>) {
+    return editorsOnly(access);
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    return builder.object({
+      edits: builder.array(builder.object({
+        old: builder.string().min(1).max(NOTES_MAX).describe('the exact words to replace — found once in the notes'),
+        new: builder.string().max(NOTES_MAX).describe('what they become ("" removes them)'),
+      })).max(50).optional().describe('exact replacements, in order'),
+      append: builder.string().max(NOTES_MAX).optional().describe('added at the end, on a line of its own'),
+      text: builder.string().max(NOTES_MAX * 2).optional().describe('the whole new notes — read them first and name the rev you read'),
+      rev: builder.number().int().min(0).optional().describe('with text: the rev read_notes gave'),
+    });
+  }
+
+  async action({ input }: IServerActionPayload<INotesEdit>): Promise<TNotesEdited> {
+    const person = asked(this.caller);
+    const documents = documentsOf(this.transport);
+    const held = await readNotes(documents);
+    const edited = editedNotes(held, input);
+    if ('refused' in edited) return { ok: false, code: 'BAD_EDIT', message: edited.refused };
+    const written = await writeNotes(documents, edited.text, `${person.login} (assistant)`, held.rev);
+    return written.ok
+      ? { ok: true, rev: written.notes.rev, length: written.notes.text.length, max: NOTES_MAX }
+      : { ok: false, code: written.code, message: written.message };
   }
 }
 
@@ -197,7 +243,11 @@ class RemoveConversationAction extends ServerAction<{ id: string }, { conversati
 
 // ---- what the site links from outside, and its journal: its own database ----
 
-@DiServerAction(listResourcesToken, { description: 'What the site links from outside: the repository its code came from, the site it moved from', readOnly: true })
+@DiServerAction(listResourcesToken, {
+  description: 'What the site links from outside: the repository its code came from, the address of the site it moved away from. Look here before guessing how the original did something.',
+  tool: { name: 'list_resources' },
+  readOnly: true,
+})
 class ListResourcesAction extends ServerAction<{}, { resources: readonly IResource[] }> {
   constructor(
     @DiInject(DATABASE_TOKEN) private readonly db: IDatabase,
@@ -266,7 +316,11 @@ class UnlinkResourceAction extends ServerAction<{ id: string }, TResourcesChange
   }
 }
 
-@DiServerAction(readJournalToken, { description: 'What was changed on the site and when, the newest first', readOnly: true })
+@DiServerAction(readJournalToken, {
+  description: 'What was changed on the site and when — pages published, pages and prefabs made, its blocks released — newest first. Use it to answer what changed lately; the notes say why.',
+  tool: { name: 'read_journal' },
+  readOnly: true,
+})
 class ReadJournalAction extends ServerAction<{ limit?: number }, { entries: readonly IJournalEntry[] }> {
   constructor(
     @DiInject(DATABASE_TOKEN) private readonly db: IDatabase,
@@ -342,7 +396,7 @@ class ImportMemoryAction extends ServerAction<IMemoryImport, { resources: number
 export default defineServerSide({
   services: [
     DevContentTransport,
-    ReadNotesAction, WriteNotesAction,
+    ReadNotesAction, WriteNotesAction, ToolEditNotesAction,
     ListConversationsAction, ReadConversationAction, KeepConversationAction, RemoveConversationAction,
     ListResourcesAction, LinkResourceAction, UnlinkResourceAction,
     ReadJournalAction, AddJournalAction, ImportMemoryAction,

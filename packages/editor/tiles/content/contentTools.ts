@@ -9,20 +9,28 @@ import {
   ContentRepository,
   ContentSchemas,
   CONTENT_REPOSITORY_TOKEN,
+  CONTENT_TRANSPORT_TOKEN,
   ICatalogEntry,
   IBlueprintNodeDoc,
   IPageDoc,
+  isEndpointDoc,
+  projectNamespaceOf,
 } from '@mosetta/content';
-import type { ContentKind } from '@mosetta/content';
-import { applyEdits, branchOf, countBlocks, nodesOf, outlineOf } from '@mosetta/content/pageEdits';
+import type { ContentKind, IContentTransport } from '@mosetta/content';
+import { applyEdits, branchOf, countBlocks, fieldsOf, newBlocks, nodesOf, outlineOf, PageEditError, replacedPage } from '@mosetta/content/pageEdits';
 import { compareVersions } from '@mosetta/content/versions';
-import { PREFAB_CANVAS_PATTERN } from '@mosetta/content/units';
-import { DiInject, DiServerAction, ICreateSchema, REQUEST_TOKEN } from '@mosetta/server-action/server';
-import { ServerActionToken } from '@mosetta/server-action/core';
+import { CONFIG_PATH } from '@mosetta/content/paths';
+import { MEDIA_UPLOAD_PATH } from '@mosetta/content/media';
+import { PREFAB_CANVAS_PATTERN, prefabReference, unitOf } from '@mosetta/content/units';
+import { DATABASE_TOKEN, DiInject, DiServerAction, ICreateSchema, REQUEST_TOKEN } from '@mosetta/server-action/server';
+import type { IDatabase } from '@mosetta/server-action/server';
+import { CALLER_TOKEN, ServerActionToken } from '@mosetta/server-action/core';
+import type { ICaller } from '@mosetta/server-action/core';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
 import type { ZodType } from 'zod';
-import { CATALOG_TOKEN, CatalogService, ContentAction, editedFormOf, Publisher, PUBLISHER_TOKEN, storedFormOf } from './contentBase';
+import { CATALOG_TOKEN, CatalogService, ContentAction, editedFormOf, endpointIssues, pageReferences, Publisher, PUBLISHER_TOKEN, referenceIssues, storedFormOf } from './contentBase';
 import { homeFrameOf, PAGE_PRESET, startedPage } from './pagePreset';
+import { SiteMemory } from '../memory/memoryLogic';
 
 const token = <TIn extends {}, TOut>(actionName: string) => new ServerActionToken<TIn, TOut>({ actionName, serverModuleName: 'content' });
 
@@ -41,29 +49,58 @@ function contentOf(doc: object): IPageDoc {
 const PREVIEW_SHARE_PATH = '/__mosetta__/preview/share';
 
 /**
- * A link that shows a draft for a day to whoever opens it, made by the host as the caller (their
- * key, or their session) — the assistant gives it to the person; none where the host makes none.
+ * One of the HOST's doors for editors (a preview link, a place in the media store), asked as the
+ * caller — their key, or their session; a service's delegation where the site granted that door.
  */
-async function previewOf(request: Request, kind: ContentKind, name: string, draftId: string, pattern: unknown): Promise<{ preview?: string }> {
+async function hostDoor(request: Request, path: string, body: unknown): Promise<{ ok: boolean; status: number; said: Record<string, unknown> | null }> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   for (const header of ['authorization', 'cookie']) {
     const value = request.headers.get(header);
     if (value) headers[header] = value;
   }
+  const res = await fetch(new URL(path, request.url), { method: 'POST', headers, body: JSON.stringify(body) });
+  const said = await res.json().catch(() => null) as Record<string, unknown> | null;
+  return { ok: res.ok, status: res.status, said };
+}
+
+/** what a host's door said when it refused, in a line */
+const doorRefusal = (status: number, said: Record<string, unknown> | null): string => {
+  const error = said?.error as { code?: unknown; message?: unknown } | undefined;
+  return `the host answered ${status}${typeof error?.message === 'string' ? `: ${error.message}` : typeof error?.code === 'string' ? `: ${error.code}` : ''}`;
+};
+
+const previewTokenOf = (kind: ContentKind, name: string, draft: string): string => (kind === 'prefabs' ? `prefab.${name}.${draft}` : `${name}.${draft}`);
+const previewPathOf = (kind: ContentKind, pattern: unknown): string => (kind === 'prefabs' ? PREFAB_CANVAS_PATTERN : typeof pattern === 'string' ? pattern : '/');
+
+/**
+ * A link that shows a draft for a day to whoever opens it, made by the host as the caller (their
+ * key, or their session) — the assistant gives it to the person; none where the host makes none.
+ */
+async function previewOf(request: Request, kind: ContentKind, name: string, draftId: string, pattern: unknown): Promise<{ preview?: string }> {
   try {
-    const res = await fetch(new URL(PREVIEW_SHARE_PATH, request.url), {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        previewToken: kind === 'prefabs' ? `prefab.${name}.${draftId}` : `${name}.${draftId}`,
-        path: kind === 'prefabs' ? PREFAB_CANVAS_PATTERN : typeof pattern === 'string' ? pattern : '/',
-        hours: 24,
-      }),
-    });
-    const { url } = res.ok ? await res.json() as { url?: unknown } : {};
-    return typeof url === 'string' ? { preview: url } : {};
+    const { ok, said } = await hostDoor(request, PREVIEW_SHARE_PATH, { previewToken: previewTokenOf(kind, name, draftId), path: previewPathOf(kind, pattern), hours: 24 });
+    return ok && typeof said?.url === 'string' ? { preview: said.url } : {};
   } catch {
     return {};
+  }
+}
+
+/** an editor of the site, as the host vouches for them */
+const personOf = (caller: ICaller | null): { via: string; login: string } | null => (
+  typeof caller?.via === 'string' && typeof caller.login === 'string' && caller.login ? { via: caller.via, login: caller.login } : null);
+
+/**
+ * What a tool changed, written down in the site's journal as the person, by an assistant (tools are
+ * an assistant's hands) — a journal that cannot be written never fails the change.
+ */
+async function journaled(db: IDatabase, transport: IContentTransport, caller: ICaller | null, action: string, summary: string): Promise<void> {
+  const by = personOf(caller);
+  if (!by) return;
+  try {
+    const documents = { read: (path: string) => transport.read(path), write: (path: string, json: unknown) => transport.write(path, json), delete: (path: string) => transport.delete(path) };
+    await new SiteMemory(db, documents).write({ at: new Date().toISOString(), by, source: 'assistant', action, summary: summary.slice(0, 500) });
+  } catch (e) {
+    console.error('content tools: a change was not written down in the journal', e);
   }
 }
 
@@ -251,6 +288,32 @@ class ToolDescribeBlock extends ContentAction<{ reference: string }, TArgs> {
   }
 }
 
+/** the editor's own palette — its roots are the generic ones */
+const EDITOR_PALETTE = 'mosetta-editor';
+
+/** the root a new page or prefab takes: its home page's, else the site's own kind of root before the editor's */
+async function pageRootOf(content: ContentRepository, catalog: CatalogService): Promise<string> {
+  try {
+    return editedFormOf('pages', (await content.load<object>('pages', 'home')).doc).reference;
+  } catch {
+    const roots = latestBy((await catalog.entries()).filter((c) => (c as { isRoot?: boolean }).isRoot), (c) => `${c.reference.namespace}/${c.reference.name}`, (c) => c.reference.version);
+    const root = roots.find((c) => c.reference.namespace !== EDITOR_PALETTE) ?? roots[0];
+    if (!root) throw new ContentError('NOT_FOUND', 'the site has no page root to start from — name one (list_blocks: roots)');
+    return root.id;
+  }
+}
+
+
+/** a prefab placed inside a tree — a prefab holds no other prefab */
+function firstPrefabIn(node: IBlueprintNodeDoc): IBlueprintNodeDoc | null {
+  for (const child of node.children ?? []) {
+    if (unitOf(child.reference)) return child;
+    const inner = firstPrefabIn(child);
+    if (inner) return inner;
+  }
+  return null;
+}
+
 // ---- changing ----
 
 /** what a write left wrong in the blocks' settings that was not wrong before it */
@@ -356,6 +419,9 @@ class ToolCreatePage extends ContentAction<TCreatePageArgs, TArgs> {
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
     @DiInject(REQUEST_TOKEN) private readonly request: Request,
+    @DiInject(DATABASE_TOKEN) private readonly db: IDatabase,
+    @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport,
+    @DiInject(CALLER_TOKEN) private readonly caller: ICaller | null,
   ) {
     super();
   }
@@ -371,17 +437,6 @@ class ToolCreatePage extends ContentAction<TCreatePageArgs, TArgs> {
     }) as unknown as ZodType<TCreatePageArgs>;
   }
 
-  /** the root a new page takes: the one named, else the home page's, else the catalog's first */
-  private async rootOf(named?: string): Promise<string> {
-    if (named) return named;
-    try {
-      return editedFormOf('pages', (await this.content.load<object>('pages', 'home')).doc).reference;
-    } catch {
-      const roots = (await this.catalog.entries()).filter((c) => (c as { isRoot?: boolean }).isRoot);
-      if (!roots[0]) throw new ContentError('NOT_FOUND', 'the site has no page root to start from — name one (list_blocks: roots)');
-      return roots[0].id;
-    }
-  }
 
   /** what a new page of this site starts with: its preset, else its home page's frame */
   private async startOf(): Promise<IBlueprintNodeDoc[] | null> {
@@ -405,13 +460,14 @@ class ToolCreatePage extends ContentAction<TCreatePageArgs, TArgs> {
     const placed = start ? startedPage(start, blocks) : null;
     const page: IPageDoc = {
       id: name,
-      reference: await this.rootOf(root),
+      reference: root ?? await pageRootOf(this.content, this.catalog),
       pattern: route,
       ssr: true,
       ...(title || description ? { meta: { ...(title ? { title } : {}), ...(description ? { description } : {}) } } : {}),
       children: placed?.started ? placed.children : blocks,
     };
     const draftId = await this.content.create('pages', name, page);
+    await journaled(this.db, this.transport, this.caller, 'create_page', `made the page ${route} (a draft)`);
     return { name, draftId, seq: 1, ...await previewOf(this.request, 'pages', name, draftId, page.pattern), outline: outlineOf(page), ...await newSettingsIssues(this.catalog, null, page) };
   }
 }
@@ -425,7 +481,12 @@ const publishToken = token<TPublishArgs, unknown>('toolPublishPage');
   tool: { name: 'publish_page' },
 })
 class ToolPublishPage extends ContentAction<TPublishArgs, TArgs> {
-  constructor(@DiInject(PUBLISHER_TOKEN) private readonly publisher: Publisher) {
+  constructor(
+    @DiInject(PUBLISHER_TOKEN) private readonly publisher: Publisher,
+    @DiInject(DATABASE_TOKEN) private readonly db: IDatabase,
+    @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport,
+    @DiInject(CALLER_TOKEN) private readonly caller: ICaller | null,
+  ) {
     super();
   }
 
@@ -439,7 +500,9 @@ class ToolPublishPage extends ContentAction<TPublishArgs, TArgs> {
   }
 
   protected async run(input: TPublishArgs) {
-    return { name: input.name, live: await this.publisher.publish(this.schemas, input) };
+    const live = await this.publisher.publish(this.schemas, input);
+    await journaled(this.db, this.transport, this.caller, 'publish_page', `published the ${input.kind === 'prefabs' ? 'prefab' : 'page'} ${input.name}${input.title ? ` — "${input.title}"` : ''}`);
+    return { name: input.name, live };
   }
 }
 
@@ -470,6 +533,257 @@ class ToolDiscardDraft extends ContentAction<TDiscardArgs, TArgs> {
   }
 }
 
+type TSaveArgs = { name: string; draftId: string; seq: number; page: TArgs } & TKindArg;
+
+const saveToken = token<TSaveArgs, unknown>('toolSaveDraft');
+
+@DiServerAction(saveToken, {
+  description: 'Replaces a draft\'s page with the one given — the whole tree, route and meta — as one step of its history. For a new layout of a small page; to change a part of a page use edit_draft. `seq` is the one last read; the save is refused when somebody saved after it. Unknown references come back as warnings — publishing refuses them.',
+  tool: { name: 'save_draft' },
+})
+class ToolSaveDraft extends ContentAction<TSaveArgs, TArgs> {
+  constructor(
+    @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
+    @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
+    @DiInject(REQUEST_TOKEN) private readonly request: Request,
+  ) {
+    super();
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
+    return builder.object({
+      name: s.entityName.describe('the page'),
+      draftId: s.draftId.describe('the draft'),
+      seq: builder.number().int().positive().describe('the seq read with the draft'),
+      page: builder.record(builder.string(), builder.unknown()).describe('the page: {id, reference, pattern, meta?, settings?, children}'),
+      kind: s.contentKind.optional().describe(KIND_WORDS),
+    }) as unknown as ZodType<TSaveArgs>;
+  }
+
+  protected async run({ name, draftId, seq, page: given, kind = 'pages' }: TSaveArgs) {
+    const shape = (kind === 'prefabs' ? this.schemas.prefabDoc : this.schemas.pageDoc).safeParse(contentOf(given));
+    if (!shape.success) throw new PageEditError(`page: ${shape.error.issues.slice(0, 5).map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ')}`);
+    const { doc } = await this.content.loadDraft<object>(kind, name, draftId);
+    const stored = editedFormOf(kind, doc) as IPageDoc & { seq?: number; createdAt?: unknown; title?: unknown; baseRev?: unknown };
+    const at = stored.seq ?? 1;
+    if (at !== seq) throw new ContentError('CONFLICT', `the draft is at seq ${at} — somebody saved after seq ${seq}; read it again`);
+    // the working fields stay the draft's own, and the replacement is a step of its history — the
+    // workbench's Undo brings back the page the person had
+    const next = {
+      ...contentOf(given),
+      ...(stored.createdAt !== undefined ? { createdAt: stored.createdAt } : {}),
+      ...(stored.title !== undefined ? { title: stored.title } : {}),
+      ...(stored.baseRev !== undefined ? { baseRev: stored.baseRev } : {}),
+    };
+    const page = { ...replacedPage(stored, next), seq: seq + 1 } as IPageDoc;
+    const warnings = kind === 'pages' && isEndpointDoc(page) ? endpointIssues(page) : referenceIssues(pageReferences(page), await this.catalog.knownReferences(), kind, name);
+    await this.content.saveDraft(kind, name, draftId, storedFormOf(kind, page));
+    return {
+      name, draftId, seq: seq + 1,
+      ...await previewOf(this.request, kind, name, draftId, page.pattern),
+      ...(warnings.length ? { warnings } : {}),
+      ...await newSettingsIssues(this.catalog, stored, page),
+    };
+  }
+}
+
+type TPrefabArgs = { name: string; children: TArgs[]; fields?: TArgs[] };
+
+const prefabToken = token<TPrefabArgs, unknown>('toolCreatePrefab');
+
+@DiServerAction(prefabToken, {
+  description: 'A new prefab of the site — blocks kept in one place and placed on many pages (a header, a footer, a contact card, a call to action) — as its first draft. It is placed once published (publish_page, kind "prefabs"). A placement shows the prefab as it is now: changing the prefab changes every page that places it. Its OPEN FIELDS are what each placement sets for itself (a title, a link, a picture): a block of the prefab by the id you gave it and one of its settings. An `outlet` block in it makes it a frame: a placement\'s own blocks go there. A prefab holds no other prefab.',
+  tool: { name: 'create_prefab' },
+})
+class ToolCreatePrefab extends ContentAction<TPrefabArgs, TArgs> {
+  constructor(
+    @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
+    @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
+    @DiInject(REQUEST_TOKEN) private readonly request: Request,
+    @DiInject(DATABASE_TOKEN) private readonly db: IDatabase,
+    @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport,
+    @DiInject(CALLER_TOKEN) private readonly caller: ICaller | null,
+  ) {
+    super();
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
+    return builder.object({
+      name: s.entityName.describe('the prefab\'s name: lowerCamel letters and digits, unique among the site\'s prefabs'),
+      children: builder.array(builder.record(builder.string(), builder.unknown())).max(200).describe('the prefab\'s blocks: [{reference, id?, settings?, slot?, children?}]; give ids to the blocks its open fields name'),
+      fields: builder.array(builder.record(builder.string(), builder.unknown())).max(50).optional().describe('its open fields: [{node: a block\'s id in the prefab, setting: one of its settings, label?}] (none: every placement is the same)'),
+    }) as unknown as ZodType<TPrefabArgs>;
+  }
+
+  protected async run({ name, children, fields }: TPrefabArgs) {
+    const holder: IPageDoc = { id: name, reference: await pageRootOf(this.content, this.catalog), pattern: PREFAB_CANVAS_PATTERN, children: [] };
+    const tree: IPageDoc = { ...holder, children: newBlocks(children, holder, 'children') };
+    // placed one level deep: a prefab inside a prefab would never be expanded (the page preset is
+    // copied into pages, not placed — its prefabs become the page's)
+    const nested = name === PAGE_PRESET ? null : firstPrefabIn(tree);
+    if (nested) throw new PageEditError(`children: ${nested.id} is a prefab — a prefab holds no other prefab; put its blocks in, or place both on the page`);
+    const open = fields === undefined ? [] : fieldsOf(fields, tree, 'fields');
+    const prefab: IPageDoc = open.length ? { ...tree, fields: open } : tree;
+    const draftId = await this.content.create('prefabs', name, storedFormOf('prefabs', prefab), 'unit');
+    const namespace = projectNamespaceOf(await this.transport.read(CONFIG_PATH).catch(() => null));
+    const reference = namespace ? prefabReference(namespace, name) : null;
+    await journaled(this.db, this.transport, this.caller, 'create_prefab', `made the prefab ${name} (a draft)`);
+    return {
+      name,
+      draftId,
+      seq: 1,
+      ...(reference ? {
+        reference,
+        placing: `once published: insert {"reference":"${reference}"${open.length ? ',"settings":{"fields":{"<block id>":{"<setting>":value}}}' : ''}} on a page draft`,
+      } : {}),
+      ...await previewOf(this.request, 'prefabs', name, draftId, PREFAB_CANVAS_PATTERN),
+      outline: outlineOf(prefab),
+      ...await newSettingsIssues(this.catalog, null, prefab),
+    };
+  }
+}
+
+type TShareArgs = { name: string; draftId?: string; rev?: number; hours?: number; override?: string } & TKindArg;
+
+const shareToken = token<TShareArgs, unknown>('toolSharePreview');
+
+/** how long a shared preview works at most: a week */
+const SHARE_HOURS_MAX = 168;
+
+@DiServerAction(shareToken, {
+  description: 'A link that shows a draft (or a published revision) to whoever opens it — read only, no sign-in, no account — until it expires: a day unless asked, a week at most. For showing work to somebody who does not edit the site. Every draft the tools hand out already comes with a day-long one. With `override`, the link shows some blocks taken from a draft build of the site\'s palette — on every page of the site the person opens from it.',
+  tool: { name: 'share_preview' },
+  readOnly: true,
+})
+class ToolSharePreview extends ContentAction<TShareArgs, TArgs> {
+  constructor(
+    @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
+    @DiInject(REQUEST_TOKEN) private readonly request: Request,
+  ) {
+    super();
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
+    return builder.object({
+      name: s.entityName.describe('the page'),
+      draftId: s.draftId.optional().describe('the draft to show'),
+      rev: s.revision.optional().describe('a published revision to show instead'),
+      hours: builder.number().int().min(1).max(SHARE_HOURS_MAX).optional().describe('how long the link works (default 24)'),
+      kind: s.contentKind.optional().describe(KIND_WORDS),
+      override: builder.string().max(1000).optional().describe('blocks taken from drafts of the site\'s palette: `<palette>.<block>:<draft>`, comma-separated, or a whole draft `<palette>:<draft>`'),
+    }) as unknown as ZodType<TShareArgs>;
+  }
+
+  protected async run({ name, draftId, rev, hours = 24, kind = 'pages', override }: TShareArgs) {
+    const { page, about } = await documentOf(this.content, kind, name, draftId, rev);
+    const shown = draftId ?? `r${String((about as { rev?: number }).rev)}`;
+    const { ok, status, said } = await hostDoor(this.request, PREVIEW_SHARE_PATH, {
+      previewToken: previewTokenOf(kind, name, shown), path: previewPathOf(kind, page.pattern), hours, ...(override ? { previewOverride: override } : {}),
+    });
+    if (!ok || typeof said?.url !== 'string') throw new PageEditError(`no preview link: ${doorRefusal(status, said)}`);
+    return { name, ...(draftId ? { draftId } : { rev: (about as { rev?: number }).rev }), url: said.url, ...(typeof said.expiresAt === 'string' ? { expiresAt: said.expiresAt } : {}) };
+  }
+}
+
+type TPlaceArgs = { name: string; type: string; size: number };
+
+const placeToken = token<TPlaceArgs, unknown>('toolMediaUploadUrl');
+
+@DiServerAction(placeToken, {
+  description: 'An address to PUT one image or video to, straight into the site\'s media store (png, jpeg, gif, webp, avif up to 20 MB; mp4, webm up to 100 MB; no SVG). PUT the bytes with exactly the headers given, within 15 minutes (e.g. curl -X PUT -H … --data-binary @file); then `url` is the file\'s public address for a block\'s settings.',
+  tool: { name: 'media_upload_url' },
+})
+class ToolMediaUploadUrl extends ContentAction<TPlaceArgs, TArgs> {
+  constructor(@DiInject(REQUEST_TOKEN) private readonly request: Request) {
+    super();
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder']) {
+    return builder.object({
+      name: builder.string().min(1).max(200).describe('the file name'),
+      type: builder.string().regex(/^[a-z]+\/[a-z0-9.+-]+$/).describe('its media type, e.g. image/png'),
+      size: builder.number().int().positive().describe('its size in bytes'),
+    });
+  }
+
+  protected async run(input: TPlaceArgs) {
+    const { ok, status, said } = await hostDoor(this.request, MEDIA_UPLOAD_PATH, input);
+    if (!ok || !said) throw new ContentError('MEDIA', `no place for the file: ${doorRefusal(status, said)}`);
+    return said;
+  }
+}
+
+type TCopyArgs = { source: string; name?: string };
+
+const copyToken = token<TCopyArgs, unknown>('toolUploadMediaFromUrl');
+
+/** the most an image copied in from an address may weigh */
+const COPIED_MEDIA_MAX = 20 * 1024 * 1024;
+
+/** a fetched body, refused past `max` bytes — a file that names no length cannot fill the isolate's memory */
+async function bytesUpTo(res: Response, max: number): Promise<ArrayBuffer> {
+  const reader = res.body?.getReader();
+  if (!reader) return new ArrayBuffer(0);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      throw new ContentError('TOO_LARGE', 'the file is more than 20 MB; use media_upload_url');
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return bytes.buffer;
+}
+
+@DiServerAction(copyToken, {
+  description: 'Copies an image from a public address into the site\'s media store (png, jpeg, gif, webp, avif up to 20 MB) and gives its public address for a block\'s settings.',
+  tool: { name: 'upload_media_from_url' },
+})
+class ToolUploadMediaFromUrl extends ContentAction<TCopyArgs, TArgs> {
+  constructor(@DiInject(REQUEST_TOKEN) private readonly request: Request) {
+    super();
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder']) {
+    return builder.object({
+      source: builder.string().regex(/^https?:\/\/\S+$/).max(2048).describe('the image\'s http(s) address'),
+      name: builder.string().min(1).max(200).optional().describe('the file name to keep (default: from the address)'),
+    });
+  }
+
+  protected async run({ source, name }: TCopyArgs) {
+    const fetched = await fetch(source, { redirect: 'follow' });
+    if (!fetched.ok) {
+      await fetched.body?.cancel();
+      throw new ContentError('MEDIA', `${source} answered ${fetched.status}`);
+    }
+    if (Number(fetched.headers.get('content-length') ?? '0') > COPIED_MEDIA_MAX) {
+      await fetched.body?.cancel();
+      throw new ContentError('TOO_LARGE', 'the file is more than 20 MB; use media_upload_url');
+    }
+    const bytes = await bytesUpTo(fetched, COPIED_MEDIA_MAX);
+    const type = (fetched.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+    const kept = name ?? (decodeURIComponent(new URL(source).pathname.split('/').pop() || '') || 'image');
+    const { ok, status, said } = await hostDoor(this.request, MEDIA_UPLOAD_PATH, { name: kept.slice(0, 200), type, size: bytes.byteLength });
+    const place = said as { upload?: { method?: string; url?: string; headers?: Record<string, string> }; url?: string } | null;
+    if (!ok || !place?.upload?.url || typeof place.url !== 'string') throw new ContentError('MEDIA', `no place for the file: ${doorRefusal(status, said)}`);
+    const put = await fetch(place.upload.url, { method: place.upload.method ?? 'PUT', headers: place.upload.headers ?? {}, body: bytes });
+    await put.body?.cancel();
+    if (!put.ok) throw new ContentError('MEDIA', `the media store refused the file: ${put.status}`);
+    return { url: place.url, type, size: bytes.byteLength };
+  }
+}
+
 /** the module's tools — what a site's MCP address offers of its content */
 export const CONTENT_TOOLS = [
   ToolListPages,
@@ -482,4 +796,9 @@ export const CONTENT_TOOLS = [
   ToolCreatePage,
   ToolPublishPage,
   ToolDiscardDraft,
+  ToolSaveDraft,
+  ToolCreatePrefab,
+  ToolSharePreview,
+  ToolMediaUploadUrl,
+  ToolUploadMediaFromUrl,
 ];

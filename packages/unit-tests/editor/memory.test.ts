@@ -4,7 +4,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  conversationOf, conversationsOf, CONVERSATIONS_KEPT, keepConversation, NOTES_MAX, readNotes, removeConversation, RESOURCES_SEED_KEY, SiteMemory, writeNotes,
+  conversationOf, conversationsOf, CONVERSATIONS_KEPT, editedNotes, keepConversation, NOTES_MAX, readNotes, removeConversation, RESOURCES_SEED_KEY, SiteMemory, writeNotes,
 } from '../../editor/tiles/memory/memoryLogic';
 import type { IMemoryDatabase, IMemoryDocuments } from '../../editor/tiles/memory/memoryLogic';
 import { RESOURCES_SEED_KEY as CABINET_SEED_KEY } from '../../../apps/cabinet/tiles/start/moveInLogic';
@@ -62,6 +62,25 @@ describe('a site\'s notes, as the editor keeps them', () => {
     const stale = await writeNotes(port, 'mine', 'helper', 0);
     expect(stale).toMatchObject({ ok: false, code: 'CONFLICT', notes: { rev: 1, by: 'Octocat' } });
     expect(await writeNotes(port, 'x'.repeat(NOTES_MAX + 1), 'Octocat', 1)).toMatchObject({ ok: false, code: 'TOO_LONG' });
+  });
+});
+
+describe('the notes as an assistant edits them', () => {
+  const held = { text: 'A shop of stickers.\nTone: warm.', rev: 3, at: null, by: null };
+
+  it('exact replacements, a line added, or the whole text by the revision read', () => {
+    expect(editedNotes(held, { edits: [{ old: 'warm', new: 'warm, short' }], append: 'Ships to the EU.' }))
+      .toEqual({ text: 'A shop of stickers.\nTone: warm, short.\nShips to the EU.' });
+    expect(editedNotes({ ...held, text: '' }, { append: 'First line.' })).toEqual({ text: 'First line.' });
+    expect(editedNotes(held, { text: 'All new.', rev: 3 })).toEqual({ text: 'All new.' });
+  });
+
+  it('refuses what it cannot do exactly, in words the assistant acts on', () => {
+    expect(editedNotes(held, {})).toEqual({ refused: 'give edits, append or text' });
+    expect(editedNotes(held, { text: 'x', append: 'y' })).toMatchObject({ refused: expect.stringContaining('give it alone') });
+    expect(editedNotes(held, { text: 'x', rev: 2 })).toMatchObject({ refused: expect.stringContaining('changed since rev 2 (now 3)') });
+    expect(editedNotes(held, { edits: [{ old: 'blue', new: 'red' }] })).toMatchObject({ refused: expect.stringContaining('not in the notes') });
+    expect(editedNotes({ ...held, text: 'a a' }, { edits: [{ old: 'a', new: 'b' }] })).toMatchObject({ refused: expect.stringContaining('more than once') });
   });
 });
 

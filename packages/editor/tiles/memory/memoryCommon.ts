@@ -27,6 +27,10 @@ export type TNotesWrite
   = | { readonly ok: true; readonly notes: INotes }
   | { readonly ok: false; readonly code: 'CONFLICT' | 'TOO_LONG' | 'NOT_WRITTEN'; readonly message: string; readonly notes: INotes };
 
+export type TNotesEdited
+  = | { readonly ok: true; readonly rev: number; readonly length: number; readonly max: number }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
 export interface IConversationHead {
   readonly id: string;
   readonly title: string;
@@ -90,6 +94,8 @@ export interface IMemoryImport {
 }
 
 export const readNotesToken = new ServerActionToken<{}, { notes: INotes }>({ actionName: 'readNotes', serverModuleName: MEMORY, tags: ['notes'] });
+/** the notes changed by an assistant's edit (memoryLogic.ts: editedNotes) — a tool of the site */
+export const editNotesToken = new ServerActionToken<{ edits?: { old: string; new: string }[]; append?: string; text?: string; rev?: number }, TNotesEdited>({ actionName: 'toolEditNotes', serverModuleName: MEMORY, invalidates: ['notes'] });
 export const writeNotesToken = new ServerActionToken<{ text: string; rev: number; byAssistant?: boolean }, TNotesWrite>({ actionName: 'writeNotes', serverModuleName: MEMORY, invalidates: ['notes'] });
 
 export const listConversationsToken = new ServerActionToken<{}, { conversations: readonly IConversationHead[] }>({ actionName: 'listConversations', serverModuleName: MEMORY });

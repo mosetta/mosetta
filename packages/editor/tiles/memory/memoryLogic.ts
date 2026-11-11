@@ -55,6 +55,37 @@ export async function writeNotes(documents: IMemoryDocuments, text: string, by: 
   return { ok: true, notes };
 }
 
+/** what an assistant asks of the notes: exact replacements, a line or more added, or the whole new text by the revision read */
+export interface INotesEdit {
+  readonly edits?: readonly { readonly old: string; readonly new: string }[];
+  readonly append?: string;
+  readonly text?: string;
+  readonly rev?: number;
+}
+
+/**
+ * The notes as an assistant's edit leaves them, from the notes as they are — or why not, in words
+ * the assistant can act on. Replacements and additions keep what an editor wrote meanwhile.
+ */
+export function editedNotes(held: INotes, asked: INotesEdit): { text: string } | { refused: string } {
+  const edits = asked.edits ?? [];
+  const append = asked.append?.trim() ?? '';
+  const whole = asked.text ?? null;
+  if (whole === null && !edits.length && !append) return { refused: 'give edits, append or text' };
+  if (whole !== null && (edits.length || append)) return { refused: 'text replaces the whole notes: give it alone' };
+  if (whole !== null && asked.rev !== undefined && asked.rev !== held.rev) return { refused: `the notes changed since rev ${asked.rev} (now ${held.rev}) — read them again` };
+  let text = whole ?? held.text;
+  for (const [i, edit] of edits.entries()) {
+    if (!edit.old) return { refused: `edits[${i}]: old and new words` };
+    const at = text.indexOf(edit.old);
+    if (at < 0) return { refused: `edits[${i}]: these words are not in the notes — read them again` };
+    if (text.indexOf(edit.old, at + 1) >= 0) return { refused: `edits[${i}]: these words are in the notes more than once — give more of them` };
+    text = text.slice(0, at) + edit.new + text.slice(at + edit.old.length);
+  }
+  if (append) text = text.trim() ? `${text.trimEnd()}\n${append}` : append;
+  return { text };
+}
+
 // ---- conversations: each person's own, in a folder of theirs ----
 
 /** how many a person keeps on a site — the oldest go */
