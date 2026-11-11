@@ -9,7 +9,7 @@ import { ACTION_ROUTE_PREFIX, actionLineInstruction, CACHE_KEY_PARAM, pageCaller
 // the header a host names a project's disconnected distributions in (ADR-0059) — read per request
 export { DISABLED_DISTRIBUTIONS_HEADER } from './siteComposition';
 import type { IBlueprintManifest } from '@mosetta/content/roots';
-import { BLOCK_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, encodeBlock, encodeEndpoint, ENDPOINT_HEADER, IDENTITY_HEADER, serverActionRoute } from '@mosetta/server-action/core';
+import { BLOCK_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, encodeBlock, encodeEndpoint, ENDPOINT_HEADER, IDENTITY_HEADER, serverActionRoute, SITE_HEADER } from '@mosetta/server-action/core';
 import type { IBlock } from '@mosetta/server-action/core';
 import { actionCallOf, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf } from './siteEndpoints';
 import { BlockReader } from './blockReader';
@@ -343,8 +343,9 @@ export class FactoryGate {
       if (endpointWord) headers.set(ENDPOINT_HEADER, endpointWord);
       // a GET's query made the action's input: it is JSON now
       if (call?.body) headers.set('content-type', 'application/json');
-      // a page's render never learns the person's roles (pageCallerWord)
+      // a page's render never learns the person's roles (pageCallerWord), nor holds a key of theirs
       if (isSiteIsolate(iso)) {
+        headers.delete(SITE_HEADER);
         const who = pageCallerWord(headers.get(IDENTITY_HEADER));
         if (who) headers.set(IDENTITY_HEADER, who);
         else headers.delete(IDENTITY_HEADER);

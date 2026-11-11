@@ -7,6 +7,7 @@
 // the name the assistant shows it by, what the assistant is told, whether it lets in callers nobody
 // signed in for, and which of the tools it serves (none named — all of them).
 import { hostCapabilitiesOf, PROJECT_INFO_PATH } from '@mosetta/content/host';
+import { siteOfRequest } from '@mosetta/server-action/core';
 import { DiServerEndpoint, defineServerSide, ServerEndpoint } from '@mosetta/server-action/server';
 import type { IServerEndpointCall } from '@mosetta/server-action/server';
 import { HOST_TOOL_PREFIX, joinedMcpServers, remoteMcpTools, serveMcp, signInFirst, siteActionTools, textResult } from '@mosetta/server-action/mcp';
@@ -41,7 +42,7 @@ function hostTools(request: Request, only: ReadonlySet<string> | null): IMcpServ
   const server = (): Promise<IMcpServer | null> => (found ??= fetch(`${origin}${PROJECT_INFO_PATH}`, { headers: { accept: 'application/json' } })
     .then(async (res) => {
       const path = res.ok ? hostCapabilitiesOf(((await res.json()) as { capabilities?: unknown }).capabilities).tools : undefined;
-      return path ? remoteMcpTools(`${origin}${path}`, { name: 'host', authorization: request.headers.get('authorization'), only }) : null;
+      return path ? remoteMcpTools(`${origin}${path}`, { name: 'host', authorization: siteOfRequest(request).authorization ?? request.headers.get('authorization'), only }) : null;
     })
     .catch(() => null));
   return {

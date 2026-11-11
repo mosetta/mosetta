@@ -40,7 +40,7 @@
 //
 // A handler that wants other tools (its own code, another service) gives `serveMcp` a server of its
 // own. Nothing here is the runner's: a site's MCP is a handler like any other.
-import { serverActionRoute } from '../core/core';
+import { serverActionRoute, siteOfRequest } from '../core/core';
 import type { IDescribedAction, IDescribedHandler } from '../core/core';
 
 /** the protocol revisions spoken here, newest first — a client asking for another gets the newest */
@@ -280,9 +280,12 @@ export interface ISiteToolsOptions {
  * it would answer the person whose key it is.
  */
 export function siteActionTools(request: Request, options: ISiteToolsOptions): IMcpServer {
-  const origin = new URL(request.url).origin;
   const doFetch = options.fetch ?? fetch.bind(globalThis);
-  const authorization = request.headers.get('authorization');
+  // the site the call works for, as the host said it — the request's own where it said none; the
+  // caller's key there as the host gave it, else the key the request came with (a program's)
+  const site = siteOfRequest(request, doFetch);
+  const origin = site.origin;
+  const authorization = site.authorization ?? request.headers.get('authorization');
   const headers = (extra: Record<string, string> = {}): Record<string, string> => ({ ...(authorization ? { authorization } : {}), ...extra });
   let listed: Promise<ISiteTool[]> | null = null;
   const tools = (): Promise<ISiteTool[]> => (listed ??= (async () => {

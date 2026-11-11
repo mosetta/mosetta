@@ -146,6 +146,68 @@ export function parseBlock(header: string | null | undefined): IBlock | null {
   }
 }
 
+/**
+ * @topic The site a call works for
+ *
+ * An action often works on a site through that site's own actions — an assistant reads pages and
+ * edits drafts by calling them, as the person who asked. The host says which site that is and how to
+ * call it: `SITE_TOKEN` (server side) gives `{ origin, authorization, fetch }` — the site's origin, a
+ * short key good there for the person who called (null: nobody was vouched for) and a `fetch` that
+ * carries it. For an action of the site's own palette, it is the site itself and the caller's key
+ * to it. An action never builds such a key and never reads one from its input: only the host says it.
+ */
+
+// THE SITE A CALL WORKS FOR, in the host's word (set by the host only, stripped from every incoming
+// request): the site's origin, and a key there for the person the host vouched for — `msa_…`, short,
+// good on that site only. Absent: the request's own site, and no key.
+export const SITE_HEADER = 'x-mosetta-site';
+
+/** the host's word on the site a call works for */
+export interface ISiteWord {
+  readonly origin: string;
+  /** a key there for the caller (`msa_…`, without `Bearer`) — null: nobody was vouched for */
+  readonly key: string | null;
+}
+
+export const encodeSite = (site: ISiteWord): string => toBase64Url(JSON.stringify(site));
+
+/** the header's site, or null: absent or not one */
+export function parseSite(header: string | null | undefined): ISiteWord | null {
+  if (!header) return null;
+  try {
+    const raw = JSON.parse(fromBase64Url(header)) as Partial<ISiteWord> | null;
+    if (!raw || typeof raw.origin !== 'string' || !/^https?:\/\/[^/]+$/.test(raw.origin)) return null;
+    return { origin: raw.origin, key: typeof raw.key === 'string' && raw.key ? raw.key : null };
+  } catch {
+    return null;
+  }
+}
+
+/** the site a call works for, to call as the caller */
+export interface ISiteOfCall {
+  readonly origin: string;
+  /** `Bearer <key>` — the caller's key there; null: nobody was vouched for */
+  readonly authorization: string | null;
+  /** a request to the site (a path, or a whole address on it) as the caller */
+  fetch(path: string, init?: RequestInit): Promise<Response>;
+}
+
+/** the site the request works for, as the host said it — else the request's own, with no key */
+export function siteOfRequest(request: Request, doFetch: typeof fetch = fetch.bind(globalThis)): ISiteOfCall {
+  const word = parseSite(request.headers.get(SITE_HEADER));
+  const origin = word?.origin ?? new URL(request.url).origin;
+  const authorization = word?.key ? `Bearer ${word.key}` : null;
+  return {
+    origin,
+    authorization,
+    fetch(path, init = {}) {
+      const headers = new Headers(init.headers);
+      if (authorization && !headers.has('authorization')) headers.set('authorization', authorization);
+      return doFetch(new URL(path, origin).toString(), { ...init, headers });
+    },
+  };
+}
+
 // ---- the site's ADDRESSES --------------------------------------------------------------------
 //
 // An ADDRESS is a route of the site its editors point at a module's HANDLER — `/hooks/stripe` at

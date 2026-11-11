@@ -131,6 +131,7 @@ import {
   parseCaller,
   parseEndpoint,
   ServerActionStreamToken,
+  siteOfRequest,
   ServerActionToken,
   ServerSerializer,
   STREAM_BEAT_FRAME,
@@ -139,7 +140,7 @@ import {
   streamErrorFrame,
   streamEventFrame,
 } from '../core/core';
-import type { IBlock, ICaller, IDescribedAction, IDescribedHandler, IEndpointCall, IModuleDescription } from '../core/core';
+import type { IBlock, ICaller, IDescribedAction, IDescribedHandler, IEndpointCall, IModuleDescription, ISiteOfCall } from '../core/core';
 import { jsonSchemaOf } from './jsonSchema';
 import { DATABASE_TOKEN, databaseOf } from './database';
 
@@ -199,6 +200,10 @@ export const SECRETS_TOKEN = new SingleDiToken<ISecrets>('SECRETS_TOKEN');
 // the caller's address (`cf-connecting-ip` on Cloudflare) or the page it came from (`referer`). Its
 // body is the action's input, already read.
 export const REQUEST_TOKEN = new SingleDiToken<Request>('REQUEST_TOKEN');
+
+// THE SITE A CALL WORKS FOR: its origin and the caller's key there, as the host said it (see
+// `siteOfRequest`) — an action calls that site's actions through its `fetch`, as the caller.
+export const SITE_TOKEN = new SingleDiToken<ISiteOfCall>('SITE_TOKEN');
 
 const NO_SECRETS: ISecrets = {
   get: (name) => Promise.reject(new Error(`no secrets here: the host runs this module without them (asked for ${name})`)),
@@ -585,6 +590,7 @@ function requestScope(services: readonly unknown[], request: Request, env: IServ
   di.registerValueOfToken(SECRETS_TOKEN, secretsOf(env?.SECRETS));
   di.registerValueOfToken(DATABASE_TOKEN, databaseOf(env?.DATABASE));
   di.registerValueOfToken(REQUEST_TOKEN, request);
+  di.registerValueOfToken(SITE_TOKEN, siteOfRequest(request));
   return { di, caller, block };
 }
 
@@ -677,6 +683,7 @@ export function defineServerSide({ services }: IServerSideDefinition): IServerSi
   };
 }
 
-export { BLOCK_TOKEN, CALLER_TOKEN, IDENTITY_HEADER, parseCaller, ServerActionStreamToken } from '../core/core';
+export { BLOCK_TOKEN, CALLER_TOKEN, IDENTITY_HEADER, parseCaller, ServerActionStreamToken, siteOfRequest } from '../core/core';
+export type { ISiteOfCall } from '../core/core';
 export type { IBlock, ICaller, IDescribedAction, IDescribedHandler, IEndpointCall, IModuleDescription } from '../core/core';
 export { jsonSchemaOf } from './jsonSchema';
