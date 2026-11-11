@@ -1,5 +1,11 @@
 # @mosetta/editor
 
+## 0.0.77
+
+- Everything an assistant works on a site with is the site's own tools: replace a draft whole (`save_draft`), make a prefab (`create_prefab`), share a preview for up to a week (`share_preview`), put a picture in the media store (`media_upload_url`, `upload_media_from_url`), read and change the site's notes (`read_notes`, `edit_notes`), see what it links (`list_resources`) and what changed (`read_journal`).
+- A tool that makes or publishes a page or a prefab writes it down in the site's journal.
+- The connector for assistants works for a person signed in with a browser too: it calls the site with the person's own key, which the host gives.
+
 ## 0.0.76
 
 - The site's memory is the editor's own code: a server module `memory` keeps the site's notes and each person's conversations with the assistant in the site's content, and what the site links from outside and its journal in the site's own database. The workbench's Home cards and the assistant's history ask it; the assistant and any program working on the site reach it as the person.
