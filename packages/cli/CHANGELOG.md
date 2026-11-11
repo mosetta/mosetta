@@ -1,5 +1,21 @@
 # @mosetta/cli
 
+## 0.0.31
+
+### Patch Changes
+
+- An action can answer with a stream of events (`ServerStreamAction`, `ServerActionStreamToken`; in a block `useServerActionStream`, elsewhere `streamServerAction`): events as they come, the end or the error last, and the action told when its reader goes away.
+
+  Every action knows the site it works for (`SITE_TOKEN`): the site's address, and a short key there for the person the host vouched for — so its code calls the site's other actions as that person. The connector for assistants takes the site and the key from it.
+
+  A palette can be taken by another site as a service: its blocks render at the site that took it, its server runs at the site that publishes it. The hosts connect by a handshake the publisher's own code decides, forward each call with the connection's key and a delegation for the person limited to what the site granted, and carry the block the call comes from.
+
+- Updated dependencies
+  - @mosetta/server@0.0.31
+  - @mosetta/build@0.0.31
+  - @mosetta/stores@0.0.31
+  - @mosetta/runtime@0.0.31
+
 ## 0.0.30
 
 ### Patch Changes

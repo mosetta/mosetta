@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/settings",
-  "version": "0.0.30",
+  "version": "0.0.31",
   "license": "MIT",
   "description": "A block's settings, described: a zod schema beside the block, checked against its settings type, turned into JSON Schema for its tile descriptor by the build — and a small checker of settings against that JSON Schema, with no zod, for wherever settings are written.",
   "type": "module",
