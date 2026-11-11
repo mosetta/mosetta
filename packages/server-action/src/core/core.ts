@@ -175,6 +175,19 @@ export interface ISiteWord {
   readonly origin: string;
   /** a key there for the caller (`msa_…`, without `Bearer`) — null: nobody was vouched for */
   readonly key: string | null;
+  /**
+   * Where the site's own code is kept (its tile palette, through the installation's API) and a key there
+   * for the caller, good for that palette alone and for the call — where the host gives one (a service
+   * the site granted its code)
+   */
+  readonly code?: ISiteCode;
+}
+
+/** the site's own code: the API that keeps it, the palette (its brand), a key there for the call */
+export interface ISiteCode {
+  readonly api: string;
+  readonly palette: string;
+  readonly key: string;
 }
 
 export const encodeSite = (site: ISiteWord): string => toBase64Url(JSON.stringify(site));
@@ -185,7 +198,14 @@ export function parseSite(header: string | null | undefined): ISiteWord | null {
   try {
     const raw = JSON.parse(fromBase64Url(header)) as Partial<ISiteWord> | null;
     if (!raw || typeof raw.origin !== 'string' || !/^https?:\/\/[^/]+$/.test(raw.origin)) return null;
-    return { origin: raw.origin, key: typeof raw.key === 'string' && raw.key ? raw.key : null };
+    const code = raw.code as Partial<ISiteCode> | undefined;
+    const codeOk = code && typeof code.api === 'string' && /^https?:\/\/[^/]+$/.test(code.api) && typeof code.palette === 'string'
+      && /^[a-z0-9][a-z0-9-]{0,62}$/.test(code.palette) && typeof code.key === 'string' && code.key.length > 0;
+    return {
+      origin: raw.origin,
+      key: typeof raw.key === 'string' && raw.key ? raw.key : null,
+      ...(codeOk ? { code: { api: code.api, palette: code.palette, key: code.key } } : {}),
+    };
   } catch {
     return null;
   }
@@ -198,6 +218,8 @@ export interface ISiteOfCall {
   readonly authorization: string | null;
   /** a request to the site (a path, or a whole address on it) as the caller */
   fetch(path: string, init?: RequestInit): Promise<Response>;
+  /** the site's own code and a key there for the call — null: the host gave none */
+  readonly code: ISiteCode | null;
 }
 
 /** the site the request works for, as the host said it — else the request's own, with no key */
@@ -208,6 +230,7 @@ export function siteOfRequest(request: Request, doFetch: typeof fetch = fetch.bi
   return {
     origin,
     authorization,
+    code: word?.code ?? null,
     fetch(path, init = {}) {
       const headers = new Headers(init.headers);
       if (authorization && !headers.has('authorization')) headers.set('authorization', authorization);

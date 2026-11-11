@@ -15,6 +15,7 @@ interface ITokenRow {
   created_at: string;
   expires_at: string;
   last_used_at: string | null;
+  scope?: string | null;
 }
 
 interface IRequestRow {
@@ -26,7 +27,7 @@ interface IRequestRow {
   approved_login: string | null;
 }
 
-const TOKEN_COLUMNS = 'id, via, login, label, created_at, expires_at, last_used_at';
+const TOKEN_COLUMNS = 'id, via, login, label, created_at, expires_at, last_used_at, scope';
 
 const tokenOf = (row: ITokenRow): IAccessToken => ({
   id: row.id,
@@ -35,6 +36,7 @@ const tokenOf = (row: ITokenRow): IAccessToken => ({
   createdAt: row.created_at,
   expiresAt: row.expires_at,
   lastUsedAt: row.last_used_at,
+  ...(row.scope ? { scope: row.scope } : {}),
 });
 
 const requestOf = (row: IRequestRow): ISignInRequest => ({
@@ -62,9 +64,12 @@ export class SqlAccess implements IAccessRegistry {
 
   async createToken(input: ICreateTokenInput): Promise<IAccessToken> {
     const { via, login } = normalizeUser(input.user);
-    const token: IAccessToken = { id: this.newId(), user: { via, login }, label: input.label, createdAt: this.now(), expiresAt: input.expiresAt, lastUsedAt: null };
-    await this.db.prepare('INSERT INTO access_tokens (id, hash, via, login, label, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(token.id, input.hash, via, login, token.label, token.createdAt, token.expiresAt).run();
+    const token: IAccessToken = {
+      id: this.newId(), user: { via, login }, label: input.label, createdAt: this.now(), expiresAt: input.expiresAt, lastUsedAt: null,
+      ...(input.scope ? { scope: input.scope } : {}),
+    };
+    await this.db.prepare('INSERT INTO access_tokens (id, hash, via, login, label, created_at, expires_at, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(token.id, input.hash, via, login, token.label, token.createdAt, token.expiresAt, input.scope ?? null).run();
     return token;
   }
 

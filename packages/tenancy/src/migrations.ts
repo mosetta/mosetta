@@ -229,4 +229,12 @@ CREATE INDEX project_journal_by_project ON project_journal (project_id, at);
 ALTER TABLE palette_attachments ADD COLUMN served_by TEXT;
 `,
   },
+  {
+    name: '0013_token_scope',
+    sql: `-- A TOKEN'S SCOPE: what a token may open besides nothing. NULL — whatever its person may (the CLI's, a
+-- CI's). 'palette:<brand>' — one tile palette's code through the platform's API, and nothing else: no
+-- site, no cabinet — the token a service gets for one turn to write a site's blocks (ADR-0090).
+ALTER TABLE access_tokens ADD COLUMN scope TEXT;
+`,
+  },
 ];

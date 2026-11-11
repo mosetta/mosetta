@@ -21,6 +21,8 @@ export interface IAccessToken {
   readonly expiresAt: string;
   /** the last time it was presented (kept coarse by the caller), null — never */
   readonly lastUsedAt: string | null;
+  /** what it opens, when not all its person may: `palette:<brand>` — that palette's code through the API alone */
+  readonly scope?: string;
 }
 
 export interface ICreateTokenInput {
@@ -29,6 +31,8 @@ export interface ICreateTokenInput {
   /** SHA-256 of the token, hex */
   readonly hash: string;
   readonly expiresAt: string;
+  /** what it opens, when not all its person may — absent: all of it */
+  readonly scope?: string;
 }
 
 export interface ISignInRequest {

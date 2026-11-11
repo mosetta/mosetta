@@ -29,6 +29,7 @@ export class MemoryAccess implements IAccessRegistry {
       createdAt: this.now(),
       expiresAt: input.expiresAt,
       lastUsedAt: null,
+      ...(input.scope ? { scope: input.scope } : {}),
     };
     this.tokens.set(token.id, { token, hash: input.hash });
     return Promise.resolve(token);

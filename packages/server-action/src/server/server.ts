@@ -684,6 +684,6 @@ export function defineServerSide({ services }: IServerSideDefinition): IServerSi
 }
 
 export { BLOCK_TOKEN, CALLER_TOKEN, IDENTITY_HEADER, parseCaller, ServerActionStreamToken, siteOfRequest } from '../core/core';
-export type { ISiteOfCall } from '../core/core';
+export type { ISiteCode, ISiteOfCall } from '../core/core';
 export type { IBlock, ICaller, IDescribedAction, IDescribedHandler, IEndpointCall, IModuleDescription } from '../core/core';
 export { jsonSchemaOf } from './jsonSchema';
