@@ -21,6 +21,7 @@ import { IRecentEntry, readRecent, subscribeRecent } from './recent';
 import { IProjectInfo, useProjectInfo } from './projectInfo';
 import { EDITOR_TOOLS_TOKEN, toolNodesOf } from '../canvas/canvasTools';
 import { AssistantPanel } from './assistant';
+import { serviceAssistantOf, useTakenServices } from './services';
 import { ONBOARDING_PARAM, readOnboarding, takeOnboarding, withoutOnboardingParam, writeOnboarding } from './onboarding';
 
 const BackIcon = (
@@ -538,9 +539,13 @@ function Shell() {
   const site = project.host.split('.')[0];
   const domainHref = project.platformOrigin && site ? `${project.platformOrigin}/sites/${encodeURIComponent(site)}/domain` : null;
   // ⌘J / Ctrl+J opens and closes it wherever the focus is
-  const hasAssistant = project.assistant;
+  // the assistant: a service the site takes (its publisher says it is one), else the host's own
+  const services = useTakenServices(project.capabilities.services ?? null);
+  const serviceAssistant = serviceAssistantOf(services);
+  const hasAssistant = project.assistant || Boolean(serviceAssistant);
   // where the host answers for the assistant and what it uses — only what it declares
-  const { assistant: assistantPath, transcribe } = project.capabilities;
+  const { transcribe } = project.capabilities;
+  const assistantPath = serviceAssistant ?? project.capabilities.assistant;
   // the person's conversations are the editor's own memory module's (kept in the site's content)
   const assistantHost = useMemo(() => (assistantPath ? { assistant: assistantPath, conversations: true, transcribe: transcribe ?? null } : null),
     [assistantPath, transcribe]);

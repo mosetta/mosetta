@@ -20,6 +20,7 @@ import {
 } from '../../editor/tiles/workbench/assistantChat';
 import { dictationLanguages, withSaid } from '../../ui/src/dictation';
 import type { IChatState, TChatEvent } from '../../editor/tiles/workbench/assistantChat';
+import { assistantTurnOf, serviceAssistantOf } from '../../editor/tiles/workbench/services';
 
 const stream = (text: string): ReadableStream<Uint8Array> => new ReadableStream({
   start(controller) {
@@ -109,6 +110,26 @@ describe('the assistant\'s conversation', () => {
     const got: TChatEvent[] = [];
     for await (const event of chatEvents(stream('data: {"type":"text","delta":"Hel"}\n\ndata: {"type":"text","delta":"lo"}\n\ndata: {"type":"done","usage":{}}\n\n'))) got.push(event);
     expect(got).toEqual([{ type: 'text', delta: 'Hel' }, { type: 'text', delta: 'lo' }, { type: 'done', usage: {} }]);
+  });
+
+  it('a service\'s turn: the streaming action\'s own frames — a beat and the end are nothing, its failure is an error', async () => {
+    const got: TChatEvent[] = [];
+    const frames = 'data: {"type":"text","delta":"Hi"}\n\n: beat\n\ndata: {"type":"done","usage":{}}\n\nevent: end\ndata: {}\n\n';
+    for await (const event of chatEvents(stream(frames))) got.push(event);
+    expect(got).toEqual([{ type: 'text', delta: 'Hi' }, { type: 'done', usage: {} }]);
+    const failed: TChatEvent[] = [];
+    for await (const event of chatEvents(stream('event: error\ndata: {"code":"SERVER_ACTION_FAILED","message":"the model is away"}\n\n'))) failed.push(event);
+    expect(failed).toEqual([{ type: 'error', message: 'the model is away' }]);
+  });
+
+  it('the assistant among the services a site takes: where its turn is asked, at the site\'s own address', () => {
+    const helper = { brand: 'helper', publisher: 'https://helper.example', version: '0.1.0' };
+    const assistant = { brand: 'assistant', publisher: 'https://assistant.example', version: '0.2.3', workbench: { assistant: 'assistant.turn' } };
+    expect(assistantTurnOf(assistant)).toBe('/api/server-action/_ns_assistant_t_server_n_assistant_v_0_2_3/turn');
+    expect(assistantTurnOf(helper)).toBeNull();
+    expect(assistantTurnOf({ ...assistant, workbench: { assistant: '../x' } })).toBeNull();
+    expect(serviceAssistantOf([helper, assistant])).toBe('/api/server-action/_ns_assistant_t_server_n_assistant_v_0_2_3/turn');
+    expect(serviceAssistantOf([helper])).toBeNull();
   });
 
   it('what a finished tool call means for the workbench', () => {

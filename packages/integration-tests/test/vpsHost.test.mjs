@@ -128,11 +128,13 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(html).toContain('<title>A host of its own</title>');
   });
 
-  it('the host says what it keeps for the editor: secrets — no assistant; notes and conversations are the editor\'s own code', async () => {
+  it('the host says what it keeps for the editor: secrets and services — no assistant; notes and conversations are the editor\'s own code', async () => {
     const described = await (await ask('/__mosetta__/project', { cookie: editor })).json();
     expect(described.signedIn).toEqual({ via: 'github', login: 'octocat' });
     expect(described.capabilities).toEqual({
       secrets: '/__mosetta__/secrets',
+      // the services it takes from other sites: their connections are kept in its secrets
+      services: '/__mosetta__/services',
     });
   });
 

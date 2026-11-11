@@ -129,6 +129,8 @@ export interface IOfferedService {
   readonly title: string;
   readonly description?: string;
   readonly grant: readonly string[];
+  /** the part it plays in a workbench that takes it — the assistant: its turn, `<tile>.<action>` */
+  readonly workbench?: { readonly assistant?: string };
 }
 
 /**
@@ -139,7 +141,7 @@ export interface IOfferedService {
 export function servicesOffered(entities: readonly unknown[], holds: (id: string) => boolean): IOfferedService[] {
   const newest = new Map<string, IOfferedService>();
   for (const entity of entities) {
-    const e = entity as { reference?: { type?: string; namespace?: string; version?: string }; title?: unknown; description?: unknown; service?: { grant?: unknown } } | null;
+    const e = entity as { reference?: { type?: string; namespace?: string; version?: string }; title?: unknown; description?: unknown; service?: { grant?: unknown; workbench?: { assistant?: unknown } } } | null;
     const ref = e?.reference;
     if (ref?.type !== 'distribution' || !ref.namespace || !ref.version || !Array.isArray(e?.service?.grant)) continue;
     if (!holds(`_ns_${ref.namespace}_t_server_n_service_v_${ref.version.replace(/[^a-zA-Z0-9]/g, '_')}`)) continue;
@@ -151,6 +153,7 @@ export function servicesOffered(entities: readonly unknown[], holds: (id: string
       title: typeof e.title === 'string' ? e.title : ref.namespace,
       ...(typeof e.description === 'string' ? { description: e.description } : {}),
       grant: e.service.grant.filter((g): g is string => typeof g === 'string'),
+      ...(typeof e.service.workbench?.assistant === 'string' ? { workbench: { assistant: e.service.workbench.assistant } } : {}),
     });
   }
   return [...newest.values()].sort((a, b) => a.brand.localeCompare(b.brand));

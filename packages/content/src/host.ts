@@ -30,6 +30,8 @@ export const HOST_CAPABILITIES = [
    * media, the site's code and notes — what a connector of the site serves beside its actions
    */
   'tools',
+  /** the services the site takes from other sites — listed for its editors, connected and ended by its owner */
+  'services',
 ] as const;
 
 export type THostCapability = (typeof HOST_CAPABILITIES)[number];

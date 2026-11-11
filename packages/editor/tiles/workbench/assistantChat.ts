@@ -392,7 +392,19 @@ export async function* chatEvents(body: ReadableStream<Uint8Array>): AsyncGenera
     for (let at = buffer.indexOf('\n\n'); at >= 0; at = buffer.indexOf('\n\n')) {
       const block = buffer.slice(0, at);
       buffer = buffer.slice(at + 2);
-      const data = block.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('');
+      const lines = block.split('\n');
+      // a streaming action's own frames (a service's turn): `end` closes it, `error` is a failure of the action's
+      const named = lines.find((line) => line.startsWith('event:'))?.slice(6).trim() ?? null;
+      const data = lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('');
+      if (named === 'end') continue;
+      if (named === 'error') {
+        let said: { message?: unknown } | null = null;
+        try {
+          said = JSON.parse(data) as { message?: unknown };
+        } catch { /* said nothing readable */ }
+        yield { type: 'error', message: typeof said?.message === 'string' ? said.message : 'the assistant broke off' };
+        continue;
+      }
       if (!data) continue;
       try {
         yield JSON.parse(data) as TChatEvent;
