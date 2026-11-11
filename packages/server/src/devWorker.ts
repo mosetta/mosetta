@@ -13,7 +13,7 @@ import type { IHostContext } from './storeCapability';
 import type { IStoreConnector } from '@mosetta/stores';
 import { MEDIA_PREFIX } from '@mosetta/content/media';
 import { echoTranslator, handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n';
-import { DRAFT_ACCESS_HEADER, IDENTITY_HEADER } from '@mosetta/server-action/core';
+import { BLOCK_GIVEN_HEADER, DRAFT_ACCESS_HEADER, IDENTITY_HEADER, SERVICE_CALL_HEADER } from '@mosetta/server-action/core';
 import { PREVIEW_OPEN_PATH, previewOpenTarget } from '@mosetta/content/preview';
 import { handleMediaUpload, MEDIA_UPLOAD_PATH } from './mediaUpload';
 
@@ -557,6 +557,9 @@ export default {
       const headers = new Headers(request.headers);
       headers.set(IDENTITY_HEADER, DEV_CALLER);
       headers.set(DRAFT_ACCESS_HEADER, '1');
+      // the hosts' words about services: no browser says them
+      headers.delete(SERVICE_CALL_HEADER);
+      headers.delete(BLOCK_GIVEN_HEADER);
       request = new Request(request, { headers });
     }
     if (!worker) {

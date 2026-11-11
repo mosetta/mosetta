@@ -97,6 +97,14 @@ export const BLOCK_HEADER = 'x-mosetta-block';
 // the host's word that this call may read the site's drafts (its editors may): set by the host,
 // stripped from every incoming request
 export const DRAFT_ACCESS_HEADER = 'x-mosetta-draft-access';
+// A palette taken as a SERVICE runs its server at its publisher, while its blocks sit on the
+// consumer's pages. The consumer's host asks its runner for the block alone (SERVICE_CALL_HEADER on
+// the request: the runner reads the block and answers 204 with this header and the block in
+// BLOCK_HEADER, running nothing), sends it on with the call, and the publisher's host hands it to
+// its runner as BLOCK_GIVEN_HEADER: the action's block when it is a tile of the action's own palette
+// and release. Both are the hosts' words, stripped from every incoming request.
+export const SERVICE_CALL_HEADER = 'x-mosetta-service-call';
+export const BLOCK_GIVEN_HEADER = 'x-mosetta-block-given';
 
 /** the block an action was called from, as the host read it from the page */
 export interface IBlock {

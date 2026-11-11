@@ -59,6 +59,18 @@ function keep<TValue>(map: Map<string, TValue>, key: string, value: TValue, max:
   if (map.size > max) map.delete(map.keys().next().value!);
 }
 
+/**
+ * Whether a block of `reference` may be an action's at `fullId`: a tile of the action's own palette
+ * and release — in a look with overrides (ADR-0076) a block overridden runs at its draft's version.
+ */
+export function blockFitsModule(reference: string, fullId: string, overrides?: TOverrides): boolean {
+  const module = SERVER_MODULE_RE.exec(fullId);
+  const tile = COMPONENT_RE.exec(reference);
+  if (!module || !tile) return false;
+  const version = overrides?.[`${tile[1]}/${tile[2]}`] ?? tile[3];
+  return tile[1] === module[1] && version === module[3];
+}
+
 /** the calling block's reader; one per runner, keeping the revisions it read */
 export class BlockReader {
   private readonly docs = new Map<string, IBlueprintNodeDoc>();
@@ -101,10 +113,7 @@ export class BlockReader {
     // a node inside a prefab is named `<prefab node>/<inner>`: found where the page is expanded
     const tree = node.includes('/') ? (await expandUnits(doc, await this.ownPrefabs(get))).doc : doc;
     const found = findNode(tree, node);
-    const tile = found ? COMPONENT_RE.exec(found.reference) : null;
-    // in a look with overrides (ADR-0076) a block overridden runs at its draft's version
-    const version = tile ? overrides?.[`${tile[1]}/${tile[2]}`] ?? tile[3] : null;
-    if (!found || !tile || tile[1] !== module[1] || version !== module[3]) return null;
+    if (!found || !blockFitsModule(found.reference, fullId, overrides)) return null;
     const settings = found.settings && typeof found.settings === 'object' && !Array.isArray(found.settings) ? found.settings : {};
     return { page, node, reference: found.reference, settings, draft };
   }

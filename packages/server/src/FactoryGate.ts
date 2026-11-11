@@ -9,12 +9,12 @@ import { ACTION_ROUTE_PREFIX, actionLineInstruction, CACHE_KEY_PARAM, pageCaller
 // the header a host names a project's disconnected distributions in (ADR-0059) — read per request
 export { DISABLED_DISTRIBUTIONS_HEADER } from './siteComposition';
 import type { IBlueprintManifest } from '@mosetta/content/roots';
-import { BLOCK_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, encodeBlock, encodeEndpoint, ENDPOINT_HEADER, IDENTITY_HEADER, serverActionRoute, SITE_HEADER } from '@mosetta/server-action/core';
+import { BLOCK_GIVEN_HEADER, BLOCK_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, encodeBlock, encodeEndpoint, ENDPOINT_HEADER, IDENTITY_HEADER, parseBlock, serverActionRoute, SERVICE_CALL_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
 import type { IBlock } from '@mosetta/server-action/core';
 import { actionCallOf, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf } from './siteEndpoints';
-import { BlockReader } from './blockReader';
+import { BlockReader, blockFitsModule } from './blockReader';
 import { draftConnectorsOf, parsePreviewOverride, PREVIEW_OVERRIDE_HEADER } from './previewOverride';
-import type { IPreviewOverride } from './previewOverride';
+import type { IPreviewOverride, TOverrides } from './previewOverride';
 import { tileHostsOf, PRIMARY_TILE_HOST, parseStoreConnectors, StoreConnectors, connectorsFromSingleOrigin, StoreCapabilityCore } from '@mosetta/stores';
 import type { IStoreConnector, TCapabilityGrant } from '@mosetta/stores';
 import type { ILineInstruction } from '@mosetta/router/core';
@@ -28,6 +28,18 @@ export { CACHEABLE_ID_RE } from './factory/shared';
 export type { TDatabaseGrant, TSecretsGrant } from './factory/shared';
 import { SiteKnowledge } from './factory/siteKnowledge';
 import { LineRunner } from './factory/lineRunner';
+
+/**
+ * The runner's answer to its host for a service's call (SERVICE_CALL_HEADER): nothing run here, the
+ * block it is called from in BLOCK_HEADER — the host sends it on to the publisher.
+ */
+function serviceHandOver(block: IBlock | null): Response {
+  const headers = new Headers({ [SERVICE_CALL_HEADER]: '1', 'cache-control': 'no-store' });
+  const word = block ? encodeBlock(block) : null;
+  if (word && word.length <= BLOCK_WORD_MAX) headers.set(BLOCK_HEADER, word);
+  else if (word) console.warn(`[mosetta factory gate] the calling block's settings are too large to hand over (${word.length} bytes) — the service is told of no block`);
+  return new Response(null, { status: 204, headers });
+}
 
 /** STAGE 1's answer: the site a request is for */
 interface ISiteAsked {
@@ -288,20 +300,26 @@ export class FactoryGate {
         : { ...chosen, iso, block: null, endpointWord: encodeEndpoint(endpointCallOf(endpoint)) };
     }
     if (action) {
+      const fullId = url.pathname.slice(ACTION_ROUTE_PREFIX.length).split('/').filter(Boolean)[0] ?? '';
+      // the block a server action is called from, as the page holds it — its settings vouched for
+      const from = request.headers.get(BLOCK_ORIGIN_HEADER);
+      const content = from ? manager.pick('content', 'get') : null;
+      const readBlock = (overrides?: TOverrides): Promise<IBlock | null> => (from && content
+        ? timing.measure('block', () => this.blocks.read(from, fullId, (key) => content.get(key), { store: selector, draftAccess: request.headers.get(DRAFT_ACCESS_HEADER) === '1', generation, overrides }))
+        : Promise.resolve(null));
+      // a palette taken as a service: its server runs at its publisher — the host asks for the block alone
+      if (request.headers.has(SERVICE_CALL_HEADER)) return serviceHandOver(await readBlock());
       // a module runs only when the site's catalogs name it, read from the source that holds it
       const snap = await catalog(override);
       const iso = actionLineInstruction(url.pathname, registry, disabled, grants.actions, snap);
       if (iso instanceof Response) return iso;
-      // the block a server action is called from, as the page holds it — its settings vouched for
-      let block: IBlock | null = null;
-      const from = request.headers.get(BLOCK_ORIGIN_HEADER);
-      const content = from ? manager.pick('content', 'get') : null;
-      if (from && content) {
-        const fullId = url.pathname.slice(ACTION_ROUTE_PREFIX.length).split('/').filter(Boolean)[0];
-        const draftAccess = request.headers.get(DRAFT_ACCESS_HEADER) === '1';
-        block = await timing.measure('block', () => this.blocks.read(from, fullId, (key) => content.get(key), { store: selector, draftAccess, generation, overrides: snap?.overrides }));
+      // a service's call: the block as the consumer's host read it, when it is the action's palette's
+      const given = request.headers.get(BLOCK_GIVEN_HEADER);
+      if (given !== null) {
+        const block = parseBlock(given);
+        return { ...chosen, iso, block: block && blockFitsModule(block.reference, fullId) ? block : null, endpointWord: null };
       }
-      return { ...chosen, iso, block, endpointWord: null };
+      return { ...chosen, iso, block: await readBlock(snap?.overrides), endpointWord: null };
     }
     const iso = await timing.measure('route', () => this.siteFor(manager, selector, epoch, generation, registry, preview, this.engines.get(address) ?? null, url, disabled, override, tab?.key ?? null, written));
     if (iso instanceof Response) return iso;

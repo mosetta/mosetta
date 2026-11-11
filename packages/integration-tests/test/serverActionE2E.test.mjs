@@ -13,7 +13,7 @@ import { buildRenderWorker } from '../../cli/src/buildWorker.mjs';
 import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from '../../cli/src/workerd.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { freePort } from './harness/freePort.mjs';
-import { readServerActionStream } from '../../server-action/src/core/core.ts';
+import { encodeBlock, parseBlock, readServerActionStream } from '../../server-action/src/core/core.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'saframework');
@@ -84,6 +84,24 @@ describe('server-action E2E through workerd (stage 3/4)', () => {
     expect(await whence({ 'x-mosetta-block-origin': 'page=home&node=older' }), 'another release\'s block').toBeNull();
     expect(await whence({ 'x-mosetta-block-origin': 'preview=home.d00dfeed-0001&node=fresh', 'x-mosetta-draft-access': '1' }), 'a draft, with the host\'s leave')
       .toMatchObject({ node: 'fresh', settings: { greeting: 'draft' }, draft: true });
+  });
+
+  // 4a) a palette taken as a service: the consumer's runner reads the block alone and runs nothing;
+  // the publisher's runner takes the block its host was given — the action's palette's only, and
+  // never reads its own pages for it
+  it('reads a service call\'s block for its host, and takes the block a host gives', async () => {
+    const asked = await post(`${FULL}/whence`, {}, { 'x-mosetta-service-call': '1', 'x-mosetta-block-origin': 'page=home&node=form' });
+    expect(asked.status, 'nothing run').toBe(204);
+    expect(asked.headers.get('x-mosetta-service-call')).toBe('1');
+    expect(parseBlock(asked.headers.get('x-mosetta-block'))).toMatchObject({ page: 'home', node: 'form', settings: { greeting: 'Здравствуйте' } });
+    const none = await post(`${FULL}/whence`, {}, { 'x-mosetta-service-call': '1' });
+    expect(none.status).toBe(204);
+    expect(none.headers.get('x-mosetta-block'), 'a call from no page').toBeNull();
+    const whence = async (headers) => (await (await post(`${FULL}/whence`, {}, headers)).json()).block;
+    const given = { page: 'shop-home', node: 'chat', reference: '_ns_sa_t_component_n_echo_v_0_0_1', settings: { greeting: 'from the consumer' }, draft: false };
+    expect(await whence({ 'x-mosetta-block-given': encodeBlock(given) })).toEqual(given);
+    expect(await whence({ 'x-mosetta-block-given': encodeBlock({ ...given, reference: '_ns_other_t_component_n_echo_v_0_0_1' }) }), 'another palette\'s block').toBeNull();
+    expect(await whence({ 'x-mosetta-block-given': '', 'x-mosetta-block-origin': 'page=home&node=form' }), 'never the publisher\'s own page').toBeNull();
   });
 
   // 4b) a streaming action: its events come one by one through the runner, as the isolate sends them

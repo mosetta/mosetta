@@ -8,7 +8,7 @@ import type { IFactoryTileDescriptor } from '../siteComposition';
 export { DISABLED_DISTRIBUTIONS_HEADER } from '../siteComposition';
 import { graphOf } from '../scriptEntries';
 import { versionedUrl } from '@mosetta/runtime/resolver';
-import { BLOCK_HEADER, DESCRIBE_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, SESSION_COOKIE } from '@mosetta/server-action/core';
+import { BLOCK_GIVEN_HEADER, BLOCK_HEADER, DESCRIBE_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, SERVICE_CALL_HEADER, SESSION_COOKIE } from '@mosetta/server-action/core';
 import { PREVIEW_OVERRIDE_HEADER } from '../previewOverride';
 import { actionGrantIndexOf, effectiveMode, PRIMARY_TILE_HOST, StoreConnectors, registryIndexOf } from '@mosetta/stores';
 import type { IStoreConnector, StoreIntent, TCapabilityGrant } from '@mosetta/stores';
@@ -265,7 +265,7 @@ export function outward(response: Response): Response {
  */
 export function inwardHeaders(from: Headers): Headers {
   const headers = new Headers(from);
-  for (const own of [RECOMPOSED_HEADER, SITE_ENGINE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSE_HEADER, CONTENT_GENERATION_HEADER, BLOCK_HEADER, DRAFT_ACCESS_HEADER, PREVIEW_OVERRIDE_HEADER, ENDPOINT_HEADER, DESCRIBE_HEADER]) headers.delete(own);
+  for (const own of [RECOMPOSED_HEADER, SITE_ENGINE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSE_HEADER, CONTENT_GENERATION_HEADER, BLOCK_HEADER, BLOCK_GIVEN_HEADER, SERVICE_CALL_HEADER, DRAFT_ACCESS_HEADER, PREVIEW_OVERRIDE_HEADER, ENDPOINT_HEADER, DESCRIBE_HEADER]) headers.delete(own);
   const kept = (from.get('cookie') ?? '').split(';').map((part) => part.trim())
     .filter((part) => part && part.split('=', 1)[0].trim() !== SESSION_COOKIE);
   if (kept.length) headers.set('cookie', kept.join('; '));
