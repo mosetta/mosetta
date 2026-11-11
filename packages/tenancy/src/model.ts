@@ -123,7 +123,7 @@ export const RESERVED_SUBDOMAINS: ReadonlySet<string> = new Set([
   'root', 'cdn', 'static', 'assets', 'media', 'files', 'mail', 'email', 'smtp', 'imap', 'ftp', 'ns', 'ns1', 'ns2',
   'dns', 'cabinet', 'console', 'dashboard', 'platform', 'mosetta', 'distro', 'distrojs', 'map', 'status', 'help',
   'support', 'docs', 'blog', 'dev', 'staging', 'test', 'preview', 'workbench', 'billing', 'pay', 'payments',
-  'security', 'abuse', 'official', 'template',
+  'security', 'abuse', 'official', 'template', 'assistant',
 ]);
 
 const SUBDOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$/;

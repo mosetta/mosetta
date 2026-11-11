@@ -134,7 +134,9 @@
         "CABINET_ORIGIN": "https://platform.mosetta.dev",
         "GITHUB_APP_ID": "5611824",
         "AUTH_ORIGIN": "https://auth.mosetta.dev",
-        "EDIT_PAGES": "/workbench"
+        "EDIT_PAGES": "/workbench",
+        // the services every site takes: the assistant, from its own site (ADR-0090) — connected as an editor opens the workbench
+        "DEFAULT_SERVICES": "[{\"publisher\":\"https://assistant.mosetta.dev\",\"brand\":\"assistant\"}]"
       }
     }
   }
