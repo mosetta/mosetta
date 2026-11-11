@@ -67,6 +67,31 @@ importers:
         specifier: '*'
         version: 5.9.3
 
+  apps/assistant:
+    dependencies:
+      '@mosetta/cloudflare':
+        specifier: workspace:*
+        version: link:../../packages/cloudflare
+      '@mosetta/content':
+        specifier: workspace:*
+        version: link:../../packages/content
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@mosetta/di':
+        specifier: workspace:*
+        version: link:../../packages/di
+      '@mosetta/server-action':
+        specifier: workspace:*
+        version: link:../../packages/server-action
+      zod:
+        specifier: ^3
+        version: 3.25.76
+    devDependencies:
+      typescript:
+        specifier: '*'
+        version: 5.9.3
+
   apps/builder:
     dependencies:
       '@mosetta/build':
