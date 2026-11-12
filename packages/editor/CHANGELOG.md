@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.79
+
+- Dictation goes to a service the site takes where it writes dictation out — the assistant of its own site — before the host's.
+
 ## 0.0.78
 
 - The workbench's assistant can be a service the site takes: where a service says it is the workbench's assistant, the panel asks its turn at the site's own address and the site sends it on to the service's publisher. A site that takes none keeps the host's assistant.

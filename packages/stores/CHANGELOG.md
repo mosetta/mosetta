@@ -1,5 +1,7 @@
 # @mosetta/stores (formerly @mosetta/provider)
 
+## 0.0.33
+
 ## 0.0.32
 
 ## 0.0.31

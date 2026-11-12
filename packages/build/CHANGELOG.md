@@ -1,5 +1,17 @@
 # @mosetta/build
 
+## 0.0.33
+
+### Patch Changes
+
+- A service may be granted a site's own code: each call then comes with a key to the site's palette alone, taken back once it is answered (the site a call works for names it: `SITE_TOKEN.code`). A token may have a scope; one with a scope opens its palette's code at the API and nothing else. A service may also be granted the site's icon and the person's own repositories, and play one more part in a workbench — dictation. A host may name services every site of its takes; it connects them, and moves them to the newest version offered, as an editor opens the workbench.
+- Updated dependencies
+  - @mosetta/server-action@0.0.33
+  - @mosetta/server@0.0.33
+  - @mosetta/router@0.0.33
+  - @mosetta/runtime@0.0.33
+  - @mosetta/tar@0.0.33
+
 ## 0.0.32
 
 ### Patch Changes

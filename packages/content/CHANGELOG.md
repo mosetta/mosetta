@@ -1,5 +1,15 @@
 # @mosetta/content
 
+## 0.0.33
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/server-action@0.0.33
+  - @mosetta/core@0.0.33
+  - @mosetta/di@0.0.33
+  - @mosetta/stores@0.0.33
+
 ## 0.0.32
 
 ### Patch Changes
