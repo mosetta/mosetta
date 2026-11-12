@@ -41,10 +41,13 @@ describe('workbench address', () => {
       .toEqual({ view: 'editor', kind: 'pages', page: 'home' });
   });
 
-  it('the API and the services: a list of cards, each item a page of its own', () => {
+  it('the API: a list of cards, each item a page of its own; a palette from another site is added on a page too', () => {
     expect(parseWorkbenchPath('/workbench/api', '/workbench', query(''))).toEqual({ view: 'api' });
     expect(parseWorkbenchPath('/workbench/api/hooksStripe', '/workbench', query(''))).toEqual({ view: 'api', address: 'hooksStripe' });
     expect(pathOfView('/workbench', { view: 'api', address: 'new' }).pathname).toBe('/workbench/api/new');
+    expect(parseWorkbenchPath('/workbench/palettes/new', '/workbench', query('?publisher=x'))).toEqual({ view: 'distributions', adding: true });
+    expect(pathOfView('/workbench', { view: 'distributions', adding: true }).pathname).toBe('/workbench/palettes/new');
+    // where the palettes' servers once had a section: read, to move on to the palettes
     expect(parseWorkbenchPath('/workbench/services', '/workbench', query(''))).toEqual({ view: 'services' });
     expect(parseWorkbenchPath('/workbench/services/assistant', '/workbench', query(''))).toEqual({ view: 'services', service: 'assistant' });
     expect(pathOfView('/workbench', { view: 'services', service: 'assistant' }).pathname).toBe('/workbench/services/assistant');

@@ -454,7 +454,7 @@
   color: #b91c1c;
 }
 
-/* a palette the site takes as a service: whose server it is (ADR-0090) */
+/* a palette whose server runs at its publisher (ADR-0090) */
 .distributions__served-badge {
   color: #5b21b6;
   background: #ede9fe;
@@ -462,4 +462,32 @@
 
 .distributions__off-badge + .distributions__served-badge {
   margin-left: 6px;
+}
+
+/* the list's header: its words, and adding a palette from another site beside them */
+.distributions__header--list {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+/* where an opened palette's server runs (paletteServer.tsx) */
+.distributions__server {
+  max-width: 860px;
+  margin: 0 0 22px;
+}
+
+.palette-server__here {
+  margin: 0;
+  color: #52525b;
+}
+
+.palette-server__grant summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+
+.palette-server__grant[open] summary {
+  margin-bottom: 12px;
 }

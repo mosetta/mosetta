@@ -17,9 +17,9 @@ import { TooltipHost } from '../content/tooltips';
 import '../content/workbenchScale.css';
 import './workbenchEditor.css';
 import { AddressWorkspace, IWorkspaceState, IWorkspaceTab, TREE_WIDTH_MAX, TREE_WIDTH_MIN, Workspace, WORKSPACE_TOKEN } from '../workbench/workspace';
-import { basePathOf, parseEditorAddress, parseWorkbenchPath } from '../workbench/workbenchAddress';
+import { basePathOf, NEW_ITEM, parseEditorAddress, parseWorkbenchPath } from '../workbench/workbenchAddress';
 import { ApiAddressPage } from '../content/apiView';
-import { ServicePage } from '../content/servicesView';
+import { AddPalettePage, addPaletteHref, MovedTo, paletteHref } from '../content/paletteServer';
 
 const PagesIcon = (
   <svg viewBox="0 0 16 16"
@@ -445,9 +445,9 @@ function Editor() {
 }
 
 /**
- * The editor page's address names an item of a list that is no document — an address of the API, a
- * service (`/workbench/api/<name>`, `/workbench/services/<brand>`): its own page shows here instead
- * of the editor, so a list's item opens on a page of its own.
+ * The editor page's address names an item of a list that is no document — an address of the API
+ * (`/workbench/api/<name>`), adding a palette from another site (`/workbench/palettes/new`): its own
+ * page shows here instead of the editor, so a list's item opens on a page of its own.
  */
 function ItemOrEditor() {
   const route = useRoute();
@@ -455,8 +455,9 @@ function ItemOrEditor() {
   const view = parseWorkbenchPath(pathname, basePathOf(route?.pattern ?? null, pathname), new URLSearchParams(route?.search ?? window.location.search));
   if (view.view === 'api' && view.address) return <ApiAddressPage key={view.address}
                                                                   name={view.address} />;
-  if (view.view === 'services' && view.service) return <ServicePage key={view.service}
-                                                                    name={view.service} />;
+  if (view.view === 'distributions' && view.adding) return <AddPalettePage />;
+  // where a palette's server once had a section of its own: on to the palettes
+  if (view.view === 'services' && view.service) return <MovedTo href={view.service === NEW_ITEM ? addPaletteHref() : paletteHref(view.service)} />;
   return <Editor />;
 }
 

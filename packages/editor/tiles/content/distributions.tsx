@@ -7,7 +7,9 @@
 // The workbench's list page shows this at `/workbench/distributions`; the distribution opened is
 // the address's `?palette=`, the block `&block=` — shallow moves, Back goes back up. A site's own
 // palette has DRAFTS too (drafts.tsx): versions that are no release, in the version menu after the
-// released ones.
+// released ones. Where a palette's SERVER runs (paletteServer.tsx, ADR-0090) — on this site as its
+// code, or at the site that publishes it — its card says, and its page tells the rest; a palette
+// from another site is added here too (`/workbench/palettes/new`).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useServerAction } from '@mosetta/react/server-action';
 import { useComponent } from '@mosetta/react';
@@ -26,9 +28,8 @@ import { BlockPage } from './blockPage';
 import { catalogVersions } from './catalogVersions';
 import { PaletteToggle, usePalettesSwitch } from './palettesSwitch';
 import { PaletteOffers } from './apiView';
-import { servicesHref } from './servicesView';
-import { useTakenServices } from '../workbench/services';
-import { useHostCapability } from '../workbench/projectInfo';
+import { AddPaletteButton, PalettesNotAdded, PaletteServer, servedFrom, takenPalettes, usePaletteServers } from './paletteServer';
+import type { IPaletteServers } from './paletteServer';
 import './distributions.css';
 
 const NO_ENTRIES: readonly ICatalogEntry[] = [];
@@ -90,20 +91,6 @@ function SourceLink({ href }: { href: string }) {
   );
 }
 
-/** the palettes the site takes as services (ADR-0090): their publisher's host by palette */
-function useServedBy(): (namespace: string) => string | null {
-  const services = useTakenServices(useHostCapability('services'));
-  return (namespace) => {
-    const found = services.find((s) => s.brand === namespace);
-    if (!found) return null;
-    try {
-      return new URL(found.publisher).host;
-    } catch {
-      return found.publisher;
-    }
-  };
-}
-
 function DistributionCard({ distribution, blocks, drafts, off, servedBy, onOpen }: { distribution: IDistributionEntry; blocks: number; drafts: number; off: boolean; servedBy: string | null; onOpen: () => void }) {
   return (
     <button type="button"
@@ -126,7 +113,8 @@ function DistributionCard({ distribution, blocks, drafts, off, servedBy, onOpen 
           <span className="distributions__title">{distribution.title}</span>
           {off ? <span className="distributions__off-badge">Off for this site</span> : null}
           {servedBy ? <span className="distributions__off-badge distributions__served-badge"
-                            data-test-id="distribution-served-by">{`From ${servedBy}`}</span> : null}
+                            data-test-id="distribution-served-by"
+                            data-tooltip={`Its server runs at ${servedBy}, not on this site`}>{`Server at ${servedBy}`}</span> : null}
         </span>
         {distribution.description ? <span className="distributions__description">{distribution.description}</span> : null}
         <span className="distributions__meta">
@@ -186,6 +174,19 @@ function SpecimenCard({ component, libraryRoot, latest, onOpen }: { component: I
   );
 }
 
+/** a palette whose server runs at its publisher or for other sites: shown even with no blocks */
+const hasServer = (servers: IPaletteServers, namespace: string): boolean => takenPalettes(servers).some((t) => t.brand === namespace)
+  || servers.offered.some((o) => o.brand === namespace);
+
+/**
+ * The palettes as the catalog has them, with those whose server runs at their publisher but whose
+ * blocks the catalog has not (none yet, or not composed): a card each still, named by the palette.
+ */
+function withServedOnly(listed: readonly IDistributionEntry[], servers: IPaletteServers): IDistributionEntry[] {
+  const missing = takenPalettes(servers).filter((t) => !listed.some((d) => d.namespace === t.brand));
+  return [...listed, ...missing.map((t) => ({ id: `served:${t.brand}`, namespace: t.brand, version: t.version, title: t.brand }))];
+}
+
 function Distributions() {
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
   const drafted = useServerAction({ token: paletteDraftsToken, input: {} });
@@ -193,7 +194,9 @@ function Distributions() {
   const draftsOf = (namespace: string) => palettes.find((p) => p.palette === namespace)?.drafts ?? [];
   const [opened, open] = useOpened();
   const disabled = useDisabledDistributions();
-  const servedBy = useServedBy();
+  // where each palette's server runs — at its publisher for some (ADR-0090)
+  const servers = usePaletteServers(true);
+  const servedBy = (namespace: string) => servedFrom(servers, namespace);
   // which are on, and an owner's switches (the platform's palettes only)
   const { switches, set: setSwitch } = usePalettesSwitch();
   const components: readonly ICatalogEntry[] = catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.components : NO_ENTRIES;
@@ -205,8 +208,8 @@ function Distributions() {
   const latestOf = (d: IDistributionEntry) => compareVersions(d.version, versions.latest(d.namespace) ?? d.version) === 0;
   // every palette the site may take — those turned off after, dimmed: opened, one is turned on again
   const isOff = (d: IDistributionEntry) => disabled.includes(d.namespace);
-  const distributions = every
-    .filter((d) => !d.internal && latestOf(d) && blocksOf(components, d).length > 0)
+  const distributions = withServedOnly(every
+    .filter((d) => !d.internal && latestOf(d) && (blocksOf(components, d).length > 0 || hasServer(servers, d.namespace))), servers)
     .sort((a, b) => Number(isOff(a)) - Number(isOff(b)));
   const libraryRootOf = (d: IDistributionEntry) => components.find((c) => c.isRoot
     && c.reference.namespace === d.namespace && c.reference.version === d.version)?.id;
@@ -257,13 +260,6 @@ function Distributions() {
             <div>
               <h1 className="distributions__heading">{shown.title}</h1>
               {shown.description ? <p className="distributions__lead">{shown.description}</p> : null}
-              {servedBy(shown.namespace) ? (
-                <p className="distributions__lead"
-                   data-test-id="distribution-served-by">
-                  {`A service: its server runs at ${servedBy(shown.namespace)}. `}
-                  <a href={servicesHref(shown.namespace)}>What it may do here</a>
-                </p>
-              ) : null}
               <p className="distributions__meta">
                 <span>{`${blocks.length} ${blocks.length === 1 ? 'block' : 'blocks'} · ${shown.namespace}`}</span>
                 {deployed.length > 1 || drafts.length ? (
@@ -318,6 +314,13 @@ function Distributions() {
           <DraftVersion palette={shown.namespace}
                         draft={draft} />
         ) : null}
+        {/* where its server runs: here, or at the site that publishes it — and what it may do here */}
+        {draft ? null : (
+          <div className="distributions__server">
+            <PaletteServer namespace={shown.namespace}
+                           servers={servers} />
+          </div>
+        )}
         {/* what the palette's server code offers the site: handlers and tools to install */}
         {draft ? null : <PaletteOffers namespace={shown.namespace} />}
         <div className="distributions__wall"
@@ -336,9 +339,12 @@ function Distributions() {
   return (
     <div className="distributions"
          data-test-id="distributions">
-      <div className="distributions__header">
-        <h1 className="distributions__heading">Tile palettes</h1>
-        <p className="distributions__lead">Where this site's blocks come from — open one to see its blocks.</p>
+      <div className="distributions__header distributions__header--list">
+        <div>
+          <h1 className="distributions__heading">Tile palettes</h1>
+          <p className="distributions__lead">Where this site's blocks come from — open one to see its blocks and where its server runs.</p>
+        </div>
+        <AddPaletteButton servers={servers} />
       </div>
       <div className="distributions__cards">
         {distributions.map((d) => (
@@ -351,6 +357,7 @@ function Distributions() {
                             onOpen={() => open({ distribution: d.namespace, block: null })} />
         ))}
       </div>
+      <PalettesNotAdded servers={servers} />
     </div>
   );
 }

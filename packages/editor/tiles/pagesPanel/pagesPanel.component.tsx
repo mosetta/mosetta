@@ -36,7 +36,7 @@ import { WORKSPACE_TOKEN } from '../workbench/workspace';
 import { API_SEGMENT, basePathOf, DISTRIBUTIONS_SEGMENT, IOpenDoc, kindOfSegment, parseWorkbenchPath, pathOfView, SERVICES_SEGMENT } from '../workbench/workbenchAddress';
 import { DistributionsView } from '../content/distributions';
 import { ApiView } from '../content/apiView';
-import { ServicesView } from '../content/servicesView';
+import { MovedTo, paletteHref } from '../content/paletteServer';
 import { fittingTags, groupKeyOf, IPathMatch, nameFromPattern, rankPaths } from './pagesSearch';
 import { buildRouteTree, IRouteTreeNode } from './routeTree';
 
@@ -1607,7 +1607,7 @@ function NoSuchList({ asked }: { asked: string }) {
   return (
     <div className="pages-panel pages-panel--none"
          data-test-id="pages-panel-none">
-      <p>There is no list called “{asked}” — the workbench has pages, prefabs, the API, services and tile palettes.</p>
+      <p>There is no list called “{asked}” — the workbench has pages, prefabs, the API and tile palettes.</p>
       <p>
         <Link href={`${base}/pages`}>The pages</Link>
         {' · '}
@@ -1636,8 +1636,8 @@ function PagesPanel() {
   if (!ownKind && asked === DISTRIBUTIONS_SEGMENT) return <DistributionsView />;
   // and the site's addresses — its API: `/workbench/api`
   if (!ownKind && asked === API_SEGMENT) return <ApiView />;
-  // and the services it takes from other sites and offers them (ADR-0090): `/workbench/services`
-  if (!ownKind && asked === SERVICES_SEGMENT) return <ServicesView />;
+  // the palettes' servers once had a list of their own (`/workbench/services`): on to the palettes
+  if (!ownKind && asked === SERVICES_SEGMENT) return <MovedTo href={paletteHref()} />;
   const kind: ContentKind | null = ownKind ?? (asked === undefined ? 'pages' : kindOfSegment(asked));
   if (kind === null) return <NoSuchList asked={asked ?? ''} />;
   const words = kind === 'prefabs' ? PREFAB_WORDS : PAGE_WORDS;

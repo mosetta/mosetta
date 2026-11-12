@@ -20,9 +20,9 @@
 //                                     a webhook, a feed, an assistant's connector (MCP) — as cards
 //   /workbench/api/<address>        → one address, its settings to change; `/workbench/api/new`
 //                                     a new one
-//   /workbench/services             → the SERVICES the site takes from other sites, and those it
-//                                     offers — as cards (ADR-0090)
-//   /workbench/services/<brand>     → one of them; `/workbench/services/new` connecting another
+//   /workbench/palettes/new         → adding a palette from another site, its server running there
+//                                     (ADR-0090); `/workbench/services…` — the address this had
+//                                     before, moved on to the palettes
 //   /workbench/assistant            → the assistant's own room: the conversation beside a stage
 //                                     showing its work (ADR-0084)
 //
@@ -69,13 +69,14 @@ export type TWorkbenchView
   = | { readonly view: 'home' }
   | { readonly view: 'list'; readonly kind: ContentKind }
   | ({ readonly view: 'editor' } & IOpenDoc)
-  // the distributions the blocks come from (ADR-0059) — the list page shows them
-  | { readonly view: 'distributions' }
+  // the distributions the blocks come from (ADR-0059) — the list page shows them; adding one from
+  // another site (ADR-0090) — the editor page does
+  | { readonly view: 'distributions'; readonly adding?: boolean }
   // the assistant's room (ADR-0084) — the shell shows it in the page's place
   | { readonly view: 'studio' }
   // the site's addresses (its API) — the list page shows them; one address — the editor page does
   | { readonly view: 'api'; readonly address?: string }
-  // the services the site takes and offers (ADR-0090); one of them, or connecting another
+  // where the palettes' servers once had a section of their own — moved on to the palettes
   | { readonly view: 'services'; readonly service?: string };
 
 /** the address segment of the tile palettes view: `/workbench/palettes` */
@@ -87,7 +88,7 @@ export const API_SEGMENT = 'api';
 /** the address segment of the assistant's room: `/workbench/assistant` */
 export const STUDIO_SEGMENT = 'assistant';
 
-/** the address segment of the site's services: `/workbench/services` */
+/** the address segment the palettes' servers once had (`/workbench/services`) — moved on to the palettes */
 export const SERVICES_SEGMENT = 'services';
 
 /** the name under the API and the services that opens a new one — never an address's storage name */
@@ -147,7 +148,7 @@ export function pathOfView(base: string, view: TWorkbenchView): { pathname: stri
   const root = base === '/' ? '' : base;
   if (view.view === 'home') return { pathname: root || '/', version: {} };
   if (view.view === 'list') return { pathname: `${root}/${KIND_SEGMENT[view.kind]}`, version: {} };
-  if (view.view === 'distributions') return { pathname: `${root}/${DISTRIBUTIONS_SEGMENT}`, version: {} };
+  if (view.view === 'distributions') return { pathname: `${root}/${DISTRIBUTIONS_SEGMENT}${view.adding ? `/${NEW_ITEM}` : ''}`, version: {} };
   if (view.view === 'studio') return { pathname: `${root}/${STUDIO_SEGMENT}`, version: {} };
   if (view.view === 'api') return { pathname: `${root}/${API_SEGMENT}${view.address ? `/${encodeURIComponent(view.address)}` : ''}`, version: {} };
   if (view.view === 'services') return { pathname: `${root}/${SERVICES_SEGMENT}${view.service ? `/${encodeURIComponent(view.service)}` : ''}`, version: {} };
@@ -197,6 +198,7 @@ export function parseWorkbenchPath(pathname: string, base: string, query: URLSea
   const [section, page, ...rest] = segments.slice(baseSegments.length);
   if (!section) return { view: 'home' };
   if (section === DISTRIBUTIONS_SEGMENT && !page) return { view: 'distributions' };
+  if (section === DISTRIBUTIONS_SEGMENT && page === NEW_ITEM && rest.length === 0) return { view: 'distributions', adding: true };
   if (section === STUDIO_SEGMENT && !page) return { view: 'studio' };
   if (section === API_SEGMENT && rest.length === 0) return page ? { view: 'api', address: page } : { view: 'api' };
   if (section === SERVICES_SEGMENT && rest.length === 0) return page ? { view: 'services', service: page } : { view: 'services' };
