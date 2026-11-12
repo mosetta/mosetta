@@ -1,5 +1,12 @@
 # @mosetta/editor
 
+## 0.0.80
+
+- Services in the workbench: the services the site takes and those it offers, as cards; a service's page says what it may do on the site in words and disconnects it; connecting one goes through a consent page.
+- A site that offers a service sees the sites using it, and can stop serving one and serve it again.
+- The API lists the site's addresses as cards; an address, and a new one, open on a page of their own.
+- Tile palettes marks a palette the site takes as a service with its publisher.
+
 ## 0.0.79
 
 - Dictation goes to a service the site takes where it writes dictation out — the assistant of its own site — before the host's.
