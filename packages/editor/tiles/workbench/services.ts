@@ -11,16 +11,47 @@ export interface ITakenService {
   readonly brand: string;
   readonly publisher: string;
   readonly version: string;
-  readonly workbench?: { readonly assistant?: string };
+  /** the parts it plays in the workbench: the assistant's turn, dictation — each `<tile>.<action>` */
+  readonly workbench?: { readonly assistant?: string; readonly transcribe?: string };
 }
 
 const ACTION_RE = /^([a-z][A-Za-z0-9]*)\.([A-Za-z][A-Za-z0-9_]*)$/;
 
-/** where a turn of the assistant a service is gets asked — this site's own address of its action; null — it is none */
-export function assistantTurnOf(service: ITakenService): string | null {
-  const named = ACTION_RE.exec(service.workbench?.assistant ?? '');
+/** this site's own address of one of a service's actions, as a role of it names it — null: it plays no such part */
+function roleRoute(service: ITakenService, role: 'assistant' | 'transcribe'): string | null {
+  const named = ACTION_RE.exec(service.workbench?.[role] ?? '');
   if (!named || !/^[a-z][a-z0-9-]*$/.test(service.brand) || !/^\d+\.\d+\.\d+$/.test(service.version)) return null;
   return serverActionRoute(fullServerTileId({ namespace: service.brand, name: named[1], version: service.version }), named[2]);
+}
+
+/** where a turn of the assistant a service is gets asked — this site's own address of its action; null — it is none */
+export const assistantTurnOf = (service: ITakenService): string | null => roleRoute(service, 'assistant');
+
+/** where a service writes dictation out — null: none of the services does */
+export function serviceTranscribeOf(services: readonly ITakenService[]): string | null {
+  for (const service of services) {
+    const route = roleRoute(service, 'transcribe');
+    if (route) return route;
+  }
+  return null;
+}
+
+/** what a recording becomes for an action: its bytes, base64 */
+async function base64Of(audio: Blob): Promise<string> {
+  const view = new Uint8Array(await audio.arrayBuffer());
+  let binary = '';
+  for (let at = 0; at < view.length; at += 0x8000) binary += String.fromCharCode(...view.subarray(at, at + 0x8000));
+  return btoa(binary);
+}
+
+/** dictation written out by a service's action: the recording sent as base64, the words back */
+export function transcribeByAction(route: string, fetchImpl: typeof fetch = fetch): (audio: Blob) => Promise<string> {
+  return async (audio) => {
+    const res = await fetchImpl(route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ audio: await base64Of(audio) }) });
+    const body = (await res.json().catch(() => null)) as { text?: unknown; error?: { message?: string } } | null;
+    if (!res.ok || typeof body?.text !== 'string') throw new Error(body?.error?.message ?? `the service answered ${res.status}`);
+    return body.text;
+  };
 }
 
 /** the services the site takes, read once the host says where — none where it keeps none */

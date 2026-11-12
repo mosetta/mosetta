@@ -21,7 +21,7 @@ import { IRecentEntry, readRecent, subscribeRecent } from './recent';
 import { IProjectInfo, useProjectInfo } from './projectInfo';
 import { EDITOR_TOOLS_TOKEN, toolNodesOf } from '../canvas/canvasTools';
 import { AssistantPanel } from './assistant';
-import { serviceAssistantOf, useTakenServices } from './services';
+import { serviceAssistantOf, serviceTranscribeOf, useTakenServices } from './services';
 import { ONBOARDING_PARAM, readOnboarding, takeOnboarding, withoutOnboardingParam, writeOnboarding } from './onboarding';
 
 const BackIcon = (
@@ -543,12 +543,14 @@ function Shell() {
   const services = useTakenServices(project.capabilities.services ?? null);
   const serviceAssistant = serviceAssistantOf(services);
   const hasAssistant = project.assistant || Boolean(serviceAssistant);
-  // where the host answers for the assistant and what it uses — only what it declares
+  // where the host answers for the assistant and what it uses — only what it declares; dictation a
+  // service writes out before the host's
   const { transcribe } = project.capabilities;
+  const transcribeAction = serviceTranscribeOf(services);
   const assistantPath = serviceAssistant ?? project.capabilities.assistant;
   // the person's conversations are the editor's own memory module's (kept in the site's content)
-  const assistantHost = useMemo(() => (assistantPath ? { assistant: assistantPath, conversations: true, transcribe: transcribe ?? null } : null),
-    [assistantPath, transcribe]);
+  const assistantHost = useMemo(() => (assistantPath ? { assistant: assistantPath, conversations: true, transcribe: transcribe ?? null, transcribeAction } : null),
+    [assistantPath, transcribe, transcribeAction]);
   useEffect(() => {
     if (!hasAssistant) return undefined;
     const onKey = (e: KeyboardEvent): void => {

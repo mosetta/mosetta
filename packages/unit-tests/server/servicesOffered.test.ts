@@ -35,6 +35,8 @@ describe('a palette\'s offer of itself as a service, as its build reads it', () 
     expect(serviceOf({ grant: ['mosetta-editor/content', 'mosetta-editor/memory', '@previews', '@previews'] })).toEqual({ grant: ['mosetta-editor/content', 'mosetta-editor/memory', '@previews'] });
     expect(serviceOf({})).toEqual({ grant: [] });
     expect(serviceOf({ grant: [], workbench: { assistant: 'assistant.turn' } }), 'the part it plays in a workbench').toEqual({ grant: [], workbench: { assistant: 'assistant.turn' } });
+    expect(serviceOf({ grant: ['@icon', '@repositories', '@code'], workbench: { assistant: 'assistant.turn', transcribe: 'assistant.transcribe', other: 'x.y' } }))
+      .toEqual({ grant: ['@icon', '@repositories', '@code'], workbench: { assistant: 'assistant.turn', transcribe: 'assistant.transcribe' } });
   });
 
   it('anything else is refused, loudly', () => {

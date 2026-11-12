@@ -20,7 +20,7 @@ import {
 } from '../../editor/tiles/workbench/assistantChat';
 import { dictationLanguages, withSaid } from '../../ui/src/dictation';
 import type { IChatState, TChatEvent } from '../../editor/tiles/workbench/assistantChat';
-import { assistantTurnOf, serviceAssistantOf } from '../../editor/tiles/workbench/services';
+import { assistantTurnOf, serviceAssistantOf, serviceTranscribeOf, transcribeByAction } from '../../editor/tiles/workbench/services';
 
 const stream = (text: string): ReadableStream<Uint8Array> => new ReadableStream({
   start(controller) {
@@ -130,6 +130,21 @@ describe('the assistant\'s conversation', () => {
     expect(assistantTurnOf({ ...assistant, workbench: { assistant: '../x' } })).toBeNull();
     expect(serviceAssistantOf([helper, assistant])).toBe('/api/server-action/_ns_assistant_t_server_n_assistant_v_0_2_3/turn');
     expect(serviceAssistantOf([helper])).toBeNull();
+  });
+
+  it('dictation a service writes out: its action\'s address, the recording sent as base64, the words back', async () => {
+    const dictates = { brand: 'assistant', publisher: 'https://assistant.example', version: '0.2.3', workbench: { assistant: 'assistant.turn', transcribe: 'assistant.transcribe' } };
+    expect(serviceTranscribeOf([{ brand: 'helper', publisher: 'https://h.example', version: '0.1.0' }, dictates])).toBe('/api/server-action/_ns_assistant_t_server_n_assistant_v_0_2_3/transcribe');
+    expect(serviceTranscribeOf([])).toBeNull();
+    const sent: unknown[] = [];
+    const transcribe = transcribeByAction('/api/server-action/x/transcribe', (_url, init) => {
+      sent.push(JSON.parse(init?.body as string));
+      return Promise.resolve(Response.json({ text: 'привет', language: 'ru' }));
+    });
+    expect(await transcribe(new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/webm' }))).toBe('привет');
+    expect(sent).toEqual([{ audio: 'AQID' }]);
+    const refused = transcribeByAction('/x', () => Promise.resolve(Response.json({ error: { message: 'no speech model here' } }, { status: 500 })));
+    await expect(refused(new Blob([]))).rejects.toThrow('no speech model here');
   });
 
   it('what a finished tool call means for the workbench', () => {

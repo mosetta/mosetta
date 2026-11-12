@@ -20,6 +20,7 @@ import { useDiOptional, useRoute } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Composer, transcribeAt } from '@mosetta/ui';
+import { transcribeByAction } from './services';
 import type { IComposerHandle } from '@mosetta/ui';
 import '@mosetta/ui/composer.css';
 import { WORKSPACE_TOKEN } from './workspace';
@@ -309,6 +310,8 @@ export interface IAssistantHost {
   readonly conversations: boolean;
   /** where dictation is written out (any language, no switch); null — the browser recognizes it */
   readonly transcribe: string | null;
+  /** a service's action that writes dictation out — before the host's; null/absent — none */
+  readonly transcribeAction?: string | null;
 }
 
 export interface IAssistantPanelProps {
@@ -436,7 +439,7 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
   const list = useRef<HTMLDivElement>(null);
   const composer = useRef<IComposerHandle>(null);
   // speech written out by the host, where it declares the service; else the browser's own recognition
-  const transcribe = useMemo(() => (host.transcribe ? transcribeAt(host.transcribe) : null), [host.transcribe]);
+  const transcribe = useMemo(() => (host.transcribeAction ? transcribeByAction(host.transcribeAction) : host.transcribe ? transcribeAt(host.transcribe) : null), [host.transcribe, host.transcribeAction]);
   useEffect(() => writeChat(chat), [chat]);
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight });
