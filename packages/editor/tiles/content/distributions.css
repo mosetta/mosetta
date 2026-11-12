@@ -453,3 +453,13 @@
   font-size: 12px;
   color: #b91c1c;
 }
+
+/* a palette the site takes as a service: whose server it is (ADR-0090) */
+.distributions__served-badge {
+  color: #5b21b6;
+  background: #ede9fe;
+}
+
+.distributions__off-badge + .distributions__served-badge {
+  margin-left: 6px;
+}

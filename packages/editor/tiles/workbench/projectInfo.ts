@@ -122,3 +122,18 @@ export function useHostCapability(name: THostCapability): string | null {
   }, [name]);
   return path;
 }
+
+/** the host's description once it answered — `known` false until then; `info` null where there is none (a dev server) */
+export function useHostDescription(): { readonly info: IProjectInfo | null; readonly known: boolean } {
+  const [state, setState] = useState<{ info: IProjectInfo | null; known: boolean }>({ info: null, known: false });
+  useEffect(() => {
+    let alive = true;
+    void describedHost().then((found) => {
+      if (alive) setState({ info: found, known: true });
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return state;
+}

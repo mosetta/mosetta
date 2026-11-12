@@ -17,7 +17,9 @@ import { TooltipHost } from '../content/tooltips';
 import '../content/workbenchScale.css';
 import './workbenchEditor.css';
 import { AddressWorkspace, IWorkspaceState, IWorkspaceTab, TREE_WIDTH_MAX, TREE_WIDTH_MIN, Workspace, WORKSPACE_TOKEN } from '../workbench/workspace';
-import { basePathOf, parseEditorAddress } from '../workbench/workbenchAddress';
+import { basePathOf, parseEditorAddress, parseWorkbenchPath } from '../workbench/workbenchAddress';
+import { ApiAddressPage } from '../content/apiView';
+import { ServicePage } from '../content/servicesView';
 
 const PagesIcon = (
   <svg viewBox="0 0 16 16"
@@ -442,6 +444,22 @@ function Editor() {
   );
 }
 
+/**
+ * The editor page's address names an item of a list that is no document — an address of the API, a
+ * service (`/workbench/api/<name>`, `/workbench/services/<brand>`): its own page shows here instead
+ * of the editor, so a list's item opens on a page of its own.
+ */
+function ItemOrEditor() {
+  const route = useRoute();
+  const pathname = route?.path ?? window.location.pathname;
+  const view = parseWorkbenchPath(pathname, basePathOf(route?.pattern ?? null, pathname), new URLSearchParams(route?.search ?? window.location.search));
+  if (view.view === 'api' && view.address) return <ApiAddressPage key={view.address}
+                                                                  name={view.address} />;
+  if (view.view === 'services' && view.service) return <ServicePage key={view.service}
+                                                                    name={view.service} />;
+  return <Editor />;
+}
+
 function EditorBlock() {
   // an editor inside a preview must not open canvases of its own (an iframe in an iframe,
   // forever, when the workbench page previews itself)
@@ -450,7 +468,7 @@ function EditorBlock() {
                 data-workbench-preview-stub>An editor inside a preview does not expand</div>;
   }
   if (typeof window === 'undefined') return null; // nothing to show a server: the editor is the browser's
-  return <Editor />;
+  return <ItemOrEditor />;
 }
 
 export default markInternalTile(defineComponentSide({

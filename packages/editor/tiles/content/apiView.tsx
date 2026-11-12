@@ -9,9 +9,13 @@
 //
 // What the site's palettes offer (handlers, tools) the site lists from its catalog
 // (`GET /api/server-action/`). A palette's handler, or an action offering itself at an address, is
-// "installed" from the palettes view: it comes here with `?install=<module>/<name>&as=handler|action`.
+// "installed" from the palettes view: it comes to a new address with `?install=<module>/<name>&as=handler|action`.
+//
+// The list is CARDS — a route, what answers it, live or not; an address opens on a page of its own
+// (`/workbench/api/<name>`, the editor page of the workbench shows it), and so does a new one
+// (`/workbench/api/new`): no form shares a screen with the list.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, SETTINGS_DRAFT_TOKEN, useComponent } from '@mosetta/react';
+import { Link, SETTINGS_DRAFT_TOKEN, useComponent, useRouter } from '@mosetta/react';
 import type { ISettingsDraftContract } from '@mosetta/react';
 import { DiContainer } from '@mosetta/di';
 import { fullServerTileId, serverActionRoute } from '@mosetta/server-action/core';
@@ -22,11 +26,12 @@ import { Composer } from '@mosetta/ui';
 import '@mosetta/ui/composer.css';
 import { createPageDraftToken, createPageToken, deletePageToken, listComponentsToken, listPagesToken, loadPageToken, publishPageToken, savePageDraftToken } from './contentCommon';
 import type { IPageListEntry } from './contentCommon';
-import { basePathOf, pathOfView } from '../workbench/workbenchAddress';
+import { basePathOf, NEW_ITEM, pathOfView } from '../workbench/workbenchAddress';
 import { formRootOf } from './formRoot';
 import { hostFallbackOf, hostedPage } from './mountedTree';
 import { useMountedTree } from './useMountedTree';
 import './apiView.css';
+import './workbenchPage.css';
 
 /** the address parameters: the address opened, and what a palette asked to install */
 export const ADDRESS_PARAM = 'address';
@@ -142,16 +147,6 @@ function useContentCall(): TCall {
     if (body.ok === false) throw new Error(body.issues?.length ? body.issues.join('; ') : body.message ?? 'refused');
     return body as { ok: true } & T;
   }, [module]);
-}
-
-/** the address in the browser's bar: shallow, Back finds it again */
-function setParams(params: Record<string, string | null>): void {
-  const url = new URL(window.location.href);
-  for (const [name, value] of Object.entries(params)) {
-    if (value) url.searchParams.set(name, value);
-    else url.searchParams.delete(name);
-  }
-  window.history.pushState(window.history.state, '', url);
 }
 
 const readParam = (name: string): string | null => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get(name));
@@ -683,114 +678,176 @@ function Address({ listed, offers, catalog, onChanged, onDeleted }: IAddressProp
   );
 }
 
-// ---- the view ----
+// ---- the view: the addresses as cards, each opened on a page of its own ----
 
-export function ApiView() {
+/** where the workbench lives, read off the location */
+const workbenchBase = (): string => basePathOf(null, typeof window === 'undefined' ? '/workbench' : window.location.pathname);
+
+/** the list of addresses, or one of them (NEW_ITEM — a new one) */
+export const apiHref = (address?: string): string => pathOfView(workbenchBase(), address ? { view: 'api', address } : { view: 'api' }).pathname;
+
+/** a move inside the workbench: in place where the router moves, else the browser's */
+function useGo(): (href: string, replace?: boolean) => void {
+  const router = useRouter();
+  return useCallback((href: string, replace = false) => {
+    void (replace ? router.replace(href) : router.navigate(href)).then((moved) => {
+      if (!moved) window.location.assign(href);
+    });
+  }, [router]);
+}
+
+/** the site's addresses, read again when `round` moves */
+function useAddressEntries(round: number): { entries: readonly IPageListEntry[] | null; failed: string | null } {
   const call = useContentCall();
-  const offers = useSiteOffers();
-  const catalog = useCatalogCtx();
   const [entries, setEntries] = useState<readonly IPageListEntry[] | null>(null);
-  const [listFailed, setListFailed] = useState<string | null>(null);
-  const [round, setRound] = useState(0);
-  const [opened, setOpened] = useState<string | null>(() => readParam(ADDRESS_PARAM));
-  const [creating, setCreating] = useState(false);
-  const [install, setInstall] = useState<INewAddressProps['install']>(() => {
-    const [module, name] = (readParam(INSTALL_PARAM) ?? '').split('/');
-    const as = readParam(INSTALL_AS_PARAM);
-    return module && name && (as === 'handler' || as === 'action') ? { module, name, as } : null;
-  });
-
+  const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     call<{ pages: IPageListEntry[] }>(listPagesToken.actionName, { kind: 'pages' })
       .then(({ pages }) => live && setEntries(pages))
-      .catch((e: unknown) => live && setListFailed(String((e as Error)?.message ?? e)));
+      .catch((e: unknown) => live && setFailed(String((e as Error)?.message ?? e)));
     return () => {
       live = false;
     };
   }, [round]);
-  useEffect(() => {
-    const follow = () => setOpened(readParam(ADDRESS_PARAM));
-    window.addEventListener('popstate', follow);
-    return () => window.removeEventListener('popstate', follow);
-  }, []);
+  return { entries, failed };
+}
 
-  const addresses = useMemo(() => (entries ? listedOf(entries) : []), [entries]);
-  const taken = useMemo(() => new Set((entries ?? []).map((e) => e.name)), [entries]);
-  const offered = useMemo(() => offeredOf(offers.modules ?? []), [offers.modules]);
-  // a handler installed from a palette opens a new address of it
+/** one address as a card: its route, what answers it, whether it is live — its own page opens it */
+function AddressCard({ listed, offers }: { listed: IAddressListed; offers: readonly IOffered[] }) {
+  const call = useContentCall();
+  const [doc, setDoc] = useState<IPageDoc | null>(null);
   useEffect(() => {
-    if (install && entries && offers.modules) setCreating(true);
-  }, [install, entries, offers.modules]);
-  const open = (name: string | null) => {
-    setParams({ [ADDRESS_PARAM]: name, [INSTALL_PARAM]: null, [INSTALL_AS_PARAM]: null });
-    setInstall(null);
-    setCreating(false);
-    setOpened(name);
-  };
-  const shown = addresses.find((a) => a.name === opened) ?? (creating ? null : addresses[0] ?? null);
-  const loading = entries === null || offers.modules === null || catalog === null;
-
+    if (!listed.live) return undefined;
+    let live = true;
+    call<{ page: { doc: IPageDoc } }>(loadPageToken.actionName, { name: listed.name })
+      .then(({ page }) => live && setDoc(page.doc))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [listed.name, listed.live]);
+  const offered = doc ? offeredFor(doc, offers) : null;
+  const parts = doc ? moduleParts(doc.reference) : null;
+  const named = doc?.endpoint?.kind === 'action' ? doc.endpoint.action : doc?.endpoint?.handler ?? '';
   return (
-    <div className="api-view"
-         data-test-id="api-view">
-      <div className="api-view__header">
-        <div>
-          <h1 className="api-view__heading">API</h1>
-          <p className="api-view__intro">Addresses of the site that answer with its code instead of a page: a connector for assistants (MCP), a webhook, a feed. Each is published like a page and lives at its own route.</p>
-        </div>
-        <button type="button"
-                className="api-view__button api-view__button--main"
-                data-test-id="api-new-open"
-                disabled={loading}
-                onClick={() => {
-                  setInstall(null);
-                  setCreating(true);
-                }}>New address</button>
+    <li className="wb-card"
+        data-test-id="api-item"
+        data-address={listed.name}>
+      <div className="wb-card__top">
+        <Link className="wb-card__title wb-card__title--mono"
+              href={apiHref(listed.name)}>{listed.route ?? listed.name}</Link>
+        <span className={`wb-pill${listed.live ? ' wb-pill--on' : ''}`}>{listed.live ? 'Live' : 'Not published'}</span>
       </div>
-      {listFailed || offers.failed ? <p className="api-view__problem">{`Could not read the site's addresses: ${listFailed ?? offers.failed}`}</p> : null}
-      {loading && !listFailed && !offers.failed ? <p className="api-view__note">Reading the site's addresses…</p> : null}
-      {!loading ? (
-        <div className="api-view__body">
-          <ul className="api-view__list"
-              data-test-id="api-list">
-            {addresses.map((a) => (
-              <li key={a.name}>
-                <button type="button"
-                        className={`api-view__item${shown?.name === a.name && !creating ? ' api-view__item--on' : ''}`}
-                        data-test-id="api-item"
-                        data-address={a.name}
-                        onClick={() => open(a.name)}>
-                  <span className="api-view__item-route">{a.route ?? a.name}</span>
-                  <span className="api-view__item-meta">{a.live ? 'live' : 'not published'}</span>
-                </button>
-              </li>
-            ))}
-            {!addresses.length ? <li className="api-view__empty">No addresses yet. An address is a route of the site answered by a handler one of its palettes offers — pick one under New address.</li> : null}
-          </ul>
-          {creating || !shown ? (
-            <NewAddress key={`${install?.module ?? ''}/${install?.name ?? ''}`}
-                        offers={offered}
-                        catalog={catalog}
-                        taken={taken}
-                        install={install}
-                        onCreated={(name) => {
-                          open(name);
-                          setRound((n) => n + 1);
-                        }}
-                        onCancel={() => open(null)} />
-          ) : (
-            <Address key={shown.name}
-                     listed={shown}
-                     offers={offered}
-                     catalog={catalog}
-                     onChanged={() => setRound((n) => n + 1)}
-                     onDeleted={() => {
-                       open(null);
-                       setRound((n) => n + 1);
-                     }} />
-          )}
+      <p className="wb-card__lead">
+        {doc && parts
+          ? offered
+            ? `${offered.title}${offered.description ? ` — ${offered.description}` : ''}`
+            : `${parts.name}.${named} — no longer among the site's palettes`
+          : listed.live ? 'Reading what answers it…' : 'Nothing answers it until it is published.'}
+      </p>
+      <div className="wb-card__foot">
+        <span className="wb-card__meta">{parts ? `${doc?.endpoint?.kind === 'action' ? 'Action' : 'Handler'} of ${parts.palette}` : listed.name}</span>
+        <Link className="wb-button"
+              data-test-id="api-item-edit"
+              href={apiHref(listed.name)}>Edit</Link>
+      </div>
+    </li>
+  );
+}
+
+export function ApiView() {
+  const offers = useSiteOffers();
+  const go = useGo();
+  const { entries, failed } = useAddressEntries(0);
+  // the old links of this view named the address in the query: its page now
+  useEffect(() => {
+    const address = readParam(ADDRESS_PARAM);
+    if (address) go(apiHref(address), true);
+    else if (readParam(INSTALL_PARAM)) go(`${apiHref(NEW_ITEM)}${window.location.search}`, true);
+  }, []);
+  const addresses = useMemo(() => (entries ? listedOf(entries) : []), [entries]);
+  const offered = useMemo(() => offeredOf(offers.modules ?? []), [offers.modules]);
+  const loading = entries === null || offers.modules === null;
+  return (
+    <div className="wb-page"
+         data-test-id="api-view">
+      <div className="wb-page__header">
+        <div>
+          <h1 className="wb-page__heading">API</h1>
+          <p className="wb-page__intro">Addresses of the site that answer with its code instead of a page: a connector for assistants (MCP), a webhook, a feed. Each is published like a page and lives at its own route.</p>
         </div>
+        <Link className="wb-button wb-button--main"
+              data-test-id="api-new-open"
+              href={apiHref(NEW_ITEM)}>New address</Link>
+      </div>
+      {failed || offers.failed ? <p className="wb-problem">{`Could not read the site's addresses: ${failed ?? offers.failed}`}</p> : null}
+      {loading && !failed && !offers.failed ? <p className="wb-note">Reading the site's addresses…</p> : null}
+      {!loading ? (
+        addresses.length ? (
+          <ul className="wb-cards"
+              data-test-id="api-list">
+            {addresses.map((a) => <AddressCard key={a.name}
+                                               listed={a}
+                                               offers={offered} />)}
+          </ul>
+        ) : (
+          <div className="wb-empty"
+               data-test-id="api-list">
+            <p>No addresses yet. An address is a route of the site answered by a handler one of its palettes offers — a connector for assistants, a webhook.</p>
+            <Link className="wb-button wb-button--main"
+                  href={apiHref(NEW_ITEM)}>Create the first one</Link>
+          </div>
+        )
+      ) : null}
+    </div>
+  );
+}
+
+/** one address on a page of its own — its settings to change — or a new one (NEW_ITEM) */
+export function ApiAddressPage({ name }: { name: string }) {
+  const offers = useSiteOffers();
+  const catalog = useCatalogCtx();
+  const go = useGo();
+  const [round, setRound] = useState(0);
+  const { entries, failed } = useAddressEntries(round);
+  const creating = name === NEW_ITEM;
+  const [install] = useState<INewAddressProps['install']>(() => {
+    const [module, asked] = (readParam(INSTALL_PARAM) ?? '').split('/');
+    const as = readParam(INSTALL_AS_PARAM);
+    return module && asked && (as === 'handler' || as === 'action') ? { module, name: asked, as } : null;
+  });
+  const listed = entries ? listedOf(entries).find((a) => a.name === name) ?? null : null;
+  // a new address never takes the name that opens one
+  const taken = useMemo(() => new Set([NEW_ITEM, ...(entries ?? []).map((e) => e.name)]), [entries]);
+  const offered = useMemo(() => offeredOf(offers.modules ?? []), [offers.modules]);
+  const loading = entries === null || offers.modules === null || catalog === null;
+  return (
+    <div className="wb-page wb-page--narrow"
+         data-test-id="api-page">
+      <Link className="wb-back"
+            data-test-id="api-back"
+            href={apiHref()}>All addresses</Link>
+      {failed || offers.failed ? <p className="wb-problem">{`Could not read the site's addresses: ${failed ?? offers.failed}`}</p> : null}
+      {loading && !failed && !offers.failed ? <p className="wb-note">Reading the address…</p> : null}
+      {!loading && catalog ? (
+        creating ? (
+          <NewAddress key={`${install?.module ?? ''}/${install?.name ?? ''}`}
+                      offers={offered}
+                      catalog={catalog}
+                      taken={taken}
+                      install={install}
+                      onCreated={(created) => go(apiHref(created), true)}
+                      onCancel={() => go(apiHref())} />
+        ) : listed ? (
+          <Address key={listed.name}
+                   listed={listed}
+                   offers={offered}
+                   catalog={catalog}
+                   onChanged={() => setRound((n) => n + 1)}
+                   onDeleted={() => go(apiHref(), true)} />
+        ) : <p className="wb-note"
+               data-test-id="api-missing">{`The site has no address called “${name}”.`}</p>
       ) : null}
     </div>
   );
@@ -798,9 +855,8 @@ export function ApiView() {
 
 /** where a palette's handler or tool is installed: the API view, asked to */
 const installHref = (module: string, name: string, as: 'handler' | 'action'): string => {
-  const base = basePathOf(null, typeof window === 'undefined' ? '/workbench' : window.location.pathname);
   const params = new URLSearchParams({ [INSTALL_PARAM]: `${module}/${name}`, [INSTALL_AS_PARAM]: as });
-  return `${pathOfView(base, { view: 'api' }).pathname}?${params.toString()}`;
+  return `${apiHref(NEW_ITEM)}?${params.toString()}`;
 };
 
 /**

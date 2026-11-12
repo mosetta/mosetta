@@ -26,6 +26,9 @@ import { BlockPage } from './blockPage';
 import { catalogVersions } from './catalogVersions';
 import { PaletteToggle, usePalettesSwitch } from './palettesSwitch';
 import { PaletteOffers } from './apiView';
+import { servicesHref } from './servicesView';
+import { useTakenServices } from '../workbench/services';
+import { useHostCapability } from '../workbench/projectInfo';
 import './distributions.css';
 
 const NO_ENTRIES: readonly ICatalogEntry[] = [];
@@ -87,7 +90,21 @@ function SourceLink({ href }: { href: string }) {
   );
 }
 
-function DistributionCard({ distribution, blocks, drafts, off, onOpen }: { distribution: IDistributionEntry; blocks: number; drafts: number; off: boolean; onOpen: () => void }) {
+/** the palettes the site takes as services (ADR-0090): their publisher's host by palette */
+function useServedBy(): (namespace: string) => string | null {
+  const services = useTakenServices(useHostCapability('services'));
+  return (namespace) => {
+    const found = services.find((s) => s.brand === namespace);
+    if (!found) return null;
+    try {
+      return new URL(found.publisher).host;
+    } catch {
+      return found.publisher;
+    }
+  };
+}
+
+function DistributionCard({ distribution, blocks, drafts, off, servedBy, onOpen }: { distribution: IDistributionEntry; blocks: number; drafts: number; off: boolean; servedBy: string | null; onOpen: () => void }) {
   return (
     <button type="button"
             className={`distributions__card${off ? ' distributions__card--off' : ''}`}
@@ -108,6 +125,8 @@ function DistributionCard({ distribution, blocks, drafts, off, onOpen }: { distr
                                        draggable={false} /> : null}
           <span className="distributions__title">{distribution.title}</span>
           {off ? <span className="distributions__off-badge">Off for this site</span> : null}
+          {servedBy ? <span className="distributions__off-badge distributions__served-badge"
+                            data-test-id="distribution-served-by">{`From ${servedBy}`}</span> : null}
         </span>
         {distribution.description ? <span className="distributions__description">{distribution.description}</span> : null}
         <span className="distributions__meta">
@@ -174,6 +193,7 @@ function Distributions() {
   const draftsOf = (namespace: string) => palettes.find((p) => p.palette === namespace)?.drafts ?? [];
   const [opened, open] = useOpened();
   const disabled = useDisabledDistributions();
+  const servedBy = useServedBy();
   // which are on, and an owner's switches (the platform's palettes only)
   const { switches, set: setSwitch } = usePalettesSwitch();
   const components: readonly ICatalogEntry[] = catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.components : NO_ENTRIES;
@@ -237,6 +257,13 @@ function Distributions() {
             <div>
               <h1 className="distributions__heading">{shown.title}</h1>
               {shown.description ? <p className="distributions__lead">{shown.description}</p> : null}
+              {servedBy(shown.namespace) ? (
+                <p className="distributions__lead"
+                   data-test-id="distribution-served-by">
+                  {`A service: its server runs at ${servedBy(shown.namespace)}. `}
+                  <a href={servicesHref(shown.namespace)}>What it may do here</a>
+                </p>
+              ) : null}
               <p className="distributions__meta">
                 <span>{`${blocks.length} ${blocks.length === 1 ? 'block' : 'blocks'} · ${shown.namespace}`}</span>
                 {deployed.length > 1 || drafts.length ? (
@@ -320,6 +347,7 @@ function Distributions() {
                             blocks={blocksOf(components, d).length}
                             drafts={draftsOf(d.namespace).length}
                             off={isOff(d)}
+                            servedBy={servedBy(d.namespace)}
                             onOpen={() => open({ distribution: d.namespace, block: null })} />
         ))}
       </div>

@@ -33,9 +33,10 @@ import { SearchField } from '../content/searchField';
 import { noticesOf } from '../content/editingNotices';
 import { PublishModal } from '../content/publishModal';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
-import { API_SEGMENT, basePathOf, DISTRIBUTIONS_SEGMENT, IOpenDoc, kindOfSegment, parseWorkbenchPath, pathOfView } from '../workbench/workbenchAddress';
+import { API_SEGMENT, basePathOf, DISTRIBUTIONS_SEGMENT, IOpenDoc, kindOfSegment, parseWorkbenchPath, pathOfView, SERVICES_SEGMENT } from '../workbench/workbenchAddress';
 import { DistributionsView } from '../content/distributions';
 import { ApiView } from '../content/apiView';
+import { ServicesView } from '../content/servicesView';
 import { fittingTags, groupKeyOf, IPathMatch, nameFromPattern, rankPaths } from './pagesSearch';
 import { buildRouteTree, IRouteTreeNode } from './routeTree';
 
@@ -1606,7 +1607,7 @@ function NoSuchList({ asked }: { asked: string }) {
   return (
     <div className="pages-panel pages-panel--none"
          data-test-id="pages-panel-none">
-      <p>There is no list called “{asked}” — the workbench has pages, prefabs, the API and tile palettes.</p>
+      <p>There is no list called “{asked}” — the workbench has pages, prefabs, the API, services and tile palettes.</p>
       <p>
         <Link href={`${base}/pages`}>The pages</Link>
         {' · '}
@@ -1629,11 +1630,14 @@ function PagesPanel() {
   const asked = typeof named === 'string' ? named : Array.isArray(named) ? named.join('/')
     : located && (located.view === 'list' || located.view === 'editor') ? located.kind
       : located?.view === 'distributions' ? DISTRIBUTIONS_SEGMENT
-        : located?.view === 'api' ? API_SEGMENT : undefined;
+        : located?.view === 'api' ? API_SEGMENT
+          : located?.view === 'services' ? SERVICES_SEGMENT : undefined;
   // the list page also shows where the blocks come from (ADR-0059): `/workbench/distributions`
   if (!ownKind && asked === DISTRIBUTIONS_SEGMENT) return <DistributionsView />;
   // and the site's addresses — its API: `/workbench/api`
   if (!ownKind && asked === API_SEGMENT) return <ApiView />;
+  // and the services it takes from other sites and offers them (ADR-0090): `/workbench/services`
+  if (!ownKind && asked === SERVICES_SEGMENT) return <ServicesView />;
   const kind: ContentKind | null = ownKind ?? (asked === undefined ? 'pages' : kindOfSegment(asked));
   if (kind === null) return <NoSuchList asked={asked ?? ''} />;
   const words = kind === 'prefabs' ? PREFAB_WORDS : PAGE_WORDS;

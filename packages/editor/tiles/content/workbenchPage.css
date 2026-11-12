@@ -1,0 +1,434 @@
+/* THE WORKBENCH'S OWN PAGES of lists and items — the API, the services: a list is cards with a short
+   summary each, an item opens on a page of its own (the owner's rule: no screen holds a list and a
+   big form side by side). The workbench's quiet look, the palettes view's neighbour. */
+.wb-page {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 24px 28px 48px;
+  color: #18181b;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: var(--mosetta-wb-font);
+}
+
+.wb-page--narrow > * {
+  max-width: 860px;
+}
+
+.wb-page__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 22px;
+}
+
+.wb-page__heading {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 650;
+}
+
+.wb-page__intro {
+  max-width: 640px;
+  margin: 6px 0 0;
+  color: #52525b;
+  line-height: 1.5;
+}
+
+/* the way back from an item to its list */
+.wb-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+  color: #52525b;
+  font-size: 0.92em;
+  text-decoration: none;
+}
+
+.wb-back::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-bottom: 1.5px solid currentColor;
+  border-left: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+
+.wb-back:hover {
+  color: #18181b;
+}
+
+.wb-section {
+  margin-top: 30px;
+}
+
+.wb-section__title {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 620;
+}
+
+.wb-section__lead {
+  max-width: 640px;
+  margin: 0 0 12px;
+  color: #71717a;
+  line-height: 1.5;
+}
+
+.wb-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 16px 18px;
+  border: 1px solid #e4e4e7;
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.wb-card__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.wb-card__title {
+  overflow: hidden;
+  color: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-card__title:hover {
+  text-decoration: underline;
+}
+
+.wb-card__title--mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+}
+
+.wb-card__lead {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  color: #52525b;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.wb-card__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wb-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.wb-card__meta {
+  overflow: hidden;
+  color: #71717a;
+  font-size: 0.88em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-pill {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #f4f4f5;
+  color: #52525b;
+  font-size: 0.8em;
+  white-space: nowrap;
+}
+
+.wb-pill--on {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.wb-pill--warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.wb-pill--off {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.wb-chip {
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: #f4f4f5;
+  color: #3f3f46;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.82em;
+}
+
+/* a tool that changes the site, among those that only read it */
+.wb-chip--change {
+  background: #fef3c7;
+  color: #78350f;
+}
+
+.wb-chip--role {
+  background: #ede9fe;
+  color: #5b21b6;
+  font-family: inherit;
+}
+
+.wb-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 14px;
+  border: 1px solid #d4d4d8;
+  border-radius: 8px;
+  background: #ffffff;
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wb-button:hover {
+  background: #f4f4f5;
+}
+
+.wb-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.wb-button--main {
+  border-color: #18181b;
+  background: #18181b;
+  color: #ffffff;
+}
+
+.wb-button--main:hover {
+  background: #3f3f46;
+}
+
+.wb-button--danger {
+  border-color: #b91c1c;
+  background: #b91c1c;
+  color: #ffffff;
+}
+
+.wb-button--danger:hover {
+  background: #991b1b;
+}
+
+.wb-button:focus-visible,
+.wb-back:focus-visible,
+.wb-card__title:focus-visible,
+.wb-input:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+
+.wb-input {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 520px;
+  padding: 8px 10px;
+  border: 1px solid #d4d4d8;
+  border-radius: 8px;
+  background: #ffffff;
+  color: inherit;
+  font: inherit;
+}
+
+.wb-problem {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #991b1b;
+  line-height: 1.45;
+}
+
+.wb-note {
+  color: #71717a;
+  line-height: 1.5;
+}
+
+.wb-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 560px;
+  padding: 22px 24px;
+  border: 1px dashed #d4d4d8;
+  border-radius: 12px;
+  color: #52525b;
+  line-height: 1.5;
+}
+
+.wb-empty p {
+  margin: 0;
+}
+
+/* an item's page: one block of what it is, then the blocks of what it does */
+.wb-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 22px;
+  border: 1px solid #e4e4e7;
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.wb-panel + .wb-panel {
+  margin-top: 14px;
+}
+
+.wb-panel__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 620;
+}
+
+.wb-panel__lead {
+  margin: 0;
+  color: #52525b;
+  line-height: 1.5;
+}
+
+/* a change under way: the area is held still until the site answers (code-conventions §14) */
+.wb-busy {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.wb-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 18px;
+  margin: 0;
+}
+
+.wb-facts dt {
+  color: #71717a;
+}
+
+.wb-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.wb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.wb-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.wb-table th {
+  padding: 6px 10px 6px 0;
+  color: #71717a;
+  font-size: 0.88em;
+  font-weight: 500;
+  text-align: left;
+}
+
+.wb-table td {
+  padding: 9px 10px 9px 0;
+  border-top: 1px solid #f4f4f5;
+  vertical-align: middle;
+}
+
+/* what a service may do, a line a permission (servicesView.tsx) */
+.services-grant {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.services-grant__line {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.45;
+}
+
+.services-grant__title {
+  font-weight: 560;
+}
+
+.services-grant__about {
+  color: #52525b;
+}
+
+@media (max-width: 760px) {
+  .wb-page {
+    padding: 16px;
+  }
+
+  .wb-page__header {
+    flex-direction: column;
+  }
+
+  .wb-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wb-facts dd {
+    margin-bottom: 6px;
+  }
+
+  .wb-table thead {
+    display: none;
+  }
+
+  .wb-table tr {
+    display: grid;
+    gap: 2px;
+    padding: 8px 0;
+    border-top: 1px solid #f4f4f5;
+  }
+
+  .wb-table td {
+    padding: 0;
+    border: 0;
+  }
+}

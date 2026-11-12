@@ -49,6 +49,18 @@ const ApiIcon = (
   </svg>
 );
 
+// two linked rings: a site that takes another site's palette
+const ServicesIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M7 5.2a3 3 0 1 0 0 5.6M9 5.2a3 3 0 1 1 0 5.6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round" />
+  </svg>
+);
+
 // a painter's palette — the prefabs keep the cube
 const DistributionsIcon = (
   <svg viewBox="0 0 16 16"
@@ -219,7 +231,7 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
     ? `${project.authOrigin}/logout?return=${encodeURIComponent(`${window.location.origin}/`)}`
     : null;
   const name = projectNameOf(project.host);
-  const pathTo = (target: 'home' | 'distributions' | 'studio' | 'api' | ContentKind): string => pathOfView(base, target === 'home' || target === 'distributions' || target === 'studio' || target === 'api'
+  const pathTo = (target: 'home' | 'distributions' | 'studio' | 'api' | 'services' | ContentKind): string => pathOfView(base, target === 'home' || target === 'distributions' || target === 'studio' || target === 'api' || target === 'services'
     ? { view: target }
     : { view: 'list', kind: target }).pathname;
   return (
@@ -316,6 +328,15 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
                  tooltip={compact ? 'API — the site\'s addresses for other programs' : 'Addresses other programs connect to: webhooks, feeds, assistants (MCP)'}>
           API
         </NavItem>
+        {project.capabilities.services ? (
+          <NavItem active={view.view === 'services'}
+                   href={pathTo('services')}
+                   testId="workbench-nav-services"
+                   icon={ServicesIcon}
+                   tooltip={compact ? 'Services — palettes other sites run for this one' : 'Palettes other sites run for this one, and those this site offers'}>
+            Services
+          </NavItem>
+        ) : null}
         <NavItem active={view.view === 'distributions'}
                  href={pathTo('distributions')}
                  testId="workbench-nav-distributions"
@@ -381,7 +402,7 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
  */
 function StudioNav({ base, project }: { base: string; project: IProjectInfo }) {
   const name = projectNameOf(project.host);
-  const pathTo = (target: 'home' | 'distributions' | 'api' | ContentKind): string => pathOfView(base, target === 'home' || target === 'distributions' || target === 'api'
+  const pathTo = (target: 'home' | 'distributions' | 'api' | 'services' | ContentKind): string => pathOfView(base, target === 'home' || target === 'distributions' || target === 'api' || target === 'services'
     ? { view: target }
     : { view: 'list', kind: target }).pathname;
   return (
@@ -420,6 +441,13 @@ function StudioNav({ base, project }: { base: string; project: IProjectInfo }) {
               data-test-id="studio-nav-api"
               aria-label="API"
               data-tooltip="API">{ApiIcon}</Link>
+        {project.capabilities.services ? (
+          <Link className="workbench__studio-link"
+                href={pathTo('services')}
+                data-test-id="studio-nav-services"
+                aria-label="Services"
+                data-tooltip="Services">{ServicesIcon}</Link>
+        ) : null}
         <Link className="workbench__studio-link"
               href={pathTo('distributions')}
               data-test-id="studio-nav-palettes"
