@@ -1,5 +1,11 @@
 # @mosetta/editor
 
+## 0.0.82
+
+- Where a palette's server runs is shown with the palette: Tile palettes marks a palette whose server runs at the site that publishes it, and its page shows that server — what it may do on the site, how it stands, disconnecting — or, for a palette other sites add from this one, the sites using it.
+- A palette from another site is added from Tile palettes ("Add from another site"), through its consent.
+- The Services section is gone; its addresses lead to the palettes.
+
 ## 0.0.81
 
 - The sites using a service show those using it now; the connections their sites ended are folded away.
