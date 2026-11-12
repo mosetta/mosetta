@@ -20,7 +20,7 @@ import {
 } from '../../editor/tiles/workbench/assistantChat';
 import { dictationLanguages, withSaid } from '../../ui/src/dictation';
 import type { IChatState, TChatEvent } from '../../editor/tiles/workbench/assistantChat';
-import { assistantTurnOf, serviceAssistantOf, serviceTranscribeOf, transcribeByAction } from '../../editor/tiles/workbench/services';
+import { heldRolePalettes, roleRouteOf, transcribeByAction } from '../../editor/tiles/workbench/paletteRoles';
 
 const stream = (text: string): ReadableStream<Uint8Array> => new ReadableStream({
   start(controller) {
@@ -122,20 +122,33 @@ describe('the assistant\'s conversation', () => {
     expect(failed).toEqual([{ type: 'error', message: 'the model is away' }]);
   });
 
-  it('the assistant among the services a site takes: where its turn is asked, at the site\'s own address', () => {
+  it('the assistant among the palettes a site is connected to: where its turn is asked, at the site\'s own address', () => {
     const helper = { brand: 'helper', publisher: 'https://helper.example', version: '0.1.0' };
     const assistant = { brand: 'assistant', publisher: 'https://assistant.example', version: '0.2.3', workbench: { assistant: 'assistant.turn' } };
-    expect(assistantTurnOf(assistant)).toBe('/api/server-action/_ns_assistant_t_server_n_assistant_v_0_2_3/turn');
-    expect(assistantTurnOf(helper)).toBeNull();
-    expect(assistantTurnOf({ ...assistant, workbench: { assistant: '../x' } })).toBeNull();
-    expect(serviceAssistantOf([helper, assistant])).toBe('/api/server-action/_ns_assistant_t_server_n_assistant_v_0_2_3/turn');
-    expect(serviceAssistantOf([helper])).toBeNull();
+    expect(roleRouteOf([assistant], 'assistant')).toBe('/api/server-action/_ns_assistant_t_server_n_assistant_v_0_2_3/turn');
+    expect(roleRouteOf([helper], 'assistant')).toBeNull();
+    expect(roleRouteOf([{ ...assistant, workbench: { assistant: '../x' } }], 'assistant')).toBeNull();
+    expect(roleRouteOf([helper, assistant], 'assistant'), 'the first that plays the part').toBe('/api/server-action/_ns_assistant_t_server_n_assistant_v_0_2_3/turn');
+    expect(roleRouteOf([], 'assistant')).toBeNull();
   });
 
-  it('dictation a service writes out: its action\'s address, the recording sent as base64, the words back', async () => {
+  it('a palette held as code plays its parts too — unless switched off, or its server runs elsewhere', () => {
+    const catalog = [
+      { palette: 'own', version: '0.4.0', workbench: { assistant: 'chat.turn' } },
+      { palette: 'off', version: '1.0.0', workbench: { assistant: 'chat.turn' } },
+      { palette: 'assistant', version: '0.2.3', workbench: { assistant: 'assistant.turn' } },
+    ];
+    const taken = [{ brand: 'assistant', publisher: 'https://assistant.example', version: '0.2.2', workbench: { assistant: 'assistant.turn' } }];
+    const held = heldRolePalettes(catalog, ['off'], taken);
+    expect(held).toEqual([{ brand: 'own', version: '0.4.0', workbench: { assistant: 'chat.turn' } }]);
+    expect(roleRouteOf(held, 'assistant')).toBe('/api/server-action/_ns_own_t_server_n_chat_v_0_4_0/turn');
+    expect(roleRouteOf(held, 'transcribe')).toBeNull();
+  });
+
+  it('dictation a palette writes out: its action\'s address, the recording sent as base64, the words back', async () => {
     const dictates = { brand: 'assistant', publisher: 'https://assistant.example', version: '0.2.3', workbench: { assistant: 'assistant.turn', transcribe: 'assistant.transcribe' } };
-    expect(serviceTranscribeOf([{ brand: 'helper', publisher: 'https://h.example', version: '0.1.0' }, dictates])).toBe('/api/server-action/_ns_assistant_t_server_n_assistant_v_0_2_3/transcribe');
-    expect(serviceTranscribeOf([])).toBeNull();
+    expect(roleRouteOf([{ brand: 'helper', version: '0.1.0' }, dictates], 'transcribe')).toBe('/api/server-action/_ns_assistant_t_server_n_assistant_v_0_2_3/transcribe');
+    expect(roleRouteOf([], 'transcribe')).toBeNull();
     const sent: unknown[] = [];
     const transcribe = transcribeByAction('/api/server-action/x/transcribe', (_url, init) => {
       sent.push(JSON.parse(init?.body as string));

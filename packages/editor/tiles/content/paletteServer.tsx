@@ -25,7 +25,7 @@ import './workbenchPage.css';
 
 // ---- what the host and the site say ----
 
-/** the parts a palette's server plays in a workbench */
+/** the parts a palette plays in a workbench */
 interface IRoles {
   readonly assistant?: string;
   readonly transcribe?: string;
@@ -206,13 +206,6 @@ function useGo(): (href: string, replace?: boolean) => void {
   }, [router]);
 }
 
-/** an address the workbench no longer has — on to the one that took its place */
-export function MovedTo({ href }: { href: string }) {
-  const go = useGo();
-  useEffect(() => go(href, true), [href]);
-  return <p className="wb-note">Moving on…</p>;
-}
-
 const dayOf = (at: string): string => {
   const date = new Date(at);
   return Number.isNaN(date.getTime()) ? at : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
@@ -241,7 +234,7 @@ const DOORS: Record<string, { readonly title: string; readonly about: string }> 
   '@repositories': { title: 'Read linked repositories', about: 'Read the GitHub repositories linked to the site that the person can reach.' },
 };
 
-/** the parts a palette's server plays in the workbench, as the consent says them */
+/** the parts a palette plays in the workbench, as the consent says them */
 const ROLE_WORDS: Record<keyof IRoles, string> = {
   assistant: 'The workbench\'s assistant: the chat and the assistant\'s room talk to it',
   transcribe: 'Dictation: what you say into the workbench\'s fields is written out by it',
@@ -540,7 +533,7 @@ function ServerForOthers({ offer, path }: { offer: IOffer; path: string }) {
  * Where a palette's server runs, on its page: at its publisher (what it may do here, disconnecting),
  * here for other sites too (the sites using it), or here as the site's own code.
  */
-export function PaletteServer({ namespace, servers }: { namespace: string; servers: IPaletteServers }) {
+export function PaletteServer({ namespace, servers, roles }: { namespace: string; servers: IPaletteServers; roles?: IRoles }) {
   const taken = servers.listed?.services.find((s) => s.brand === namespace);
   if (taken && servers.path) {
     return <ServerAtPublisher taken={taken}
@@ -552,10 +545,14 @@ export function PaletteServer({ namespace, servers }: { namespace: string; serve
   if (offer && servers.path) return <ServerForOthers offer={offer}
                                                      path={servers.path} />;
   const own = servers.modules?.some((m) => moduleParts(m.module).palette === namespace);
+  // the parts it plays in the workbench are the palette's own, wherever its server runs
   return own ? (
-    <p className="palette-server__here"
-       data-test-id="palette-server"
-       data-server="here">Its server runs on this site, as the site's own code.</p>
+    <>
+      <p className="palette-server__here"
+         data-test-id="palette-server"
+         data-server="here">Its server runs on this site, as the site's own code.</p>
+      <RoleChips roles={roles} />
+    </>
   ) : null;
 }
 

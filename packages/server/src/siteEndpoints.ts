@@ -122,18 +122,18 @@ export function offersOf(offers: ReadonlyMap<string, IModuleDescription>, disabl
     .filter((m) => m.actions.length || m.handlers.length);
 }
 
-/** a palette this site offers other sites as a service: its newest version, what it asks to call there */
+/** a palette this site offers other sites as a service: its newest version, what it asks to call there, the parts it plays in a workbench */
 export interface IOfferedService {
   readonly brand: string;
   readonly version: string;
   readonly title: string;
   readonly description?: string;
   readonly grant: readonly string[];
-  /** the parts it plays in a workbench that takes it — the assistant's turn, dictation: `<tile>.<action>` */
+  /** the parts the palette plays in a workbench — the assistant's turn, dictation: `<tile>.<action>` */
   readonly workbench?: { readonly assistant?: string; readonly transcribe?: string };
 }
 
-/** the parts a service says it plays in a workbench: the known ones, named as strings — null: none */
+/** the parts a palette says it plays in a workbench: the known ones, named as strings — null: none */
 function workbenchOf(raw: Record<string, unknown> | undefined): { assistant?: string; transcribe?: string } | null {
   const roles = Object.fromEntries((['assistant', 'transcribe'] as const).flatMap((role) => (typeof raw?.[role] === 'string' ? [[role, raw[role]]] : [])));
   return Object.keys(roles).length ? roles : null;
@@ -147,7 +147,7 @@ function workbenchOf(raw: Record<string, unknown> | undefined): { assistant?: st
 export function servicesOffered(entities: readonly unknown[], holds: (id: string) => boolean): IOfferedService[] {
   const newest = new Map<string, IOfferedService>();
   for (const entity of entities) {
-    const e = entity as { reference?: { type?: string; namespace?: string; version?: string }; title?: unknown; description?: unknown; service?: { grant?: unknown; workbench?: Record<string, unknown> } } | null;
+    const e = entity as { reference?: { type?: string; namespace?: string; version?: string }; title?: unknown; description?: unknown; service?: { grant?: unknown }; workbench?: Record<string, unknown> } | null;
     const ref = e?.reference;
     if (ref?.type !== 'distribution' || !ref.namespace || !ref.version || !Array.isArray(e?.service?.grant)) continue;
     if (!holds(`_ns_${ref.namespace}_t_server_n_service_v_${ref.version.replace(/[^a-zA-Z0-9]/g, '_')}`)) continue;
@@ -159,7 +159,7 @@ export function servicesOffered(entities: readonly unknown[], holds: (id: string
       title: typeof e.title === 'string' ? e.title : ref.namespace,
       ...(typeof e.description === 'string' ? { description: e.description } : {}),
       grant: e.service.grant.filter((g): g is string => typeof g === 'string'),
-      ...(workbenchOf(e.service.workbench) ? { workbench: workbenchOf(e.service.workbench)! } : {}),
+      ...(workbenchOf(e.workbench) ? { workbench: workbenchOf(e.workbench)! } : {}),
     });
   }
   return [...newest.values()].sort((a, b) => a.brand.localeCompare(b.brand));

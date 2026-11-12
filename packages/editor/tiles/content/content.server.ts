@@ -36,12 +36,14 @@ import {
   IPageDraftListItem,
   IPageListEntry,
   IPaletteDrafts,
+  IPaletteRoles,
   IPrefabTree,
   listComponentsToken,
   listPagesToken,
   loadPageDraftToken,
   loadPageToken,
   paletteDraftsToken,
+  paletteRolesToken,
   prefabTreesToken,
   projectConfigToken,
   publishPageToken,
@@ -356,6 +358,21 @@ class ListComponentsAction extends ContentAction<{ types?: string[] }, { compone
   }
 }
 
+@DiServerAction(paletteRolesToken)
+class PaletteRolesAction extends ContentAction<{}, { palettes: IPaletteRoles[] }> {
+  constructor(@DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService) {
+    super();
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder']) {
+    return builder.object({});
+  }
+
+  protected async run() {
+    return { palettes: await this.catalog.roles() };
+  }
+}
+
 @DiServerAction(paletteDraftsToken)
 class PaletteDraftsAction extends ContentAction<{}, { palettes: IPaletteDrafts[] }> {
   constructor(@DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService) {
@@ -393,6 +410,7 @@ export default defineServerSide({
     DeletePageAction,
     ListComponentsAction,
     PaletteDraftsAction,
+    PaletteRolesAction,
     Publisher,
     // the same work as an assistant's tools — what a site's MCP address offers (contentTools.ts)
     ...CONTENT_TOOLS,

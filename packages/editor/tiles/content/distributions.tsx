@@ -4,7 +4,7 @@
 // (the same `preview` the picker's bubble shows), mounted only once the card comes into sight.
 // A block's card opens the block's own page (blockPage.tsx, ADR-0060): its playground and variants.
 //
-// The workbench's list page shows this at `/workbench/distributions`; the distribution opened is
+// The workbench's list page shows this at `/workbench/palettes`; the distribution opened is
 // the address's `?palette=`, the block `&block=` — shallow moves, Back goes back up. A site's own
 // palette has DRAFTS too (drafts.tsx): versions that are no release, in the version menu after the
 // released ones. Where a palette's SERVER runs (paletteServer.tsx, ADR-0090) — on this site as its
@@ -318,7 +318,8 @@ function Distributions() {
         {draft ? null : (
           <div className="distributions__server">
             <PaletteServer namespace={shown.namespace}
-                           servers={servers} />
+                           servers={servers}
+                           roles={shown.workbench} />
           </div>
         )}
         {/* what the palette's server code offers the site: handlers and tools to install */}

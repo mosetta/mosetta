@@ -34,7 +34,6 @@ import './apiView.css';
 import './workbenchPage.css';
 
 /** the address parameters: the address opened, and what a palette asked to install */
-export const ADDRESS_PARAM = 'address';
 export const INSTALL_PARAM = 'install';
 export const INSTALL_AS_PARAM = 'as';
 
@@ -758,14 +757,7 @@ function AddressCard({ listed, offers }: { listed: IAddressListed; offers: reado
 
 export function ApiView() {
   const offers = useSiteOffers();
-  const go = useGo();
   const { entries, failed } = useAddressEntries(0);
-  // the old links of this view named the address in the query: its page now
-  useEffect(() => {
-    const address = readParam(ADDRESS_PARAM);
-    if (address) go(apiHref(address), true);
-    else if (readParam(INSTALL_PARAM)) go(`${apiHref(NEW_ITEM)}${window.location.search}`, true);
-  }, []);
   const addresses = useMemo(() => (entries ? listedOf(entries) : []), [entries]);
   const offered = useMemo(() => offeredOf(offers.modules ?? []), [offers.modules]);
   const loading = entries === null || offers.modules === null;

@@ -21,8 +21,7 @@
 //   /workbench/api/<address>        → one address, its settings to change; `/workbench/api/new`
 //                                     a new one
 //   /workbench/palettes/new         → adding a palette from another site, its server running there
-//                                     (ADR-0090); `/workbench/services…` — the address this had
-//                                     before, moved on to the palettes
+//                                     (ADR-0090)
 //   /workbench/assistant            → the assistant's own room: the conversation beside a stage
 //                                     showing its work (ADR-0084)
 //
@@ -75,9 +74,7 @@ export type TWorkbenchView
   // the assistant's room (ADR-0084) — the shell shows it in the page's place
   | { readonly view: 'studio' }
   // the site's addresses (its API) — the list page shows them; one address — the editor page does
-  | { readonly view: 'api'; readonly address?: string }
-  // where the palettes' servers once had a section of their own — moved on to the palettes
-  | { readonly view: 'services'; readonly service?: string };
+  | { readonly view: 'api'; readonly address?: string };
 
 /** the address segment of the tile palettes view: `/workbench/palettes` */
 export const DISTRIBUTIONS_SEGMENT = 'palettes';
@@ -88,10 +85,7 @@ export const API_SEGMENT = 'api';
 /** the address segment of the assistant's room: `/workbench/assistant` */
 export const STUDIO_SEGMENT = 'assistant';
 
-/** the address segment the palettes' servers once had (`/workbench/services`) — moved on to the palettes */
-export const SERVICES_SEGMENT = 'services';
-
-/** the name under the API and the services that opens a new one — never an address's storage name */
+/** the name under a list that opens a new item of it (an address of the API, a palette from another site) — never an item's own name */
 export const NEW_ITEM = 'new';
 
 /** what the editor's address says: the document in front, every open tab, the tree's width, the tool open */
@@ -151,7 +145,6 @@ export function pathOfView(base: string, view: TWorkbenchView): { pathname: stri
   if (view.view === 'distributions') return { pathname: `${root}/${DISTRIBUTIONS_SEGMENT}${view.adding ? `/${NEW_ITEM}` : ''}`, version: {} };
   if (view.view === 'studio') return { pathname: `${root}/${STUDIO_SEGMENT}`, version: {} };
   if (view.view === 'api') return { pathname: `${root}/${API_SEGMENT}${view.address ? `/${encodeURIComponent(view.address)}` : ''}`, version: {} };
-  if (view.view === 'services') return { pathname: `${root}/${SERVICES_SEGMENT}${view.service ? `/${encodeURIComponent(view.service)}` : ''}`, version: {} };
   const version: Record<string, string> = view.draftId !== undefined
     ? { [DRAFT_PARAM]: view.draftId }
     : view.revision !== undefined ? { [REVISION_PARAM]: String(view.revision) } : {};
@@ -201,7 +194,6 @@ export function parseWorkbenchPath(pathname: string, base: string, query: URLSea
   if (section === DISTRIBUTIONS_SEGMENT && page === NEW_ITEM && rest.length === 0) return { view: 'distributions', adding: true };
   if (section === STUDIO_SEGMENT && !page) return { view: 'studio' };
   if (section === API_SEGMENT && rest.length === 0) return page ? { view: 'api', address: page } : { view: 'api' };
-  if (section === SERVICES_SEGMENT && rest.length === 0) return page ? { view: 'services', service: page } : { view: 'services' };
   const kind = kindOfSegment(section);
   if (!kind || rest.length > 0) return { view: 'home' };
   if (!page) return { view: 'list', kind };

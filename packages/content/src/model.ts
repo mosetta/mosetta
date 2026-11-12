@@ -313,6 +313,8 @@ export interface IDistributionEntry {
   readonly changes?: string;
   /** offered to other sites as a service: what it asks to call on a site that takes it */
   readonly service?: { readonly grant: readonly string[] };
+  /** the parts it plays in a workbench — the assistant's turn, dictation: each its action, `<tile>.<action>` */
+  readonly workbench?: { readonly assistant?: string; readonly transcribe?: string };
 }
 
 // Validation primitives shared by the zod factories and any plain-JS consumer (the node provider).

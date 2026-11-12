@@ -17,9 +17,9 @@ import { TooltipHost } from '../content/tooltips';
 import '../content/workbenchScale.css';
 import './workbenchEditor.css';
 import { AddressWorkspace, IWorkspaceState, IWorkspaceTab, TREE_WIDTH_MAX, TREE_WIDTH_MIN, Workspace, WORKSPACE_TOKEN } from '../workbench/workspace';
-import { basePathOf, NEW_ITEM, parseEditorAddress, parseWorkbenchPath } from '../workbench/workbenchAddress';
+import { basePathOf, parseEditorAddress, parseWorkbenchPath } from '../workbench/workbenchAddress';
 import { ApiAddressPage } from '../content/apiView';
-import { AddPalettePage, addPaletteHref, MovedTo, paletteHref } from '../content/paletteServer';
+import { AddPalettePage } from '../content/paletteServer';
 
 const PagesIcon = (
   <svg viewBox="0 0 16 16"
@@ -456,8 +456,6 @@ function ItemOrEditor() {
   if (view.view === 'api' && view.address) return <ApiAddressPage key={view.address}
                                                                   name={view.address} />;
   if (view.view === 'distributions' && view.adding) return <AddPalettePage />;
-  // where a palette's server once had a section of its own: on to the palettes
-  if (view.view === 'services' && view.service) return <MovedTo href={view.service === NEW_ITEM ? addPaletteHref() : paletteHref(view.service)} />;
   return <Editor />;
 }
 

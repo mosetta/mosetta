@@ -9,6 +9,7 @@ import {
   ContentTransportError,
   CONTENT_REPOSITORY_TOKEN,
   CONTENT_TRANSPORT_TOKEN,
+  compareVersions,
   createContentSchemas,
   ICatalogEntry,
   IDistributionEntry,
@@ -34,7 +35,7 @@ import { PageEditError } from '@mosetta/content/pageEdits';
 import { PAGE_PRESET } from './pagePreset';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
 import type { ICatalogSettingsEntry } from '@mosetta/settings/check';
-import type { ContentActionResult, IPaletteDraft, IPaletteDrafts } from './contentCommon';
+import type { ContentActionResult, IPaletteDraft, IPaletteDrafts, IPaletteRoles } from './contentCommon';
 
 // ---- catalog: the public tile host descriptors (modules.json) of every tile host of the site ----
 
@@ -148,9 +149,11 @@ export class CatalogService {
     return (await this.descriptors())
       .filter((d) => d.reference.type === 'distribution')
       .map((d) => {
-        const own = d as unknown as { title?: unknown; description?: unknown; source?: unknown; icon?: unknown; cover?: unknown; internal?: unknown; base?: unknown; changes?: unknown; service?: { grant?: unknown } };
+        const own = d as unknown as { title?: unknown; description?: unknown; source?: unknown; icon?: unknown; cover?: unknown; internal?: unknown; base?: unknown; changes?: unknown; service?: { grant?: unknown }; workbench?: Record<string, unknown> };
         const grant = Array.isArray(own.service?.grant) ? own.service.grant.filter((g): g is string => typeof g === 'string') : null;
         const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
+        // the parts it plays in a workbench: the known ones, each an action's name
+        const workbench = Object.fromEntries((['assistant', 'transcribe'] as const).flatMap((role) => (text(own.workbench?.[role]) ? [[role, text(own.workbench?.[role])]] : [])));
         const iconUrl = this.fileUrl(d, own.icon);
         const coverUrl = this.fileUrl(d, own.cover);
         return {
@@ -166,8 +169,19 @@ export class CatalogService {
           ...(own.base === true ? { base: true } : {}),
           ...(text(own.changes) ? { changes: text(own.changes) } : {}),
           ...(grant ? { service: { grant } } : {}),
+          ...(Object.keys(workbench).length ? { workbench } : {}),
         };
       });
+  }
+
+  /** the palettes that play a part in a workbench: the newest version of each, where it says so */
+  async roles(): Promise<IPaletteRoles[]> {
+    const newest = new Map<string, IDistributionEntry>();
+    for (const d of await this.distributions()) {
+      const held = newest.get(d.namespace);
+      if (!held || compareVersions(d.version, held.version) > 0) newest.set(d.namespace, d);
+    }
+    return [...newest.values()].flatMap((d) => (d.workbench ? [{ palette: d.namespace, version: d.version, workbench: d.workbench }] : []));
   }
 
   async knownReferences(): Promise<Set<string>> {

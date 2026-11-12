@@ -21,7 +21,7 @@ import { IRecentEntry, readRecent, subscribeRecent } from './recent';
 import { IProjectInfo, useProjectInfo } from './projectInfo';
 import { EDITOR_TOOLS_TOKEN, toolNodesOf } from '../canvas/canvasTools';
 import { AssistantPanel } from './assistant';
-import { serviceAssistantOf, serviceTranscribeOf, useTakenServices } from './services';
+import { roleRouteOf, useHeldRolePalettes, useTakenServices } from './paletteRoles';
 import { ONBOARDING_PARAM, readOnboarding, takeOnboarding, withoutOnboardingParam, writeOnboarding } from './onboarding';
 
 const BackIcon = (
@@ -539,15 +539,16 @@ function Shell() {
   const site = project.host.split('.')[0];
   const domainHref = project.platformOrigin && site ? `${project.platformOrigin}/sites/${encodeURIComponent(site)}/domain` : null;
   // ⌘J / Ctrl+J opens and closes it wherever the focus is
-  // the assistant: a service the site takes (its publisher says it is one), else the host's own
+  // the assistant and dictation are parts palettes play (each says so itself): a palette whose
+  // server runs at another site first, then the host's own while it has one, then a palette the
+  // site holds as code
   const services = useTakenServices(project.capabilities.services ?? null);
-  const serviceAssistant = serviceAssistantOf(services);
-  const hasAssistant = project.assistant || Boolean(serviceAssistant);
-  // where the host answers for the assistant and what it uses — only what it declares; dictation a
-  // service writes out before the host's
+  const held = useHeldRolePalettes(project.disabledDistributions, services);
+  // where the host answers for the assistant and what it uses — only what it declares
   const { transcribe } = project.capabilities;
-  const transcribeAction = serviceTranscribeOf(services);
-  const assistantPath = serviceAssistant ?? project.capabilities.assistant;
+  const assistantPath = roleRouteOf(services, 'assistant') ?? project.capabilities.assistant ?? roleRouteOf(held, 'assistant');
+  const transcribeAction = roleRouteOf(services, 'transcribe') ?? (transcribe ? null : roleRouteOf(held, 'transcribe'));
+  const hasAssistant = Boolean(assistantPath);
   // the person's conversations are the editor's own memory module's (kept in the site's content)
   const assistantHost = useMemo(() => (assistantPath ? { assistant: assistantPath, conversations: true, transcribe: transcribe ?? null, transcribeAction } : null),
     [assistantPath, transcribe, transcribeAction]);
@@ -568,7 +569,7 @@ function Shell() {
            data-test-id="workbench"
            data-view={view.view}
            data-kind={view.view === 'list' || view.view === 'editor' ? view.kind : undefined}
-           data-assistant={project.assistant && (assistantOpen || studio) ? (studio ? 'studio' : editor ? 'tree' : 'bottom') : undefined}>
+           data-assistant={hasAssistant && (assistantOpen || studio) ? (studio ? 'studio' : editor ? 'tree' : 'bottom') : undefined}>
         {/* the assistant's room is two columns — the conversation and its stage: no sidebar there */}
         {studio ? null : (
           <Sidebar view={view}
@@ -577,7 +578,7 @@ function Shell() {
                    pinned={pinned}
                    recent={recent}
                    project={project}
-                   assistant={project.assistant}
+                   assistant={hasAssistant}
                    onCompact={setCompact}
                    onPinned={onPinned} />
         )}

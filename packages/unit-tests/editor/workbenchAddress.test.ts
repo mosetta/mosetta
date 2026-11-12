@@ -47,11 +47,7 @@ describe('workbench address', () => {
     expect(pathOfView('/workbench', { view: 'api', address: 'new' }).pathname).toBe('/workbench/api/new');
     expect(parseWorkbenchPath('/workbench/palettes/new', '/workbench', query('?publisher=x'))).toEqual({ view: 'distributions', adding: true });
     expect(pathOfView('/workbench', { view: 'distributions', adding: true }).pathname).toBe('/workbench/palettes/new');
-    // where the palettes' servers once had a section: read, to move on to the palettes
-    expect(parseWorkbenchPath('/workbench/services', '/workbench', query(''))).toEqual({ view: 'services' });
-    expect(parseWorkbenchPath('/workbench/services/assistant', '/workbench', query(''))).toEqual({ view: 'services', service: 'assistant' });
-    expect(pathOfView('/workbench', { view: 'services', service: 'assistant' }).pathname).toBe('/workbench/services/assistant');
-    expect(parseWorkbenchPath('/workbench/services/a/b', '/workbench', query('')), 'nothing deeper').toEqual({ view: 'home' });
+    expect(parseWorkbenchPath('/workbench/api/a/b', '/workbench', query('')), 'nothing deeper').toEqual({ view: 'home' });
   });
 
   it('the assistant\'s room has an address of its own', () => {

@@ -375,10 +375,13 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   for (const r of builtRoots) {
     // the APP's own prefabs are its site's content (the picker's "prefabs of this site"), not a
     // distribution: the app counts only for blocks of its own
-    // (a palette offering itself as a service is named too: the sites taking it read its offer here)
+    // (a palette offering itself as a service, or playing a part in a workbench, is named too: its
+    // offer and its parts are read here)
+    const cfg = readConfig(fileSystem, r.dir);
     const brings = mods.some((m) => m.namespace === r.namespace)
       || (r.dir !== root && discoverPrefabsIn(fileSystem, r.dir, () => {}).length > 0)
-      || readConfig(fileSystem, r.dir)?.service !== undefined;
+      || cfg?.service !== undefined
+      || cfg?.workbench !== undefined;
     if (!brings) continue;
     const descriptor = distributionDescriptor(fileSystem, r, (key, file) => {
       watchFiles.add(file);
@@ -558,8 +561,10 @@ export function sourceLinkOf(repository) {
 
 /** what a service may be granted on a site that takes it: palettes, a palette's tile, or the host's doors */
 const SERVICE_GRANT_RE = /^(?:@(?:previews|media|code|icon|repositories)|[a-z][a-z0-9-]{0,62}(?:\/[a-z][A-Za-z0-9]{0,63})?)$/;
-/** a service's action named for a workbench: `<tile>.<action>` */
-const SERVICE_ACTION_RE = /^[a-z][A-Za-z0-9]{0,63}\.[A-Za-z][A-Za-z0-9_]{0,63}$/;
+/** an action of the palette named for a workbench: `<tile>.<action>` */
+const WORKBENCH_ACTION_RE = /^[a-z][A-Za-z0-9]{0,63}\.[A-Za-z][A-Za-z0-9_]{0,63}$/;
+/** the parts a palette may play in a workbench */
+const WORKBENCH_ROLES = ['assistant', 'transcribe'];
 
 /**
  * A distribution's offer of itself as a service (mosetta.json `service: { grant: [...] }`): what it
@@ -568,19 +573,34 @@ const SERVICE_ACTION_RE = /^[a-z][A-Za-z0-9]{0,63}\.[A-Za-z][A-Za-z0-9_]{0,63}$/
  */
 export function serviceOf(raw) {
   if (raw === undefined) return null;
+  const unknown = raw !== null && typeof raw === 'object' ? Object.keys(raw).find((key) => key !== 'grant') : undefined;
+  if (unknown !== undefined) throw new Error(`mosetta.json: service.${unknown} is no part of a service's offer — it is { "grant": [...] }`);
   const grant = raw?.grant ?? [];
   if (!Array.isArray(grant) || grant.length > 32 || !grant.every((g) => typeof g === 'string' && SERVICE_GRANT_RE.test(g))) {
     throw new Error('mosetta.json: service.grant is up to 32 palettes (`brand`), tiles (`brand/tile`) or host doors (`@previews`, `@media`, `@code`, `@icon`, `@repositories`) the service asks to call');
   }
-  // the parts it plays in a workbench that takes it — the assistant's turn, dictation — each `<tile>.<action>`
+  return { grant: [...new Set(grant)] };
+}
+
+/**
+ * The parts a palette plays in the workbench of a site it is connected to (mosetta.json
+ * `workbench: { assistant, transcribe }`): the assistant's turn, dictation — each an action of its
+ * own, `<tile>.<action>`. The palette's own, whichever way a site connects it — as code or as a
+ * service. A part named wrong stops the build: a palette that meant one must not ship without it.
+ */
+export function workbenchOf(raw) {
+  if (raw === undefined) return null;
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('mosetta.json: workbench names the parts the palette plays in a workbench: { "assistant": "<tile>.<action>", "transcribe": "<tile>.<action>" }');
+  const unknown = Object.keys(raw).find((role) => !WORKBENCH_ROLES.includes(role));
+  if (unknown !== undefined) throw new Error(`mosetta.json: workbench.${unknown} is no part of a workbench — the parts are ${WORKBENCH_ROLES.join(', ')}`);
   const workbench = {};
-  for (const role of ['assistant', 'transcribe']) {
-    const named = raw?.workbench?.[role];
+  for (const role of WORKBENCH_ROLES) {
+    const named = raw[role];
     if (named === undefined) continue;
-    if (typeof named !== 'string' || !SERVICE_ACTION_RE.test(named)) throw new Error(`mosetta.json: service.workbench.${role} names an action of the palette, \`<tile>.<action>\``);
+    if (typeof named !== 'string' || !WORKBENCH_ACTION_RE.test(named)) throw new Error(`mosetta.json: workbench.${role} names an action of the palette, \`<tile>.<action>\``);
     workbench[role] = named;
   }
-  return { grant: [...new Set(grant)], ...(Object.keys(workbench).length ? { workbench } : {}) };
+  return Object.keys(workbench).length ? workbench : null;
 }
 
 /**
@@ -613,6 +633,8 @@ export function distributionDescriptor(fileSystem, root, ship) {
     ...(cfg.base === true ? { base: true } : {}),
     // offered to other sites as a SERVICE: what it asks to call on a site that takes it
     ...(serviceOf(cfg.service) ? { service: serviceOf(cfg.service) } : {}),
+    // the parts it plays in a workbench (the assistant's turn, dictation)
+    ...(workbenchOf(cfg.workbench) ? { workbench: workbenchOf(cfg.workbench) } : {}),
     ...(text(cfg.description) ?? text(pkg.description) ? { description: text(cfg.description) ?? text(pkg.description) } : {}),
     ...(text(cfg.source) ?? sourceLinkOf(pkg.repository) ? { source: text(cfg.source) ?? sourceLinkOf(pkg.repository) } : {}),
     ...(changesOf(fileSystem, root) ? { changes: changesOf(fileSystem, root) } : {}),

@@ -33,10 +33,9 @@ import { SearchField } from '../content/searchField';
 import { noticesOf } from '../content/editingNotices';
 import { PublishModal } from '../content/publishModal';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
-import { API_SEGMENT, basePathOf, DISTRIBUTIONS_SEGMENT, IOpenDoc, kindOfSegment, parseWorkbenchPath, pathOfView, SERVICES_SEGMENT } from '../workbench/workbenchAddress';
+import { API_SEGMENT, basePathOf, DISTRIBUTIONS_SEGMENT, IOpenDoc, kindOfSegment, parseWorkbenchPath, pathOfView } from '../workbench/workbenchAddress';
 import { DistributionsView } from '../content/distributions';
 import { ApiView } from '../content/apiView';
-import { MovedTo, paletteHref } from '../content/paletteServer';
 import { fittingTags, groupKeyOf, IPathMatch, nameFromPattern, rankPaths } from './pagesSearch';
 import { buildRouteTree, IRouteTreeNode } from './routeTree';
 
@@ -1630,14 +1629,11 @@ function PagesPanel() {
   const asked = typeof named === 'string' ? named : Array.isArray(named) ? named.join('/')
     : located && (located.view === 'list' || located.view === 'editor') ? located.kind
       : located?.view === 'distributions' ? DISTRIBUTIONS_SEGMENT
-        : located?.view === 'api' ? API_SEGMENT
-          : located?.view === 'services' ? SERVICES_SEGMENT : undefined;
+        : located?.view === 'api' ? API_SEGMENT : undefined;
   // the list page also shows where the blocks come from (ADR-0059): `/workbench/distributions`
   if (!ownKind && asked === DISTRIBUTIONS_SEGMENT) return <DistributionsView />;
   // and the site's addresses — its API: `/workbench/api`
   if (!ownKind && asked === API_SEGMENT) return <ApiView />;
-  // the palettes' servers once had a list of their own (`/workbench/services`): on to the palettes
-  if (!ownKind && asked === SERVICES_SEGMENT) return <MovedTo href={paletteHref()} />;
   const kind: ContentKind | null = ownKind ?? (asked === undefined ? 'pages' : kindOfSegment(asked));
   if (kind === null) return <NoSuchList asked={asked ?? ''} />;
   const words = kind === 'prefabs' ? PREFAB_WORDS : PAGE_WORDS;

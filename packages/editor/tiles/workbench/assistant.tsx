@@ -20,7 +20,7 @@ import { useDiOptional, useRoute } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Composer, transcribeAt } from '@mosetta/ui';
-import { transcribeByAction } from './services';
+import { transcribeByAction } from './paletteRoles';
 import type { IComposerHandle } from '@mosetta/ui';
 import '@mosetta/ui/composer.css';
 import { WORKSPACE_TOKEN } from './workspace';
@@ -310,7 +310,7 @@ export interface IAssistantHost {
   readonly conversations: boolean;
   /** where dictation is written out (any language, no switch); null — the browser recognizes it */
   readonly transcribe: string | null;
-  /** a service's action that writes dictation out — before the host's; null/absent — none */
+  /** a palette's action that writes dictation out — used before the host's; null/absent — none */
   readonly transcribeAction?: string | null;
 }
 

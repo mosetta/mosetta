@@ -156,6 +156,21 @@ export const paletteDraftsToken = new ServerActionToken<
   ContentActionResult<{ palettes: IPaletteDrafts[] }>
 >({ actionName: 'paletteDrafts', serverModuleName: 'content', tags: ['catalog'] });
 
+/** a tile palette that plays a part in the workbench, as the site's catalog has it: its newest version */
+export interface IPaletteRoles {
+  /** the palette's brand */
+  readonly palette: string;
+  readonly version: string;
+  /** the parts and the actions that play them — the assistant's turn, dictation: `<tile>.<action>` */
+  readonly workbench: { readonly assistant?: string; readonly transcribe?: string };
+}
+
+/** the palettes of the site's catalog that play a part in the workbench — what its shell asks before it offers the assistant */
+export const paletteRolesToken = new ServerActionToken<
+  {},
+  ContentActionResult<{ palettes: IPaletteRoles[] }>
+>({ actionName: 'paletteRoles', serverModuleName: 'content', tags: ['catalog'] });
+
 export const listComponentsToken = new ServerActionToken<
   { types?: string[] },
   ContentActionResult<{ components: ICatalogEntry[]; distributions?: IDistributionEntry[]; prefabs?: ILibraryPrefabEntry[] }>
