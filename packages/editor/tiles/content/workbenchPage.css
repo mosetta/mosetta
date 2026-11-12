@@ -374,6 +374,12 @@
   vertical-align: middle;
 }
 
+/* a field with its button on one line, the button wrapping under it only where there is no room */
+.wb-actions .wb-input {
+  flex: 1 1 260px;
+  width: auto;
+}
+
 /* what a service may do, a line a permission (servicesView.tsx) */
 .services-grant {
   display: flex;
@@ -397,6 +403,20 @@
 
 .services-grant__about {
   color: #52525b;
+}
+
+.services-ended {
+  margin-top: 6px;
+  color: #52525b;
+}
+
+.services-ended summary {
+  cursor: pointer;
+  font-size: 0.92em;
+}
+
+.services-ended[open] summary {
+  margin-bottom: 8px;
 }
 
 @media (max-width: 760px) {

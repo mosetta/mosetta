@@ -108,20 +108,26 @@ interface IAsked<T> {
   readonly failed: string | null;
 }
 
-/** one GET of the host's, asked again when `round` moves — none while `path` is null */
-function useAsked<T>(path: string | null, round = 0): IAsked<T> {
+/** one GET of the host's — none while `path` is null; `reload` asks again and settles once the answer is in */
+function useAsked<T>(path: string | null): IAsked<T> & { readonly reload: () => Promise<void> } {
   const [state, setState] = useState<IAsked<T>>({ value: null, failed: null });
+  const load = useCallback(async (live: () => boolean = () => true) => {
+    if (!path) return;
+    try {
+      const value = await askHost<T>(path);
+      if (live()) setState({ value, failed: null });
+    } catch (e) {
+      if (live()) setState({ value: null, failed: errorText(e) });
+    }
+  }, [path]);
   useEffect(() => {
-    if (!path) return undefined;
     let live = true;
-    askHost<T>(path)
-      .then((value) => live && setState({ value, failed: null }))
-      .catch((e: unknown) => live && setState({ value: null, failed: errorText(e) }));
+    void load(() => live);
     return () => {
       live = false;
     };
-  }, [path, round]);
-  return state;
+  }, [load]);
+  return { ...state, reload: () => load() };
 }
 
 /** where the host keeps the services — `known` false until it said; null path: it keeps none */
@@ -249,7 +255,7 @@ function GrantWords({ grant, modules }: { grant: readonly string[]; modules: rea
             <span className="services-grant__title">{tile ? `${tile} of the palette ${brand}` : `Everything of the palette ${brand}`}</span>
             <span className="services-grant__about">
               {modules === null
-                ? 'Calls these actions of the site that takes it, as the person using it.'
+                ? 'Its tools on the site that takes it, as the person using it.'
                 : tools.length
                   ? `${tools.length} ${tools.length === 1 ? 'tool' : 'tools'} of this site, ${changing ? `${changing} of them change it` : 'all of them only read'}:`
                   : 'This site has nothing of it now — it gets nothing here until the site has.'}
@@ -543,26 +549,70 @@ function TakenService({ service, path, mayChange, modules }: { service: ITaken; 
   );
 }
 
+/** installations of a service as a table: the site, the version, who connected it and when, its state */
+function InstallationsTable({ rows, mayChange, busy, onChange }: { rows: readonly IInstallationShown[]; mayChange: boolean; busy: string | null; onChange: (installation: IInstallationShown) => void }) {
+  return (
+    <table className="wb-table">
+      <thead>
+        <tr>
+          <th>Site</th>
+          <th>Version</th>
+          <th>Connected</th>
+          <th>State</th>
+          <th aria-label="Change" />
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((installation) => (
+          <tr key={installation.id}
+              data-test-id="services-installation"
+              data-installation={installation.id}>
+            <td>
+              <a href={installation.consumer}
+                 target="_blank"
+                 rel="noreferrer">{hostOf(installation.consumer)}</a>
+            </td>
+            <td>{installation.version}</td>
+            <td>{`${dayOf(installation.createdAt)}${installation.person ? ` by ${installation.person.login}` : ''}`}</td>
+            <td><InstallationPill status={installation.status} /></td>
+            <td>
+              {mayChange && (installation.status === 'active' || installation.status === 'revoked') ? (
+                <button type="button"
+                        className="wb-button"
+                        data-test-id="services-installation-change"
+                        disabled={busy !== null}
+                        onClick={() => onChange(installation)}>{installation.status === 'active' ? 'Stop serving' : 'Serve again'}</button>
+              ) : null}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 /** a service the site offers: what it asks of a site, the sites using it — its owner stops and resumes serving one */
 function OfferedService({ offer, path }: { offer: IOffer; path: string }) {
-  const [round, setRound] = useState(0);
-  const asked = useAsked<{ installations: IInstallationShown[]; mayChange: boolean }>(`${path}?installations`, round);
+  const asked = useAsked<{ installations: IInstallationShown[]; mayChange: boolean }>(`${path}?installations`);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const rows = (asked.value?.installations ?? []).filter((i) => i.brand === offer.brand);
+  const all = (asked.value?.installations ?? []).filter((i) => i.brand === offer.brand);
+  // the sites using it, or stopped by this one; the connections their sites ended — folded away
+  const rows = all.filter((i) => i.status !== 'removed');
+  const ended = all.filter((i) => i.status === 'removed');
   const change = async (installation: IInstallationShown) => {
     setBusy(installation.id);
     setProblem(null);
     try {
       await askHost(`${path}?installation=${encodeURIComponent(installation.id)}`, { method: installation.status === 'active' ? 'DELETE' : 'PUT' });
-      setRound((n) => n + 1);
+      // the area stays still from the request until the list read again arrives (code-conventions §14)
+      await asked.reload();
     } catch (e) {
       setProblem(errorText(e));
     }
     setBusy(null);
   };
-  // the area stays still from the request until the list read again arrives (code-conventions §14)
-  const held = busy !== null || (round > 0 && asked.value === null);
+  const held = busy !== null;
   return (
     <div data-test-id="services-own-service"
          data-brand={offer.brand}>
@@ -590,44 +640,20 @@ function OfferedService({ offer, path }: { offer: IOffer; path: string }) {
         {problem ? <p className="wb-problem"
                       role="alert">{problem}</p> : null}
         {!asked.value && !asked.failed ? <p className="wb-note">Reading who uses it…</p> : null}
-        {asked.value && !rows.length ? <p className="wb-note">No site has connected it yet.</p> : null}
-        {rows.length ? (
-          <table className="wb-table">
-            <thead>
-              <tr>
-                <th>Site</th>
-                <th>Version</th>
-                <th>Connected</th>
-                <th>State</th>
-                <th aria-label="Change" />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((installation) => (
-                <tr key={installation.id}
-                    data-test-id="services-installation"
-                    data-installation={installation.id}>
-                  <td>
-                    <a href={installation.consumer}
-                       target="_blank"
-                       rel="noreferrer">{hostOf(installation.consumer)}</a>
-                  </td>
-                  <td>{installation.version}</td>
-                  <td>{`${dayOf(installation.createdAt)}${installation.person ? ` by ${installation.person.login}` : ''}`}</td>
-                  <td><InstallationPill status={installation.status} /></td>
-                  <td>
-                    {asked.value?.mayChange && (installation.status === 'active' || installation.status === 'revoked') ? (
-                      <button type="button"
-                              className="wb-button"
-                              data-test-id="services-installation-change"
-                              disabled={busy !== null}
-                              onClick={() => void change(installation)}>{installation.status === 'active' ? 'Stop serving' : 'Serve again'}</button>
-                    ) : null}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        {asked.value && !rows.length ? <p className="wb-note">{ended.length ? 'No site uses it now.' : 'No site has connected it yet.'}</p> : null}
+        {rows.length ? <InstallationsTable rows={rows}
+                                           mayChange={Boolean(asked.value?.mayChange)}
+                                           busy={busy}
+                                           onChange={(installation) => void change(installation)} /> : null}
+        {ended.length ? (
+          <details className="services-ended"
+                   data-test-id="services-ended">
+            <summary>{`Ended connections (${ended.length}) — sites that disconnected it, or moved to a newer version`}</summary>
+            <InstallationsTable rows={ended}
+                                mayChange={false}
+                                busy={busy}
+                                onChange={() => undefined} />
+          </details>
         ) : null}
       </section>
     </div>
@@ -684,7 +710,9 @@ function Consent({ publisher, offer, taken, path, mayChange, modules, onCancel }
         <Facts rows={[
           ['Published by', hostOf(publisher)],
           ['Palette', offer.brand],
-          ['Version', taken ? `${offer.version} (this site has ${taken.version} now — connecting moves it)` : offer.version],
+          ['Version', !taken ? offer.version
+            : taken.version === offer.version ? `${offer.version} (connected already — connecting again replaces the connection)`
+              : `${offer.version} (this site has ${taken.version} now — connecting moves it)`],
         ]} />
       </section>
 
