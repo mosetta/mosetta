@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.83
+
+- The parts a palette plays in the workbench — its assistant, dictation — belong to the palette, whichever way the site connects it: a palette that runs here as the site's own code can play them too, and its page names them.
+- The Services addresses (`/workbench/services…`) are no addresses any more: palettes live at `/workbench/palettes`.
+
 ## 0.0.82
 
 - Where a palette's server runs is shown with the palette: Tile palettes marks a palette whose server runs at the site that publishes it, and its page shows that server — what it may do on the site, how it stands, disconnecting — or, for a palette other sites add from this one, the sites using it.

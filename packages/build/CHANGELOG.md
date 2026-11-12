@@ -1,5 +1,17 @@
 # @mosetta/build
 
+## 0.0.34
+
+### Patch Changes
+
+- The parts a palette plays in a workbench — its assistant, dictation — are the palette's own: `workbench` in `mosetta.json` (`{ "assistant": "<tile>.<action>", "transcribe": "<tile>.<action>" }`), carried by the palette's catalog entry, whichever way a site connects the palette. `service` is the grant alone; any other key in it is refused.
+- Updated dependencies
+  - @mosetta/server@0.0.34
+  - @mosetta/router@0.0.34
+  - @mosetta/runtime@0.0.34
+  - @mosetta/server-action@0.0.34
+  - @mosetta/tar@0.0.34
+
 ## 0.0.33
 
 ### Patch Changes
