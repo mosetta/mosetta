@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.81
+
+- The sites using a service show those using it now; the connections their sites ended are folded away.
+- Connecting a service already connected at that version says so.
+
 ## 0.0.80
 
 - Services in the workbench: the services the site takes and those it offers, as cards; a service's page says what it may do on the site in words and disconnects it; connecting one goes through a consent page.
