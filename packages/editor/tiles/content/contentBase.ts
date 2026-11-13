@@ -31,6 +31,7 @@ import { DiService, SingleDiToken } from '@mosetta/di';
 import type { ZodType } from 'zod';
 import { endpointEntryOf, endpointSpecOf, isEndpointDoc, isReservedRoute, projectNamespaceOf, unitOf } from '@mosetta/content';
 import { CONFIG_PATH } from '@mosetta/content/paths';
+import { workbenchRolesOf } from '@mosetta/content/workbench';
 import { PageEditError } from '@mosetta/content/pageEdits';
 import { PAGE_PRESET } from './pagePreset';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
@@ -153,7 +154,7 @@ export class CatalogService {
         const grant = Array.isArray(own.service?.grant) ? own.service.grant.filter((g): g is string => typeof g === 'string') : null;
         const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
         // the parts it plays in a workbench: the known ones, each an action's name
-        const workbench = Object.fromEntries((['assistant', 'transcribe'] as const).flatMap((role) => (text(own.workbench?.[role]) ? [[role, text(own.workbench?.[role])]] : [])));
+        const workbench = workbenchRolesOf(own.workbench) ?? {};
         const iconUrl = this.fileUrl(d, own.icon);
         const coverUrl = this.fileUrl(d, own.cover);
         return {

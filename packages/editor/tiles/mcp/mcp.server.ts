@@ -1,30 +1,34 @@
 // A CONNECTOR FOR ASSISTANTS (MCP): an ordinary handler of a site's address. An assistant that
 // signed in to the site (its own OAuth — the host's) lists the tools the site's palettes offer and
 // calls them; each call is an ordinary `fetch` of the action with the assistant's own key, so the
-// action answers as it would answer the person. Beside them, the HOST's own tools for the site,
-// where the host declares some (capability `tools`: previews, pictures of pages, media, the site's
-// code and notes) — asked of the host the same way, with the same key. What an address of it sets:
-// the name the assistant shows it by, what the assistant is told, whether it lets in callers nobody
-// signed in for, and which of the tools it serves (none named — all of them).
+// action answers as it would answer the person. Beside them, the tools a PALETTE serves of its own
+// (the part `tools` it plays for the site — @mosetta/content/workbench: the assistant's way to see a
+// page, write the site's blocks, set its icon) — asked of that palette's action at this site's own
+// address, with the same key: the site's server answers for a palette held as code, the host sends
+// the call on to the publisher of one taken as a service. What an address of it sets: the name the
+// assistant shows it by, what the assistant is told, whether it lets in callers nobody signed in for,
+// and which of the tools it serves (none named — all of them).
 import { hostCapabilitiesOf, PROJECT_INFO_PATH } from '@mosetta/content/host';
-import { siteOfRequest } from '@mosetta/server-action/core';
+import { serverActionRoute, siteOfRequest } from '@mosetta/server-action/core';
 import { DiServerEndpoint, defineServerSide, ServerEndpoint } from '@mosetta/server-action/server';
 import type { IServerEndpointCall } from '@mosetta/server-action/server';
-import { HOST_TOOL_PREFIX, joinedMcpServers, remoteMcpTools, serveMcp, signInFirst, siteActionTools, textResult } from '@mosetta/server-action/mcp';
-import type { IMcpServer } from '@mosetta/server-action/mcp';
+import { actionMcpTools, joinedMcpServers, moduleParts, paletteToolIdOf, serveMcp, signInFirst, siteActionTools, textResult } from '@mosetta/server-action/mcp';
+import type { IMcpServer, IOfferingModule } from '@mosetta/server-action/mcp';
 import type { z as Z } from 'zod';
+import { heldRolePalettes, roleRoutesOf } from '../content/roleRoutes';
+import type { IRolePalette, ITakenService } from '../content/roleRoutes';
 import type { IMcpSettings } from './mcpCommon';
 
 const settingsSchema = (z: typeof Z) => z.object({
   title: z.string().max(80).optional().describe('The name the assistant shows the connector by — the site\'s address when empty'),
   instructions: z.string().max(4000).optional().describe('What the assistant is told about the site, besides how its tools are worked with'),
   signIn: z.enum(['required', 'optional']).optional().describe('required — only who signed in to the site; optional — anybody (each tool still decides)'),
-  tools: z.array(z.string()).optional().describe('The tools served, by id; none — every tool of the site\'s palettes and of its host'),
+  tools: z.array(z.string()).optional().describe('The tools served, by id; none — every tool the site\'s palettes offer'),
 });
 
 /**
- * How the editor's content tools are worked with — what the assistant is told when the host says
- * nothing of its own (a host with tools of its own tells it all, these included).
+ * How the editor's content tools are worked with — what the assistant is told when no palette that
+ * serves tools of its own says it (the assistant's palette tells it all, these included).
  */
 const CONTENT_RULES = `This site is built of blocks. A page is a tree of blocks: {id, reference, settings?, slot?, children}; its root carries the route and the head words (meta). PREFABS are the site's reusable parts, kept in one place and placed on many pages.
 
@@ -42,35 +46,77 @@ const CONTENT_TOOL_NAMES = new Set([
   'publish_page', 'discard_draft', 'share_preview', 'media_upload_url', 'upload_media_from_url',
 ]);
 
-/** the host's own tools for the site, where it declares them — found out the first time they are needed */
-function hostTools(request: Request, only: ReadonlySet<string> | null): IMcpServer {
-  const origin = new URL(request.url).origin;
-  let found: Promise<IMcpServer | null> | null = null;
-  const server = (): Promise<IMcpServer | null> => (found ??= fetch(`${origin}${PROJECT_INFO_PATH}`, { headers: { accept: 'application/json' } })
-    .then(async (res) => {
-      const path = res.ok ? hostCapabilitiesOf(((await res.json()) as { capabilities?: unknown }).capabilities).tools : undefined;
-      return path ? remoteMcpTools(`${origin}${path}`, { name: 'host', authorization: siteOfRequest(request).authorization ?? request.headers.get('authorization'), only }) : null;
+/** a JSON answer of this site's own, asked as the caller — null: refused, or not JSON */
+async function asked<T>(url: string, authorization: string | null, init: RequestInit = {}): Promise<T | null> {
+  try {
+    const res = await fetch(url, { ...init, headers: { accept: 'application/json', ...(authorization ? { authorization } : {}), ...init.headers } });
+    if (!res.ok) {
+      await res.body?.cancel();
+      return null;
+    }
+    return await res.json() as T;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The palettes that serve the site's assistants tools of their own, with where each serves them:
+ * the ones whose server runs at another site (the host lists them for the site's editors —
+ * capability `services`) first, then the ones the site holds as code (its catalog says the parts
+ * they play). None for a caller the site lets see neither.
+ */
+async function toolPalettes(origin: string, authorization: string | null): Promise<{ brand: string; route: string }[]> {
+  const info = await asked<{ capabilities?: unknown; disabledDistributions?: unknown }>(`${origin}${PROJECT_INFO_PATH}`, null);
+  const services = hostCapabilitiesOf(info?.capabilities).services;
+  const disabled = Array.isArray(info?.disabledDistributions) ? info.disabledDistributions.filter((n): n is string => typeof n === 'string') : [];
+  const [taken, listing] = await Promise.all([
+    services ? asked<{ services?: ITakenService[] }>(`${origin}${services}`, authorization) : null,
+    asked<{ modules?: IOfferingModule[] }>(`${origin}/api/server-action/`, authorization),
+  ]);
+  const takenServices = Array.isArray(taken?.services) ? taken.services : [];
+  // the catalog is the editor's own content module's to read
+  const content = (listing?.modules ?? []).find(({ module, actions }) => moduleParts(module).name === 'content' && actions.some((action) => action.name === 'paletteRoles'));
+  const catalog = content
+    ? await asked<{ ok?: boolean; palettes?: { palette: string; version: string; workbench: IRolePalette['workbench'] }[] }>(`${origin}${serverActionRoute(content.module, 'paletteRoles')}`, authorization, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
     })
-    .catch(() => null));
+    : null;
+  const held = catalog?.ok && Array.isArray(catalog.palettes) ? heldRolePalettes(catalog.palettes, disabled, takenServices) : [];
+  return roleRoutesOf([...takenServices, ...held], 'tools');
+}
+
+/**
+ * The tools palettes serve of their own (each by its `tools` action), found out the first time they
+ * are needed. `only` — the tools served, by id (`<palette>/<name>`).
+ */
+function paletteTools(request: Request, only: readonly string[] | null): IMcpServer {
+  const origin = new URL(request.url).origin;
+  const authorization = siteOfRequest(request).authorization ?? request.headers.get('authorization');
+  let found: Promise<IMcpServer> | null = null;
+  const server = (): Promise<IMcpServer> => (found ??= toolPalettes(origin, authorization)
+    .catch(() => [])
+    .then((palettes) => joinedMcpServers('palettes', palettes.map(({ brand, route }) => {
+      const prefix = paletteToolIdOf(brand, '');
+      const named = only ? new Set(only.flatMap((id) => (id.startsWith(prefix) ? [id.slice(prefix.length)] : []))) : null;
+      return actionMcpTools(`${origin}${route}`, { name: brand, authorization, only: named });
+    }))));
   return {
-    name: 'host',
-    // what the host tells, where it serves any tool here
+    name: 'palettes',
     async instructions() {
-      const host = await server();
-      if (!host || !(await host.tools()).length) return undefined;
-      return typeof host.instructions === 'function' ? host.instructions() : host.instructions;
+      const { instructions } = await server();
+      return typeof instructions === 'function' ? instructions() : instructions;
     },
-    tools: async () => (await server())?.tools() ?? [],
-    async call(name, args) {
-      const host = await server();
-      return host ? host.call(name, args) : textResult(`no tool ${name} here`, true);
-    },
+    tools: async () => (await server()).tools(),
+    call: async (name, args) => (await server()).call(name, args),
   };
 }
 
 @DiServerEndpoint('mcp', {
   title: 'Connector for assistants (MCP)',
-  description: 'Claude and other assistants connect here and use the tools of the site\'s palettes and of its host as the person who signed in',
+  description: 'Claude and other assistants connect here and use the tools of the site\'s palettes as the person who signed in',
   route: '/mcp',
   settings: settingsSchema,
 })
@@ -83,23 +129,22 @@ class McpEndpoint extends ServerEndpoint {
     const settings = endpoint.settings as IMcpSettings;
     if (!caller && settings.signIn !== 'optional') return signInFirst(request);
     const only = settings.tools ?? null;
-    const hostOnly = only ? new Set(only.filter((id) => id.startsWith(HOST_TOOL_PREFIX)).map((id) => id.slice(HOST_TOOL_PREFIX.length))) : null;
     const name = settings.title?.trim() || new URL(request.url).hostname;
     const actions = siteActionTools(request, { name, only });
-    const host = hostTools(request, hostOnly);
-    // the content tools' rules, where the editor's content tools are served and the host tells none
-    // of its own (a host with tools tells them all, these included)
+    const palettes = paletteTools(request, only);
+    // the content tools' rules, where the editor's content tools are served and no palette serving
+    // tools of its own tells them (the assistant's palette tells them all, these included)
     const rules: IMcpServer = {
       name: 'rules',
       async instructions() {
-        const [own, hosts] = await Promise.all([actions.tools(), host.tools()]);
-        return !hosts.length && own.some((tool) => CONTENT_TOOL_NAMES.has(tool.name)) ? CONTENT_RULES : undefined;
+        const [own, theirs] = await Promise.all([actions.tools(), palettes.tools()]);
+        return !theirs.length && own.some((tool) => CONTENT_TOOL_NAMES.has(tool.name)) ? CONTENT_RULES : undefined;
       },
       tools: () => Promise.resolve([]),
       call: (tool) => Promise.resolve(textResult(`no tool ${tool} here`, true)),
     };
-    // the palettes' tools first: a tool the host serves under the same name is the palette's here
-    return serveMcp(request, joinedMcpServers(name, [actions, host, rules], settings.instructions?.trim() || undefined));
+    // the site's actions first: a tool a palette serves under the same name is the action's here
+    return serveMcp(request, joinedMcpServers(name, [actions, palettes, rules], settings.instructions?.trim() || undefined));
   }
 }
 

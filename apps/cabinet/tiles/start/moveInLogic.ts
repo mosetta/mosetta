@@ -2,15 +2,18 @@
 // the person's word checked, a repository kept only through an installation of theirs, the site
 // made as any new one, and into its content: its repository and old address to link (the site's own
 // memory takes them in on first reading — RESOURCES_SEED_KEY, the editor's memory module), its first
-// notes and the task for its workbench; and its icon — never the reason the site is not made.
+// notes and the task for its workbench's assistant (TASK_KEY — the site's memory hands it to the
+// person who started it, once); and its icon — never the reason the site is not made.
 import { hostOf, provision } from '@mosetta/cloudflare/provisioning';
 import type { IProvisioning } from '@mosetta/cloudflare/provisioning';
-import { ONBOARDING_KEY, onboardingNotes, onboardingOf, onboardingResources } from '@mosetta/cloudflare/onboarding';
+import { onboardingNotes, onboardingOf, onboardingResources, waitingTaskOf } from '@mosetta/cloudflare/onboarding';
 import { writeNotes } from '@mosetta/cloudflare/notes';
 import type { IGithubInstallations, IProjectRecord, IUserRef } from '@mosetta/tenancy';
 
 /** where the new site's memory finds what it links, to take in once — the editor's own name for it (memoryLogic.ts) */
 export const RESOURCES_SEED_KEY = 'resources.seed.json';
+/** where the task for the new site's assistant waits — the editor's own name for it (memoryLogic.ts) */
+export const TASK_KEY = 'task.json';
 import type { TMoveIn } from './startCommon';
 
 /** where the person goes on in the new site */
@@ -65,8 +68,8 @@ export async function moveIn(world: IMoveInWorld, person: IUserRef, subdomain: s
   // the project's first notes: who works on it, what they asked for, what the original is
   await writeNotes(content, onboardingNotes(onboarding), person.login, 0)
     .catch((e: unknown) => console.error('moveIn: the notes of the site moved in were not written', e));
-  // the person's word waits in the new site's own content for its workbench to take
-  const written = await content.put(ONBOARDING_KEY, JSON.stringify(onboarding), { contentType: 'application/json; charset=utf-8' });
+  // the task made of the person's word waits in the new site's own content for its workbench to take
+  const written = await content.put(TASK_KEY, JSON.stringify(waitingTaskOf(onboarding)), { contentType: 'application/json; charset=utf-8' });
   await written.body?.cancel();
   if (world.icon) await world.icon(project, iconBriefOf(onboarding.facts, onboarding.about)).catch((e: unknown) => console.error('moveIn: no icon for the new site', e));
   const host = hostOf(project, world.p);

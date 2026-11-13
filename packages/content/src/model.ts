@@ -8,6 +8,8 @@
 //    NOT in the meta: recording them there would make the meta a shared write hotspot between
 //    concurrent editors — the exact race the split exists to remove. They are a prefix LISTING.
 
+import type { TWorkbenchRoles } from './workbench';
+
 export type ContentKind = 'pages' | 'prefabs';
 
 export type RevisionStatus = 'published' | 'archived';
@@ -313,8 +315,8 @@ export interface IDistributionEntry {
   readonly changes?: string;
   /** offered to other sites as a service: what it asks to call on a site that takes it */
   readonly service?: { readonly grant: readonly string[] };
-  /** the parts it plays in a workbench — the assistant's turn, dictation: each its action, `<tile>.<action>` */
-  readonly workbench?: { readonly assistant?: string; readonly transcribe?: string };
+  /** the parts it plays in a workbench (workbench.ts) — the assistant's turn, dictation, its tools, the icon drawn: each its action */
+  readonly workbench?: TWorkbenchRoles;
 }
 
 // Validation primitives shared by the zod factories and any plain-JS consumer (the node provider).

@@ -7,9 +7,10 @@
  * tools and calls them. `siteActionTools(request, options)` is such a server whose tools are the
  * site's actions that offer themselves as tools; each is called with an ordinary request carrying
  * the caller's own key, so the action's `authorize` decides as for any call.
- * `remoteMcpTools(url, options)` forwards another MCP server's tools — the host's own for this
- * site — and `joinedMcpServers(name, servers)` serves several as one: the first to name a tool
- * serves it. A handler that wants other tools gives `serveMcp` a server of its own.
+ * `actionMcpTools(url, options)` serves the tools ONE action lists and calls — a palette's own
+ * tools for the site's assistants (the part `tools` it plays) — and `joinedMcpServers(name,
+ * servers)` serves several as one: the first to name a tool serves it. A handler that wants other
+ * tools gives `serveMcp` a server of its own.
  */
 
 /**
@@ -17,8 +18,8 @@
  *
  * A site's action is a tool whose id is `<palette>/<tile>.<action>` — stable through the
  * palette's releases — and whose name, as a client sees it, is that id in letters, digits, `_`
- * and `-`, or the name its `tool` says; so two palettes may each have a `send`. The host's tools
- * go by `host/<name>`. A client asking for a protocol revision not spoken here gets the newest; a
+ * and `-`, or the name its `tool` says; so two palettes may each have a `send`. A tool a palette
+ * serves by its `tools` action goes by `<palette>/<name>`. A client asking for a protocol revision not spoken here gets the newest; a
  * request without the caller's key is told to sign in first, with where the resource's metadata
  * is.
  */
@@ -33,9 +34,9 @@
 //                                 called with an ordinary `fetch` of the action carrying the caller's
 //                                 own key: the action decides by its `authorize`, as for any call
 //
-//   remoteMcpTools(url, …)      — a server whose tools are another MCP server's (the host's own tools
-//                                 for this site — previews, pictures of pages, code — where the host
-//                                 declares them), each list and call forwarded with the caller's key
+//   actionMcpTools(url, …)      — a server whose tools ONE action serves: a palette's own tools for
+//                                 the site's assistants (seeing a page, writing the site's blocks),
+//                                 listed and called through that action with the caller's key
 //   joinedMcpServers(…)         — several servers as one: the first to name a tool serves it
 //
 // A handler that wants other tools (its own code, another service) gives `serveMcp` a server of its
@@ -192,8 +193,8 @@ export function moduleParts(module: string): { palette: string; name: string } {
   return parts ? { palette: parts[1], name: parts[2] } : { palette: '', name: module };
 }
 
-/** the id of a tool the HOST serves (not an action of a palette): `host/<name>` */
-export const HOST_TOOL_PREFIX = 'host/';
+/** the id of a tool a palette serves by its `tools` action (not an action of its own): `<palette>/<name>` */
+export const paletteToolIdOf = (palette: string, name: string): string => `${palette}/${name}`;
 
 /** a tool's id that stays through the palette's releases: `<palette>/<module>.<action>` */
 export const toolIdOf = (module: string, action: string): string => {
@@ -310,49 +311,68 @@ export function siteActionTools(request: Request, options: ISiteToolsOptions): I
   };
 }
 
-// ---- another server's tools, and servers joined -------------------------------------------------
+// ---- the tools one action serves, and servers joined ---------------------------------------------
 
-export interface IRemoteToolsOptions {
+export interface IActionToolsOptions {
   readonly name: string;
-  /** the caller's key, carried to the other server as it came */
+  /** the caller's key, carried to the action as it came */
   readonly authorization?: string | null;
-  /** the tools served, by name; none — every one the other server lists */
+  /** the tools served, by name; none — every one the action lists */
   readonly only?: ReadonlySet<string> | null;
   readonly fetch?: typeof fetch;
 }
 
-/** a JSON-RPC call to another MCP server: its result, or the error it said */
-async function rpc(url: string, method: string, params: Record<string, unknown>, options: IRemoteToolsOptions): Promise<unknown> {
-  const doFetch = options.fetch ?? fetch.bind(globalThis);
-  const res = await doFetch(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json', ...(options.authorization ? { authorization: options.authorization } : {}) },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-  });
-  if (!res.ok) throw new Error(`${url} answered ${res.status}`);
-  const said = await res.json() as { result?: unknown; error?: { message?: string } };
-  if (said.error) throw new Error(said.error.message ?? 'the other server refused');
-  return said.result;
+/** what such an action answers: asked nothing — its tools and how they are worked with; asked to call one — its answer */
+interface IActionToolsAnswer {
+  readonly instructions?: unknown;
+  readonly tools?: unknown;
+  readonly result?: unknown;
 }
 
 /**
- * A server whose tools are another MCP server's — the host's own tools for this site, where it
- * declares them: listed once, every call forwarded with the caller's own key, so the other server
- * decides who may do what. A server that cannot be reached serves no tools (the site's own still do).
+ * A server whose tools ONE ACTION serves — a palette's own tools for the site's assistants (the
+ * part `tools` it plays for a site): the action asked with `{}` lists them (`{instructions?,
+ * tools}`), asked with `{call: {name, args}}` answers one (`{result}` — words and pictures, as MCP
+ * carries them). Every call carries the caller's own key, so the action decides who may do what.
+ * An action that cannot be reached serves no tools (the site's own still do).
  */
-export function remoteMcpTools(url: string, options: IRemoteToolsOptions): IMcpServer {
-  let listed: Promise<readonly IMcpTool[]> | null = null;
-  const tools = (): Promise<readonly IMcpTool[]> => (listed ??= rpc(url, 'tools/list', {}, options)
-    .then((result) => ((result as { tools?: IMcpTool[] } | null)?.tools ?? []).filter((t) => !options.only || options.only.has(t.name)))
-    .catch(() => []));
+export function actionMcpTools(url: string, options: IActionToolsOptions): IMcpServer {
+  const doFetch = options.fetch ?? fetch.bind(globalThis);
+  const ask = async (input: unknown): Promise<IActionToolsAnswer> => {
+    const res = await doFetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json', ...(options.authorization ? { authorization: options.authorization } : {}) },
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      const said = await res.json().catch(() => null) as { error?: { message?: unknown } } | null;
+      throw new Error(typeof said?.error?.message === 'string' ? said.error.message : `${options.name} answered ${res.status}`);
+    }
+    return await res.json() as IActionToolsAnswer;
+  };
+  let listed: Promise<{ readonly instructions?: string; readonly tools: readonly IMcpTool[] }> | null = null;
+  const list = (): Promise<{ readonly instructions?: string; readonly tools: readonly IMcpTool[] }> => (listed ??= ask({})
+    .then((said) => ({
+      ...(typeof said.instructions === 'string' ? { instructions: said.instructions } : {}),
+      tools: (Array.isArray(said.tools) ? said.tools as IMcpTool[] : [])
+        .filter((t) => isObject(t) && typeof t.name === 'string' && typeof t.description === 'string' && isObject(t.inputSchema) && (!options.only || options.only.has(t.name))),
+    }))
+    .catch(() => ({ tools: [] })));
   return {
     name: options.name,
-    instructions: () => rpc(url, 'initialize', { protocolVersion: MCP_PROTOCOL_VERSIONS[0], capabilities: {}, clientInfo: { name: options.name, version: '1' } }, options)
-      .then((result) => (result as { instructions?: string } | null)?.instructions)
-      .catch(() => undefined),
-    tools,
+    // what the action tells, where it serves any tool here
+    instructions: async () => {
+      const { instructions, tools } = await list();
+      return tools.length ? instructions : undefined;
+    },
+    tools: async () => (await list()).tools,
     async call(name, args) {
-      return await rpc(url, 'tools/call', { name, arguments: args }, options) as IMcpToolResult;
+      try {
+        const { result } = await ask({ call: { name, args } });
+        return isObject(result) && Array.isArray(result.content) ? result as unknown as IMcpToolResult : textResult(`${name} gave no answer`, true);
+      } catch (e) {
+        return textResult(`${name}: ${(e as Error).message}`, true);
+      }
     },
   };
 }

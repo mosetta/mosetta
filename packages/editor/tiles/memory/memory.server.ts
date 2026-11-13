@@ -16,15 +16,15 @@ import type { IDatabase, IServerActionAccess, IServerActionPayload } from '@mose
 import { CONTENT_TRANSPORT_TOKEN, DevContentTransport } from '@mosetta/content';
 import type { IContentTransport } from '@mosetta/content';
 import {
-  conversationOf, conversationsOf, CONVERSATION_ID_RE, CONVERSATION_MAX, editedNotes, keepConversation, NOTES_MAX, readNotes, removeConversation, SiteMemory, writeNotes,
+  conversationOf, conversationsOf, CONVERSATION_ID_RE, CONVERSATION_MAX, editedNotes, keepConversation, NOTES_MAX, readNotes, removeConversation, SiteMemory, takeTask, writeNotes,
 } from './memoryLogic';
 import type { INotesEdit } from './memoryLogic';
 import {
   addJournalToken, editNotesToken, importMemoryToken, keepConversationToken, linkResourceToken, listConversationsToken, listResourcesToken,
-  readConversationToken, readJournalToken, readNotesToken, removeConversationToken, unlinkResourceToken, writeNotesToken,
+  readConversationToken, readJournalToken, readNotesToken, removeConversationToken, takeTaskToken, unlinkResourceToken, writeNotesToken,
 } from './memoryCommon';
 import type {
-  IConversationHead, IConversationState, IJournalEntry, IKeptConversation, IMemoryImport, INotes, IPersonRef, IResource,
+  IConversationHead, IConversationState, IJournalEntry, IKeptConversation, IMemoryImport, INotes, IPersonRef, IResource, IWaitingTask,
   TKept, TNotesEdited, TNotesWrite, TResourceLink, TResourcesChange,
 } from './memoryCommon';
 
@@ -366,6 +366,29 @@ class AddJournalAction extends ServerAction<{ source: IJournalEntry['source']; a
   }
 }
 
+@DiServerAction(takeTaskToken, { description: 'The task left on the site for the assistant of the person who asks, handed over — once' })
+class TakeTaskAction extends ServerAction<{}, { task: IWaitingTask | null }> {
+  constructor(
+    @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport,
+    @DiInject(CALLER_TOKEN) private readonly caller: ICaller | null,
+  ) {
+    super();
+  }
+
+  authorize(access: IServerActionAccess<{}>) {
+    // the person's own, in their own workbench: never a service's for them
+    return editorsOnly(access) && access.caller?.service === undefined;
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    return builder.object({});
+  }
+
+  async action(): Promise<{ task: IWaitingTask | null }> {
+    return { task: await takeTask(documentsOf(this.transport), asked(this.caller)) };
+  }
+}
+
 @DiServerAction(importMemoryToken, { description: 'What the site linked and its journal, carried in from where the platform kept them before — again changes nothing' })
 class ImportMemoryAction extends ServerAction<IMemoryImport, { resources: number; journal: number }> {
   constructor(
@@ -399,6 +422,6 @@ export default defineServerSide({
     ReadNotesAction, WriteNotesAction, ToolEditNotesAction,
     ListConversationsAction, ReadConversationAction, KeepConversationAction, RemoveConversationAction,
     ListResourcesAction, LinkResourceAction, UnlinkResourceAction,
-    ReadJournalAction, AddJournalAction, ImportMemoryAction,
+    ReadJournalAction, AddJournalAction, TakeTaskAction, ImportMemoryAction,
   ],
 });

@@ -8,6 +8,8 @@ import type { IBlueprintManifest } from '@mosetta/content/roots';
 import type { IEndpointEntry } from '@mosetta/content/endpoints';
 import type { IEndpointCall, IModuleDescription } from '@mosetta/server-action/core';
 import { compareVersions } from '@mosetta/content/versions';
+import { workbenchRolesOf } from '@mosetta/content/workbench';
+import type { TWorkbenchRoles } from '@mosetta/content/workbench';
 import { PatternRouter } from './Router';
 
 /** an address a request came to: its name, what it is, the route's parameters as filled */
@@ -129,14 +131,8 @@ export interface IOfferedService {
   readonly title: string;
   readonly description?: string;
   readonly grant: readonly string[];
-  /** the parts the palette plays in a workbench — the assistant's turn, dictation: `<tile>.<action>` */
-  readonly workbench?: { readonly assistant?: string; readonly transcribe?: string };
-}
-
-/** the parts a palette says it plays in a workbench: the known ones, named as strings — null: none */
-function workbenchOf(raw: Record<string, unknown> | undefined): { assistant?: string; transcribe?: string } | null {
-  const roles = Object.fromEntries((['assistant', 'transcribe'] as const).flatMap((role) => (typeof raw?.[role] === 'string' ? [[role, raw[role]]] : [])));
-  return Object.keys(roles).length ? roles : null;
+  /** the parts the palette plays in a workbench — the assistant's turn, dictation, its tools, the icon drawn: `<tile>.<action>` */
+  readonly workbench?: TWorkbenchRoles;
 }
 
 /**
@@ -159,7 +155,7 @@ export function servicesOffered(entities: readonly unknown[], holds: (id: string
       title: typeof e.title === 'string' ? e.title : ref.namespace,
       ...(typeof e.description === 'string' ? { description: e.description } : {}),
       grant: e.service.grant.filter((g): g is string => typeof g === 'string'),
-      ...(workbenchOf(e.workbench) ? { workbench: workbenchOf(e.workbench)! } : {}),
+      ...(workbenchRolesOf(e.workbench) ? { workbench: workbenchRolesOf(e.workbench)! } : {}),
     });
   }
   return [...newest.values()].sort((a, b) => a.brand.localeCompare(b.brand));

@@ -10,6 +10,7 @@ import '../content/workbenchScale.css';
 import './workbenchHome.css';
 import { basePathOf } from '../workbench/workbenchAddress';
 import { IProjectInfo, useProjectInfo } from '../workbench/projectInfo';
+import { roleRouteOf, useRolePalettes } from '../workbench/paletteRoles';
 import { ResourcesCard } from './resources';
 import { NotesCard } from './notes';
 import { ProjectIcon } from './projectIcon';
@@ -49,6 +50,8 @@ function HomeView({ project, base }: { project: IProjectInfo; base: string }) {
   const prefabList = prefabs.isSuccess() && prefabs.serverData.ok ? prefabs.serverData.pages : null;
   const live = listed?.filter((page) => page.meta.live != null && !page.meta.locked) ?? [];
   const drafts = listed?.reduce((sum, page) => sum + page.drafts.length, 0) ?? 0;
+  // the parts palettes play for the site: the assistant's room is offered where one is the assistant, an icon drawn where one draws
+  const palettes = useRolePalettes(project);
   const [frameLoaded, setFrameLoaded] = useState(false);
   // the site believes it is on a desktop screen (DESKTOP_WIDTH wide) and is scaled down into its
   // half of the page: a page honestly squeezed into half a screen looks like a phone's, which is
@@ -73,7 +76,8 @@ function HomeView({ project, base }: { project: IProjectInfo; base: string }) {
       <header className="workbench__home-head">
         <ProjectIcon name={projectNameOf(project.host)}
                      icon={project.icon}
-                     path={project.signedIn ? project.capabilities.icon ?? null : null} />
+                     path={project.signedIn ? project.capabilities.icon ?? null : null}
+                     draw={project.signedIn ? roleRouteOf(palettes, 'icon') : null} />
         <div>
           <h1 className="workbench__home-name">{projectNameOf(project.host)}</h1>
           <div className="workbench__home-addresses">
@@ -130,7 +134,7 @@ function HomeView({ project, base }: { project: IProjectInfo; base: string }) {
         <aside className="workbench__home-facts"
                data-test-id="workbench-home-facts">
           {/* the assistant's room: the way in for whoever would rather say what they want */}
-          {project.assistant && project.signedIn ? (
+          {roleRouteOf(palettes, 'assistant') && project.signedIn ? (
             <Link className="workbench__home-studio"
                   data-test-id="workbench-home-studio"
                   href={`${base}/assistant`}>

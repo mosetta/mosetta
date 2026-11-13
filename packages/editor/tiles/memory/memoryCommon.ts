@@ -1,8 +1,8 @@
 // A SITE'S MEMORY, as the editor's own server code keeps it (`memory.server.ts`) and the workbench,
 // the assistant and any program working on the site ask it: the site's notes — what it is and for
 // whom, what was decided; the conversations each person had with the assistant; what the site links
-// from outside (the repository its code came from, the site it moved from); and its journal — what
-// was changed and when. Notes and conversations are kept in the site's content, the resources and
+// from outside (the repository its code came from, the site it moved from); its journal — what
+// was changed and when; and a task left for the assistant by whoever made the site for a person. Notes and conversations are kept in the site's content, the resources and
 // the journal in its own database.
 import { ServerActionToken } from '@mosetta/server-action/core';
 
@@ -109,5 +109,16 @@ export const unlinkResourceToken = new ServerActionToken<{ id: string }, TResour
 
 export const readJournalToken = new ServerActionToken<{ limit?: number }, { entries: readonly IJournalEntry[] }>({ actionName: 'readJournal', serverModuleName: MEMORY, tags: ['journal'] });
 export const addJournalToken = new ServerActionToken<{ source: IJournalEntry['source']; action: string; summary: string }, { ok: boolean }>({ actionName: 'addJournal', serverModuleName: MEMORY, invalidates: ['journal'] });
+
+/** a task left for the workbench's assistant, as it is handed to the person it was left for */
+export interface IWaitingTask {
+  /** the assistant's first message */
+  readonly task: string;
+  /** the site being moved in, if there is one */
+  readonly from: string | null;
+}
+
+/** the task waiting for the person who asks, taken — once; `task: null` — nothing waits for them */
+export const takeTaskToken = new ServerActionToken<{}, { task: IWaitingTask | null }>({ actionName: 'takeTask', serverModuleName: MEMORY });
 
 export const importMemoryToken = new ServerActionToken<IMemoryImport, { resources: number; journal: number }>({ actionName: 'importMemory', serverModuleName: MEMORY, invalidates: ['resources', 'journal'] });

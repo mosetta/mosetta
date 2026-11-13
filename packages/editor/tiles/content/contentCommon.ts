@@ -14,6 +14,7 @@ import {
   ILoadedDraft,
   IPageDoc,
 } from '@mosetta/content';
+import type { TWorkbenchRoles } from '@mosetta/content/workbench';
 import { ServerActionToken } from '@mosetta/server-action/core';
 
 // Domain failures are structured results (not transport 5xx): the editor UI branches on `code`
@@ -161,8 +162,8 @@ export interface IPaletteRoles {
   /** the palette's brand */
   readonly palette: string;
   readonly version: string;
-  /** the parts and the actions that play them — the assistant's turn, dictation: `<tile>.<action>` */
-  readonly workbench: { readonly assistant?: string; readonly transcribe?: string };
+  /** the parts and the actions that play them — the assistant's turn, dictation, its tools, the icon drawn: `<tile>.<action>` */
+  readonly workbench: TWorkbenchRoles;
 }
 
 /** the palettes of the site's catalog that play a part in the workbench — what its shell asks before it offers the assistant */

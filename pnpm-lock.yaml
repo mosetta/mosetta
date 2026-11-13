@@ -87,6 +87,9 @@ importers:
       '@mosetta/tenancy':
         specifier: workspace:*
         version: link:../../packages/tenancy
+      ai:
+        specifier: 7.0.162
+        version: 7.0.162(zod@3.25.76)
       zod:
         specifier: ^3
         version: 3.25.76

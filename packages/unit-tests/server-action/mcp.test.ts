@@ -2,11 +2,11 @@
 // site's actions. What is pinned: the handshake, a list, a call, a refusal as the tool's error, a
 // notification, protocol errors; the site's tools named by the action's word, each name once, an
 // action that takes no object wrapped; a call is an ordinary fetch of the action with the
-// request's own key; an address may serve only some tools. Another server's tools (the host's): its
-// list and calls forwarded with the caller's key, a picture passed on, an unreachable one serving
-// none; servers joined — the first to name a tool serves it, a call asks no server after it.
+// request's own key; an address may serve only some tools. The tools one action serves (a palette's
+// own): its list and calls asked with the caller's key, a picture passed on, an unreachable one
+// serving none; servers joined — the first to name a tool serves it, a call asks no server after it.
 import { describe, expect, it } from 'vitest';
-import { joinedMcpServers, remoteMcpTools, resourceMetadataOf, serveMcp, signInFirst, siteActionTools, textResult, toolIdOf, toolsOfOffers } from '../../server-action/src/mcp/mcp';
+import { actionMcpTools, joinedMcpServers, resourceMetadataOf, serveMcp, signInFirst, siteActionTools, textResult, toolIdOf, toolsOfOffers } from '../../server-action/src/mcp/mcp';
 import type { IMcpServer, IOfferingModule } from '../../server-action/src/mcp/mcp';
 
 const CONTENT = '_ns_mosetta-editor_t_server_n_content_v_0_0_69';
@@ -91,37 +91,44 @@ describe('MCP over the site\'s actions', () => {
   });
 });
 
-describe('another server\'s tools, and servers joined', () => {
-  const asked: { method: string; authorization: string | null }[] = [];
+describe('the tools one action serves, and servers joined', () => {
+  const asked: { call: string | null; authorization: string | null }[] = [];
   const hostFetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
-    const body = JSON.parse(init?.body as string) as { method: string; params: { name?: string } };
-    asked.push({ method: body.method, authorization: new Headers(init?.headers).get('authorization') });
-    const reply = (result: unknown) => Promise.resolve(Response.json({ jsonrpc: '2.0', id: 1, result }));
-    if (body.method === 'initialize') return reply({ instructions: 'Host rules.' });
-    if (body.method === 'tools/list') {
-      return reply({ tools: [
-        { name: 'list_pages', description: 'the host\'s list', inputSchema: { type: 'object' } },
-        { name: 'look_at_page', description: 'a picture', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
-        { name: 'read_code', description: 'code', inputSchema: { type: 'object' } },
-      ] });
+    const body = JSON.parse(init?.body as string) as { call?: { name: string; args?: unknown } };
+    asked.push({ call: body.call?.name ?? null, authorization: new Headers(init?.headers).get('authorization') });
+    if (!body.call) {
+      return Promise.resolve(Response.json({
+        instructions: 'The palette\'s rules.',
+        tools: [
+          { name: 'list_pages', description: 'the palette\'s list', inputSchema: { type: 'object' } },
+          { name: 'look_at_page', description: 'a picture', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
+          { name: 'read_code', description: 'code', inputSchema: { type: 'object' } },
+          { name: 'nameless' },
+        ],
+      }));
     }
-    return reply({ content: [{ type: 'text', text: 'looked' }, { type: 'image', data: 'AAAA', mimeType: 'image/png' }] });
+    if (body.call.name === 'read_code') return Promise.resolve(Response.json({ error: { code: 'FORBIDDEN', message: 'the site gave no way to its code' } }, { status: 403 }));
+    return Promise.resolve(Response.json({ result: { content: [{ type: 'text', text: 'looked' }, { type: 'image', data: 'AAAA', mimeType: 'image/png' }] } }));
   }) as typeof fetch;
-  const host = (only: ReadonlySet<string> | null = null) => remoteMcpTools('https://shop.example/__mosetta__/tools', { name: 'host', authorization: 'Bearer msa_key', only, fetch: hostFetch });
+  const host = (only: ReadonlySet<string> | null = null) => actionMcpTools('https://shop.example/api/server-action/_ns_assistant_t_server_n_assistant_v_0_0_6/tools', { name: 'assistant', authorization: 'Bearer msa_key', only, fetch: hostFetch });
 
-  it('lists and calls the other server\'s tools with the caller\'s key; a picture comes through', async () => {
+  it('lists and calls the action\'s tools with the caller\'s key; a picture comes through; a refusal is the tool\'s answer', async () => {
     asked.length = 0;
-    expect((await host().tools()).map((t) => t.name)).toEqual(['list_pages', 'look_at_page', 'read_code']);
+    expect((await host().tools()).map((t) => t.name), 'what is no tool is not listed').toEqual(['list_pages', 'look_at_page', 'read_code']);
     expect(await host(new Set(['look_at_page'])).tools()).toHaveLength(1);
     const looked = await host().call('look_at_page', { name: 'home' });
     expect(looked.content[1]).toEqual({ type: 'image', data: 'AAAA', mimeType: 'image/png' });
+    expect(await host().call('read_code', {})).toEqual({ content: [{ type: 'text', text: 'read_code: the site gave no way to its code' }], isError: true });
     expect(asked.every((a) => a.authorization === 'Bearer msa_key')).toBe(true);
+    expect(asked.map((a) => a.call)).toEqual([null, null, 'look_at_page', 'read_code']);
     const instructions = host().instructions;
-    expect(typeof instructions === 'function' ? await instructions() : instructions).toBe('Host rules.');
+    expect(typeof instructions === 'function' ? await instructions() : instructions).toBe('The palette\'s rules.');
+    const none = host(new Set(['nothing'])).instructions;
+    expect(typeof none === 'function' ? await none() : none, 'an action that serves no tool here tells nothing').toBeUndefined();
   });
 
-  it('a server that cannot be reached serves no tools', async () => {
-    const down = remoteMcpTools('https://shop.example/__mosetta__/tools', { name: 'host', fetch: (() => Promise.resolve(new Response(null, { status: 401 }))) });
+  it('an action that cannot be reached serves no tools', async () => {
+    const down = actionMcpTools('https://shop.example/api/server-action/x/tools', { name: 'assistant', fetch: (() => Promise.resolve(new Response(null, { status: 401 }))) });
     expect(await down.tools()).toEqual([]);
   });
 
@@ -147,11 +154,11 @@ describe('another server\'s tools, and servers joined', () => {
     expect((await joined.tools()).map((t) => [t.name, t.description])).toEqual([['list_pages', 'the palette\'s list'], ['look_at_page', 'a picture'], ['read_code', 'code']]);
     hostListed = 0;
     await joined.call('list_pages', {});
-    expect(hostListed, 'the palette\'s tool: the host is not asked').toBe(0);
+    expect(hostListed, 'the site\'s own tool: the other server is not asked').toBe(0);
     await joined.call('look_at_page', {});
     expect(calls).toEqual(['site:list_pages', 'host:look_at_page']);
     const said = joined.instructions;
-    expect(typeof said === 'function' ? await said() : said).toBe('Host rules.\n\nAbout the shop.');
+    expect(typeof said === 'function' ? await said() : said).toBe('The palette\'s rules.\n\nAbout the shop.');
 
     const request = new Request('https://shop.example/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'look_at_page', arguments: {} } }) });
     const answered = await (await serveMcp(request, joined)).json();

@@ -24,10 +24,6 @@ export interface IProjectInfo {
   readonly disabledDistributions: readonly string[];
   /** what the host keeps for the editor, by name → where it answers; nothing declared — nothing offered */
   readonly capabilities: THostCapabilities;
-  /** the host's assistant is there for this site */
-  readonly assistant: boolean;
-  /** the host writes dictation out */
-  readonly transcription: boolean;
   /** the description came from the platform (false: made up from the address bar) */
   readonly described: boolean;
   /** the project's icon (an image address), null — none: its mosaic stands in */
@@ -58,8 +54,6 @@ const fromLocation = (): IProjectInfo => ({
   platformOrigin: null,
   disabledDistributions: [],
   capabilities: {},
-  assistant: false,
-  transcription: false,
   described: false,
   icon: null,
 });
@@ -80,8 +74,6 @@ function describedHost(): Promise<IProjectInfo | null> {
         platformOrigin: typeof body.platformOrigin === 'string' ? body.platformOrigin : null,
         disabledDistributions: Array.isArray(body.disabledDistributions) ? body.disabledDistributions.filter((n): n is string => typeof n === 'string') : [],
         capabilities,
-        assistant: Boolean(capabilities.assistant),
-        transcription: Boolean(capabilities.transcribe),
         described: true,
         icon: typeof body.icon === 'string' ? body.icon : null,
       };

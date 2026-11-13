@@ -5,8 +5,8 @@
   "name": "mosetta-platform",
   "main": "../../packages/cloudflare/src/platformWorker.ts",
   "compatibility_date": "2026-09-15",
-  // enable_request_signal: a request's signal aborts when its client goes away — the assistant's
-  // turn stops then, instead of going on unseen
+  // enable_request_signal: a request's signal aborts when its client goes away — a call sent on to
+  // a service's publisher (an assistant's turn) stops then, instead of going on unseen
   "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
   "routes": [
     { "pattern": "*.mosetta.app/*", "zone_name": "mosetta.app" },
@@ -20,10 +20,6 @@
   ],
   "ai": {
     "binding": "AI"
-  },
-  // Browser Rendering: the workbench's assistant photographs pages (its look_at_page tool)
-  "browser": {
-    "binding": "BROWSER"
   },
   // how often one address may call one module of a site as a visitor (a public action is open to
   // anybody, spam included): a Durable Object per site, module and address counts exactly — the
@@ -53,8 +49,8 @@
       "migrations_dir": "../../packages/tenancy/migrations"
     }
   ],
-  // the platform's API: the workbench's assistant writes a site's own blocks through it (its palette's
-  // sources, checks and releases), as the person, with a token made for the turn
+  // the platform's API: a site's own code reaches it through here, and a service a site granted its
+  // code (the assistant) gets a key there for one call — to that site's palette alone
   "services": [
     { "binding": "API", "service": "mosetta-api", "entrypoint": "FromPlatform" }
   ],
@@ -102,9 +98,6 @@
       ],
       "ai": {
         "binding": "AI"
-      },
-      "browser": {
-        "binding": "BROWSER"
       },
       "durable_objects": {
         "bindings": [

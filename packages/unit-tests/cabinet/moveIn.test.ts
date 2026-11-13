@@ -54,7 +54,10 @@ describe('moving a site in, as the cabinet\'s own code', () => {
     if (!made.ok) throw new Error(made.message);
     expect(made).toMatchObject({ host: 'acme.mosetta.app', workbench: 'https://acme.mosetta.app/workbench?onboarding=1', onboarding: true });
     const prefix = (await registry.byId(made.id))!.storage.prefix;
-    expect(JSON.parse(objects.get(`${prefix}onboarding.json`)!)).toMatchObject({ from: 'https://acme.com/', about: 'A shop', by: 'Octocat' });
+    expect(JSON.parse(objects.get(`${prefix}task.json`)!), 'the task made of their word, for them alone').toMatchObject({
+      by: 'Octocat', from: 'https://acme.com/', task: expect.stringMatching(/I am moving my site to mosetta[\s\S]*In my own words: A shop/) as string,
+    });
+    expect(objects.has(`${prefix}onboarding.json`), 'nothing else waits there').toBe(false);
     expect(JSON.parse(objects.get(`${prefix}notes.json`)!), 'its first notes').toMatchObject({ rev: 1, by: 'Octocat', text: expect.stringContaining('Moved in from https://acme.com/') as string });
     expect(objects.get(`${prefix}pages/home/page.json`), 'the template\'s content copied in').toBe('{"live":1}');
     expect(await moveIn(world, owner, 'acme', { from: 'acme.com' }), 'the address is taken').toMatchObject({ ok: false, code: 'SUBDOMAIN_TAKEN' });
@@ -77,7 +80,8 @@ describe('moving a site in, as the cabinet\'s own code', () => {
     if (!other.ok) throw new Error(other.message);
     expect((await seedOf(other.id)).map((r) => r.id), 'not the person\'s installation: not linked').toEqual(['web:https://other.com/']);
     const prefix = (await registry.byId(other.id))!.storage.prefix;
-    expect(JSON.parse(objects.get(`${prefix}onboarding.json`)!).repository, 'and dropped from the task').toBeNull();
+    expect(JSON.parse(objects.get(`${prefix}task.json`)!).task, 'and dropped from the task').not.toContain('mallory/secret');
+    expect(JSON.parse(objects.get(`${(await registry.byId(acme.id))!.storage.prefix}task.json`)!).task, 'the person\'s own is read first').toContain('the repository Octocat/acme-site');
   });
 
   it('its icon starts from the old site\'s favicon and colours — and a failing icon never stops the site', async () => {

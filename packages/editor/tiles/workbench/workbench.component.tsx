@@ -9,6 +9,7 @@
 import { defineComponentSide, Link, markInternalTile } from '@mosetta/react';
 import { ProvideDiScope, useChildEntries, useChildren, useDi, useDiOptional, useDiScope, useIsPreviewMode, useRoute } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
+import { useServerActionCall } from '@mosetta/react/server-action';
 import { BlockScope, DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { Mosaic } from '@mosetta/ui';
 import type { ContentKind } from '@mosetta/content';
@@ -21,8 +22,9 @@ import { IRecentEntry, readRecent, subscribeRecent } from './recent';
 import { IProjectInfo, useProjectInfo } from './projectInfo';
 import { EDITOR_TOOLS_TOKEN, toolNodesOf } from '../canvas/canvasTools';
 import { AssistantPanel } from './assistant';
-import { roleRouteOf, useHeldRolePalettes, useTakenServices } from './paletteRoles';
+import { roleRouteOf, useRolePalettes } from './paletteRoles';
 import { ONBOARDING_PARAM, readOnboarding, takeOnboarding, withoutOnboardingParam, writeOnboarding } from './onboarding';
+import { takeTaskToken } from '../memory/memoryCommon';
 
 const BackIcon = (
   <svg viewBox="0 0 16 16"
@@ -514,14 +516,14 @@ function Shell() {
   // the steps line kept for this tab until it is put away
   const [starter, setStarter] = useState<string | null>(null);
   const [onboarding, setOnboarding] = useState(readOnboarding);
+  const takeTask = useServerActionCall(takeTaskToken);
   useEffect(() => {
     // taken at most once, whatever runs this twice: the task is gone from the site once taken
-    const taking = project.capabilities.onboarding;
-    if (!project.described || !project.assistant || !taking || !new URLSearchParams(window.location.search).has(ONBOARDING_PARAM)) return;
+    if (!project.described || !project.signedIn || !new URLSearchParams(window.location.search).has(ONBOARDING_PARAM)) return;
     window.history.replaceState(window.history.state, '', withoutOnboardingParam(window.location.href));
-    void takeOnboarding(taking).then((taken) => {
+    void takeOnboarding(() => takeTask({})).then((taken) => {
       if (!taken) return;
-      const line = { from: taken.from, model: taken.model };
+      const line = { from: taken.from };
       writeOnboarding(line);
       setOnboarding(line);
       setAssistantOpen(true);
@@ -530,7 +532,7 @@ function Shell() {
       // the site is built in the assistant's room: its work shows beside the conversation
       goTo({ view: 'studio' });
     });
-  }, [project.described, project.assistant, project.capabilities.onboarding, goTo]);
+  }, [project.described, project.signedIn, takeTask, goTo]);
   const expandAssistant = useCallback((): void => goTo({ view: 'studio' }), [goTo]);
   const dismissOnboarding = useCallback((): void => {
     writeOnboarding(null);
@@ -540,18 +542,14 @@ function Shell() {
   const domainHref = project.platformOrigin && site ? `${project.platformOrigin}/sites/${encodeURIComponent(site)}/domain` : null;
   // ⌘J / Ctrl+J opens and closes it wherever the focus is
   // the assistant and dictation are parts palettes play (each says so itself): a palette whose
-  // server runs at another site first, then the host's own while it has one, then a palette the
-  // site holds as code
-  const services = useTakenServices(project.capabilities.services ?? null);
-  const held = useHeldRolePalettes(project.disabledDistributions, services);
-  // where the host answers for the assistant and what it uses — only what it declares
-  const { transcribe } = project.capabilities;
-  const assistantPath = roleRouteOf(services, 'assistant') ?? project.capabilities.assistant ?? roleRouteOf(held, 'assistant');
-  const transcribeAction = roleRouteOf(services, 'transcribe') ?? (transcribe ? null : roleRouteOf(held, 'transcribe'));
+  // server runs at another site first, then a palette the site holds as code — never the host
+  const palettes = useRolePalettes(project);
+  const assistantPath = roleRouteOf(palettes, 'assistant');
+  const transcribeAction = roleRouteOf(palettes, 'transcribe');
   const hasAssistant = Boolean(assistantPath);
   // the person's conversations are the editor's own memory module's (kept in the site's content)
-  const assistantHost = useMemo(() => (assistantPath ? { assistant: assistantPath, conversations: true, transcribe: transcribe ?? null, transcribeAction } : null),
-    [assistantPath, transcribe, transcribeAction]);
+  const assistantHost = useMemo(() => (assistantPath ? { assistant: assistantPath, conversations: true, transcribeAction } : null),
+    [assistantPath, transcribeAction]);
   useEffect(() => {
     if (!hasAssistant) return undefined;
     const onKey = (e: KeyboardEvent): void => {

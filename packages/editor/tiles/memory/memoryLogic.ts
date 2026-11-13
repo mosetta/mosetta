@@ -4,7 +4,7 @@
 // `conversations/<person>/…`, and the rows of what the site links and of its journal.
 import type { IMigration } from '@mosetta/server-action/server';
 import type {
-  IConversationHead, IConversationState, IJournalEntry, IKeptConversation, IMemoryImport, INotes, IPersonRef, IResource,
+  IConversationHead, IConversationState, IJournalEntry, IKeptConversation, IMemoryImport, INotes, IPersonRef, IResource, IWaitingTask,
   TKept, TNotesWrite, TResourceLink, TResourcesChange,
 } from './memoryCommon';
 
@@ -53,6 +53,29 @@ export async function writeNotes(documents: IMemoryDocuments, text: string, by: 
     return { ok: false, code: 'NOT_WRITTEN', message: 'the notes could not be written — try again', notes: held };
   }
   return { ok: true, notes };
+}
+
+// ---- a task left for the assistant ----
+
+/**
+ * Where a task waits for the workbench's assistant: left in the site's content by whoever made the
+ * site for a person (the cabinet, moving a site in — the person's own words made a task of), handed
+ * to that person's workbench once.
+ */
+export const TASK_KEY = 'task.json';
+
+/**
+ * The task waiting for this person, taken: it is gone from the site, so it is handed over once.
+ * Only the person it was left for takes it — a link can set no site's assistant to work. Null:
+ * nothing waits for them.
+ */
+export async function takeTask(documents: IMemoryDocuments, person: IPersonRef): Promise<IWaitingTask | null> {
+  const held = await documents.read(TASK_KEY).catch(() => null) as { by?: unknown; task?: unknown; from?: unknown } | null;
+  if (typeof held?.by !== 'string' || typeof held.task !== 'string' || !held.task.trim()) return null;
+  if (held.by.toLowerCase() !== person.login.toLowerCase()) return null;
+  // a task that cannot be taken off the site is not handed over: it would be handed over again
+  await documents.delete(TASK_KEY);
+  return { task: held.task, from: typeof held.from === 'string' ? held.from : null };
 }
 
 /** what an assistant asks of the notes: exact replacements, a line or more added, or the whole new text by the revision read */

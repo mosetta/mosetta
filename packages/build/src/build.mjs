@@ -563,8 +563,8 @@ export function sourceLinkOf(repository) {
 const SERVICE_GRANT_RE = /^(?:@(?:previews|media|code|icon|repositories)|[a-z][a-z0-9-]{0,62}(?:\/[a-z][A-Za-z0-9]{0,63})?)$/;
 /** an action of the palette named for a workbench: `<tile>.<action>` */
 const WORKBENCH_ACTION_RE = /^[a-z][A-Za-z0-9]{0,63}\.[A-Za-z][A-Za-z0-9_]{0,63}$/;
-/** the parts a palette may play in a workbench */
-const WORKBENCH_ROLES = ['assistant', 'transcribe'];
+/** the parts a palette may play in a workbench (@mosetta/content/workbench) */
+const WORKBENCH_ROLES = ['assistant', 'transcribe', 'tools', 'icon'];
 
 /**
  * A distribution's offer of itself as a service (mosetta.json `service: { grant: [...] }`): what it
@@ -584,13 +584,13 @@ export function serviceOf(raw) {
 
 /**
  * The parts a palette plays in the workbench of a site it is connected to (mosetta.json
- * `workbench: { assistant, transcribe }`): the assistant's turn, dictation — each an action of its
- * own, `<tile>.<action>`. The palette's own, whichever way a site connects it — as code or as a
+ * `workbench: { assistant, transcribe, tools, icon }`): the assistant's turn, dictation, its own tools
+ * for the site's connector, the site's icon drawn — each an action of its own, `<tile>.<action>`. The palette's own, whichever way a site connects it — as code or as a
  * service. A part named wrong stops the build: a palette that meant one must not ship without it.
  */
 export function workbenchOf(raw) {
   if (raw === undefined) return null;
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('mosetta.json: workbench names the parts the palette plays in a workbench: { "assistant": "<tile>.<action>", "transcribe": "<tile>.<action>" }');
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`mosetta.json: workbench names the parts the palette plays in a workbench, each \`<tile>.<action>\`: ${WORKBENCH_ROLES.join(', ')}`);
   const unknown = Object.keys(raw).find((role) => !WORKBENCH_ROLES.includes(role));
   if (unknown !== undefined) throw new Error(`mosetta.json: workbench.${unknown} is no part of a workbench — the parts are ${WORKBENCH_ROLES.join(', ')}`);
   const workbench = {};

@@ -1,7 +1,7 @@
 // MOVING A SITE IN, as the workbench sees it: a site the cabinet just made to move another one in
-// opens with `?onboarding` in its address. The workbench takes the task waiting for it — once; the
-// platform's Worker keeps it in the site's own content for the person who started it — and sets
-// the assistant to it. A line of steps over the conversation follows the assistant's work: reading
+// opens with `?onboarding` in its address. The workbench takes the task waiting for it — once; it
+// was left in the site's own content for the person who started it, and the site's memory (the
+// editor's own module) hands it over — and sets the assistant to it. A line of steps over the conversation follows the assistant's work: reading
 // the old site, building the home page, checking the look, then the person's turn. The line stays
 // for this tab of this site until the person puts it away; the task itself is sent only once.
 import type { TChatItem } from './assistantChat';
@@ -13,19 +13,13 @@ export interface IOnboardingTask {
   readonly task: string;
   /** the site being moved in, if there is one */
   readonly from: string | null;
-  /** the model the platform builds it with */
-  readonly model: string | null;
 }
 
-/** the task waiting for this person on this site, taken where the host keeps it; null — nothing waits (or it was taken) */
-export async function takeOnboarding(path: string, fetchImpl: typeof fetch = fetch): Promise<IOnboardingTask | null> {
+/** the task waiting for this person on this site, taken from the site's memory; null — nothing waits (or it was taken) */
+export async function takeOnboarding(take: () => Promise<{ task: IOnboardingTask | null }>): Promise<IOnboardingTask | null> {
   try {
-    const res = await fetchImpl(path, { method: 'POST', headers: { accept: 'application/json' } });
-    if (!res.ok) return null;
-    const body = (await res.json()) as { task?: unknown; from?: unknown; model?: unknown };
-    return typeof body.task === 'string' && body.task
-      ? { task: body.task, from: typeof body.from === 'string' ? body.from : null, model: typeof body.model === 'string' ? body.model : null }
-      : null;
+    const { task } = await take();
+    return task && typeof task.task === 'string' && task.task ? { task: task.task, from: typeof task.from === 'string' ? task.from : null } : null;
   } catch {
     return null;
   }
@@ -34,18 +28,18 @@ export async function takeOnboarding(path: string, fetchImpl: typeof fetch = fet
 /** the steps line, kept for this tab of this site: where the site comes from */
 const storageKey = (): string => `mosetta-onboarding:${window.location.host}`;
 
-export function readOnboarding(): { from: string | null; model: string | null } | null {
+export function readOnboarding(): { from: string | null } | null {
   try {
     const raw = window.sessionStorage.getItem(storageKey());
     if (!raw) return null;
-    const held = JSON.parse(raw) as { from?: unknown; model?: unknown };
-    return { from: typeof held.from === 'string' ? held.from : null, model: typeof held.model === 'string' ? held.model : null };
+    const held = JSON.parse(raw) as { from?: unknown };
+    return { from: typeof held.from === 'string' ? held.from : null };
   } catch {
     return null;
   }
 }
 
-export function writeOnboarding(value: { from: string | null; model: string | null } | null): void {
+export function writeOnboarding(value: { from: string | null } | null): void {
   try {
     if (value) window.sessionStorage.setItem(storageKey(), JSON.stringify(value));
     else window.sessionStorage.removeItem(storageKey());

@@ -18,6 +18,8 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useRouter } from '@mosetta/react';
 import type { IDescribedAction } from '@mosetta/server-action/core';
+import { WORKBENCH_ROLES } from '@mosetta/content/workbench';
+import type { TWorkbenchRole, TWorkbenchRoles } from '@mosetta/content/workbench';
 import { basePathOf, pathOfView } from '../workbench/workbenchAddress';
 import { useHostDescription } from '../workbench/projectInfo';
 import { moduleParts } from './apiView';
@@ -26,10 +28,7 @@ import './workbenchPage.css';
 // ---- what the host and the site say ----
 
 /** the parts a palette plays in a workbench */
-interface IRoles {
-  readonly assistant?: string;
-  readonly transcribe?: string;
-}
+type IRoles = TWorkbenchRoles;
 
 /** a palette whose server runs at its publisher, as the host lists it for the editors (never its key) */
 interface ITaken {
@@ -235,12 +234,22 @@ const DOORS: Record<string, { readonly title: string; readonly about: string }> 
 };
 
 /** the parts a palette plays in the workbench, as the consent says them */
-const ROLE_WORDS: Record<keyof IRoles, string> = {
+const ROLE_WORDS: Record<TWorkbenchRole, string> = {
   assistant: 'The workbench\'s assistant: the chat and the assistant\'s room talk to it',
   transcribe: 'Dictation: what you say into the workbench\'s fields is written out by it',
+  tools: 'Tools for assistants: a program you let into the site (its connector) works with the palette\'s own tools too',
+  icon: 'The site\'s icon: it draws one from the site\'s name and notes when you ask',
 };
 
-const rolesOf = (roles: IRoles | undefined): (keyof IRoles)[] => (Object.keys(ROLE_WORDS) as (keyof IRoles)[]).filter((role) => roles?.[role]);
+/** a part, in a chip's few words */
+const ROLE_CHIPS: Record<TWorkbenchRole, string> = {
+  assistant: 'The workbench\'s assistant',
+  transcribe: 'Dictation',
+  tools: 'Tools for assistants',
+  icon: 'Draws the icon',
+};
+
+const rolesOf = (roles: IRoles | undefined): TWorkbenchRole[] => WORKBENCH_ROLES.filter((role) => roles?.[role]);
 
 const permissions = (n: number): string => `${n} ${n === 1 ? 'permission' : 'permissions'}`;
 
@@ -313,7 +322,7 @@ function RoleChips({ roles }: { roles: IRoles | undefined }) {
     <span className="wb-card__chips">
       {shown.map((role) => <span key={role}
                                  className="wb-chip wb-chip--role"
-                                 title={ROLE_WORDS[role]}>{role === 'assistant' ? 'The workbench\'s assistant' : 'Dictation'}</span>)}
+                                 title={ROLE_WORDS[role]}>{ROLE_CHIPS[role]}</span>)}
     </span>
   ) : null;
 }

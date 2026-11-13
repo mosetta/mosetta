@@ -19,7 +19,7 @@ import type { IConversationHead } from '../memory/memoryCommon';
 import { useDiOptional, useRoute } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Composer, transcribeAt } from '@mosetta/ui';
+import { Composer } from '@mosetta/ui';
 import { transcribeByAction } from './paletteRoles';
 import type { IComposerHandle } from '@mosetta/ui';
 import '@mosetta/ui/composer.css';
@@ -302,15 +302,13 @@ const StopIcon = (
 /** where the island floats: at the bottom over Home and the lists, over the tree in the editor — or the whole room of its own, beside its stage */
 export type TAssistantPlacement = 'bottom' | 'tree' | 'studio';
 
-/** where the host answers for what the panel uses (its declared capabilities) */
+/** where the panel's parts are played: each a palette's action, at this site's own address (paletteRoles.ts) */
 export interface IAssistantHost {
-  /** the assistant itself */
+  /** the assistant itself: a turn of the conversation */
   readonly assistant: string;
   /** the person's conversations are kept (the editor's own memory module); false — in the tab only, no history */
   readonly conversations: boolean;
-  /** where dictation is written out (any language, no switch); null — the browser recognizes it */
-  readonly transcribe: string | null;
-  /** a palette's action that writes dictation out — used before the host's; null/absent — none */
+  /** the action that writes dictation out (any language, no switch); null/absent — the browser recognizes it */
   readonly transcribeAction?: string | null;
 }
 
@@ -333,8 +331,6 @@ export interface IAssistantPanelProps {
 export interface IOnboardingLine {
   /** the site being moved in, if there is one */
   readonly from: string | null;
-  /** the model the platform builds it with — the platform's choice, never shown or picked */
-  readonly model: string | null;
   /** where the person points their own domain here — the cabinet's settings of this site */
   readonly domainHref: string | null;
   readonly onDismiss: () => void;
@@ -438,8 +434,8 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
   const abort = useRef<AbortController | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const composer = useRef<IComposerHandle>(null);
-  // speech written out by the host, where it declares the service; else the browser's own recognition
-  const transcribe = useMemo(() => (host.transcribeAction ? transcribeByAction(host.transcribeAction) : host.transcribe ? transcribeAt(host.transcribe) : null), [host.transcribe, host.transcribeAction]);
+  // speech written out by a palette that plays the part; else the browser's own recognition
+  const transcribe = useMemo(() => (host.transcribeAction ? transcribeByAction(host.transcribeAction) : null), [host.transcribeAction]);
   useEffect(() => writeChat(chat), [chat]);
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight });
@@ -571,8 +567,8 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
         // while a site is being moved in, its turns ask to count against what moving it may spend —
-        // the platform decides (the build's model, more steps) by the site's own record
-        // the platform picks the model: it starts small and hands a hard task to a stronger one
+        // the assistant decides (the build's model, more steps) by what it keeps for this site;
+        // it picks the model: it starts small and hands a hard task to a stronger one
         body: JSON.stringify({ history: chat.history, input: { text: message, context: contextNow(), ...(onboarding ? { onboarding: true } : {}) } }),
         signal: controller.signal,
       });

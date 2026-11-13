@@ -4,10 +4,10 @@
 import { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  conversationOf, conversationsOf, CONVERSATIONS_KEPT, editedNotes, keepConversation, NOTES_MAX, readNotes, removeConversation, RESOURCES_SEED_KEY, SiteMemory, writeNotes,
+  conversationOf, conversationsOf, CONVERSATIONS_KEPT, editedNotes, keepConversation, NOTES_MAX, readNotes, removeConversation, RESOURCES_SEED_KEY, SiteMemory, takeTask, TASK_KEY, writeNotes,
 } from '../../editor/tiles/memory/memoryLogic';
 import type { IMemoryDatabase, IMemoryDocuments } from '../../editor/tiles/memory/memoryLogic';
-import { RESOURCES_SEED_KEY as CABINET_SEED_KEY } from '../../../apps/cabinet/tiles/start/moveInLogic';
+import { RESOURCES_SEED_KEY as CABINET_SEED_KEY, TASK_KEY as CABINET_TASK_KEY } from '../../../apps/cabinet/tiles/start/moveInLogic';
 
 const owner = { via: 'github', login: 'Octocat' };
 const helper = { via: 'github', login: 'helper' };
@@ -123,6 +123,26 @@ describe('what a site links, and its journal — its own database', () => {
     expect((await memory.resources(owner)).map((r) => r.id)).toEqual(['web:https://acme.com/']);
     expect(held.has(RESOURCES_SEED_KEY), 'taken in, gone').toBe(false);
     expect((await memory.resources(owner)).length).toBe(1);
+  });
+
+  it('a task left for the assistant is handed to the person it was left for, once — under the name the cabinet writes it', async () => {
+    expect(CABINET_TASK_KEY).toBe(TASK_KEY);
+    const { port, held } = documents();
+    expect(await takeTask(port, owner), 'nothing waits').toBeNull();
+    held.set(TASK_KEY, { by: 'octocat', task: 'I am moving my site to mosetta…', from: 'https://acme.com/', at: '2026-11-10T09:00:00.000Z' });
+    expect(await takeTask(port, helper), 'not theirs').toBeNull();
+    expect(held.has(TASK_KEY), 'it waits on').toBe(true);
+    expect(await takeTask(port, owner)).toEqual({ task: 'I am moving my site to mosetta…', from: 'https://acme.com/' });
+    expect(held.has(TASK_KEY), 'taken, gone').toBe(false);
+    expect(await takeTask(port, owner), 'once').toBeNull();
+    held.set(TASK_KEY, { by: 'Octocat', task: 'A new site', from: null });
+    expect(await takeTask(port, owner)).toEqual({ task: 'A new site', from: null });
+    held.set(TASK_KEY, { by: 'Octocat', task: '  ' });
+    expect(await takeTask(port, owner), 'no words — no task').toBeNull();
+    // a task that cannot be taken off the site is not handed over
+    held.set(TASK_KEY, { by: 'Octocat', task: 'A new site' });
+    await expect(takeTask({ ...port, delete: () => Promise.reject(new Error('the store is away')) }, owner)).rejects.toThrow(/away/);
+    expect(held.has(TASK_KEY)).toBe(true);
   });
 
   it('the journal: written as the person, read newest first; carried in twice changes nothing', async () => {

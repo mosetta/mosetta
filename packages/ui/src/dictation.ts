@@ -1,6 +1,6 @@
-// DICTATION into a text. Where the host writes speech out (`transcribe` — a speech recognition model
-// that hears the language by itself), the browser records what the person says and hands it over
-// whole when they stop — the words come a moment later, any language, no switch. Elsewhere the
+// DICTATION into a text. Where something writes speech out (`transcribe` — a speech recognition model
+// that hears the language by itself, behind an action or an address), the browser records what the
+// person says and hands it over whole when they stop — the words come a moment later, any language, no switch. Elsewhere the
 // browser's own speech recognition (the Web Speech API) turns speech into text as it is said — on
 // the device where the browser has the language (Chrome's `processLocally`; a language it can fetch
 // is fetched in the background for the next time), through the browser's own service otherwise; its
@@ -360,7 +360,7 @@ function useRecordedDictation(onText: (text: string) => void, currentText: () =>
 
 /**
  * Dictation that writes into a text: `onText` gets the text with what was said added, `currentText`
- * reads it as it is. `transcribe` — how the host writes speech out; null — the browser does.
+ * reads it as it is. `transcribe` — what writes speech out; null — the browser does.
  */
 export function useDictation(onText: (text: string) => void, currentText: () => string, transcribe: TTranscribe | null, words: IDictationWords = DICTATION_WORDS): IDictation {
   const speech = useSpeechDictation(onText, currentText, words);
@@ -368,7 +368,7 @@ export function useDictation(onText: (text: string) => void, currentText: () => 
   return recorded.supported ? recorded : speech;
 }
 
-/** a host's speech service at an address (`/__mosetta__/transcribe`): the recording posted, its words back */
+/** a speech service at an address: the recording posted as it is, its words back (`{text}`) */
 export function transcribeAt(path: string, fetchImpl: typeof fetch = fetch): TTranscribe {
   return async (audio) => {
     const res = await fetchImpl(path, { method: 'POST', headers: { 'content-type': audio.type || 'audio/webm' }, body: audio });
