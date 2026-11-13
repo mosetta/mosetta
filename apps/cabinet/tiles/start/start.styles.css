@@ -392,6 +392,12 @@
   grid-template-columns: minmax(0, 640px) minmax(0, 1fr);
 }
 
+/* with the plan's pages under it, what was found stays in its row: held at the top of the window
+   it would slide over them */
+.iv[data-stage="plan"] .iv-found {
+  position: static;
+}
+
 .iv-plan-pages {
   grid-column: 1 / -1;
   min-width: 0;
