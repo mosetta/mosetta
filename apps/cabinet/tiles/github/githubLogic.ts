@@ -6,7 +6,7 @@
 // taken back only by the same person, so nobody's GitHub ends up under somebody else's account.
 import { authorizePage, backOf, GithubError, installationRepositories, installPage, userInstallations, userToken } from '@mosetta/cloudflare/github';
 import { signSession, verifySession } from '@mosetta/cloudflare/session';
-import type { IGithubInstallations, IUserRef } from '@mosetta/tenancy';
+import type { IGithubInstallations, IPerson } from '@mosetta/tenancy';
 import type { IGithubDone, IGithubGo, IGithubStatus, IRepository, TGithubTo } from './githubCommon';
 
 /** how long a step may take at GitHub */
@@ -40,7 +40,7 @@ const NO_GITHUB: TGithubTo = { ok: false, code: 'NO_GITHUB', message: 'this plat
 
 const withWord = (back: string, word: string): string => `${back}${back.includes('?') ? '&' : '?'}github=${word}`;
 
-export async function githubStatus(world: IGithubWorld, person: IUserRef): Promise<IGithubStatus> {
+export async function githubStatus(world: IGithubWorld, person: IPerson): Promise<IGithubStatus> {
   return {
     configured: Boolean(world.setup),
     installations: (await world.installations.list(person)).length,
@@ -49,7 +49,7 @@ export async function githubStatus(world: IGithubWorld, person: IUserRef): Promi
 }
 
 /** the repositories the person's installations let the app read — at most ten installations asked */
-export async function githubRepositories(world: IGithubWorld, person: IUserRef): Promise<IRepository[]> {
+export async function githubRepositories(world: IGithubWorld, person: IPerson): Promise<IRepository[]> {
   const { setup } = world;
   if (!setup) return [];
   const own = (await world.installations.list(person)).slice(0, 10);
@@ -59,28 +59,28 @@ export async function githubRepositories(world: IGithubWorld, person: IUserRef):
 }
 
 /** off to GitHub: its authorize page, or — adding repositories — its install page; the signed state rides along */
-export async function githubGo(world: IGithubWorld, person: IUserRef, go: IGithubGo): Promise<TGithubTo> {
+export async function githubGo(world: IGithubWorld, person: IPerson, go: IGithubGo): Promise<TGithubTo> {
   const { setup } = world;
   if (!setup) return NO_GITHUB;
   const now = world.now?.() ?? new Date();
-  const stateFor = (back: string) => signSession({ via: person.via, login: person.login, name: back }, setup.stateSecret, now, STATE_TTL_SECONDS);
+  const stateFor = (back: string) => signSession({ sub: person.id, via: person.via, login: person.login, name: back }, setup.stateSecret, now, STATE_TTL_SECONDS);
   if (go.step === 'add') {
     // GitHub keeps the state and hands it to the setup step after
     return { ok: true, to: `${installPage(setup.slug)}?state=${encodeURIComponent(await stateFor(backOf(go.back, world.projectsDomain)))}` };
   }
   // back from GitHub's own pages: where the state that went there says, when it is this person's
   const carried = go.step === 'setup' ? await verifySession(go.state, setup.stateSecret, now) : null;
-  const theirs = carried && carried.via === person.via && carried.login.toLowerCase() === person.login.toLowerCase() ? carried.name ?? null : null;
+  const theirs = carried && carried.sub === person.id ? carried.name ?? null : null;
   const back = backOf(go.step === 'setup' ? theirs : go.back, world.projectsDomain);
   return { ok: true, to: authorizePage(setup.clientId, setup.callback, await stateFor(back)) };
 }
 
 /** back from GitHub's authorize page: the person's installations kept, and where they go back to */
-export async function githubDone(world: IGithubWorld, person: IUserRef, done: IGithubDone): Promise<TGithubTo> {
+export async function githubDone(world: IGithubWorld, person: IPerson, done: IGithubDone): Promise<TGithubTo> {
   const { setup } = world;
   if (!setup) return NO_GITHUB;
   const state = await verifySession(done.state, setup.stateSecret, world.now?.() ?? new Date());
-  if (!state || state.via !== person.via || state.login.toLowerCase() !== person.login.toLowerCase()) {
+  if (!state || state.sub !== person.id) {
     return { ok: false, code: 'BAD_STATE', message: 'this GitHub connection did not start here — connect again' };
   }
   const back = backOf(state.name, world.projectsDomain);

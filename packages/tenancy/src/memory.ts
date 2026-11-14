@@ -1,7 +1,7 @@
 // The registry in memory — for unit tests and anything that needs a registry without a database.
 // Single-threaded JS makes every operation atomic by construction.
-import { asDisabledDistributions, asPublicOrigin, limitOf, normalizeUser, projectPrefix, subdomainIssue, userKey } from './model';
-import type { IMember, IMembership, IPaletteRecord, IProjectRecord, IUserRecord, IUserRef, TProjectStatus, TRole } from './model';
+import { asDisabledDistributions, asPublicOrigin, folded, limitOf, projectPrefix, subdomainIssue, userIdOf } from './model';
+import type { IIdentity, IMembership, IMember, IPaletteRecord, IPerson, IProjectRecord, IUserRecord, IUserRef, TProjectStatus, TRole } from './model';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
 
 export interface IRegistryClock {
@@ -11,13 +11,22 @@ export interface IRegistryClock {
   readonly newId?: () => string;
 }
 
+export interface IMemoryRegistryOptions extends IRegistryClock {
+  /** people the registry knows from the start, by the ids given — each awaiting a first sign-in under their login */
+  readonly people?: readonly IPerson[];
+}
+
 export class MemoryRegistry implements IProjectRegistry {
+  /** by id */
   private readonly users = new Map<string, IUserRecord>();
+
+  /** how providers know people: the provider's id for them (null — awaiting a first sign-in), their login there, when they last came */
+  private readonly identities: { user: string; issuer: string; subject: string | null; login: string; seenAt: string | null }[] = [];
 
   private readonly projects = new Map<string, IProjectRecord>();
 
-  /** projectId → userKey → membership */
-  private readonly memberships = new Map<string, Map<string, IMember>>();
+  /** projectId → the person's id → their role */
+  private readonly memberships = new Map<string, Map<string, TRole>>();
 
   private readonly palettes = new Map<string, IPaletteRecord>();
 
@@ -31,9 +40,14 @@ export class MemoryRegistry implements IProjectRegistry {
 
   private readonly newId: () => string;
 
-  constructor({ now = () => new Date().toISOString(), newId = () => crypto.randomUUID() }: IRegistryClock = {}) {
+  constructor({ now = () => new Date().toISOString(), newId = () => crypto.randomUUID(), people = [] }: IMemoryRegistryOptions = {}) {
     this.now = now;
     this.newId = newId;
+    for (const person of people) {
+      const known: IPerson = { id: person.id, via: folded(person.via), login: folded(person.login) };
+      this.users.set(known.id, { ...known, projectLimit: null, createdAt: this.now() });
+      this.identities.push({ user: known.id, issuer: known.via, subject: null, login: known.login, seenAt: null });
+    }
   }
 
   bySubdomain(subdomain: string): Promise<IProjectRecord | null> {
@@ -60,12 +74,12 @@ export class MemoryRegistry implements IProjectRegistry {
   create(input: ICreateProjectInput): Promise<TCreateProjectResult> {
     const issue = subdomainIssue(input.subdomain);
     if (issue) return Promise.resolve({ ok: false, code: 'INVALID_SUBDOMAIN', message: issue });
-    const owner = normalizeUser(input.owner);
-    const user = this.users.get(userKey(owner));
-    const owned = [...this.memberships.values()].filter((members) => members.get(userKey(owner))?.role === 'owner').length;
-    const limit = user ? user.projectLimit : limitOf(input.newcomerLimit);
+    const user = this.users.get(input.owner.id);
+    if (!user) return Promise.resolve({ ok: false, code: 'LIMIT_REACHED', message: 'nobody the platform knows — sign in again' });
+    const owned = [...this.memberships.values()].filter((members) => members.get(user.id) === 'owner').length;
+    const limit = user.projectLimit ?? limitOf(input.newcomerLimit);
     if (owned >= limit) {
-      return Promise.resolve({ ok: false, code: 'LIMIT_REACHED', message: `${owner.login} may own ${limit} project(s)` });
+      return Promise.resolve({ ok: false, code: 'LIMIT_REACHED', message: `${user.login} may own ${limit} project(s)` });
     }
     const namespace = input.namespace ?? input.subdomain;
     if ([...this.projects.values()].some((p) => p.subdomain === input.subdomain || p.namespace === namespace)) {
@@ -86,7 +100,7 @@ export class MemoryRegistry implements IProjectRegistry {
       servedPalettes: [],
     };
     this.projects.set(id, project);
-    this.memberships.set(id, new Map([[userKey(owner), { user: owner, role: 'owner' }]]));
+    this.memberships.set(id, new Map<string, TRole>([[user.id, 'owner']]));
     return Promise.resolve({ ok: true, project });
   }
 
@@ -159,57 +173,84 @@ export class MemoryRegistry implements IProjectRegistry {
   }
 
   listFor(user: IUserRef): Promise<IMembership[]> {
-    const key = userKey(user);
     const out: IMembership[] = [];
     for (const [id, members] of this.memberships) {
-      const member = members.get(key);
+      const role = members.get(user.id);
       const project = this.projects.get(id);
-      if (member && project) out.push({ project, role: member.role });
+      if (role && project) out.push({ project, role });
     }
     return Promise.resolve(out.sort((a, b) => b.project.createdAt.localeCompare(a.project.createdAt) || a.project.subdomain.localeCompare(b.project.subdomain)));
   }
 
   members(projectId: string): Promise<IMember[]> {
-    return Promise.resolve([...(this.memberships.get(projectId)?.values() ?? [])]
-      .sort((a, b) => userKey(a.user).localeCompare(userKey(b.user))));
+    const members: IMember[] = [...(this.memberships.get(projectId) ?? [])].flatMap(([id, role]) => {
+      const user = this.users.get(id);
+      return user ? [{ user: { id, via: user.via, login: user.login }, role }] : [];
+    });
+    const key = (m: IMember): string => `${m.user.via}:${m.user.login}:${m.user.id}`;
+    return Promise.resolve(members.sort((a, b) => key(a).localeCompare(key(b))));
   }
 
   setMember(projectId: string, user: IUserRef, role: TRole): Promise<boolean> {
     const members = this.memberships.get(projectId);
-    if (!members) return Promise.resolve(false);
-    const normalized = normalizeUser(user);
-    members.set(userKey(normalized), { user: normalized, role });
+    if (!members || !this.users.has(user.id)) return Promise.resolve(false);
+    members.set(user.id, role);
     return Promise.resolve(true);
   }
 
   removeMember(projectId: string, user: IUserRef): Promise<boolean> {
     const members = this.memberships.get(projectId);
-    const member = members?.get(userKey(user));
-    if (!members || !member) return Promise.resolve(false);
-    const owners = [...members.values()].filter((m) => m.role === 'owner').length;
-    if (member.role === 'owner' && owners <= 1) return Promise.resolve(false);
-    members.delete(userKey(user));
+    const role = members?.get(user.id);
+    if (!members || !role) return Promise.resolve(false);
+    const owners = [...members.values()].filter((r) => r === 'owner').length;
+    if (role === 'owner' && owners <= 1) return Promise.resolve(false);
+    members.delete(user.id);
     return Promise.resolve(true);
   }
 
-  ensureUser(user: IUserRef): Promise<IUserRecord> {
-    const normalized = normalizeUser(user);
-    const key = userKey(normalized);
-    const known = this.users.get(key);
-    if (known) return Promise.resolve(known);
-    const created: IUserRecord = { ...normalized, projectLimit: 0, createdAt: this.now() };
-    this.users.set(key, created);
-    return Promise.resolve(created);
+  signIn(identity: IIdentity): Promise<IUserRecord> {
+    const issuer = folded(identity.issuer);
+    const login = folded(identity.login);
+    const at = this.now();
+    const held = this.identities.find((i) => i.issuer === issuer && i.subject === identity.subject)
+      // the one awaiting a first sign-in under this login: the provider's id for them is theirs now
+      ?? this.identities.filter((i) => i.issuer === issuer && i.login === login && i.subject === null).sort((a, b) => a.user.localeCompare(b.user))[0]
+      ?? this.newPerson(issuer, login, at);
+    held.subject = identity.subject;
+    held.login = login;
+    held.seenAt = at;
+    const user: IUserRecord = { ...this.users.get(held.user)!, via: issuer, login };
+    this.users.set(user.id, user);
+    return Promise.resolve(user);
+  }
+
+  personAt(issuer: string, login: string): Promise<IUserRecord> {
+    const at = folded(issuer);
+    const name = folded(login);
+    const held = this.identities.filter((i) => i.issuer === at && i.login === name)
+      .sort((a, b) => (b.seenAt ?? '').localeCompare(a.seenAt ?? '') || a.user.localeCompare(b.user))[0]
+      ?? this.newPerson(at, name, this.now());
+    return Promise.resolve(this.users.get(held.user)!);
+  }
+
+  /** a new person, and the identity that awaits their first sign-in */
+  private newPerson(issuer: string, login: string, at: string) {
+    const id = userIdOf(this.newId());
+    this.users.set(id, { id, via: issuer, login, projectLimit: null, createdAt: at });
+    const identity = { user: id, issuer, subject: null as string | null, login, seenAt: null as string | null };
+    this.identities.push(identity);
+    return identity;
   }
 
   user(user: IUserRef): Promise<IUserRecord | null> {
-    return Promise.resolve(this.users.get(userKey(user)) ?? null);
+    return Promise.resolve(this.users.get(user.id) ?? null);
   }
 
-  async setProjectLimit(user: IUserRef, limit: number): Promise<IUserRecord> {
-    const known = await this.ensureUser(user);
+  setProjectLimit(user: IUserRef, limit: number): Promise<IUserRecord | null> {
+    const known = this.users.get(user.id);
+    if (!known) return Promise.resolve(null);
     const updated: IUserRecord = { ...known, projectLimit: limitOf(limit) };
-    this.users.set(userKey(known), updated);
-    return updated;
+    this.users.set(known.id, updated);
+    return Promise.resolve(updated);
   }
 }

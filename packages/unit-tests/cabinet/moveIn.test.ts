@@ -13,11 +13,13 @@ import { accountOf } from '../../cloudflare/src/provisioning';
 import { svgIcon } from '../../content/src/siteIcon';
 import type { TSiteIconPicture } from '../../content/src/siteIcon';
 
-const owner = { via: 'github', login: 'Octocat' };
+const owner = { id: 'u_octocat', via: 'github', login: 'Octocat' };
+const operator = { id: 'u_platform', via: 'github', login: 'platform' };
+const mallory = { id: 'u_mallory', via: 'github', login: 'mallory' };
 
 /** a platform in memory: the registry, one bucket — a project's store is its folder — and the template */
 async function platform() {
-  const registry = new MemoryRegistry();
+  const registry = new MemoryRegistry({ people: [owner, operator, mallory] });
   const objects = new Map<string, string>();
   const storeOf = (project: IProjectRecord): IContentStore => ({
     list: (prefix) => Promise.resolve([...objects.keys()].filter((k) => k.startsWith(`${project.storage.prefix}${prefix}`)).map((k) => ({ key: k.slice(project.storage.prefix.length) }))),
@@ -31,8 +33,8 @@ async function platform() {
     },
     delete: (key) => Promise.resolve(new Response(null, { status: objects.delete(`${project.storage.prefix}${key}`) ? 204 : 404 })),
   });
-  await registry.setProjectLimit({ via: 'github', login: 'platform' }, 5);
-  const template = await registry.create({ subdomain: 'tmpl-site', owner: { via: 'github', login: 'platform' }, status: 'active' });
+  await registry.setProjectLimit(operator, 5);
+  const template = await registry.create({ subdomain: 'tmpl-site', owner: operator, status: 'active' });
   if (!template.ok) throw new Error('no template');
   objects.set(`${template.project.storage.prefix}pages/home/page.json`, '{"live":1}');
   const p: IProvisioning = {
@@ -59,7 +61,7 @@ describe('moving a site in, as the cabinet\'s own code', () => {
     expect(made).toMatchObject({ host: 'acme.mosetta.app', workbench: 'https://acme.mosetta.app/workbench?onboarding=1', onboarding: true });
     const prefix = (await registry.byId(made.id))!.storage.prefix;
     expect(JSON.parse(objects.get(`${prefix}task.json`)!), 'the task made of their word, for them alone').toMatchObject({
-      by: 'Octocat', from: 'https://acme.com/', task: expect.stringMatching(/I am moving my site to mosetta[\s\S]*In my own words: A shop/) as string,
+      by: 'u_octocat', from: 'https://acme.com/', task: expect.stringMatching(/I am moving my site to mosetta[\s\S]*In my own words: A shop/) as string,
     });
     expect(objects.has(`${prefix}onboarding.json`), 'nothing else waits there').toBe(false);
     expect(JSON.parse(objects.get(`${prefix}notes.json`)!), 'its first notes').toMatchObject({ rev: 1, by: 'Octocat', text: expect.stringContaining('Moved in from https://acme.com/') as string });
@@ -145,7 +147,7 @@ describe('a site\'s icon, as the cabinet\'s own code', () => {
     expect(await setSiteIcon(world, owner, { id: made.project.id, draw: true })).toMatchObject({ ok: false, code: 'NOT_DRAWN' });
     expect(await setSiteIcon(world, owner, { id: made.project.id })).toMatchObject({ ok: false, code: 'BAD_REQUEST' });
     expect(await setSiteIcon(world, owner, { id: made.project.id, remove: true })).toEqual({ ok: true, icon: null });
-    expect(await setSiteIcon(world, { via: 'github', login: 'mallory' }, { id: made.project.id, remove: true }), 'not theirs').toMatchObject({ ok: false, code: 'NO_SUCH_PROJECT' });
+    expect(await setSiteIcon(world, mallory, { id: made.project.id, remove: true }), 'not theirs').toMatchObject({ ok: false, code: 'NO_SUCH_PROJECT' });
     expect(asked).toEqual([
       'draw', 'keep image/svg+xml', 'from https://x.example/i.png', 'keep image/png', 'from https://gone.example/i.png', 'from https://gone.example/i.png', 'draw', 'keep image/svg+xml',
       'draw', 'remove',

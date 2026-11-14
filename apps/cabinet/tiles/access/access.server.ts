@@ -15,16 +15,18 @@ import { CALLER_TOKEN } from '@mosetta/server-action/core';
 import type { ICaller } from '@mosetta/server-action/core';
 import type { IDatabase, IServerActionPayload } from '@mosetta/server-action/server';
 import { SqlAccess } from '@mosetta/tenancy';
-import type { IAccessRegistry, IUserRef } from '@mosetta/tenancy';
+import type { IAccessRegistry, IPerson } from '@mosetta/tenancy';
 import { approveSignInToken, createTokenToken, listTokensToken, revokeTokenToken, signInAskedToken } from './accessCommon';
 import type { ICreateTokenInput, IMadeToken, ITokens, TApproved, TRevoked, TSignInAsked } from './accessCommon';
 import { approveSignIn, makeToken, revokeToken, signInAsked, tokensOf } from './accessLogic';
 
-/** the person the host vouches for — by their provider and login; null for nobody */
-const personOf = (caller: ICaller | null): IUserRef | null => (typeof caller?.via === 'string' && typeof caller.login === 'string' && caller.login.length > 0 ? { via: caller.via, login: caller.login } : null);
+/** the person the host vouches for — by their id, with how they are shown; null for nobody */
+const personOf = (caller: ICaller | null): IPerson | null => (typeof caller?.id === 'string' && caller.id.length > 0 && typeof caller.via === 'string' && typeof caller.login === 'string' && caller.login.length > 0
+  ? { id: caller.id, via: caller.via, login: caller.login }
+  : null);
 
 /** who asks, for sure — the action was authorized for a person */
-const asked = (caller: ICaller | null): IUserRef => {
+const asked = (caller: ICaller | null): IPerson => {
   const person = personOf(caller);
   if (!person) throw new Error('nobody is signed in');
   return person;

@@ -165,8 +165,9 @@ describe('project secrets: kept a short while, gone with the project', () => {
   it('removing a project removes its secrets', async () => {
     const db = d1Like(migrated());
     const registry = new SqlRegistry(db);
-    await registry.setProjectLimit({ via: 'github', login: 'octocat' }, 1);
-    const created = await registry.create({ subdomain: 'acme', owner: { via: 'github', login: 'octocat' } });
+    const octocat = await registry.personAt('github', 'octocat');
+    await registry.setProjectLimit(octocat, 1);
+    const created = await registry.create({ subdomain: 'acme', owner: octocat });
     if (!created.ok) throw new Error(created.code);
     const secrets = new ProjectSecrets(new SqlSecrets(db), sealer());
     await secrets.set(created.project.id, { scope: '/', name: 'KEY', value: 'v', secret: true }, null);

@@ -60,7 +60,9 @@
     "CABINET_SITE": "cabinet.mosetta.app",
     "EDIT_PAGES": "/workbench",
     "AUTH_ORIGIN": "https://auth.mosetta.org",
-    "EDITORS": "JohnSutray",
+    // who edits this Worker's own old pages (they are served only with CABINET_SITE unset): the
+    // people's ids as the registry gave them, comma-separated — nobody while the site serves the pages
+    "EDITORS": "",
     "PLATFORM_DOMAIN": "mosetta.org",
     // new projects: their addresses go under this domain, their content is copied from this project
     "PROJECTS_DOMAIN": "mosetta.app",
@@ -125,7 +127,9 @@
         "CABINET_SITE": "cabinet.mosetta.dev",
         "EDIT_PAGES": "/workbench",
         "AUTH_ORIGIN": "https://auth.mosetta.dev",
-        "EDITORS": "stage-tester",
+        // who edits this Worker's own old pages (they are served only with CABINET_SITE unset): the
+        // people's ids as the registry gave them, comma-separated — nobody while the site serves the pages
+        "EDITORS": "",
         "PLATFORM_DOMAIN": "mosetta.dev",
         "PROJECTS_DOMAIN": "mosetta.dev",
         "TEMPLATE_PROJECT": "template",

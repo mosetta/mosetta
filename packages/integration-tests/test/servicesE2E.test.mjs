@@ -76,7 +76,7 @@ describe('a palette taken as a service: two sites on workerd', () => {
     const origin = `http://127.0.0.1:${port}`;
     return {
       origin,
-      cookieOf: async (login) => `${SESSION_COOKIE}=${await signSession({ via: 'github', login }, secret)}`,
+      cookieOf: async (login) => `${SESSION_COOKIE}=${await signSession({ sub: login, via: 'github', login }, secret)}`,
       ask: (pathname, { method = 'GET', body, cookie, headers = {} } = {}) => fetch(`${origin}${pathname}`, {
         method,
         headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(cookie ? { cookie } : {}), ...headers },
@@ -143,12 +143,12 @@ describe('a palette taken as a service: two sites on workerd', () => {
     const res = await callAtShop('work', {});
     const worked = await res.json();
     expect(res.status, JSON.stringify(worked)).toBe(200);
-    expect(worked.caller).toMatchObject({ via: 'service', site: sites.shop.origin, person: { via: 'github', login: 'ann', roles: ['editor'] } });
+    expect(worked.caller).toMatchObject({ via: 'service', site: sites.shop.origin, person: { id: 'ann', via: 'github', login: 'ann', roles: ['editor'] } });
     expect(worked.site).toBe(sites.shop.origin);
     expect(worked.delegated).toBe(true);
     // the shop's actions as the service sees them: what the grant names
     expect(worked.listed).toEqual([ORDERS]);
-    expect(worked.orders).toEqual([200, { by: { via: 'github', login: 'ann', roles: ['editor'], service: sites.helper.origin }, orders: ['#1 stickers', '#2 mugs'] }]);
+    expect(worked.orders).toEqual([200, { by: { id: 'ann', via: 'github', login: 'ann', roles: ['editor'], service: sites.helper.origin }, orders: ['#1 stickers', '#2 mugs'] }]);
     expect(worked.till, 'what was not granted').toBe(403);
   });
 

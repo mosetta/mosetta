@@ -8,10 +8,15 @@ import { ServerActionToken } from '@mosetta/server-action/core';
 
 const MEMORY = 'memory';
 
-/** a person as the host names them */
-export interface IPersonRef {
+/** how a person is called: the sign-in they came by and their login there — words to show, never compared */
+export interface IPersonName {
   readonly via: string;
   readonly login: string;
+}
+
+/** a person as the host names them: their id — what they are compared by — and how they are called */
+export interface IPersonRef extends IPersonName {
+  readonly id: string;
 }
 
 export interface INotes {
@@ -65,10 +70,10 @@ export interface IResource {
   readonly title: string;
   /** where it is on the web */
   readonly href: string;
-  /** who linked it — a repository is read through their installation of the platform's GitHub app */
-  readonly addedBy: IPersonRef;
+  /** who linked it, as they were called then */
+  readonly addedBy: IPersonName;
   readonly addedAt: string;
-  /** the person asking may unlink it — they linked it */
+  /** the person asking may unlink it — they linked it (or nobody knows who did) */
   readonly removable: boolean;
 }
 
@@ -79,18 +84,13 @@ export type TResourcesChange
 /** what was changed on the site, in a few words — written as the changes are made */
 export interface IJournalEntry {
   readonly at: string;
-  readonly by: IPersonRef;
+  /** who, as they were called then */
+  readonly by: IPersonName;
   /** who did it on the person's behalf: the assistant, or the person in the editor */
   readonly source: 'assistant' | 'editor';
   /** what changed it: the tool's or the action's name */
   readonly action: string;
   readonly summary: string;
-}
-
-/** a resource or a journal entry as carried in from where they were kept before (the platform's registry) */
-export interface IMemoryImport {
-  readonly resources: readonly { readonly link: TResourceLink; readonly title: string; readonly addedBy: IPersonRef; readonly addedAt: string }[];
-  readonly journal: readonly IJournalEntry[];
 }
 
 export const readNotesToken = new ServerActionToken<{}, { notes: INotes }>({ actionName: 'readNotes', serverModuleName: MEMORY, tags: ['notes'] });
@@ -121,4 +121,3 @@ export interface IWaitingTask {
 /** the task waiting for the person who asks, taken — once; `task: null` — nothing waits for them */
 export const takeTaskToken = new ServerActionToken<{}, { task: IWaitingTask | null }>({ actionName: 'takeTask', serverModuleName: MEMORY });
 
-export const importMemoryToken = new ServerActionToken<IMemoryImport, { resources: number; journal: number }>({ actionName: 'importMemory', serverModuleName: MEMORY, invalidates: ['resources', 'journal'] });

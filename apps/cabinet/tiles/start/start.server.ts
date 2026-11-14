@@ -27,7 +27,7 @@ import { CALLER_TOKEN } from '@mosetta/server-action/core';
 import type { ICaller } from '@mosetta/server-action/core';
 import type { IDatabase, ISecrets, IServerActionAccess, IServerActionPayload } from '@mosetta/server-action/server';
 import { SqlGithubInstallations } from '@mosetta/tenancy';
-import type { IUserRef } from '@mosetta/tenancy';
+import type { IPerson } from '@mosetta/tenancy';
 import { hostOf } from '@mosetta/cloudflare/provisioning';
 import { nextQuestion, readWish } from '@mosetta/cloudflare/interview';
 import type { IInterviewModel } from '@mosetta/cloudflare/interview';
@@ -52,7 +52,9 @@ const ICON_MODEL = 'claude-sonnet-5-5';
 /** how long the person's "build it" waits for an icon to be drawn — past that the site goes without */
 const ICON_WAIT_MS = 20_000;
 
-const personOf = (caller: ICaller | null): IUserRef | null => (typeof caller?.via === 'string' && typeof caller.login === 'string' && caller.login.length > 0 ? { via: caller.via, login: caller.login } : null);
+const personOf = (caller: ICaller | null): IPerson | null => (typeof caller?.id === 'string' && caller.id.length > 0 && typeof caller.via === 'string' && typeof caller.login === 'string' && caller.login.length > 0
+  ? { id: caller.id, via: caller.via, login: caller.login }
+  : null);
 
 const signedIn = ({ caller }: { readonly caller: ICaller | null }): boolean => personOf(caller) !== null;
 

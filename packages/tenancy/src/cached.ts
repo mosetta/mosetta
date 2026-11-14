@@ -7,7 +7,7 @@
 // project's `members` (who may edit — asked by every editor request) for `membersTtlMs`: a member
 // removed elsewhere loses the editor that much later. A mutation through this wrapper drops what
 // it cached; a mutation elsewhere (another isolate) shows after the TTL at the latest.
-import type { IMember, IMembership, IPaletteRecord, IProjectRecord, IUserRecord, IUserRef, TProjectStatus, TRole } from './model';
+import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IUserRecord, IUserRef, TProjectStatus, TRole } from './model';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
 
 export interface ICacheOptions {
@@ -132,15 +132,19 @@ export class CachedRegistry implements IProjectRegistry {
     return result;
   }
 
-  ensureUser(user: IUserRef): Promise<IUserRecord> {
-    return this.inner.ensureUser(user);
+  signIn(identity: IIdentity): Promise<IUserRecord> {
+    return this.inner.signIn(identity);
+  }
+
+  personAt(issuer: string, login: string): Promise<IUserRecord> {
+    return this.inner.personAt(issuer, login);
   }
 
   user(user: IUserRef): Promise<IUserRecord | null> {
     return this.inner.user(user);
   }
 
-  setProjectLimit(user: IUserRef, limit: number): Promise<IUserRecord> {
+  setProjectLimit(user: IUserRef, limit: number): Promise<IUserRecord | null> {
     return this.inner.setProjectLimit(user, limit);
   }
 }

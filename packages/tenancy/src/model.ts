@@ -1,17 +1,36 @@
 // The platform's tenancy model: people, projects, who may do what where. Records are plain data
 // — what every adapter stores and returns, whatever it stores it in.
 
-/** a person, as a sign-in names them: the identity provider and the login there */
+/**
+ * A person, as the platform knows them: the id it gave them. Everything about a person — what they
+ * are a member of, their tokens, their limit — is kept and compared by it, never by a login.
+ */
 export interface IUserRef {
-  /** the identity provider (`github`) */
+  readonly id: string;
+}
+
+/** how a person is called: the sign-in they last came by (`github`) and their login there — words to show, never compared */
+export interface IPersonName {
   readonly via: string;
-  /** the login at that provider — compared case-insensitively (GitHub logins are) */
   readonly login: string;
 }
 
-export interface IUserRecord extends IUserRef {
-  /** how many projects this person may own; new people get 0, the platform raises it */
-  readonly projectLimit: number;
+/** a person and how they are called */
+export interface IPerson extends IUserRef, IPersonName {}
+
+/**
+ * Who a sign-in says a person is: the provider (`github`), its own id for them — which stays theirs
+ * whatever they rename — and how they are called there now.
+ */
+export interface IIdentity {
+  readonly issuer: string;
+  readonly subject: string;
+  readonly login: string;
+}
+
+export interface IUserRecord extends IPerson {
+  /** how many projects this person may own — null: nobody set it, a newcomer's limit is theirs */
+  readonly projectLimit: number | null;
   readonly createdAt: string;
 }
 
@@ -89,7 +108,7 @@ export type TRole = 'owner' | 'editor';
 export const ROLES: readonly TRole[] = ['owner', 'editor'];
 
 export interface IMember {
-  readonly user: IUserRef;
+  readonly user: IPerson;
   readonly role: TRole;
 }
 
@@ -98,14 +117,11 @@ export interface IMembership {
   readonly role: TRole;
 }
 
-/** the key a person is compared by — the provider and the login, case folded */
-export function userKey(user: IUserRef): string {
-  return `${user.via.toLowerCase()}:${user.login.toLowerCase()}`;
-}
+/** a provider's name and a login there as they are kept and compared: case folded (GitHub's logins are case-insensitive) */
+export const folded = (text: string): string => text.trim().toLowerCase();
 
-export function normalizeUser(user: IUserRef): IUserRef {
-  return { via: user.via.toLowerCase(), login: user.login.toLowerCase() };
-}
+/** a new person's id */
+export const userIdOf = (unique: string): string => `u_${unique.replace(/-/g, '')}`;
 
 /** a project limit as kept: a whole number, never below none; anything else — none */
 export function limitOf(limit: number | undefined): number {

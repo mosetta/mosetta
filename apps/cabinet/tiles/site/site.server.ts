@@ -20,7 +20,7 @@ import { CALLER_TOKEN } from '@mosetta/server-action/core';
 import type { ICaller } from '@mosetta/server-action/core';
 import type { IDatabase, ISecrets, IServerActionAccess, IServerActionPayload } from '@mosetta/server-action/server';
 import { SqlRegistry } from '@mosetta/tenancy';
-import type { IUserRef } from '@mosetta/tenancy';
+import type { IPerson } from '@mosetta/tenancy';
 import { hostOf } from '@mosetta/cloudflare/provisioning';
 import { provisioningOf } from '../projects/platformProvisioning';
 import { siteIconOver } from './siteIconStore';
@@ -31,7 +31,9 @@ import type { ICarriedIcons, IIconAsk, TSiteIcon } from './siteCommon';
 /** the model that draws an icon unless the setting names another */
 const ICON_MODEL = 'claude-sonnet-5-5';
 
-const personOf = (caller: ICaller | null): IUserRef | null => (typeof caller?.via === 'string' && typeof caller.login === 'string' && caller.login.length > 0 ? { via: caller.via, login: caller.login } : null);
+const personOf = (caller: ICaller | null): IPerson | null => (typeof caller?.id === 'string' && caller.id.length > 0 && typeof caller.via === 'string' && typeof caller.login === 'string' && caller.login.length > 0
+  ? { id: caller.id, via: caller.via, login: caller.login }
+  : null);
 
 @DiServerAction(siteIconToken, { description: 'Sets the icon of a site of the signed-in person: a picture copied in from an address, a new one drawn by a model, or none' })
 class SiteIconAction extends ServerAction<IIconAsk, TSiteIcon> {

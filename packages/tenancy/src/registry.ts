@@ -2,7 +2,7 @@
 // No SQL, no "begin a transaction": an operation that must be atomic (creating a project with its
 // owner, within the owner's limit) is atomic INSIDE the adapter. So an adapter can be written over
 // D1, Postgres, or anything else that can keep those promises — the contract tests say which.
-import type { IMember, IMembership, IPaletteRecord, IProjectRecord, IUserRecord, IUserRef, TProjectMode, TProjectStatus, TRole, IProjectStorage } from './model';
+import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IUserRecord, IUserRef, TProjectMode, TProjectStatus, TRole, IProjectStorage } from './model';
 
 export interface ICreateProjectInput {
   readonly subdomain: string;
@@ -15,7 +15,7 @@ export interface ICreateProjectInput {
   readonly storage?: IProjectStorage;
   /** default: provisioning — the caller activates it once the content is seeded */
   readonly status?: TProjectStatus;
-  /** how many projects an owner the registry does not know may own; default 0 — none (a known one has a limit of their own) */
+  /** how many projects an owner nobody set a limit for may own; default 0 — none */
   readonly newcomerLimit?: number;
 }
 
@@ -24,7 +24,7 @@ export type TCreateProjectResult
   | {
     readonly ok: false;
     /** INVALID_SUBDOMAIN — malformed or reserved; SUBDOMAIN_TAKEN; LIMIT_REACHED — the owner owns
-     *  as many projects as they may (a person the registry does not know may own the newcomer's limit) */
+     *  as many projects as they may (their own limit, or the newcomer's where nobody set one) */
     readonly code: 'INVALID_SUBDOMAIN' | 'SUBDOMAIN_TAKEN' | 'LIMIT_REACHED';
     readonly message: string;
   };
@@ -76,9 +76,19 @@ export interface IProjectRegistry {
   /** false — no such membership, or it is the project's last owner (a project always has one) */
   removeMember(projectId: string, user: IUserRef): Promise<boolean>;
 
-  /** the person's record, created on first sight with a project limit of 0 */
-  ensureUser(user: IUserRef): Promise<IUserRecord>;
+  /**
+   * The person a sign-in names, their name kept as the provider calls them now. Known by the
+   * provider's own id for them; else the one awaiting a first sign-in under that login (invited by
+   * it — the id becomes theirs); else a new person.
+   */
+  signIn(identity: IIdentity): Promise<IUserRecord>;
+  /**
+   * The person called `login` at a provider — for naming somebody who may never have signed in (an
+   * invitation, an operator's command). Whoever signed in under it last; else the one awaiting a
+   * first sign-in under it, made when there is none.
+   */
+  personAt(issuer: string, login: string): Promise<IUserRecord>;
   user(user: IUserRef): Promise<IUserRecord | null>;
-  /** creates the person's record when there is none */
-  setProjectLimit(user: IUserRef, limit: number): Promise<IUserRecord>;
+  /** null — no such person */
+  setProjectLimit(user: IUserRef, limit: number): Promise<IUserRecord | null>;
 }

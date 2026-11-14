@@ -9,8 +9,8 @@ import {
 import type { IMemoryDatabase, IMemoryDocuments } from '../../editor/tiles/memory/memoryLogic';
 import { RESOURCES_SEED_KEY as CABINET_SEED_KEY, TASK_KEY as CABINET_TASK_KEY } from '../../../apps/cabinet/tiles/start/moveInLogic';
 
-const owner = { via: 'github', login: 'Octocat' };
-const helper = { via: 'github', login: 'helper' };
+const owner = { id: 'u_octocat', via: 'github', login: 'octocat' };
+const helper = { id: 'u_helper', via: 'github', login: 'helper' };
 
 function documents() {
   const held = new Map<string, unknown>();
@@ -97,7 +97,7 @@ describe('a person\'s conversations, as the editor keeps them', () => {
     expect((await removeConversation(port, owner, 'aaaaaaaa-1')).map((c) => c.id)).toEqual(['aaaaaaaa-2']);
     for (let i = 0; i < CONVERSATIONS_KEPT + 2; i++) await keepConversation(port, owner, `bbbbbbbb-${i}`, `t${i}`, state);
     expect((await conversationsOf(port, owner)).length).toBe(CONVERSATIONS_KEPT);
-    expect(held.has('conversations/github~octocat/aaaaaaaa-2.json'), 'the oldest gone with its file').toBe(false);
+    expect(held.has('conversations/u_octocat/aaaaaaaa-2.json'), 'the oldest gone with its file').toBe(false);
     expect(await keepConversation(port, owner, 'cccccccc-1', 't', { items: ['x'.repeat(5 * 1024 * 1024)], history: [] })).toMatchObject({ ok: false, code: 'TOO_LARGE' });
   });
 });
@@ -129,36 +129,31 @@ describe('what a site links, and its journal — its own database', () => {
     expect(CABINET_TASK_KEY).toBe(TASK_KEY);
     const { port, held } = documents();
     expect(await takeTask(port, owner), 'nothing waits').toBeNull();
-    held.set(TASK_KEY, { by: 'octocat', task: 'I am moving my site to mosetta…', from: 'https://acme.com/', at: '2026-11-10T09:00:00.000Z' });
+    held.set(TASK_KEY, { by: 'u_octocat', task: 'I am moving my site to mosetta…', from: 'https://acme.com/', at: '2026-11-10T09:00:00.000Z' });
     expect(await takeTask(port, helper), 'not theirs').toBeNull();
+    expect(await takeTask(port, { ...helper, login: 'octocat' }), 'nor a namesake\'s: the id says whose').toBeNull();
     expect(held.has(TASK_KEY), 'it waits on').toBe(true);
     expect(await takeTask(port, owner)).toEqual({ task: 'I am moving my site to mosetta…', from: 'https://acme.com/' });
     expect(held.has(TASK_KEY), 'taken, gone').toBe(false);
     expect(await takeTask(port, owner), 'once').toBeNull();
-    held.set(TASK_KEY, { by: 'Octocat', task: 'A new site', from: null });
+    held.set(TASK_KEY, { by: 'u_octocat', task: 'A new site', from: null });
     expect(await takeTask(port, owner)).toEqual({ task: 'A new site', from: null });
-    held.set(TASK_KEY, { by: 'Octocat', task: '  ' });
+    held.set(TASK_KEY, { by: 'u_octocat', task: '  ' });
     expect(await takeTask(port, owner), 'no words — no task').toBeNull();
     // a task that cannot be taken off the site is not handed over
-    held.set(TASK_KEY, { by: 'Octocat', task: 'A new site' });
+    held.set(TASK_KEY, { by: 'u_octocat', task: 'A new site' });
     await expect(takeTask({ ...port, delete: () => Promise.reject(new Error('the store is away')) }, owner)).rejects.toThrow(/away/);
     expect(held.has(TASK_KEY)).toBe(true);
   });
 
-  it('the journal: written as the person, read newest first; carried in twice changes nothing', async () => {
+  it('the journal: written as the person, read newest first; the same entry written twice is kept once', async () => {
     const db = database();
     const memory = new SiteMemory(db, documents().port);
     await memory.write({ at: '2026-11-10T10:00:00.000Z', by: owner, source: 'assistant', action: 'publish_page', summary: 'published the page home' });
     await memory.write({ at: '2026-11-10T11:00:00.000Z', by: helper, source: 'editor', action: 'release_code', summary: 'released the site\'s blocks 0.0.2' });
     expect((await memory.journal(10)).map((e) => [e.by.login, e.summary])).toEqual([['helper', 'released the site\'s blocks 0.0.2'], ['octocat', 'published the page home']]);
-    const carried = {
-      resources: [{ link: { kind: 'github' as const, fullName: 'Octocat/acme', installationId: 3 }, title: 'Octocat/acme', addedBy: owner, addedAt: '2026-11-01T00:00:00.000Z' }],
-      journal: [{ at: '2026-11-01T00:00:00.000Z', by: owner, source: 'assistant' as const, action: 'set_site_icon', summary: 'set the site\'s icon' }],
-    };
-    expect(await memory.import(carried)).toEqual({ resources: 1, journal: 1 });
-    await memory.import(carried);
-    expect((await memory.journal(10)).length).toBe(3);
-    expect((await memory.resources(owner)).map((r) => r.id)).toEqual(['github:octocat/acme']);
-    expect(db.applied, 'the schema once').toEqual(['mosetta-editor/0001-memory']);
+    await memory.write({ at: '2026-11-10T10:00:00.000Z', by: owner, source: 'assistant', action: 'publish_page', summary: 'published the page home' });
+    expect((await memory.journal(10)).length).toBe(2);
+    expect(db.applied, 'the schema once').toEqual(['mosetta-editor/0001-memory', 'mosetta-editor/0002-linked-by-id']);
   });
 });

@@ -3,7 +3,7 @@
 // access registry's port — so the platform's Worker and a project's own code (the cabinet's palette)
 // make tokens one way.
 import type { IAccessRegistry, IAccessToken } from './access';
-import type { IUserRef } from './model';
+import type { IPerson } from './model';
 
 /** a token says what it is: a platform token of mosetta, never confused with a provider's key */
 export const TOKEN_PREFIX = 'mst_';
@@ -50,7 +50,7 @@ export function labelOf(value: unknown, fallback: string): string {
 const daysFrom = (now: Date, days: number): string => new Date(now.getTime() + days * 86_400_000).toISOString();
 
 /** a new token of the person's: the token itself (shown once) and what is kept of it */
-export async function issueToken(access: IAccessRegistry, user: IUserRef, label: string, now = new Date(), days = TOKEN_DAYS): Promise<{ token: string; record: IAccessToken }> {
+export async function issueToken(access: IAccessRegistry, user: IPerson, label: string, now = new Date(), days = TOKEN_DAYS): Promise<{ token: string; record: IAccessToken }> {
   const lifetime = Math.min(Math.max(1, Math.floor(days)), MAX_TOKEN_DAYS);
   const token = newSecret(TOKEN_PREFIX);
   const record = await access.createToken({ user, label, hash: await sha256Hex(token), expiresAt: daysFrom(now, lifetime) });

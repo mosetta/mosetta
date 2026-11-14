@@ -10,11 +10,12 @@
 //
 // THE PORT, like the project registry's: domain operations, atomic inside the adapter. Times are
 // ISO 8601 text (UTC), compared as text.
-import type { IUserRef } from './model';
+import type { IPerson, IUserRef } from './model';
 
 export interface IAccessToken {
   readonly id: string;
-  readonly user: IUserRef;
+  /** whose it is, as they are called now */
+  readonly user: IPerson;
   /** what the person called it — `CLI on studio-mac`, `CI of acme/site` */
   readonly label: string;
   readonly createdAt: string;
@@ -26,7 +27,7 @@ export interface IAccessToken {
 }
 
 export interface ICreateTokenInput {
-  readonly user: IUserRef;
+  readonly user: IPerson;
   readonly label: string;
   /** SHA-256 of the token, hex */
   readonly hash: string;
@@ -43,7 +44,7 @@ export interface ISignInRequest {
   readonly createdAt: string;
   readonly expiresAt: string;
   /** who approved it, null — nobody yet */
-  readonly approvedBy: IUserRef | null;
+  readonly approvedBy: IPerson | null;
 }
 
 export interface ICreateSignInInput {
@@ -57,7 +58,7 @@ export interface ICreateSignInInput {
 /** what a poll finds: still waiting, approved (and gone — a request is taken once), or nothing */
 export type TSignInTake
   = | { readonly status: 'pending' }
-  | { readonly status: 'approved'; readonly user: IUserRef; readonly label: string }
+  | { readonly status: 'approved'; readonly user: IPerson; readonly label: string }
   | { readonly status: 'unknown' };
 
 export interface IAccessRegistry {
@@ -76,7 +77,7 @@ export interface IAccessRegistry {
   /** a request still open at `now` (to show the person what they approve), or null */
   signInRequest(userCode: string, now: string): Promise<ISignInRequest | null>;
   /** ATOMIC: an open, unapproved request becomes the person's; false — none such at `now` */
-  approveSignInRequest(userCode: string, user: IUserRef, now: string): Promise<boolean>;
+  approveSignInRequest(userCode: string, user: IPerson, now: string): Promise<boolean>;
   /**
    * ATOMIC: the request polled with this secret. An approved one is taken — removed as it is
    * answered, so a second poll finds nothing; an expired one is removed and reads as unknown.

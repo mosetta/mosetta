@@ -20,18 +20,20 @@ import { CALLER_TOKEN } from '@mosetta/server-action/core';
 import type { ICaller } from '@mosetta/server-action/core';
 import type { IDatabase, ISecrets, IServerActionAccess, IServerActionPayload } from '@mosetta/server-action/server';
 import { SqlGithubInstallations } from '@mosetta/tenancy';
-import type { IUserRef } from '@mosetta/tenancy';
+import type { IPerson } from '@mosetta/tenancy';
 import { githubDone, githubGo, githubRepositories, githubStatus } from './githubLogic';
 import type { IGithubSetup, IGithubWorld } from './githubLogic';
 import { githubDoneToken, githubGoToken, githubRepositoriesToken, githubStatusToken } from './githubCommon';
 import type { IGithubDone, IGithubGo, IGithubStatus, IRepository, TGithubTo } from './githubCommon';
 
-const personOf = (caller: ICaller | null): IUserRef | null => (typeof caller?.via === 'string' && typeof caller.login === 'string' && caller.login.length > 0 ? { via: caller.via, login: caller.login } : null);
+const personOf = (caller: ICaller | null): IPerson | null => (typeof caller?.id === 'string' && caller.id.length > 0 && typeof caller.via === 'string' && typeof caller.login === 'string' && caller.login.length > 0
+  ? { id: caller.id, via: caller.via, login: caller.login }
+  : null);
 
 const signedIn = ({ caller }: { readonly caller: ICaller | null }): boolean => personOf(caller) !== null;
 
 /** who asks, for sure — every action here was authorized for a person */
-const asked = (caller: ICaller | null): IUserRef => {
+const asked = (caller: ICaller | null): IPerson => {
   const person = personOf(caller);
   if (!person) throw new Error('nobody is signed in');
   return person;

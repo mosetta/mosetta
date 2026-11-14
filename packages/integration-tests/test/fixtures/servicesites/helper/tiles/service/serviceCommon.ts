@@ -5,7 +5,7 @@ export interface IInstallAsked {
   readonly consumer: string;
   readonly version: string;
   readonly grant: readonly string[];
-  readonly person?: { readonly via: string; readonly login: string };
+  readonly person?: { readonly id: string; readonly via: string; readonly login: string };
 }
 
 export const installToken = new ServerActionToken<IInstallAsked, { ok: boolean; message?: string }>({ actionName: 'install' });

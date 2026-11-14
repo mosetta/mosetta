@@ -145,8 +145,8 @@ browser. The token never reaches any tile code; the site's code gets only who ca
 `packages/cloudflare/src/apiWorker.ts` runs this tile palette and keeps what its code must not hold:
 
 - **who calls** — a platform token, checked against the registry (no cookie is read on this host);
-- **where they may publish** — the target in the address against its publishers (for a project's
-  palette: the members of the project, read from the registry);
+- **where they may publish** — the target in the address against its publishers, named by their
+  ids (for a project's palette: the members of the project, read from the registry);
 - **the keys** — the targets' stores are granted to this palette's actions only, as
   capabilities (`<target>:public-code`, `<target>:private-code`); a project palette's stores are
   granted to the one request that publishes into it; the code never sees a key;

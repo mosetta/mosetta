@@ -3,7 +3,7 @@
 // cannot be had is the answer unless a drawing was asked for in its place.
 import { fetchedIcon, svgIcon } from '@mosetta/content/siteIcon';
 import type { TSiteIconPicture } from '@mosetta/content/siteIcon';
-import type { IProjectRecord, IProjectRegistry, IUserRef } from '@mosetta/tenancy';
+import type { IProjectRecord, IProjectRegistry, IPerson } from '@mosetta/tenancy';
 import type { ICarriedIcons, IIconAsk, TSiteIcon } from './siteCommon';
 import type { ISiteIconHere } from './siteIconStore';
 
@@ -17,7 +17,7 @@ export interface ISiteIconWorld {
 
 const said = (e: unknown): string => String((e as Error)?.message ?? e).slice(0, 300);
 
-export async function setSiteIcon(world: ISiteIconWorld, person: IUserRef, ask: IIconAsk): Promise<TSiteIcon> {
+export async function setSiteIcon(world: ISiteIconWorld, person: IPerson, ask: IIconAsk): Promise<TSiteIcon> {
   // any member of the site sets its icon — the person's own sites only
   const membership = (await world.registry.listFor(person)).find((m) => m.project.id === ask.id);
   if (!membership) return { ok: false, code: 'NO_SUCH_PROJECT', message: 'no such site of yours' };

@@ -4,7 +4,7 @@
 // `conversations/<person>/…`, and the rows of what the site links and of its journal.
 import type { IMigration } from '@mosetta/server-action/server';
 import type {
-  IConversationHead, IConversationState, IJournalEntry, IKeptConversation, IMemoryImport, INotes, IPersonRef, IResource, IWaitingTask,
+  IConversationHead, IConversationState, IJournalEntry, IKeptConversation, INotes, IPersonRef, IResource, IWaitingTask,
   TKept, TNotesWrite, TResourceLink, TResourcesChange,
 } from './memoryCommon';
 
@@ -72,7 +72,7 @@ export const TASK_KEY = 'task.json';
 export async function takeTask(documents: IMemoryDocuments, person: IPersonRef): Promise<IWaitingTask | null> {
   const held = await documents.read(TASK_KEY).catch(() => null) as { by?: unknown; task?: unknown; from?: unknown } | null;
   if (typeof held?.by !== 'string' || typeof held.task !== 'string' || !held.task.trim()) return null;
-  if (held.by.toLowerCase() !== person.login.toLowerCase()) return null;
+  if (held.by !== person.id) return null;
   // a task that cannot be taken off the site is not handed over: it would be handed over again
   await documents.delete(TASK_KEY);
   return { task: held.task, from: typeof held.from === 'string' ? held.from : null };
@@ -118,7 +118,8 @@ export const CONVERSATION_MAX = 4 * 1024 * 1024;
 export const CONVERSATION_ID_RE = /^[a-z0-9-]{8,64}$/;
 const TITLE_MAX = 120;
 
-const folderOf = (person: IPersonRef): string => `conversations/${`${person.via}~${person.login}`.toLowerCase().replace(/[^a-z0-9~_.-]/g, '_')}/`;
+/** a person's own conversations: a folder named by their id */
+const folderOf = (person: IPersonRef): string => `conversations/${person.id.replace(/[^A-Za-z0-9_.-]/g, '_')}/`;
 
 export async function conversationsOf(documents: IMemoryDocuments, person: IPersonRef): Promise<IConversationHead[]> {
   const held = await documents.read(`${folderOf(person)}index.json`).catch(() => null);
@@ -185,6 +186,11 @@ CREATE TABLE IF NOT EXISTS editor_journal (
   UNIQUE (at, by_via, by_login, action, summary)
 );
 CREATE INDEX IF NOT EXISTS editor_journal_at ON editor_journal (at);`,
+}, {
+  // who linked a resource, by their id: the one who may unlink it. NULL — linked before ids were
+  // kept: nobody knows who by, and any editor unlinks it
+  name: 'mosetta-editor/0002-linked-by-id',
+  sql: 'ALTER TABLE editor_resources ADD COLUMN added_by_id TEXT;',
 }];
 
 /** moving a site in leaves what it links here, for the site's own code to take in once */
@@ -216,10 +222,9 @@ interface IResourceRow {
   readonly title: string;
   readonly added_by_via: string;
   readonly added_by_login: string;
+  readonly added_by_id: string | null;
   readonly added_at: string;
 }
-
-const same = (a: IPersonRef, b: IPersonRef): boolean => a.via.toLowerCase() === b.via.toLowerCase() && a.login.toLowerCase() === b.login.toLowerCase();
 
 function resourceOf(row: IResourceRow, person: IPersonRef | null): IResource | null {
   let held: Record<string, unknown>;
@@ -241,7 +246,7 @@ function resourceOf(row: IResourceRow, person: IPersonRef | null): IResource | n
     href: link.kind === 'github' ? `https://github.com/${link.fullName}` : link.url,
     addedBy,
     addedAt: row.added_at,
-    removable: person !== null && same(addedBy, person),
+    removable: person !== null && (row.added_by_id === null || row.added_by_id === person.id),
   };
 }
 
@@ -270,9 +275,9 @@ export class SiteMemory {
   }
 
   private async put(resource: { link: TResourceLink; title: string; addedBy: IPersonRef; addedAt: string }): Promise<void> {
-    await this.db.prepare('INSERT INTO editor_resources (id, kind, ref, title, added_by_via, added_by_login, added_at) VALUES (?, ?, ?, ?, ?, ?, ?) '
+    await this.db.prepare('INSERT INTO editor_resources (id, kind, ref, title, added_by_via, added_by_login, added_by_id, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) '
       + 'ON CONFLICT (id) DO UPDATE SET ref = excluded.ref, title = excluded.title')
-      .bind(resourceIdOf(resource.link), resource.link.kind, refOf(resource.link), resource.title.slice(0, 200), resource.addedBy.via, resource.addedBy.login.toLowerCase(), resource.addedAt)
+      .bind(resourceIdOf(resource.link), resource.link.kind, refOf(resource.link), resource.title.slice(0, 200), resource.addedBy.via, resource.addedBy.login.toLowerCase(), resource.addedBy.id, resource.addedAt)
       .run();
   }
 
@@ -281,7 +286,7 @@ export class SiteMemory {
     const seed = await this.documents.read(RESOURCES_SEED_KEY).catch(() => null);
     if (!Array.isArray(seed)) return;
     for (const item of seed as { link?: TResourceLink; title?: unknown; addedBy?: IPersonRef; addedAt?: unknown }[]) {
-      if (item?.link && item.addedBy && typeof item.title === 'string' && typeof item.addedAt === 'string') {
+      if (item?.link && typeof item.addedBy?.id === 'string' && typeof item.title === 'string' && typeof item.addedAt === 'string') {
         await this.put({ link: item.link, title: item.title, addedBy: item.addedBy, addedAt: item.addedAt });
       }
     }
@@ -337,13 +342,5 @@ export class SiteMemory {
     await this.db.prepare('INSERT OR IGNORE INTO editor_journal (at, by_via, by_login, source, action, summary) VALUES (?, ?, ?, ?, ?, ?)')
       .bind(entry.at, entry.by.via, entry.by.login.toLowerCase(), entry.source, entry.action.slice(0, 80), entry.summary.slice(0, 500))
       .run();
-  }
-
-  /** what was kept elsewhere before, carried in — a second time changes nothing */
-  async import(carried: IMemoryImport): Promise<{ resources: number; journal: number }> {
-    await this.schema();
-    for (const resource of carried.resources) await this.put(resource);
-    for (const entry of carried.journal) await this.write(entry);
-    return { resources: carried.resources.length, journal: carried.journal.length };
   }
 }

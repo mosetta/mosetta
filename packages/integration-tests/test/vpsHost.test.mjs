@@ -109,8 +109,8 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     child = await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath: config.configPath, port });
 
     const { signSession, SESSION_COOKIE } = await sessions();
-    editor = `${SESSION_COOKIE}=${await signSession({ via: 'github', login: 'octocat' }, SESSION_SECRET)}`;
-    stranger = `${SESSION_COOKIE}=${await signSession({ via: 'github', login: 'somebody' }, SESSION_SECRET)}`;
+    editor = `${SESSION_COOKIE}=${await signSession({ sub: 'octocat', via: 'github', login: 'octocat' }, SESSION_SECRET)}`;
+    stranger = `${SESSION_COOKIE}=${await signSession({ sub: 'somebody', via: 'github', login: 'somebody' }, SESSION_SECRET)}`;
   }, 240_000);
 
   afterAll(async () => {
@@ -130,7 +130,7 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
 
   it('the host says what it keeps for the editor: secrets and services — no assistant; notes and conversations are the editor\'s own code', async () => {
     const described = await (await ask('/__mosetta__/project', { cookie: editor })).json();
-    expect(described.signedIn).toEqual({ via: 'github', login: 'octocat' });
+    expect(described.signedIn).toEqual({ id: 'octocat', via: 'github', login: 'octocat' });
     expect(described.capabilities).toEqual({
       secrets: '/__mosetta__/secrets',
       // the services it takes from other sites: their connections are kept in its secrets

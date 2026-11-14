@@ -1,7 +1,6 @@
 // Access from a program, in memory — for unit tests and anything without a database.
 // Single-threaded JS makes every operation atomic by construction.
-import { normalizeUser, userKey } from './model';
-import type { IUserRef } from './model';
+import type { IPerson, IUserRef } from './model';
 import type { IAccessRegistry, IAccessToken, ICreateSignInInput, ICreateTokenInput, ISignInRequest, TSignInTake } from './access';
 import type { IRegistryClock } from './memory';
 
@@ -24,7 +23,7 @@ export class MemoryAccess implements IAccessRegistry {
   createToken(input: ICreateTokenInput): Promise<IAccessToken> {
     const token: IAccessToken = {
       id: this.newId(),
-      user: normalizeUser(input.user),
+      user: { id: input.user.id, via: input.user.via, login: input.user.login },
       label: input.label,
       createdAt: this.now(),
       expiresAt: input.expiresAt,
@@ -36,9 +35,8 @@ export class MemoryAccess implements IAccessRegistry {
   }
 
   tokensOf(user: IUserRef): Promise<IAccessToken[]> {
-    const key = userKey(user);
     return Promise.resolve([...this.tokens.values()].map((t) => t.token)
-      .filter((t) => userKey(t.user) === key)
+      .filter((t) => t.user.id === user.id)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
   }
 
@@ -54,7 +52,7 @@ export class MemoryAccess implements IAccessRegistry {
 
   revokeToken(user: IUserRef, id: string): Promise<boolean> {
     const held = this.tokens.get(id);
-    if (!held || userKey(held.token.user) !== userKey(user)) return Promise.resolve(false);
+    if (!held || held.token.user.id !== user.id) return Promise.resolve(false);
     this.tokens.delete(id);
     return Promise.resolve(true);
   }
@@ -71,10 +69,10 @@ export class MemoryAccess implements IAccessRegistry {
     return Promise.resolve(held && held.request.expiresAt > now ? held.request : null);
   }
 
-  approveSignInRequest(userCode: string, user: IUserRef, now: string): Promise<boolean> {
+  approveSignInRequest(userCode: string, user: IPerson, now: string): Promise<boolean> {
     const held = this.requests.get(userCode);
     if (!held || held.request.expiresAt <= now || held.request.approvedBy) return Promise.resolve(false);
-    this.requests.set(userCode, { ...held, request: { ...held.request, approvedBy: normalizeUser(user) } });
+    this.requests.set(userCode, { ...held, request: { ...held.request, approvedBy: { id: user.id, via: user.via, login: user.login } } });
     return Promise.resolve(true);
   }
 

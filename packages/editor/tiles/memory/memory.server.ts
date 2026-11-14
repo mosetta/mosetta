@@ -20,18 +20,18 @@ import {
 } from './memoryLogic';
 import type { INotesEdit } from './memoryLogic';
 import {
-  addJournalToken, editNotesToken, importMemoryToken, keepConversationToken, linkResourceToken, listConversationsToken, listResourcesToken,
+  addJournalToken, editNotesToken, keepConversationToken, linkResourceToken, listConversationsToken, listResourcesToken,
   readConversationToken, readJournalToken, readNotesToken, removeConversationToken, takeTaskToken, unlinkResourceToken, writeNotesToken,
 } from './memoryCommon';
 import type {
-  IConversationHead, IConversationState, IJournalEntry, IKeptConversation, IMemoryImport, INotes, IPersonRef, IResource, IWaitingTask,
+  IConversationHead, IConversationState, IJournalEntry, IKeptConversation, INotes, IPersonRef, IResource, IWaitingTask,
   TKept, TNotesEdited, TNotesWrite, TResourceLink, TResourcesChange,
 } from './memoryCommon';
 
 /** an editor of the site, as the host vouches for them */
 const editorOf = (caller: ICaller | null): IPersonRef | null => (
-  Array.isArray(caller?.roles) && (caller.roles as unknown[]).includes('editor') && typeof caller.via === 'string' && typeof caller.login === 'string' && caller.login
-    ? { via: caller.via, login: caller.login }
+  Array.isArray(caller?.roles) && (caller.roles as unknown[]).includes('editor') && typeof caller.id === 'string' && caller.id && typeof caller.via === 'string' && typeof caller.login === 'string' && caller.login
+    ? { id: caller.id, via: caller.via, login: caller.login }
     : null);
 
 const editorsOnly = ({ caller }: { readonly caller: ICaller | null }): boolean => editorOf(caller) !== null;
@@ -54,8 +54,6 @@ const linkSchema = (builder: ICreateSchema['builder']) => builder.union([
   builder.object({ kind: builder.literal('github'), fullName: builder.string().min(3).max(200), installationId: builder.number().int().positive() }),
   builder.object({ kind: builder.literal('web'), url: builder.string().min(1).max(2048) }),
 ]);
-
-const personSchema = (builder: ICreateSchema['builder']) => builder.object({ via: builder.string().min(1).max(40), login: builder.string().min(1).max(100) });
 
 // ---- notes ----
 
@@ -389,39 +387,12 @@ class TakeTaskAction extends ServerAction<{}, { task: IWaitingTask | null }> {
   }
 }
 
-@DiServerAction(importMemoryToken, { description: 'What the site linked and its journal, carried in from where the platform kept them before — again changes nothing' })
-class ImportMemoryAction extends ServerAction<IMemoryImport, { resources: number; journal: number }> {
-  constructor(
-    @DiInject(DATABASE_TOKEN) private readonly db: IDatabase,
-    @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport,
-  ) {
-    super();
-  }
-
-  authorize(access: IServerActionAccess<IMemoryImport>) {
-    return editorsOnly(access);
-  }
-
-  createSchema({ builder }: ICreateSchema) {
-    return builder.object({
-      resources: builder.array(builder.object({ link: linkSchema(builder), title: builder.string().max(200), addedBy: personSchema(builder), addedAt: builder.string().max(40) })).max(500),
-      journal: builder.array(builder.object({
-        at: builder.string().max(40), by: personSchema(builder), source: builder.enum(['assistant', 'editor']), action: builder.string().max(80), summary: builder.string().max(500),
-      })).max(5000),
-    });
-  }
-
-  async action({ input }: IServerActionPayload<IMemoryImport>): Promise<{ resources: number; journal: number }> {
-    return new SiteMemory(this.db, documentsOf(this.transport)).import(input);
-  }
-}
-
 export default defineServerSide({
   services: [
     DevContentTransport,
     ReadNotesAction, WriteNotesAction, ToolEditNotesAction,
     ListConversationsAction, ReadConversationAction, KeepConversationAction, RemoveConversationAction,
     ListResourcesAction, LinkResourceAction, UnlinkResourceAction,
-    ReadJournalAction, AddJournalAction, TakeTaskAction, ImportMemoryAction,
+    ReadJournalAction, AddJournalAction, TakeTaskAction,
   ],
 });

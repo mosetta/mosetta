@@ -5,8 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { MemoryAccess, newUserCode, sha256Hex } from '../../tenancy/src/tenancy';
 import { approveSignIn, makeToken, revokeToken, signInAsked, tokensOf } from '../../../apps/cabinet/tiles/access/accessLogic';
 
-const owner = { via: 'github', login: 'Octocat' };
-const other = { via: 'github', login: 'mallory' };
+const owner = { id: 'u_octocat', via: 'github', login: 'octocat' };
+const other = { id: 'u_mallory', via: 'github', login: 'mallory' };
 
 describe('the cabinet\'s access module', () => {
   it('makes a token shown once, lists it without the token, revokes it for good', async () => {
@@ -37,6 +37,6 @@ describe('the cabinet\'s access module', () => {
     expect(await approveSignIn(access, owner, code, now)).toEqual({ ok: true });
     expect(await signInAsked(access, code, now)).toMatchObject({ ok: true, approved: true });
     expect(await approveSignIn(access, owner, code, now), 'approved once').toEqual({ ok: false, code: 'SIGN_IN_GONE' });
-    expect(await access.takeSignInRequest('h', now.toISOString()), 'the CLI gets it as the person').toMatchObject({ status: 'approved', user: { via: 'github', login: 'octocat' } });
+    expect(await access.takeSignInRequest('h', now.toISOString()), 'the CLI gets it as the person').toMatchObject({ status: 'approved', user: { id: 'u_octocat', via: 'github', login: 'octocat' } });
   });
 });

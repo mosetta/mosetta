@@ -21,7 +21,7 @@ class InstallAction extends ServerAction<IInstallAsked, { ok: boolean; message?:
       consumer: builder.string(),
       version: builder.string(),
       grant: builder.array(builder.string()),
-      person: builder.object({ via: builder.string(), login: builder.string() }).optional(),
+      person: builder.object({ id: builder.string(), via: builder.string(), login: builder.string() }).optional(),
     });
   }
 }

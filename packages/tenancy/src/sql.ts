@@ -7,8 +7,9 @@
 // The SQL is the subset SQLite and Postgres share: `?` placeholders (a Postgres wrapper numbers
 // them), `INSERT … SELECT … WHERE`, `ON CONFLICT … DO UPDATE/NOTHING`, text timestamps, ids made
 // by the application. Nothing D1-specific. The schema is in ../migrations (plain SQL files).
-import { asDisabledDistributions, asPublicOrigin, limitOf, normalizeUser, projectPrefix, subdomainIssue } from './model';
+import { asDisabledDistributions, asPublicOrigin, folded, limitOf, projectPrefix, subdomainIssue, userIdOf } from './model';
 import type {
+  IIdentity,
   IMember,
   IMembership,
   IPaletteRecord,
@@ -49,11 +50,14 @@ interface IProjectRow {
 }
 
 interface IUserRow {
+  id: string;
   via: string;
   login: string;
-  project_limit: number;
+  project_limit: number | null;
   created_at: string;
 }
+
+const USER_COLUMNS = 'id, via, login, project_limit, created_at';
 
 const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.mode, p.storage_bucket, p.storage_prefix, p.created_at, p.public_origin, p.namespace, p.disabled_distributions';
 
@@ -100,9 +104,10 @@ function projectWithPalettes(rows: (IProjectRow & { palette: string | null; serv
 const paletteOf = (row: IPaletteRow): IPaletteRecord => ({ brand: row.brand, projectId: row.project_id, createdAt: row.created_at });
 
 const userOf = (row: IUserRow): IUserRecord => ({
+  id: row.id,
   via: row.via,
   login: row.login,
-  projectLimit: Number(row.project_limit),
+  projectLimit: row.project_limit === null ? null : Number(row.project_limit),
   createdAt: row.created_at,
 });
 
@@ -139,36 +144,37 @@ export class SqlRegistry implements IProjectRegistry {
   async create(input: ICreateProjectInput): Promise<TCreateProjectResult> {
     const issue = subdomainIssue(input.subdomain);
     if (issue) return { ok: false, code: 'INVALID_SUBDOMAIN', message: issue };
-    const owner = normalizeUser(input.owner);
+    const owner = input.owner.id;
     const id = this.newId();
     const storage = input.storage ?? { bucket: null, prefix: projectPrefix(id) };
     const createdAt = this.now();
     const newcomer = limitOf(input.newcomerLimit);
-    // ONE transaction: the project goes in only while its owner owns fewer projects than their
-    // limit (an unknown person's is the newcomer's), the membership only if the project went in, and a
-    // taken subdomain fails the unique constraint — rolling both back
+    // ONE transaction: the project goes in only while its owner — a person the registry knows — owns
+    // fewer projects than their limit (the newcomer's where nobody set one), the membership only if
+    // the project went in, and a taken subdomain fails the unique constraint — rolling both back
     let results: { meta: { changes?: number } }[];
     try {
       results = await this.db.batch([
         this.db.prepare(
           'INSERT INTO projects (id, subdomain, namespace, status, mode, storage_bucket, storage_prefix, created_at) '
           + 'SELECT ?, ?, ?, ?, ?, ?, ?, ? '
-          + 'WHERE (SELECT COUNT(*) FROM members WHERE via = ? AND login = ? AND role = \'owner\') '
-          + '< COALESCE((SELECT project_limit FROM users WHERE via = ? AND login = ?), ?)',
+          + 'WHERE EXISTS (SELECT 1 FROM users WHERE id = ?) '
+          + 'AND (SELECT COUNT(*) FROM members WHERE user_id = ? AND role = \'owner\') '
+          + '< COALESCE((SELECT project_limit FROM users WHERE id = ?), ?)',
         ).bind(
           id, input.subdomain, input.namespace ?? input.subdomain, input.status ?? 'provisioning', input.mode ?? 'shared', storage.bucket, storage.prefix, createdAt,
-          owner.via, owner.login, owner.via, owner.login, newcomer,
+          owner, owner, owner, newcomer,
         ),
-        this.db.prepare('INSERT INTO members (project_id, via, login, role) SELECT id, ?, ?, \'owner\' FROM projects WHERE id = ?')
-          .bind(owner.via, owner.login, id),
+        this.db.prepare('INSERT INTO members (project_id, user_id, role) SELECT id, ?, \'owner\' FROM projects WHERE id = ?')
+          .bind(owner, id),
       ]);
     } catch (e) {
       if (isUniqueViolation(e)) return { ok: false, code: 'SUBDOMAIN_TAKEN', message: `${input.subdomain} is taken` };
       throw e;
     }
     if (changed(results[0]) === 0) {
-      const user = await this.user(owner);
-      return { ok: false, code: 'LIMIT_REACHED', message: `${owner.login} may own ${user ? user.projectLimit : newcomer} project(s)` };
+      const user = await this.user(input.owner);
+      return { ok: false, code: 'LIMIT_REACHED', message: user ? `${user.login} may own ${user.projectLimit ?? newcomer} project(s)` : 'nobody the platform knows — sign in again' };
     }
     return {
       ok: true,
@@ -187,8 +193,6 @@ export class SqlRegistry implements IProjectRegistry {
       this.db.prepare('DELETE FROM tile_palettes WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM members WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM project_secrets WHERE project_id = ?').bind(id),
-      this.db.prepare('DELETE FROM project_resources WHERE project_id = ?').bind(id),
-      this.db.prepare('DELETE FROM project_journal WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM projects WHERE id = ?').bind(id),
     ]);
     return changed(done[done.length - 1]) > 0;
@@ -250,61 +254,105 @@ export class SqlRegistry implements IProjectRegistry {
   }
 
   async listFor(user: IUserRef): Promise<IMembership[]> {
-    const { via, login } = normalizeUser(user);
     const { results } = await this.db.prepare(
       `SELECT ${PROJECT_COLUMNS}, m.role FROM members m JOIN projects p ON p.id = m.project_id `
-      + 'WHERE m.via = ? AND m.login = ? ORDER BY p.created_at DESC, p.subdomain',
-    ).bind(via, login).all<IProjectRow & { role: string }>();
+      + 'WHERE m.user_id = ? ORDER BY p.created_at DESC, p.subdomain',
+    ).bind(user.id).all<IProjectRow & { role: string }>();
     return results.map((row) => ({ project: projectOf(row), role: row.role as TRole }));
   }
 
   async members(projectId: string): Promise<IMember[]> {
-    const { results } = await this.db.prepare('SELECT via, login, role FROM members WHERE project_id = ? ORDER BY via, login')
-      .bind(projectId).all<{ via: string; login: string; role: string }>();
-    return results.map((row) => ({ user: { via: row.via, login: row.login }, role: row.role as TRole }));
+    const { results } = await this.db.prepare(
+      'SELECT u.id, u.via, u.login, m.role FROM members m JOIN users u ON u.id = m.user_id WHERE m.project_id = ? ORDER BY u.via, u.login, u.id',
+    ).bind(projectId).all<{ id: string; via: string; login: string; role: string }>();
+    return results.map((row) => ({ user: { id: row.id, via: row.via, login: row.login }, role: row.role as TRole }));
   }
 
   async setMember(projectId: string, user: IUserRef, role: TRole): Promise<boolean> {
-    const { via, login } = normalizeUser(user);
-    // the WHERE both limits the insert to an existing project and keeps SQLite's parser from
-    // reading ON CONFLICT as a join constraint
+    // the WHERE both limits the insert to an existing project and a person the registry knows, and
+    // keeps SQLite's parser from reading ON CONFLICT as a join constraint
     const result = await this.db.prepare(
-      'INSERT INTO members (project_id, via, login, role) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?) '
-      + 'ON CONFLICT (project_id, via, login) DO UPDATE SET role = excluded.role',
-    ).bind(projectId, via, login, role, projectId).run();
+      'INSERT INTO members (project_id, user_id, role) SELECT ?, ?, ? '
+      + 'WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?) AND EXISTS (SELECT 1 FROM users WHERE id = ?) '
+      + 'ON CONFLICT (project_id, user_id) DO UPDATE SET role = excluded.role',
+    ).bind(projectId, user.id, role, projectId, user.id).run();
     return changed(result) > 0;
   }
 
   async removeMember(projectId: string, user: IUserRef): Promise<boolean> {
-    const { via, login } = normalizeUser(user);
     // the last owner stays: a project always has one
     const result = await this.db.prepare(
-      'DELETE FROM members WHERE project_id = ? AND via = ? AND login = ? '
+      'DELETE FROM members WHERE project_id = ? AND user_id = ? '
       + 'AND (role <> \'owner\' OR (SELECT COUNT(*) FROM members WHERE project_id = ? AND role = \'owner\') > 1)',
-    ).bind(projectId, via, login, projectId).run();
+    ).bind(projectId, user.id, projectId).run();
     return changed(result) > 0;
   }
 
-  async ensureUser(user: IUserRef): Promise<IUserRecord> {
-    const { via, login } = normalizeUser(user);
-    await this.db.prepare('INSERT INTO users (via, login, project_limit, created_at) VALUES (?, ?, 0, ?) ON CONFLICT (via, login) DO NOTHING')
-      .bind(via, login, this.now()).run();
-    return (await this.user({ via, login }))!;
+  async signIn(identity: IIdentity): Promise<IUserRecord> {
+    const issuer = folded(identity.issuer);
+    const login = folded(identity.login);
+    const { subject } = identity;
+    const at = this.now();
+    const known = () => this.db.prepare('SELECT user_id, login FROM identities WHERE issuer = ? AND subject = ?')
+      .bind(issuer, subject).first<{ user_id: string; login: string }>();
+    let held = await known();
+    if (!held) {
+      try {
+        // the one awaiting a first sign-in under this login: the provider's id for them is theirs now
+        const taken = await this.db.prepare(
+          'UPDATE identities SET subject = ? WHERE issuer = ? AND login = ? AND subject IS NULL '
+          + 'AND user_id = (SELECT MIN(user_id) FROM identities WHERE issuer = ? AND login = ? AND subject IS NULL)',
+        ).bind(subject, issuer, login, issuer, login).run();
+        if (changed(taken) === 0) {
+          // nobody: a new person, and how the provider knows them — together
+          const id = userIdOf(this.newId());
+          await this.db.batch([
+            this.db.prepare('INSERT INTO users (id, via, login, project_limit, created_at) VALUES (?, ?, ?, NULL, ?)').bind(id, issuer, login, at),
+            this.db.prepare('INSERT INTO identities (user_id, issuer, subject, login, created_at) VALUES (?, ?, ?, ?, ?)').bind(id, issuer, subject, login, at),
+          ]);
+        }
+      } catch (e) {
+        // the same sign-in arriving twice: the other one made the identity
+        if (!isUniqueViolation(e)) throw e;
+      }
+      held = await known();
+      if (!held) throw new Error(`the registry kept no identity for ${issuer}:${login}`);
+    }
+    // how they are called now, and that they came
+    await this.db.batch([
+      this.db.prepare('UPDATE identities SET login = ?, seen_at = ? WHERE issuer = ? AND subject = ?').bind(login, at, issuer, subject),
+      this.db.prepare('UPDATE users SET via = ?, login = ? WHERE id = ?').bind(issuer, login, held.user_id),
+    ]);
+    return (await this.user({ id: held.user_id }))!;
+  }
+
+  async personAt(issuer: string, login: string): Promise<IUserRecord> {
+    const at = folded(issuer);
+    const name = folded(login);
+    // whoever signed in under it last — else the one awaiting a first sign-in under it
+    const held = () => this.db.prepare(
+      'SELECT user_id FROM identities WHERE issuer = ? AND login = ? ORDER BY COALESCE(seen_at, \'\') DESC, created_at, user_id LIMIT 1',
+    ).bind(at, name).first<{ user_id: string }>();
+    let found = await held();
+    if (!found) {
+      const id = userIdOf(this.newId());
+      const now = this.now();
+      await this.db.batch([
+        this.db.prepare('INSERT INTO users (id, via, login, project_limit, created_at) VALUES (?, ?, ?, NULL, ?)').bind(id, at, name, now),
+        this.db.prepare('INSERT INTO identities (user_id, issuer, subject, login, created_at) VALUES (?, ?, NULL, ?, ?)').bind(id, at, name, now),
+      ]);
+      found = { user_id: id };
+    }
+    return (await this.user({ id: found.user_id }))!;
   }
 
   async user(user: IUserRef): Promise<IUserRecord | null> {
-    const { via, login } = normalizeUser(user);
-    const row = await this.db.prepare('SELECT via, login, project_limit, created_at FROM users WHERE via = ? AND login = ?')
-      .bind(via, login).first<IUserRow>();
+    const row = await this.db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE id = ?`).bind(user.id).first<IUserRow>();
     return row ? userOf(row) : null;
   }
 
-  async setProjectLimit(user: IUserRef, limit: number): Promise<IUserRecord> {
-    const { via, login } = normalizeUser(user);
-    await this.db.prepare(
-      'INSERT INTO users (via, login, project_limit, created_at) VALUES (?, ?, ?, ?) '
-      + 'ON CONFLICT (via, login) DO UPDATE SET project_limit = excluded.project_limit',
-    ).bind(via, login, limitOf(limit), this.now()).run();
-    return (await this.user({ via, login }))!;
+  async setProjectLimit(user: IUserRef, limit: number): Promise<IUserRecord | null> {
+    await this.db.prepare('UPDATE users SET project_limit = ? WHERE id = ?').bind(limitOf(limit), user.id).run();
+    return this.user(user);
   }
 }

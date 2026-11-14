@@ -25,7 +25,7 @@
  * @topic Who calls, from which block
  *
  * The host puts two things beside the input that the browser cannot be trusted with: the `caller`
- * — what the host vouches for about the person (`via`, `login`, their `roles` on the site), null
+ * — what the host vouches for about the person (their `id`, the `via` and `login` they are shown by, their `roles` on the site), null
  * when nobody is vouched for — and the `block` the call came from, read by the host off the page
  * itself: `{ page, node, reference, settings, draft }`. The browser sends only the page and the
  * node; the host finds the block on the published page (in a draft's preview, for the site's
@@ -50,7 +50,7 @@ export const EXECUTION_ENV_TOKEN = new SingleDiToken<ExecutionEnv>('EXECUTION_EN
 // Who calls is said by the HOST — the trust boundary in front of the runner (a platform's Worker
 // that verified a session, a dev server, a self-hosted gateway) — in one header it strips from every
 // incoming request before setting its own. What it says is ITS words: a platform that signs people
-// in with GitHub and keeps project roles says `{ via, login, roles }`, another host says what its
+// in and keeps project roles says `{ id, via, login, roles }`, another host says what its
 // model has. The framework passes them through to the action and never reads them; an action that
 // cares injects CALLER_TOKEN, and every action's `authorize` gets them.
 export const IDENTITY_HEADER = 'x-mosetta-identity';

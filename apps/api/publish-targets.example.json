@@ -1,7 +1,7 @@
 {
   "platform": {
     "publishers": [
-      "github:<login>"
+      "<a person's id — the sign-in's /whoami says it>"
     ],
     "requireClean": true,
     "providers": [

@@ -16,16 +16,16 @@ import {
 import { CALLER_TOKEN } from '@mosetta/server-action/core';
 import type { ICaller } from '@mosetta/server-action/core';
 import type { IDatabase, ISecrets, IServerActionAccess, IServerActionPayload } from '@mosetta/server-action/server';
-import type { IUserRef } from '@mosetta/tenancy';
+import type { IPerson } from '@mosetta/tenancy';
 import { accountOf, hostOf, provision, removeProject } from '@mosetta/cloudflare/provisioning';
 import { NO_PROVISIONING, provisioningOf } from './platformProvisioning';
 import type { IAccount } from './cabinet';
 import { createSiteToken, myAccountToken, removeSiteToken } from './projectsCommon';
 import type { TCreateSite, TMyAccount, TRemoveSite } from './projectsCommon';
 
-const signedIn = (caller: ICaller | null): caller is ICaller & { via: string; login: string } => typeof caller?.via === 'string' && typeof caller.login === 'string' && caller.login.length > 0;
+const signedIn = (caller: ICaller | null): caller is ICaller & { id: string; via: string; login: string } => typeof caller?.id === 'string' && caller.id.length > 0 && typeof caller.via === 'string' && typeof caller.login === 'string' && caller.login.length > 0;
 
-const personOf = (caller: ICaller | null): IUserRef | null => (signedIn(caller) ? { via: caller.via, login: caller.login } : null);
+const personOf = (caller: ICaller | null): IPerson | null => (signedIn(caller) ? { id: caller.id, via: caller.via, login: caller.login } : null);
 
 @DiServerAction(myAccountToken, { description: 'The account of the person signed in: their sites, how many they may make, the platform\'s palettes' })
 class MyAccountAction extends ServerAction<{}, TMyAccount> {
