@@ -63,6 +63,9 @@ describe('the head', () => {
     expect(asked('https://cdn.example/i.svg')).toBe('https://cdn.example/i.svg');
     expect(asked('http://cdn.example/i.svg')).toBeNull();
     expect(asked('https://x/"><script>')).toBeNull();
+    expect(asked('/favicon.ico?i=0123456789ab'), 'the site\'s own icon, at the site\'s own address').toBe('/favicon.ico?i=0123456789ab');
+    expect(asked('/favicon.ico?i=x')).toBeNull();
+    expect(asked('/elsewhere.png')).toBeNull();
   });
 });
 

@@ -166,6 +166,22 @@ export interface IPaletteRoles {
   readonly workbench: TWorkbenchRoles;
 }
 
+/** what the site's icon is set from: an SVG, a picture at an address, a picture's own bytes — or none of its own any more */
+export interface ISiteIconAsk {
+  readonly svg?: string;
+  readonly url?: string;
+  /** a picture as the person's browser read it off a file: its type and its bytes, base64 */
+  readonly picture?: { readonly type: string; readonly base64: string };
+  readonly remove?: boolean;
+}
+
+/**
+ * The site's icon set — its face in the workbench and the icon every page shows in a browser's tab
+ * unless a page names its own. Kept in the site's content; the answer is its address on the site,
+ * null — the site has none of its own.
+ */
+export const setSiteIconToken = new ServerActionToken<ISiteIconAsk, ContentActionResult<{ icon: string | null }>>({ actionName: 'toolSetSiteIcon', serverModuleName: 'content' });
+
 /** the palettes of the site's catalog that play a part in the workbench — what its shell asks before it offers the assistant */
 export const paletteRolesToken = new ServerActionToken<
   {},

@@ -26,9 +26,9 @@ import {
 import { CALLER_TOKEN } from '@mosetta/server-action/core';
 import type { ICaller } from '@mosetta/server-action/core';
 import type { IDatabase, ISecrets, IServerActionAccess, IServerActionPayload } from '@mosetta/server-action/server';
-import { SqlGithubInstallations, SqlRegistry } from '@mosetta/tenancy';
+import { SqlGithubInstallations } from '@mosetta/tenancy';
 import type { IUserRef } from '@mosetta/tenancy';
-import { providersFor } from '@mosetta/cloudflare/provisioning';
+import { hostOf } from '@mosetta/cloudflare/provisioning';
 import { nextQuestion, readWish } from '@mosetta/cloudflare/interview';
 import type { IInterviewModel } from '@mosetta/cloudflare/interview';
 import { onboardingPlan, planOf } from '@mosetta/cloudflare/onboardingPlan';
@@ -38,7 +38,9 @@ import type { ICloudflareRest } from '@mosetta/cloudflare/cloudflareRest';
 import { firstScreen } from '@mosetta/cloudflare/screenshots';
 import { RECORDING_MAX, WorkersAiTranscriber } from '@mosetta/cloudflare/transcriber';
 import type { IScoutFacts } from '@mosetta/cloudflare/scout';
-import { iconFrom, projectIconWith } from '@mosetta/cloudflare/icons';
+import { fetchedIcon, svgIcon } from '@mosetta/content/siteIcon';
+import type { TSiteIconPicture } from '@mosetta/content/siteIcon';
+import { siteIconOver } from '../site/siteIconStore';
 import { NO_PROVISIONING, provisioningOf } from '../projects/platformProvisioning';
 import { moveIn } from './moveInLogic';
 import { lookToken, moveInToken, nextQuestionToken, planToken, scoutToken, transcribeToken, understandToken } from './startCommon';
@@ -258,19 +260,20 @@ class MoveInAction extends ServerAction<{ subdomain: string; onboarding: Record<
     if (!person) return { ok: false, code: 'SIGN_IN_REQUIRED', message: 'nobody is signed in' };
     const held = await provisioningOf(this.db, this.secrets, this.request);
     if (!held) return { ok: false, code: 'NO_PROVISIONING', message: NO_PROVISIONING };
-    const { p, template } = held;
-    const registry = new SqlRegistry(this.db);
+    const { p } = held;
     return moveIn({
       p,
       installations: new SqlGithubInstallations(this.db),
       // its icon: the old site's favicon copied in, else one drawn — the person waits for it a while at most
       icon: async (project, brief) => {
-        const icon = projectIconWith(registry, project, providersFor(template, project), await modelOf(this.secrets, 'ICON_MODEL', ICON_MODEL));
+        const icon = siteIconOver(p.contentOf(project), `https://${hostOf(project, p)}`, await modelOf(this.secrets, 'ICON_MODEL', ICON_MODEL));
         const work = async (): Promise<void> => {
-          let url: string | null = null;
-          if (brief.url) url = await iconFrom(icon, { url: brief.url }).catch(() => null);
-          url ??= await icon.draw({ name: project.subdomain, about: brief.about, colors: brief.colors });
-          if (url) await icon.set(url);
+          let picture: TSiteIconPicture | null = brief.url ? await fetchedIcon(brief.url).catch(() => null) : null;
+          if (!picture) {
+            const svg = await icon.draw({ name: project.subdomain, about: brief.about, colors: brief.colors });
+            picture = svg ? svgIcon(svg) : null;
+          }
+          if (picture) await icon.keep(picture);
         };
         let timer: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([work(), new Promise<void>((resolve) => {

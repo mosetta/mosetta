@@ -560,7 +560,7 @@ export function sourceLinkOf(repository) {
 }
 
 /** what a service may be granted on a site that takes it: palettes, a palette's tile, or the host's doors */
-const SERVICE_GRANT_RE = /^(?:@(?:previews|media|code|icon|repositories)|[a-z][a-z0-9-]{0,62}(?:\/[a-z][A-Za-z0-9]{0,63})?)$/;
+const SERVICE_GRANT_RE = /^(?:@(?:previews|media|code|repositories)|[a-z][a-z0-9-]{0,62}(?:\/[a-z][A-Za-z0-9]{0,63})?)$/;
 /** an action of the palette named for a workbench: `<tile>.<action>` */
 const WORKBENCH_ACTION_RE = /^[a-z][A-Za-z0-9]{0,63}\.[A-Za-z][A-Za-z0-9_]{0,63}$/;
 /** the parts a palette may play in a workbench (@mosetta/content/workbench) */
@@ -577,7 +577,7 @@ export function serviceOf(raw) {
   if (unknown !== undefined) throw new Error(`mosetta.json: service.${unknown} is no part of a service's offer — it is { "grant": [...] }`);
   const grant = raw?.grant ?? [];
   if (!Array.isArray(grant) || grant.length > 32 || !grant.every((g) => typeof g === 'string' && SERVICE_GRANT_RE.test(g))) {
-    throw new Error('mosetta.json: service.grant is up to 32 palettes (`brand`), tiles (`brand/tile`) or host doors (`@previews`, `@media`, `@code`, `@icon`, `@repositories`) the service asks to call');
+    throw new Error('mosetta.json: service.grant is up to 32 palettes (`brand`), tiles (`brand/tile`) or host doors (`@previews`, `@media`, `@code`, `@repositories`) the service asks to call');
   }
   return { grant: [...new Set(grant)] };
 }

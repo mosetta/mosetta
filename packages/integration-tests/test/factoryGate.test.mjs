@@ -34,6 +34,7 @@ const state = {
   published: [], // publish markers, for the derivation
   docs: {}, // `pages/<name>/versions/<rev>.json` → doc, for the derivation
   config: null, // the project's content config; null → 404 → the default query policy
+  icon: null, // the site's own icon: { pointer, pictures: { <tag>: picture } }; null → 404 → none of its own
   fail: {}, // path → how many next reads answer 503 (a store that fails)
   hits: {}, // path → reads served
   helloIntegrity: null, // the catalog's integrity of the hello block; null — none named
@@ -149,6 +150,15 @@ describe('the factory gate', () => {
       if (p === `${S3}config.json`) {
         if (!state.config) return res.writeHead(404).end('NoSuchKey');
         return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(state.config));
+      }
+      if (p === `${S3}icon.json`) {
+        if (!state.icon) return res.writeHead(404).end('NoSuchKey');
+        return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(state.icon.pointer));
+      }
+      const picture = /^\/__mosetta_s3__\/content\/icons\/([0-9a-f]{12})\.json$/.exec(p);
+      if (picture) {
+        const kept = state.icon?.pictures[picture[1]];
+        return kept ? res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(kept)) : res.writeHead(404).end('NoSuchKey');
       }
       if (p === `${S3}generation.json`) {
         if (!state.generation) return res.writeHead(404).end('no marker');
@@ -380,6 +390,61 @@ describe('the factory gate', () => {
     await settle();
     expect([...store.keys()].some((k) => k.includes('site-preview')), 'no preview is kept').toBe(false);
     state.engine = state.engine.replace("const TAG = 'deployed'", "const TAG = 'echo'");
+    state.generation = null;
+  });
+
+  it('the site\'s own icon: its content says which, the site serves it at /favicon.ico and its pages are rendered wearing it — read once a generation', async () => {
+    const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#123"/></svg>';
+    const store = new Map();
+    const cache = {
+      async match(req) { return store.get(new URL(req.url).toString())?.clone(); },
+      async put(req, res) { store.set(new URL(req.url).toString(), res); },
+    };
+    const gate = new FactoryGate(fakeLoader(), origin, undefined, null, cache);
+    const hit = (p, init) => gate.fetch(new Request(`http://render:3000${p}`, init));
+    const settle = () => new Promise((r) => setTimeout(r, 10));
+    const ICON = '/__mosetta_s3__/content/icon.json';
+    state.generation = 'i1';
+    state.icon = null;
+    // none of its own: the host's default (the header only a host sets), else nothing here
+    expect((await hit('/favicon.ico')).status, 'no icon, no default').toBe(404);
+    const fallback = await hit('/favicon.ico', { headers: { 'x-mosetta-site-icon': `data:image/svg+xml,${encodeURIComponent(SVG)}` } });
+    expect([fallback.status, fallback.headers.get('content-type'), await fallback.text()]).toEqual([200, 'image/svg+xml', SVG]);
+    const elsewhere = await hit('/favicon.ico', { headers: { 'x-mosetta-site-icon': 'https://cdn.example/icons/host.png' } });
+    expect([elsewhere.status, elsewhere.headers.get('location')]).toEqual([302, 'https://cdn.example/icons/host.png']);
+    await (await hit('/page')).text();
+    await settle();
+    const before = [...store.keys()].filter((k) => k.includes('%22g-i1%22')).length;
+
+    // its own: an SVG kept in its content, served as it is — made safe again on the way out
+    state.icon = { pointer: { tag: '0123456789ab', type: 'image/svg+xml' }, pictures: { '0123456789ab': { type: 'image/svg+xml', svg: SVG }, 'ffffffffffff': { type: 'image/png', base64: Buffer.from([137, 80, 78, 71]).toString('base64') } } };
+    state.generation = 'i2';
+    state.hits[ICON] = 0;
+    const named = await hit('/favicon.ico?i=0123456789ab', { headers: { 'x-mosetta-site-icon': 'https://cdn.example/icons/host.png' } });
+    expect([named.status, named.headers.get('content-type'), await named.text()], 'its own, not the host\'s default').toEqual([200, 'image/svg+xml', SVG]);
+    expect(named.headers.get('cache-control'), 'an address that names the picture may be kept — within what a browser may keep of a host').toBe('public, max-age=172800, immutable');
+    expect(named.headers.get('content-security-policy')).toContain("default-src 'none'");
+    const plain = await hit('/favicon.ico');
+    expect([plain.status, plain.headers.get('cache-control'), await plain.text()], 'asked by a browser on its own').toEqual([200, 'public, max-age=3600', SVG]);
+    expect((await hit('/favicon.ico', { method: 'HEAD' })).headers.get('content-type')).toBe('image/svg+xml');
+    await (await hit('/page')).text();
+    await (await hit('/page')).text();
+    await settle();
+    expect(state.hits[ICON], 'which icon the site has: read once a generation').toBe(1);
+    const underI2 = [...store.keys()].filter((k) => k.includes('%22g-i2%22'));
+    expect(underI2, 'the page kept under the icon it was rendered with').toHaveLength(1);
+    expect(before).toBe(1);
+
+    // another picture, a new generation: its bytes as they were kept
+    state.icon.pointer = { tag: 'ffffffffffff', type: 'image/png' };
+    state.generation = 'i3';
+    const png = await hit('/favicon.ico?i=ffffffffffff');
+    expect([png.status, png.headers.get('content-type'), [...new Uint8Array(await png.arrayBuffer())]]).toEqual([200, 'image/png', [137, 80, 78, 71]]);
+    // a pointer whose picture is gone: the host's default again
+    state.icon.pointer = { tag: 'aaaaaaaaaaaa', type: 'image/png' };
+    state.generation = 'i4';
+    expect((await hit('/favicon.ico')).status).toBe(404);
+    state.icon = null;
     state.generation = null;
   });
 

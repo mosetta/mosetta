@@ -1,69 +1,70 @@
 // The project's ICON on Home (ADR-0082): its face here, in the sidebar and the cabinet, and the icon
-// every page wears in the browser's tab unless a page names its own. An editor uploads a picture or
-// removes it — the mosaic and mosetta's own icon stand in again — and has a new one drawn where a
-// palette of the site draws icons (the part `icon` it plays: a model draws it from the site's name
-// and notes, and sets it). The host keeps the icon where it says; a host that keeps none shows the
-// face and offers no change.
+// every page wears in the browser's tab unless a page names its own. It is the site's own data: an
+// editor uploads a picture or removes it — the mosaic and the host's default stand in again — through
+// the editor's own action, and has a new one drawn where a palette of the site draws icons (the part
+// `icon` it plays: a model draws it from the site's name and notes, and sets it the same way).
 import { useState } from 'react';
 import { Mosaic } from '@mosetta/ui';
-import { MEDIA_UPLOAD_PATH } from '@mosetta/content/media';
+import { useServerActionCall } from '@mosetta/react/server-action';
+import { ICON_BYTES_MAX } from '@mosetta/content/siteIcon';
 import { announceProjectIcon } from '../workbench/projectInfo';
 import { drawIconByAction } from '../workbench/paletteRoles';
+import { setSiteIconToken } from '../content/contentCommon';
 
-/** what an icon may be uploaded as — the media store keeps no SVG from a browser */
-const ICON_TYPES = 'image/png,image/webp,image/gif,image/jpeg';
+/** what an icon may be uploaded as */
+const ICON_TYPES = 'image/png,image/webp,image/gif,image/jpeg,image/svg+xml,image/x-icon,.ico';
 
 type TWork = 'drawing' | 'uploading' | 'removing' | null;
 
 const WORDS: Record<NonNullable<TWork>, string> = { drawing: 'Drawing a new icon…', uploading: 'Uploading…', removing: 'Removing…' };
 
-async function answerOf(res: Response): Promise<{ icon?: string | null; error?: { message?: string } } | null> {
-  return (await res.json().catch(() => null)) as { icon?: string | null; error?: { message?: string } } | null;
-}
-
-/** a picture put into the project's media — its public address */
-async function uploaded(file: File): Promise<string> {
-  const signing = await fetch(MEDIA_UPLOAD_PATH, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({ name: file.name, type: file.type, size: file.size }),
-  });
-  const signed = (await signing.json().catch(() => null)) as { upload?: { method: string; url: string; headers: Record<string, string> }; url?: string; error?: { message?: string } } | null;
-  if (!signing.ok || !signed?.upload || !signed.url) throw new Error(signed?.error?.message ?? `the upload could not start (${signing.status})`);
-  const put = await fetch(signed.upload.url, { method: signed.upload.method, headers: signed.upload.headers, body: file });
-  if (!put.ok) throw new Error(`the media store refused the picture (${put.status})`);
-  return signed.url;
+/** a file's bytes, base64 */
+async function base64Of(file: File): Promise<string> {
+  const view = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (let at = 0; at < view.length; at += 0x8000) binary += String.fromCharCode(...view.subarray(at, at + 0x8000));
+  return btoa(binary);
 }
 
 /**
- * `path` — where the host keeps the icon, for a person who may change it; null — shown, not changed.
- * `draw` — the action of a palette that draws one (the part `icon` it plays for the site); null —
- * nobody here draws: an icon is uploaded.
+ * `editable` — the person may change the icon (an editor of the site, signed in). `draw` — the
+ * action of a palette that draws one (the part `icon` it plays for the site); null — nobody here
+ * draws: an icon is uploaded.
  */
-export function ProjectIcon({ name, icon, path, draw = null }: { name: string; icon: string | null; path: string | null; draw?: string | null }) {
+export function ProjectIcon({ name, icon, editable, draw = null }: { name: string; icon: string | null; editable: boolean; draw?: string | null }) {
   const [work, setWork] = useState<TWork>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const run = async (kind: NonNullable<TWork>, step: () => Promise<Response>) => {
+  const set = useServerActionCall(setSiteIconToken);
+  const run = async (kind: NonNullable<TWork>, step: () => Promise<string | null>) => {
     setWork(kind);
     setFailure(null);
     try {
-      const res = await step();
-      const body = await answerOf(res);
-      if (!res.ok) throw new Error(body?.error?.message ?? `the platform answered ${res.status}`);
-      announceProjectIcon(body?.icon ?? null);
+      announceProjectIcon(await step());
     } catch (e) {
       setFailure((e as Error).message);
     } finally {
       setWork(null);
     }
   };
+  /** the icon as the site's own action leaves it — a refusal thrown in its words */
+  const asked = async (ask: Parameters<typeof set>[0]): Promise<string | null> => {
+    const answer = await set(ask);
+    if (!answer.ok) throw new Error(answer.message);
+    return answer.icon;
+  };
   const upload = (file: File | undefined) => {
-    if (!file || !path) return;
-    void run('uploading', async () => fetch(path, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ url: await uploaded(file) }),
-    }));
+    if (!file) return;
+    void run('uploading', async () => {
+      if (file.size > ICON_BYTES_MAX) throw new Error(`the picture is larger than ${ICON_BYTES_MAX / 1000} KB`);
+      return asked({ picture: { type: file.type || (file.name.toLowerCase().endsWith('.ico') ? 'image/x-icon' : ''), base64: await base64Of(file) } });
+    });
+  };
+  /** a palette draws one and sets it: the address back, or why not */
+  const drawn = async (route: string): Promise<string | null> => {
+    const res = await drawIconByAction(route);
+    const body = (await res.json().catch(() => null)) as { icon?: string | null; error?: { message?: string } } | null;
+    if (!res.ok || typeof body?.icon !== 'string') throw new Error(body?.error?.message ?? `the palette answered ${res.status}`);
+    return body.icon;
   };
   return (
     <div className={`workbench__home-icon${work ? ' workbench__home-icon--frozen' : ''}`}
@@ -82,7 +83,7 @@ export function ProjectIcon({ name, icon, path, draw = null }: { name: string; i
                 size={48}
                 className="workbench__home-mosaic" />
       )}
-      {path ? (
+      {editable ? (
         <span className="workbench__home-icon-actions">
           {work ? <span className="workbench__home-fact-label">{WORDS[work]}</span> : (
             <>
@@ -91,7 +92,7 @@ export function ProjectIcon({ name, icon, path, draw = null }: { name: string; i
                         className="workbench__home-notes-edit"
                         data-test-id="workbench-home-icon-draw"
                         data-tooltip="A model draws an icon from the site's name and notes — the tab of every page shows it"
-                        onClick={() => void run('drawing', () => drawIconByAction(draw))}>
+                        onClick={() => void run('drawing', () => drawn(draw))}>
                   {icon ? 'Draw a new icon' : 'Draw an icon'}
                 </button>
               ) : null}
@@ -109,7 +110,7 @@ export function ProjectIcon({ name, icon, path, draw = null }: { name: string; i
                 <button type="button"
                         className="workbench__home-notes-edit"
                         data-test-id="workbench-home-icon-remove"
-                        onClick={() => void run('removing', () => fetch(path, { method: 'DELETE', headers: { accept: 'application/json' } }))}>
+                        onClick={() => void run('removing', () => asked({ remove: true }))}>
                   Remove
                 </button>
               ) : null}

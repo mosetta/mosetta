@@ -1,13 +1,17 @@
 // Making a site to move another one in, and a site's icon, as the cabinet's own code answers them
-// (apps/cabinet tiles/start moveInLogic, tiles/site siteIconLogic) — over the registry's port and a
-// bucket, here in memory.
+// (apps/cabinet tiles/start moveInLogic, tiles/site siteIconLogic and siteIconStore) — over the
+// registry's port and a bucket, here in memory.
 import { describe, expect, it } from 'vitest';
 import { MemoryGithubInstallations, MemoryRegistry } from '../../tenancy/src/tenancy';
 import type { IProjectRecord } from '../../tenancy/src/tenancy';
 import type { IContentStore, IProvisioning } from '../../cloudflare/src/provisioning';
 import { moveIn, RESOURCES_SEED_KEY } from '../../../apps/cabinet/tiles/start/moveInLogic';
 import type { IIconBrief } from '../../../apps/cabinet/tiles/start/moveInLogic';
-import { setSiteIcon } from '../../../apps/cabinet/tiles/site/siteIconLogic';
+import { carryIcons, setSiteIcon } from '../../../apps/cabinet/tiles/site/siteIconLogic';
+import { siteIconOver } from '../../../apps/cabinet/tiles/site/siteIconStore';
+import { accountOf } from '../../cloudflare/src/provisioning';
+import { svgIcon } from '../../content/src/siteIcon';
+import type { TSiteIconPicture } from '../../content/src/siteIcon';
 
 const owner = { via: 'github', login: 'Octocat' };
 
@@ -103,6 +107,8 @@ describe('moving a site in, as the cabinet\'s own code', () => {
 });
 
 describe('a site\'s icon, as the cabinet\'s own code', () => {
+  const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#123"/></svg>';
+
   it('any member sets it — drawn, copied from an address, removed; a stranger\'s site is not theirs', async () => {
     const { registry } = await platform();
     await registry.setProjectLimit(owner, 1);
@@ -113,27 +119,75 @@ describe('a site\'s icon, as the cabinet\'s own code', () => {
     const world = {
       registry,
       iconOf: () => Promise.resolve({
-        set: (url: string | null) => registry.setIcon(made.project.id, url),
+        keep: (picture: TSiteIconPicture) => {
+          asked.push(`keep ${picture.type}`);
+          return Promise.resolve(`https://acme.mosetta.app/favicon.ico?i=${picture.type === 'image/png' ? 'aaaaaaaaaaaa' : 'bbbbbbbbbbbb'}`);
+        },
+        remove: () => {
+          asked.push('remove');
+          return Promise.resolve();
+        },
         draw: () => {
           asked.push('draw');
-          return Promise.resolve(drawable ? 'https://cdn.example/icons/drawn.svg' : null);
-        },
-        from: (url: string) => {
-          asked.push(`from ${url}`);
-          return url.startsWith('https://x.example/') ? Promise.resolve('https://cdn.example/icons/copied.png') : Promise.reject(new Error(`${url} answered 404`));
+          return Promise.resolve(drawable ? SVG : null);
         },
       }),
+      fetched: (url: string): Promise<TSiteIconPicture> => {
+        asked.push(`from ${url}`);
+        return url.startsWith('https://x.example/') ? Promise.resolve({ type: 'image/png', base64: 'iVBORw==' }) : Promise.reject(new Error(`${url} answered 404`));
+      },
     };
-    expect(await setSiteIcon(world, owner, { id: made.project.id, draw: true })).toEqual({ ok: true, icon: 'https://cdn.example/icons/drawn.svg' });
-    expect((await registry.byId(made.project.id))!.icon).toBe('https://cdn.example/icons/drawn.svg');
-    expect(await setSiteIcon(world, owner, { id: made.project.id, url: 'https://x.example/i.png' })).toEqual({ ok: true, icon: 'https://cdn.example/icons/copied.png' });
+    expect(await setSiteIcon(world, owner, { id: made.project.id, draw: true })).toEqual({ ok: true, icon: 'https://acme.mosetta.app/favicon.ico?i=bbbbbbbbbbbb' });
+    expect(await setSiteIcon(world, owner, { id: made.project.id, url: 'https://x.example/i.png' })).toEqual({ ok: true, icon: 'https://acme.mosetta.app/favicon.ico?i=aaaaaaaaaaaa' });
     expect(await setSiteIcon(world, owner, { id: made.project.id, url: 'https://gone.example/i.png' }), 'a picture that cannot be had is the answer').toMatchObject({ ok: false, code: 'BAD_PICTURE' });
-    expect(await setSiteIcon(world, owner, { id: made.project.id, url: 'https://gone.example/i.png', draw: true }), 'unless a drawing was asked in its place').toMatchObject({ ok: true, icon: 'https://cdn.example/icons/drawn.svg' });
+    expect(await setSiteIcon(world, owner, { id: made.project.id, url: 'https://gone.example/i.png', draw: true }), 'unless a drawing was asked in its place').toMatchObject({ ok: true, icon: 'https://acme.mosetta.app/favicon.ico?i=bbbbbbbbbbbb' });
     drawable = false;
     expect(await setSiteIcon(world, owner, { id: made.project.id, draw: true })).toMatchObject({ ok: false, code: 'NOT_DRAWN' });
     expect(await setSiteIcon(world, owner, { id: made.project.id })).toMatchObject({ ok: false, code: 'BAD_REQUEST' });
     expect(await setSiteIcon(world, owner, { id: made.project.id, remove: true })).toEqual({ ok: true, icon: null });
     expect(await setSiteIcon(world, { via: 'github', login: 'mallory' }, { id: made.project.id, remove: true }), 'not theirs').toMatchObject({ ok: false, code: 'NO_SUCH_PROJECT' });
-    expect(asked).toEqual(['draw', 'from https://x.example/i.png', 'from https://gone.example/i.png', 'from https://gone.example/i.png', 'draw', 'draw']);
+    expect(asked).toEqual([
+      'draw', 'keep image/svg+xml', 'from https://x.example/i.png', 'keep image/png', 'from https://gone.example/i.png', 'from https://gone.example/i.png', 'draw', 'keep image/svg+xml',
+      'draw', 'remove',
+    ]);
+  });
+
+  it('kept in the site\'s own content, the site told its content changed; the cabinet\'s list shows each site\'s icon at the site\'s address', async () => {
+    const { registry, objects, p } = await platform();
+    await registry.setProjectLimit(owner, 2);
+    const made = await registry.create({ subdomain: 'acme', owner, status: 'active' });
+    if (!made.ok) throw new Error('not made');
+    const prefix = made.project.storage.prefix;
+    const icon = siteIconOver(p.contentOf(made.project), 'https://acme.mosetta.app', null);
+    const address = await icon.keep(svgIcon(SVG));
+    expect(address).toMatch(/^https:\/\/acme\.mosetta\.app\/favicon\.ico\?i=[0-9a-f]{12}$/);
+    const tag = address.slice(-12);
+    expect(JSON.parse(objects.get(`${prefix}icon.json`)!)).toEqual({ tag, type: 'image/svg+xml' });
+    expect(JSON.parse(objects.get(`${prefix}icons/${tag}.json`)!)).toEqual({ type: 'image/svg+xml', svg: SVG });
+    const generation = objects.get(`${prefix}generation.json`);
+    expect(generation, 'the site\'s readers read anew').toBeDefined();
+    expect(await icon.draw({ name: 'acme' }), 'no model here: nothing drawn').toBeNull();
+    expect((await accountOf(p, owner)).projects.map((site) => site.icon)).toEqual([address]);
+    await icon.remove();
+    expect(objects.has(`${prefix}icon.json`)).toBe(false);
+    expect(objects.get(`${prefix}generation.json`), 'told again').not.toBe(generation);
+    expect((await accountOf(p, owner)).projects.map((site) => site.icon)).toEqual([null]);
+  });
+
+  it('one-off: the icons the registry kept as addresses are carried into each site\'s own content — once; a picture gone is named, the rest go on', async () => {
+    const { registry, objects, p } = await platform();
+    await registry.setProjectLimit(owner, 3);
+    const sites = await Promise.all(['acme', 'shop', 'gone'].map(async (subdomain) => {
+      const made = await registry.create({ subdomain, owner, status: 'active' });
+      if (!made.ok) throw new Error('not made');
+      return made.project;
+    }));
+    const rows = [...sites.map((site) => ({ id: site.id, icon: `https://cdn.example/icons/${site.subdomain}.png` })), { id: 'no-such-project', icon: 'https://cdn.example/x.png' }];
+    const fetched = (url: string): Promise<TSiteIconPicture> => (url.includes('gone') ? Promise.reject(new Error(`${url} answered 404`)) : Promise.resolve({ type: 'image/png', base64: btoa(url) }));
+    const carry = () => carryIcons(rows, (id) => registry.byId(id), (project) => siteIconOver(p.contentOf(project), `https://${project.subdomain}.mosetta.app`, null), fetched);
+    expect(await carry()).toEqual({ carried: ['acme', 'shop'], kept: [], failed: [{ site: 'gone', message: 'https://cdn.example/icons/gone.png answered 404' }] });
+    expect(JSON.parse(objects.get(`${sites[0].storage.prefix}icon.json`)!)).toMatchObject({ type: 'image/png' });
+    expect(await carry(), 'again changes nothing').toMatchObject({ carried: [], kept: ['acme', 'shop'] });
+    expect(Object.fromEntries((await accountOf(p, owner)).projects.map((site) => [site.subdomain, Boolean(site.icon)]))).toEqual({ acme: true, shop: true, gone: false });
   });
 });

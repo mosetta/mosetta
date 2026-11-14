@@ -23,4 +23,21 @@ export type TSiteIcon
   = | { readonly ok: true; readonly icon: string | null }
   | { readonly ok: false; readonly code: string; readonly message: string };
 
+/** what the one-off carry of the sites' icons did, by site */
+export interface ICarriedIcons {
+  /** the sites whose icon was copied into their own content */
+  readonly carried: readonly string[];
+  /** the sites that keep an icon of their own already */
+  readonly kept: readonly string[];
+  /** the sites whose icon could not be read any more, with why */
+  readonly failed: readonly { readonly site: string; readonly message: string }[];
+}
+
+/**
+ * ONE-OFF: the sites' icons carried from where the platform's registry kept them (an address in
+ * `projects.icon`) into each site's own content. Again changes nothing. For the cabinet's editors —
+ * the platform's owner; goes, with the column, once every installation is carried.
+ */
+export const carryIconsToken = new ServerActionToken<{}, ICarriedIcons>({ actionName: 'carryIcons', serverModuleName: 'site', invalidates: [ACCOUNT_TAG] });
+
 export const siteIconToken = new ServerActionToken<IIconAsk, TSiteIcon>({ actionName: 'siteIcon', serverModuleName: 'site', invalidates: [ACCOUNT_TAG] });

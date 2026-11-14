@@ -23,8 +23,13 @@ import { draftSourceOf, overlayOf, overridesOf } from '../previewOverride';
 import type { IPreviewOverride } from '../previewOverride';
 import { tileHostsOf, StoreConnectors, publicBaseOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
-import { CONFIG_PATH, GENERATION_PATH } from '@mosetta/content/paths';
+import { CONFIG_PATH, GENERATION_PATH, ICON_PATH, iconDataPath } from '@mosetta/content/paths';
+import { siteIconPictureOf, siteIconPointerOf } from '@mosetta/content/siteIcon';
+import type { ISiteIconPointer } from '@mosetta/content/siteIcon';
 
+
+/** how long a site's icon is believed where the store keeps no generation marker */
+const ICON_TTL_MS = 30_000;
 
 export class SiteKnowledge {
   constructor(private readonly epochTtlMs: number = 0) {}
@@ -195,6 +200,63 @@ export class SiteKnowledge {
       if (this.siteIgnoredQuery.size > 8) this.siteIgnoredQuery.delete(this.siteIgnoredQuery.keys().next().value!);
     }
     return ignored;
+  }
+
+  // the site's own icon as its content says it, per selector: for the generation it was read at —
+  // or, where the store keeps no generation marker, for a short while
+  private readonly siteIcons = new Map<string, { generation: string | null; at: number; icon: ISiteIconPointer | null }>();
+
+  // the icons' pictures, by site and tag — a tag names its picture for good
+  private readonly iconPictures = new Map<string, { type: string; body: string | Uint8Array }>();
+
+  /**
+   * The site's own icon (`icon.json` of its content — siteIcon.ts): which picture its pages wear.
+   * Read once per content generation; no generation known — once in ICON_TTL_MS. Null — the site
+   * has none of its own. An unreadable store: the one read before, else none.
+   */
+  async siteIconFor(manager: StoreConnectors, selector: string, generation: string | null, now = Date.now()): Promise<ISiteIconPointer | null> {
+    const kept = this.siteIcons.get(selector);
+    if (kept && (generation ? kept.generation === generation : kept.generation === null && now - kept.at < ICON_TTL_MS)) return kept.icon;
+    const get = manager.pick('content', 'get');
+    if (!get) return null;
+    let icon: ISiteIconPointer | null = null;
+    try {
+      const res = await get.get(ICON_PATH);
+      if (res.ok) {
+        icon = siteIconPointerOf(await res.json().catch(() => null));
+      } else {
+        await res.body?.cancel();
+        if (res.status !== 404) return kept?.icon ?? null;
+      }
+    } catch {
+      return kept?.icon ?? null;
+    }
+    this.siteIcons.set(selector, { generation, at: now, icon });
+    if (this.siteIcons.size > 8) this.siteIcons.delete(this.siteIcons.keys().next().value!);
+    return icon;
+  }
+
+  /** the picture of a site's icon, by its tag — null: the site keeps none under it */
+  async siteIconPictureFor(manager: StoreConnectors, selector: string, tag: string): Promise<{ type: string; body: string | Uint8Array } | null> {
+    const key = `${selector}|${tag}`;
+    const kept = this.iconPictures.get(key);
+    if (kept) return kept;
+    const get = manager.pick('content', 'get');
+    if (!get) return null;
+    try {
+      const res = await get.get(iconDataPath(tag));
+      if (!res.ok) {
+        await res.body?.cancel();
+        return null;
+      }
+      const picture = siteIconPictureOf(await res.json().catch(() => null));
+      if (!picture) return null;
+      this.iconPictures.set(key, picture);
+      if (this.iconPictures.size > 8) this.iconPictures.delete(this.iconPictures.keys().next().value!);
+      return picture;
+    } catch {
+      return null;
+    }
   }
 
   /** the engine of a previewed draft's own root (a project with nothing published names none) */

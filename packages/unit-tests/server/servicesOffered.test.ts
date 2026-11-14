@@ -36,7 +36,8 @@ describe('a palette\'s offer of itself as a service, as its build reads it', () 
     expect(serviceOf(undefined)).toBeNull();
     expect(serviceOf({ grant: ['mosetta-editor/content', 'mosetta-editor/memory', '@previews', '@previews'] })).toEqual({ grant: ['mosetta-editor/content', 'mosetta-editor/memory', '@previews'] });
     expect(serviceOf({})).toEqual({ grant: [] });
-    expect(serviceOf({ grant: ['@icon', '@repositories', '@code'] })).toEqual({ grant: ['@icon', '@repositories', '@code'] });
+    expect(serviceOf({ grant: ['@media', '@repositories', '@code'] })).toEqual({ grant: ['@media', '@repositories', '@code'] });
+    expect(() => serviceOf({ grant: ['@icon'] }), 'no such door').toThrow(/service\.grant/);
   });
 
   it('anything else is refused, loudly', () => {

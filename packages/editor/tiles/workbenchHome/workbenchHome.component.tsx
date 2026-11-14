@@ -76,7 +76,7 @@ function HomeView({ project, base }: { project: IProjectInfo; base: string }) {
       <header className="workbench__home-head">
         <ProjectIcon name={projectNameOf(project.host)}
                      icon={project.icon}
-                     path={project.signedIn ? project.capabilities.icon ?? null : null}
+                     editable={Boolean(project.signedIn)}
                      draw={project.signedIn ? roleRouteOf(palettes, 'icon') : null} />
         <div>
           <h1 className="workbench__home-name">{projectNameOf(project.host)}</h1>

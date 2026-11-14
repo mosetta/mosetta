@@ -14,8 +14,6 @@ export const PROJECT_INFO_PATH = '/__mosetta__/project';
 export const HOST_CAPABILITIES = [
   /** the person's own repositories the platform's GitHub app reads — one to link to the project */
   'repositories',
-  /** the project's icon, set by its editors */
-  'icon',
   /** the tile palettes the site takes, switched by its owner */
   'palettes',
   /** the project's secrets, managed by its owner */

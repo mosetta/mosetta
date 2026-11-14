@@ -7,7 +7,7 @@
 // The SQL is the subset SQLite and Postgres share: `?` placeholders (a Postgres wrapper numbers
 // them), `INSERT … SELECT … WHERE`, `ON CONFLICT … DO UPDATE/NOTHING`, text timestamps, ids made
 // by the application. Nothing D1-specific. The schema is in ../migrations (plain SQL files).
-import { asDisabledDistributions, asIconAddress, asPublicOrigin, limitOf, normalizeUser, projectPrefix, subdomainIssue } from './model';
+import { asDisabledDistributions, asPublicOrigin, limitOf, normalizeUser, projectPrefix, subdomainIssue } from './model';
 import type {
   IMember,
   IMembership,
@@ -44,7 +44,6 @@ interface IProjectRow {
   storage_prefix: string;
   created_at: string;
   public_origin: string | null;
-  icon: string | null;
   namespace: string | null;
   disabled_distributions: string | null;
 }
@@ -56,7 +55,7 @@ interface IUserRow {
   created_at: string;
 }
 
-const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.mode, p.storage_bucket, p.storage_prefix, p.created_at, p.public_origin, p.icon, p.namespace, p.disabled_distributions';
+const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.mode, p.storage_bucket, p.storage_prefix, p.created_at, p.public_origin, p.namespace, p.disabled_distributions';
 
 /** a project with the palettes attached to it: a row per palette (one with none when there is none) */
 const PROJECT_WITH_PALETTES = `SELECT ${PROJECT_COLUMNS}, a.brand AS palette, a.served_by AS served_by FROM projects p LEFT JOIN palette_attachments a ON a.project_id = p.id`;
@@ -88,7 +87,6 @@ const projectOf = (row: IProjectRow): IProjectRecord => ({
   storage: { bucket: row.storage_bucket, prefix: row.storage_prefix },
   createdAt: row.created_at,
   publicOrigin: row.public_origin ?? null,
-  icon: row.icon ?? null,
   disabledDistributions: disabledOf(row.disabled_distributions),
 });
 
@@ -174,7 +172,7 @@ export class SqlRegistry implements IProjectRegistry {
     }
     return {
       ok: true,
-      project: { id, subdomain: input.subdomain, namespace: input.namespace ?? input.subdomain, status: input.status ?? 'provisioning', mode: input.mode ?? 'shared', storage, createdAt, publicOrigin: null, icon: null, disabledDistributions: [], palettes: [], servedPalettes: [] },
+      project: { id, subdomain: input.subdomain, namespace: input.namespace ?? input.subdomain, status: input.status ?? 'provisioning', mode: input.mode ?? 'shared', storage, createdAt, publicOrigin: null, disabledDistributions: [], palettes: [], servedPalettes: [] },
     };
   }
 
@@ -200,12 +198,6 @@ export class SqlRegistry implements IProjectRegistry {
     const value = origin === null ? null : asPublicOrigin(origin);
     if (origin !== null && value === null) return false;
     return changed(await this.db.prepare('UPDATE projects SET public_origin = ? WHERE id = ?').bind(value, id).run()) > 0;
-  }
-
-  async setIcon(id: string, icon: string | null): Promise<boolean> {
-    const value = icon === null ? null : asIconAddress(icon);
-    if (icon !== null && value === null) return false;
-    return changed(await this.db.prepare('UPDATE projects SET icon = ? WHERE id = ?').bind(value, id).run()) > 0;
   }
 
   async setDisabledDistributions(id: string, namespaces: readonly string[]): Promise<boolean> {

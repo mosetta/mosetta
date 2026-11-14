@@ -229,7 +229,6 @@ const DOORS: Record<string, { readonly title: string; readonly about: string }> 
   '@previews': { title: 'Share previews', about: 'Make links that show a draft to whoever holds them, for up to a week.' },
   '@media': { title: 'Upload media', about: 'Put pictures and files into the site\'s media.' },
   '@code': { title: 'Change the site\'s own blocks', about: 'Read, change, check and release the code of the site\'s tile palette.' },
-  '@icon': { title: 'Set the site\'s icon', about: 'Draw the icon every page of the site shows and set it.' },
   '@repositories': { title: 'Read linked repositories', about: 'Read the GitHub repositories linked to the site that the person can reach.' },
 };
 

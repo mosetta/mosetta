@@ -21,6 +21,7 @@ import { applyEdits, branchOf, countBlocks, fieldsOf, newBlocks, nodesOf, outlin
 import { compareVersions } from '@mosetta/content/versions';
 import { CONFIG_PATH } from '@mosetta/content/paths';
 import { MEDIA_UPLOAD_PATH } from '@mosetta/content/media';
+import { fetchedIcon, ICON_BYTES_MAX, pictureIcon, removeSiteIcon, SiteIconError, siteIconAddress, SVG_MAX, svgIcon, writeSiteIcon } from '@mosetta/content/siteIcon';
 import { PREFAB_CANVAS_PATTERN, prefabReference, unitOf } from '@mosetta/content/units';
 import { DATABASE_TOKEN, DiInject, DiServerAction, ICreateSchema, REQUEST_TOKEN } from '@mosetta/server-action/server';
 import type { IDatabase } from '@mosetta/server-action/server';
@@ -31,6 +32,8 @@ import type { ZodType } from 'zod';
 import { CATALOG_TOKEN, CatalogService, ContentAction, editedFormOf, endpointIssues, pageReferences, Publisher, PUBLISHER_TOKEN, referenceIssues, storedFormOf } from './contentBase';
 import { homeFrameOf, PAGE_PRESET, startedPage } from './pagePreset';
 import { SiteMemory } from '../memory/memoryLogic';
+import { setSiteIconToken } from './contentCommon';
+import type { ISiteIconAsk } from './contentCommon';
 
 const token = <TIn extends {}, TOut>(actionName: string) => new ServerActionToken<TIn, TOut>({ actionName, serverModuleName: 'content' });
 
@@ -784,6 +787,57 @@ class ToolUploadMediaFromUrl extends ContentAction<TCopyArgs, TArgs> {
   }
 }
 
+@DiServerAction(setSiteIconToken, {
+  description: 'Sets the site\'s icon — the project\'s face in the workbench and the icon every page shows in the browser\'s tab (a page may name its own in its meta). '
+    + 'Give an SVG you draw (viewBox 0 0 64 64, a few bold shapes that read at 16 px, at most three colours, shapes only) or the https address of a picture '
+    + '(png, ico, webp, gif, jpeg or svg — the old site\'s favicon is copied in); remove: true goes back to none.',
+  tool: { name: 'set_site_icon' },
+})
+class ToolSetSiteIcon extends ContentAction<ISiteIconAsk, { icon: string | null }> {
+  constructor(
+    @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
+    @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport,
+    @DiInject(DATABASE_TOKEN) private readonly db: IDatabase,
+    @DiInject(CALLER_TOKEN) private readonly caller: ICaller | null,
+  ) {
+    super();
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder']) {
+    return builder.object({
+      svg: builder.string().max(SVG_MAX * 2).optional().describe(`the icon as SVG, up to ${SVG_MAX} characters`),
+      url: builder.string().max(2048).optional().describe('an https address of a picture: png, ico, webp, gif, jpeg or svg'),
+      // a picture's bytes, base64 — a third longer than the bytes
+      picture: builder.object({ type: builder.string().max(100), base64: builder.string().max(Math.ceil(ICON_BYTES_MAX / 3) * 4) }).optional(),
+      remove: builder.boolean().optional(),
+    });
+  }
+
+  protected async run(asked: ISiteIconAsk) {
+    const documents = { read: (path: string) => this.transport.read(path), write: (path: string, json: unknown) => this.transport.write(path, json), delete: (path: string) => this.transport.delete(path) };
+    let icon: string | null = null;
+    try {
+      if (asked.remove === true) {
+        await removeSiteIcon(documents);
+      } else {
+        const picture = typeof asked.svg === 'string' ? svgIcon(asked.svg)
+          : asked.picture ? pictureIcon(Uint8Array.from(atob(asked.picture.base64), (c) => c.charCodeAt(0)), asked.picture.type)
+            : typeof asked.url === 'string' ? await fetchedIcon(asked.url)
+              : null;
+        if (!picture) throw new SiteIconError('an SVG, the address of a picture, or remove: true');
+        icon = siteIconAddress((await writeSiteIcon(documents, picture)).tag);
+      }
+    } catch (e) {
+      if (e instanceof SiteIconError) throw new ContentError('MEDIA', e.message);
+      throw e;
+    }
+    // every page wears it: what readers kept of the live site is read anew
+    await this.content.refreshLiveSite();
+    await journaled(this.db, this.transport, this.caller, 'set_site_icon', icon ? 'set the site\'s icon' : 'removed the site\'s icon');
+    return { icon };
+  }
+}
+
 /** the module's tools — what a site's MCP address offers of its content */
 export const CONTENT_TOOLS = [
   ToolListPages,
@@ -801,4 +855,5 @@ export const CONTENT_TOOLS = [
   ToolSharePreview,
   ToolMediaUploadUrl,
   ToolUploadMediaFromUrl,
+  ToolSetSiteIcon,
 ];

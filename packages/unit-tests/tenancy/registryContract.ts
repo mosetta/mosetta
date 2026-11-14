@@ -170,22 +170,6 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
       expect(await registry.setPublicOrigin('no-such-project', null)).toBe(false);
     });
 
-    it('a project\'s icon: none at first, an https address of a picture, none again', async () => {
-      const registry = await make();
-      await registry.setProjectLimit(alice, 1);
-      const result = await registry.create({ subdomain: 'acme', owner: alice });
-      if (!result.ok) throw new Error(result.message);
-      expect(result.project.icon ?? null).toBeNull();
-      expect(await registry.setIcon(result.project.id, 'https://cdn.example/icons/a.svg')).toBe(true);
-      expect((await registry.byId(result.project.id))?.icon).toBe('https://cdn.example/icons/a.svg');
-      expect(await registry.setIcon(result.project.id, 'javascript:alert(1)'), 'not an address').toBe(false);
-      expect(await registry.setIcon(result.project.id, 'http://cdn.example/a.png'), 'https only').toBe(false);
-      expect((await registry.bySubdomain('acme'))?.icon).toBe('https://cdn.example/icons/a.svg');
-      expect(await registry.setIcon(result.project.id, null)).toBe(true);
-      expect((await registry.bySubdomain('acme'))?.icon ?? null).toBeNull();
-      expect(await registry.setIcon('no-such-project', null)).toBe(false);
-    });
-
     it('a project disconnects distributions by namespace; none at first, an empty list connects them all', async () => {
       const registry = await make();
       await registry.setProjectLimit(alice, 1);

@@ -23,7 +23,8 @@
     "./versions": "./src/versions.ts",
     "./preview": "./src/preview.ts",
     "./host": "./src/host.ts",
-    "./workbench": "./src/workbench.ts"
+    "./workbench": "./src/workbench.ts",
+    "./siteIcon": "./src/siteIcon.ts"
   },
   "dependencies": {
     "@mosetta/core": "workspace:*",

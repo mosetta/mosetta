@@ -1,8 +1,8 @@
 // A SITE'S ICON (ADR-0082) as the cabinet project's own code sets it: the person's site, read from
-// the registry (this project's database); the picture kept in the site's media with the platform's
-// store template, and drawn by a model with the key — both from this project's secrets. The words
-// are the ones the platform's Worker speaks (@mosetta/cloudflare/icons). A module of its own: the
-// model's SDK rides only here, never in the account every page of the cabinet reads.
+// the registry (this project's database); the icon kept in the site's own content with the platform's
+// store template (siteIconStore.ts), and drawn by a model with the key — both from this project's
+// secrets. A module of its own: the model's SDK rides only here, never in the account every page of
+// the cabinet reads.
 //
 // Secrets (scope /cabinet): PLATFORM_PROVIDERS — the store template; ANTHROPIC_API_KEY (or
 // OPENROUTER_API_KEY for a model named with a slash); setting ICON_MODEL (default claude-sonnet-5-5).
@@ -12,6 +12,7 @@ import {
   DiInject,
   DiServerAction,
   ICreateSchema,
+  REQUEST_TOKEN,
   SECRETS_TOKEN,
   ServerAction,
 } from '@mosetta/server-action/server';
@@ -20,11 +21,12 @@ import type { ICaller } from '@mosetta/server-action/core';
 import type { IDatabase, ISecrets, IServerActionAccess, IServerActionPayload } from '@mosetta/server-action/server';
 import { SqlRegistry } from '@mosetta/tenancy';
 import type { IUserRef } from '@mosetta/tenancy';
-import { providersFor } from '@mosetta/cloudflare/provisioning';
-import { iconFrom, projectIconWith } from '@mosetta/cloudflare/icons';
-import { siteIconToken } from './siteCommon';
-import { setSiteIcon } from './siteIconLogic';
-import type { IIconAsk, TSiteIcon } from './siteCommon';
+import { hostOf } from '@mosetta/cloudflare/provisioning';
+import { provisioningOf } from '../projects/platformProvisioning';
+import { siteIconOver } from './siteIconStore';
+import { carryIconsToken, siteIconToken } from './siteCommon';
+import { carryIcons, setSiteIcon } from './siteIconLogic';
+import type { ICarriedIcons, IIconAsk, TSiteIcon } from './siteCommon';
 
 /** the model that draws an icon unless the setting names another */
 const ICON_MODEL = 'claude-sonnet-5-5';
@@ -37,6 +39,7 @@ class SiteIconAction extends ServerAction<IIconAsk, TSiteIcon> {
     @DiInject(DATABASE_TOKEN) private readonly db: IDatabase,
     @DiInject(SECRETS_TOKEN) private readonly secrets: ISecrets,
     @DiInject(CALLER_TOKEN) private readonly caller: ICaller | null,
+    @DiInject(REQUEST_TOKEN) private readonly request: Request,
   ) {
     super();
   }
@@ -59,21 +62,46 @@ class SiteIconAction extends ServerAction<IIconAsk, TSiteIcon> {
   async action({ input }: IServerActionPayload<IIconAsk>): Promise<TSiteIcon> {
     const person = personOf(this.caller);
     if (!person) return { ok: false, code: 'SIGN_IN_REQUIRED', message: 'nobody is signed in' };
-    const registry = new SqlRegistry(this.db);
+    const held = await provisioningOf(this.db, this.secrets, this.request);
     return setSiteIcon({
-      registry,
+      registry: new SqlRegistry(this.db),
       iconOf: async (project) => {
-        const [raw, anthropic, openrouter, named] = await Promise.all([
-          this.secrets.get('PLATFORM_PROVIDERS'), this.secrets.get('ANTHROPIC_API_KEY'), this.secrets.get('OPENROUTER_API_KEY'), this.secrets.get('ICON_MODEL'),
-        ]);
-        if (!raw) return null;
+        if (!held) return null;
+        const [anthropic, openrouter, named] = await Promise.all([this.secrets.get('ANTHROPIC_API_KEY'), this.secrets.get('OPENROUTER_API_KEY'), this.secrets.get('ICON_MODEL')]);
         const keys = { anthropic: anthropic?.trim() || null, openrouter: openrouter?.trim() || null };
-        const model = named?.trim() || ICON_MODEL;
-        const icon = projectIconWith(registry, project, providersFor(JSON.parse(raw) as unknown[], project), keys.anthropic || keys.openrouter ? { keys, model } : null);
-        return { set: icon.set, draw: icon.draw, from: (url) => iconFrom(icon, { url }) };
+        return siteIconOver(held.p.contentOf(project), `https://${hostOf(project, held.p)}`, keys.anthropic || keys.openrouter ? { keys, model: named?.trim() || ICON_MODEL } : null);
       },
     }, person, input);
   }
 }
 
-export default defineServerSide({ services: [SiteIconAction] });
+@DiServerAction(carryIconsToken, { description: 'One-off: the sites\' icons carried from the registry into each site\'s own content — again changes nothing' })
+class CarryIconsAction extends ServerAction<{}, ICarriedIcons> {
+  constructor(
+    @DiInject(DATABASE_TOKEN) private readonly db: IDatabase,
+    @DiInject(SECRETS_TOKEN) private readonly secrets: ISecrets,
+    @DiInject(REQUEST_TOKEN) private readonly request: Request,
+  ) {
+    super();
+  }
+
+  authorize({ caller }: IServerActionAccess<{}>) {
+    // the platform vouches for the site's editors as `roles: ['editor']` — the cabinet's are its owner
+    const roles: unknown = caller?.roles;
+    return Array.isArray(roles) && roles.includes('editor');
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    return builder.object({});
+  }
+
+  async action(): Promise<ICarriedIcons> {
+    const held = await provisioningOf(this.db, this.secrets, this.request);
+    if (!held) throw new Error('the project keeps no PLATFORM_PROVIDERS among its secrets');
+    // the column the registry's model no longer reads: where the icons were kept
+    const { results } = await this.db.prepare('SELECT id, icon FROM projects WHERE icon IS NOT NULL').all<{ id: string; icon: string }>();
+    return carryIcons(results, (id) => new SqlRegistry(this.db).byId(id), (project) => siteIconOver(held.p.contentOf(project), `https://${hostOf(project, held.p)}`, null));
+  }
+}
+
+export default defineServerSide({ services: [SiteIconAction, CarryIconsAction] });

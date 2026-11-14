@@ -15,7 +15,7 @@ import type { ReactNode, RefObject } from 'react';
 import { DI_CONTAINER_TOKEN, SingleDiToken } from '@mosetta/di';
 import type { DiContainer } from '@mosetta/di';
 import { useComponent, useDi, useDiOptional } from '@mosetta/react';
-import { useServerAction } from '@mosetta/react/server-action';
+import { useServerAction, useServerActionCall } from '@mosetta/react/server-action';
 import { EditingSession, editingSessionHubOf, findNodeDoc, unitOf } from '@mosetta/content';
 import type { ICatalogEntry, IEditingState, IPageMeta } from '@mosetta/content';
 import { parseLanguages } from '@mosetta/content/i18n';
@@ -24,7 +24,7 @@ import type { IRefTreeNode } from '@mosetta/runtime/client';
 import './workbenchScale.css';
 import './nodeSettings.css';
 import { SearchField } from './searchField';
-import { listComponentsToken, projectConfigToken } from './contentCommon';
+import { listComponentsToken, projectConfigToken, setSiteIconToken } from './contentCommon';
 import { ensureEditorViews, ensureSettingsDraft } from './settingsDraft';
 import { useFeedProjectConfig } from './projectConfig';
 import { formRootOf } from './formRoot';
@@ -64,15 +64,16 @@ function Section({ tab, children }: { tab: TSettingsTab; children: ReactNode }) 
 function PageIconHint({ icon }: { icon: string | null }) {
   const [said, setSaid] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
+  const set = useServerActionCall(setSiteIconToken);
   if (!icon) return <span className="settings__meta-label">Every page wears the project&apos;s icon unless it names its own — set the project&apos;s on Home.</span>;
   const everyPage = async () => {
     setWorking(true);
     setSaid(null);
     try {
-      const res = await fetch('/__mosetta__/icon', { method: 'PUT', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ url: icon }) });
-      const body = (await res.json().catch(() => null)) as { icon?: string | null; error?: { message?: string } } | null;
-      if (!res.ok) throw new Error(body?.error?.message ?? `the platform answered ${res.status}`);
-      announceProjectIcon(body?.icon ?? null);
+      // the picture is copied into the site's own keeping: the page's field may be emptied after
+      const answer = await set({ url: icon });
+      if (!answer.ok) throw new Error(answer.message);
+      announceProjectIcon(answer.icon);
       setSaid('Every page wears it now — the project\'s icon. Empty this field to follow the project\'s from now on.');
     } catch (e) {
       setSaid((e as Error).message);

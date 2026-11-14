@@ -187,6 +187,31 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(await res.text()).toContain('Written in the editor');
   });
 
+  it('the site\'s icon is its own: an editor sets it, every page wears it, the site serves it — on a host with nothing of a platform\'s', async () => {
+    const SVG = '<svg viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="#123"/></svg>';
+    const described = async () => (await (await ask('/__mosetta__/project', { cookie: editor })).json()).icon;
+    expect(await described(), 'none of its own at first').toBeNull();
+    expect((await act(CONTENT, 'toolSetSiteIcon', { svg: SVG }, null)).status, 'an editor\'s').not.toBe(200);
+    const refused = await act(CONTENT, 'toolSetSiteIcon', { svg: '<svg onload="x"></svg>' });
+    expect(refused.body, 'shapes only').toMatchObject({ ok: false, code: 'MEDIA' });
+    const set = await act(CONTENT, 'toolSetSiteIcon', { svg: SVG });
+    expect(set.body, JSON.stringify(set.body)).toMatchObject({ ok: true, icon: expect.stringMatching(/^\/favicon\.ico\?i=[0-9a-f]{12}$/) });
+    const address = set.body.icon;
+    expect(await described()).toBe(address);
+    expect(s3.keys('site', 'icon'), 'kept in the site\'s own content').toEqual(expect.arrayContaining(['icon.json', `icons/${address.slice(-12)}.json`]));
+    const served = await ask(address);
+    expect([served.status, served.headers.get('content-type')]).toEqual([200, 'image/svg+xml']);
+    expect(await served.text()).toBe(SVG.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"'));
+    const page = await (await ask('/about', { headers: { accept: 'text/html' } })).text();
+    expect(page.includes(`rel="icon" href="${address}"`), 'the page wears it').toBe(true);
+    const journal = await act(MEMORY, 'readJournal', {});
+    expect(journal.body.entries.map((e) => e.summary)).toContain('set the site\'s icon');
+    expect((await act(CONTENT, 'toolSetSiteIcon', { remove: true })).body).toMatchObject({ ok: true, icon: null });
+    expect(await described()).toBeNull();
+    expect(s3.keys('site', 'icon')).toEqual([]);
+    expect((await (await ask('/about', { headers: { accept: 'text/html' } })).text()).includes(`rel="icon" href="${address}"`), 'no page wears it any more').toBe(false);
+  });
+
   const mcp = async (body, cookie = editor, path = '/mcp') => {
     const res = await ask(path, { method: 'POST', body, cookie, headers: { accept: 'application/json, text/event-stream' } });
     return { status: res.status, headers: res.headers, body: await res.json().catch(() => null) };

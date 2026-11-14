@@ -22,13 +22,14 @@ export function publicOriginOf(request: Request): string {
 
 
 /**
- * The icon the site's pages wear unless a page names its own, as the trust boundary knows it (the
- * Worker's config) — handed to the render in a header nobody else may set. An https address of a
- * picture, or an SVG as a `data:` address; absent — a page wears only its own, if any.
+ * The icon the site's pages wear unless a page names its own — handed to the render in a header
+ * nobody outside may set: the site's own icon (its content keeps it, the runner says its address on
+ * the site — `/favicon.ico?i=<tag>`), else the host's default (an https address of a picture, or an
+ * SVG as a `data:` address); absent — a page wears only its own, if any.
  */
 export const SITE_ICON_HEADER = 'x-mosetta-site-icon';
 
-const ICON_RE = /^(?:https:\/\/[^\s"'<>]{1,2040}|data:image\/svg\+xml,[^\s"'<>]{1,4000})$/;
+const ICON_RE = /^(?:https:\/\/[^\s"'<>]{1,2040}|data:image\/svg\+xml,[^\s"'<>]{1,4000}|\/favicon\.ico\?i=[0-9a-f]{12})$/;
 
 /** an icon's address, when it may stand in a link tag — else null */
 export const iconAddressOf = (value: unknown): string | null => (typeof value === 'string' && ICON_RE.test(value.trim()) ? value.trim() : null);

@@ -21,13 +21,18 @@ import type { ILineInstruction } from '@mosetta/router/core';
 import type { IRenderEnv, IResponseCache, IWorkerLoader } from './types';
 import { ServerTiming, withServerTiming } from './serverTiming';
 import { withBoundedBrowserCaching } from './browserCaching';
-import { SITE_ICON_HEADER } from './seo';
+import { iconAddressOf, SITE_ICON_HEADER } from './seo';
+import { siteIconAddress, siteIconTagOf } from '@mosetta/content/siteIcon';
+import type { ISiteIconPointer } from '@mosetta/content/siteIcon';
 import { ARTIFACT_LRU, BLOCK_WORD_MAX, CACHEABLE_ID_RE, CACHE_STORE_CONTROL, EMPTY_FTD, PROVIDER_HEADER, RENDER_CONTROL_HEADER, StoreResolver, asServed, handOverRecord, iconTagOf, inwardHeaders, isEngineId, isSiteIsolate, outward, shortTag, text, withSlash } from './factory/shared';
 import type { IGrants, TDatabaseGrant, TSecretsGrant } from './factory/shared';
 export { CACHEABLE_ID_RE } from './factory/shared';
 export type { TDatabaseGrant, TSecretsGrant } from './factory/shared';
 import { SiteKnowledge } from './factory/siteKnowledge';
 import { LineRunner } from './factory/lineRunner';
+
+/** what every browser asks a site for, and what its pages link to as their icon */
+const FAVICON_PATH = '/favicon.ico';
 
 /**
  * The runner's answer to its host for a service's call (SERVICE_CALL_HEADER): nothing run here, the
@@ -201,9 +206,51 @@ export class FactoryGate {
     if (new URL(request.url).pathname === '/__mosetta_ping__') return new Response(null, { status: 204 });
     const site = await this.siteAsked(request, timing);
     if (site instanceof Response) return site;
-    const line = await this.lineFor(request, site, grants, timing);
+    // the site's own icon — its content says which (siteIcon.ts): its pages wear it in place of the
+    // host's default, and the site answers for it at /favicon.ico
+    const { pathname } = new URL(request.url);
+    let asked = request;
+    if (!pathname.startsWith(ACTION_ROUTE_PREFIX)) {
+      const own = await timing.measure('icon', () => this.knowledge.siteIconFor(site.manager, site.selector, site.generation));
+      if (pathname === FAVICON_PATH && (request.method === 'GET' || request.method === 'HEAD')) return this.favicon(request, site, own);
+      if (own) {
+        const headers = new Headers(request.headers);
+        headers.set(SITE_ICON_HEADER, siteIconAddress(own.tag));
+        asked = new Request(request, { headers });
+      }
+    }
+    const line = await this.lineFor(asked, site, grants, timing);
     if (line instanceof Response) return line;
-    return this.answer(request, site, line, grants, timing, waitUntil);
+    return this.answer(asked, site, line, grants, timing, waitUntil);
+  }
+
+  /**
+   * /favicon.ico — asked by every browser, and what the site's pages link to: the site's own icon
+   * (its picture as the content keeps it — an address that names the picture may be kept for long),
+   * else the host's default (the header only a host sets), else nothing here.
+   */
+  private async favicon(request: Request, site: ISiteAsked, own: ISiteIconPointer | null): Promise<Response> {
+    if (own) {
+      const picture = await this.knowledge.siteIconPictureFor(site.manager, site.selector, own.tag);
+      if (picture) {
+        const named = siteIconTagOf(new URL(request.url)) === own.tag;
+        return new Response(request.method === 'HEAD' ? null : picture.body as BodyInit, { headers: {
+          'content-type': picture.type,
+          'cache-control': named ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
+          // an SVG opened as a document runs nothing and reaches nowhere
+          'content-security-policy': 'default-src \'none\'; style-src \'unsafe-inline\'',
+          'x-content-type-options': 'nosniff',
+        } });
+      }
+    }
+    const fallback = iconAddressOf(request.headers.get(SITE_ICON_HEADER));
+    if (fallback?.startsWith('data:image/svg+xml,')) {
+      return new Response(request.method === 'HEAD' ? null : decodeURIComponent(fallback.slice('data:image/svg+xml,'.length)), {
+        headers: { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400', 'content-security-policy': 'default-src \'none\'; style-src \'unsafe-inline\'' },
+      });
+    }
+    if (fallback?.startsWith('https://')) return new Response(null, { status: 302, headers: { location: fallback, 'cache-control': 'public, max-age=3600' } });
+    return text(404, 'no icon here');
   }
 
   /**

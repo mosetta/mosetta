@@ -55,6 +55,14 @@ export const GONE_PREFIX = 'pages/gone/';
  */
 export const GENERATION_PATH = 'generation.json';
 
+/**
+ * The site's ICON (siteIcon.ts): which picture its pages wear — a pointer, read with the rest of what
+ * the live site is — and the picture itself beside it, by its tag.
+ */
+export const ICON_PATH = 'icon.json';
+
+export const iconDataPath = (tag: string): string => `icons/${tag}.json`;
+
 export const goneKey = (pattern: string): string => `${GONE_PREFIX}${encodeURIComponent(pattern)}`;
 
 export function parseGoneKey(key: string): string | null {
