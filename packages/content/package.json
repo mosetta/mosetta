@@ -24,7 +24,8 @@
     "./preview": "./src/preview.ts",
     "./host": "./src/host.ts",
     "./workbench": "./src/workbench.ts",
-    "./siteIcon": "./src/siteIcon.ts"
+    "./siteIcon": "./src/siteIcon.ts",
+    "./access": "./src/access.ts"
   },
   "dependencies": {
     "@mosetta/core": "workspace:*",

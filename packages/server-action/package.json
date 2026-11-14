@@ -11,7 +11,8 @@
     "./core": "./src/core/core.ts",
     "./client": "./src/client/client.ts",
     "./server": "./src/server/server.ts",
-    "./mcp": "./src/mcp/mcp.ts"
+    "./mcp": "./src/mcp/mcp.ts",
+    "./access": "./src/access/access.ts"
   },
   "dependencies": {
     "@mosetta/di": "workspace:*",
