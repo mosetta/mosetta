@@ -661,3 +661,123 @@ a.workbench__button {
   font-size: var(--mosetta-wb-font-sm);
   font-weight: 500;
 }
+
+/* the site's people and roles */
+.workbench__home-people-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workbench__home-people-person,
+.workbench__home-people-role {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 26px;
+  font-size: var(--mosetta-wb-font-sm);
+}
+
+.workbench__home-people-login {
+  flex: none;
+  font-weight: 600;
+}
+
+.workbench__home-people-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.workbench__home-people-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--wb-border);
+  border-radius: 999px;
+  font-size: var(--mosetta-wb-font-xs, 11px);
+  white-space: nowrap;
+}
+
+.workbench__home-people-take {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--wb-muted);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.workbench__home-people-take:hover:not(:disabled) {
+  color: inherit;
+}
+
+.workbench__home-people-holds {
+  min-width: 0;
+  flex: 1;
+  color: var(--wb-muted);
+  overflow-wrap: anywhere;
+}
+
+.workbench__home-people-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.workbench__home-people-form--role {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.workbench__home-people-input {
+  flex: 1 1 96px;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--wb-border);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--mosetta-wb-font-sm);
+}
+
+.workbench__home-people-form--role .workbench__home-people-input {
+  flex: none;
+  width: 100%;
+}
+
+.workbench__home-people-set {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.workbench__home-people-set legend {
+  padding: 0;
+}
+
+.workbench__home-people-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--mosetta-wb-font-sm);
+}
+
+/* a role of the site's own is removed from its row: the button shows as the row is pointed at */
+.workbench__home-people-role:hover .workbench__home-resource-action--quiet {
+  opacity: 1;
+}
