@@ -145,8 +145,9 @@ browser. The token never reaches any tile code; the site's code gets only who ca
 `packages/cloudflare/src/apiWorker.ts` runs this tile palette and keeps what its code must not hold:
 
 - **who calls** — a platform token, checked against the registry (no cookie is read on this host);
-- **where they may publish** — the target in the address against its publishers, named by their
-  ids (for a project's palette: the members of the project, read from the registry);
+- **where they may publish** — the target in the address against who publishes there, read from
+  the registry: the platform's own targets — the owners of the platform's own project (the
+  cabinet's); a project's palette — the members of that project;
 - **the keys** — the targets' stores are granted to this palette's actions only, as
   capabilities (`<target>:public-code`, `<target>:private-code`); a project palette's stores are
   granted to the one request that publishes into it; the code never sees a key;
@@ -162,7 +163,7 @@ Secrets of the Worker, put with the other Workers' by `node tools/platform/secre
 [--target stage]` from the platform's store layout (`tools/platform/layout.mjs`) and its keys:
 
 - `PROVIDERS` — the API's own stores (its own bucket), read only;
-- `PUBLISH_TARGETS` — the code buckets it publishes into, with the one key that writes code, and
-  their publishers; under `palettes`, the stores of every project's palette, `{palette}` standing
+- `PUBLISH_TARGETS` — the code buckets it publishes into, with the one key that writes code; under
+  `palettes`, the stores of every project's palette, `{palette}` standing
   for the brand (see `publish-targets.example.json`);
 - `ALLOWED_IPS` — on stage, the addresses the installation serves (set once, kept).
