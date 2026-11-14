@@ -62,6 +62,23 @@ export function can(caller: TMayHolder, permission: string, place?: string): boo
   return allowancesOf(caller).some((held) => permissionMatches(held.permission, permission) && (place === undefined || placeMatches(held.where, place)));
 }
 
+/** a pattern of permissions holds another: anything; itself; everything under its first words — a narrower pattern too */
+const patternCovers = (own: string, needed: string): boolean => own === '*'
+  || own === needed
+  || (own.endsWith('.*') && needed !== '*' && needed.startsWith(own.slice(0, -1)));
+
+/** a part of a site holds another: the whole site holds any; a folder holds itself, what is under it, and a narrower folder */
+const placeCovers = (own: string | undefined, needed: string | undefined): boolean => !own
+  || (needed !== undefined && (own === needed || (own.endsWith('/*') && (needed === own.slice(0, -2) || needed.startsWith(own.slice(0, -1))))));
+
+/**
+ * Whether what somebody may do COVERS an allowance: every permission it names, everywhere it holds —
+ * what is asked before one person gives another a role: nobody gives what they do not hold.
+ */
+export function covers(held: readonly IAllowance[], needed: IAllowance): boolean {
+  return held.some((own) => patternCovers(own.permission, needed.permission) && placeCovers(own.where, needed.where));
+}
+
 /** whether the host vouches the caller may do anything here at all — a member of the site */
 export const mayAnything = (caller: TMayHolder): boolean => allowancesOf(caller).length > 0;
 

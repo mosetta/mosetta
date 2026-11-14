@@ -20,6 +20,8 @@ export const HOST_CAPABILITIES = [
   'secrets',
   /** the services the site takes from other sites — listed for its editors, connected and ended by its owner */
   'services',
+  /** the site's people and roles — seen by its people, changed by whoever manages them */
+  'members',
 ] as const;
 
 export type THostCapability = (typeof HOST_CAPABILITIES)[number];
