@@ -2,7 +2,9 @@
 // projects, members, tokens, secrets, resources, journal — is this project's database, the one the
 // Worker reads too. `importRegistry` fills it once from the registry's former home: the schema's
 // steps by name (what the Worker applies as well, so none runs twice), then the rows as the export
-// wrote them. For the project's editors alone — the cabinet's editors are the platform's owner.
+// wrote them. For whoever may operate the platform from its cabinet (`cabinet.operate`) — its owners.
+import { can } from '@mosetta/server-action/access';
+import { CABINET_OPERATE } from '../site/siteCommon';
 import {
   DATABASE_TOKEN,
   defineServerSide,
@@ -24,9 +26,8 @@ class ImportRegistryAction extends ServerAction<IImportRegistryInput, IImportReg
   }
 
   authorize({ caller }: IServerActionAccess<IImportRegistryInput>) {
-    // the platform vouches for the site's editors as `roles: ['editor']` — the cabinet's are its owner
-    const roles: unknown = caller?.roles;
-    return Array.isArray(roles) && roles.includes('editor');
+    // an operator's action: for whoever may operate the platform from its cabinet — its owners
+    return can(caller, CABINET_OPERATE);
   }
 
   createSchema({ builder }: ICreateSchema) {

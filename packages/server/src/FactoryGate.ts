@@ -410,7 +410,7 @@ export class FactoryGate {
       if (endpointWord) headers.set(ENDPOINT_HEADER, endpointWord);
       // a GET's query made the action's input: it is JSON now
       if (call?.body) headers.set('content-type', 'application/json');
-      // a page's render never learns the person's roles (pageCallerWord), nor holds a key of theirs
+      // a page's render never learns what the person may do here (pageCallerWord), nor holds a key of theirs
       if (isSiteIsolate(iso)) {
         headers.delete(SITE_HEADER);
         const who = pageCallerWord(headers.get(IDENTITY_HEADER));

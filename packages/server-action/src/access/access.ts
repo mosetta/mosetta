@@ -11,7 +11,9 @@
  * sets of permissions that may include other roles; a host opens a person's roles into allowances
  * (`allowancesFor`) before it vouches for them, so code never reads a role.
  */
-import type { ICaller } from '../core/core';
+
+/** whoever a host said `may` about: a caller, or a person a call is made for — nobody, when there is none */
+export type TMayHolder = { readonly may?: unknown } | null | undefined;
 
 /** one thing the host vouches a caller may do on this site */
 export interface IAllowance {
@@ -46,7 +48,7 @@ function allowanceOf(value: unknown): IAllowance | null {
 }
 
 /** what the host says the caller may do (`may`), as it is read: the well-formed allowances — none for nobody */
-export function allowancesOf(caller: ICaller | null | undefined): IAllowance[] {
+export function allowancesOf(caller: TMayHolder): IAllowance[] {
   const said: unknown = caller?.may;
   return Array.isArray(said) ? said.flatMap((one) => allowanceOf(one) ?? []) : [];
 }
@@ -56,12 +58,12 @@ export function allowancesOf(caller: ICaller | null | undefined): IAllowance[] {
  * is, anywhere on the site at all: what a screen asks before it offers a button; the action that
  * does the thing asks with the place.
  */
-export function can(caller: ICaller | null | undefined, permission: string, place?: string): boolean {
+export function can(caller: TMayHolder, permission: string, place?: string): boolean {
   return allowancesOf(caller).some((held) => permissionMatches(held.permission, permission) && (place === undefined || placeMatches(held.where, place)));
 }
 
 /** whether the host vouches the caller may do anything here at all — a member of the site */
-export const mayAnything = (caller: ICaller | null | undefined): boolean => allowancesOf(caller).length > 0;
+export const mayAnything = (caller: TMayHolder): boolean => allowancesOf(caller).length > 0;
 
 // ---- roles: how people are given permissions -------------------------------------------------
 

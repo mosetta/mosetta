@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { allowancesFor, allowancesOf, can, mayAnything, permissionMatches, permissionsOf, placeMatches } from '../../server-action/src/access/access';
 import type { IRole } from '../../server-action/src/access/access';
+import type { ICaller } from '../../server-action/src/core/core';
 
 describe('what a caller may do', () => {
   it('a permission is named by itself, by everything under its first words, or by anything', () => {
@@ -32,14 +33,16 @@ describe('what a caller may do', () => {
     expect(can(author, 'content.publish', 'pages/home'), 'not theirs to publish').toBe(false);
     expect(can(author, 'content.publish'), 'somewhere, they may: a screen offers the button').toBe(true);
     expect(can(author, 'members.manage')).toBe(false);
-    expect(can({ id: 'u_owner', may: [{ permission: '*' }] }, 'members.manage', 'anything')).toBe(true);
+    const owner = { id: 'u_owner', may: [{ permission: '*' }] };
+    expect(can(owner, 'members.manage', 'anything')).toBe(true);
     expect(mayAnything(author)).toBe(true);
   });
 
   it('nobody, a caller the host said nothing about, and words that are no allowances may nothing', () => {
     expect(can(null, 'content.edit')).toBe(false);
-    expect(can({ id: 'u_ann', roles: ['editor'] }, 'content.edit'), 'a role is no allowance').toBe(false);
-    expect(mayAnything({ id: 'u_ann' })).toBe(false);
+    const named: ICaller = { id: 'u_ann', roles: ['editor'] };
+    expect(can(named, 'content.edit'), 'a role is no allowance').toBe(false);
+    expect(mayAnything(named)).toBe(false);
     const odd = { may: ['content.edit', { permission: 'Content.Edit' }, { permission: 'content.edit', where: '../secrets' }, { permission: 'content.edit', where: 7 }, null, { permission: 'code.*' }] };
     expect(allowancesOf(odd)).toEqual([{ permission: 'code.*' }]);
     expect(allowancesOf({ may: 'everything' })).toEqual([]);

@@ -53,9 +53,8 @@ class MyAccountAction extends ServerAction<{}, TMyAccount> {
     const p = (await provisioningOf(this.db, this.secrets, this.request))?.p ?? null;
     if (!p) return { ok: false, code: 'NO_PROVISIONING', message: NO_PROVISIONING };
     try {
-      const summary = await accountOf(p, person);
-      // the platform keeps secrets: a shared site's owner sets them (the host of the site seals them)
-      const account: IAccount = { ...summary, projects: summary.projects.map((site) => ({ ...site, secrets: site.role === 'owner' && site.mode === 'shared' })) };
+      // (the platform keeps secrets: who manages a shared site's sets them — the summary says who may)
+      const account: IAccount = await accountOf(p, person);
       return { ok: true, account };
     } catch (e) {
       return { ok: false, code: 'REGISTRY_FAILED', message: String((e as Error).message ?? e).slice(0, 300) };

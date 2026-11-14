@@ -6,6 +6,7 @@
 //
 // Secrets (scope /cabinet): PLATFORM_PROVIDERS — the store template; ANTHROPIC_API_KEY (or
 // OPENROUTER_API_KEY for a model named with a slash); setting ICON_MODEL (default claude-sonnet-5-5).
+import { can } from '@mosetta/server-action/access';
 import {
   DATABASE_TOKEN,
   defineServerSide,
@@ -24,7 +25,7 @@ import type { IPerson } from '@mosetta/tenancy';
 import { hostOf } from '@mosetta/cloudflare/provisioning';
 import { provisioningOf } from '../projects/platformProvisioning';
 import { siteIconOver } from './siteIconStore';
-import { carryIconsToken, siteIconToken } from './siteCommon';
+import { CABINET_OPERATE, carryIconsToken, siteIconToken } from './siteCommon';
 import { carryIcons, setSiteIcon } from './siteIconLogic';
 import type { ICarriedIcons, IIconAsk, TSiteIcon } from './siteCommon';
 
@@ -88,9 +89,8 @@ class CarryIconsAction extends ServerAction<{}, ICarriedIcons> {
   }
 
   authorize({ caller }: IServerActionAccess<{}>) {
-    // the platform vouches for the site's editors as `roles: ['editor']` — the cabinet's are its owner
-    const roles: unknown = caller?.roles;
-    return Array.isArray(roles) && roles.includes('editor');
+    // an operator's action: for whoever may operate the platform from its cabinet — its owners
+    return can(caller, CABINET_OPERATE);
   }
 
   createSchema({ builder }: ICreateSchema) {

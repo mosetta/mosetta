@@ -25,7 +25,9 @@ import {
 } from '@mosetta/content';
 import type { ContentKind, IContentTransport } from '@mosetta/content';
 import { DiInject, ICreateSchema, IServerActionPayload, ServerAction, TILE_HOSTS_TOKEN } from '@mosetta/server-action/server';
-import type { ICaller, IServerActionAccess, ITileHostBase } from '@mosetta/server-action/server';
+import type { IServerActionAccess, ITileHostBase } from '@mosetta/server-action/server';
+import { can } from '@mosetta/server-action/access';
+import { entityPath } from '@mosetta/content/paths';
 import { mergeTileHosts } from '@mosetta/core';
 import { DiService, SingleDiToken } from '@mosetta/di';
 import type { ZodType } from 'zod';
@@ -241,15 +243,24 @@ export class PublishValidationError extends Error {
   }
 }
 
-/**
- * An EDITOR of the project — as the host vouches: the platform's Worker names the roles a person
- * holds in the project (`roles: ['editor']`), and `mosetta dev` names the developer at the machine
- * the same way. The content is its editors' to read and write — nobody else's.
- */
-export const isEditor = (caller: ICaller | null): boolean => Array.isArray(caller?.roles) && (caller.roles as unknown[]).includes('editor');
+/** the permission to read and change the site's content as drafts — what every content action asks unless it says another */
+export const CONTENT_EDIT = 'content.edit';
+/** the permission to publish, take down and delete — what changes the site as visitors see it */
+export const CONTENT_PUBLISH = 'content.publish';
 
-// Base for every content action: editors only; builds domain schemas from the injected zod builder
-// and maps domain failures to structured results (the editor UI branches on `code`; transport 5xx
+/**
+ * The part of the site an action's input names — a page or a prefab, `pages/<name>` — or none: the
+ * action is about the site as a whole (a list, the catalog). People may be given a role for a part
+ * of a site, and what they ask is decided for the part it names.
+ */
+export function placeOfInput(input: unknown): string | undefined {
+  const named = input as { name?: unknown; kind?: unknown } | null;
+  if (!named || typeof named.name !== 'string' || !named.name) return undefined;
+  return entityPath(named.kind === 'prefabs' ? 'prefabs' : 'pages', named.name);
+}
+
+// Base for every content action: for whoever may edit the content (the host vouches what a caller
+// may do); builds domain schemas from the injected zod builder and maps domain failures to structured results (the editor UI branches on `code`; transport 5xx
 // stays for real bugs).
 export abstract class ContentAction<TIn extends {}, TOut extends {}> extends ServerAction<TIn, ContentActionResult<TOut>> {
   // set on every request: the glue invokes createSchema() BEFORE action(), so run() can deep-validate
@@ -261,8 +272,11 @@ export abstract class ContentAction<TIn extends {}, TOut extends {}> extends Ser
     return this.inputSchema(builder, this.schemas);
   }
 
-  authorize({ caller }: IServerActionAccess<TIn>): boolean {
-    return isEditor(caller);
+  /** what the caller must be allowed, to be answered: editing the content — a publishing action says `CONTENT_PUBLISH` */
+  protected readonly permission: string = CONTENT_EDIT;
+
+  authorize({ caller, input }: IServerActionAccess<TIn>): boolean {
+    return can(caller, this.permission, placeOfInput(input));
   }
 
   protected abstract inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TIn>;

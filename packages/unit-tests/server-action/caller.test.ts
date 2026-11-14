@@ -5,8 +5,8 @@ import { parseCaller } from '../../server-action/src/core/core';
 
 describe('parseCaller', () => {
   it('passes the host\'s words through whole, and nothing that is not an object', () => {
-    expect(parseCaller(JSON.stringify({ via: 'github', login: 'octocat', roles: ['editor'], tenant: 't-1' })))
-      .toEqual({ via: 'github', login: 'octocat', roles: ['editor'], tenant: 't-1' });
+    expect(parseCaller(JSON.stringify({ id: 'u_octocat', via: 'github', login: 'octocat', may: [{ permission: 'content.*' }], tenant: 't-1' })))
+      .toEqual({ id: 'u_octocat', via: 'github', login: 'octocat', may: [{ permission: 'content.*' }], tenant: 't-1' });
     expect(parseCaller(JSON.stringify({ sub: 'user-42', groups: ['moderators'] })), 'another host, another model').toEqual({ sub: 'user-42', groups: ['moderators'] });
     for (const bad of [null, undefined, '', 'not json', '"octocat"', '[1]', 'null', '42']) {
       expect(parseCaller(bad), String(bad)).toBeNull();

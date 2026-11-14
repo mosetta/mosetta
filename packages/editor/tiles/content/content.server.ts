@@ -53,6 +53,7 @@ import {
 import {
   CATALOG_TOKEN,
   CatalogService,
+  CONTENT_PUBLISH,
   ContentAction,
   editedFormOf,
   endpointIssues,
@@ -238,6 +239,8 @@ type TPublishInput = TDraftInput & { title?: string };
 
 @DiServerAction(publishPageToken)
 class PublishPageAction extends ContentAction<TPublishInput, { live: number }> {
+  protected override readonly permission = CONTENT_PUBLISH;
+
   constructor(@DiInject(PUBLISHER_TOKEN) private readonly publisher: Publisher) {
     super();
   }
@@ -293,6 +296,8 @@ class ProjectConfigAction extends ContentAction<{}, { config: Record<string, unk
 
 @DiServerAction(refreshLiveSiteToken)
 class RefreshLiveSiteAction extends ContentAction<{}, { refreshed: boolean }> {
+  protected override readonly permission = CONTENT_PUBLISH;
+
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
     super();
   }
@@ -326,6 +331,8 @@ type TNameInput = { name: string } & IKindInput;
 
 @DiServerAction(deletePageToken)
 class DeletePageAction extends ContentAction<TNameInput, {}> {
+  protected override readonly permission = CONTENT_PUBLISH;
+
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
     super();
   }

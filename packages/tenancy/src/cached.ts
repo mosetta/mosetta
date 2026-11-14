@@ -4,10 +4,10 @@
 //
 // `bySubdomain` is cached: a found project for `ttlMs`, an unknown subdomain for the much
 // shorter `missTtlMs` — a project created a moment ago must not answer 404 for long. So are a
-// project's `members` (who may edit — asked by every editor request) for `membersTtlMs`: a member
-// removed elsewhere loses the editor that much later. A mutation through this wrapper drops what
+// project's `members` and its own `roles` (who may do what — asked by every editor request) for
+// `membersTtlMs`: a role taken back elsewhere is lost that much later. A mutation through this wrapper drops what
 // it cached; a mutation elsewhere (another isolate) shows after the TTL at the latest.
-import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IUserRecord, IUserRef, TProjectStatus, TRole } from './model';
+import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IProjectRole, IUserRecord, IUserRef, TProjectStatus } from './model';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
 
 export interface ICacheOptions {
@@ -21,6 +21,8 @@ export class CachedRegistry implements IProjectRegistry {
   private readonly cache = new Map<string, { at: number; value: IProjectRecord | null }>();
 
   private readonly memberLists = new Map<string, { at: number; value: Promise<IMember[]> }>();
+
+  private readonly roleLists = new Map<string, { at: number; value: Promise<IProjectRole[]> }>();
 
   private readonly membersTtlMs: number;
 
@@ -69,6 +71,7 @@ export class CachedRegistry implements IProjectRegistry {
     const result = await this.inner.remove(id);
     this.cache.clear();
     this.memberLists.clear();
+    this.roleLists.clear();
     return result;
   }
 
@@ -120,14 +123,43 @@ export class CachedRegistry implements IProjectRegistry {
     return value;
   }
 
-  async setMember(projectId: string, user: IUserRef, role: TRole): Promise<boolean> {
-    const result = await this.inner.setMember(projectId, user, role);
+  async grant(projectId: string, user: IUserRef, role: string, where?: string): Promise<boolean> {
+    const result = await this.inner.grant(projectId, user, role, where);
+    this.memberLists.delete(projectId);
+    return result;
+  }
+
+  async revoke(projectId: string, user: IUserRef, role: string, where?: string): Promise<boolean> {
+    const result = await this.inner.revoke(projectId, user, role, where);
     this.memberLists.delete(projectId);
     return result;
   }
 
   async removeMember(projectId: string, user: IUserRef): Promise<boolean> {
     const result = await this.inner.removeMember(projectId, user);
+    this.memberLists.delete(projectId);
+    return result;
+  }
+
+  roles(projectId: string): Promise<IProjectRole[]> {
+    const hit = this.roleLists.get(projectId);
+    if (hit && this.now() - hit.at < this.membersTtlMs) return hit.value;
+    const value = this.inner.roles(projectId);
+    this.roleLists.set(projectId, { at: this.now(), value });
+    value.catch(() => this.roleLists.delete(projectId));
+    if (this.roleLists.size > 256) this.roleLists.delete(this.roleLists.keys().next().value!);
+    return value;
+  }
+
+  async setRole(projectId: string, role: IProjectRole): Promise<boolean> {
+    const result = await this.inner.setRole(projectId, role);
+    this.roleLists.delete(projectId);
+    return result;
+  }
+
+  async removeRole(projectId: string, name: string): Promise<boolean> {
+    const result = await this.inner.removeRole(projectId, name);
+    this.roleLists.delete(projectId);
     this.memberLists.delete(projectId);
     return result;
   }

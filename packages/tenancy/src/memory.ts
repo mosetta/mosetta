@@ -1,7 +1,7 @@
 // The registry in memory — for unit tests and anything that needs a registry without a database.
 // Single-threaded JS makes every operation atomic by construction.
-import { asDisabledDistributions, asPublicOrigin, folded, limitOf, projectPrefix, subdomainIssue, userIdOf } from './model';
-import type { IIdentity, IMembership, IMember, IPaletteRecord, IPerson, IProjectRecord, IUserRecord, IUserRef, TProjectStatus, TRole } from './model';
+import { asDisabledDistributions, asPublicOrigin, folded, limitOf, OWNER, projectPrefix, subdomainIssue, userIdOf } from './model';
+import type { IIdentity, IMembership, IMember, IPaletteRecord, IPerson, IProjectRecord, IProjectRole, IRoleGrant, IUserRecord, IUserRef, TProjectStatus } from './model';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
 
 export interface IRegistryClock {
@@ -10,6 +10,9 @@ export interface IRegistryClock {
   /** a new project id */
   readonly newId?: () => string;
 }
+
+const same = (grant: IRoleGrant, role: string, where?: string): boolean => grant.role === role && (grant.where ?? '') === (where ?? '');
+const sorted = (grants: readonly IRoleGrant[]): IRoleGrant[] => [...grants].sort((a, b) => a.role.localeCompare(b.role) || (a.where ?? '').localeCompare(b.where ?? ''));
 
 export interface IMemoryRegistryOptions extends IRegistryClock {
   /** people the registry knows from the start, by the ids given — each awaiting a first sign-in under their login */
@@ -25,8 +28,11 @@ export class MemoryRegistry implements IProjectRegistry {
 
   private readonly projects = new Map<string, IProjectRecord>();
 
-  /** projectId → the person's id → their role */
-  private readonly memberships = new Map<string, Map<string, TRole>>();
+  /** projectId → the person's id → the roles they hold there */
+  private readonly memberships = new Map<string, Map<string, IRoleGrant[]>>();
+
+  /** projectId → its own roles, by name */
+  private readonly ownRoles = new Map<string, Map<string, IProjectRole>>();
 
   private readonly palettes = new Map<string, IPaletteRecord>();
 
@@ -76,7 +82,7 @@ export class MemoryRegistry implements IProjectRegistry {
     if (issue) return Promise.resolve({ ok: false, code: 'INVALID_SUBDOMAIN', message: issue });
     const user = this.users.get(input.owner.id);
     if (!user) return Promise.resolve({ ok: false, code: 'LIMIT_REACHED', message: 'nobody the platform knows — sign in again' });
-    const owned = [...this.memberships.values()].filter((members) => members.get(user.id) === 'owner').length;
+    const owned = [...this.memberships.values()].filter((members) => (members.get(user.id) ?? []).some((grant) => grant.role === OWNER)).length;
     const limit = user.projectLimit ?? limitOf(input.newcomerLimit);
     if (owned >= limit) {
       return Promise.resolve({ ok: false, code: 'LIMIT_REACHED', message: `${user.login} may own ${limit} project(s)` });
@@ -100,7 +106,7 @@ export class MemoryRegistry implements IProjectRegistry {
       servedPalettes: [],
     };
     this.projects.set(id, project);
-    this.memberships.set(id, new Map<string, TRole>([[user.id, 'owner']]));
+    this.memberships.set(id, new Map<string, IRoleGrant[]>([[user.id, [{ role: OWNER }]]]));
     return Promise.resolve({ ok: true, project });
   }
 
@@ -114,6 +120,7 @@ export class MemoryRegistry implements IProjectRegistry {
   remove(id: string): Promise<boolean> {
     if (!this.projects.delete(id)) return Promise.resolve(false);
     this.memberships.delete(id);
+    this.ownRoles.delete(id);
     this.attachments.delete(id);
     for (const palette of [...this.palettes.values()].filter((p) => p.projectId === id)) {
       this.palettes.delete(palette.brand);
@@ -175,36 +182,76 @@ export class MemoryRegistry implements IProjectRegistry {
   listFor(user: IUserRef): Promise<IMembership[]> {
     const out: IMembership[] = [];
     for (const [id, members] of this.memberships) {
-      const role = members.get(user.id);
+      const grants = members.get(user.id);
       const project = this.projects.get(id);
-      if (role && project) out.push({ project, role });
+      if (grants?.length && project) out.push({ project, grants: sorted(grants) });
     }
     return Promise.resolve(out.sort((a, b) => b.project.createdAt.localeCompare(a.project.createdAt) || a.project.subdomain.localeCompare(b.project.subdomain)));
   }
 
   members(projectId: string): Promise<IMember[]> {
-    const members: IMember[] = [...(this.memberships.get(projectId) ?? [])].flatMap(([id, role]) => {
+    const members: IMember[] = [...(this.memberships.get(projectId) ?? [])].flatMap(([id, grants]) => {
       const user = this.users.get(id);
-      return user ? [{ user: { id, via: user.via, login: user.login }, role }] : [];
+      return user ? sorted(grants).map((grant) => ({ user: { id, via: user.via, login: user.login }, ...grant })) : [];
     });
     const key = (m: IMember): string => `${m.user.via}:${m.user.login}:${m.user.id}`;
+    // a stable sort: a person's roles stay in their order
     return Promise.resolve(members.sort((a, b) => key(a).localeCompare(key(b))));
   }
 
-  setMember(projectId: string, user: IUserRef, role: TRole): Promise<boolean> {
+  grant(projectId: string, user: IUserRef, role: string, where?: string): Promise<boolean> {
     const members = this.memberships.get(projectId);
-    if (!members || !this.users.has(user.id)) return Promise.resolve(false);
-    members.set(user.id, role);
+    if (!members || !this.users.has(user.id) || (role === OWNER && where)) return Promise.resolve(false);
+    const held = members.get(user.id) ?? [];
+    if (!held.some((grant) => same(grant, role, where))) members.set(user.id, [...held, where ? { role, where } : { role }]);
+    return Promise.resolve(true);
+  }
+
+  private owners(projectId: string): number {
+    return [...(this.memberships.get(projectId)?.values() ?? [])].filter((grants) => grants.some((grant) => grant.role === OWNER)).length;
+  }
+
+  revoke(projectId: string, user: IUserRef, role: string, where?: string): Promise<boolean> {
+    const members = this.memberships.get(projectId);
+    const held = members?.get(user.id);
+    if (!members || !held?.some((grant) => same(grant, role, where))) return Promise.resolve(false);
+    if (role === OWNER && this.owners(projectId) <= 1) return Promise.resolve(false);
+    const left = held.filter((grant) => !same(grant, role, where));
+    if (left.length) members.set(user.id, left);
+    else members.delete(user.id);
     return Promise.resolve(true);
   }
 
   removeMember(projectId: string, user: IUserRef): Promise<boolean> {
     const members = this.memberships.get(projectId);
-    const role = members?.get(user.id);
-    if (!members || !role) return Promise.resolve(false);
-    const owners = [...members.values()].filter((r) => r === 'owner').length;
-    if (role === 'owner' && owners <= 1) return Promise.resolve(false);
+    const held = members?.get(user.id);
+    if (!members || !held?.length) return Promise.resolve(false);
+    if (held.some((grant) => grant.role === OWNER) && this.owners(projectId) <= 1) return Promise.resolve(false);
     members.delete(user.id);
+    return Promise.resolve(true);
+  }
+
+  roles(projectId: string): Promise<IProjectRole[]> {
+    return Promise.resolve([...(this.ownRoles.get(projectId)?.values() ?? [])].sort((a, b) => a.name.localeCompare(b.name)));
+  }
+
+  setRole(projectId: string, role: IProjectRole): Promise<boolean> {
+    if (!this.projects.has(projectId) || role.name === OWNER) return Promise.resolve(false);
+    const own = this.ownRoles.get(projectId) ?? new Map<string, IProjectRole>();
+    own.set(role.name, { name: role.name, permissions: [...role.permissions], includes: [...role.includes] });
+    this.ownRoles.set(projectId, own);
+    return Promise.resolve(true);
+  }
+
+  removeRole(projectId: string, name: string): Promise<boolean> {
+    if (name === OWNER || !this.ownRoles.get(projectId)?.delete(name)) return Promise.resolve(false);
+    // taken back from whoever held it
+    const members = this.memberships.get(projectId);
+    for (const [id, grants] of members ?? []) {
+      const left = grants.filter((grant) => grant.role !== name);
+      if (left.length) members!.set(id, left);
+      else members!.delete(id);
+    }
     return Promise.resolve(true);
   }
 

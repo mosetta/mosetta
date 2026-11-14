@@ -91,7 +91,7 @@ const ctypeOf = (key: string) => CTYPES[key.slice(key.lastIndexOf('.') + 1).toLo
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
 
 /** who calls on dev: the developer at the machine, an editor of the project (as the platform says it) */
-const DEV_CALLER = JSON.stringify({ id: 'developer', via: 'dev', login: 'developer', roles: ['editor'] });
+const DEV_CALLER = JSON.stringify({ id: 'developer', via: 'dev', login: 'developer', may: [{ permission: '*' }] });
 
 interface IFetcher {
   fetch(input: string | Request, init?: RequestInit): Promise<Response>;

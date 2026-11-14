@@ -2,7 +2,7 @@
 // No SQL, no "begin a transaction": an operation that must be atomic (creating a project with its
 // owner, within the owner's limit) is atomic INSIDE the adapter. So an adapter can be written over
 // D1, Postgres, or anything else that can keep those promises — the contract tests say which.
-import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IUserRecord, IUserRef, TProjectMode, TProjectStatus, TRole, IProjectStorage } from './model';
+import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IProjectRole, IUserRecord, IUserRef, TProjectMode, TProjectStatus, IProjectStorage } from './model';
 
 export interface ICreateProjectInput {
   readonly subdomain: string;
@@ -68,13 +68,27 @@ export interface IProjectRegistry {
   /** a palette taken as a service detached from the project's site; one taken as code stays */
   detachServed(projectId: string, brand: string): Promise<void>;
 
-  /** the projects a person is a member of, with their role, newest first */
+  /** the projects a person holds a role on, with the roles they hold there, newest first */
   listFor(user: IUserRef): Promise<IMembership[]>;
+  /** every role held on the project — a person who holds several is there once for each */
   members(projectId: string): Promise<IMember[]>;
-  /** adds or changes a membership; false — no such project */
-  setMember(projectId: string, user: IUserRef, role: TRole): Promise<boolean>;
-  /** false — no such membership, or it is the project's last owner (a project always has one) */
+  /**
+   * The role given to the person — for the whole site, or for a part of it (`where`); given already,
+   * nothing changes. False — no such project or person, or the owner's role for a part of a site
+   * (it is held whole).
+   */
+  grant(projectId: string, user: IUserRef, role: string, where?: string): Promise<boolean>;
+  /** the role taken back; false — it was not held so, or it is the project's last owner's (a project always has one) */
+  revoke(projectId: string, user: IUserRef, role: string, where?: string): Promise<boolean>;
+  /** every role the person holds there taken back; false — they hold none, or they are the project's last owner */
   removeMember(projectId: string, user: IUserRef): Promise<boolean>;
+
+  /** the project's own roles, by name */
+  roles(projectId: string): Promise<IProjectRole[]>;
+  /** a role of the project's own defined, or defined anew; false — no such project, or the owner's name */
+  setRole(projectId: string, role: IProjectRole): Promise<boolean>;
+  /** a role of the project's own gone, and taken back from whoever held it; false — no such role */
+  removeRole(projectId: string, name: string): Promise<boolean>;
 
   /**
    * The person a sign-in names, their name kept as the provider calls them now. Known by the

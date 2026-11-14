@@ -17,7 +17,8 @@ export interface IProject {
   readonly host: string;
   readonly status: 'provisioning' | 'active' | 'suspended' | 'deleting';
   readonly mode: 'shared' | 'dedicated';
-  readonly role: 'owner' | 'editor';
+  /** the roles the person holds there, by name */
+  readonly roles: readonly string[];
   readonly publicOrigin: string | null;
   /** the distributions it disconnected, by namespace */
   readonly disabledDistributions?: readonly string[];

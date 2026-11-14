@@ -138,7 +138,7 @@ function SiteCard({ site }: { site: IProject }) {
         <div className="cab-card__title">
           <div className="cab-card__name-row">
             <h2 className="cab-card__name">{site.subdomain}</h2>
-            <span className="cab-chip">{site.role}</span>
+            <span className="cab-chip">{site.roles.join(', ')}</span>
           </div>
           <span className="cab-card__host">{site.host}</span>
           {published ? (

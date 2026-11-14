@@ -48,18 +48,18 @@ const disconnected = (id: string, disabled: readonly string[]): boolean => {
   return namespace !== undefined && disabled.includes(namespace);
 };
 /**
- * The caller as a PAGE's render is told of it: who, without what the person is in the project. A
- * render may run actions (data fetched on the server) and its page may be kept at the edge for
- * everybody — an editor's role reaching it would let an editors-only action write drafts' data into a
- * page any visitor then gets. Actions called by address, and the site's addresses, keep the roles:
- * their answers are nobody else's.
+ * The caller as a PAGE's render is told of it: who, without what the person may do on the site
+ * (`may` — @mosetta/server-action/access). A render may run actions (data fetched on the server) and
+ * its page may be kept at the edge for everybody — an editor's allowances reaching it would let an
+ * action for editors write drafts' data into a page any visitor then gets. Actions called by
+ * address, and the site's addresses, keep them: their answers are nobody else's.
  */
 export function pageCallerWord(word: string | null): string | null {
   if (!word) return word;
   try {
     const caller = JSON.parse(word) as Record<string, unknown> | null;
-    if (!caller || typeof caller !== 'object' || Array.isArray(caller) || !('roles' in caller)) return word;
-    const { roles: _roles, ...who } = caller;
+    if (!caller || typeof caller !== 'object' || Array.isArray(caller) || !('may' in caller)) return word;
+    const { may: _may, ...who } = caller;
     return JSON.stringify(who);
   } catch {
     return null;

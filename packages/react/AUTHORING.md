@@ -162,7 +162,8 @@ const booking = useServerAction({ token: bookToken, start: EServerActionStart.ST
 ```
 
 - **`authorize` is required.** It says who may call: `true` for anyone, or a check of the `caller` it is
-  given (what the host vouches for — on the platform, `roles: ['editor']` for the site's editors).
+  given (what the host vouches for — on the platform, `may`: what the person may do on the site;
+  ask it with `can` from `@mosetta/server-action/access`).
 - **Input is validated** by `createSchema` before `authorize` and the action run.
 - **Reading data** for a page: `useServerAction({ token, input })` starts as the block renders and
   caches by input; `start: EServerActionStart.START_FROM_SERVER` runs it during server rendering, so

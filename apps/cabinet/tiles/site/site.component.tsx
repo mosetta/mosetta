@@ -140,7 +140,7 @@ function SiteSettings({ site, account }: { site: IProject; account: IAccount }) 
         <div className="cab-card__title">
           <div className="cab-card__name-row">
             <h1 className="cab-card__name">{site.subdomain}</h1>
-            <span className="cab-chip">{site.role}</span>
+            <span className="cab-chip">{site.roles.join(', ')}</span>
             {!live ? <span className="cab-chip">{STATUS_LABEL[site.status]}</span> : null}
           </div>
           <span className="cab-card__host">{site.host}</span>

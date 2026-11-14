@@ -2,12 +2,13 @@ export {
   asDisabledDistributions,
   asPublicOrigin,
   folded,
+  holdsRole,
   limitOf,
+  OWNER,
   PLATFORM_PROJECT,
   PROJECT_STATUSES,
   projectPrefix,
   RESERVED_SUBDOMAINS,
-  ROLES,
   subdomainIssue,
   userIdOf,
 } from './model';
@@ -19,12 +20,13 @@ export type {
   IPerson,
   IPersonName,
   IProjectRecord,
+  IProjectRole,
   IProjectStorage,
+  IRoleGrant,
   IUserRecord,
   IUserRef,
   TProjectMode,
   TProjectStatus,
-  TRole,
 } from './model';
 export type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
 export { MemoryRegistry } from './memory';

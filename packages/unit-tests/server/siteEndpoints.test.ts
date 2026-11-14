@@ -66,9 +66,9 @@ describe('what the site\'s modules offer', () => {
   });
 });
 
-describe('a page\'s render is told who, never what the person is in the project', () => {
-  it('the roles leave; the rest stays; a word that is no caller is nobody', () => {
-    expect(JSON.parse(pageCallerWord(JSON.stringify({ via: 'github', login: 'octocat', roles: ['editor'] }))!)).toEqual({ via: 'github', login: 'octocat' });
+describe('a page\'s render is told who, never what the person may do on the site', () => {
+  it('what they may leaves; the rest stays; a word that is no caller is nobody', () => {
+    expect(JSON.parse(pageCallerWord(JSON.stringify({ id: 'u_octocat', via: 'github', login: 'octocat', may: [{ permission: '*' }] }))!)).toEqual({ id: 'u_octocat', via: 'github', login: 'octocat' });
     const plain = JSON.stringify({ via: 'github', login: 'octocat' });
     expect(pageCallerWord(plain)).toBe(plain);
     expect(pageCallerWord(null)).toBeNull();

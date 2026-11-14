@@ -41,3 +41,11 @@ export interface ICarriedIcons {
 export const carryIconsToken = new ServerActionToken<{}, ICarriedIcons>({ actionName: 'carryIcons', serverModuleName: 'site', invalidates: [ACCOUNT_TAG] });
 
 export const siteIconToken = new ServerActionToken<IIconAsk, TSiteIcon>({ actionName: 'siteIcon', serverModuleName: 'site', invalidates: [ACCOUNT_TAG] });
+
+/**
+ * The cabinet's own permission: to run the platform's one-off operator actions (carrying data over
+ * when a release changes where it is kept). A palette names its permissions under its own first
+ * word; this one is held by the owners of the platform's own project — the cabinet's, where they may
+ * everything — and by whoever a role of that project gives it to.
+ */
+export const CABINET_OPERATE = 'cabinet.operate';

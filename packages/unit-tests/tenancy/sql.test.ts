@@ -30,7 +30,8 @@ describe('people by the platform\'s own id — what the registry held by login i
       INSERT INTO github_installations (via, login, installation_id, account, created_at) VALUES ('github', 'bob', 7, 'bob', '2026-09-04T00:00:00.000Z');
       INSERT INTO sign_in_requests (user_code, poll_hash, label, created_at, expires_at) VALUES ('BCDF-GHJK', 'p', 'CLI', '2026-09-05T00:00:00.000Z', '2099-01-01T00:00:00.000Z');
     `);
-    raw.exec(fs.readFileSync(path.join(migrations, BY_ID), 'utf8'));
+    // this step, and those after it
+    for (const file of fs.readdirSync(migrations).filter((f) => f.endsWith('.sql') && f >= BY_ID).sort()) raw.exec(fs.readFileSync(path.join(migrations, file), 'utf8'));
     const db = d1Like(raw);
     const registry = new SqlRegistry(db, steppingClock());
     const access = new SqlAccess(db, steppingClock());

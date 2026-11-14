@@ -20,8 +20,9 @@
  * vouches for (null — nobody), the `request` and the `block` the call came from. `true` lets the
  * call on (open to anyone: say so, `authorize() { return true; }`); `false` refuses it — 401 when
  * nobody is vouched for, 403 when somebody is. The caller is an open set of claims in the host's
- * words — on the platform, `roles: ['editor']` for the site's editors — and the framework knows
- * no roles of its own: a site reads the claims by its own model.
+ * words — on the platform, who they are and `may`: what they may do on the site, asked with `can`
+ * (`@mosetta/server-action/access`) — and the framework knows no permission's meaning: a site
+ * reads the claims by its own model.
  */
 
 /**

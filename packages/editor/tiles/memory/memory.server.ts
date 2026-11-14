@@ -12,6 +12,7 @@ import {
 } from '@mosetta/server-action/server';
 import { CALLER_TOKEN } from '@mosetta/server-action/core';
 import type { ICaller } from '@mosetta/server-action/core';
+import { can } from '@mosetta/server-action/access';
 import type { IDatabase, IServerActionAccess, IServerActionPayload } from '@mosetta/server-action/server';
 import { CONTENT_TRANSPORT_TOKEN, DevContentTransport } from '@mosetta/content';
 import type { IContentTransport } from '@mosetta/content';
@@ -28,9 +29,9 @@ import type {
   TKept, TNotesEdited, TNotesWrite, TResourceLink, TResourcesChange,
 } from './memoryCommon';
 
-/** an editor of the site, as the host vouches for them */
+/** somebody who may edit the site's content, as the host vouches for them — the site's memory is theirs to read and write */
 const editorOf = (caller: ICaller | null): IPersonRef | null => (
-  Array.isArray(caller?.roles) && (caller.roles as unknown[]).includes('editor') && typeof caller.id === 'string' && caller.id && typeof caller.via === 'string' && typeof caller.login === 'string' && caller.login
+  can(caller, 'content.edit') && typeof caller?.id === 'string' && caller.id && typeof caller.via === 'string' && typeof caller.login === 'string' && caller.login
     ? { id: caller.id, via: caller.via, login: caller.login }
     : null);
 

@@ -104,18 +104,39 @@ export function asDisabledDistributions(namespaces: readonly unknown[]): string[
   return [...new Set(namespaces as string[])].sort();
 }
 
-export type TRole = 'owner' | 'editor';
-export const ROLES: readonly TRole[] = ['owner', 'editor'];
+/** the role that holds everything on a project: whoever made it, and whoever they share that with — a project always has one */
+export const OWNER = 'owner';
 
-export interface IMember {
-  readonly user: IPerson;
-  readonly role: TRole;
+/**
+ * A role as a project defines it: a named set of permissions that may include other roles (what a
+ * permission means is not the registry's to know — it keeps the names).
+ */
+export interface IProjectRole {
+  readonly name: string;
+  readonly permissions: readonly string[];
+  readonly includes: readonly string[];
 }
 
+/** a role given to a person: for the whole site, or for a part of it */
+export interface IRoleGrant {
+  readonly role: string;
+  /** the part of the site: a path, or a pattern (`pages/blog/*`) — absent: all of it */
+  readonly where?: string;
+}
+
+/** one role a person holds on a project — a person who holds several is there once for each */
+export interface IMember extends IRoleGrant {
+  readonly user: IPerson;
+}
+
+/** a project a person is a member of, and the roles they hold there */
 export interface IMembership {
   readonly project: IProjectRecord;
-  readonly role: TRole;
+  readonly grants: readonly IRoleGrant[];
 }
+
+/** whether a membership holds the role for the whole site */
+export const holdsRole = (grants: readonly IRoleGrant[], role: string): boolean => grants.some((grant) => grant.role === role && !grant.where);
 
 /** a provider's name and a login there as they are kept and compared: case folded (GitHub's logins are case-insensitive) */
 export const folded = (text: string): string => text.trim().toLowerCase();

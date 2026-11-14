@@ -80,6 +80,7 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
       expect(await registry.bySubdomain('acme')).toEqual(project);
       expect(await registry.byId(project.id)).toEqual(project);
       expect(await registry.members(project.id)).toEqual([{ user: { id: alice.id, via: 'github', login: 'alice' }, role: 'owner' }]);
+      expect((await registry.listFor(alice)).map((m) => [m.project.id, m.grants])).toEqual([[project.id, [{ role: 'owner' }]]]);
     });
 
     it('a dedicated project keeps the storage it was given', async () => {
@@ -123,7 +124,7 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
       expect(await registry.listFor(alice)).toHaveLength(1);
     });
 
-    it('lists a person\'s projects with their role, newest first', async () => {
+    it('lists a person\'s projects with the roles they hold there, newest first', async () => {
       const registry = await make();
       const alice = await registry.personAt('github', 'Alice');
       const bob = await registry.personAt('github', 'bob');
@@ -133,26 +134,73 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
       const b1 = await registry.create({ subdomain: 'bravo', owner: bob });
       const a2 = await registry.create({ subdomain: 'charlie', owner: alice });
       if (!a1.ok || !b1.ok || !a2.ok) throw new Error('setup');
-      await registry.setMember(b1.project.id, alice, 'editor');
-      const listed = (await registry.listFor({ id: alice.id })).map((m) => [m.project.subdomain, m.role]);
+      await registry.grant(b1.project.id, alice, 'editor');
+      const listed = (await registry.listFor({ id: alice.id })).map((m) => [m.project.subdomain, m.grants[0].role]);
       expect(listed).toEqual([['charlie', 'owner'], ['bravo', 'editor'], ['alpha', 'owner']]);
     });
 
-    it('members: added, re-roled, removed — but a project keeps its last owner', async () => {
+    it('a person holds roles on a project — several, each for the whole site or a part of it; a project keeps its last owner', async () => {
       const registry = await make();
       const alice = await registry.personAt('github', 'Alice');
       const bob = await registry.personAt('github', 'bob');
       await registry.setProjectLimit(alice, 1);
       const result = await registry.create({ subdomain: 'acme', owner: alice });
       if (!result.ok) throw new Error(result.message);
-      const id = result.project.id;
-      expect(await registry.setMember(id, bob, 'editor')).toBe(true);
-      expect(await registry.setMember(id, bob, 'owner'), 'a role changes in place').toBe(true);
-      expect((await registry.members(id)).map((m) => [m.user.login, m.role])).toEqual([['alice', 'owner'], ['bob', 'owner']]);
-      expect(await registry.removeMember(id, alice), 'one of two owners may go').toBe(true);
-      expect(await registry.removeMember(id, bob), 'the last owner stays').toBe(false);
-      expect(await registry.removeMember(id, alice), 'already gone').toBe(false);
-      expect(await registry.setMember('no-such-project', bob, 'editor')).toBe(false);
+      const { id } = result.project;
+      expect(await registry.grant(id, bob, 'editor')).toBe(true);
+      expect(await registry.grant(id, bob, 'editor'), 'given already: nothing changes').toBe(true);
+      expect(await registry.grant(id, bob, 'publisher', 'pages/blog/*')).toBe(true);
+      expect(await registry.grant(id, bob, 'publisher', 'pages/news/*'), 'the same role for another part').toBe(true);
+      expect((await registry.members(id)).map((m) => [m.user.login, m.role, m.where ?? null])).toEqual([
+        ['alice', 'owner', null], ['bob', 'editor', null], ['bob', 'publisher', 'pages/blog/*'], ['bob', 'publisher', 'pages/news/*'],
+      ]);
+      expect((await registry.listFor(bob))[0].grants).toEqual([{ role: 'editor' }, { role: 'publisher', where: 'pages/blog/*' }, { role: 'publisher', where: 'pages/news/*' }]);
+      expect(await registry.revoke(id, bob, 'publisher', 'pages/blog/*')).toBe(true);
+      expect(await registry.revoke(id, bob, 'publisher', 'pages/blog/*'), 'not held so any more').toBe(false);
+      expect(await registry.revoke(id, bob, 'publisher'), 'held for a part, not for the whole').toBe(false);
+      expect(await registry.grant(id, bob, 'owner', 'pages/blog/*'), 'the owner\'s role is held whole').toBe(false);
+      expect(await registry.grant(id, bob, 'owner')).toBe(true);
+      expect(await registry.revoke(id, alice, 'owner'), 'one of two owners may step down').toBe(true);
+      expect(await registry.revoke(id, bob, 'owner'), 'the last owner stays').toBe(false);
+      expect(await registry.removeMember(id, bob), 'whole, the last owner stays too').toBe(false);
+      expect(await registry.grant(id, alice, 'owner')).toBe(true);
+      expect(await registry.removeMember(id, bob), 'every role of theirs at once').toBe(true);
+      expect(await registry.removeMember(id, bob), 'already gone').toBe(false);
+      expect((await registry.members(id)).map((m) => [m.user.login, m.role])).toEqual([['alice', 'owner']]);
+      expect(await registry.listFor(bob)).toEqual([]);
+      expect(await registry.grant('no-such-project', bob, 'editor')).toBe(false);
+      expect(await registry.grant(id, { id: 'u_nobody' }, 'editor'), 'nobody the registry knows').toBe(false);
+    });
+
+    it('a project defines roles of its own — sets of permissions that may include other roles; one removed is taken back from whoever held it', async () => {
+      const registry = await make();
+      const alice = await registry.personAt('github', 'Alice');
+      const bob = await registry.personAt('github', 'bob');
+      await registry.setProjectLimit(alice, 2);
+      const result = await registry.create({ subdomain: 'acme', owner: alice });
+      const other = await registry.create({ subdomain: 'other', owner: alice });
+      if (!result.ok || !other.ok) throw new Error('setup');
+      const { id } = result.project;
+      expect(await registry.roles(id)).toEqual([]);
+      expect(await registry.setRole(id, { name: 'publisher', permissions: ['content.publish'], includes: [] })).toBe(true);
+      expect(await registry.setRole(id, { name: 'blog-editor', permissions: ['assistant.use'], includes: ['editor', 'publisher'] })).toBe(true);
+      expect(await registry.setRole(id, { name: 'publisher', permissions: ['content.publish', 'content.edit'], includes: [] }), 'defined anew').toBe(true);
+      expect(await registry.roles(id)).toEqual([
+        { name: 'blog-editor', permissions: ['assistant.use'], includes: ['editor', 'publisher'] },
+        { name: 'publisher', permissions: ['content.publish', 'content.edit'], includes: [] },
+      ]);
+      expect(await registry.roles(other.project.id), 'another project\'s are its own').toEqual([]);
+      expect(await registry.setRole(id, { name: 'owner', permissions: [], includes: [] }), 'the owner\'s name is nobody\'s to define').toBe(false);
+      expect(await registry.setRole('no-such-project', { name: 'x', permissions: [], includes: [] })).toBe(false);
+      await registry.grant(id, bob, 'publisher', 'pages/blog/*');
+      await registry.grant(id, bob, 'editor');
+      expect(await registry.removeRole(id, 'publisher')).toBe(true);
+      expect(await registry.removeRole(id, 'publisher'), 'already gone').toBe(false);
+      expect(await registry.removeRole(id, 'editor'), 'no role of the project\'s own — and nothing is taken back').toBe(false);
+      expect((await registry.members(id)).map((m) => [m.user.login, m.role])).toEqual([['alice', 'owner'], ['bob', 'editor']]);
+      expect((await registry.roles(id)).map((r) => r.name)).toEqual(['blog-editor']);
+      expect(await registry.remove(id)).toBe(true);
+      expect(await registry.roles(id), 'gone with the project').toEqual([]);
     });
 
     it('status changes; an unknown project says so', async () => {
@@ -174,7 +222,7 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
       await registry.setProjectLimit(alice, 1);
       const result = await registry.create({ subdomain: 'acme', owner: alice });
       if (!result.ok) throw new Error(result.message);
-      await registry.setMember(result.project.id, bob, 'editor');
+      await registry.grant(result.project.id, bob, 'editor');
       expect(await registry.remove(result.project.id)).toBe(true);
       expect(await registry.byId(result.project.id)).toBeNull();
       expect(await registry.bySubdomain('acme')).toBeNull();
