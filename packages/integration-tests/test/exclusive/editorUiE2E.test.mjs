@@ -33,6 +33,9 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
   let dev = null;
   let dom = null;
   let rootEl = null;
+  let originalFetch = null;
+  let releaseComponents = () => {};
+  let componentsRequested = false;
 
   async function until(what, cond, timeoutMs = 15000) {
     const startedAt = Date.now();
@@ -90,9 +93,18 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     dev = await startDev({ ...nodeBinding, root, port: PORT, contentRoot, write: true, typecheck: false });
 
     // origin-absolute /api/... fetches from the hook must reach workerd (jsdom has no own network)
-    const nodeFetch = globalThis.fetch.bind(globalThis);
-    globalThis.fetch = (input, init) =>
-      nodeFetch(typeof input === 'string' && input.startsWith('/') ? `${WORKER_ORIGIN}${input}` : input, init);
+    originalFetch = globalThis.fetch;
+    const nodeFetch = originalFetch.bind(globalThis);
+    const componentsReady = new Promise((resolve) => { releaseComponents = resolve; });
+    globalThis.fetch = async (input, init) => {
+      const target = typeof input === 'string' && input.startsWith('/') ? `${WORKER_ORIGIN}${input}` : input;
+      const url = new URL(typeof target === 'string' ? target : target.url ?? String(target));
+      if (url.pathname.endsWith('/listComponents')) {
+        componentsRequested = true;
+        await componentsReady;
+      }
+      return nodeFetch(target, init);
+    };
 
     // the dev workbench page (devOnly) — main.app root with the workbench shell
     // mounted here, past the server: led the way the server leads it (versionAlignment.ts)
@@ -145,6 +157,8 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
   }, 120_000);
 
   afterAll(async () => {
+    releaseComponents();
+    if (originalFetch) globalThis.fetch = originalFetch;
     // SIGKILL: workerd occasionally survives SIGTERM and its stdio pipes then keep node alive forever
     await dev?.shutdown();
     try { fs.rmSync(contentRoot, { recursive: true, force: true }); } catch { /* ignore */ }
@@ -163,6 +177,10 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     await until('the name is said as the path is typed', () =>
       rootEl.querySelector('[data-test-id="pages-create-name"]')?.getAttribute('data-name') === 'freshOne');
     expect(rootEl.querySelector('[data-test-id="pages-create-root"]'), 'no root to pick in the dialog').toBeNull();
+    await until('the component catalogue is requested', () => componentsRequested);
+    expect(rootEl.querySelector('[data-test-id="pages-create-submit"]').disabled, 'creation waits for the real root catalogue').toBe(true);
+    releaseComponents();
+    await until('the component catalogue enables creation', () => !rootEl.querySelector('[data-test-id="pages-create-submit"]').disabled);
     click(rootEl.querySelector('[data-test-id="pages-create-submit"]'));
     await until('the editor opened on the new draft', () =>
       rootEl.querySelector('[data-test-id="workbench"]').getAttribute('data-view') === 'editor'

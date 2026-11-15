@@ -1199,13 +1199,14 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
   // the ROOT the new page starts with: the project's own page root when its catalog has one,
   // else the editor's generic root. Not asked here — what a root component is makes sense with
   // the page in front of one; it is changed in the page's settings
+  const availableComponents = components.isSuccess() && components.serverData.ok ? components.serverData.components : null;
+  const componentsError = components.isError() ? components.serverError.code
+    : components.isSuccess() && !components.serverData.ok ? components.serverData.code : null;
   const rootId = useMemo(() => {
-    const listed = components.isSuccess() && components.serverData.ok
-      ? components.serverData.components.filter((c) => c.isRoot).map((c) => c.id)
-      : [];
+    const listed = availableComponents?.filter((c) => c.isRoot).map((c) => c.id) ?? [];
     const fallback = `_ns_${own.namespace}_t_component_n_page_v_${own.version}`;
     return listed.find((id) => !id.startsWith(`_ns_${own.namespace}_`)) ?? listed[0] ?? fallback;
-  }, [components, own.namespace, own.version]);
+  }, [availableComponents, own.namespace, own.version]);
 
   useEffect(() => {
     if (create.isSuccess() && create.serverData.ok && createdRef.current !== null) {
@@ -1216,7 +1217,7 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
   }, [create]);
 
   const submit = (): void => {
-    if (!name || create.isLoading()) return;
+    if (!name || create.isLoading() || !availableComponents) return;
     createdRef.current = name;
     // a page starts as the site's pages do — in its page preset (or its home page's frame)
     create.start!({ name, page: { id: name, reference: rootId, pattern: byName ? PREFAB_CANVAS_PATTERN : trimmed, children: [] }, kind, ...(byName ? {} : { preset: true }) });
@@ -1286,10 +1287,11 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
         <button type="button"
                 className="pages-panel__button pages-panel__button--primary pages-panel__modal-submit"
                 data-test-id="pages-create-submit"
-                disabled={!creatable || create.isLoading()}
+                disabled={!creatable || create.isLoading() || !availableComponents}
                 onClick={submit}>
-          {create.isLoading() ? 'Creating…' : `Create the ${noun}`}
+          {create.isLoading() ? 'Creating…' : !availableComponents && !componentsError ? 'Preparing…' : `Create the ${noun}`}
         </button>
+        {componentsError && <div className="pages-panel__error">Could not prepare the {noun}: {componentsError}</div>}
         {create.isError() && <div className="pages-panel__error">create failed: {create.serverError.code}</div>}
         {create.isSuccess() && !create.serverData.ok && (
           <div className="pages-panel__error">create failed: {create.serverData.code}</div>
