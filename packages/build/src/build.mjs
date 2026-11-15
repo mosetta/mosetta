@@ -381,7 +381,8 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
     const brings = mods.some((m) => m.namespace === r.namespace)
       || (r.dir !== root && discoverPrefabsIn(fileSystem, r.dir, () => {}).length > 0)
       || cfg?.service !== undefined
-      || cfg?.workbench !== undefined;
+      || cfg?.workbench !== undefined
+      || cfg?.permissions !== undefined;
     if (!brings) continue;
     const descriptor = distributionDescriptor(fileSystem, r, (key, file) => {
       watchFiles.add(file);
@@ -603,6 +604,29 @@ export function workbenchOf(raw) {
   return Object.keys(workbench).length ? workbench : null;
 }
 
+/** Operations a palette declares under its own brand for a project's role catalogue. */
+export function permissionDefinitionsOf(brand, raw) {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length > 200) throw new Error(`mosetta.json: ${brand} permissions must be an array of at most 200 operations`);
+  const seen = new Set();
+  return raw.map((permission, index) => {
+    const at = `mosetta.json: ${brand} permissions[${index}]`;
+    if (!permission || typeof permission !== 'object' || Array.isArray(permission)
+      || Object.keys(permission).some((key) => !['name', 'title', 'about', 'target'].includes(key))) {
+      throw new Error(`${at} requires name, title, about and target`);
+    }
+    const { name, title, about, target } = permission;
+    if (typeof name !== 'string' || name.length > 200 || !/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*$/.test(name)
+      || !name.startsWith(`${brand}.`)) throw new Error(`${at} name must be an explicit operation under ${brand}.`);
+    if (typeof title !== 'string' || !title.trim() || title.length > 160
+      || typeof about !== 'string' || !about.trim() || about.length > 2000) throw new Error(`${at} requires a title and description`);
+    if (target !== 'resource' && target !== 'project') throw new Error(`${at} target must be resource or project`);
+    if (seen.has(name)) throw new Error(`${at} duplicates operation ${name}`);
+    seen.add(name);
+    return { name, title: title.trim(), about: about.trim(), target };
+  });
+}
+
 /**
  * A distribution's catalog entity: what it calls itself, from its mosetta.json (title,
  * description, icon, cover, source) with package.json behind the description and the source.
@@ -610,6 +634,7 @@ export function workbenchOf(raw) {
  */
 export function distributionDescriptor(fileSystem, root, ship) {
   const cfg = readConfig(fileSystem, root.dir);
+  const permissions = permissionDefinitionsOf(root.namespace, cfg.permissions);
   let pkg = {};
   try {
     pkg = fileSystem.readJson(path.join(root.dir, 'package.json'));
@@ -635,6 +660,7 @@ export function distributionDescriptor(fileSystem, root, ship) {
     ...(serviceOf(cfg.service) ? { service: serviceOf(cfg.service) } : {}),
     // the parts it plays in a workbench (the assistant's turn, dictation)
     ...(workbenchOf(cfg.workbench) ? { workbench: workbenchOf(cfg.workbench) } : {}),
+    ...(permissions.length ? { permissions } : {}),
     ...(text(cfg.description) ?? text(pkg.description) ? { description: text(cfg.description) ?? text(pkg.description) } : {}),
     ...(text(cfg.source) ?? sourceLinkOf(pkg.repository) ? { source: text(cfg.source) ?? sourceLinkOf(pkg.repository) } : {}),
     ...(changesOf(fileSystem, root) ? { changes: changesOf(fileSystem, root) } : {}),

@@ -5,6 +5,9 @@
 // beside these. A palette's own permissions are its own to name, under its own first word.
 import type { IRole } from '@mosetta/server-action/access';
 
+export { PermissionCatalogue, PermissionCatalogueError, SITE_PERMISSIONS } from './permissionCatalogue';
+export type { IPermissionDefinition, IPalettePermissions } from './permissionCatalogue';
+
 /** a permission as people are shown it: its name, and what it lets them do */
 export interface IPermission {
   readonly name: string;

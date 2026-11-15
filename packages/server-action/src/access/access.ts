@@ -12,6 +12,9 @@
  * (`allowancesFor`) before it vouches for them, so code never reads a role.
  */
 
+export { AccessPolicy, RolePolicy, ProjectAllowances, ALL_SCOPES, COMMON_SCOPE, OPERATION_RE } from './policy';
+export type { IPermissionScope, IProjectAllowance, IRoleDefinition, IRoleAssignment, IOperationDefinition, IRoleIssue, TRoleIssue, TAllowanceHolder } from './policy';
+
 /** whoever a host said `may` about: a caller, or a person a call is made for — nobody, when there is none */
 export type TMayHolder = { readonly may?: unknown } | null | undefined;
 
