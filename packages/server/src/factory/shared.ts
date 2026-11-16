@@ -331,8 +331,10 @@ export type TSecretsGrant = (module: { readonly namespace: string; readonly name
  */
 export type TDatabaseGrant = () => unknown;
 
+/** A store's view follows the trusted isolate kind, independently of its configured write mode. */
+export type TStoreView = 'action' | 'public' | 'preview';
 /** The effective inward request, after public rendering has discarded authenticated identity. */
-export type TRequestStoreGrant = (grant: ICapabilityGrant, request: Request) => unknown;
+export type TRequestStoreGrant = (grant: ICapabilityGrant, request: Request, view: TStoreView) => unknown;
 
 /** what the host grants isolates: its stores (every isolate, by kind), its secrets and its database (server actions only) */
 export interface IGrants {

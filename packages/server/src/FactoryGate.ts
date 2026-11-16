@@ -16,7 +16,8 @@ import { BlockReader, blockFitsModule } from './blockReader';
 import { draftConnectorsOf, parsePreviewOverride, PREVIEW_OVERRIDE_HEADER } from './previewOverride';
 import type { IPreviewOverride, TOverrides } from './previewOverride';
 import { tileHostsOf, PRIMARY_TILE_HOST, parseStoreConnectors, StoreConnectors, connectorsFromSingleOrigin } from '@mosetta/stores';
-import { createStoreCapability } from './storeGrant';
+import { createStoreCapability, storeGrantFor } from './storeGrant';
+import { PROJECT_ACCESS_HEADER } from '@mosetta/server-action/access';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { ILineInstruction } from '@mosetta/router/core';
 import type { IRenderEnv, IResponseCache, IWorkerLoader } from './types';
@@ -28,7 +29,7 @@ import type { ISiteIconPointer } from '@mosetta/content/siteIcon';
 import { ARTIFACT_LRU, BLOCK_WORD_MAX, CACHEABLE_ID_RE, CACHE_STORE_CONTROL, EMPTY_FTD, PROVIDER_HEADER, RENDER_CONTROL_HEADER, StoreResolver, asServed, handOverRecord, iconTagOf, inwardHeaders, isEngineId, isSiteIsolate, outward, shortTag, text, withSlash } from './factory/shared';
 import type { IGrants, TDatabaseGrant, TRequestStoreGrant, TSecretsGrant } from './factory/shared';
 export { CACHEABLE_ID_RE } from './factory/shared';
-export type { TDatabaseGrant, TRequestStoreGrant, TSecretsGrant } from './factory/shared';
+export type { TDatabaseGrant, TRequestStoreGrant, TSecretsGrant, TStoreView } from './factory/shared';
 import { SiteKnowledge } from './factory/siteKnowledge';
 import { LineRunner } from './factory/lineRunner';
 
@@ -173,7 +174,7 @@ export class FactoryGate {
   async fetch(request: Request, _env?: IRenderEnv, grant?: TRequestStoreGrant, waitUntil?: (work: Promise<unknown>) => void, secrets?: TSecretsGrant, actionGrants?: readonly IStoreConnector[], outbound?: unknown, database?: TDatabaseGrant): Promise<Response> {
     const timing = new ServerTiming();
     const grants: IGrants = {
-      store: grant ?? ((g) => createStoreCapability(g, this.fetchImpl)),
+      store: grant ?? ((g, asked, view) => createStoreCapability(storeGrantFor(g, asked, view), this.fetchImpl)),
       secrets: secrets ?? null,
       database: database ?? null,
       actions: actionGrants ?? this.actionGrants,
@@ -414,6 +415,8 @@ export class FactoryGate {
       // A public render receives neither an authenticated identity nor a transferable key.
       if (isSiteIsolate(iso)) {
         headers.delete(SITE_HEADER);
+        headers.delete('authorization');
+        headers.delete(PROJECT_ACCESS_HEADER);
         const who = pageCallerWord(headers.get(IDENTITY_HEADER));
         if (who) headers.set(IDENTITY_HEADER, who);
         else headers.delete(IDENTITY_HEADER);

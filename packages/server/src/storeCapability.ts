@@ -8,8 +8,9 @@
 // `ctx.exports.StoreCapability({ props: grant })`. The props — the provider with its keys and the
 // granted mode — stay on the host's side; the isolate sees five methods, no more.
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import { createStoreCapability } from './storeGrant';
-import type { ICapabilityGrant, IListedObject, IPutMeta, IStoreCapability } from '@mosetta/stores';
+import { createStoreCapability, storeGrantFor } from './storeGrant';
+import type { IHostStoreGrant } from './storeGrant';
+import type { IListedObject, IPutMeta, IStoreCapability } from '@mosetta/stores';
 import type { TRequestStoreGrant } from './factory/shared';
 
 // how the capability reaches the store: the host may route it (the dev worker serves its own
@@ -21,7 +22,7 @@ export function useCapabilityFetch(fetchImpl: typeof fetch): void {
   capabilityFetch = fetchImpl;
 }
 
-export class StoreCapability extends WorkerEntrypoint<unknown, ICapabilityGrant> implements IStoreCapability {
+export class StoreCapability extends WorkerEntrypoint<unknown, IHostStoreGrant> implements IStoreCapability {
   private core(): IStoreCapability {
     return createStoreCapability(this.ctx.props, capabilityFetch);
   }
@@ -62,6 +63,6 @@ export interface IHostContext {
  * isolate an empty object, a loud failure at the first call, not a silent key.
  */
 export function grantThrough(ctx: IHostContext | undefined): TRequestStoreGrant | undefined {
-  const entrypoint = ctx?.exports?.StoreCapability as ((options: { props: ICapabilityGrant }) => unknown) | undefined;
-  return typeof entrypoint === 'function' ? (grant) => entrypoint({ props: grant }) : undefined;
+  const entrypoint = ctx?.exports?.StoreCapability as ((options: { props: IHostStoreGrant }) => unknown) | undefined;
+  return typeof entrypoint === 'function' ? (grant, request, view) => entrypoint({ props: storeGrantFor(grant, request, view) }) : undefined;
 }

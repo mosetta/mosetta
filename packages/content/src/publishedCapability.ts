@@ -1,6 +1,6 @@
 import { CapabilityError, safeStoreKey } from '@mosetta/stores';
 import type { IStoreCapability, IListedObject, IPutMeta } from '@mosetta/stores';
-import { parseContentPath, IMMUTABLE } from './policy';
+import { parseContentPath, IMMUTABLE, metaRejection } from './policy';
 import { metaPath, parsePublishedKey, PUBLISHED_PREFIX, GONE_PREFIX } from './paths';
 import type { ContentKind, IContentMeta } from './model';
 
@@ -25,9 +25,13 @@ export class PublishedContentCapability implements IStoreCapability {
       await response.body?.cancel();
       throw new CapabilityError('The published content metadata is unavailable');
     }
-    const meta = await response.json() as IContentMeta | null;
-    if (!meta || typeof meta !== 'object' || !meta.versions || typeof meta.versions !== 'object' || Array.isArray(meta.versions)) return null;
-    return meta;
+    let value: unknown;
+    try {
+      value = await response.json();
+    } catch {
+      return null;
+    }
+    return metaRejection(null, value) === null ? value as IContentMeta : null;
   }
 
   private async visible(key: string): Promise<boolean> {
@@ -41,7 +45,7 @@ export class PublishedContentCapability implements IStoreCapability {
     if (!target || target.kind !== 'meta' && target.kind !== 'version') return false;
     const meta = await this.meta(target.collection, target.name);
     if (!meta) return false;
-    return target.kind === 'version' ? IMMUTABLE.has(meta.versions[String(target.rev)] ?? '')
+    return target.kind === 'version' ? Number.isSafeInteger(target.rev) && IMMUTABLE.has(meta.versions[String(target.rev)] ?? '')
       : Number.isSafeInteger(meta.live) && meta.live! > 0 && meta.versions[String(meta.live)] === 'published';
   }
 

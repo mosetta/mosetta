@@ -14,10 +14,10 @@ import type { IStoreConnector } from '@mosetta/stores';
 import type { ILineInstruction, IArtifactRef } from '@mosetta/router/core';
 import type { IResponseCache, IWorkerLoader, TWorkerModule } from '../types';
 import { ServerTiming } from '../serverTiming';
-import { ARTIFACT_LRU, ARTIFACT_STORE_CONTROL, COMPAT_DATE, COMPAT_FLAGS, COMPOSE_WAIT_MS, ENTITY_ID_RE, MODULE_PATH_RE, RECOMPOSE_MAX_BYTES, RECOMPOSE_REFS_MAX, RECOMPOSE_REFS_MAX_BYTES, SAFE_NAME_RE, StoreResolver, asDescriptor, engineOf, errorJson, isSiteIsolate, msg, readCapped, siteOf, sriOf, text, toBase64 } from './shared';
+import { ARTIFACT_LRU, ARTIFACT_STORE_CONTROL, COMPAT_DATE, COMPAT_FLAGS, COMPOSE_WAIT_MS, ENTITY_ID_RE, MODULE_PATH_RE, RECOMPOSE_MAX_BYTES, RECOMPOSE_REFS_MAX, RECOMPOSE_REFS_MAX_BYTES, SAFE_NAME_RE, StoreResolver, asDescriptor, engineOf, errorJson, isLiveSite, isSiteIsolate, msg, readCapped, siteOf, sriOf, text, toBase64 } from './shared';
 import { databaseEnv, grantedEnv, secretsEnv } from './shared';
 import type { SiteKnowledge } from './siteKnowledge';
-import type { IGrants, ILocated, IPrivateDescriptor } from './shared';
+import type { IGrants, ILocated, IPrivateDescriptor, TStoreView } from './shared';
 
 export class LineRunner {
   constructor(
@@ -305,8 +305,9 @@ export class LineRunner {
     });
     try {
       // the ORIGINAL request — with its body — goes to the target; the response streams through
+      const view: TStoreView = iso.cacheId.startsWith('sa:') ? 'action' : isLiveSite(iso) ? 'public' : 'preview';
       const bindings = {
-        ...grantedEnv(iso, registry, (grant) => grants.store(grant, request), grants.actions),
+        ...grantedEnv(iso, registry, (grant) => grants.store(grant, request, view), grants.actions),
         ...secretsEnv(iso, grants.secrets),
         ...databaseEnv(iso, grants.database),
       };

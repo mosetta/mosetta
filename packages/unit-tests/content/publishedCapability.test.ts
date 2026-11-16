@@ -42,7 +42,7 @@ function fixture() {
       throw new Error('A public deletion reached the store');
     },
   };
-  return { reader: new PublishedContentCapability(raw), documents, calls, failures };
+  return { reader: new PublishedContentCapability(raw), raw, documents, calls, failures };
 }
 
 describe('public content capabilities', () => {
@@ -105,6 +105,22 @@ describe('public content capabilities', () => {
     await expect(reader.get('pages/home/versions/2.json')).rejects.toBeInstanceOf(CapabilityError);
     failures.clear();
     expect((await reader.get('pages/home/versions/2.json')).status).toBe(200);
+  });
+
+  it('rejects inconsistent publication metadata instead of exposing a version by one field alone', async () => {
+    const { reader, documents } = fixture();
+    documents['pages/home/page.json'] = { live: null, versions: { 2: 'published' } };
+    expect((await reader.get('pages/home/versions/2.json')).status).toBe(404);
+    documents['pages/home/page.json'] = { live: 2, versions: { 2: 'draft' } };
+    expect((await reader.get('pages/home/versions/2.json')).status).toBe(404);
+  });
+
+  it('does not disclose malformed metadata text in a parser error', async () => {
+    const { raw } = fixture();
+    const reader = new PublishedContentCapability({ ...raw, get: () => Promise.resolve(new Response('private malformed metadata')) });
+    const response = await reader.get('pages/home/versions/2.json');
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe('');
   });
 
   it('rejects unsafe keys and all writes before using the underlying store', async () => {

@@ -74,6 +74,11 @@ const state = {
           generation: request.headers.get('x-mosetta-content-generation'),
         }), { headers });
       }
+      if (url.pathname === '/private-carriers') return json({
+        authorization: request.headers.get('authorization'), siteKey: request.headers.get('x-mosetta-site'),
+        identity: request.headers.get('x-mosetta-identity'), access: request.headers.get('x-mosetta-project-access'),
+        cookie: request.headers.get('cookie'),
+      });
       const composed = env.COMPOSED ?? [];
       if (url.pathname === '/learn') {
         const replayed = request.headers.has('x-mosetta-recomposed');
@@ -324,6 +329,32 @@ describe('the factory gate', () => {
     identities.length = 0;
     await granted.fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, { method: 'POST', headers: { 'x-mosetta-identity': identity } }), undefined, grant);
     expect(identities).toEqual([identity]);
+  });
+
+  it('removes private authentication and scope context from pages and previews while actions keep their caller', async () => {
+    const headers = {
+      authorization: 'Bearer site-test-key', 'x-mosetta-site': 'bridge-test-key',
+      'x-mosetta-identity': JSON.stringify({ id: 'alice', may: [{ projectId: 'project', permission: '*', scopeId: '*' }] }),
+      'x-mosetta-project-access': JSON.stringify({ projectId: 'project', scopeIds: ['common', 'private-blog'] }),
+      cookie: 'mosetta-session=private-session; cart=1',
+    };
+    for (const url of ['/private-carriers', '/private-carriers?previewToken=home.draft-one1']) {
+      const response = await call(url, { headers });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ authorization: null, siteKey: null, identity: null, access: null, cookie: 'cart=1' });
+    }
+    const probe = state.probe;
+    state.probe = `export default { fetch(request) { return Response.json({
+      authorization: request.headers.get('authorization'), siteKey: request.headers.get('x-mosetta-site'),
+      identity: request.headers.get('x-mosetta-identity'), access: request.headers.get('x-mosetta-project-access'),
+      cookie: request.headers.get('cookie'),
+    }); } };`;
+    try {
+      const response = await new FactoryGate(fakeLoader(), origin).fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, { method: 'POST', headers }));
+      expect(await response.json()).toEqual({ authorization: headers.authorization, siteKey: headers['x-mosetta-site'], identity: headers['x-mosetta-identity'], access: headers['x-mosetta-project-access'], cookie: 'cart=1' });
+    } finally {
+      state.probe = probe;
+    }
   });
 
   it('the project\'s secrets reach an action only — a capability for its own module, asked by name', async () => {
