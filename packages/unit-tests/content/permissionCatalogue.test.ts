@@ -53,4 +53,37 @@ describe('project permission catalogue', () => {
     expect(second[1].projectId).toBe('project-b');
     expect(second[1].allowances).toHaveLength(4);
   });
+
+  const descriptor = (version: string, permissions?: unknown) => ({
+    id: `_ns_reviews_t_distribution_n_reviews_v_${version.replaceAll('.', '_')}`,
+    reference: { type: 'distribution', namespace: 'reviews', version },
+    ...(permissions === undefined ? {} : { permissions }),
+  });
+
+  it('takes current operations from the newest release rather than reviving a removed operation', () => {
+    const old = { ...review, name: 'reviews.legacy' };
+    const catalog = PermissionCatalogue.fromDescriptors([descriptor('1.2.0', [old]), descriptor('1.10.0', [review])]);
+    expect(catalog.get(review.name)).toEqual(review);
+    expect(catalog.get(old.name)).toBeNull();
+    expect(PermissionCatalogue.fromDescriptors([descriptor('1.2.0', [old]), descriptor('2.0.0')]).get(old.name)).toBeNull();
+  });
+
+  it('excludes disconnected palettes and leaves an existing mixed role invalid without affecting Owner', () => {
+    const catalog = PermissionCatalogue.fromDescriptors([descriptor('1.0.0', [review])], ['reviews']);
+    const roles = [...catalog.initialRoles('project'), {
+      projectId: 'project', id: 'reviewer', title: 'Reviewer', includes: [],
+      allowances: [{ permission: 'reviews.approve', scopeId: 'common' }, { permission: 'content.read', scopeId: 'common' }],
+    }];
+    const policy = new RolePolicy('project', roles, ['common'], catalog.entries());
+    expect(policy.expand([{ roleId: 'reviewer' }])).toEqual([]);
+    expect(policy.expand([{ roleId: 'owner' }])).toEqual([{ projectId: 'project', permission: '*', scopeId: '*' }]);
+  });
+
+  it('rejects malformed or impersonating runtime declarations before constructing roles', () => {
+    expect(() => PermissionCatalogue.fromDescriptors([descriptor('1.0.0', [{ ...review, title: null }])])).toThrow(PermissionCatalogueError);
+    expect(() => PermissionCatalogue.fromDescriptors([descriptor('1.0.0', [{ ...review, name: 'content.edit' }])])).toThrow(PermissionCatalogueError);
+    expect(() => PermissionCatalogue.fromDescriptors([descriptor('1.0.0', [{ ...review, extra: true }])])).toThrow(PermissionCatalogueError);
+    expect(() => PermissionCatalogue.fromDescriptors([descriptor('1.0.0', {})])).toThrow(PermissionCatalogueError);
+    expect(() => PermissionCatalogue.fromDescriptors([{ ...descriptor('1.0.0', [review]), id: '_ns_victim_t_distribution_n_victim_v_1' }])).toThrow(PermissionCatalogueError);
+  });
 });

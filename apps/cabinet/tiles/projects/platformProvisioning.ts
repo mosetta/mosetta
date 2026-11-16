@@ -5,7 +5,8 @@
 // remove and read sites (projects, start); never imported by a block.
 import { SqlRegistry } from '@mosetta/tenancy';
 import { parseStoreConnectors, publicBaseOf } from '@mosetta/stores';
-import { contentStoreOf, platformDistributionsOf, removalStoresOf } from '@mosetta/cloudflare/provisioning';
+import { contentStoreOf, platformDistributionsOf, providersFor, removalStoresOf } from '@mosetta/cloudflare/provisioning';
+import { projectPermissions } from '@mosetta/cloudflare/projectPermissions';
 import type { IPlatformDistribution, IProvisioning } from '@mosetta/cloudflare/provisioning';
 import type { IDatabase, ISecrets } from '@mosetta/server-action/server';
 
@@ -31,6 +32,7 @@ export async function provisioningOf(db: IDatabase, secrets: ISecrets, request: 
   const limit = Number(newcomer);
   const p: IProvisioning = {
     registry: new SqlRegistry(db),
+    permissions: (project) => projectPermissions.read(providersFor(template, project), project.disabledDistributions),
     contentOf: (project) => contentStoreOf(template, project),
     removalOf: (project) => removalStoresOf(template, project),
     templateSubdomain: (templateProject ?? '').trim().toLowerCase() || 'template',

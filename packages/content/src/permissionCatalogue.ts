@@ -1,6 +1,7 @@
 import { AppError } from '@mosetta/core';
 import { COMMON_SCOPE, OPERATION_RE } from '@mosetta/server-action/access';
 import type { IOperationDefinition, IRoleDefinition } from '@mosetta/server-action/access';
+import { compareVersions, encodeVersion } from './versions';
 
 /** a named operation exposed by the platform or an installed palette */
 export interface IPermissionDefinition extends IOperationDefinition {
@@ -48,7 +49,7 @@ export class PermissionCatalogue {
     for (const palette of palettes) {
       if (!/^[a-z][a-z0-9-]{0,62}$/.test(palette.brand)) throw new PermissionCatalogueError(palette.brand, 'invalid palette brand');
       for (const permission of palette.permissions) {
-        if (!permission.name.startsWith(`${palette.brand}.`)) {
+        if (typeof permission.name !== 'string' || !permission.name.startsWith(`${palette.brand}.`)) {
           throw new PermissionCatalogueError(permission.name, `must belong to palette ${palette.brand}`);
         }
         this.add(permission);
@@ -56,8 +57,40 @@ export class PermissionCatalogue {
     }
   }
 
+  /** The newest released descriptor defines a palette's current operations, including removals. */
+  static fromDescriptors(descriptors: readonly unknown[], disabled: readonly string[] = []): PermissionCatalogue {
+    const newest = new Map<string, { version: string; permissions: unknown }>();
+    for (const descriptor of descriptors) {
+      if (!descriptor || typeof descriptor !== 'object') continue;
+      const raw = descriptor as { id?: unknown; reference?: { type?: unknown; namespace?: unknown; version?: unknown }; permissions?: unknown };
+      if (raw.reference?.type !== 'distribution') continue;
+      const { namespace: brand, version } = raw.reference;
+      if (typeof brand !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(brand)
+        || typeof version !== 'string' || !version || version.length > 128
+        || raw.id !== `_ns_${brand}_t_distribution_n_${brand}_v_${encodeVersion(version)}`) {
+        throw new PermissionCatalogueError('distribution', 'invalid identity in permission descriptor');
+      }
+      if (disabled.includes(brand)) continue;
+      const held = newest.get(brand);
+      if (!held || compareVersions(version, held.version) > 0) newest.set(brand, { version, permissions: raw.permissions });
+    }
+    return new PermissionCatalogue([...newest].map(([brand, { permissions }]) => {
+      if (permissions === undefined) return { brand, permissions: [] };
+      if (!Array.isArray(permissions) || permissions.length > 200) throw new PermissionCatalogueError(brand, 'requires at most 200 declared operations');
+      for (const permission of permissions as unknown[]) {
+        if (!permission || typeof permission !== 'object' || Array.isArray(permission)
+          || Object.keys(permission).some((key) => !['name', 'title', 'about', 'target'].includes(key))) {
+          throw new PermissionCatalogueError(brand, 'invalid operation declaration');
+        }
+      }
+      return { brand, permissions: permissions as IPermissionDefinition[] };
+    }));
+  }
+
   private add(permission: IPermissionDefinition): void {
-    if (!OPERATION_RE.test(permission.name) || !permission.title.trim() || !permission.about.trim()
+    if (typeof permission.name !== 'string' || permission.name.length > 200 || !OPERATION_RE.test(permission.name)
+      || typeof permission.title !== 'string' || !permission.title.trim() || permission.title.length > 160
+      || typeof permission.about !== 'string' || !permission.about.trim() || permission.about.length > 2000
       || !['resource', 'project'].includes(permission.target)) {
       throw new PermissionCatalogueError(permission.name, 'requires a dotted name, title, description and resource/project target');
     }
