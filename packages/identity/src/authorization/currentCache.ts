@@ -9,7 +9,7 @@ export class CurrentProjectAccessCache implements ICurrentProjectAccessReader {
   private readonly kept = new Map<string, ICurrentProjectAccess>();
 
   constructor(
-    private readonly source: ICurrentProjectAccessReader,
+    private readonly source: ICurrentProjectAccessReader | null,
     private readonly now: () => number = Date.now,
     private readonly ttlMs = 10_000,
     private readonly maxEntries = 512,
@@ -18,10 +18,18 @@ export class CurrentProjectAccessCache implements ICurrentProjectAccessReader {
   }
 
   private static copy(value: ICurrentProjectAccess): ICurrentProjectAccess {
-    return { ...value, scopeIds: [...value.scopeIds], may: value.may.map((one) => ({ ...one })) };
+    return { cacheable: value.cacheable, personId: value.personId, sessionId: value.sessionId, tokenId: value.tokenId, audience: value.audience,
+      kind: value.kind, ...(value.grantId ? { grantId: value.grantId } : {}), projectId: value.projectId,
+      scopeIds: [...value.scopeIds], may: value.may.map((one) => ({ ...one })), checkedAtMs: value.checkedAtMs, expiresAtMs: value.expiresAtMs };
   }
 
   async read(proof: IAccessProof, projectId: string, options: { readonly fresh?: boolean } = {}): Promise<ICurrentProjectAccess> {
+    if (!this.source) throw new IdentityError('INVALID_CONFIG');
+    return this.readUsing(proof, projectId, this.source, options);
+  }
+
+  /** Keeps data across requests while each load uses only the current request's transport. */
+  async readUsing(proof: IAccessProof, projectId: string, source: ICurrentProjectAccessReader, options: { readonly fresh?: boolean } = {}): Promise<ICurrentProjectAccess> {
     const now = this.now();
     if (proof.expiresAt * 1000 <= now) throw new IdentityError('INVALID_PASS');
     const key = JSON.stringify([proof, projectId]);
@@ -29,12 +37,14 @@ export class CurrentProjectAccessCache implements ICurrentProjectAccessReader {
     const kept = this.kept.get(key);
     if (!fresh && kept && kept.checkedAtMs <= now && kept.expiresAtMs > now) return CurrentProjectAccessCache.copy(kept);
     this.kept.delete(key);
-    let value = await this.source.read(proof, projectId, { fresh });
+    let value = await source.read(proof, projectId, { fresh });
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new IdentityError('IDENTITY_UNAVAILABLE');
     if (!fresh && value.cacheable && Math.min(value.expiresAtMs, value.checkedAtMs + this.ttlMs) <= this.now()) {
       // A shorter local TTL also bypasses an older upstream cache, rather than restarting it.
-      value = await this.source.read(proof, projectId, { fresh: true });
+      value = await source.read(proof, projectId, { fresh: true });
     }
-    if (value.personId !== proof.personId || value.sessionId !== proof.sessionId || value.tokenId !== proof.tokenId
+    if (!value || typeof value !== 'object' || Array.isArray(value)
+      || value.personId !== proof.personId || value.sessionId !== proof.sessionId || value.tokenId !== proof.tokenId
       || value.kind !== proof.kind || value.grantId !== proof.grantId || value.audience !== proof.audience || value.projectId !== projectId
       || typeof value.cacheable !== 'boolean' || !Number.isSafeInteger(value.checkedAtMs) || value.checkedAtMs > this.now()
       || !Number.isSafeInteger(value.expiresAtMs) || value.expiresAtMs < value.checkedAtMs

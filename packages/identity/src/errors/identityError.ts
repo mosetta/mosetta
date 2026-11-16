@@ -19,4 +19,8 @@ export class IdentityError extends AppError {
     super({ appErrorType: `IDENTITY_${code}`, message: failures[code].message });
     this.status = failures[code].status;
   }
+
+  static fromCode(code: unknown): IdentityError {
+    return new IdentityError(typeof code === 'string' && Object.hasOwn(failures, code) ? code as TIdentityErrorCode : 'IDENTITY_UNAVAILABLE');
+  }
 }

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import esbuild from 'esbuild';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
-import { AccessKeyRepository, AccessPassPolicy, AccessPassVerifier } from '../../identity/src/identity.ts';
+import { AccessKeyRepository, AccessPassPolicy, AccessPassVerifier, IdentityClient, IdentityHttpTransport, RemoteAccessKeys } from '../../identity/src/identity.ts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from '../../cli/src/workerd.mjs';
 import { freePort } from './harness/freePort.mjs';
@@ -89,7 +89,7 @@ describe('OIDC code flow over HTTP and workerd', () => {
     const port = await freePort();
     origin = `http://127.0.0.1:${port}`;
     const installationKey = { ...await exportJWK((await generateKeyPair('ES256', { extractable: true })).privateKey), kid: 'installation-key' };
-    const source = `import { OidcProvider, IdentityError, AccessKeyRepository, AccessPassPolicy, AccessPassVerifier, IdentitySessionManager, MemoryIdentitySessions, CurrentProjectAccess, CurrentProjectAccessCache }
+    const source = `import { OidcProvider, IdentityError, AccessKeyRepository, AccessPassPolicy, AccessPassVerifier, IdentitySessionManager, MemoryIdentitySessions, CurrentProjectAccess, CurrentProjectAccessCache, CurrentIdentity, IdentityService, IdentityHttpHandler }
 from ${JSON.stringify(path.join(root, 'packages/identity/src/identity.ts'))};
 import { AccessPolicy } from ${JSON.stringify(path.join(root, 'packages/identity/src/authorization.ts'))};
 const keys = new AccessKeyRepository({ keys: [${JSON.stringify(installationKey)}] }, 'installation-key');
@@ -97,13 +97,17 @@ const sessions = new MemoryIdentitySessions();
 const policy = new AccessPassPolicy({ issuer: 'https://identity.test', audience: 'mosetta:local' });
 const manager = new IdentitySessionManager(policy, keys, sessions);
 const verifier = new AccessPassVerifier(policy, new AccessKeyRepository(keys.jwks()));
-const capabilities = new CurrentProjectAccessCache(new CurrentProjectAccess(sessions, sessions, {
+const projects = {
   async read(personId, projectId) {
     return { projectId, scopeIds: ['common'], operations: [{ name: 'content.read', target: 'resource' }],
       may: personId === 'mosetta-person' ? [{ projectId, permission: 'content.read', scopeId: 'common' }] : [],
       checkedAtMs: Date.now(), expiresAtMs: Number.MAX_SAFE_INTEGER };
   },
-}, Date.now, 0), Date.now, 0);
+};
+const capabilities = new CurrentProjectAccessCache(new CurrentProjectAccess(sessions, sessions, projects, Date.now, 0), Date.now, 0);
+const identityHttp = new IdentityHttpHandler(new IdentityService(keys, verifier, new CurrentIdentity(sessions, sessions),
+  new CurrentProjectAccessCache(new CurrentProjectAccess(sessions, sessions, projects)), manager,
+  { async person(id) { return { id, login: 'Local Person', via: ${JSON.stringify(provider)} }; } }));
 const attempts = new Map();
 const oidc = new OidcProvider({ issuer: ${JSON.stringify(provider)}, clientId: 'local-client', clientSecret: 'local-secret',
   redirectUris: [${JSON.stringify(`${origin}/callback/oidc`)}] }, {
@@ -118,6 +122,8 @@ export default { async fetch(request) {
   const url = new URL(request.url);
   if (url.pathname === '/__mosetta_ping__') return new Response(null, { status: 204 });
   try {
+    const identityResponse = await identityHttp.handle(request);
+    if (identityResponse) return identityResponse;
     if (url.pathname === '/start' || url.pathname === '/session/start') {
       const start = await oidc.begin(${JSON.stringify(`${origin}/callback/oidc`)}, url.pathname === '/session/start' ? '/session' : '/workbench');
       return new Response(null, { status: 302, headers: { location: start.url, 'set-cookie': 'attempt=' + start.browserToken + '; HttpOnly; SameSite=Lax; Path=/' } });
@@ -224,5 +230,22 @@ export default { async fetch(request) {
     expect((await verifier.verify(next.accessToken)).personId).toBe('mosetta-person');
     expect((await protectedRequest(next.accessToken)).status).toBe(401);
     expect(await (await fetch(`${origin}/session-status?id=${first.sessionId}`)).json()).toEqual({ revoked: true });
+  });
+
+  it('serves public keys and verified capabilities to a Node client without sharing runtime state', async () => {
+    const signed = await authorize('/session/start');
+    const response = await fetch(signed.callback, { headers: { cookie: signed.cookie } });
+    expect(response.status).toBe(200);
+    const tokens = await response.json();
+    const client = new IdentityClient(new AccessPassVerifier(new AccessPassPolicy({ issuer: 'https://identity.test', audience: 'mosetta:local' }),
+      new RemoteAccessKeys({ url: `${origin}/.well-known/jwks.json` })), new IdentityHttpTransport(origin));
+    const first = await client.resolve(tokens.accessToken, 'project');
+    expect(first.current.may).toEqual([{ projectId: 'project', permission: 'content.read', scopeId: 'common' }]);
+    expect((await client.resolve(tokens.accessToken, 'project')).current.checkedAtMs).toBe(first.current.checkedAtMs);
+    expect(await client.profile(tokens.accessToken)).toEqual({ id: 'mosetta-person', login: 'Local Person', via: provider });
+    const refresh = (refreshToken) => fetch(`${origin}/refresh`, { method: 'POST', body: JSON.stringify({ refreshToken }) });
+    expect((await refresh(tokens.refreshToken)).status).toBe(200);
+    expect((await refresh(tokens.refreshToken)).status).toBe(401);
+    await expect(client.resolve(tokens.accessToken, 'project', { fresh: true })).rejects.toMatchObject({ status: 401 });
   });
 });

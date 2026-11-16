@@ -52,3 +52,16 @@ verified access proof. `CurrentProjectAccessCache` preserves the original source
 deadline across layers, bounds storage and fails after expiry when the authority
 is unavailable. TTL zero forces a fresh source calculation and marks the decision
 as uncacheable, including for downstream callers.
+
+`IdentityService` verifies the actual bearer before returning capabilities or a
+profile. `CurrentIdentity` checks session and grant status without requiring a
+project permission, so losing content access does not erase a person's identity.
+`IdentityHttpHandler` serves public JWKS and protected capability/profile routes;
+it accepts bearer credentials only and rejects asserted proofs or role lists.
+Refresh delivery belongs to a trusted server transport or an authorized OAuth flow.
+
+`IdentityClient` verifies a pass locally and obtains current capabilities through
+an `IIdentityTransport`. `IdentityHttpTransport` uses a configured origin, bounded
+requests and no redirects. `CurrentProjectAccessCache.readUsing` accepts a fresh
+transport for each request while retaining only capability data and its original
+deadline. Cached state never holds the raw bearer or a request's RPC binding.

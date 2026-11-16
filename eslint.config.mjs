@@ -369,7 +369,7 @@ export default [
     // object features consume, so the config's source can change (env → a host lookup) without
     // touching them. Any other `env.X` in the package is the portability leak this rule catches.
     files: ['packages/cloudflare/src/**/*.ts'],
-    ignores: ['packages/cloudflare/src/hostConfig.ts', 'packages/cloudflare/src/workersAi.ts', 'packages/cloudflare/src/projectConfig.ts', 'packages/cloudflare/src/platformConfig.ts', 'packages/cloudflare/src/auth/authConfig.ts', 'packages/cloudflare/src/apiConfig.ts', 'packages/cloudflare/src/registryDatabase.ts'],
+    ignores: ['packages/cloudflare/src/hostConfig.ts', 'packages/cloudflare/src/workersAi.ts', 'packages/cloudflare/src/projectConfig.ts', 'packages/cloudflare/src/platformConfig.ts', 'packages/cloudflare/src/auth/authConfig.ts', 'packages/cloudflare/src/apiConfig.ts', 'packages/cloudflare/src/registryDatabase.ts', 'packages/cloudflare/src/identity/identityConfig.ts'],
     rules: {
       'no-restricted-syntax': [
         'error',
