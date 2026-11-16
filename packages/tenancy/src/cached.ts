@@ -9,6 +9,8 @@
 // it cached; a mutation elsewhere (another isolate) shows after the TTL at the latest.
 import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IProjectRole, IUserRecord, IUserRef, TProjectStatus } from './model';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
+import { ScopeFields } from './scopes';
+import type { IProjectScope, IScopeFields, TScopeWriteResult } from './scopes';
 
 export interface ICacheOptions {
   readonly ttlMs?: number;
@@ -23,6 +25,8 @@ export class CachedRegistry implements IProjectRegistry {
   private readonly memberLists = new Map<string, { at: number; value: Promise<IMember[]> }>();
 
   private readonly roleLists = new Map<string, { at: number; value: Promise<IProjectRole[]> }>();
+
+  private readonly scopeLists = new Map<string, { at: number; value: Promise<IProjectScope[]> }>();
 
   private readonly membersTtlMs: number;
 
@@ -72,6 +76,7 @@ export class CachedRegistry implements IProjectRegistry {
     this.cache.clear();
     this.memberLists.clear();
     this.roleLists.clear();
+    this.scopeLists.clear();
     return result;
   }
 
@@ -149,6 +154,33 @@ export class CachedRegistry implements IProjectRegistry {
     value.catch(() => this.roleLists.delete(projectId));
     if (this.roleLists.size > 256) this.roleLists.delete(this.roleLists.keys().next().value!);
     return value;
+  }
+
+  scopes(projectId: string): Promise<IProjectScope[]> {
+    const hit = this.scopeLists.get(projectId);
+    if (hit && this.now() - hit.at < this.membersTtlMs) return hit.value.then(ScopeFields.sorted);
+    const value = this.inner.scopes(projectId);
+    this.scopeLists.set(projectId, { at: this.now(), value });
+    value.catch(() => this.scopeLists.delete(projectId));
+    if (this.scopeLists.size > 256) this.scopeLists.delete(this.scopeLists.keys().next().value!);
+    return value.then(ScopeFields.sorted);
+  }
+
+  /** An authoritative point lookup: version checks never depend on a cached scope list. */
+  scope(projectId: string, scopeId: string): Promise<IProjectScope | null> {
+    return this.inner.scope(projectId, scopeId);
+  }
+
+  async createScope(projectId: string, fields: IScopeFields): Promise<TScopeWriteResult> {
+    const result = await this.inner.createScope(projectId, fields);
+    this.scopeLists.delete(projectId);
+    return result;
+  }
+
+  async updateScope(projectId: string, scopeId: string, revision: number, fields: IScopeFields): Promise<TScopeWriteResult> {
+    const result = await this.inner.updateScope(projectId, scopeId, revision, fields);
+    this.scopeLists.delete(projectId);
+    return result;
   }
 
   async setRole(projectId: string, role: IProjectRole): Promise<boolean> {

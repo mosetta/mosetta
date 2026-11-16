@@ -3,6 +3,7 @@
 // owner, within the owner's limit) is atomic INSIDE the adapter. So an adapter can be written over
 // D1, Postgres, or anything else that can keep those promises — the contract tests say which.
 import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IProjectRole, IUserRecord, IUserRef, TProjectMode, TProjectStatus, IProjectStorage } from './model';
+import type { IProjectScopesRegistry } from './scopes';
 
 export interface ICreateProjectInput {
   readonly subdomain: string;
@@ -29,7 +30,7 @@ export type TCreateProjectResult
     readonly message: string;
   };
 
-export interface IProjectRegistry {
+export interface IProjectRegistry extends IProjectScopesRegistry {
   /** the project at `<subdomain>.<platform domain>`, or null */
   bySubdomain(subdomain: string): Promise<IProjectRecord | null>;
   byId(id: string): Promise<IProjectRecord | null>;

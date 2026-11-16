@@ -12,6 +12,9 @@
   "exports": {
     ".": "./src/tenancy.ts"
   },
+  "dependencies": {
+    "@mosetta/server-action": "workspace:*"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit"
   }

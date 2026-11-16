@@ -23,6 +23,8 @@ import type {
 } from './model';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
 import type { IRegistryClock } from './memory';
+import { ScopeFields } from './scopes';
+import type { IProjectScope, IScopeFields, TScopeWriteResult } from './scopes';
 
 export interface ISqlStatement {
   bind(...values: unknown[]): ISqlStatement;
@@ -35,6 +37,19 @@ export interface ISqlDatabase {
   prepare(sql: string): ISqlStatement;
   /** the statements in one transaction: all apply, or none */
   batch(statements: ISqlStatement[]): Promise<{ meta: { changes?: number } }[]>;
+}
+
+interface IScopeRow {
+  project_id: string;
+  id: string;
+  title: string;
+  description: string;
+  revision: number;
+  created_at: string;
+}
+
+function scopeOf(row: IScopeRow): IProjectScope {
+  return { projectId: row.project_id, id: row.id, title: row.title, description: row.description, revision: row.revision, createdAt: row.created_at };
 }
 
 interface IProjectRow {
@@ -181,6 +196,8 @@ export class SqlRegistry implements IProjectRegistry {
         ),
         this.db.prepare('INSERT INTO grants (project_id, user_id, role, scope) SELECT id, ?, \'owner\', \'\' FROM projects WHERE id = ?')
           .bind(owner, id),
+        this.db.prepare('INSERT INTO project_scopes (project_id, id, title, title_key, description, revision, created_at) SELECT id, \'common\', \'Common\', \'common\', \'\', 1, created_at FROM projects WHERE id = ?')
+          .bind(id),
       ]);
     } catch (e) {
       if (isUniqueViolation(e)) return { ok: false, code: 'SUBDOMAIN_TAKEN', message: `${input.subdomain} is taken` };
@@ -288,6 +305,50 @@ export class SqlRegistry implements IProjectRegistry {
       'SELECT u.id, u.via, u.login, g.role, g.scope FROM grants g JOIN users u ON u.id = g.user_id WHERE g.project_id = ? ORDER BY u.via, u.login, u.id, g.role, g.scope',
     ).bind(projectId).all<{ id: string; via: string; login: string; role: string; scope: string }>();
     return results.map((row) => ({ user: { id: row.id, via: row.via, login: row.login }, ...grantOf(row) }));
+  }
+
+  async scopes(projectId: string): Promise<IProjectScope[]> {
+    const { results } = await this.db.prepare('SELECT project_id, id, title, description, revision, created_at FROM project_scopes WHERE project_id = ?')
+      .bind(projectId).all<IScopeRow>();
+    return ScopeFields.sorted(results.map(scopeOf));
+  }
+
+  async scope(projectId: string, scopeId: string): Promise<IProjectScope | null> {
+    const row = await this.db.prepare('SELECT project_id, id, title, description, revision, created_at FROM project_scopes WHERE project_id = ? AND id = ?')
+      .bind(projectId, scopeId).first<IScopeRow>();
+    return row ? scopeOf(row) : null;
+  }
+
+  async createScope(projectId: string, fields: IScopeFields): Promise<TScopeWriteResult> {
+    const normalized = ScopeFields.of(fields);
+    if (!normalized) return { ok: false, code: 'INVALID_SCOPE' };
+    const id = ScopeFields.idOf(this.newId());
+    const row = await this.db.prepare(
+      'INSERT INTO project_scopes (project_id, id, title, title_key, description, revision, created_at) '
+      + 'SELECT ?, ?, ?, ?, ?, 1, ? WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?) '
+      + 'ON CONFLICT DO NOTHING RETURNING project_id, id, title, description, revision, created_at',
+    ).bind(projectId, id, normalized.title, normalized.key, normalized.description, this.now(), projectId).first<IScopeRow>();
+    if (row) return { ok: true, scope: scopeOf(row) };
+    if (!await this.byId(projectId)) return { ok: false, code: 'NO_PROJECT' };
+    return { ok: false, code: await this.scope(projectId, id) ? 'CONFLICT' : 'TITLE_TAKEN' };
+  }
+
+  async updateScope(projectId: string, scopeId: string, revision: number, fields: IScopeFields): Promise<TScopeWriteResult> {
+    const normalized = ScopeFields.of(fields);
+    if (!normalized) return { ok: false, code: 'INVALID_SCOPE' };
+    if (!Number.isSafeInteger(revision) || revision < 1) return { ok: false, code: 'CONFLICT' };
+    try {
+      const row = await this.db.prepare(
+        'UPDATE project_scopes SET title = ?, title_key = ?, description = ?, revision = revision + 1 '
+        + 'WHERE project_id = ? AND id = ? AND revision = ? '
+        + 'RETURNING project_id, id, title, description, revision, created_at',
+      ).bind(normalized.title, normalized.key, normalized.description, projectId, scopeId, revision).first<IScopeRow>();
+      if (row) return { ok: true, scope: scopeOf(row) };
+    } catch (error) {
+      if (isUniqueViolation(error)) return { ok: false, code: 'TITLE_TAKEN' };
+      throw error;
+    }
+    return { ok: false, code: await this.scope(projectId, scopeId) ? 'CONFLICT' : 'NOT_FOUND' };
   }
 
   async grant(projectId: string, user: IUserRef, role: string, where?: string): Promise<boolean> {

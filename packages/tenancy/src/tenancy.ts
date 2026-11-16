@@ -29,6 +29,8 @@ export type {
   TProjectStatus,
 } from './model';
 export type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
+export { ScopeFields } from './scopes';
+export type { IProjectScope, IScopeFields, TScopeWriteResult, IProjectScopesRegistry } from './scopes';
 export { MemoryRegistry } from './memory';
 export type { IMemoryRegistryOptions, IRegistryClock } from './memory';
 export { SqlRegistry } from './sql';

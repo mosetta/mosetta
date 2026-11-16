@@ -854,7 +854,11 @@ importers:
 
   packages/tar: {}
 
-  packages/tenancy: {}
+  packages/tenancy:
+    dependencies:
+      '@mosetta/server-action':
+        specifier: workspace:*
+        version: link:../server-action
 
   packages/ui:
     dependencies:

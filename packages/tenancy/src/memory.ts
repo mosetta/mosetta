@@ -3,11 +3,13 @@
 import { asDisabledDistributions, asPublicOrigin, folded, limitOf, OWNER, projectPrefix, subdomainIssue, userIdOf } from './model';
 import type { IIdentity, IMembership, IMember, IPaletteRecord, IPerson, IProjectRecord, IProjectRole, IRoleGrant, IUserRecord, IUserRef, TProjectStatus } from './model';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
+import { ScopeFields } from './scopes';
+import type { IProjectScope, IScopeFields, TScopeWriteResult } from './scopes';
 
 export interface IRegistryClock {
   /** ISO time of a record's creation */
   readonly now?: () => string;
-  /** a new project id */
+  /** a new opaque identity for a record */
   readonly newId?: () => string;
 }
 
@@ -33,6 +35,8 @@ export class MemoryRegistry implements IProjectRegistry {
 
   /** projectId → its own roles, by name */
   private readonly ownRoles = new Map<string, Map<string, IProjectRole>>();
+
+  private readonly scopeLists = new Map<string, Map<string, IProjectScope>>();
 
   private readonly palettes = new Map<string, IPaletteRecord>();
 
@@ -107,6 +111,8 @@ export class MemoryRegistry implements IProjectRegistry {
     };
     this.projects.set(id, project);
     this.memberships.set(id, new Map<string, IRoleGrant[]>([[user.id, [{ role: OWNER }]]]));
+    const common = ScopeFields.common(id, project.createdAt);
+    this.scopeLists.set(id, new Map([[common.id, common]]));
     return Promise.resolve({ ok: true, project });
   }
 
@@ -121,6 +127,7 @@ export class MemoryRegistry implements IProjectRegistry {
     if (!this.projects.delete(id)) return Promise.resolve(false);
     this.memberships.delete(id);
     this.ownRoles.delete(id);
+    this.scopeLists.delete(id);
     this.attachments.delete(id);
     for (const palette of [...this.palettes.values()].filter((p) => p.projectId === id)) {
       this.palettes.delete(palette.brand);
@@ -131,6 +138,46 @@ export class MemoryRegistry implements IProjectRegistry {
 
   palette(brand: string): Promise<IPaletteRecord | null> {
     return Promise.resolve(this.palettes.get(brand) ?? null);
+  }
+
+  scopes(projectId: string): Promise<IProjectScope[]> {
+    return Promise.resolve(ScopeFields.sorted([...(this.scopeLists.get(projectId)?.values() ?? [])]));
+  }
+
+  scope(projectId: string, scopeId: string): Promise<IProjectScope | null> {
+    const found = this.scopeLists.get(projectId)?.get(scopeId);
+    return Promise.resolve(found ? { ...found } : null);
+  }
+
+  createScope(projectId: string, fields: IScopeFields): Promise<TScopeWriteResult> {
+    const normalized = ScopeFields.of(fields);
+    if (!normalized) return Promise.resolve({ ok: false, code: 'INVALID_SCOPE' });
+    const scopes = this.scopeLists.get(projectId);
+    if (!scopes) return Promise.resolve({ ok: false, code: 'NO_PROJECT' });
+    if ([...scopes.values()].some((scope) => scope.title.toLowerCase() === normalized.key)) {
+      return Promise.resolve({ ok: false, code: 'TITLE_TAKEN' });
+    }
+    const id = ScopeFields.idOf(this.newId());
+    if (scopes.has(id)) return Promise.resolve({ ok: false, code: 'CONFLICT' });
+    const scope: IProjectScope = { projectId, id, title: normalized.title, description: normalized.description, revision: 1, createdAt: this.now() };
+    scopes.set(id, scope);
+    return Promise.resolve({ ok: true, scope: { ...scope } });
+  }
+
+  updateScope(projectId: string, scopeId: string, revision: number, fields: IScopeFields): Promise<TScopeWriteResult> {
+    const normalized = ScopeFields.of(fields);
+    if (!normalized) return Promise.resolve({ ok: false, code: 'INVALID_SCOPE' });
+    if (!Number.isSafeInteger(revision) || revision < 1) return Promise.resolve({ ok: false, code: 'CONFLICT' });
+    const scopes = this.scopeLists.get(projectId);
+    const previous = scopes?.get(scopeId);
+    if (!previous) return Promise.resolve({ ok: false, code: 'NOT_FOUND' });
+    if (revision !== previous.revision) return Promise.resolve({ ok: false, code: 'CONFLICT' });
+    if ([...scopes!.values()].some((scope) => scope.id !== scopeId && scope.title.toLowerCase() === normalized.key)) {
+      return Promise.resolve({ ok: false, code: 'TITLE_TAKEN' });
+    }
+    const scope: IProjectScope = { ...previous, title: normalized.title, description: normalized.description, revision: previous.revision + 1 };
+    scopes!.set(scopeId, scope);
+    return Promise.resolve({ ok: true, scope: { ...scope } });
   }
 
   ensureOwnPalette(projectId: string): Promise<IPaletteRecord | null> {
