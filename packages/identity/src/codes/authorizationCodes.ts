@@ -2,6 +2,7 @@ import { IdentityError } from '../errors/identityError';
 import { AccessPassPolicy, identityNow } from '../access/policy';
 import { IdentitySecrets } from '../secrets/identitySecrets';
 import { GrantCeilings } from '../grants/ceilings';
+import { IdentityRedirects } from '../oauth/redirectUris';
 import type { TIdentityClock } from '../access/model';
 import type { IIdentityCode, IIdentityCodeInput, IIdentityCodes, TIdentityCodeMode } from './model';
 
@@ -13,17 +14,6 @@ export class IdentityAuthorizationCodes {
     private readonly ttlSeconds = 60,
   ) {
     if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > 600) throw new IdentityError('INVALID_CONFIG');
-  }
-
-  private static redirect(value: unknown): boolean {
-    if (!AccessPassPolicy.text(value, 2048)) return false;
-    try {
-      const url = new URL(value);
-      return !url.username && !url.password && !url.hash && (url.protocol === 'https:'
-        || url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname));
-    } catch {
-      return false;
-    }
   }
 
   static async challenge(verifier: string): Promise<string> {
@@ -38,7 +28,7 @@ export class IdentityAuthorizationCodes {
     const ceiling = input?.ceiling === null ? null : GrantCeilings.parse(input?.ceiling);
     if (!input || typeof input !== 'object' || Array.isArray(input)
       || input.mode !== 'browser' && input.mode !== 'program'
-      || !AccessPassPolicy.text(input.clientId, 512) || !IdentityAuthorizationCodes.redirect(input.redirectUri)
+      || !AccessPassPolicy.text(input.clientId, 512) || !IdentityRedirects.valid(input.redirectUri)
       || typeof input.challenge !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(input.challenge)
       || !AccessPassPolicy.text(input.personId) || !AccessPassPolicy.text(input.sessionId) || !AccessPassPolicy.text(input.label, 200)
       || (input.mode === 'browser' ? input.ceiling !== null : ceiling === null)) throw new IdentityError('INVALID_ISSUANCE');
@@ -54,7 +44,7 @@ export class IdentityAuthorizationCodes {
   /** mode is selected by the trusted endpoint, never by a public token request's body. */
   async consume(code: string, clientId: string, redirectUri: string, verifier: string, mode: TIdentityCodeMode): Promise<IIdentityCode> {
     if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(code)
-      || !AccessPassPolicy.text(clientId, 512) || !IdentityAuthorizationCodes.redirect(redirectUri)
+      || !AccessPassPolicy.text(clientId, 512) || !IdentityRedirects.valid(redirectUri)
       || mode !== 'browser' && mode !== 'program') throw new IdentityError('INVALID_PASS');
     const binding = { mode, clientId, redirectUri, challenge: await IdentityAuthorizationCodes.challenge(verifier) };
     const hash = await IdentitySecrets.hash(code);

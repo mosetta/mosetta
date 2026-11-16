@@ -32,3 +32,8 @@ export { MemoryIdentityCodes } from './codes/memoryCodes';
 export { IdentityCodeExchange } from './codes/codeExchange';
 export type { IIdentityCodeExchange } from './codes/codeExchange';
 export type { IIdentityCode, IIdentityCodeInput, IIdentityCodeBinding, IIdentityCodes, TIdentityCodeMode } from './codes/model';
+export { IdentityRedirects } from './oauth/redirectUris';
+export { IdentityOAuthClients, MemoryIdentityOAuthClients } from './oauth/clients';
+export type { IIdentityOAuthClient, IIdentityOAuthClients, TIdentityOAuthGrant } from './oauth/clients';
+export { IdentityProgramTokens } from './oauth/programTokens';
+export { IdentityOAuthHttp } from './oauth/http';

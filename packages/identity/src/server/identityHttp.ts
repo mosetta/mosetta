@@ -1,6 +1,7 @@
 import { IdentityError } from '../errors/identityError';
 import { IdentityService } from './identityService';
 import { ProjectAllowances } from '../authorization/policy';
+import { IdentityBodies } from './bodies';
 
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
 
@@ -19,39 +20,12 @@ export class IdentityHttpHandler {
   }
 
   private static async query(request: Request): Promise<{ projectId: string; fresh: boolean }> {
-    if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json' || !request.body
-      || Number(request.headers.get('content-length')) > 4096) throw new IdentityError('INVALID_REQUEST');
-    const reader = request.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    try {
-      for (;;) {
-        const next = await reader.read();
-        if (next.done) break;
-        size += next.value.byteLength;
-        if (size > 4096) {
-          await reader.cancel();
-          throw new IdentityError('INVALID_REQUEST');
-        }
-        chunks.push(next.value);
-      }
-      const bytes = new Uint8Array(size);
-      let at = 0;
-      for (const chunk of chunks) {
-        bytes.set(chunk, at);
-        at += chunk.byteLength;
-      }
-      const raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new IdentityError('INVALID_REQUEST');
-      const value = raw as Record<string, unknown>;
-      if (Object.keys(value).some((key) => key !== 'projectId' && key !== 'fresh') || !ProjectAllowances.isId(value.projectId)
-        || value.fresh !== undefined && typeof value.fresh !== 'boolean') throw new IdentityError('INVALID_REQUEST');
-      return { projectId: value.projectId, fresh: value.fresh === true };
-    } catch {
-      throw new IdentityError('INVALID_REQUEST');
-    } finally {
-      reader.releaseLock();
-    }
+    const raw = await IdentityBodies.json(request);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new IdentityError('INVALID_REQUEST');
+    const value = raw as Record<string, unknown>;
+    if (Object.keys(value).some((key) => key !== 'projectId' && key !== 'fresh') || !ProjectAllowances.isId(value.projectId)
+      || value.fresh !== undefined && typeof value.fresh !== 'boolean') throw new IdentityError('INVALID_REQUEST');
+    return { projectId: value.projectId, fresh: value.fresh === true };
   }
 
   async handle(request: Request): Promise<Response | null> {

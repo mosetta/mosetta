@@ -43,7 +43,7 @@ export class IdentityCodeExchange {
   async program(input: IIdentityCodeExchange): Promise<IIdentityTokens> {
     const record = await this.consume(input, 'program');
     if (record.ceiling === null) throw new IdentityError('INVALID_PASS');
-    return this.manager.open({ personId: record.personId, kind: 'program', label: record.label,
+    return this.manager.open({ personId: record.personId, kind: 'program', label: record.label, clientId: record.clientId,
       grant: { id: IdentitySecrets.random(), ceiling: record.ceiling } });
   }
 }

@@ -6,6 +6,7 @@ export interface IIdentitySession {
   readonly personId: string;
   readonly kind: Exclude<TAccessKind, 'delegated'>;
   readonly grantId?: string;
+  readonly clientId?: string;
   readonly label: string;
   readonly createdAt: number;
   readonly expiresAt: number;
@@ -19,6 +20,8 @@ export interface IIdentitySessions {
   /** Atomically rotates once; reusing any consumed hash revokes its whole session family. */
   rotate(refreshHash: string, replacementHash: string, now: number): Promise<IIdentitySession | null>;
   read(id: string): Promise<IIdentitySession | null>;
+  /** Identifies a refresh family, including consumed fingerprints, before public client binding checks. */
+  readRefresh(refreshHash: string): Promise<IIdentitySession | null>;
   list(personId: string): Promise<readonly IIdentitySession[]>;
   revoke(id: string, personId: string, now: number): Promise<boolean>;
 }
@@ -29,6 +32,8 @@ export interface IOpenSession {
   /** A server-authorized frozen consent, committed atomically with the program session. */
   readonly grant?: IProgramConsent;
   readonly label: string;
+  /** Public OAuth program client; interactive families never have this binding. */
+  readonly clientId?: string;
 }
 
 export interface IIdentityTokens {

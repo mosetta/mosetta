@@ -54,6 +54,11 @@ export class MemoryIdentitySessions implements IIdentitySessions, IIdentityGrant
     return Promise.resolve(session ? { ...session } : null);
   }
 
+  readRefresh(hash: string): Promise<IIdentitySession | null> {
+    const held = this.refreshes.get(hash);
+    return held ? this.read(held.sessionId) : Promise.resolve(null);
+  }
+
   list(personId: string): Promise<readonly IIdentitySession[]> {
     return Promise.resolve([...this.sessions.values()].filter((one) => one.personId === personId)
       .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id)).map((one) => ({ ...one })));

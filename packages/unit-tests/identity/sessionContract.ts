@@ -136,6 +136,21 @@ export function sessionContract(name: string, make: () => Promise<{ store: IIden
       }
     });
 
+    it('retains the exact public client across refreshes and recognizes consumed fingerprints', async () => {
+      const f = await fixture();
+      try {
+        const program = await f.manager.open({ personId: f.alice, kind: 'program', clientId: 'public-client',
+          label: 'OAuth client', grant: { id: 'client-consent', ceiling: [] } });
+        const next = await f.manager.refresh(program.refreshToken);
+        expect(await f.store.readRefresh(await IdentitySecrets.hash(program.refreshToken))).toMatchObject({ id: program.sessionId, clientId: 'public-client' });
+        expect(await f.store.readRefresh(await IdentitySecrets.hash(next.refreshToken))).toMatchObject({ id: program.sessionId, clientId: 'public-client' });
+        expect(await f.store.readRefresh('unknown')).toBeNull();
+        await expect(f.manager.open({ personId: f.alice, kind: 'session', label: 'Browser', clientId: 'public-client' })).rejects.toMatchObject({ code: 'INVALID_ISSUANCE' });
+      } finally {
+        f.cleanup?.();
+      }
+    });
+
     it('keeps a program consent reference unchanged across rotation', async () => {
       const f = await fixture();
       try {

@@ -7,6 +7,7 @@ interface ISessionRow {
   person_id: string;
   kind: 'session' | 'program';
   grant_id: string | null;
+  client_id: string | null;
   label: string;
   created_at: number;
   expires_at: number;
@@ -33,7 +34,8 @@ export class SqlIdentitySessions implements IIdentitySessions, IIdentityGrants {
 
   private static session(row: ISessionRow): IIdentitySession {
     return { id: row.id, personId: row.person_id, kind: row.kind, label: row.label, createdAt: row.created_at,
-      expiresAt: row.expires_at, revokedAt: row.revoked_at, ...(row.grant_id ? { grantId: row.grant_id } : {}) };
+      expiresAt: row.expires_at, revokedAt: row.revoked_at, ...(row.grant_id ? { grantId: row.grant_id } : {}),
+      ...(row.client_id === null ? {} : { clientId: row.client_id }) };
   }
 
   private insertGrant(grant: IIdentityGrant): ISqlStatement {
@@ -49,8 +51,8 @@ export class SqlIdentitySessions implements IIdentitySessions, IIdentityGrants {
       || valid.issuedAt !== session.createdAt || valid.revokedAt !== null : grant !== null) throw new IdentityError('INVALID_ISSUANCE');
     try {
       const statements = [
-        this.db.prepare('INSERT INTO identity_sessions (id, person_id, kind, grant_id, label, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-          .bind(session.id, session.personId, session.kind, session.grantId ?? null, session.label, session.createdAt, session.expiresAt, session.revokedAt),
+        this.db.prepare('INSERT INTO identity_sessions (id, person_id, kind, grant_id, label, created_at, expires_at, revoked_at, client_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .bind(session.id, session.personId, session.kind, session.grantId ?? null, session.label, session.createdAt, session.expiresAt, session.revokedAt, session.clientId ?? null),
         this.db.prepare('INSERT INTO identity_refresh (hash, session_id, used_at, previous_hash) VALUES (?, ?, NULL, NULL)').bind(hash, session.id),
       ];
       if (valid) statements.push(this.insertGrant(valid));
@@ -101,6 +103,16 @@ export class SqlIdentitySessions implements IIdentitySessions, IIdentityGrants {
   async read(id: string): Promise<IIdentitySession | null> {
     try {
       const row = await this.db.prepare('SELECT * FROM identity_sessions WHERE id = ?').bind(id).first<ISessionRow>();
+      return row ? SqlIdentitySessions.session(row) : null;
+    } catch {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+
+  async readRefresh(hash: string): Promise<IIdentitySession | null> {
+    try {
+      const row = await this.db.prepare('SELECT s.* FROM identity_sessions s JOIN identity_refresh r ON r.session_id = s.id WHERE r.hash = ?')
+        .bind(hash).first<ISessionRow>();
       return row ? SqlIdentitySessions.session(row) : null;
     } catch {
       throw new IdentityError('IDENTITY_UNAVAILABLE');

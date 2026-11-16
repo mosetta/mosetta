@@ -39,17 +39,19 @@ export class IdentitySessionManager {
 
   async open(input: IOpenSession): Promise<IIdentityTokens> {
     if (!input || typeof input !== 'object' || Array.isArray(input)
-      || Object.keys(input).some((key) => !['personId', 'kind', 'grant', 'label'].includes(key))
+      || Object.keys(input).some((key) => !['personId', 'kind', 'grant', 'label', 'clientId'].includes(key))
       || !AccessPassPolicy.text(input.personId) || !AccessPassPolicy.text(input.label, 200)
       || input.grant !== undefined && (!input.grant || typeof input.grant !== 'object' || Array.isArray(input.grant)
         || Object.keys(input.grant).some((key) => !['id', 'ceiling'].includes(key)))
       || input.kind !== 'session' && input.kind !== 'program'
+      || input.clientId !== undefined && (input.kind !== 'program' || !AccessPassPolicy.text(input.clientId, 512))
       || (input.kind === 'session' ? input.grant !== undefined : !AccessPassPolicy.text(input.grant?.id) || !GrantCeilings.parse(input.grant?.ceiling))) throw new IdentityError('INVALID_ISSUANCE');
     const now = this.now();
     const id = this.newId();
     if (!AccessPassPolicy.text(id) || !Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(now + this.ttlSeconds)) throw new IdentityError('INVALID_CONFIG');
     const session: IIdentitySession = { id, personId: input.personId, kind: input.kind, label: input.label,
-      createdAt: now, expiresAt: now + this.ttlSeconds, revokedAt: null, ...(input.grant ? { grantId: input.grant.id } : {}) };
+      createdAt: now, expiresAt: now + this.ttlSeconds, revokedAt: null, ...(input.grant ? { grantId: input.grant.id } : {}),
+      ...(input.clientId === undefined ? {} : { clientId: input.clientId }) };
     const grant: IIdentityGrant | null = input.grant ? { id: input.grant.id, personId: session.personId, sessionId: session.id,
       kind: 'program', audience: this.policy.audience, ceiling: GrantCeilings.parse(input.grant.ceiling)!,
       issuedAt: now, expiresAt: session.expiresAt, revokedAt: null } : null;
