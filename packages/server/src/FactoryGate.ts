@@ -15,7 +15,8 @@ import { actionCallOf, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, ser
 import { BlockReader, blockFitsModule } from './blockReader';
 import { draftConnectorsOf, parsePreviewOverride, PREVIEW_OVERRIDE_HEADER } from './previewOverride';
 import type { IPreviewOverride, TOverrides } from './previewOverride';
-import { tileHostsOf, PRIMARY_TILE_HOST, parseStoreConnectors, StoreConnectors, connectorsFromSingleOrigin, StoreCapabilityCore } from '@mosetta/stores';
+import { tileHostsOf, PRIMARY_TILE_HOST, parseStoreConnectors, StoreConnectors, connectorsFromSingleOrigin } from '@mosetta/stores';
+import { createStoreCapability } from './storeGrant';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { ILineInstruction } from '@mosetta/router/core';
 import type { IRenderEnv, IResponseCache, IWorkerLoader } from './types';
@@ -172,7 +173,7 @@ export class FactoryGate {
   async fetch(request: Request, _env?: IRenderEnv, grant?: TRequestStoreGrant, waitUntil?: (work: Promise<unknown>) => void, secrets?: TSecretsGrant, actionGrants?: readonly IStoreConnector[], outbound?: unknown, database?: TDatabaseGrant): Promise<Response> {
     const timing = new ServerTiming();
     const grants: IGrants = {
-      store: grant ?? ((g) => new StoreCapabilityCore(g, this.fetchImpl)),
+      store: grant ?? ((g) => createStoreCapability(g, this.fetchImpl)),
       secrets: secrets ?? null,
       database: database ?? null,
       actions: actionGrants ?? this.actionGrants,

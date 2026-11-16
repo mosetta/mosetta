@@ -8,7 +8,7 @@
 // `ctx.exports.StoreCapability({ props: grant })`. The props — the provider with its keys and the
 // granted mode — stay on the host's side; the isolate sees five methods, no more.
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import { StoreCapabilityCore } from '@mosetta/stores';
+import { createStoreCapability } from './storeGrant';
 import type { ICapabilityGrant, IListedObject, IPutMeta, IStoreCapability } from '@mosetta/stores';
 import type { TRequestStoreGrant } from './factory/shared';
 
@@ -22,8 +22,8 @@ export function useCapabilityFetch(fetchImpl: typeof fetch): void {
 }
 
 export class StoreCapability extends WorkerEntrypoint<unknown, ICapabilityGrant> implements IStoreCapability {
-  private core(): StoreCapabilityCore {
-    return new StoreCapabilityCore(this.ctx.props, capabilityFetch);
+  private core(): IStoreCapability {
+    return createStoreCapability(this.ctx.props, capabilityFetch);
   }
 
   get(key: string): Promise<Response> {

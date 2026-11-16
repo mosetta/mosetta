@@ -696,7 +696,7 @@ describe('the factory gate', () => {
       .toEqual({ intent: 'read-write', write: 'status 200', read: 404, body: 'x' });
     const site = await hit('/grants');
     expect(site.intent, 'the site reads').toBe('read');
-    expect(site.draft, 'the published only').toMatch(/^refused: .*drafts are not granted/);
+    expect(site.draft, 'the published only: hidden drafts read like missing resources').toBe('status 404');
     expect(site.write, 'and writes nothing').toMatch(/^refused: .*read-only/);
     const preview = await hit('/grants?previewToken=home.draft-one1');
     expect(preview.draft, 'the preview reads the drafts').toBe('status 200');
