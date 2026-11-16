@@ -1,0 +1,12 @@
+{
+  "name": "@mosetta/identity",
+  "version": "0.0.34",
+  "license": "MIT",
+  "description": "Portable Mosetta identity protocol: signed installation access passes over Web APIs.",
+  "type": "module",
+  "files": ["src"],
+  "exports": { ".": "./src/identity.ts" },
+  "dependencies": { "@mosetta/core": "workspace:*", "jose": "6.2.17" },
+  "scripts": { "typecheck": "tsc --noEmit" },
+  "publishConfig": { "access": "public" }
+}
