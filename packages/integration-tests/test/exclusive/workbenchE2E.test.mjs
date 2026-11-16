@@ -1318,10 +1318,12 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     // FORK: the LOCAL copy (edit included) survives under a fresh identity, the session moves on
     const draftsDir = path.dirname(draftFile);
-    const before = new Set(fs.readdirSync(draftsDir));
+    // workerd writes a .kj-tmp.*.json.partial before atomically publishing the draft file.
+    const completedDrafts = () => fs.readdirSync(draftsDir).filter((file) => file.endsWith('.json'));
+    const before = new Set(completedDrafts());
     click(dom.window.document.querySelector('[data-test-id="conflict-fork-button"]'));
-    await until('a new draft file appeared', () => fs.readdirSync(draftsDir).some((f) => !before.has(f)));
-    const fresh = fs.readdirSync(draftsDir).find((f) => !before.has(f));
+    await until('a new draft file appeared', () => completedDrafts().some((f) => !before.has(f)));
+    const fresh = completedDrafts().find((f) => !before.has(f));
     draftId = fresh.slice(0, -'.json'.length);
     draftFile = path.join(draftsDir, fresh);
     await until('the modal is gone', () => modal() === null);
