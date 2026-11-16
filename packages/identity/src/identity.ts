@@ -37,3 +37,9 @@ export { IdentityOAuthClients, MemoryIdentityOAuthClients } from './oauth/client
 export type { IIdentityOAuthClient, IIdentityOAuthClients, TIdentityOAuthGrant } from './oauth/clients';
 export { IdentityProgramTokens } from './oauth/programTokens';
 export { IdentityOAuthHttp } from './oauth/http';
+export { IdentityBodies } from './server/bodies';
+export { IdentityAuthorizationRequests } from './codes/authorizationRequests';
+export { MemoryIdentityAuthorizationRequests } from './codes/memoryAuthorizationRequests';
+export { IdentityAuthorizationService } from './codes/authorizationService';
+export type { IIdentityConsentSource, IProgramAuthorizationInput } from './codes/authorizationService';
+export type { IIdentityAuthorizationInput, IIdentityAuthorizationRequest, IIdentityAuthorizationRequests, IIdentityConsentTemplate, IIdentityConsentView } from './codes/authorizationModel';

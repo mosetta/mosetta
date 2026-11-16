@@ -73,3 +73,11 @@ the code manager itself does not grant permissions. Public program exchange open
 a separate program family with the approved ceiling. Private browser exchange
 adds an independently rotating refresh branch to the original interactive family,
 preserving its ID and absolute end. Programs cannot become interactive sessions.
+
+`IdentityAuthorizationService` verifies an actual interactive access pass before
+binding a consent proposal to its person and session. Proposals come from a trusted
+`IIdentityConsentSource`, are stored durably by nonce fingerprint, and are consumed
+once. Reloading never replaces the first displayed proposal. Confirmation accepts
+selected template IDs only and rechecks current project capabilities without caches
+before issuing a code. Browser requests use a private transport and a registry-verified
+exact origin; public clients always request program access with an explicit ceiling.

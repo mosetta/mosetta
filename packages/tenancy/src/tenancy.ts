@@ -56,4 +56,5 @@ export { SqlProjectRoleStore } from './sqlRoles';
 export { SqlOidcAttempts } from './identity/sqlOidcAttempts';
 export { SqlIdentitySessions } from './identity/sqlSessions';
 export { SqlIdentityCodes } from './identity/sqlCodes';
+export { SqlIdentityAuthorizationRequests } from './identity/sqlAuthorizationRequests';
 export { SqlIdentityOAuthClients } from './identity/sqlClients';

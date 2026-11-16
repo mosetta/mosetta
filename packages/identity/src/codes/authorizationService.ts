@@ -1,0 +1,127 @@
+import { AccessPassVerifier } from '../access/accessPass';
+import { CurrentIdentity } from '../authorization/currentIdentity';
+import { IdentityError } from '../errors/identityError';
+import { IdentityOAuthClients } from '../oauth/clients';
+import { IdentityAuthorizationCodes } from './authorizationCodes';
+import { IdentityAuthorizationRequests } from './authorizationRequests';
+import { AccessPolicy, ProjectAllowances } from '../authorization/policy';
+import { GrantCeilings } from '../grants/ceilings';
+import { IdentityRedirects } from '../oauth/redirectUris';
+import type { IAccessProof } from '../access/model';
+import type { ICurrentProjectAccessReader } from '../authorization/currentModel';
+import type { IIdentityAuthorizationRequest, IIdentityConsentTemplate } from './authorizationModel';
+
+export interface IIdentityConsentSource {
+  templates(personId: string, resource?: string): Promise<readonly IIdentityConsentTemplate[]>;
+  browser(origin: string, projectId?: string): Promise<boolean>;
+}
+
+export interface IProgramAuthorizationInput {
+  readonly clientId: string;
+  readonly redirectUri: string;
+  readonly challenge: string;
+  readonly state: string;
+  readonly resource?: string;
+}
+
+/** Verifies actual credentials; every client-selected permission comes from a stored server proposal. */
+export class IdentityAuthorizationService {
+  constructor(
+    private readonly verifier: AccessPassVerifier,
+    private readonly identity: CurrentIdentity,
+    private readonly requests: IdentityAuthorizationRequests,
+    private readonly clients: IdentityOAuthClients,
+    private readonly codes: IdentityAuthorizationCodes,
+    private readonly current: ICurrentProjectAccessReader,
+    private readonly source: IIdentityConsentSource,
+  ) {}
+
+  private async proof(token: string): Promise<IAccessProof> {
+    const proof = await this.verifier.verify(token);
+    if (proof.kind !== 'session') throw new IdentityError('INVALID_PASS');
+    await this.identity.read(proof);
+    return proof;
+  }
+
+  async programRequest(input: IProgramAuthorizationInput) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)
+      || Object.keys(input).some((key) => !['clientId', 'redirectUri', 'challenge', 'state', 'resource'].includes(key))) throw new IdentityError('INVALID_REQUEST');
+    const client = await this.clients.read(input.clientId);
+    if (!client || !client.grantTypes.includes('authorization_code') || !client.redirectUris.includes(input.redirectUri)) throw new IdentityError('INVALID_REQUEST');
+    return this.requests.create({ ...input, mode: 'program', label: client.name });
+  }
+
+  async browserRequest(input: { readonly origin: string; readonly projectId?: string; readonly challenge: string; readonly state: string }) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)
+      || Object.keys(input).some((key) => !['origin', 'projectId', 'challenge', 'state'].includes(key))
+      || !IdentityRedirects.valid(input.origin)) throw new IdentityError('INVALID_REQUEST');
+    const origin = new URL(input.origin).origin;
+    if (input.origin !== origin || !IdentityRedirects.valid(origin)) throw new IdentityError('INVALID_REQUEST');
+    if (!await this.source.browser(origin, input.projectId)) throw new IdentityError('INVALID_REQUEST');
+    return this.requests.create({ mode: 'browser', clientId: 'browser:' + origin, redirectUri: origin + '/__mosetta__/identity/callback',
+      challenge: input.challenge, state: input.state, label: 'Mosetta',
+      ...(input.projectId === undefined ? {} : { browserProjectId: input.projectId }) });
+  }
+
+  async view(nonce: string, token: string): Promise<IIdentityAuthorizationRequest> {
+    const proof = await this.proof(token);
+    const request = await this.requests.read(nonce);
+    if (request.view) {
+      if (request.view.personId !== proof.personId || request.view.sessionId !== proof.sessionId) throw new IdentityError('INVALID_PASS');
+      return request;
+    }
+    const templates = request.mode === 'browser' ? [] : await this.source.templates(proof.personId, request.resource);
+    return this.requests.bind(nonce, proof, { personId: proof.personId, sessionId: proof.sessionId, templates });
+  }
+
+  /** Reads an already displayed proposal without binding or replacing it on a confirmation POST. */
+  async confirmation(nonce: string, token: string): Promise<IIdentityAuthorizationRequest> {
+    const proof = await this.proof(token);
+    const request = await this.requests.read(nonce);
+    if (request.view?.personId !== proof.personId || request.view.sessionId !== proof.sessionId) throw new IdentityError('INVALID_PASS');
+    return request;
+  }
+
+  private async ceiling(request: IIdentityAuthorizationRequest, proof: IAccessProof, selected: readonly string[]) {
+    if (!Array.isArray(selected) || selected.length > 256 || !selected.every((one) => typeof one === 'string')
+      || new Set(selected).size !== selected.length) throw new IdentityError('INVALID_REQUEST');
+    if (request.mode === 'browser') {
+      if (!await this.source.browser(new URL(request.redirectUri).origin, request.browserProjectId)) throw new IdentityError('FORBIDDEN');
+      if (selected.length) throw new IdentityError('INVALID_REQUEST');
+      return null;
+    }
+    const templates = request.view?.templates ?? [];
+    const chosen = selected.map((id) => templates.find((one) => one.id === id));
+    if (!chosen.length || chosen.some((one) => !one)) throw new IdentityError('INVALID_REQUEST');
+    const may = GrantCeilings.parse(ProjectAllowances.unique(chosen.flatMap((one) => one!.may)));
+    if (!may?.length) throw new IdentityError('INVALID_REQUEST');
+    for (const projectId of new Set(may.map((one) => one.projectId))) {
+      const current = await this.current.read(proof, projectId, { fresh: true });
+      if (!new AccessPolicy(projectId, current.scopeIds).covers(current, may.filter((one) => one.projectId === projectId))) throw new IdentityError('FORBIDDEN');
+    }
+    return may;
+  }
+
+  async approve(nonce: string, token: string, selected: readonly string[]): Promise<string> {
+    const proof = await this.proof(token);
+    const request = await this.requests.read(nonce);
+    if (request.view?.personId !== proof.personId || request.view.sessionId !== proof.sessionId) throw new IdentityError('INVALID_PASS');
+    const ceiling = await this.ceiling(request, proof, selected);
+    const taken = await this.requests.take(nonce, proof);
+    const issued = await this.codes.issue({ mode: taken.mode, clientId: taken.clientId, redirectUri: taken.redirectUri,
+      challenge: taken.challenge, personId: proof.personId, sessionId: proof.sessionId, label: taken.label, ceiling });
+    const callback = new URL(taken.redirectUri);
+    callback.searchParams.set('code', issued.code);
+    callback.searchParams.set('state', taken.state);
+    return callback.href;
+  }
+
+  async deny(nonce: string, token: string): Promise<string> {
+    const proof = await this.proof(token);
+    const request = await this.requests.take(nonce, proof);
+    const callback = new URL(request.redirectUri);
+    callback.searchParams.set('error', 'access_denied');
+    callback.searchParams.set('state', request.state);
+    return callback.href;
+  }
+}
