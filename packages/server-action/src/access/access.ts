@@ -6,10 +6,10 @@
  * AccessPolicy.any() is a separate UI discovery question, never an authorization for a mutation.
  * ProjectAccess reads the target context set by the trusted host, independently of the caller.
  */
-import { AccessPolicy, ProjectAllowances } from './policy';
+import { AccessPolicy, ProjectAllowances } from '@mosetta/identity/authorization';
 
-export { AccessPolicy, RolePolicy, ProjectAllowances, ALL_SCOPES, COMMON_SCOPE, OPERATION_RE } from './policy';
-export type { IPermissionScope, IProjectAllowance, IRoleDefinition, IRoleAssignment, IOperationDefinition, IRoleIssue, TRoleIssue, TAllowanceHolder } from './policy';
+export { AccessPolicy, RolePolicy, ProjectAllowances, ALL_SCOPES, COMMON_SCOPE, OPERATION_RE } from '@mosetta/identity/authorization';
+export type { IPermissionScope, IProjectAllowance, IRoleDefinition, IRoleAssignment, IOperationDefinition, IRoleIssue, TRoleIssue, TAllowanceHolder } from '@mosetta/identity/authorization';
 
 export const PROJECT_ACCESS_HEADER = 'x-mosetta-project-access';
 

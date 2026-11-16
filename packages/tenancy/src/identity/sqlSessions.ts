@@ -1,6 +1,6 @@
-import { IdentityError } from '@mosetta/identity';
-import type { IIdentitySession, IIdentitySessions } from '@mosetta/identity';
-import type { ISqlDatabase } from '../sql';
+import { IdentityError, IdentityGrantPolicy } from '@mosetta/identity';
+import type { IIdentityGrant, IIdentityGrants, IIdentitySession, IIdentitySessions } from '@mosetta/identity';
+import type { ISqlDatabase, ISqlStatement } from '../sql';
 
 interface ISessionRow {
   id: string;
@@ -13,8 +13,22 @@ interface ISessionRow {
   revoked_at: number | null;
 }
 
+interface IGrantRow {
+  id: string;
+  person_id: string;
+  session_id: string;
+  kind: string;
+  audience: string;
+  ceiling: string;
+  issued_at: number;
+  expires_at: number;
+  revoked_at: number | null;
+  parent_id: string | null;
+  parent_token_id: string | null;
+}
+
 /** One authoritative transaction rotates refresh or revokes the family on reuse. */
-export class SqlIdentitySessions implements IIdentitySessions {
+export class SqlIdentitySessions implements IIdentitySessions, IIdentityGrants {
   constructor(private readonly db: ISqlDatabase) {}
 
   private static session(row: ISessionRow): IIdentitySession {
@@ -22,13 +36,25 @@ export class SqlIdentitySessions implements IIdentitySessions {
       expiresAt: row.expires_at, revokedAt: row.revoked_at, ...(row.grant_id ? { grantId: row.grant_id } : {}) };
   }
 
-  async create(session: IIdentitySession, hash: string): Promise<void> {
+  private insertGrant(grant: IIdentityGrant): ISqlStatement {
+    return this.db.prepare('INSERT INTO identity_grants (id, person_id, session_id, kind, audience, ceiling, issued_at, expires_at, revoked_at, parent_id, parent_token_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(grant.id, grant.personId, grant.sessionId, grant.kind, grant.audience, JSON.stringify(grant.ceiling), grant.issuedAt,
+        grant.expiresAt, grant.revokedAt, grant.parentId ?? null, grant.parentTokenId ?? null);
+  }
+
+  async create(session: IIdentitySession, hash: string, grant: IIdentityGrant | null): Promise<void> {
+    const valid = grant === null ? null : IdentityGrantPolicy.copy(grant);
+    if (session.kind === 'program' ? !valid || valid.kind !== 'program' || valid.id !== session.grantId
+      || valid.personId !== session.personId || valid.sessionId !== session.id || valid.expiresAt !== session.expiresAt
+      || valid.issuedAt !== session.createdAt || valid.revokedAt !== null : grant !== null) throw new IdentityError('INVALID_ISSUANCE');
     try {
-      await this.db.batch([
+      const statements = [
         this.db.prepare('INSERT INTO identity_sessions (id, person_id, kind, grant_id, label, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
           .bind(session.id, session.personId, session.kind, session.grantId ?? null, session.label, session.createdAt, session.expiresAt, session.revokedAt),
         this.db.prepare('INSERT INTO identity_refresh (hash, session_id, used_at, previous_hash) VALUES (?, ?, NULL, NULL)').bind(hash, session.id),
-      ]);
+      ];
+      if (valid) statements.push(this.insertGrant(valid));
+      await this.db.batch(statements);
     } catch {
       throw new IdentityError('IDENTITY_UNAVAILABLE');
     }
@@ -41,8 +67,10 @@ export class SqlIdentitySessions implements IIdentitySessions {
           .bind(now, hash),
         this.db.prepare('INSERT INTO identity_refresh (hash, session_id, used_at, previous_hash) '
           + 'SELECT ?, r.session_id, NULL, ? FROM identity_refresh r JOIN identity_sessions s ON s.id = r.session_id '
-          + 'WHERE r.hash = ? AND r.used_at IS NULL AND s.revoked_at IS NULL AND s.expires_at > ?')
-          .bind(replacement, hash, hash, now),
+          + 'WHERE r.hash = ? AND r.used_at IS NULL AND s.revoked_at IS NULL AND s.expires_at > ? '
+          + 'AND (s.kind = \'session\' OR EXISTS (SELECT 1 FROM identity_grants g WHERE g.id = s.grant_id AND g.session_id = s.id '
+          + 'AND g.person_id = s.person_id AND g.kind = \'program\' AND g.revoked_at IS NULL AND g.expires_at > ?))')
+          .bind(replacement, hash, hash, now, now),
         this.db.prepare('UPDATE identity_refresh SET used_at = ? WHERE hash = ? AND used_at IS NULL '
           + 'AND EXISTS (SELECT 1 FROM identity_refresh next WHERE next.hash = ? AND next.previous_hash = ?)')
           .bind(now, hash, replacement, hash),
@@ -79,6 +107,59 @@ export class SqlIdentitySessions implements IIdentitySessions {
       const row = await this.db.prepare('UPDATE identity_sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ? AND person_id = ? RETURNING id')
         .bind(now, id, personId).first<{ id: string }>();
       return row !== null;
+    } catch {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+
+  async grant(id: string): Promise<IIdentityGrant | null> {
+    try {
+      const row = await this.db.prepare('SELECT * FROM identity_grants WHERE id = ?').bind(id).first<IGrantRow>();
+      if (!row) return null;
+      let ceiling: unknown;
+      try {
+        ceiling = JSON.parse(row.ceiling) as unknown;
+      } catch {
+        return null; // Corrupt stored consent never becomes an unrestricted grant.
+      }
+      return IdentityGrantPolicy.copy({ id: row.id, personId: row.person_id, sessionId: row.session_id, kind: row.kind,
+        audience: row.audience, ceiling, issuedAt: row.issued_at, expiresAt: row.expires_at, revokedAt: row.revoked_at,
+        ...(row.parent_id === null ? {} : { parentId: row.parent_id }), ...(row.parent_token_id === null ? {} : { parentTokenId: row.parent_token_id }) });
+    } catch {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+
+  async createGrant(grant: IIdentityGrant): Promise<void> {
+    const valid = IdentityGrantPolicy.copy(grant);
+    if (!valid || valid.kind !== 'delegated' || valid.revokedAt !== null) throw new IdentityError('INVALID_ISSUANCE');
+    try {
+      const row = await this.db.prepare('INSERT INTO identity_grants '
+        + '(id, person_id, session_id, kind, audience, ceiling, issued_at, expires_at, revoked_at, parent_id, parent_token_id) '
+        + 'SELECT ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ? FROM identity_sessions s '
+        + 'WHERE s.id = ? AND s.person_id = ? AND s.revoked_at IS NULL AND s.created_at <= ? AND s.expires_at >= ? AND s.expires_at > ? '
+        + 'AND ((? IS NULL AND s.kind = \'session\') OR EXISTS (SELECT 1 FROM identity_grants p '
+        + 'WHERE p.id = ? AND p.person_id = s.person_id AND p.session_id = s.id AND p.revoked_at IS NULL AND p.issued_at <= ? AND p.expires_at >= ?)) '
+        + 'RETURNING id')
+        .bind(valid.id, valid.personId, valid.sessionId, valid.kind, valid.audience, JSON.stringify(valid.ceiling), valid.issuedAt,
+          valid.expiresAt, valid.parentId ?? null, valid.parentTokenId, valid.sessionId, valid.personId,
+          valid.issuedAt, valid.expiresAt, valid.issuedAt, valid.parentId ?? null, valid.parentId ?? null, valid.issuedAt, valid.expiresAt)
+        .first<{ id: string }>();
+      if (!row) throw new IdentityError('INVALID_ISSUANCE');
+    } catch (error) {
+      if (error instanceof IdentityError) throw error;
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+
+  async revokeGrant(id: string, personId: string, now: number): Promise<boolean> {
+    try {
+      const result = await this.db.batch([
+        this.db.prepare('UPDATE identity_sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE id IN '
+          + '(SELECT session_id FROM identity_grants WHERE id = ? AND person_id = ? AND kind = \'program\')').bind(now, id, personId),
+        this.db.prepare('UPDATE identity_grants SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ? AND person_id = ?').bind(now, id, personId),
+      ]);
+      return result[1].meta.changes === 1;
     } catch {
       throw new IdentityError('IDENTITY_UNAVAILABLE');
     }

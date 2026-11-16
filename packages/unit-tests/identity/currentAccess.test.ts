@@ -1,0 +1,256 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { exportJWK, generateKeyPair } from 'jose';
+import type { JWK } from 'jose';
+import { AccessKeyRepository, AccessPassIssuer, AccessPassPolicy, AccessPassVerifier, CurrentProjectAccess, CurrentProjectAccessCache,
+  GrantCeilings, IdentityError, IdentitySessionManager, MemoryIdentitySessions } from '../../identity/src/identity';
+import type { IAccessProof, IIdentityGrant, IProjectAuthorizationSource } from '../../identity/src/identity';
+import { AccessPolicy } from '../../identity/src/authorization';
+import type { IOperationDefinition, IProjectAllowance } from '../../identity/src/authorization';
+
+const start = 1_800_000_000_000;
+let jwk: JWK;
+const configuration = new AccessPassPolicy({ issuer: 'https://auth.test', audience: 'mosetta:test' });
+const baseOperations: IOperationDefinition[] = [{ name: 'content.read', target: 'resource' }, { name: 'content.edit', target: 'resource' }, { name: 'code.release', target: 'project' }];
+
+beforeAll(async () => {
+  jwk = { ...await exportJWK((await generateKeyPair('ES256', { extractable: true })).privateKey), kid: 'current' };
+});
+
+function fixture(ttl = 10_000) {
+  let now = start;
+  let scopes = ['common', 'blog'];
+  let operations = [...baseOperations];
+  let held: readonly IProjectAllowance[] = [{ projectId: 'project', permission: '*', scopeId: '*' }];
+  let unavailable = false;
+  let catalogueAt: number | null = null;
+  let ids = 0;
+  const requests: { fresh: boolean; at: number }[] = [];
+  const clock = () => now;
+  const seconds = () => Math.floor(now / 1000);
+  const store = new MemoryIdentitySessions();
+  const keys = new AccessKeyRepository({ keys: [jwk] }, 'current');
+  const manager = new IdentitySessionManager(configuration, keys, store, seconds);
+  const verifier = new AccessPassVerifier(configuration, new AccessKeyRepository(keys.jwks()), seconds);
+  const issuer = new AccessPassIssuer(configuration, keys, seconds);
+  const projectSource: IProjectAuthorizationSource = { read: (_person, projectId, fresh) => {
+    requests.push({ fresh, at: now });
+    if (unavailable) return Promise.reject(new IdentityError('IDENTITY_UNAVAILABLE'));
+    if (fresh) catalogueAt = null;
+    const at = catalogueAt ?? now;
+    return Promise.resolve({ projectId, scopeIds: [...scopes], operations: [...operations], may: held.map((one) => ({ ...one, projectId })), checkedAtMs: at, expiresAtMs: at + 10_000 });
+  } };
+  const authority = new CurrentProjectAccess(store, store, projectSource, clock, ttl);
+  const rootCache = new CurrentProjectAccessCache(authority, clock, ttl);
+  async function open(kind: 'session' | 'program' = 'session') {
+    const ceiling = GrantCeilings.snapshot([{ projectId: 'project', scopeIds: scopes, operations, current: { may: held }, selected: { may: held } }]);
+    const tokens = await manager.open({ personId: 'alice', kind, label: 'Test session', ...(kind === 'program' ? { grant: { id: `consent-${++ids}`, ceiling } } : {}) });
+    return { tokens, proof: await verifier.verify(tokens.accessToken) };
+  }
+  async function delegate(parent: IAccessProof, ceiling: readonly IProjectAllowance[], audience = configuration.audience) {
+    const id = `delegated-${++ids}`;
+    const grant: IIdentityGrant = { id, personId: parent.personId, sessionId: parent.sessionId, kind: 'delegated', audience,
+      ceiling, issuedAt: seconds(), expiresAt: parent.expiresAt, revokedAt: null, parentTokenId: parent.tokenId,
+      ...(parent.grantId ? { parentId: parent.grantId } : {}) };
+    await store.createGrant(grant);
+    const token = await issuer.issue({ personId: parent.personId, sessionId: parent.sessionId, kind: 'delegated', grantId: id,
+      sessionExpiresAt: start / 1000 + 30 * 86400, parent, recipientAudience: audience, via: ['receiver'] });
+    const recipient = audience === configuration.audience ? verifier : new AccessPassVerifier(new AccessPassPolicy({ issuer: configuration.issuer, audience }), new AccessKeyRepository(keys.jwks()), seconds);
+    return recipient.verify(token);
+  }
+  return { store, authority, rootCache, requests, open, delegate, clock,
+    time: (value: number) => {
+      now = start + value;
+    },
+    rights: (value: readonly IProjectAllowance[]) => {
+      held = value;
+    },
+    catalogue: (value: readonly IOperationDefinition[], scopeIds = scopes) => {
+      operations = [...value]; scopes = [...scopeIds];
+    },
+    oldCatalogue: (age: number) => {
+      catalogueAt = start + age;
+    },
+    fail: () => {
+      unavailable = true;
+    } };
+}
+
+describe('current session and project capabilities', () => {
+  it('uses current roles and retains a human Owner wildcard without freezing ordinary browser access', async () => {
+    const f = fixture();
+    const { proof } = await f.open();
+    expect((await f.authority.read(proof, 'project')).may).toEqual([{ projectId: 'project', permission: '*', scopeId: '*' }]);
+    f.rights([{ projectId: 'project', permission: 'content.read', scopeId: 'common' }]);
+    expect((await f.authority.read(proof, 'project')).may).toEqual([{ projectId: 'project', permission: 'content.read', scopeId: 'common' }]);
+  });
+
+  it('intersects a program with its fixed projects, scopes and operations after current rights grow', async () => {
+    const f = fixture();
+    const { proof } = await f.open('program');
+    f.catalogue([...baseOperations, { name: 'future.operation', target: 'resource' }], ['common', 'blog', 'future']);
+    const current = await f.authority.read(proof, 'project');
+    const access = new AccessPolicy('project', current.scopeIds);
+    expect(access.can(current, 'content.edit', 'blog')).toBe(true);
+    expect(access.can(current, 'content.edit', 'future')).toBe(false);
+    expect(access.can(current, 'future.operation', 'common')).toBe(false);
+    expect((await f.authority.read(proof, 'future-project')).may).toEqual([]);
+    f.rights([{ projectId: 'project', permission: 'content.read', scopeId: 'common' }]);
+    expect((await f.authority.read(proof, 'project')).may).toEqual([{ projectId: 'project', permission: 'content.read', scopeId: 'common' }]);
+  });
+
+  it('invalidates a removed operation and does not broaden it when its target type changes', async () => {
+    const f = fixture();
+    const { proof } = await f.open('program');
+    f.catalogue([{ name: 'code.release', target: 'resource' }], ['common', 'blog', 'future']);
+    expect((await f.authority.read(proof, 'project')).may).toEqual([]);
+  });
+
+  it('checks the original person, session kind, grant reference and current revocation', async () => {
+    const f = fixture();
+    const { proof } = await f.open('program');
+    for (const changed of [{ personId: 'bob' }, { kind: 'session' as const }, { grantId: 'another-grant' }, { sessionId: 'missing' }]) {
+      await expect(f.authority.read({ ...proof, ...changed }, 'project')).rejects.toMatchObject({ code: 'INVALID_PASS', status: 401 });
+    }
+    await f.store.revokeGrant(proof.grantId!, proof.personId, start / 1000);
+    await expect(f.authority.read(proof, 'project')).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('retains every ancestor ceiling and revocation in a delegated chain', async () => {
+    const f = fixture();
+    const { proof } = await f.open('program');
+    const onlyRead = [{ projectId: 'project', permission: 'content.read', scopeId: 'common' }];
+    const first = await f.delegate(proof, onlyRead);
+    // Even a malformed broader child record cannot escape the immutable parent ceiling.
+    const child = await f.delegate(first, GrantCeilings.snapshot([{ projectId: 'project', scopeIds: ['common', 'blog'], operations: baseOperations,
+      current: { may: [{ projectId: 'project', permission: '*', scopeId: '*' }] }, selected: { may: [{ projectId: 'project', permission: '*', scopeId: '*' }] } }]));
+    expect((await f.authority.read(child, 'project')).may).toEqual(onlyRead);
+    await f.store.revokeGrant(first.grantId!, proof.personId, start / 1000);
+    await expect(f.authority.read(child, 'project')).rejects.toMatchObject({ status: 401 });
+    expect((await f.authority.read(proof, 'project')).may.length).toBeGreaterThan(1);
+  });
+
+  it('binds an external recipient to its own grant audience and original human session', async () => {
+    const f = fixture();
+    const { proof } = await f.open();
+    const delegated = await f.delegate(proof, [{ projectId: 'project', permission: 'content.read', scopeId: 'blog' }], 'external:receiver');
+    expect(await f.authority.read(delegated, 'project')).toMatchObject({ personId: proof.personId, sessionId: proof.sessionId, kind: 'delegated', audience: 'external:receiver' });
+    await expect(f.authority.read({ ...delegated, audience: configuration.audience }, 'project')).rejects.toMatchObject({ status: 401 });
+    await f.store.revoke(proof.sessionId, proof.personId, start / 1000);
+    await expect(f.authority.read(delegated, 'project')).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe('bounded capabilities caches across APIs', () => {
+  it('preserves the original expiry across two caches and never extends it through hits', async () => {
+    const f = fixture();
+    const { proof } = await f.open();
+    expect((await f.rootCache.read(proof, 'project')).expiresAtMs).toBe(start + 10_000);
+    f.time(9000);
+    const downstream = new CurrentProjectAccessCache(f.rootCache, f.clock);
+    const held = await downstream.read(proof, 'project');
+    expect(held.checkedAtMs).toBe(start);
+    expect(held.expiresAtMs).toBe(start + 10_000);
+    f.rights([]);
+    f.time(9999);
+    expect((await downstream.read(proof, 'project')).may.length).toBeGreaterThan(0);
+    f.time(10_000);
+    expect((await downstream.read(proof, 'project')).may).toEqual([]);
+    expect(f.requests).toHaveLength(2);
+  });
+
+  it('caches empty rights without prolonging their original deadline', async () => {
+    const f = fixture();
+    f.rights([]);
+    const { proof } = await f.open();
+    expect((await f.rootCache.read(proof, 'project')).may).toEqual([]);
+    f.rights([{ projectId: 'project', permission: 'content.read', scopeId: 'common' }]);
+    f.time(9000);
+    expect((await f.rootCache.read(proof, 'project')).may).toEqual([]);
+    f.time(10_000);
+    expect((await f.rootCache.read(proof, 'project')).may).toHaveLength(1);
+  });
+
+  it('returns 503 after cache expiry on outage and 401 for an expired pass before lookup', async () => {
+    const f = fixture();
+    const { proof } = await f.open();
+    await f.rootCache.read(proof, 'project');
+    f.fail();
+    f.time(9999);
+    expect((await f.rootCache.read(proof, 'project')).may.length).toBeGreaterThan(0);
+    f.time(10_000);
+    await expect(f.rootCache.read(proof, 'project')).rejects.toMatchObject({ status: 503 });
+    f.time(600_000);
+    const reads = f.requests.length;
+    await expect(f.rootCache.read(proof, 'project')).rejects.toMatchObject({ status: 401 });
+    expect(f.requests).toHaveLength(reads);
+  });
+
+  it('clips capability lifetime to the earlier catalogue deadline instead of stacking TTLs', async () => {
+    const f = fixture();
+    const { proof } = await f.open();
+    f.time(9000);
+    f.oldCatalogue(0);
+    expect((await f.rootCache.read(proof, 'project')).expiresAtMs).toBe(start + 10_000);
+    f.time(10_000);
+    f.fail();
+    await expect(f.rootCache.read(proof, 'project')).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('forces fresh source reads for TTL zero and does not let another layer cache the result', async () => {
+    const f = fixture(0);
+    const { proof } = await f.open();
+    const downstream = new CurrentProjectAccessCache(f.rootCache, f.clock);
+    expect((await downstream.read(proof, 'project')).cacheable).toBe(false);
+    f.rights([]);
+    f.time(1);
+    expect((await downstream.read(proof, 'project')).may).toEqual([]);
+    expect(f.requests).toHaveLength(2);
+    expect(f.requests.every((one) => one.fresh)).toBe(true);
+  });
+
+  it('bypasses an older upstream cache when the caller configures a shorter TTL', async () => {
+    const f = fixture();
+    const { proof } = await f.open();
+    const downstream = new CurrentProjectAccessCache(f.rootCache, f.clock, 1000);
+    await downstream.read(proof, 'project');
+    f.rights([]);
+    f.time(1000);
+    expect((await downstream.read(proof, 'project')).may).toEqual([]);
+    expect(f.requests.at(-1)?.fresh).toBe(true);
+  });
+
+  it('bounds cache size, returns copies and keeps different projects isolated', async () => {
+    const f = fixture();
+    const { proof } = await f.open();
+    const small = new CurrentProjectAccessCache(f.authority, f.clock, 10_000, 1);
+    const value = await small.read(proof, 'project');
+    (value.may as IProjectAllowance[]).splice(0);
+    expect((await small.read(proof, 'project')).may.length).toBeGreaterThan(0);
+    await small.read(proof, 'another');
+    await small.read(proof, 'project');
+    expect(f.requests).toHaveLength(3);
+  });
+
+  it('observes family revocation by the original deadline without extending cached access', async () => {
+    const f = fixture();
+    const { proof } = await f.open();
+    await f.rootCache.read(proof, 'project');
+    f.time(5000);
+    await f.store.revoke(proof.sessionId, proof.personId, (start + 5000) / 1000);
+    f.time(9999);
+    expect((await f.rootCache.read(proof, 'project')).may.length).toBeGreaterThan(0);
+    f.time(10_000);
+    await expect(f.rootCache.read(proof, 'project')).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('rejects a response for another caller, project or future source epoch', async () => {
+    const f = fixture();
+    const { proof } = await f.open();
+    const current = await f.authority.read(proof, 'project');
+    for (const changed of [{ personId: 'someone-else' }, { projectId: 'another-project' }, { checkedAtMs: start + 1 },
+      { may: [{ projectId: 'another-project', permission: '*', scopeId: '*' }] }]) {
+      const cache = new CurrentProjectAccessCache({ read: () => Promise.resolve({ ...current, ...changed }) }, f.clock);
+      await expect(cache.read(proof, 'project')).rejects.toMatchObject({ status: 503 });
+    }
+  });
+});

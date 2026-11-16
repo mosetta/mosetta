@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PermissionCatalogue, PermissionCatalogueError, SITE_PERMISSIONS } from '../../content/src/permissionCatalogue';
-import { AccessPolicy, RolePolicy } from '../../server-action/src/access/policy';
+import { AccessPolicy, RolePolicy } from '../../identity/src/authorization/policy';
 
 describe('project permission catalogue', () => {
   const review = { name: 'reviews.approve', target: 'resource' as const, title: 'Approve', about: 'Approve a reviewed document' };

@@ -33,9 +33,22 @@ SHA-256 refresh fingerprints reach `IIdentitySessions`. Its `rotate` transaction
 must revoke the family when a consumed fingerprint is reused. The included memory
 adapter is suitable for temporary hosts; persistent hosts need durable storage.
 Opening a program session requires prior server-side consent authorization; a
-grant ID alone is not evidence that its holder may act.
+grant ID alone is not evidence that its holder may act. A program opens with a
+validated `{ id, ceiling }` consent; the store commits it atomically with the family.
 
 `RemoteAccessKeys` fetches a configured public JWKS, caches verification keys and
 limits refreshes for unknown key IDs. Outages use a retry backoff. An expired key
 cache never silently serves stale verification keys. Key caching does not replace
 current session and capability checks.
+
+`@mosetta/identity/authorization` contains the pure `AccessPolicy` and `RolePolicy`
+models, without importing OIDC, JWT or a UI runtime. `GrantCeilings` freezes selected
+templates into concrete project/operation/scope pairs. Adding a role, scope or
+operation later never enlarges an issued ceiling.
+
+`CurrentProjectAccess` checks the current session and each grant ancestor before
+intersecting current roles with their ceilings. Its input must be a locally
+verified access proof. `CurrentProjectAccessCache` preserves the original source
+deadline across layers, bounds storage and fails after expiry when the authority
+is unavailable. TTL zero forces a fresh source calculation and marks the decision
+as uncacheable, including for downstream callers.

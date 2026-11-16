@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { IPermissionScope, IRoleDefinition } from '../../server-action/src/access/policy';
+import type { IPermissionScope, IRoleDefinition } from '../../identity/src/authorization/policy';
 import { SITE_PERMISSIONS } from '../../content/src/permissionCatalogue';
 import { ProjectRoleChanges } from '../../tenancy/src/roleChanges';
 import type { IProjectRoleState, TRoleChange, TRoleChangeResult } from '../../tenancy/src/roleChanges';

@@ -1,4 +1,5 @@
 import type { TAccessKind } from '../access/model';
+import type { IIdentityGrant, IProgramConsent } from '../grants/model';
 
 export interface IIdentitySession {
   readonly id: string;
@@ -12,7 +13,7 @@ export interface IIdentitySession {
 }
 
 export interface IIdentitySessions {
-  create(session: IIdentitySession, refreshHash: string): Promise<void>;
+  create(session: IIdentitySession, refreshHash: string, grant: IIdentityGrant | null): Promise<void>;
   /** Atomically rotates once; reusing any consumed hash revokes its whole session family. */
   rotate(refreshHash: string, replacementHash: string, now: number): Promise<IIdentitySession | null>;
   read(id: string): Promise<IIdentitySession | null>;
@@ -23,8 +24,8 @@ export interface IIdentitySessions {
 export interface IOpenSession {
   readonly personId: string;
   readonly kind: Exclude<TAccessKind, 'delegated'>;
-  /** A server-authorized immutable program consent, not a client-provided role selection. */
-  readonly grantId?: string;
+  /** A server-authorized frozen consent, committed atomically with the program session. */
+  readonly grant?: IProgramConsent;
   readonly label: string;
 }
 

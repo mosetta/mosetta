@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { exportJWK, generateKeyPair } from 'jose';
 import type { JWK } from 'jose';
 import { AccessKeyRepository, AccessPassPolicy, AccessPassVerifier, IdentitySecrets, IdentitySessionManager } from '../../identity/src/identity';
-import type { IIdentitySessions } from '../../identity/src/identity';
+import type { IIdentityGrants, IIdentitySessions } from '../../identity/src/identity';
 
 const start = 1_800_000_000;
 let jwk: JWK;
@@ -13,7 +13,7 @@ beforeAll(async () => {
   jwk = { ...await exportJWK(pair.privateKey), kid: 'sessions', alg: 'ES256', use: 'sig' };
 });
 
-export function sessionContract(name: string, make: () => Promise<{ store: IIdentitySessions; alice: string; bob: string; cleanup?: () => void }> | { store: IIdentitySessions; alice: string; bob: string; cleanup?: () => void }) {
+export function sessionContract(name: string, make: () => Promise<{ store: IIdentitySessions & IIdentityGrants; alice: string; bob: string; cleanup?: () => void }> | { store: IIdentitySessions & IIdentityGrants; alice: string; bob: string; cleanup?: () => void }) {
   describe(`${name}: identity sessions`, () => {
     async function fixture(ttl = 30 * 86400) {
       const given = await make();
@@ -101,10 +101,58 @@ export function sessionContract(name: string, make: () => Promise<{ store: IIden
     it('keeps a program consent reference unchanged across rotation', async () => {
       const f = await fixture();
       try {
-        const first = await f.manager.open({ personId: f.alice, kind: 'program', grantId: 'immutable-consent', label: 'CLI' });
+        const first = await f.manager.open({ personId: f.alice, kind: 'program', grant: { id: 'immutable-consent', ceiling: [{ projectId: 'project', permission: 'content.read', scopeId: 'common' }] }, label: 'CLI' });
         const next = await f.manager.refresh(first.refreshToken);
         expect(await f.verifier.verify(next.accessToken)).toMatchObject({ personId: f.alice, kind: 'program', grantId: 'immutable-consent' });
         expect(await f.store.read(first.sessionId)).toMatchObject({ kind: 'program', grantId: 'immutable-consent' });
+        expect(await f.store.grant('immutable-consent')).toMatchObject({ personId: f.alice, sessionId: first.sessionId, audience: policy.audience,
+          kind: 'program', ceiling: [{ projectId: 'project', permission: 'content.read', scopeId: 'common' }], revokedAt: null });
+      } finally {
+        f.cleanup?.();
+      }
+    });
+
+    it('revokes the program consent and its refresh family without changing another person', async () => {
+      const f = await fixture();
+      try {
+        const program = await f.manager.open({ personId: f.alice, kind: 'program', grant: { id: 'program-consent', ceiling: [] }, label: 'Program' });
+        expect(await f.store.revokeGrant('program-consent', f.bob, start + 10)).toBe(false);
+        expect(await f.store.revokeGrant('program-consent', f.alice, start + 20)).toBe(true);
+        expect((await f.store.grant('program-consent'))?.revokedAt).toBe(start + 20);
+        expect((await f.store.read(program.sessionId))?.revokedAt).toBe(start + 20);
+        await expect(f.manager.refresh(program.refreshToken)).rejects.toMatchObject({ status: 401 });
+      } finally {
+        f.cleanup?.();
+      }
+    });
+
+    it('creates the program consent and family atomically and keeps their ceiling immutable', async () => {
+      const f = await fixture();
+      try {
+        const ceiling = [{ projectId: 'project', permission: 'content.read', scopeId: 'common' }];
+        const program = await f.manager.open({ personId: f.alice, kind: 'program', grant: { id: 'atomic-consent', ceiling }, label: 'Program' });
+        ceiling.push({ projectId: 'project', permission: 'content.edit', scopeId: 'blog' });
+        expect((await f.store.grant('atomic-consent'))?.ceiling).toEqual([{ projectId: 'project', permission: 'content.read', scopeId: 'common' }]);
+        await expect(f.manager.open({ personId: f.alice, kind: 'program', grant: { id: 'atomic-consent', ceiling: [] }, label: 'Collision' })).rejects.toMatchObject({ status: 503 });
+        expect((await f.store.list(f.alice)).map((one) => one.id)).toEqual([program.sessionId]);
+      } finally {
+        f.cleanup?.();
+      }
+    });
+
+    it('binds delegated records to an active original family and never reuses their IDs', async () => {
+      const f = await fixture();
+      try {
+        const browser = await f.manager.open({ personId: f.alice, kind: 'session', label: 'Browser' });
+        const delegated = { id: 'child', personId: f.alice, sessionId: browser.sessionId, kind: 'delegated' as const,
+          audience: 'external:receiver', ceiling: [{ projectId: 'project', permission: 'content.read', scopeId: 'common' }],
+          issuedAt: start, expiresAt: start + 600, revokedAt: null, parentTokenId: 'verified-parent' };
+        await expect(f.store.createGrant({ ...delegated, personId: f.bob })).rejects.toMatchObject({ code: 'INVALID_ISSUANCE' });
+        await f.store.createGrant(delegated);
+        await expect(f.store.createGrant(delegated)).rejects.toMatchObject({ status: 503 });
+        expect(await f.store.grant('child')).toEqual(delegated);
+        await f.store.revoke(browser.sessionId, f.alice, start + 1);
+        await expect(f.store.createGrant({ ...delegated, id: 'later' })).rejects.toMatchObject({ code: 'INVALID_ISSUANCE' });
       } finally {
         f.cleanup?.();
       }
@@ -134,7 +182,7 @@ export function sessionContract(name: string, make: () => Promise<{ store: IIden
         await expect(f.manager.refresh('x'.repeat(16384))).rejects.toMatchObject({ status: 401 });
         await expect(f.manager.refresh(IdentitySecrets.random())).rejects.toMatchObject({ status: 401 });
         await expect(f.manager.open({ personId: f.alice, kind: 'program', label: 'Missing consent' })).rejects.toMatchObject({ code: 'INVALID_ISSUANCE' });
-        await expect(f.manager.open({ personId: f.alice, kind: 'session', label: 'Wrong consent', grantId: 'wrong' })).rejects.toMatchObject({ code: 'INVALID_ISSUANCE' });
+        await expect(f.manager.open({ personId: f.alice, kind: 'session', label: 'Wrong consent', grant: { id: 'wrong', ceiling: [] } })).rejects.toMatchObject({ code: 'INVALID_ISSUANCE' });
       } finally {
         f.cleanup?.();
       }

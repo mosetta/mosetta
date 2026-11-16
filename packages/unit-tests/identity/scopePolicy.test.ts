@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AccessPolicy, ProjectAllowances, RolePolicy } from '../../server-action/src/access/policy';
-import type { IOperationDefinition, IProjectAllowance, IRoleDefinition } from '../../server-action/src/access/policy';
+import { AccessPolicy, ProjectAllowances, RolePolicy } from '../../identity/src/authorization/policy';
+import type { IOperationDefinition, IProjectAllowance, IRoleDefinition } from '../../identity/src/authorization/policy';
 
 const operations: IOperationDefinition[] = [
   { name: 'content.read', target: 'resource' },

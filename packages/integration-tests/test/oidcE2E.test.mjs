@@ -89,11 +89,21 @@ describe('OIDC code flow over HTTP and workerd', () => {
     const port = await freePort();
     origin = `http://127.0.0.1:${port}`;
     const installationKey = { ...await exportJWK((await generateKeyPair('ES256', { extractable: true })).privateKey), kid: 'installation-key' };
-    const source = `import { OidcProvider, IdentityError, AccessKeyRepository, AccessPassPolicy, IdentitySessionManager, MemoryIdentitySessions }
+    const source = `import { OidcProvider, IdentityError, AccessKeyRepository, AccessPassPolicy, AccessPassVerifier, IdentitySessionManager, MemoryIdentitySessions, CurrentProjectAccess, CurrentProjectAccessCache }
 from ${JSON.stringify(path.join(root, 'packages/identity/src/identity.ts'))};
+import { AccessPolicy } from ${JSON.stringify(path.join(root, 'packages/identity/src/authorization.ts'))};
 const keys = new AccessKeyRepository({ keys: [${JSON.stringify(installationKey)}] }, 'installation-key');
 const sessions = new MemoryIdentitySessions();
-const manager = new IdentitySessionManager(new AccessPassPolicy({ issuer: 'https://identity.test', audience: 'mosetta:local' }), keys, sessions);
+const policy = new AccessPassPolicy({ issuer: 'https://identity.test', audience: 'mosetta:local' });
+const manager = new IdentitySessionManager(policy, keys, sessions);
+const verifier = new AccessPassVerifier(policy, new AccessKeyRepository(keys.jwks()));
+const capabilities = new CurrentProjectAccessCache(new CurrentProjectAccess(sessions, sessions, {
+  async read(personId, projectId) {
+    return { projectId, scopeIds: ['common'], operations: [{ name: 'content.read', target: 'resource' }],
+      may: personId === 'mosetta-person' ? [{ projectId, permission: 'content.read', scopeId: 'common' }] : [],
+      checkedAtMs: Date.now(), expiresAtMs: Number.MAX_SAFE_INTEGER };
+  },
+}, Date.now, 0), Date.now, 0);
 const attempts = new Map();
 const oidc = new OidcProvider({ issuer: ${JSON.stringify(provider)}, clientId: 'local-client', clientSecret: 'local-secret',
   redirectUris: [${JSON.stringify(`${origin}/callback/oidc`)}] }, {
@@ -122,6 +132,12 @@ export default { async fetch(request) {
     }
     if (url.pathname === '/keys') return Response.json(keys.jwks());
     if (url.pathname === '/refresh') return Response.json(await manager.refresh((await request.json()).refreshToken));
+    if (url.pathname === '/protected') {
+      const pass = (request.headers.get('authorization') ?? '').replace(/^Bearer /, '');
+      const proof = await verifier.verify(pass);
+      const current = await capabilities.read(proof, 'project');
+      return new Response(null, { status: new AccessPolicy(current.projectId, current.scopeIds).can(current, 'content.read', 'common') ? 200 : 403 });
+    }
     if (url.pathname === '/session-status') {
       const session = await sessions.read(url.searchParams.get('id'));
       return session ? Response.json({ revoked: session.revokedAt !== null }) : new Response(null, { status: 404 });
@@ -193,6 +209,8 @@ export default { async fetch(request) {
     const jwks = await (await fetch(`${origin}/keys`)).json();
     const verifier = new AccessPassVerifier(new AccessPassPolicy({ issuer: 'https://identity.test', audience: 'mosetta:local' }), new AccessKeyRepository(jwks));
     expect(await verifier.verify(first.accessToken)).toMatchObject({ personId: 'mosetta-person', sessionId: first.sessionId, kind: 'session' });
+    const protectedRequest = (accessToken) => fetch(`${origin}/protected`, { headers: { authorization: `Bearer ${accessToken}` } });
+    expect((await protectedRequest(first.accessToken)).status).toBe(200);
     const refresh = (refreshToken) => fetch(`${origin}/refresh`, { method: 'POST', body: JSON.stringify({ refreshToken }) });
     const refreshed = await refresh(first.refreshToken);
     expect(refreshed.status).toBe(200);
@@ -203,6 +221,8 @@ export default { async fetch(request) {
     expect((await verifier.verify(next.accessToken)).personId).toBe('mosetta-person');
     expect((await refresh(first.refreshToken)).status).toBe(401);
     expect((await refresh(next.refreshToken)).status).toBe(401);
+    expect((await verifier.verify(next.accessToken)).personId).toBe('mosetta-person');
+    expect((await protectedRequest(next.accessToken)).status).toBe(401);
     expect(await (await fetch(`${origin}/session-status?id=${first.sessionId}`)).json()).toEqual({ revoked: true });
   });
 });
