@@ -19,6 +19,10 @@ export type PrefabType = 'page' | 'unit';
 // The per-entity meta document (`pages/<name>/page.json` / `prefabs/<name>/prefab.json`).
 // Mutated ONLY at publish — a rare, owner-visible operation; draft churn never touches it.
 export interface IContentMeta {
+  /** The stable resource scope; a route or display name never changes it. */
+  readonly scopeId: string;
+  /** Changes whenever access-relevant metadata changes. */
+  readonly accessVersion: number;
   /** the published (live) version, or null while nothing is published yet */
   readonly live: number | null;
   /** every published-ever version (stringified int key) → its status; exactly one is 'published' */

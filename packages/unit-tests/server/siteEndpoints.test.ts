@@ -66,11 +66,11 @@ describe('what the site\'s modules offer', () => {
   });
 });
 
-describe('a page\'s render is told who, never what the person may do on the site', () => {
-  it('what they may leaves; the rest stays; a word that is no caller is nobody', () => {
-    expect(JSON.parse(pageCallerWord(JSON.stringify({ id: 'u_octocat', via: 'github', login: 'octocat', may: [{ permission: '*' }] }))!)).toEqual({ id: 'u_octocat', via: 'github', login: 'octocat' });
+describe('public page rendering receives no authenticated identity', () => {
+  it('removes privileged, display-only and malformed identities before shared rendering', () => {
+    expect(pageCallerWord(JSON.stringify({ id: 'u_octocat', via: 'github', login: 'octocat', may: [{ projectId: 'site', permission: '*', scopeId: '*' }] }))).toBeNull();
     const plain = JSON.stringify({ via: 'github', login: 'octocat' });
-    expect(pageCallerWord(plain)).toBe(plain);
+    expect(pageCallerWord(plain)).toBeNull();
     expect(pageCallerWord(null)).toBeNull();
     expect(pageCallerWord('{not json')).toBeNull();
   });

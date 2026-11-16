@@ -57,7 +57,7 @@ describe('content endpoints v2 (real dev worker)', () => {
   });
 
   it('creates meta + draft on the two-axis layout', async () => {
-    expect((await putJson('pages/home/page.json', { live: null, versions: {} })).status).toBe(200);
+    expect((await putJson('pages/home/page.json', { scopeId: 'common', accessVersion: 1, live: null, versions: {} })).status).toBe(200);
     expect((await putJson(`pages/home/drafts/${DRAFT}.json`, { ...page, seq: 1 })).status).toBe(200);
     expect(await (await sfetch('pages/')).json()).toEqual(['home']);
     expect(await (await sfetch('pages/home/drafts/')).json(), 'draft ids come from the prefix listing').toEqual([DRAFT]);
@@ -75,27 +75,27 @@ describe('content endpoints v2 (real dev worker)', () => {
   it('protects a published version through version AND meta endpoints', async () => {
     // the publish copy: an unknown rev is writable, the meta write makes it immutable
     expect((await putJson('pages/home/versions/1.json', page)).status).toBe(200);
-    expect((await putJson('pages/home/page.json', { live: 1, versions: { 1: 'published' } })).status).toBe(200);
+    expect((await putJson('pages/home/page.json', { scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' } })).status).toBe(200);
 
     // published version is immutable: no rewrite, no delete
     expect((await putJson('pages/home/versions/1.json', page)).status, 'write to published').toBe(409);
     expect((await sfetch('pages/home/versions/1.json', { method: 'DELETE' })).status, 'delete published').toBe(409);
     // ...and the meta cannot drop it, or record a draft (drafts do not live in the meta)
-    expect((await putJson('pages/home/page.json', { live: null, versions: {} })).status, 'dropping published').toBe(409);
-    expect((await putJson('pages/home/page.json', { live: 1, versions: { 1: 'published', 2: 'draft' } })).status, 'draft in the meta').toBe(409);
+    expect((await putJson('pages/home/page.json', { scopeId: 'common', accessVersion: 1, live: null, versions: {} })).status, 'dropping published').toBe(409);
+    expect((await putJson('pages/home/page.json', { scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published', 2: 'draft' } })).status, 'draft in the meta').toBe(409);
   });
 
   it('archives on re-publish and rejects resurrection', async () => {
     expect((await putJson('pages/home/versions/2.json', { ...page, pattern: '/v2' })).status).toBe(200);
-    expect((await putJson('pages/home/page.json', { live: 2, versions: { 1: 'archived', 2: 'published' } })).status).toBe(200);
+    expect((await putJson('pages/home/page.json', { scopeId: 'common', accessVersion: 1, live: 2, versions: { 1: 'archived', 2: 'published' } })).status).toBe(200);
     // archived stays archived
-    expect((await putJson('pages/home/page.json', { live: 1, versions: { 1: 'published', 2: 'archived' } })).status, 're-publishing archived').toBe(409);
+    expect((await putJson('pages/home/page.json', { scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published', 2: 'archived' } })).status, 're-publishing archived').toBe(409);
   });
 
   it('rejects insane metas: two published, dangling live, bad revision key', async () => {
-    expect((await putJson('pages/home/page.json', { live: 2, versions: { 1: 'archived', 2: 'published', 3: 'published' } })).status).toBe(409);
-    expect((await putJson('pages/home/page.json', { live: 3, versions: { 1: 'archived', 2: 'published' } })).status).toBe(409);
-    expect((await putJson('pages/home/page.json', { live: 2, versions: { 1: 'archived', 2: 'published', x: 'archived' } })).status).toBe(409);
+    expect((await putJson('pages/home/page.json', { scopeId: 'common', accessVersion: 1, live: 2, versions: { 1: 'archived', 2: 'published', 3: 'published' } })).status).toBe(409);
+    expect((await putJson('pages/home/page.json', { scopeId: 'common', accessVersion: 1, live: 3, versions: { 1: 'archived', 2: 'published' } })).status).toBe(409);
+    expect((await putJson('pages/home/page.json', { scopeId: 'common', accessVersion: 1, live: 2, versions: { 1: 'archived', 2: 'published', x: 'archived' } })).status).toBe(409);
   });
 
   it('enforces path discipline: traversal, naming, kind mismatch, legacy paths, methods', async () => {

@@ -62,7 +62,7 @@ describe('server-action write path (stage 3/4)', () => {
     const meta = path.join(contentRoot, 'pages', 'home', 'page.json');
     const written = path.join(contentRoot, 'pages', 'home', 'drafts', `${body.draftId}.json`);
     expect(fs.existsSync(meta), 'entity meta written (folder-per-entity layout)').toBe(true);
-    expect(JSON.parse(fs.readFileSync(meta, 'utf8')), 'meta = empty publish history, drafts unrecorded').toEqual({ live: null, versions: {} });
+    expect(JSON.parse(fs.readFileSync(meta, 'utf8')), 'meta = empty publish history, drafts unrecorded').toEqual({ scopeId: 'common', accessVersion: 1, live: null, versions: {} });
     expect(fs.existsSync(written), 'draft written to the source folder on disk (via isolate → provider)').toBe(true);
     const stored = JSON.parse(fs.readFileSync(written, 'utf8'));
     // the stamped working fields: the sequence, the birth time, and the two-word name a draft goes by

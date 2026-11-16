@@ -1220,7 +1220,7 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
     if (!name || create.isLoading() || !availableComponents) return;
     createdRef.current = name;
     // a page starts as the site's pages do — in its page preset (or its home page's frame)
-    create.start!({ name, page: { id: name, reference: rootId, pattern: byName ? PREFAB_CANVAS_PATTERN : trimmed, children: [] }, kind, ...(byName ? {} : { preset: true }) });
+    create.start!({ scopeId: 'common', name, page: { id: name, reference: rootId, pattern: byName ? PREFAB_CANVAS_PATTERN : trimmed, children: [] }, kind, ...(byName ? {} : { preset: true }) });
   };
 
   return (

@@ -253,9 +253,10 @@ export abstract class ServerAction<TIn, TOut> {
    * reach, and nothing in front of it decides for it. `true` lets the call on (open to anyone:
    * `authorize() { return true; }` — said, not forgotten); `false` refuses it — 401 when nobody is
    * vouched for, 403 when somebody is. The caller comes in the host's words, and the model of who
-   * may do what is the distribution's own: the framework knows no roles.
+   * may do what is the distribution's own: the framework knows no roles. An explicit Response
+   * ends authorization before execution, for example a uniform 404 for hidden and missing content.
    */
-  abstract authorize(access: IServerActionAccess<TIn>): boolean | Promise<boolean>;
+  abstract authorize(access: IServerActionAccess<TIn>): boolean | Response | Promise<boolean | Response>;
 
   abstract action({ input }: IServerActionPayload<TIn>): Promise<TOut>;
 
@@ -284,7 +285,7 @@ export interface IServerStreamPayload<TIn, TEvent> {
  */
 export abstract class ServerStreamAction<TIn, TEvent> {
   /** who may call it — as an action's `authorize`: decided before the stream begins */
-  abstract authorize(access: IServerActionAccess<TIn>): boolean | Promise<boolean>;
+  abstract authorize(access: IServerActionAccess<TIn>): boolean | Response | Promise<boolean | Response>;
 
   abstract createSchema(builder: ICreateSchema): ZodType<TIn>;
 
@@ -383,7 +384,7 @@ export interface IServerEndpointCall {
  */
 export abstract class ServerEndpoint {
   /** `true` lets the request on (anybody); `false` refuses it — 401 when nobody is vouched for, 403 when somebody is */
-  abstract authorize(call: IServerEndpointCall): boolean | Promise<boolean>;
+  abstract authorize(call: IServerEndpointCall): boolean | Response | Promise<boolean | Response>;
 
   abstract handle(call: IServerEndpointCall): Promise<Response>;
 }
@@ -605,7 +606,9 @@ async function serveEndpoint(services: readonly unknown[], request: Request, env
     return json({ error: { code: 'SERVER_ENDPOINT_NOT_FOUND', handler: endpoint.handler } }, 404);
   }
   const call: IServerEndpointCall = { request, caller, endpoint };
-  if (!(await handler.authorize(call))) {
+  const authorization = await handler.authorize(call);
+  if (authorization instanceof Response) return authorization;
+  if (!authorization) {
     return caller
       ? json({ error: { code: 'SERVER_ENDPOINT_FORBIDDEN', handler: endpoint.handler } }, 403)
       : json({ error: { code: 'SERVER_ENDPOINT_UNAUTHORIZED', handler: endpoint.handler } }, 401);
@@ -643,7 +646,9 @@ export function defineServerSide({ services }: IServerSideDefinition): IServerSi
           const input = await new JsonServerSerializer().parse(request);
           const valid = found.createSchema({ builder: z }).safeParse(input);
           if (!valid.success) return json({ error: { code: 'SERVER_ACTION_VALIDATION', issues: valid.error.issues } }, 400);
-          if (!(await found.authorize({ input: valid.data as unknown, caller, request, block }))) {
+          const authorization = await found.authorize({ input: valid.data as unknown, caller, request, block });
+          if (authorization instanceof Response) return authorization;
+          if (!authorization) {
             return caller
               ? json({ error: { code: 'SERVER_ACTION_FORBIDDEN', actionName } }, 403)
               : json({ error: { code: 'SERVER_ACTION_UNAUTHORIZED', actionName } }, 401);
@@ -661,7 +666,9 @@ export function defineServerSide({ services }: IServerSideDefinition): IServerSi
         }
 
         // the action decides who may call it — before it runs, by the valid input and the caller
-        if (!(await action.authorize({ input: validation.data as unknown, caller, request, block }))) {
+        const authorization = await action.authorize({ input: validation.data as unknown, caller, request, block });
+        if (authorization instanceof Response) return authorization;
+        if (!authorization) {
           return caller
             ? json({ error: { code: 'SERVER_ACTION_FORBIDDEN', actionName } }, 403)
             : json({ error: { code: 'SERVER_ACTION_UNAUTHORIZED', actionName } }, 401);

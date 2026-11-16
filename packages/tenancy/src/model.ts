@@ -1,3 +1,5 @@
+import type { IRoleDefinition, IRoleAssignment } from '@mosetta/server-action/access';
+
 // The platform's tenancy model: people, projects, who may do what where. Records are plain data
 // — what every adapter stores and returns, whatever it stores it in.
 
@@ -107,22 +109,11 @@ export function asDisabledDistributions(namespaces: readonly unknown[]): string[
 /** the role that holds everything on a project: whoever made it, and whoever they share that with — a project always has one */
 export const OWNER = 'owner';
 
-/**
- * A role as a project defines it: a named set of permissions that may include other roles (what a
- * permission means is not the registry's to know — it keeps the names).
- */
-export interface IProjectRole {
-  readonly name: string;
-  readonly permissions: readonly string[];
-  readonly includes: readonly string[];
-}
+/** A role contains operation/scope pairs and references stable role IDs in its project. */
+export type IProjectRole = IRoleDefinition;
 
-/** a role given to a person: for the whole site, or for a part of it */
-export interface IRoleGrant {
-  readonly role: string;
-  /** the part of the site: a path, or a pattern (`pages/blog/*`) — absent: all of it */
-  readonly where?: string;
-}
+/** An assignment always grants the whole role. */
+export type IRoleGrant = IRoleAssignment;
 
 /** one role a person holds on a project — a person who holds several is there once for each */
 export interface IMember extends IRoleGrant {
@@ -136,7 +127,7 @@ export interface IMembership {
 }
 
 /** whether a membership holds the role for the whole site */
-export const holdsRole = (grants: readonly IRoleGrant[], role: string): boolean => grants.some((grant) => grant.role === role && !grant.where);
+export const holdsRole = (grants: readonly IRoleGrant[], role: string): boolean => grants.some((grant) => grant.roleId === role);
 
 /** a provider's name and a login there as they are kept and compared: case folded (GitHub's logins are case-insensitive) */
 export const folded = (text: string): string => text.trim().toLowerCase();

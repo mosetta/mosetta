@@ -121,6 +121,8 @@ export function createContentSchemas(z: typeof Z) {
   });
 
   const meta = z.object({
+    scopeId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/),
+    accessVersion: z.number().int().positive(),
     live: z.number().int().positive().nullable(),
     versions: z.record(z.string().regex(/^[1-9][0-9]*$/), revisionStatus),
     names: z.record(z.string().regex(/^[1-9][0-9]*$/), z.string().max(80)).optional(),

@@ -29,7 +29,7 @@ import { CALLER_TOKEN, ServerActionToken } from '@mosetta/server-action/core';
 import type { ICaller } from '@mosetta/server-action/core';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
 import type { ZodType } from 'zod';
-import { CATALOG_TOKEN, CatalogService, ContentAction, editedFormOf, endpointIssues, pageReferences, Publisher, PUBLISHER_TOKEN, referenceIssues, storedFormOf } from './contentBase';
+import { CATALOG_TOKEN, CatalogService, CONTENT_EDIT, CONTENT_PUBLISH, ContentAction, editedFormOf, endpointIssues, pageReferences, Publisher, PUBLISHER_TOKEN, referenceIssues, storedFormOf } from './contentBase';
 import { homeFrameOf, PAGE_PRESET, startedPage } from './pagePreset';
 import { SiteMemory } from '../memory/memoryLogic';
 import { setSiteIconToken } from './contentCommon';
@@ -142,7 +142,7 @@ const listToken = token<TKindArg, unknown>('toolListPages');
 })
 class ToolListPages extends ContentAction<TKindArg, { pages: unknown[] }> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -155,7 +155,7 @@ class ToolListPages extends ContentAction<TKindArg, { pages: unknown[] }> {
       kind === 'pages' ? this.content.livePatterns().catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>()),
     ]);
     return {
-      pages: entities.map((entity) => ({
+      pages: entities.filter((entity) => this.readable(entity.meta)).map((entity) => ({
         name: entity.name,
         ...(kind === 'pages' ? { route: live.get(entity.name) ?? entity.drafts[0]?.pattern ?? null } : {}),
         live: entity.meta.live,
@@ -178,7 +178,7 @@ const readToken = token<TReadArgs, unknown>('toolReadPage');
 })
 class ToolReadPage extends ContentAction<TReadArgs, TArgs> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -210,7 +210,7 @@ const nodeToken = token<TNodeArgs, unknown>('toolReadNode');
 })
 class ToolReadNode extends ContentAction<TNodeArgs, TArgs> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -238,8 +238,8 @@ const blocksToken = token<{}, unknown>('toolListBlocks');
   readOnly: true,
 })
 class ToolListBlocks extends ContentAction<{}, TArgs> {
-  constructor(@DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService) {
-    super();
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository, @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService) {
+    super(accessContent);
   }
 
   protected inputSchema(builder: ICreateSchema['builder']) {
@@ -270,8 +270,8 @@ const describeToken = token<{ reference: string }, unknown>('toolDescribeBlock')
   readOnly: true,
 })
 class ToolDescribeBlock extends ContentAction<{ reference: string }, TArgs> {
-  constructor(@DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService) {
-    super();
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository, @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService) {
+    super(accessContent);
   }
 
   protected inputSchema(builder: ICreateSchema['builder']) {
@@ -338,11 +338,15 @@ const createDraftToken = token<TCreateDraftArgs, unknown>('toolCreateDraft');
   tool: { name: 'create_draft' },
 })
 class ToolCreateDraft extends ContentAction<TCreateDraftArgs, TArgs> {
+  protected override readonly requireRead = true;
+
+  protected override readonly permission = CONTENT_EDIT;
+
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(REQUEST_TOKEN) private readonly request: Request,
   ) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -380,12 +384,16 @@ const EDIT_WORDS = [
 
 @DiServerAction(editToken, { description: EDIT_WORDS, tool: { name: 'edit_draft' } })
 class ToolEditDraft extends ContentAction<TEditArgs, TArgs> {
+  protected override readonly requireRead = true;
+
+  protected override readonly permission = CONTENT_EDIT;
+
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
     @DiInject(REQUEST_TOKEN) private readonly request: Request,
   ) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -409,7 +417,7 @@ class ToolEditDraft extends ContentAction<TEditArgs, TArgs> {
   }
 }
 
-type TCreatePageArgs = { name: string; route: string; title?: string; description?: string; blocks?: IBlueprintNodeDoc[]; root?: string };
+type TCreatePageArgs = { scopeId: string; name: string; route: string; title?: string; description?: string; blocks?: IBlueprintNodeDoc[]; root?: string };
 
 const createPageToken = token<TCreatePageArgs, unknown>('toolCreatePage');
 
@@ -418,6 +426,10 @@ const createPageToken = token<TCreatePageArgs, unknown>('toolCreatePage');
   tool: { name: 'create_page' },
 })
 class ToolCreatePage extends ContentAction<TCreatePageArgs, TArgs> {
+  protected override readonly targetScope = true;
+
+  protected override readonly permission = CONTENT_EDIT;
+
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
@@ -426,11 +438,12 @@ class ToolCreatePage extends ContentAction<TCreatePageArgs, TArgs> {
     @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport,
     @DiInject(CALLER_TOKEN) private readonly caller: ICaller | null,
   ) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
     return builder.object({
+      scopeId: builder.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/).describe('the target resource scope ID; use common when no other scope is selected'),
       name: s.entityName.describe('the page\'s name: lowerCamel letters and digits, never shown to visitors'),
       route: builder.string().regex(/^\//).max(200).describe('where it is: /about, /blog/{slug}'),
       title: builder.string().max(300).optional().describe('the title in the browser\'s tab and in search'),
@@ -458,7 +471,7 @@ class ToolCreatePage extends ContentAction<TCreatePageArgs, TArgs> {
     return frame.length ? frame : null;
   }
 
-  protected async run({ name, route, title, description, blocks = [], root }: TCreatePageArgs) {
+  protected async run({ scopeId, name, route, title, description, blocks = [], root }: TCreatePageArgs) {
     const start = await this.startOf();
     const placed = start ? startedPage(start, blocks) : null;
     const page: IPageDoc = {
@@ -469,7 +482,7 @@ class ToolCreatePage extends ContentAction<TCreatePageArgs, TArgs> {
       ...(title || description ? { meta: { ...(title ? { title } : {}), ...(description ? { description } : {}) } } : {}),
       children: placed?.started ? placed.children : blocks,
     };
-    const draftId = await this.content.create('pages', name, page);
+    const draftId = await this.content.create('pages', name, page, scopeId);
     await journaled(this.db, this.transport, this.caller, 'create_page', `made the page ${route} (a draft)`);
     return { name, draftId, seq: 1, ...await previewOf(this.request, 'pages', name, draftId, page.pattern), outline: outlineOf(page), ...await newSettingsIssues(this.catalog, null, page) };
   }
@@ -484,13 +497,15 @@ const publishToken = token<TPublishArgs, unknown>('toolPublishPage');
   tool: { name: 'publish_page' },
 })
 class ToolPublishPage extends ContentAction<TPublishArgs, TArgs> {
+  protected override readonly permission = CONTENT_PUBLISH;
+
   constructor(
-    @DiInject(PUBLISHER_TOKEN) private readonly publisher: Publisher,
+    @DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository, @DiInject(PUBLISHER_TOKEN) private readonly publisher: Publisher,
     @DiInject(DATABASE_TOKEN) private readonly db: IDatabase,
     @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport,
     @DiInject(CALLER_TOKEN) private readonly caller: ICaller | null,
   ) {
-    super();
+    super(accessContent);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -518,8 +533,10 @@ const discardToken = token<TDiscardArgs, unknown>('toolDiscardDraft');
   tool: { name: 'discard_draft' },
 })
 class ToolDiscardDraft extends ContentAction<TDiscardArgs, TArgs> {
+  protected override readonly permission = CONTENT_EDIT;
+
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -545,12 +562,16 @@ const saveToken = token<TSaveArgs, unknown>('toolSaveDraft');
   tool: { name: 'save_draft' },
 })
 class ToolSaveDraft extends ContentAction<TSaveArgs, TArgs> {
+  protected override readonly requireRead = true;
+
+  protected override readonly permission = CONTENT_EDIT;
+
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
     @DiInject(REQUEST_TOKEN) private readonly request: Request,
   ) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -590,7 +611,7 @@ class ToolSaveDraft extends ContentAction<TSaveArgs, TArgs> {
   }
 }
 
-type TPrefabArgs = { name: string; children: TArgs[]; fields?: TArgs[] };
+type TPrefabArgs = { scopeId: string; name: string; children: TArgs[]; fields?: TArgs[] };
 
 const prefabToken = token<TPrefabArgs, unknown>('toolCreatePrefab');
 
@@ -599,6 +620,10 @@ const prefabToken = token<TPrefabArgs, unknown>('toolCreatePrefab');
   tool: { name: 'create_prefab' },
 })
 class ToolCreatePrefab extends ContentAction<TPrefabArgs, TArgs> {
+  protected override readonly targetScope = true;
+
+  protected override readonly permission = CONTENT_EDIT;
+
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
@@ -607,18 +632,19 @@ class ToolCreatePrefab extends ContentAction<TPrefabArgs, TArgs> {
     @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport,
     @DiInject(CALLER_TOKEN) private readonly caller: ICaller | null,
   ) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
     return builder.object({
+      scopeId: builder.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/).describe('the target resource scope ID; use common when no other scope is selected'),
       name: s.entityName.describe('the prefab\'s name: lowerCamel letters and digits, unique among the site\'s prefabs'),
       children: builder.array(builder.record(builder.string(), builder.unknown())).max(200).describe('the prefab\'s blocks: [{reference, id?, settings?, slot?, children?}]; give ids to the blocks its open fields name'),
       fields: builder.array(builder.record(builder.string(), builder.unknown())).max(50).optional().describe('its open fields: [{node: a block\'s id in the prefab, setting: one of its settings, label?}] (none: every placement is the same)'),
     }) as unknown as ZodType<TPrefabArgs>;
   }
 
-  protected async run({ name, children, fields }: TPrefabArgs) {
+  protected async run({ scopeId, name, children, fields }: TPrefabArgs) {
     const holder: IPageDoc = { id: name, reference: await pageRootOf(this.content, this.catalog), pattern: PREFAB_CANVAS_PATTERN, children: [] };
     const tree: IPageDoc = { ...holder, children: newBlocks(children, holder, 'children') };
     // placed one level deep: a prefab inside a prefab would never be expanded (the page preset is
@@ -627,7 +653,7 @@ class ToolCreatePrefab extends ContentAction<TPrefabArgs, TArgs> {
     if (nested) throw new PageEditError(`children: ${nested.id} is a prefab — a prefab holds no other prefab; put its blocks in, or place both on the page`);
     const open = fields === undefined ? [] : fieldsOf(fields, tree, 'fields');
     const prefab: IPageDoc = open.length ? { ...tree, fields: open } : tree;
-    const draftId = await this.content.create('prefabs', name, storedFormOf('prefabs', prefab), 'unit');
+    const draftId = await this.content.create('prefabs', name, storedFormOf('prefabs', prefab), scopeId, 'unit');
     const namespace = projectNamespaceOf(await this.transport.read(CONFIG_PATH).catch(() => null));
     const reference = namespace ? prefabReference(namespace, name) : null;
     await journaled(this.db, this.transport, this.caller, 'create_prefab', `made the prefab ${name} (a draft)`);
@@ -663,7 +689,7 @@ class ToolSharePreview extends ContentAction<TShareArgs, TArgs> {
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(REQUEST_TOKEN) private readonly request: Request,
   ) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -688,7 +714,7 @@ class ToolSharePreview extends ContentAction<TShareArgs, TArgs> {
   }
 }
 
-type TPlaceArgs = { name: string; type: string; size: number };
+type TPlaceArgs = { scopeId: string; name: string; type: string; size: number };
 
 const placeToken = token<TPlaceArgs, unknown>('toolMediaUploadUrl');
 
@@ -697,12 +723,17 @@ const placeToken = token<TPlaceArgs, unknown>('toolMediaUploadUrl');
   tool: { name: 'media_upload_url' },
 })
 class ToolMediaUploadUrl extends ContentAction<TPlaceArgs, TArgs> {
-  constructor(@DiInject(REQUEST_TOKEN) private readonly request: Request) {
-    super();
+  protected override readonly targetScope = true;
+
+  protected override readonly permission = CONTENT_EDIT;
+
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository, @DiInject(REQUEST_TOKEN) private readonly request: Request) {
+    super(accessContent);
   }
 
   protected inputSchema(builder: ICreateSchema['builder']) {
     return builder.object({
+      scopeId: builder.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/).describe('the target resource scope ID; use common when no other scope is selected'),
       name: builder.string().min(1).max(200).describe('the file name'),
       type: builder.string().regex(/^[a-z]+\/[a-z0-9.+-]+$/).describe('its media type, e.g. image/png'),
       size: builder.number().int().positive().describe('its size in bytes'),
@@ -716,7 +747,7 @@ class ToolMediaUploadUrl extends ContentAction<TPlaceArgs, TArgs> {
   }
 }
 
-type TCopyArgs = { source: string; name?: string };
+type TCopyArgs = { scopeId: string; source: string; name?: string };
 
 const copyToken = token<TCopyArgs, unknown>('toolUploadMediaFromUrl');
 
@@ -753,18 +784,23 @@ async function bytesUpTo(res: Response, max: number): Promise<ArrayBuffer> {
   tool: { name: 'upload_media_from_url' },
 })
 class ToolUploadMediaFromUrl extends ContentAction<TCopyArgs, TArgs> {
-  constructor(@DiInject(REQUEST_TOKEN) private readonly request: Request) {
-    super();
+  protected override readonly targetScope = true;
+
+  protected override readonly permission = CONTENT_EDIT;
+
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository, @DiInject(REQUEST_TOKEN) private readonly request: Request) {
+    super(accessContent);
   }
 
   protected inputSchema(builder: ICreateSchema['builder']) {
     return builder.object({
+      scopeId: builder.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/).describe('the target resource scope ID; use common when no other scope is selected'),
       source: builder.string().regex(/^https?:\/\/\S+$/).max(2048).describe('the image\'s http(s) address'),
       name: builder.string().min(1).max(200).optional().describe('the file name to keep (default: from the address)'),
     });
   }
 
-  protected async run({ source, name }: TCopyArgs) {
+  protected async run({ source, name, scopeId }: TCopyArgs) {
     const fetched = await fetch(source, { redirect: 'follow' });
     if (!fetched.ok) {
       await fetched.body?.cancel();
@@ -777,7 +813,7 @@ class ToolUploadMediaFromUrl extends ContentAction<TCopyArgs, TArgs> {
     const bytes = await bytesUpTo(fetched, COPIED_MEDIA_MAX);
     const type = (fetched.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
     const kept = name ?? (decodeURIComponent(new URL(source).pathname.split('/').pop() || '') || 'image');
-    const { ok, status, said } = await hostDoor(this.request, MEDIA_UPLOAD_PATH, { name: kept.slice(0, 200), type, size: bytes.byteLength });
+    const { ok, status, said } = await hostDoor(this.request, MEDIA_UPLOAD_PATH, { scopeId, name: kept.slice(0, 200), type, size: bytes.byteLength });
     const place = said as { upload?: { method?: string; url?: string; headers?: Record<string, string> }; url?: string } | null;
     if (!ok || !place?.upload?.url || typeof place.url !== 'string') throw new ContentError('MEDIA', `no place for the file: ${doorRefusal(status, said)}`);
     const put = await fetch(place.upload.url, { method: place.upload.method ?? 'PUT', headers: place.upload.headers ?? {}, body: bytes });
@@ -794,13 +830,17 @@ class ToolUploadMediaFromUrl extends ContentAction<TCopyArgs, TArgs> {
   tool: { name: 'set_site_icon' },
 })
 class ToolSetSiteIcon extends ContentAction<ISiteIconAsk, { icon: string | null }> {
+  protected override readonly fixedScope = 'common';
+
+  protected override readonly permission = CONTENT_EDIT;
+
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport,
     @DiInject(DATABASE_TOKEN) private readonly db: IDatabase,
     @DiInject(CALLER_TOKEN) private readonly caller: ICaller | null,
   ) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder']) {

@@ -1,3 +1,4 @@
+import { ProjectAccess } from '@mosetta/server-action/access';
 import { FactoryGate } from './FactoryGate';
 import { contentObject, handleContent, listContentKeys } from './devContent';
 import type { IContentEnv } from './devContent';
@@ -91,7 +92,7 @@ const ctypeOf = (key: string) => CTYPES[key.slice(key.lastIndexOf('.') + 1).toLo
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
 
 /** who calls on dev: the developer at the machine, an editor of the project (as the platform says it) */
-const DEV_CALLER = JSON.stringify({ id: 'developer', via: 'dev', login: 'developer', may: [{ permission: '*' }] });
+const DEV_CALLER = JSON.stringify({ id: 'developer', via: 'dev', login: 'developer', may: [{ projectId: 'dev', permission: '*', scopeId: '*' }] });
 
 interface IFetcher {
   fetch(input: string | Request, init?: RequestInit): Promise<Response>;
@@ -560,7 +561,7 @@ export default {
       // the hosts' words about services: no browser says them
       headers.delete(SERVICE_CALL_HEADER);
       headers.delete(BLOCK_GIVEN_HEADER);
-      request = new Request(request, { headers });
+      request = ProjectAccess.withContext(new Request(request, { headers }), { projectId: 'dev', scopeIds: ['common'] });
     }
     if (!worker) {
       worker = env.FILES

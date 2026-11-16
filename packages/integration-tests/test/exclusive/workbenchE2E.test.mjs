@@ -153,7 +153,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     fs.mkdirSync(path.join(contentRoot, 'pages', 'sandbox', 'versions'), { recursive: true });
     fs.writeFileSync(
       path.join(contentRoot, 'pages', 'sandbox', 'page.json'),
-      JSON.stringify({ live: 1, versions: { 1: 'published' } }),
+      JSON.stringify({ scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' } }),
     );
     fs.writeFileSync(path.join(contentRoot, 'pages', 'sandbox', 'versions', '1.json'), JSON.stringify({
       id: 'sandbox',
@@ -179,7 +179,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     fs.mkdirSync(path.join(contentRoot, 'pages', 'meta', 'versions'), { recursive: true });
     fs.writeFileSync(
       path.join(contentRoot, 'pages', 'meta', 'page.json'),
-      JSON.stringify({ live: 1, versions: { 1: 'published' } }),
+      JSON.stringify({ scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' } }),
     );
     fs.writeFileSync(path.join(contentRoot, 'pages', 'meta', 'versions', '1.json'), JSON.stringify({
       id: 'meta',
@@ -1496,7 +1496,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(dialog(), 'the dialog left with the publish').toBeNull();
     expect(q('[data-page="sandbox"] [data-rev="2"] [data-test-id="pages-revision-name"]')?.textContent, 'the revision goes by its name').toBe('Autumn launch');
     const meta = JSON.parse(fs.readFileSync(path.join(contentRoot, 'pages', 'sandbox', 'page.json'), 'utf8'));
-    expect(meta, 'live flipped on disk, the name with it').toEqual({ live: 2, versions: { 1: 'archived', 2: 'published' }, names: { 2: 'Autumn launch' } });
+    expect(meta, 'live flipped on disk, the name with it').toEqual({ scopeId: 'common', accessVersion: 1, live: 2, versions: { 1: 'archived', 2: 'published' }, names: { 2: 'Autumn launch' } });
     expect(fs.existsSync(draftFile), 'the draft became a version — its file is gone').toBe(false);
     // the canvas that held the draft now shows the revision it became — read-only, so no
     // autosave can bring the published draft back: the revision's row leads back to the editor,

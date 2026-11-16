@@ -500,6 +500,9 @@ importers:
       '@mosetta/content':
         specifier: workspace:*
         version: link:../content
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
       '@mosetta/server':
         specifier: workspace:*
         version: link:../server
@@ -856,6 +859,9 @@ importers:
 
   packages/tenancy:
     dependencies:
+      '@mosetta/content':
+        specifier: workspace:*
+        version: link:../content
       '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action

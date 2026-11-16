@@ -1,3 +1,4 @@
+import { personalMemoryAccess } from './personalAccess';
 // A SITE'S MEMORY as the editor's own server code (ADR-0088): its notes and each person's
 // conversations in the site's content, what it links from outside and its journal in its own
 // database. Every action is an editor's of the site — the workbench's, the assistant's as the person,
@@ -12,7 +13,7 @@ import {
 } from '@mosetta/server-action/server';
 import { CALLER_TOKEN } from '@mosetta/server-action/core';
 import type { ICaller } from '@mosetta/server-action/core';
-import { can } from '@mosetta/server-action/access';
+import { ProjectAccess } from '@mosetta/server-action/access';
 import type { IDatabase, IServerActionAccess, IServerActionPayload } from '@mosetta/server-action/server';
 import { CONTENT_TRANSPORT_TOKEN, DevContentTransport } from '@mosetta/content';
 import type { IContentTransport } from '@mosetta/content';
@@ -31,11 +32,11 @@ import type {
 
 /** somebody who may edit the site's content, as the host vouches for them — the site's memory is theirs to read and write */
 const editorOf = (caller: ICaller | null): IPersonRef | null => (
-  can(caller, 'content.edit') && typeof caller?.id === 'string' && caller.id && typeof caller.via === 'string' && typeof caller.login === 'string' && caller.login
+  typeof caller?.id === 'string' && caller.id && typeof caller.via === 'string' && typeof caller.login === 'string' && caller.login
     ? { id: caller.id, via: caller.via, login: caller.login }
     : null);
 
-const editorsOnly = ({ caller }: { readonly caller: ICaller | null }): boolean => editorOf(caller) !== null;
+const editorsOnly = ({ caller, request }: { readonly caller: ICaller | null; readonly request: Request }, permission = 'content.read'): boolean => editorOf(caller) !== null && (ProjectAccess.of(request)?.can(caller, permission, 'common') ?? false);
 
 /** who asks, for sure — every action here was authorized for an editor */
 const asked = (caller: ICaller | null): IPersonRef => {
@@ -91,7 +92,7 @@ class WriteNotesAction extends ServerAction<{ text: string; rev: number; byAssis
   }
 
   authorize(access: IServerActionAccess<{ text: string; rev: number; byAssistant?: boolean }>) {
-    return editorsOnly(access);
+    return editorsOnly(access, 'content.edit');
   }
 
   createSchema({ builder }: ICreateSchema) {
@@ -117,7 +118,7 @@ class ToolEditNotesAction extends ServerAction<INotesEdit, TNotesEdited> {
   }
 
   authorize(access: IServerActionAccess<INotesEdit>) {
-    return editorsOnly(access);
+    return editorsOnly(access, 'content.edit');
   }
 
   createSchema({ builder }: ICreateSchema) {
@@ -157,7 +158,7 @@ class ListConversationsAction extends ServerAction<{}, { conversations: readonly
   }
 
   authorize(access: IServerActionAccess<{}>) {
-    return editorsOnly(access);
+    return personalMemoryAccess(access);
   }
 
   createSchema({ builder }: ICreateSchema) {
@@ -179,7 +180,7 @@ class ReadConversationAction extends ServerAction<{ id: string }, { conversation
   }
 
   authorize(access: IServerActionAccess<{ id: string }>) {
-    return editorsOnly(access);
+    return personalMemoryAccess(access);
   }
 
   createSchema({ builder }: ICreateSchema) {
@@ -201,7 +202,7 @@ class KeepConversationAction extends ServerAction<{ id: string; title: string; s
   }
 
   authorize(access: IServerActionAccess<{ id: string; title: string; state: IConversationState }>) {
-    return editorsOnly(access);
+    return personalMemoryAccess(access);
   }
 
   createSchema({ builder }: ICreateSchema) {
@@ -228,7 +229,7 @@ class RemoveConversationAction extends ServerAction<{ id: string }, { conversati
   }
 
   authorize(access: IServerActionAccess<{ id: string }>) {
-    return editorsOnly(access);
+    return personalMemoryAccess(access);
   }
 
   createSchema({ builder }: ICreateSchema) {
@@ -280,7 +281,7 @@ class LinkResourceAction extends ServerAction<TResourceLink, TResourcesChange> {
   }
 
   authorize(access: IServerActionAccess<TResourceLink>) {
-    return editorsOnly(access);
+    return editorsOnly(access, 'content.edit');
   }
 
   createSchema({ builder }: ICreateSchema) {
@@ -303,7 +304,7 @@ class UnlinkResourceAction extends ServerAction<{ id: string }, TResourcesChange
   }
 
   authorize(access: IServerActionAccess<{ id: string }>) {
-    return editorsOnly(access);
+    return editorsOnly(access, 'content.edit');
   }
 
   createSchema({ builder }: ICreateSchema) {
@@ -352,7 +353,7 @@ class AddJournalAction extends ServerAction<{ source: IJournalEntry['source']; a
   }
 
   authorize(access: IServerActionAccess<{ source: IJournalEntry['source']; action: string; summary: string }>) {
-    return editorsOnly(access);
+    return editorsOnly(access, 'content.edit');
   }
 
   createSchema({ builder }: ICreateSchema) {
@@ -376,7 +377,7 @@ class TakeTaskAction extends ServerAction<{}, { task: IWaitingTask | null }> {
 
   authorize(access: IServerActionAccess<{}>) {
     // the person's own, in their own workbench: never a service's for them
-    return editorsOnly(access) && access.caller?.service === undefined;
+    return personalMemoryAccess(access);
   }
 
   createSchema({ builder }: ICreateSchema) {

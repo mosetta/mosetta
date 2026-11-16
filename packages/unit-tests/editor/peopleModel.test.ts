@@ -1,41 +1,30 @@
-// The People card's words (workbenchHome/peopleModel): the host's answer read as the list, a role
-// held and a role's holdings said in a line, and what the card asks the host to do.
 import { describe, expect, it } from 'vitest';
-import { grantOf, heldRoleLabel, placeTyped, roleSummary, sitePeopleOf } from '../../editor/tiles/workbenchHome/peopleModel';
+import { heldRoleLabel, roleSummary, sitePeopleOf } from '../../editor/tiles/workbenchHome/peopleModel';
 
-describe('the site\'s people, as the card reads and asks them', () => {
-  it('the host\'s answer is read as the list; anything else is none', () => {
-    const list = sitePeopleOf({
-      people: [{ id: 'u_ann', via: 'github', login: 'ann', grants: [{ role: 'owner' }, { role: 'editor', where: 'pages/blog/*' }, { role: 7 }] }, { login: 'no id' }],
-      roles: [{ name: 'owner', permissions: ['*'], includes: [], builtIn: true }, { name: 'odd', permissions: 'all' }],
-      permissions: [{ name: 'content.edit', title: 'Edit content', about: 'drafts' }, { name: 'x' }],
-      manage: true,
-    });
-    expect(list).toEqual({
-      people: [{ id: 'u_ann', via: 'github', login: 'ann', grants: [{ role: 'owner' }, { role: 'editor', where: 'pages/blog/*' }] }],
-      roles: [{ name: 'owner', permissions: ['*'], includes: [], builtIn: true }],
-      permissions: [{ name: 'content.edit', title: 'Edit content', about: 'drafts' }],
-      manage: true,
-    });
+const body = {
+  projectId: 'project', revision: 3,
+  people: [{ id: 'alice', via: 'oidc', login: 'Alice', grants: [{ roleId: 'owner' }] }],
+  roles: [{ projectId: 'project', id: 'owner', title: 'Owner', allowances: [{ permission: '*', scopeId: '*' }], includes: [], protected: true }],
+  scopes: [{ id: 'common', title: 'Common' }, { id: 'blog', title: 'Blog' }],
+  permissions: [{ name: 'content.read', title: 'Read', about: 'Read content', target: 'resource' }],
+  manage: true, assign: true,
+};
+
+describe('People wire model', () => {
+  it('requires the new revisioned whole-role contract', () => {
+    expect(sitePeopleOf(body)).toEqual(body);
+    expect(sitePeopleOf({ people: [], roles: [] })).toBeNull();
     expect(sitePeopleOf({ error: { code: 'FORBIDDEN' } })).toBeNull();
-    expect(sitePeopleOf(null)).toBeNull();
-    expect(sitePeopleOf({ people: [], roles: [] })).toMatchObject({ manage: false, permissions: [] });
+    expect(sitePeopleOf({ ...body, people: [{ ...body.people[0], grants: [{ roleId: 'owner', where: 'pages/*' }] }] })).toBeNull();
+    expect(sitePeopleOf({ ...body, roles: [{ ...body.roles[0], projectId: 'foreign' }] })).toBeNull();
   });
 
-  it('a role held and what a role holds are said in a line', () => {
-    expect(heldRoleLabel({ role: 'editor' })).toBe('editor');
-    expect(heldRoleLabel({ role: 'editor', where: 'pages/blog/*' })).toBe('editor · pages/blog/*');
-    expect(roleSummary({ name: 'owner', permissions: ['*'], includes: [], builtIn: true })).toBe('everything');
-    expect(roleSummary({ name: 'blog-editor', permissions: ['assistant.use'], includes: ['editor', 'publisher'], builtIn: false })).toBe('all of editor, all of publisher, assistant.use');
-    expect(roleSummary({ name: 'empty', permissions: [], includes: [], builtIn: false })).toBe('nothing yet');
-  });
-
-  it('a role is asked for somebody by their login at the asker\'s sign-in, for the whole site or the part typed', () => {
-    expect(grantOf(' @Dan ', 'github', 'editor', '')).toEqual({ do: 'grant', person: { via: 'github', login: 'Dan' }, role: 'editor' });
-    expect(grantOf('dan', 'github', 'publisher', ' /pages/blog/* ')).toEqual({ do: 'grant', person: { via: 'github', login: 'dan' }, role: 'publisher', where: 'pages/blog/*' });
-    expect(grantOf('', 'github', 'editor', ''), 'nobody named').toBeNull();
-    expect(grantOf('dan', 'github', '', '')).toBeNull();
-    expect(placeTyped('*')).toBeUndefined();
-    expect(placeTyped('pages/home/')).toBe('pages/home');
+  it('shows stable references using the current role and scope titles', () => {
+    const list = sitePeopleOf(body)!;
+    expect(heldRoleLabel({ roleId: 'owner' }, list.roles)).toBe('Owner');
+    expect(heldRoleLabel({ roleId: 'absent' }, list.roles)).toBe('absent');
+    expect(roleSummary(list.roles[0], list.scopes, list.roles)).toBe('everything · all scopes');
+    expect(roleSummary({ projectId: 'project', id: 'reviewer', title: 'Reviewer', includes: ['owner'], allowances: [{ permission: 'content.read', scopeId: 'blog' }], protected: false }, list.scopes, list.roles))
+      .toBe('all of Owner, content.read · Blog');
   });
 });

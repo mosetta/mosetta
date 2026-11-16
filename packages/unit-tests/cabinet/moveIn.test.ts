@@ -65,7 +65,7 @@ describe('moving a site in, as the cabinet\'s own code', () => {
     });
     expect(objects.has(`${prefix}onboarding.json`), 'nothing else waits there').toBe(false);
     expect(JSON.parse(objects.get(`${prefix}notes.json`)!), 'its first notes').toMatchObject({ rev: 1, by: 'Octocat', text: expect.stringContaining('Moved in from https://acme.com/') as string });
-    expect(objects.get(`${prefix}pages/home/page.json`), 'the template\'s content copied in').toBe('{"live":1}');
+    expect(JSON.parse(objects.get(`${prefix}pages/home/page.json`)!), 'new resources belong to the new project Common').toEqual({ live: 1, scopeId: 'common', accessVersion: 1 });
     expect(await moveIn(world, owner, 'acme', { from: 'acme.com' }), 'the address is taken').toMatchObject({ ok: false, code: 'SUBDOMAIN_TAKEN' });
   });
 

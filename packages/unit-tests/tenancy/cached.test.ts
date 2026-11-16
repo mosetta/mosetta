@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { CachedRegistry, MemoryRegistry } from '../../tenancy/src/tenancy';
 import type { IProjectRegistry } from '../../tenancy/src/tenancy';
+import { assignRole } from './roleSetup';
 import { steppingClock } from './registryContract';
 
 function counting(inner: IProjectRegistry) {
@@ -88,7 +89,7 @@ describe('CachedRegistry', () => {
     t = 9_000;
     await cached.members(id);
     expect(asked, 'requests together and within the TTL ask once').toBe(1);
-    await cached.grant(id, await cached.personAt('github', 'bob'), 'editor');
+    await assignRole(cached, id, await cached.personAt('github', 'bob'));
     expect((await cached.members(id)).map((m) => m.user.login).sort()).toEqual(['alice', 'bob']);
     t = 30_000;
     await cached.members(id);

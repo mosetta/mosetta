@@ -48,22 +48,12 @@ const disconnected = (id: string, disabled: readonly string[]): boolean => {
   return namespace !== undefined && disabled.includes(namespace);
 };
 /**
- * The caller as a PAGE's render is told of it: who, without what the person may do on the site
- * (`may` — @mosetta/server-action/access). A render may run actions (data fetched on the server) and
- * its page may be kept at the edge for everybody — an editor's allowances reaching it would let an
- * action for editors write drafts' data into a page any visitor then gets. Actions called by
- * address, and the site's addresses, keep them: their answers are nobody else's.
+ * Public page renders are anonymous: their actions and HTML may enter a shared edge cache.
+ * Even a stable user ID without project allowances could open private identity-based data.
+ * Actions called directly and the site's API addresses keep their authenticated caller.
  */
-export function pageCallerWord(word: string | null): string | null {
-  if (!word) return word;
-  try {
-    const caller = JSON.parse(word) as Record<string, unknown> | null;
-    if (!caller || typeof caller !== 'object' || Array.isArray(caller) || !('may' in caller)) return word;
-    const { may: _may, ...who } = caller;
-    return JSON.stringify(who);
-  } catch {
-    return null;
-  }
+export function pageCallerWord(_word: string | null): null {
+  return null;
 }
 
 /** the runner's own parameter in an edge key — never anyone's to send */

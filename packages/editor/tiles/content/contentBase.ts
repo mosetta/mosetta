@@ -1,3 +1,5 @@
+import type { ICaller } from '@mosetta/server-action/core';
+import type { AccessPolicy } from '@mosetta/server-action/access';
 // What every action of the editor's content module stands on: the site's catalog (CatalogService),
 // the checks a page passes to go live (Publisher), and the action base — editors only, domain
 // failures as structured results. The actions themselves: content.server.ts (the editor's own) and
@@ -23,11 +25,10 @@ import {
   prefabReference,
   publishedFormOf,
 } from '@mosetta/content';
-import type { ContentKind, IContentTransport } from '@mosetta/content';
+import type { ContentKind, IContentTransport, IContentMeta } from '@mosetta/content';
 import { DiInject, ICreateSchema, IServerActionPayload, ServerAction, TILE_HOSTS_TOKEN } from '@mosetta/server-action/server';
 import type { IServerActionAccess, ITileHostBase } from '@mosetta/server-action/server';
-import { can } from '@mosetta/server-action/access';
-import { entityPath } from '@mosetta/content/paths';
+import { ProjectAccess } from '@mosetta/server-action/access';
 import { mergeTileHosts } from '@mosetta/core';
 import { DiService, SingleDiToken } from '@mosetta/di';
 import type { ZodType } from 'zod';
@@ -243,21 +244,10 @@ export class PublishValidationError extends Error {
   }
 }
 
-/** the permission to read and change the site's content as drafts — what every content action asks unless it says another */
+export const CONTENT_READ = 'content.read';
 export const CONTENT_EDIT = 'content.edit';
-/** the permission to publish, take down and delete — what changes the site as visitors see it */
 export const CONTENT_PUBLISH = 'content.publish';
-
-/**
- * The part of the site an action's input names — a page or a prefab, `pages/<name>` — or none: the
- * action is about the site as a whole (a list, the catalog). People may be given a role for a part
- * of a site, and what they ask is decided for the part it names.
- */
-export function placeOfInput(input: unknown): string | undefined {
-  const named = input as { name?: unknown; kind?: unknown } | null;
-  if (!named || typeof named.name !== 'string' || !named.name) return undefined;
-  return entityPath(named.kind === 'prefabs' ? 'prefabs' : 'pages', named.name);
-}
+export const CONTENT_DELETE = 'content.delete';
 
 // Base for every content action: for whoever may edit the content (the host vouches what a caller
 // may do); builds domain schemas from the injected zod builder and maps domain failures to structured results (the editor UI branches on `code`; transport 5xx
@@ -272,11 +262,53 @@ export abstract class ContentAction<TIn extends {}, TOut extends {}> extends Ser
     return this.inputSchema(builder, this.schemas);
   }
 
-  /** what the caller must be allowed, to be answered: editing the content — a publishing action says `CONTENT_PUBLISH` */
-  protected readonly permission: string = CONTENT_EDIT;
+  /** Read is the default; each mutation declares its own independent operation. */
+  protected readonly permission: string = CONTENT_READ;
 
-  authorize({ caller, input }: IServerActionAccess<TIn>): boolean {
-    return can(caller, this.permission, placeOfInput(input));
+  /** Creation and upload actions must name a target scope; other resources use their stored meta. */
+  protected readonly targetScope: boolean = false;
+
+  protected readonly requireRead: boolean = false;
+
+  protected readonly projectWide: boolean = false;
+
+  protected readonly fixedScope: string | null = null;
+
+  private access: { policy: AccessPolicy; caller: ICaller | null } | null = null;
+
+  constructor(private readonly scopeContent: ContentRepository) {
+    super();
+  }
+
+  protected readable(meta: IContentMeta): boolean {
+    return this.access?.policy.can(this.access.caller, CONTENT_READ, meta.scopeId) ?? false;
+  }
+
+  async authorize({ caller, input, request }: IServerActionAccess<TIn>): Promise<boolean | Response> {
+    const policy = ProjectAccess.of(request);
+    if (!policy || !caller) return false;
+    this.access = { policy, caller };
+    const asked = input as { name?: unknown; kind?: unknown; scopeId?: unknown };
+    if (this.targetScope) {
+      return typeof asked.scopeId === 'string' && policy.can(caller, this.permission, asked.scopeId);
+    }
+    if (this.projectWide) return policy.can(caller, this.permission, '*');
+    if (this.fixedScope) return policy.can(caller, this.permission, this.fixedScope);
+    if (typeof asked.name !== 'string') return this.permission === CONTENT_READ && policy.any(caller, this.permission);
+    let meta: IContentMeta | null = null;
+    try {
+      meta = await this.scopeContent.meta(asked.kind === 'prefabs' ? 'prefabs' : 'pages', asked.name);
+    } catch (error) {
+      if (!(error instanceof ContentError)) throw error;
+      // A resource missing its migrated metadata is not assigned Common on demand.
+    }
+    if (meta && policy.can(caller, this.permission, meta.scopeId) && (!this.requireRead || this.readable(meta))) return true;
+    if (this.permission === CONTENT_READ || this.requireRead) {
+      return new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: 'Resource not found' } }), {
+        status: 404, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+      });
+    }
+    return false;
   }
 
   protected abstract inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TIn>;

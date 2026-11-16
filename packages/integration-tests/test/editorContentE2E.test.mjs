@@ -102,12 +102,12 @@ describe('editor content API e2e (real workerd)', () => {
   });
 
   it('creates a page, soft-saves with warnings, strictly publishes to disk', async () => {
-    const created = await ok('createPage', { name: 'landing', page });
+    const created = await ok('createPage', { scopeId: 'common', name: 'landing', page });
     expect(typeof created.draftId, 'creation answers with the first draft id').toBe('string');
-    await domainFail('createPage', { name: 'landing', page }, 'ALREADY_EXISTS');
+    await domainFail('createPage', { scopeId: 'common', name: 'landing', page }, 'ALREADY_EXISTS');
 
     // input validation is the glue's 400 (zod) — broken reference never reaches the repository
-    const bad = await call('createPage', { name: 'other', page: { ...page, reference: 'broken' } });
+    const bad = await call('createPage', { scopeId: 'common', name: 'other', page: { ...page, reference: 'broken' } });
     expect(bad.status, 'schema-invalid doc → 400 SERVER_ACTION_VALIDATION').toBe(400);
     expect(bad.body.error.code).toBe('SERVER_ACTION_VALIDATION');
 
@@ -124,7 +124,7 @@ describe('editor content API e2e (real workerd)', () => {
     // fix the draft → publish goes through → live on disk (pure content), the draft became a version
     await ok('savePageDraft', { name: 'landing', draftId: created.draftId, page: { ...page, seq: 3 } });
     expect((await ok('publishPage', { name: 'landing', draftId: created.draftId })).live).toBe(1);
-    expect(readDisk('pages', 'landing', 'page.json')).toEqual({ live: 1, versions: { 1: 'published' } });
+    expect(readDisk('pages', 'landing', 'page.json')).toEqual({ scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' } });
     expect(readDisk('pages', 'landing', 'versions', '1.json'), 'working fields stripped').toEqual(page);
     expect(fs.existsSync(onDisk('pages', 'landing', 'drafts', `${created.draftId}.json`)), 'the published draft is gone').toBe(false);
   });
@@ -144,7 +144,7 @@ describe('editor content API e2e (real workerd)', () => {
     await ok('savePageDraft', { name: 'landing', draftId: draft.draftId, page: { ...page, pattern: '/landing-v2', seq: 2 } });
     expect((await ok('publishPage', { name: 'landing', draftId: draft.draftId })).live).toBe(2);
     const meta2 = readDisk('pages', 'landing', 'page.json');
-    expect(meta2).toEqual({ live: 2, versions: { 1: 'archived', 2: 'published' } });
+    expect(meta2).toEqual({ scopeId: 'common', accessVersion: 1, live: 2, versions: { 1: 'archived', 2: 'published' } });
     expect((await ok('loadPage', { name: 'landing' })).page.doc.pattern, 'load defaults to live').toBe('/landing-v2');
     expect((await ok('loadPage', { name: 'landing', rev: 1 })).page.doc.pattern, 'history readable').toBe('/landing');
   });
@@ -173,7 +173,7 @@ describe('editor content API e2e (real workerd)', () => {
 
   it('rejects a live route-pattern conflict on publish', async () => {
     // pattern uniqueness among OTHER live pages is a strict publish rule
-    cloneDraftId = (await ok('createPage', { name: 'clone', page: { ...page, id: 'clone', pattern: '/landing-v2' } })).draftId;
+    cloneDraftId = (await ok('createPage', { scopeId: 'common', name: 'clone', page: { ...page, id: 'clone', pattern: '/landing-v2' } })).draftId;
     const conflict = await domainFail('publishPage', { name: 'clone', draftId: cloneDraftId }, 'PUBLISH_VALIDATION');
     expect(conflict.issues.some((i) => i.includes('/landing-v2') && i.includes('landing'))).toBe(true);
   });
@@ -181,7 +181,7 @@ describe('editor content API e2e (real workerd)', () => {
   it('a draft may hold settings a block does not take; publishing refuses them, naming each', async () => {
     const HEADING = '_ns_mosetta-ui_t_component_n_heading_v_0_0_6';
     const probe = (settings) => ({ id: 'settingsProbe', reference: APP_REF, pattern: '/settings-probe', children: [{ id: 'h1', reference: HEADING, settings, children: [] }] });
-    const { draftId } = await ok('createPage', { name: 'settingsProbe', page: probe({ text: 'Hi', level: 7, badge: 'new' }) });
+    const { draftId } = await ok('createPage', { scopeId: 'common', name: 'settingsProbe', page: probe({ text: 'Hi', level: 7, badge: 'new' }) });
     const refused = await domainFail('publishPage', { name: 'settingsProbe', draftId }, 'PUBLISH_VALIDATION');
     expect(refused.issues).toEqual(expect.arrayContaining([
       'h1 (mosetta-ui/heading) › level: must be one of 1, 2, 3, 4, not 7',
@@ -195,7 +195,7 @@ describe('editor content API e2e (real workerd)', () => {
 
   it('a draft may take blocks from palette drafts; publishing refuses it until it gives them back', async () => {
     const fromDrafts = (extra) => ({ ...page, id: 'fromDrafts', pattern: '/from-drafts', ...extra });
-    const { draftId } = await ok('createPage', { name: 'fromDrafts', page: fromDrafts({ previewOverride: 'mosetta-ui.heading:2' }) });
+    const { draftId } = await ok('createPage', { scopeId: 'common', name: 'fromDrafts', page: fromDrafts({ previewOverride: 'mosetta-ui.heading:2' }) });
     expect(readDisk('pages', 'fromDrafts', 'drafts', `${draftId}.json`).previewOverride, 'the schema keeps the rules').toBe('mosetta-ui.heading:2');
     const refused = await domainFail('publishPage', { name: 'fromDrafts', draftId }, 'PUBLISH_VALIDATION');
     expect(refused.issues.join(' ')).toContain('blocks from drafts (mosetta-ui.heading:2)');
@@ -217,14 +217,14 @@ describe('editor content API e2e (real workerd)', () => {
   it('runs the prefab lifecycle through the same actions: edited as a page, stored as a prefab', async () => {
     // the editor edits a prefab in a page's shape (its root as the page's root); the store keeps a prefab
     const asPage = { id: 'p1', reference: CMP_REF, pattern: '/', children: [], fields: [{ node: 'p1', setting: 'text', label: 'Text' }] };
-    const prefabDraftId = (await ok('createPage', { name: 'promo', page: asPage, kind: 'prefabs' })).draftId;
+    const prefabDraftId = (await ok('createPage', { scopeId: 'common', name: 'promo', page: asPage, kind: 'prefabs' })).draftId;
     const draftOnDisk = readDisk('prefabs', 'promo', 'drafts', `${prefabDraftId}.json`);
     expect(draftOnDisk.root, 'stored as a prefab: the root, no route').toEqual({ id: 'p1', reference: CMP_REF, children: [] });
     expect(draftOnDisk.fields).toEqual(asPage.fields);
     expect((await ok('publishPage', { name: 'promo', draftId: prefabDraftId, kind: 'prefabs' })).live).toBe(1);
     expect(readDisk('prefabs', 'promo', 'versions', '1.json'), 'the published prefab is pure content')
       .toEqual({ root: { id: 'p1', reference: CMP_REF, children: [] }, fields: asPage.fields });
-    expect(readDisk('prefabs', 'promo', 'prefab.json')).toEqual({ live: 1, versions: { 1: 'published' }, type: 'unit' });
+    expect(readDisk('prefabs', 'promo', 'prefab.json')).toEqual({ scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' }, type: 'unit' });
     const loaded = await ok('loadPage', { name: 'promo', kind: 'prefabs' });
     expect(loaded.page.doc, 'loaded back in a page\'s shape').toEqual(asPage);
     const prefabs = await ok('listPages', { kind: 'prefabs' });
@@ -241,12 +241,12 @@ describe('editor content API e2e (real workerd)', () => {
 
   it('a page places the project\'s prefab only once it is published; the trees name the published ones', async () => {
     // the project's namespace is what its content config names (the fixture's: editorapp)
-    const draftOnly = (await ok('createPage', { name: 'banner', page: { id: 'b', reference: CMP_REF, pattern: '/', children: [] }, kind: 'prefabs' })).draftId;
+    const draftOnly = (await ok('createPage', { scopeId: 'common', name: 'banner', page: { id: 'b', reference: CMP_REF, pattern: '/', children: [] }, kind: 'prefabs' })).draftId;
     const placing = { id: 'withBanner', reference: CMP_REF, pattern: '/with-banner', children: [
       { id: 'n1', reference: '_ns_editorapp_t_prefab_n_banner_v_live', children: [] },
       { id: 'n2', reference: '_ns_other_t_prefab_n_elsewhere_v_live', children: [] },
     ] };
-    const pageDraft = (await ok('createPage', { name: 'withBanner', page: placing })).draftId;
+    const pageDraft = (await ok('createPage', { scopeId: 'common', name: 'withBanner', page: placing })).draftId;
     const refused = await domainFail('publishPage', { name: 'withBanner', draftId: pageDraft }, 'PUBLISH_VALIDATION');
     expect(refused.issues, 'the project\'s own prefab must be live; a library\'s is its own business')
       .toEqual(['the prefab banner is not published']);
@@ -264,25 +264,25 @@ describe('editor content API e2e (real workerd)', () => {
     const FRAME = '_ns_editorapp_t_prefab_n_banner_v_live';
     const own = [{ id: 'hello', reference: CMP_REF, children: [] }];
     const make = async (name, preset = true) => {
-      const { draftId, started } = await ok('createPage', { name, page: { id: name, reference: APP_REF, pattern: `/${name}`, children: own }, preset });
+      const { draftId, started } = await ok('createPage', { scopeId: 'common', name, page: { id: name, reference: APP_REF, pattern: `/${name}`, children: own }, preset });
       return { started, children: readDisk('pages', name, 'drafts', `${draftId}.json`).children };
     };
     expect(await make('plainOne'), 'nothing to start from: as given').toEqual({ started: undefined, children: own });
 
     const home = { id: 'home', reference: APP_REF, pattern: '/', children: [{ id: 'site', reference: FRAME, children: [{ id: 'welcome', reference: CMP_REF, children: [] }] }] };
-    await ok('publishPage', { name: 'home', draftId: (await ok('createPage', { name: 'home', page: home })).draftId });
+    await ok('publishPage', { name: 'home', draftId: (await ok('createPage', { scopeId: 'common', name: 'home', page: home })).draftId });
     expect(await make('fromHome'), 'the home page\'s frame, without its own blocks').toEqual({ started: 'home', children: [{ id: 'site', reference: FRAME, children: own }] });
 
     // the preset holds a prefab — it is never placed, only copied — and marks the page's place with an outlet
     const preset = { id: 'preset', reference: APP_REF, pattern: '/', children: [
       { id: 'site', reference: FRAME, children: [{ id: 'top', reference: CMP_REF, children: [] }, { id: 'body', reference: OUTLET, children: [] }] },
     ] };
-    const presetDraft = (await ok('createPage', { name: 'pagePreset', page: preset, kind: 'prefabs' })).draftId;
+    const presetDraft = (await ok('createPage', { scopeId: 'common', name: 'pagePreset', page: preset, kind: 'prefabs' })).draftId;
     expect((await ok('publishPage', { name: 'pagePreset', draftId: presetDraft, kind: 'prefabs' })).live).toBe(1);
     expect(await make('fromPreset')).toEqual({ started: 'pagePreset', children: [{ id: 'site', reference: FRAME, children: [{ id: 'top', reference: CMP_REF, children: [] }, ...own] }] });
     expect(await make('notAsked', false), 'not asked: as given').toEqual({ started: undefined, children: own });
     // any other prefab still holds no prefab
-    const other = (await ok('createPage', { name: 'nested', page: { ...preset, id: 'n' }, kind: 'prefabs' })).draftId;
+    const other = (await ok('createPage', { scopeId: 'common', name: 'nested', page: { ...preset, id: 'n' }, kind: 'prefabs' })).draftId;
     await domainFail('publishPage', { name: 'nested', draftId: other, kind: 'prefabs' }, 'PUBLISH_VALIDATION');
   });
 });

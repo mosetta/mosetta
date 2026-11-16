@@ -10,6 +10,9 @@
 import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IProjectRole, IUserRecord, IUserRef, TProjectStatus } from './model';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
 import { ScopeFields } from './scopes';
+import type { IOperationDefinition } from '@mosetta/server-action/access';
+import type { IProjectRoleState, IRoleActor, TRoleChange } from './roleChanges';
+import type { TRoleMutationResult } from './roleRegistry';
 import type { IProjectScope, IScopeFields, TScopeWriteResult } from './scopes';
 
 export interface ICacheOptions {
@@ -128,21 +131,14 @@ export class CachedRegistry implements IProjectRegistry {
     return value;
   }
 
-  async grant(projectId: string, user: IUserRef, role: string, where?: string): Promise<boolean> {
-    const result = await this.inner.grant(projectId, user, role, where);
-    this.memberLists.delete(projectId);
-    return result;
+  roleState(projectId: string, candidates?: readonly string[]): Promise<IProjectRoleState | null> {
+    return this.inner.roleState(projectId, candidates);
   }
 
-  async revoke(projectId: string, user: IUserRef, role: string, where?: string): Promise<boolean> {
-    const result = await this.inner.revoke(projectId, user, role, where);
+  async changeRoles(projectId: string, revision: number, actor: IRoleActor, change: TRoleChange, operations: readonly IOperationDefinition[]): Promise<TRoleMutationResult> {
+    const result = await this.inner.changeRoles(projectId, revision, actor, change, operations);
     this.memberLists.delete(projectId);
-    return result;
-  }
-
-  async removeMember(projectId: string, user: IUserRef): Promise<boolean> {
-    const result = await this.inner.removeMember(projectId, user);
-    this.memberLists.delete(projectId);
+    this.roleLists.delete(projectId);
     return result;
   }
 
@@ -180,19 +176,6 @@ export class CachedRegistry implements IProjectRegistry {
   async updateScope(projectId: string, scopeId: string, revision: number, fields: IScopeFields): Promise<TScopeWriteResult> {
     const result = await this.inner.updateScope(projectId, scopeId, revision, fields);
     this.scopeLists.delete(projectId);
-    return result;
-  }
-
-  async setRole(projectId: string, role: IProjectRole): Promise<boolean> {
-    const result = await this.inner.setRole(projectId, role);
-    this.roleLists.delete(projectId);
-    return result;
-  }
-
-  async removeRole(projectId: string, name: string): Promise<boolean> {
-    const result = await this.inner.removeRole(projectId, name);
-    this.roleLists.delete(projectId);
-    this.memberLists.delete(projectId);
     return result;
   }
 

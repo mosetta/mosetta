@@ -7,7 +7,7 @@
 // The SQL is the subset SQLite and Postgres share: `?` placeholders (a Postgres wrapper numbers
 // them), `INSERT … SELECT … WHERE`, `ON CONFLICT … DO UPDATE/NOTHING`, text timestamps, ids made
 // by the application. Nothing D1-specific. The schema is in ../migrations (plain SQL files).
-import { asDisabledDistributions, asPublicOrigin, folded, limitOf, OWNER, projectPrefix, subdomainIssue, userIdOf } from './model';
+import { asDisabledDistributions, asPublicOrigin, folded, limitOf, projectPrefix, subdomainIssue, userIdOf } from './model';
 import type {
   IIdentity,
   IMember,
@@ -24,6 +24,12 @@ import type {
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
 import type { IRegistryClock } from './memory';
 import { ScopeFields } from './scopes';
+import { PermissionCatalogue } from '@mosetta/content/access';
+import type { IOperationDefinition } from '@mosetta/server-action/access';
+import type { IProjectRoleState, IRoleActor, TRoleChange } from './roleChanges';
+import { ProjectRoleRegistry } from './roleRegistry';
+import type { TRoleMutationResult } from './roleRegistry';
+import { SqlProjectRoleStore, OWNED_PROJECT_COUNT } from './sqlRoles';
 import type { IProjectScope, IScopeFields, TScopeWriteResult } from './scopes';
 
 export interface ISqlStatement {
@@ -117,18 +123,9 @@ function projectWithPalettes(rows: (IProjectRow & { palette: string | null; serv
   return { ...projectOf(rows[0]), palettes: attached.map((row) => row.palette), servedPalettes: attached.filter((row) => row.served_by).map((row) => row.palette) };
 }
 
-/** a role held, as a row keeps it: an empty scope is the whole site */
-const grantOf = (row: { role: string; scope: string }): IRoleGrant => (row.scope ? { role: row.role, where: row.scope } : { role: row.role });
+/** A whole-role assignment as its row keeps it. */
+const grantOf = (row: { role_id: string }): IRoleGrant => ({ roleId: row.role_id });
 
-/** a kept JSON list of names back — anything unreadable reads as none */
-function namesOf(text: string): string[] {
-  try {
-    const parsed = JSON.parse(text) as unknown;
-    return Array.isArray(parsed) ? parsed.filter((name): name is string => typeof name === 'string') : [];
-  } catch {
-    return [];
-  }
-}
 
 const paletteOf = (row: IPaletteRow): IPaletteRecord => ({ brand: row.brand, projectId: row.project_id, createdAt: row.created_at });
 
@@ -188,16 +185,15 @@ export class SqlRegistry implements IProjectRegistry {
           'INSERT INTO projects (id, subdomain, namespace, status, mode, storage_bucket, storage_prefix, created_at) '
           + 'SELECT ?, ?, ?, ?, ?, ?, ?, ? '
           + 'WHERE EXISTS (SELECT 1 FROM users WHERE id = ?) '
-          + 'AND (SELECT COUNT(*) FROM grants WHERE user_id = ? AND role = \'owner\') '
+          + `AND ${OWNED_PROJECT_COUNT} `
           + '< COALESCE((SELECT project_limit FROM users WHERE id = ?), ?)',
         ).bind(
           id, input.subdomain, input.namespace ?? input.subdomain, input.status ?? 'provisioning', input.mode ?? 'shared', storage.bucket, storage.prefix, createdAt,
           owner, owner, owner, newcomer,
         ),
-        this.db.prepare('INSERT INTO grants (project_id, user_id, role, scope) SELECT id, ?, \'owner\', \'\' FROM projects WHERE id = ?')
-          .bind(owner, id),
         this.db.prepare('INSERT INTO project_scopes (project_id, id, title, title_key, description, revision, created_at) SELECT id, \'common\', \'Common\', \'common\', \'\', 1, created_at FROM projects WHERE id = ?')
           .bind(id),
+        ...SqlProjectRoleStore.seed(this.db, id, owner, new PermissionCatalogue().initialRoles(id)),
       ]);
     } catch (e) {
       if (isUniqueViolation(e)) return { ok: false, code: 'SUBDOMAIN_TAKEN', message: `${input.subdomain} is taken` };
@@ -287,9 +283,9 @@ export class SqlRegistry implements IProjectRegistry {
 
   async listFor(user: IUserRef): Promise<IMembership[]> {
     const { results } = await this.db.prepare(
-      `SELECT ${PROJECT_COLUMNS}, g.role, g.scope FROM grants g JOIN projects p ON p.id = g.project_id `
-      + 'WHERE g.user_id = ? ORDER BY p.created_at DESC, p.subdomain, g.role, g.scope',
-    ).bind(user.id).all<IProjectRow & { role: string; scope: string }>();
+      `SELECT ${PROJECT_COLUMNS}, g.role_id FROM grants g JOIN projects p ON p.id = g.project_id `
+      + 'WHERE g.user_id = ? ORDER BY p.created_at DESC, p.subdomain, g.role_id',
+    ).bind(user.id).all<IProjectRow & { role_id: string }>();
     // a row a role held: the project once, with every role the person holds there
     const byProject = new Map<string, { project: IProjectRecord; grants: IRoleGrant[] }>();
     for (const row of results) {
@@ -302,8 +298,8 @@ export class SqlRegistry implements IProjectRegistry {
 
   async members(projectId: string): Promise<IMember[]> {
     const { results } = await this.db.prepare(
-      'SELECT u.id, u.via, u.login, g.role, g.scope FROM grants g JOIN users u ON u.id = g.user_id WHERE g.project_id = ? ORDER BY u.via, u.login, u.id, g.role, g.scope',
-    ).bind(projectId).all<{ id: string; via: string; login: string; role: string; scope: string }>();
+      'SELECT u.id, u.via, u.login, g.role_id FROM grants g JOIN users u ON u.id = g.user_id WHERE g.project_id = ? ORDER BY u.via, u.login, u.id, g.role_id',
+    ).bind(projectId).all<{ id: string; via: string; login: string; role_id: string }>();
     return results.map((row) => ({ user: { id: row.id, via: row.via, login: row.login }, ...grantOf(row) }));
   }
 
@@ -351,63 +347,16 @@ export class SqlRegistry implements IProjectRegistry {
     return { ok: false, code: await this.scope(projectId, scopeId) ? 'CONFLICT' : 'NOT_FOUND' };
   }
 
-  async grant(projectId: string, user: IUserRef, role: string, where?: string): Promise<boolean> {
-    // the owner's role is held whole
-    if (role === OWNER && where) return false;
-    // the WHERE both limits the insert to an existing project and a person the registry knows, and
-    // keeps SQLite's parser from reading ON CONFLICT as a join constraint
-    await this.db.prepare(
-      'INSERT INTO grants (project_id, user_id, role, scope) SELECT ?, ?, ?, ? '
-      + 'WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?) AND EXISTS (SELECT 1 FROM users WHERE id = ?) '
-      + 'ON CONFLICT (project_id, user_id, role, scope) DO NOTHING',
-    ).bind(projectId, user.id, role, where ?? '', projectId, user.id).run();
-    const held = await this.db.prepare('SELECT 1 AS held FROM grants WHERE project_id = ? AND user_id = ? AND role = ? AND scope = ?')
-      .bind(projectId, user.id, role, where ?? '').first<{ held: number }>();
-    return held !== null;
-  }
-
-  async revoke(projectId: string, user: IUserRef, role: string, where?: string): Promise<boolean> {
-    // the last owner stays: a project always has one
-    const result = await this.db.prepare(
-      'DELETE FROM grants WHERE project_id = ? AND user_id = ? AND role = ? AND scope = ? '
-      + 'AND (role <> \'owner\' OR (SELECT COUNT(*) FROM grants WHERE project_id = ? AND role = \'owner\') > 1)',
-    ).bind(projectId, user.id, role, where ?? '', projectId).run();
-    return changed(result) > 0;
-  }
-
-  async removeMember(projectId: string, user: IUserRef): Promise<boolean> {
-    // the last owner stays: a project always has one
-    const result = await this.db.prepare(
-      'DELETE FROM grants WHERE project_id = ? AND user_id = ? '
-      + 'AND (NOT EXISTS (SELECT 1 FROM grants WHERE project_id = ? AND user_id = ? AND role = \'owner\') '
-      + 'OR (SELECT COUNT(*) FROM grants WHERE project_id = ? AND role = \'owner\') > 1)',
-    ).bind(projectId, user.id, projectId, user.id, projectId).run();
-    return changed(result) > 0;
-  }
-
   async roles(projectId: string): Promise<IProjectRole[]> {
-    const { results } = await this.db.prepare('SELECT name, permissions, includes FROM project_roles WHERE project_id = ? ORDER BY name')
-      .bind(projectId).all<{ name: string; permissions: string; includes: string }>();
-    return results.map((row) => ({ name: row.name, permissions: namesOf(row.permissions), includes: namesOf(row.includes) }));
+    return (await this.roleState(projectId))?.roles.map((role) => ({ ...role })) ?? [];
   }
 
-  async setRole(projectId: string, role: IProjectRole): Promise<boolean> {
-    if (role.name === OWNER) return false;
-    const result = await this.db.prepare(
-      'INSERT INTO project_roles (project_id, name, permissions, includes) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?) '
-      + 'ON CONFLICT (project_id, name) DO UPDATE SET permissions = excluded.permissions, includes = excluded.includes',
-    ).bind(projectId, role.name, JSON.stringify(role.permissions), JSON.stringify(role.includes), projectId).run();
-    return changed(result) > 0;
+  roleState(projectId: string, candidates: readonly string[] = []): Promise<IProjectRoleState | null> {
+    return new SqlProjectRoleStore(this.db).read(projectId, candidates);
   }
 
-  async removeRole(projectId: string, name: string): Promise<boolean> {
-    if (name === OWNER) return false;
-    // ONE transaction: the role, and what was held of it
-    const done = await this.db.batch([
-      this.db.prepare('DELETE FROM grants WHERE project_id = ? AND role = ? AND EXISTS (SELECT 1 FROM project_roles WHERE project_id = ? AND name = ?)').bind(projectId, name, projectId, name),
-      this.db.prepare('DELETE FROM project_roles WHERE project_id = ? AND name = ?').bind(projectId, name),
-    ]);
-    return changed(done[1]) > 0;
+  changeRoles(projectId: string, revision: number, actor: IRoleActor, change: TRoleChange, operations: readonly IOperationDefinition[]): Promise<TRoleMutationResult> {
+    return new ProjectRoleRegistry(new SqlProjectRoleStore(this.db), operations).change(projectId, revision, actor, change);
   }
 
   async signIn(identity: IIdentity): Promise<IUserRecord> {

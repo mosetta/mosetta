@@ -119,8 +119,8 @@ describe('@mosetta/content model', () => {
     expect(s.revision.safeParse(0).success, 'revisions are positive ints').toBe(false);
     expect(s.draftId.safeParse('4a1b2c3d-0e5f-4a6b-8c7d-9e0f1a2b3c4d').success, 'uuid draft ids pass').toBe(true);
     expect(s.draftId.safeParse('With.Dots').success, 'draft ids are dot-free lowercase').toBe(false);
-    expect(s.meta.safeParse({ live: 1, versions: { 1: 'published' } }).success, 'meta = publish history').toBe(true);
-    expect(s.meta.safeParse({ live: null, versions: { 1: 'draft' } }).success, 'drafts no longer live in the meta').toBe(false);
+    expect(s.meta.safeParse({ scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' } }).success, 'meta = publish history').toBe(true);
+    expect(s.meta.safeParse({ scopeId: 'common', accessVersion: 1, live: null, versions: { 1: 'draft' } }).success, 'drafts no longer live in the meta').toBe(false);
   });
 
   it('guards the draft chain itself over a store that enforces nothing (R2): no resurrection, no silent overwrite', async () => {
@@ -128,7 +128,7 @@ describe('@mosetta/content model', () => {
     const plain = new MemTransport(() => new Error('never'));
     plain.write = async (p, json) => { plain.files.set(p, JSON.parse(JSON.stringify(json))); };
     const repo = new ContentRepository(plain);
-    const id = await repo.create('pages', 'home', page);
+    const id = await repo.create('pages', 'home', page, 'common');
     await repo.saveDraft('pages', 'home', id, { ...page, seq: 2 });
     await rejects(() => repo.saveDraft('pages', 'home', id, { ...page, seq: 2 }), 'CONFLICT');
 
@@ -149,7 +149,7 @@ describe('@mosetta/content model', () => {
     const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
     const repo = new ContentRepository(transport);
     const workbench = { ...page, id: 'workbench', pattern: '/workbench' };
-    await repo.publish('pages', 'workbench', await repo.create('pages', 'workbench', workbench));
+    await repo.publish('pages', 'workbench', await repo.create('pages', 'workbench', workbench, 'common'));
     const meta = await transport.read('pages/workbench/page.json');
     await transport.write('pages/workbench/page.json', { ...meta, locked: true });
 
@@ -160,7 +160,7 @@ describe('@mosetta/content model', () => {
     expect(transport.markers()).toEqual(['pages/published/%2Fworkbench~workbench~1']);
 
     // another page may be drafted at the route, but not published there
-    const squatter = await repo.create('pages', 'squatter', { ...page, id: 'squatter', pattern: '/workbench' });
+    const squatter = await repo.create('pages', 'squatter', { ...page, id: 'squatter', pattern: '/workbench' }, 'common');
     await rejects(() => repo.publish('pages', 'squatter', squatter), 'LOCKED');
     expect(transport.markers(), 'the frozen page still owns its route').toEqual(['pages/published/%2Fworkbench~workbench~1']);
   });
@@ -168,7 +168,7 @@ describe('@mosetta/content model', () => {
   it('a draft is named by two words at birth; a publication keeps the name it was given', async () => {
     const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
     const repo = new ContentRepository(transport);
-    const first = await repo.create('pages', 'named', { ...page, id: 'named', pattern: '/named' });
+    const first = await repo.create('pages', 'named', { ...page, id: 'named', pattern: '/named' }, 'common');
     expect((await repo.loadDraft('pages', 'named', first)).doc.title, 'words, not an id').toMatch(/^[a-z]+-[a-z]+$/);
     const rev = await repo.publish('pages', 'named', first, '  Autumn launch ');
     expect((await transport.read('pages/named/page.json')).names, 'trimmed, by revision').toEqual({ [String(rev)]: 'Autumn launch' });
@@ -184,17 +184,17 @@ describe('@mosetta/content model', () => {
     const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
     const repo = new ContentRepository(transport);
     const shell = { ...page, id: 'workbench', pattern: '/workbench/{...rest}' };
-    await repo.publish('pages', 'workbench', await repo.create('pages', 'workbench', shell));
+    await repo.publish('pages', 'workbench', await repo.create('pages', 'workbench', shell, 'common'));
     const meta = await transport.read('pages/workbench/page.json');
     await transport.write('pages/workbench/page.json', { ...meta, locked: true });
     // a literal under the base would stand in front of the shell (a literal beats a rest)
     for (const [i, taken] of ['/workbench/pages', '/workbench/pages/home', '/workbench/{x}'].entries()) {
       const name = `squatter${i}`;
-      const draft = await repo.create('pages', name, { ...page, id: name, pattern: taken });
+      const draft = await repo.create('pages', name, { ...page, id: name, pattern: taken }, 'common');
       await rejects(() => repo.publish('pages', name, draft), 'LOCKED');
     }
     // beside it is fine
-    const beside = await repo.create('pages', 'beside', { ...page, id: 'beside', pattern: '/workbenchx' });
+    const beside = await repo.create('pages', 'beside', { ...page, id: 'beside', pattern: '/workbenchx' }, 'common');
     await repo.publish('pages', 'beside', beside);
     expect(transport.markers().some((k) => k.includes('~beside~')), 'a neighbour publishes freely').toBe(true);
   });
@@ -204,21 +204,21 @@ describe('@mosetta/content model', () => {
     const repo = new ContentRepository(transport);
     const gone = () => [...transport.files.keys()].filter((k) => k.startsWith('pages/gone/')).sort();
     const post = { ...page, id: 'post', pattern: '/blog/post' };
-    await repo.publish('pages', 'post', await repo.create('pages', 'post', post));
+    await repo.publish('pages', 'post', await repo.create('pages', 'post', post, 'common'));
     await repo.delete('pages', 'post');
     expect(gone()).toEqual(['pages/gone/%2Fblog%2Fpost']);
 
     // a draft that never went live leaves nothing behind
-    await repo.create('pages', 'never', { ...page, id: 'never', pattern: '/never' });
+    await repo.create('pages', 'never', { ...page, id: 'never', pattern: '/never' }, 'common');
     await repo.delete('pages', 'never');
     expect(gone()).toEqual(['pages/gone/%2Fblog%2Fpost']);
 
     // a new page at the route lives again
-    await repo.publish('pages', 'post2', await repo.create('pages', 'post2', { ...post, id: 'post2' }));
+    await repo.publish('pages', 'post2', await repo.create('pages', 'post2', { ...post, id: 'post2' }, 'common'));
     expect(gone()).toEqual([]);
 
     // two live pages at one route: deleting one leaves the route alive
-    await repo.publish('pages', 'twin', await repo.create('pages', 'twin', { ...post, id: 'twin' }));
+    await repo.publish('pages', 'twin', await repo.create('pages', 'twin', { ...post, id: 'twin' }, 'common'));
     await repo.delete('pages', 'twin');
     expect(gone(), 'post2 still answers there').toEqual([]);
   });
@@ -227,7 +227,7 @@ describe('@mosetta/content model', () => {
     const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
     const repo = new ContentRepository(transport);
     const marker = () => JSON.stringify(transport.files.get('generation.json') ?? null);
-    const id = await repo.create('pages', 'home', page);
+    const id = await repo.create('pages', 'home', page, 'common');
     expect(marker(), 'a draft changes nothing live').toBe('null');
     await repo.publish('pages', 'home', id);
     const published = marker();
@@ -246,7 +246,7 @@ describe('@mosetta/content model', () => {
       return write(p, json);
     };
     const dev = new ContentRepository(devLike);
-    const draft = await dev.create('pages', 'home', page);
+    const draft = await dev.create('pages', 'home', page, 'common');
     expect(await dev.publish('pages', 'home', draft), 'the publish went through').toBe(1);
     expect(await dev.refreshLiveSite(), 'nothing to refresh').toBe(false);
   });
@@ -255,7 +255,7 @@ describe('@mosetta/content model', () => {
     const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
     const repo = new ContentRepository(transport);
     const huge = { ...page, children: Array.from({ length: 30 }, (_, i) => ({ id: `n${i}`, reference: CMP, children: [], settings: { text: 'x'.repeat(150_000) } })) };
-    const id = await repo.create('pages', 'home', huge);
+    const id = await repo.create('pages', 'home', huge, 'common');
     await rejects(() => repo.publish('pages', 'home', id), 'TOO_LARGE');
     expect(transport.files.has('pages/home/versions/1.json'), 'nothing written').toBe(false);
     expect(transport.files.has(`pages/home/drafts/${id}.json`), 'the draft is kept to be trimmed').toBe(true);
@@ -265,13 +265,13 @@ describe('@mosetta/content model', () => {
     const transport = new MemTransport((msg) => new ContentTransportError(412, msg));
     const repo = new ContentRepository(transport);
     for (const name of ['home', 'about']) {
-      const draft = await repo.create('pages', name, { ...page, id: name, pattern: name === 'home' ? '/' : '/about' });
+      const draft = await repo.create('pages', name, { ...page, id: name, pattern: name === 'home' ? '/' : '/about' }, 'common');
       await repo.publish('pages', name, draft);
     }
     // a store from before the file: it is gone
     transport.files.delete('roots.json');
     const prefab = { id: 'frame', root: { id: 'r', reference: 'frame', children: [{ id: 'c', reference: CMP, children: [] }] } };
-    const draft = await repo.create('prefabs', 'frame', prefab, 'unit');
+    const draft = await repo.create('prefabs', 'frame', prefab, 'common', 'unit');
     await repo.publish('prefabs', 'frame', draft);
     const roots = transport.files.get('roots.json');
     expect(Object.keys(roots.pages).sort(), 'every live page is named').toEqual(['about', 'home']);
@@ -283,12 +283,12 @@ describe('@mosetta/content model', () => {
     const repo = new ContentRepository(transport);
 
     // create → an empty publish history + the doc as the FIRST DRAFT (random id, seq 1)
-    const firstId = await repo.create('pages', 'home', page);
+    const firstId = await repo.create('pages', 'home', page, 'common');
     expect(typeof firstId).toBe('string');
-    await rejects(() => repo.create('pages', 'home', page), 'ALREADY_EXISTS');
+    await rejects(() => repo.create('pages', 'home', page, 'common'), 'ALREADY_EXISTS');
     const listed = await repo.list('pages');
     expect(listed.map((e) => e.name)).toEqual(['home']);
-    expect(listed[0].meta, 'meta knows no drafts').toEqual({ live: null, versions: {} });
+    expect(listed[0].meta, 'meta knows no drafts').toEqual({ scopeId: 'common', accessVersion: 1, live: null, versions: {} });
     expect(listed[0].drafts.map((d) => d.id), 'the draft shows in the prefix listing').toEqual([firstId]);
     expect(listed[0].drafts[0].seq, 'a fresh draft starts its write chain at 1').toBe(1);
     await rejects(() => repo.load('pages', 'home'), 'NO_REVISION'); // nothing published yet
@@ -341,7 +341,7 @@ describe('@mosetta/content model', () => {
 
     // prefabs: same machine + type in the meta
     const prefab = { root: { id: 'r', reference: CMP, children: [] } };
-    const prefabDraft = await repo.create('prefabs', 'promo', prefab, 'unit');
+    const prefabDraft = await repo.create('prefabs', 'promo', prefab, 'common', 'unit');
     const loadedPrefab = await repo.loadDraft('prefabs', 'promo', prefabDraft);
     expect(loadedPrefab.doc.root.id).toBe('r');
     await repo.publish('prefabs', 'promo', prefabDraft);

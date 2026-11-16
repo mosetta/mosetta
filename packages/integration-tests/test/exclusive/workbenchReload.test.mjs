@@ -102,7 +102,7 @@ describe('workbench reload (open canvases survive it)', () => {
       fallback: '_ns_editorapp_t_component_n_fallback_v_0_0_1',
       children: [],
     };
-    fs.writeFileSync(path.join(contentRoot, 'pages', 'sandbox', 'page.json'), JSON.stringify({ live: 1, versions: { 1: 'published' } }));
+    fs.writeFileSync(path.join(contentRoot, 'pages', 'sandbox', 'page.json'), JSON.stringify({ scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' } }));
     fs.writeFileSync(path.join(contentRoot, 'pages', 'sandbox', 'versions', '1.json'), JSON.stringify(doc));
     for (const id of DRAFTS) {
       fs.writeFileSync(

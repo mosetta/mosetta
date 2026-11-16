@@ -47,3 +47,9 @@ export type { IProjectResource, TResourceLink } from './resources';
 export { REGISTRY_MIGRATIONS } from './migrations';
 export type { IMigration } from './migrations';
 export { issueToken, labelOf, MAX_TOKEN_DAYS, newSecret, newUserCode, sha256Hex, TOKEN_DAYS, TOKEN_PREFIX, USER_CODE_RE } from './tokens';
+
+export { ProjectRoleChanges } from './roleChanges';
+export type { IProjectRoleState, IRoleActor, IRoleMembership, IRoleInvitation, TRoleChange, TRoleChangeResult, TRoleUse } from './roleChanges';
+export { ProjectRoleRegistry } from './roleRegistry';
+export type { IProjectRoleStore, IProjectRolesRegistry, TRoleMutationResult } from './roleRegistry';
+export { SqlProjectRoleStore } from './sqlRoles';

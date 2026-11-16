@@ -149,7 +149,10 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect((await act(MEMORY, 'readJournal', { limit: 5 })).body).toMatchObject({ entries: [{ by: { login: 'octocat' }, source: 'editor', summary: 'published the page home' }] });
     const kept = await act(MEMORY, 'keepConversation', { id: 'aaaaaaaa-1', title: 'First talk', state: { items: [{ said: 'hi' }], history: [] } });
     expect(kept.body).toMatchObject({ ok: true, conversations: [{ id: 'aaaaaaaa-1', title: 'First talk' }] });
-    expect((await act(MEMORY, 'listConversations', {}, stranger)).status).toBe(403);
+    const ownHistory = await act(MEMORY, 'listConversations', {}, stranger);
+    expect(ownHistory.status).toBe(200);
+    expect(ownHistory.body).toEqual({ conversations: [] });
+    expect((await act(MEMORY, 'readConversation', { id: 'aaaaaaaa-1' }, stranger)).body).toEqual({ conversation: null });
   });
 
   it('its owner sets a secret on the host; a server action of the site gets it; the store keeps it sealed', async () => {
@@ -174,8 +177,8 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
       ssr: true,
       children: [{ id: 'hi', reference: '_ns_vps_t_component_n_greeting_v_0_0_1', settings: { text: 'Written in the editor' }, children: [] }],
     };
-    expect((await act(CONTENT, 'createPage', { name: 'about', page }, stranger)).status, 'not an editor').toBe(403);
-    const created = await act(CONTENT, 'createPage', { name: 'about', page });
+    expect((await act(CONTENT, 'createPage', { scopeId: 'common', name: 'about', page }, stranger)).status, 'not an editor').toBe(403);
+    const created = await act(CONTENT, 'createPage', { scopeId: 'common', name: 'about', page });
     expect(created.status, JSON.stringify(created.body)).toBe(200);
     expect(created.body.ok, JSON.stringify(created.body)).toBe(true);
     const published = await act(CONTENT, 'publishPage', { name: 'about', draftId: created.body.draftId });
@@ -217,7 +220,7 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     return { status: res.status, headers: res.headers, body: await res.json().catch(() => null) };
   };
   const publishPage = async (name, page) => {
-    const created = await act(CONTENT, 'createPage', { name, page });
+    const created = await act(CONTENT, 'createPage', { scopeId: 'common', name, page });
     expect(created.body?.ok, JSON.stringify(created.body)).toBe(true);
     const published = await act(CONTENT, 'publishPage', { name, draftId: created.body.draftId });
     expect(published.body, JSON.stringify(published.body)).toMatchObject({ ok: true, live: 1 });
@@ -262,7 +265,7 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(ticks.headers.get('content-type')).toBe('text/event-stream');
     expect(await ticks.text()).toBe('data: tick 1\n\ndata: tick 2\n\ndata: tick 3\n\n');
 
-    const taken = await act(CONTENT, 'createPage', { name: 'hostOwn', page: { id: 'h', reference: VAULT, pattern: '/__mosetta__/x', endpoint: { kind: 'handler', handler: 'echo' }, children: [] } });
+    const taken = await act(CONTENT, 'createPage', { scopeId: 'common', name: 'hostOwn', page: { id: 'h', reference: VAULT, pattern: '/__mosetta__/x', endpoint: { kind: 'handler', handler: 'echo' }, children: [] } });
     const refused = await act(CONTENT, 'publishPage', { name: 'hostOwn', draftId: taken.body.draftId });
     expect(JSON.stringify(refused.body), 'the host\'s own routes are no address\'s').toContain('the host\'s own');
   });
@@ -379,7 +382,7 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
 
     // the rest of what an assistant works with — once the host's own tools, now the site's own code:
     // a prefab, a draft replaced whole, a preview for longer, the notes, and the journal of it
-    const prefab = await tool('create_prefab', {
+    const prefab = await tool('create_prefab', { scopeId: 'common',
       name: 'callout',
       children: [{ id: 'say', reference: '_ns_vps_t_component_n_greeting_v_0_0_1', settings: { text: 'Hi' } }],
       fields: [{ node: 'say', setting: 'text' }],

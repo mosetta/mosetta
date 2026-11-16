@@ -193,9 +193,9 @@ describe('loaders', () => {
 
   it('the project\'s own prefab: its live revision from the content store, a tree like a page\'s', async () => {
     const store: Record<string, unknown> = {
-      'prefabs/cta/prefab.json': { live: 2, versions: { 1: 'archived', 2: 'published' } },
+      'prefabs/cta/prefab.json': { scopeId: 'common', accessVersion: 1, live: 2, versions: { 1: 'archived', 2: 'published' } },
       'prefabs/cta/versions/2.json': { id: 'cta', reference: '_ns_app_t_component_n_main_v_1', children: [node('btn', BUTTON)], fields: [{ node: 'btn', setting: 'text', label: 'Text' }] },
-      'prefabs/draftOnly/prefab.json': { live: null, versions: {} },
+      'prefabs/draftOnly/prefab.json': { scopeId: 'common', accessVersion: 1, live: null, versions: {} },
     };
     const get = (key: string) => Promise.resolve(store[key] ? new Response(JSON.stringify(store[key])) : new Response(null, { status: 404 }));
     const own = contentPrefabLoader(get);

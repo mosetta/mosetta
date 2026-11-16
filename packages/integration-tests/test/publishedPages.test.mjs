@@ -58,10 +58,10 @@ describe('published pages listing', () => {
     contentRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-published-')));
 
     // home: revision 1 archived, live is 2; drafty: draft only (does not enter the routes)
-    writeEntity('home', { live: 2, versions: { 1: 'archived', 2: 'published' } },
+    writeEntity('home', { scopeId: 'common', accessVersion: 1, live: 2, versions: { 1: 'archived', 2: 'published' } },
       { 1: docOf('/'), 2: docOf('/') });
-    writeEntity('shop', { live: 1, versions: { 1: 'published' } }, { 1: docOf('/shop/{id}') });
-    writeEntity('drafty', { live: null, versions: { 1: 'draft' } }, { 1: docOf('/draft') });
+    writeEntity('shop', { scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' } }, { 1: docOf('/shop/{id}') });
+    writeEntity('drafty', { scopeId: 'common', accessVersion: 1, live: null, versions: { 1: 'draft' } }, { 1: docOf('/draft') });
 
     // against the REAL content channel: the dev worker serves the published listing
     dev = await startDev({ ...nodeBinding, root, contentRoot, port: await freePort(), typecheck: false });
@@ -85,7 +85,7 @@ describe('published pages listing', () => {
   });
 
   it('shows a publication in the routes WITHOUT rebuilding the distributive', async () => {
-    writeEntity('extra', { live: 3, versions: { 3: 'published' } }, { 3: docOf('/extra') });
+    writeEntity('extra', { scopeId: 'common', accessVersion: 1, live: 3, versions: { 3: 'published' } }, { 3: docOf('/extra') });
     const after = await (await fetch(`${base}pages/published/`)).json();
     expect(after.some((k) => k.includes('~extra~3')), 'a newly published page is visible immediately').toBeTruthy();
   });

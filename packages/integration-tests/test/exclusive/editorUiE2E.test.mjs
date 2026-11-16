@@ -80,7 +80,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     fs.mkdirSync(path.join(contentRoot, 'pages', 'seed', 'drafts'), { recursive: true });
     fs.writeFileSync(
       path.join(contentRoot, 'pages', 'seed', 'page.json'),
-      JSON.stringify({ live: 1, versions: { 1: 'published' } }),
+      JSON.stringify({ scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' } }),
     );
     fs.writeFileSync(path.join(contentRoot, 'pages', 'seed', 'versions', '1.json'), JSON.stringify(seedDoc('v1')));
     fs.writeFileSync(
@@ -248,7 +248,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
 
     await until('list refetched with version 2 live', () => status('2') === 'published' && status('1') === 'archived');
     const metaOnDisk = JSON.parse(fs.readFileSync(path.join(contentRoot, 'pages', 'seed', 'page.json'), 'utf8'));
-    expect(metaOnDisk, 'revision flipped on disk, named').toEqual({ live: 2, versions: { 1: 'archived', 2: 'published' }, names: { 2: 'First words' } });
+    expect(metaOnDisk, 'revision flipped on disk, named').toEqual({ scopeId: 'common', accessVersion: 1, live: 2, versions: { 1: 'archived', 2: 'published' }, names: { 2: 'First words' } });
     const published = JSON.parse(fs.readFileSync(path.join(contentRoot, 'pages', 'seed', 'versions', '2.json'), 'utf8'));
     expect('seq' in published || 'createdAt' in published, 'the published version is pure content').toBe(false);
     expect(fs.existsSync(path.join(contentRoot, 'pages', 'seed', 'drafts', 'seed-work1.json')), 'the draft became the version').toBe(false);

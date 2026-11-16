@@ -37,7 +37,7 @@ function store(objects: Record<string, string>) {
 const site = (): Record<string, string> => ({
   'config.json': JSON.stringify({ languages: ['en', 'ru'], namespace: 'acme' }),
   'pages/published/%2F~home~2': '{}',
-  'prefabs/frame/prefab.json': JSON.stringify({ live: 3, versions: { 3: 'published' } }),
+  'prefabs/frame/prefab.json': JSON.stringify({ scopeId: 'common', accessVersion: 1, live: 3, versions: { 3: 'published' } }),
   'prefabs/frame/versions/3.json': JSON.stringify({ root: { id: 'f', reference: 'r', children: [] } }),
 });
 

@@ -54,6 +54,8 @@ import {
   CATALOG_TOKEN,
   CatalogService,
   CONTENT_PUBLISH,
+  CONTENT_EDIT,
+  CONTENT_DELETE,
   ContentAction,
   editedFormOf,
   endpointIssues,
@@ -70,7 +72,7 @@ import { CONTENT_TOOLS } from './contentTools';
 @DiServerAction(listPagesToken)
 class ListPagesAction extends ContentAction<IKindInput, { pages: IPageListEntry[] }> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -85,7 +87,7 @@ class ListPagesAction extends ContentAction<IKindInput, { pages: IPageListEntry[
       this.content.list(kind),
       kind === 'pages' ? this.content.livePatterns().catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>()),
     ]);
-    const pages: IPageListEntry[] = entities.map((entity) => ({
+    const pages: IPageListEntry[] = entities.filter((entity) => this.readable(entity.meta)).map((entity) => ({
       name: entity.name,
       meta: entity.meta,
       drafts: entity.drafts.map(({ pattern, ...draft }): IPageDraftListItem => ({ ...draft, pattern: kind === 'pages' ? pattern ?? null : null })),
@@ -100,7 +102,7 @@ type TLoadInput = { name: string; rev?: number } & IKindInput;
 @DiServerAction(loadPageToken)
 class LoadPageAction extends ContentAction<TLoadInput, { page: ILoadedContent<IPageDoc> }> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -118,7 +120,7 @@ type TDraftInput = { name: string; draftId: string } & IKindInput;
 @DiServerAction(loadPageDraftToken)
 class LoadPageDraftAction extends ContentAction<TDraftInput, { draft: ILoadedDraft<IPageDoc> }> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -134,22 +136,26 @@ class LoadPageDraftAction extends ContentAction<TDraftInput, { draft: ILoadedDra
 type TPageInput = { name: string; page: IPageDoc; preset?: boolean } & IKindInput;
 
 @DiServerAction(createPageToken)
-class CreatePageAction extends ContentAction<TPageInput, { draftId: string; started?: TPageStart }> {
+class CreatePageAction extends ContentAction<TPageInput & { scopeId: string }, { draftId: string; started?: TPageStart }> {
+  protected override readonly targetScope = true;
+
+  protected override readonly permission = CONTENT_EDIT;
+
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
-    return builder.object({ name: s.entityName, page: s.pageDoc, preset: builder.boolean().optional(), kind: s.contentKind.optional() }) as unknown as ZodType<TPageInput>;
+    return builder.object({ scopeId: builder.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/), name: s.entityName, page: s.pageDoc, preset: builder.boolean().optional(), kind: s.contentKind.optional() }) as unknown as ZodType<TPageInput & { scopeId: string }>;
   }
 
   // with `preset`, a page starts as the site's pages do (pagePreset.ts): its blocks go into the
   // site's page preset, or into its home page's frame
-  protected async run({ name, page, preset = false, kind = 'pages' }: TPageInput) {
+  protected async run({ name, page, scopeId, preset = false, kind = 'pages' }: TPageInput & { scopeId: string }) {
     const start = preset && kind === 'pages' ? await this.startOf() : null;
     const placed = start ? startedPage(start.blocks, page.children ?? []) : null;
     const made = placed?.started ? { ...page, children: placed.children } : page;
-    const draftId = await this.content.create(kind, name, storedFormOf(kind, made), kind === 'prefabs' ? 'unit' : undefined);
+    const draftId = await this.content.create(kind, name, storedFormOf(kind, made), scopeId, kind === 'prefabs' ? 'unit' : undefined);
     return { draftId, ...(placed?.started ? { started: start!.from } : {}) };
   }
 
@@ -175,11 +181,13 @@ type TSaveInput = { name: string; draftId: string; page: IPageDoc } & IKindInput
 
 @DiServerAction(savePageDraftToken)
 class SavePageDraftAction extends ContentAction<TSaveInput, { warnings: string[] }> {
+  protected override readonly permission = CONTENT_EDIT;
+
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
   ) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -205,8 +213,12 @@ type TCreateDraftInput = { name: string; fromRev?: number } & IKindInput;
 
 @DiServerAction(createPageDraftToken)
 class CreatePageDraftAction extends ContentAction<TCreateDraftInput, { draftId: string; page: IPageDoc }> {
+  protected override readonly requireRead = true;
+
+  protected override readonly permission = CONTENT_EDIT;
+
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -221,8 +233,10 @@ class CreatePageDraftAction extends ContentAction<TCreateDraftInput, { draftId: 
 
 @DiServerAction(forkPageDraftToken)
 class ForkPageDraftAction extends ContentAction<TPageInput, { draftId: string; page: IPageDoc }> {
+  protected override readonly permission = CONTENT_EDIT;
+
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -241,8 +255,8 @@ type TPublishInput = TDraftInput & { title?: string };
 class PublishPageAction extends ContentAction<TPublishInput, { live: number }> {
   protected override readonly permission = CONTENT_PUBLISH;
 
-  constructor(@DiInject(PUBLISHER_TOKEN) private readonly publisher: Publisher) {
-    super();
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository, @DiInject(PUBLISHER_TOKEN) private readonly publisher: Publisher) {
+    super(accessContent);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -257,7 +271,7 @@ class PublishPageAction extends ContentAction<TPublishInput, { live: number }> {
 @DiServerAction(prefabTreesToken)
 class PrefabTreesAction extends ContentAction<{ names: string[] }, { prefabs: IPrefabTree[] }> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -280,8 +294,8 @@ class PrefabTreesAction extends ContentAction<{ names: string[] }, { prefabs: IP
 /** the project's content config as it is — a project-wide block (i18n) reads its languages */
 @DiServerAction(projectConfigToken)
 class ProjectConfigAction extends ContentAction<{}, { config: Record<string, unknown> }> {
-  constructor(@DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport) {
-    super();
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository, @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport) {
+    super(accessContent);
   }
 
   protected inputSchema(builder: ICreateSchema['builder']) {
@@ -296,10 +310,12 @@ class ProjectConfigAction extends ContentAction<{}, { config: Record<string, unk
 
 @DiServerAction(refreshLiveSiteToken)
 class RefreshLiveSiteAction extends ContentAction<{}, { refreshed: boolean }> {
+  protected override readonly projectWide = true;
+
   protected override readonly permission = CONTENT_PUBLISH;
 
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder']) {
@@ -313,8 +329,10 @@ class RefreshLiveSiteAction extends ContentAction<{}, { refreshed: boolean }> {
 
 @DiServerAction(discardPageDraftToken)
 class DiscardPageDraftAction extends ContentAction<TDraftInput, {}> {
+  protected override readonly permission = CONTENT_EDIT;
+
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -331,10 +349,10 @@ type TNameInput = { name: string } & IKindInput;
 
 @DiServerAction(deletePageToken)
 class DeletePageAction extends ContentAction<TNameInput, {}> {
-  protected override readonly permission = CONTENT_PUBLISH;
+  protected override readonly permission = CONTENT_DELETE;
 
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
-    super();
+    super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
@@ -351,8 +369,8 @@ class DeletePageAction extends ContentAction<TNameInput, {}> {
 
 @DiServerAction(listComponentsToken)
 class ListComponentsAction extends ContentAction<{ types?: string[] }, { components: ICatalogEntry[]; distributions: IDistributionEntry[]; prefabs: ILibraryPrefabEntry[] }> {
-  constructor(@DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService) {
-    super();
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository, @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService) {
+    super(accessContent);
   }
 
   protected inputSchema(builder: ICreateSchema['builder']) {
@@ -367,8 +385,8 @@ class ListComponentsAction extends ContentAction<{ types?: string[] }, { compone
 
 @DiServerAction(paletteRolesToken)
 class PaletteRolesAction extends ContentAction<{}, { palettes: IPaletteRoles[] }> {
-  constructor(@DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService) {
-    super();
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository, @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService) {
+    super(accessContent);
   }
 
   protected inputSchema(builder: ICreateSchema['builder']) {
@@ -382,8 +400,8 @@ class PaletteRolesAction extends ContentAction<{}, { palettes: IPaletteRoles[] }
 
 @DiServerAction(paletteDraftsToken)
 class PaletteDraftsAction extends ContentAction<{}, { palettes: IPaletteDrafts[] }> {
-  constructor(@DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService) {
-    super();
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository, @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService) {
+    super(accessContent);
   }
 
   protected inputSchema(builder: ICreateSchema['builder']) {

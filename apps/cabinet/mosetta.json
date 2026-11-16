@@ -13,5 +13,13 @@
       "api": "https://api.mosetta.dev",
       "target": "palettes/cabinet"
     }
-  }
+  },
+  "permissions": [
+    {
+      "name": "cabinet.operate",
+      "target": "project",
+      "title": "Operate platform",
+      "about": "Manage the platform registry and project configuration"
+    }
+  ]
 }

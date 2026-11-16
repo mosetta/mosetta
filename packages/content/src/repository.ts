@@ -1,3 +1,4 @@
+import { ProjectAllowances } from '@mosetta/server-action/access';
 // The content state machine over a content transport, on TWO axes:
 //   drafts/<id>  ──publish──▶ versions/<n> published (= live, exactly one) ──next publish──▶ archived
 // Versions are immutable publish history; drafts are a flat set of working copies under random
@@ -99,7 +100,7 @@ export class ContentRepository {
 
   /** rev omitted → live; only published/archived versions live on this axis */
   async load<TDoc>(kind: ContentKind, name: string, rev?: number): Promise<ILoadedContent<TDoc>> {
-    const meta = await this.requireMeta(kind, name);
+    const meta = await this.meta(kind, name);
     const revToLoad = rev ?? meta.live;
     if (revToLoad == null || !meta.versions[String(revToLoad)]) {
       throw new ContentError('NO_REVISION', `${kind}/${name} has no published revision ${revToLoad ?? '(none)'}`);
@@ -112,19 +113,20 @@ export class ContentRepository {
   }
 
   async loadDraft<TDoc>(kind: ContentKind, name: string, id: string): Promise<ILoadedDraft<TDoc>> {
-    await this.requireMeta(kind, name);
+    await this.meta(kind, name);
     const doc = await this.transport.read(draftPath(kind, name, id));
     if (doc == null) throw new ContentError('NO_DRAFT', `${kind}/${name} has no draft ${id}`);
     return { name, id, doc: doc as TDoc };
   }
 
   /** creates the entity: an empty publish history and the given doc as its first draft */
-  async create(kind: ContentKind, name: string, doc: unknown, type?: PrefabType): Promise<string> {
+  async create(kind: ContentKind, name: string, doc: unknown, scopeId: string, type?: PrefabType): Promise<string> {
+    if (!ProjectAllowances.isId(scopeId)) throw new ContentError('CONFLICT', 'a new resource requires a valid scope ID');
     const existing = await this.transport.read(metaPath(kind, name));
     if (existing) throw new ContentError('ALREADY_EXISTS', `${kind}/${name} already exists`);
     // an address is one for good: the listing tells it from a page by its meta
     const endpoint = kind === 'pages' ? endpointSpecOf(doc)?.kind : undefined;
-    const meta: IContentMeta = { live: null, versions: {}, ...(type ? { type } : {}), ...(endpoint ? { endpoint } : {}) };
+    const meta: IContentMeta = { scopeId, accessVersion: 1, live: null, versions: {}, ...(type ? { type } : {}), ...(endpoint ? { endpoint } : {}) };
     // meta first: the provider's enforcement admits draft writes only for entities it knows
     await this.transport.write(metaPath(kind, name), meta);
     return this.putFreshDraft(kind, name, doc as object);
@@ -288,7 +290,7 @@ export class ContentRepository {
   }
 
   async discardDraft(kind: ContentKind, name: string, id: string): Promise<void> {
-    await this.requireMeta(kind, name);
+    await this.meta(kind, name);
     await this.transport.delete(draftPath(kind, name, id));
   }
 
@@ -316,7 +318,7 @@ export class ContentRepository {
 
   /** the meta of an entity the editors may change — a frozen one answers LOCKED */
   private async requireUnlocked(kind: ContentKind, name: string): Promise<IContentMeta> {
-    const meta = await this.requireMeta(kind, name);
+    const meta = await this.meta(kind, name);
     if (meta.locked) throw new ContentError('LOCKED', `${kind}/${name} belongs to the platform and cannot be changed`);
     return meta;
   }
@@ -336,9 +338,12 @@ export class ContentRepository {
     }
   }
 
-  private async requireMeta(kind: ContentKind, name: string): Promise<IContentMeta> {
+  async meta(kind: ContentKind, name: string): Promise<IContentMeta> {
     const meta = (await this.transport.read(metaPath(kind, name))) as IContentMeta | null;
     if (!meta) throw new ContentError('NOT_FOUND', `${kind}/${name} does not exist`);
+    if (!ProjectAllowances.isId(meta.scopeId) || !Number.isSafeInteger(meta.accessVersion) || meta.accessVersion < 1) {
+      throw new ContentError('CONFLICT', `${kind}/${name} needs an explicit resource scope migration`);
+    }
     return meta;
   }
 

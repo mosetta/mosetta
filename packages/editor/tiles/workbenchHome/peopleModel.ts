@@ -1,101 +1,84 @@
-// THE SITE'S PEOPLE AND ROLES, as the host's door says them (`members` among its capabilities) —
-// the words the People card on Home shows and sends. A person holds roles, each for the whole site
-// or for a part of it; a role is a named set of permissions and may include other roles.
+import { ProjectAllowances } from '@mosetta/server-action/access';
+import type { IRoleAssignment, IRoleDefinition } from '@mosetta/server-action/access';
 
-/** a role a person holds: for the whole site, or for a part of it */
-export interface IHeldRole {
-  readonly role: string;
-  readonly where?: string;
-}
-
+export type IHeldRole = IRoleAssignment;
 export interface ISitePerson {
   readonly id: string;
   readonly via: string;
   readonly login: string;
   readonly grants: readonly IHeldRole[];
 }
-
-export interface ISiteRole {
-  readonly name: string;
-  readonly permissions: readonly string[];
-  readonly includes: readonly string[];
-  /** one of the roles every site has — a site defines its own beside them */
-  readonly builtIn: boolean;
+export interface ISiteRole extends IRoleDefinition {
+  readonly protected: boolean;
 }
-
 export interface IPermissionShown {
   readonly name: string;
   readonly title: string;
   readonly about: string;
+  readonly target: 'resource' | 'project';
 }
-
-/** the list, as the door answers it */
+export interface IScopeShown { readonly id: string; readonly title: string }
 export interface ISitePeople {
+  readonly projectId: string;
+  readonly revision: number;
   readonly people: readonly ISitePerson[];
   readonly roles: readonly ISiteRole[];
+  readonly scopes: readonly IScopeShown[];
   readonly permissions: readonly IPermissionShown[];
-  /** the person asking may change the list */
   readonly manage: boolean;
+  readonly assign: boolean;
 }
+export type TPeopleChange = { readonly do: 'define'; readonly role: IRoleDefinition }
+  | { readonly do: 'assign' | 'revoke'; readonly userId: string; readonly roleId: string }
+  | { readonly do: 'remove-member'; readonly userId: string }
+  | { readonly do: 'delete'; readonly roleId: string };
 
-/** what the door is asked to do */
-export type TPeopleChange
-  = | { readonly do: 'grant'; readonly person: { readonly id: string } | { readonly via: string; readonly login: string }; readonly role: string; readonly where?: string }
-  | { readonly do: 'revoke'; readonly person: { readonly id: string }; readonly role: string; readonly where?: string }
-  | { readonly do: 'remove'; readonly person: { readonly id: string } }
-  | { readonly do: 'role'; readonly role: { readonly name: string; readonly permissions: readonly string[]; readonly includes: readonly string[] } }
-  | { readonly do: 'unrole'; readonly name: string };
+const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+const names = (value: unknown): value is string[] => Array.isArray(value) && value.every(ProjectAllowances.isId);
 
-const isObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-const isNames = (value: unknown): value is string[] => Array.isArray(value) && value.every((one) => typeof one === 'string');
-
-const personOf = (value: unknown): ISitePerson | null => (isObject(value) && typeof value.id === 'string' && typeof value.login === 'string' && Array.isArray(value.grants)
-  ? {
-    id: value.id,
-    via: typeof value.via === 'string' ? value.via : '',
-    login: value.login,
-    grants: value.grants.flatMap((held: unknown) => (isObject(held) && typeof held.role === 'string' ? [typeof held.where === 'string' ? { role: held.role, where: held.where } : { role: held.role }] : [])),
+export function sitePeopleOf(value: unknown): ISitePeople | null {
+  if (!object(value) || !ProjectAllowances.isId(value.projectId) || !Number.isSafeInteger(value.revision)
+    || !Array.isArray(value.people) || !Array.isArray(value.roles) || !Array.isArray(value.scopes) || !Array.isArray(value.permissions)) return null;
+  const projectId = value.projectId;
+  const people: ISitePerson[] = [];
+  for (const raw of value.people) {
+    if (!object(raw) || !ProjectAllowances.isId(raw.id) || typeof raw.login !== 'string' || typeof raw.via !== 'string' || !Array.isArray(raw.grants)) return null;
+    const grants: IHeldRole[] = [];
+    for (const grant of raw.grants) {
+      if (!object(grant) || Object.keys(grant).some((key) => key !== 'roleId') || !ProjectAllowances.isId(grant.roleId)) return null;
+      grants.push({ roleId: grant.roleId });
+    }
+    people.push({ id: raw.id, via: raw.via, login: raw.login, grants });
   }
-  : null);
-
-const roleOf = (value: unknown): ISiteRole | null => (isObject(value) && typeof value.name === 'string' && isNames(value.permissions) && isNames(value.includes)
-  ? { name: value.name, permissions: value.permissions, includes: value.includes, builtIn: value.builtIn === true }
-  : null);
-
-const permissionOf = (value: unknown): IPermissionShown | null => (isObject(value) && typeof value.name === 'string' && typeof value.title === 'string'
-  ? { name: value.name, title: value.title, about: typeof value.about === 'string' ? value.about : '' }
-  : null);
-
-/** the door's answer as the list — null: not one (a refusal, another host's words) */
-export function sitePeopleOf(body: unknown): ISitePeople | null {
-  if (!isObject(body) || !Array.isArray(body.people) || !Array.isArray(body.roles)) return null;
-  return {
-    people: body.people.flatMap((one: unknown) => personOf(one) ?? []),
-    roles: body.roles.flatMap((one: unknown) => roleOf(one) ?? []),
-    permissions: Array.isArray(body.permissions) ? body.permissions.flatMap((one: unknown) => permissionOf(one) ?? []) : [],
-    manage: body.manage === true,
-  };
+  const roles: ISiteRole[] = [];
+  for (const raw of value.roles) {
+    if (!object(raw) || raw.projectId !== projectId || !ProjectAllowances.isId(raw.id) || typeof raw.title !== 'string' || !Array.isArray(raw.allowances) || !names(raw.includes)) return null;
+    const allowances = raw.allowances.map(ProjectAllowances.permissionOf);
+    if (allowances.some((one) => one === null)) return null;
+    roles.push({ projectId, id: raw.id, title: raw.title, allowances: allowances.filter((one) => one !== null), includes: [...raw.includes], protected: raw.protected === true });
+  }
+  const scopes: IScopeShown[] = [];
+  for (const raw of value.scopes) {
+    if (!object(raw) || !ProjectAllowances.isId(raw.id) || typeof raw.title !== 'string') return null;
+    scopes.push({ id: raw.id, title: raw.title });
+  }
+  const permissions: IPermissionShown[] = [];
+  for (const raw of value.permissions) {
+    if (!object(raw) || typeof raw.name !== 'string' || typeof raw.title !== 'string' || typeof raw.about !== 'string' || !['resource', 'project'].includes(raw.target as string)) return null;
+    permissions.push({ name: raw.name, title: raw.title, about: raw.about, target: raw.target as 'resource' | 'project' });
+  }
+  return { projectId, revision: value.revision as number, people, roles, scopes, permissions, manage: value.manage === true, assign: value.assign === true };
 }
 
-/** a role held, in a few words: `editor`, or `editor · pages/blog/*` for a part of the site */
-export const heldRoleLabel = (held: IHeldRole): string => (held.where ? `${held.role} · ${held.where}` : held.role);
-
-/** what a role holds, in a line: the roles it includes, then its own permissions */
-export function roleSummary(role: ISiteRole): string {
-  const parts = [...role.includes.map((name) => `all of ${name}`), ...role.permissions.map((permission) => (permission === '*' ? 'everything' : permission))];
-  return parts.length ? parts.join(', ') : 'nothing yet';
+export function heldRoleLabel(held: IHeldRole, roles: readonly ISiteRole[]): string {
+  return roles.find((role) => role.id === held.roleId)?.title ?? held.roleId;
 }
 
-/** a part of a site as typed: nothing (or `*`) — the whole site; else the path, without the slashes around it */
-export function placeTyped(text: string): string | undefined {
-  const typed = text.trim().replace(/^\/+/, '').replace(/\/+$/, '');
-  return !typed || typed === '*' ? undefined : typed;
-}
-
-/** the grant a form asks for: somebody new by their login at the sign-in the asker came by, a role, a part of the site */
-export function grantOf(login: string, via: string, role: string, where: string): TPeopleChange | null {
-  const name = login.trim().replace(/^@/, '');
-  if (!name || !role) return null;
-  const place = placeTyped(where);
-  return { do: 'grant', person: { via, login: name }, role, ...(place ? { where: place } : {}) };
+export function roleSummary(role: ISiteRole, scopes: readonly IScopeShown[], roles: readonly ISiteRole[] = []): string {
+  const included = role.includes.map((id) => `all of ${roles.find((one) => one.id === id)?.title ?? id}`);
+  const own = role.allowances.map(({ permission, scopeId }) => {
+    const scope = scopeId === '*' ? 'all scopes' : scopes.find((one) => one.id === scopeId)?.title ?? scopeId;
+    return `${permission === '*' ? 'everything' : permission} · ${scope}`;
+  });
+  return [...included, ...own].join(', ') || 'No capabilities';
 }

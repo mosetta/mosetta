@@ -461,7 +461,7 @@ function NewAddress({ offers, catalog, taken, install, onCreated, onCancel }: IN
       ? { id: name, reference: chosen.module, pattern: route, endpoint: { kind: 'action', action: chosen.name }, children: [] }
       : { id: name, reference: chosen.module, pattern: route, endpoint: { kind: 'handler', handler: chosen.name }, settings, children: [] };
     try {
-      const { draftId } = await call<{ draftId: string }>(createPageToken.actionName, { name, page });
+      const { draftId } = await call<{ draftId: string }>(createPageToken.actionName, { scopeId: 'common', name, page });
       await call(publishPageToken.actionName, { name, draftId, title: 'Created in the API' });
       onCreated(name);
     } catch (e) {

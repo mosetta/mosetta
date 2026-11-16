@@ -151,11 +151,11 @@ describe('dev single port', () => {
     expect((await put(`pages/${PROBE}/versions/1.json`, doc('/tmpprobe'))).status, 'draft written').toBe(200);
     expect(fs.existsSync(path.join(root, 'pages', PROBE, 'versions', '1.json')),
       'file appeared on disk — the worker itself wrote it, node was not involved').toBe(true);
-    expect((await put(`pages/${PROBE}/page.json`, { live: 1, versions: { 1: 'published' } })).status,
+    expect((await put(`pages/${PROBE}/page.json`, { scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' } })).status,
       'publish: meta accepted').toBe(200);
     expect((await put(`pages/${PROBE}/versions/1.json`, doc('/tmpprobe'))).status,
       'published revision is immutable (checked at the trust boundary)').toBe(409);
-    expect((await put(`pages/${PROBE}/page.json`, { live: null, versions: { 1: 'draft' } })).status,
+    expect((await put(`pages/${PROBE}/page.json`, { scopeId: 'common', accessVersion: 1, live: null, versions: { 1: 'draft' } })).status,
       'a published revision cannot go back to draft').toBe(409);
     const published = await (await get('/__mosetta__/pages/published/')).json();
     expect(published.some((k) => k.includes(`~${PROBE}~1`)), 'the published page made it into the route table').toBe(true);

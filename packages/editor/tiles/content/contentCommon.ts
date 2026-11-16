@@ -69,7 +69,7 @@ export const loadPageDraftToken = new ServerActionToken<
  * site's page preset (or its home page's frame) — `started` says which, when either was used.
  */
 export const createPageToken = new ServerActionToken<
-  { name: string; page: IPageDoc; preset?: boolean } & IKindInput,
+  { scopeId: string; name: string; page: IPageDoc; preset?: boolean } & IKindInput,
   ContentActionResult<{ draftId: string; started?: 'pagePreset' | 'home' }>
 >({ actionName: 'createPage', serverModuleName: 'content', invalidates: ['pages'] });
 

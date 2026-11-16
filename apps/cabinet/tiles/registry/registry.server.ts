@@ -3,7 +3,7 @@
 // Worker reads too. `importRegistry` fills it once from the registry's former home: the schema's
 // steps by name (what the Worker applies as well, so none runs twice), then the rows as the export
 // wrote them. For whoever may operate the platform from its cabinet (`cabinet.operate`) — its owners.
-import { can } from '@mosetta/server-action/access';
+import { ProjectAccess } from '@mosetta/server-action/access';
 import { CABINET_OPERATE } from '../site/siteCommon';
 import {
   DATABASE_TOKEN,
@@ -25,9 +25,9 @@ class ImportRegistryAction extends ServerAction<IImportRegistryInput, IImportReg
     super();
   }
 
-  authorize({ caller }: IServerActionAccess<IImportRegistryInput>) {
+  authorize({ caller, request }: IServerActionAccess<IImportRegistryInput>) {
     // an operator's action: for whoever may operate the platform from its cabinet — its owners
-    return can(caller, CABINET_OPERATE);
+    return (ProjectAccess.of(request)?.can(caller, CABINET_OPERATE, '*') ?? false);
   }
 
   createSchema({ builder }: ICreateSchema) {

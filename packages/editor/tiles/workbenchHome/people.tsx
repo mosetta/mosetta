@@ -1,237 +1,224 @@
-// The site's PEOPLE on Home: who works on the site and in which role — for the whole of it or for a
-// part — and the roles the site defines for itself. Kept by the host (its capability `members`);
-// the site's people see the list, whoever manages people changes it: gives a role to somebody by
-// their login (theirs from their first sign-in), takes one back, defines a role of the site's own —
-// a set of permissions that may include other roles. The host refuses what goes beyond what the
-// person holds themselves, in its own words, shown here as they came.
+// Whole-role assignments and explicit operation/scope pairs. The host authorizes every write.
 import { useCallback, useEffect, useState } from 'react';
-import { grantOf, heldRoleLabel, roleSummary, sitePeopleOf } from './peopleModel';
+import type { IPermissionScope } from '@mosetta/server-action/access';
+import { heldRoleLabel, roleSummary, sitePeopleOf } from './peopleModel';
 import type { ISitePeople, ISiteRole, TPeopleChange } from './peopleModel';
 
-const ROLE_NAME_RE = /^[a-z][a-z0-9-]{0,39}$/;
-
-/** the form that defines a role of the site's own */
-function NewRole({ list, busy, define }: { list: ISitePeople; busy: boolean; define: (change: TPeopleChange) => void }) {
-  const [name, setName] = useState('');
-  const [permissions, setPermissions] = useState<readonly string[]>([]);
-  const [includes, setIncludes] = useState<readonly string[]>([]);
-  const toggled = (held: readonly string[], one: string): string[] => (held.includes(one) ? held.filter((kept) => kept !== one) : [...held, one]);
-  const named = ROLE_NAME_RE.test(name) && !list.roles.some((role) => role.builtIn && role.name === name);
+function RoleForm({ list, initial, busy, save, cancel }: {
+  list: ISitePeople; initial: ISiteRole | null; busy: boolean;
+  save: (change: TPeopleChange) => void; cancel: () => void;
+}) {
+  const [id] = useState(() => initial?.id ?? `r_${crypto.randomUUID()}`);
+  const [title, setTitle] = useState(initial?.title ?? '');
+  const [allowances, setAllowances] = useState<readonly IPermissionScope[]>(initial?.allowances ?? []);
+  const [includes, setIncludes] = useState<readonly string[]>(initial?.includes ?? []);
+  const [permission, setPermission] = useState(list.permissions[0]?.name ?? '');
+  const [scope, setScope] = useState('common');
+  const definition = list.permissions.find((one) => one.name === permission);
+  const scopeId = definition?.target === 'project' ? '*' : scope;
   return (
     <form className="workbench__home-people-form workbench__home-people-form--role"
           data-test-id="workbench-home-role-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!named) return;
-            define({ do: 'role', role: { name, permissions, includes } });
-            setName('');
-            setPermissions([]);
-            setIncludes([]);
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!title.trim()) return;
+            save({ do: 'define', role: { projectId: list.projectId, id, title: title.trim(), allowances, includes } });
           }}>
       <input className="workbench__home-people-input"
+             aria-label="Role title"
+             placeholder="Blog Editor"
              data-test-id="workbench-home-role-name"
-             placeholder="a new role: blog-editor"
-             value={name}
-             onChange={(e) => setName(e.target.value.toLowerCase())} />
+             value={title}
+             onChange={(event) => setTitle(event.target.value)}
+             maxLength={80} />
       <fieldset className="workbench__home-people-set">
-        <legend className="workbench__home-fact-label">it includes</legend>
-        {list.roles.filter((role) => role.name !== name).map((role) => (
-          <label key={role.name}
+        <legend className="workbench__home-fact-label">Includes whole roles</legend>
+        {list.roles.filter((role) => role.id !== initial?.id).map((role) => (
+          <label key={role.id}
                  className="workbench__home-people-check"
-                 data-tooltip={roleSummary(role)}>
+                 data-tooltip={roleSummary(role, list.scopes, list.roles)}>
             <input type="checkbox"
-                   checked={includes.includes(role.name)}
-                   onChange={() => setIncludes(toggled(includes, role.name))} />
-            {role.name}
+                   checked={includes.includes(role.id)}
+                   onChange={() => setIncludes(includes.includes(role.id) ? includes.filter((id) => id !== role.id) : [...includes, role.id])} />
+            {role.title}
           </label>
         ))}
       </fieldset>
       <fieldset className="workbench__home-people-set">
-        <legend className="workbench__home-fact-label">and may</legend>
-        {list.permissions.map((permission) => (
-          <label key={permission.name}
-                 className="workbench__home-people-check"
-                 data-tooltip={permission.about}>
-            <input type="checkbox"
-                   checked={permissions.includes(permission.name)}
-                   onChange={() => setPermissions(toggled(permissions, permission.name))} />
-            {permission.title}
+        <legend className="workbench__home-fact-label">Capabilities</legend>
+        <select aria-label="Operation"
+                value={permission}
+                onChange={(event) => setPermission(event.target.value)}>
+          {list.permissions.map((one) => <option key={one.name}
+                                                 value={one.name}>{one.title}</option>)}
+        </select>
+        <select aria-label="Scope"
+                value={scopeId}
+                disabled={definition?.target === 'project'}
+                onChange={(event) => setScope(event.target.value)}>
+          {list.scopes.map((one) => <option key={one.id}
+                                            value={one.id}>{one.title}</option>)}
+          <option value="*">All current and future scopes</option>
+        </select>
+        <button type="button"
+                className="workbench__home-resource-action"
+                disabled={!definition || busy}
+                onClick={() => {
+                  if (!allowances.some((one) => one.permission === permission && one.scopeId === scopeId)) setAllowances([...allowances, { permission, scopeId }]);
+                }}>Add capability</button>
+        {allowances.map((one, index) => (
+          <label key={`${one.permission}:${one.scopeId}`}
+                 className="workbench__home-people-check">
+            {one.permission} · {one.scopeId === '*' ? 'all scopes' : list.scopes.find((item) => item.id === one.scopeId)?.title ?? one.scopeId}
+            <button type="button"
+                    aria-label={`Remove ${one.permission}`}
+                    disabled={busy}
+                    onClick={() => setAllowances(allowances.filter((_kept, at) => at !== index))}>×</button>
           </label>
         ))}
       </fieldset>
       <button type="submit"
               className="workbench__home-resource-action"
               data-test-id="workbench-home-role-define"
-              disabled={busy || !named}>
-        Define the role
-      </button>
+              disabled={busy || !title.trim()}>Save role</button>
+      <button type="button"
+              className="workbench__home-resource-action"
+              onClick={cancel}>Cancel</button>
     </form>
   );
 }
 
-/** one role of the site, in a line: what it holds; one of the site's own may be removed */
-function RoleRow({ role, manage, busy, change }: { role: ISiteRole; manage: boolean; busy: boolean; change: (change: TPeopleChange) => void }) {
-  return (
-    <li className="workbench__home-people-role"
-        data-test-id="workbench-home-role"
-        data-role={role.name}>
-      <span className="workbench__home-people-chip">{role.name}</span>
-      <span className="workbench__home-people-holds">{roleSummary(role)}</span>
-      {manage && !role.builtIn ? (
-        <button type="button"
-                className="workbench__home-resource-action workbench__home-resource-action--quiet"
-                data-test-id="workbench-home-role-remove"
-                data-tooltip="Remove the role — it is taken back from whoever holds it"
-                disabled={busy}
-                onClick={() => change({ do: 'unrole', name: role.name })}>
-          Remove
-        </button>
-      ) : null}
-    </li>
-  );
-}
-
-/**
- * `path` — where the host keeps the site's people (its capability `members`); `via` — the sign-in
- * the person asking came by: somebody new is named by their login there.
- */
-export function PeopleCard({ path, via }: { path: string; via: string }) {
+export function PeopleCard({ path }: { path: string }) {
   const [list, setList] = useState<ISitePeople | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [login, setLogin] = useState('');
-  const [role, setRole] = useState('editor');
-  const [where, setWhere] = useState('');
-  const [rolesOpen, setRolesOpen] = useState(false);
-
-  /** the door asked — the list back, or the host's own words why not */
-  const ask = useCallback(async (change?: TPeopleChange): Promise<boolean> => {
+  const [userId, setUserId] = useState('');
+  const [roleId, setRoleId] = useState('editor');
+  const [form, setForm] = useState<{ role: ISiteRole | null } | null>(null);
+  const ask = useCallback(async (change?: TPeopleChange, revision?: number): Promise<void> => {
     setBusy(true);
     setFailure(null);
     try {
-      const res = await fetch(path, change
-        ? { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(change) }
-        : { headers: { accept: 'application/json' } });
-      const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
-      const answered = res.ok ? sitePeopleOf(body) : null;
-      if (!answered) {
-        // nothing to show where the list was never read: the card stays away
-        if (change) setFailure(body?.error?.message ?? `the site answered ${res.status}`);
-        return false;
+      const response = await fetch(path, change ? {
+        method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ revision, change }),
+      } : { headers: { accept: 'application/json' } });
+      const body = await response.json() as { error?: { message?: string } };
+      const answered = response.ok ? sitePeopleOf(body) : null;
+      if (answered) {
+        setList(answered);
+        if (change) {
+          setForm(null); setUserId('');
+        }
+      } else if (change) {
+        setFailure(body?.error?.message ?? `The site answered ${response.status}`);
+        if (response.status === 409) {
+          const refreshed = await fetch(path, { headers: { accept: 'application/json' } });
+          const current = refreshed.ok ? sitePeopleOf(await refreshed.json()) : null;
+          if (current) {
+            setList(current); setForm(null);
+          }
+        }
       }
-      setList(answered);
-      return true;
-    } catch (e) {
-      if (change) setFailure((e as Error).message);
-      return false;
+    } catch (error) {
+      if (change) setFailure((error as Error).message);
     } finally {
       setBusy(false);
     }
   }, [path]);
-
   useEffect(() => {
     void ask();
   }, [ask]);
-
   if (!list) return null;
-  const change = (asked: TPeopleChange) => void ask(asked);
-  const grant = grantOf(login, via, role, where);
+  const change = (command: TPeopleChange) => {
+    void ask(command, list.revision);
+  };
   return (
     <div className="workbench__home-fact workbench__home-people"
          data-test-id="workbench-home-people"
-         aria-busy={busy ? true : undefined}>
-      <span className="workbench__home-fact-label">people — who works on this site, and in which role</span>
+         aria-busy={busy || undefined}>
+      <span className="workbench__home-fact-label">People and roles</span>
       <ul className="workbench__home-people-list">
         {list.people.map((person) => (
           <li key={person.id}
               className="workbench__home-people-person"
               data-test-id="workbench-home-person"
               data-login={person.login}>
-            <span className="workbench__home-people-login">{person.login}</span>
+            <span className="workbench__home-people-login"
+                  title={person.id}>{person.login}</span>
             <span className="workbench__home-people-roles">
               {person.grants.map((held) => (
-                <span key={heldRoleLabel(held)}
+                <span key={held.roleId}
                       className="workbench__home-people-chip"
                       data-test-id="workbench-home-person-role">
-                  {heldRoleLabel(held)}
-                  {list.manage ? (
-                    <button type="button"
-                            className="workbench__home-people-take"
-                            data-test-id="workbench-home-person-role-take"
-                            aria-label={`Take ${heldRoleLabel(held)} back from ${person.login}`}
-                            data-tooltip="Take this role back"
-                            disabled={busy}
-                            onClick={() => change({ do: 'revoke', person: { id: person.id }, role: held.role, ...(held.where ? { where: held.where } : {}) })}>
-                      ×
-                    </button>
-                  ) : null}
+                  {heldRoleLabel(held, list.roles)}
+                  {list.assign ? <button type="button"
+                                         className="workbench__home-people-take"
+                                         data-test-id="workbench-home-person-role-take"
+                                         aria-label={`Revoke ${heldRoleLabel(held, list.roles)} from ${person.login}`}
+                                         disabled={busy}
+                                         onClick={() => change({ do: 'revoke', userId: person.id, roleId: held.roleId })}>×</button> : null}
                 </span>
               ))}
             </span>
           </li>
         ))}
       </ul>
-      {list.manage ? (
+      {list.assign ? (
         <form className="workbench__home-people-form"
-              data-test-id="workbench-home-people-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!grant) return;
-                void ask(grant).then((given) => {
-                  if (!given) return;
-                  setLogin('');
-                  setWhere('');
-                });
+              onSubmit={(event) => {
+                event.preventDefault(); if (userId.trim()) change({ do: 'assign', userId: userId.trim(), roleId });
               }}>
           <input className="workbench__home-people-input"
-                 data-test-id="workbench-home-people-login"
-                 placeholder={`their ${via} login`}
-                 value={login}
-                 onChange={(e) => setLogin(e.target.value)} />
-          <select className="workbench__home-people-input"
-                  data-test-id="workbench-home-people-role"
-                  value={role}
-                  onChange={(e) => setRole(e.target.value)}>
-            {list.roles.map((known) => <option key={known.name}
-                                               value={known.name}>{known.name}</option>)}
+                 aria-label="Participant's Mosetta ID"
+                 placeholder="Participant’s Mosetta ID"
+                 value={userId}
+                 onChange={(event) => setUserId(event.target.value)} />
+          <select aria-label="Role"
+                  value={roleId}
+                  onChange={(event) => setRoleId(event.target.value)}>
+            {list.roles.map((role) => <option key={role.id}
+                                              value={role.id}>{role.title}</option>)}
           </select>
-          <input className="workbench__home-people-input"
-                 data-test-id="workbench-home-people-where"
-                 data-tooltip="A part of the site the role is for — a page (pages/home) or everything under a path (pages/blog/*). Empty: the whole site"
-                 placeholder="the whole site"
-                 value={where}
-                 onChange={(e) => setWhere(e.target.value)} />
           <button type="submit"
                   className="workbench__home-resource-action"
-                  data-test-id="workbench-home-people-give"
-                  disabled={busy || !grant}>
-            Give the role
-          </button>
+                  disabled={busy || !userId.trim()}>Assign role</button>
         </form>
       ) : null}
-      {failure ? <span className="workbench__home-resource-failure"
-                       data-test-id="workbench-home-people-failure">{failure}</span> : null}
-      <button type="button"
-              className="workbench__home-notes-edit"
-              data-test-id="workbench-home-roles-toggle"
-              aria-expanded={rolesOpen}
-              onClick={() => setRolesOpen(!rolesOpen)}>
-        {rolesOpen ? 'Hide the roles' : `The site's roles (${list.roles.length})`}
-      </button>
-      {rolesOpen ? (
-        <>
-          <ul className="workbench__home-people-list">
-            {list.roles.map((known) => <RoleRow key={known.name}
-                                                role={known}
-                                                manage={list.manage}
-                                                busy={busy}
-                                                change={change} />)}
-          </ul>
-          {list.manage ? <NewRole list={list}
-                                  busy={busy}
-                                  define={change} /> : null}
-        </>
-      ) : null}
+      <ul className="workbench__home-people-list">
+        {list.roles.map((role) => (
+          <li key={role.id}
+              className="workbench__home-people-role"
+              data-test-id="workbench-home-role"
+              data-role={role.id}>
+            <span className="workbench__home-people-chip">{role.title}</span>
+            <span className="workbench__home-people-holds">{roleSummary(role, list.scopes, list.roles)}</span>
+            {list.manage && !role.protected ? <>
+              <button type="button"
+                      className="workbench__home-resource-action"
+                      disabled={busy}
+                      onClick={() => setForm({ role })}>Edit</button>
+              <button type="button"
+                      className="workbench__home-resource-action"
+                      data-test-id="workbench-home-role-remove"
+                      disabled={busy}
+                      onClick={() => change({ do: 'delete', roleId: role.id })}>Delete</button>
+            </> : null}
+          </li>
+        ))}
+      </ul>
+      {list.manage && !form ? <button type="button"
+                                      className="workbench__home-resource-action"
+                                      disabled={busy}
+                                      onClick={() => setForm({ role: null })}>New role</button> : null}
+      {form ? <RoleForm key={form.role?.id ?? 'new'}
+                        list={list}
+                        initial={form.role}
+                        busy={busy}
+                        save={change}
+                        cancel={() => setForm(null)} /> : null}
+      {failure ? <div role="alert"
+                      className="pages-panel__error">{failure}</div> : null}
     </div>
   );
 }

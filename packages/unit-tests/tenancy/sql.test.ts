@@ -37,7 +37,7 @@ describe('people by the platform\'s own id — what the registry held by login i
     const access = new SqlAccess(db, steppingClock());
 
     const members = await registry.members('p1');
-    expect(members.map((m) => [m.user.login, m.role])).toEqual([['alice', 'owner'], ['bob', 'editor']]);
+    expect(members.map((m) => [m.user.login, m.roleId])).toEqual([['alice', 'owner'], ['bob', 'editor']]);
     const [alice, bob] = members.map((m) => m.user);
     expect(alice.id).toMatch(/^u_[0-9a-f]{32}$/);
     expect(new Set(members.map((m) => m.user.id)).size, 'an id each').toBe(2);

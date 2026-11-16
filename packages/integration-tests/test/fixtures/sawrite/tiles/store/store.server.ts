@@ -29,7 +29,7 @@ class SavePageAction extends ServerAction<{ name: string; page?: unknown }, { sa
   }
 
   async action({ input }: IServerActionPayload<{ name: string; page?: unknown }>) {
-    const draftId = await this.content.create('pages', input.name, input.page);
+    const draftId = await this.content.create('pages', input.name, input.page, 'common');
     return { saved: true, draftId };
   }
 

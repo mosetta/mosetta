@@ -6,7 +6,7 @@
 //
 // Secrets (scope /cabinet): PLATFORM_PROVIDERS — the store template; ANTHROPIC_API_KEY (or
 // OPENROUTER_API_KEY for a model named with a slash); setting ICON_MODEL (default claude-sonnet-5-5).
-import { can } from '@mosetta/server-action/access';
+import { ProjectAccess } from '@mosetta/server-action/access';
 import {
   DATABASE_TOKEN,
   defineServerSide,
@@ -88,9 +88,9 @@ class CarryIconsAction extends ServerAction<{}, ICarriedIcons> {
     super();
   }
 
-  authorize({ caller }: IServerActionAccess<{}>) {
+  authorize({ caller, request }: IServerActionAccess<{}>) {
     // an operator's action: for whoever may operate the platform from its cabinet — its owners
-    return can(caller, CABINET_OPERATE);
+    return (ProjectAccess.of(request)?.can(caller, CABINET_OPERATE, '*') ?? false);
   }
 
   createSchema({ builder }: ICreateSchema) {

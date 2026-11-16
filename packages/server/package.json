@@ -22,7 +22,8 @@
     "./browserCaching": "./src/browserCaching.ts",
     "./previewOverride": "./src/previewOverride.ts",
     "./secrets": "./src/secrets/index.ts",
-    "./database": "./src/database/projectDatabase.ts"
+    "./database": "./src/database/projectDatabase.ts",
+    "./previewToken": "./src/previewToken.ts"
   },
   "dependencies": {
     "@mosetta/content": "workspace:*",

@@ -29,7 +29,7 @@ const VERSIONS = { shared: { react: { singleton: true }, 'react-dom': { singleto
 function publish(contentRoot, kind, name, doc) {
   const dir = path.join(contentRoot, kind, name);
   fs.mkdirSync(path.join(dir, 'versions'), { recursive: true });
-  fs.writeFileSync(path.join(dir, kind === 'pages' ? 'page.json' : 'prefab.json'), JSON.stringify({ live: 1, versions: { 1: 'published' }, ...(kind === 'prefabs' ? { type: 'unit' } : {}) }));
+  fs.writeFileSync(path.join(dir, kind === 'pages' ? 'page.json' : 'prefab.json'), JSON.stringify({ scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' }, ...(kind === 'prefabs' ? { type: 'unit' } : {}) }));
   fs.writeFileSync(path.join(dir, 'versions', '1.json'), JSON.stringify(doc));
 }
 

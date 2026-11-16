@@ -1,4 +1,6 @@
 {
+  "scopeId": "common",
+  "accessVersion": 1,
   "live": 5,
   "versions": {
     "1": "archived",

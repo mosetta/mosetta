@@ -4,6 +4,12 @@ import { asDisabledDistributions, asPublicOrigin, folded, limitOf, OWNER, projec
 import type { IIdentity, IMembership, IMember, IPaletteRecord, IPerson, IProjectRecord, IProjectRole, IRoleGrant, IUserRecord, IUserRef, TProjectStatus } from './model';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
 import { ScopeFields } from './scopes';
+import { PermissionCatalogue } from '@mosetta/content/access';
+import type { IOperationDefinition } from '@mosetta/server-action/access';
+import { ProjectRoleChanges } from './roleChanges';
+import type { IProjectRoleState, IRoleActor, TRoleChange } from './roleChanges';
+import { ProjectRoleRegistry } from './roleRegistry';
+import type { TRoleMutationResult } from './roleRegistry';
 import type { IProjectScope, IScopeFields, TScopeWriteResult } from './scopes';
 
 export interface IRegistryClock {
@@ -13,8 +19,7 @@ export interface IRegistryClock {
   readonly newId?: () => string;
 }
 
-const same = (grant: IRoleGrant, role: string, where?: string): boolean => grant.role === role && (grant.where ?? '') === (where ?? '');
-const sorted = (grants: readonly IRoleGrant[]): IRoleGrant[] => [...grants].sort((a, b) => a.role.localeCompare(b.role) || (a.where ?? '').localeCompare(b.where ?? ''));
+const sorted = (grants: readonly IRoleGrant[]): IRoleGrant[] => grants.map((grant) => ({ ...grant })).sort((a, b) => a.roleId.localeCompare(b.roleId));
 
 export interface IMemoryRegistryOptions extends IRegistryClock {
   /** people the registry knows from the start, by the ids given — each awaiting a first sign-in under their login */
@@ -33,8 +38,10 @@ export class MemoryRegistry implements IProjectRegistry {
   /** projectId → the person's id → the roles they hold there */
   private readonly memberships = new Map<string, Map<string, IRoleGrant[]>>();
 
-  /** projectId → its own roles, by name */
+  /** Every role definition, by its stable ID. */
   private readonly ownRoles = new Map<string, Map<string, IProjectRole>>();
+
+  private readonly roleRevisions = new Map<string, number>();
 
   private readonly scopeLists = new Map<string, Map<string, IProjectScope>>();
 
@@ -81,12 +88,25 @@ export class MemoryRegistry implements IProjectRegistry {
     return { ...project, palettes, servedPalettes: palettes.filter((brand) => served.has(brand)) };
   }
 
+  /** Count universal ownership through includes too; invalid definitions never reduce a quota. */
+  private ownsProject(projectId: string, userId: string): boolean {
+    const roles = this.ownRoles.get(projectId);
+    const visited = new Set<string>();
+    const universal = (roleId: string): boolean => {
+      if (visited.has(roleId)) return false;
+      visited.add(roleId);
+      const role = roles?.get(roleId);
+      return !!role && (role.allowances.some((one) => one.permission === '*' && one.scopeId === '*') || role.includes.some(universal));
+    };
+    return (this.memberships.get(projectId)?.get(userId) ?? []).some(({ roleId }) => universal(roleId));
+  }
+
   create(input: ICreateProjectInput): Promise<TCreateProjectResult> {
     const issue = subdomainIssue(input.subdomain);
     if (issue) return Promise.resolve({ ok: false, code: 'INVALID_SUBDOMAIN', message: issue });
     const user = this.users.get(input.owner.id);
     if (!user) return Promise.resolve({ ok: false, code: 'LIMIT_REACHED', message: 'nobody the platform knows — sign in again' });
-    const owned = [...this.memberships.values()].filter((members) => (members.get(user.id) ?? []).some((grant) => grant.role === OWNER)).length;
+    const owned = [...this.projects.keys()].filter((projectId) => this.ownsProject(projectId, user.id)).length;
     const limit = user.projectLimit ?? limitOf(input.newcomerLimit);
     if (owned >= limit) {
       return Promise.resolve({ ok: false, code: 'LIMIT_REACHED', message: `${user.login} may own ${limit} project(s)` });
@@ -110,7 +130,9 @@ export class MemoryRegistry implements IProjectRegistry {
       servedPalettes: [],
     };
     this.projects.set(id, project);
-    this.memberships.set(id, new Map<string, IRoleGrant[]>([[user.id, [{ role: OWNER }]]]));
+    this.memberships.set(id, new Map<string, IRoleGrant[]>([[user.id, [{ roleId: OWNER }]]]));
+    this.ownRoles.set(id, new Map(new PermissionCatalogue().initialRoles(id).map((role) => [role.id, role])));
+    this.roleRevisions.set(id, 1);
     const common = ScopeFields.common(id, project.createdAt);
     this.scopeLists.set(id, new Map([[common.id, common]]));
     return Promise.resolve({ ok: true, project });
@@ -127,6 +149,7 @@ export class MemoryRegistry implements IProjectRegistry {
     if (!this.projects.delete(id)) return Promise.resolve(false);
     this.memberships.delete(id);
     this.ownRoles.delete(id);
+    this.roleRevisions.delete(id);
     this.scopeLists.delete(id);
     this.attachments.delete(id);
     for (const palette of [...this.palettes.values()].filter((p) => p.projectId === id)) {
@@ -161,6 +184,7 @@ export class MemoryRegistry implements IProjectRegistry {
     if (scopes.has(id)) return Promise.resolve({ ok: false, code: 'CONFLICT' });
     const scope: IProjectScope = { projectId, id, title: normalized.title, description: normalized.description, revision: 1, createdAt: this.now() };
     scopes.set(id, scope);
+    this.roleRevisions.set(projectId, this.roleRevisions.get(projectId)! + 1);
     return Promise.resolve({ ok: true, scope: { ...scope } });
   }
 
@@ -177,6 +201,7 @@ export class MemoryRegistry implements IProjectRegistry {
     }
     const scope: IProjectScope = { ...previous, title: normalized.title, description: normalized.description, revision: previous.revision + 1 };
     scopes!.set(scopeId, scope);
+    this.roleRevisions.set(projectId, this.roleRevisions.get(projectId)! + 1);
     return Promise.resolve({ ok: true, scope: { ...scope } });
   }
 
@@ -246,60 +271,36 @@ export class MemoryRegistry implements IProjectRegistry {
     return Promise.resolve(members.sort((a, b) => key(a).localeCompare(key(b))));
   }
 
-  grant(projectId: string, user: IUserRef, role: string, where?: string): Promise<boolean> {
-    const members = this.memberships.get(projectId);
-    if (!members || !this.users.has(user.id) || (role === OWNER && where)) return Promise.resolve(false);
-    const held = members.get(user.id) ?? [];
-    if (!held.some((grant) => same(grant, role, where))) members.set(user.id, [...held, where ? { role, where } : { role }]);
-    return Promise.resolve(true);
-  }
-
-  private owners(projectId: string): number {
-    return [...(this.memberships.get(projectId)?.values() ?? [])].filter((grants) => grants.some((grant) => grant.role === OWNER)).length;
-  }
-
-  revoke(projectId: string, user: IUserRef, role: string, where?: string): Promise<boolean> {
-    const members = this.memberships.get(projectId);
-    const held = members?.get(user.id);
-    if (!members || !held?.some((grant) => same(grant, role, where))) return Promise.resolve(false);
-    if (role === OWNER && this.owners(projectId) <= 1) return Promise.resolve(false);
-    const left = held.filter((grant) => !same(grant, role, where));
-    if (left.length) members.set(user.id, left);
-    else members.delete(user.id);
-    return Promise.resolve(true);
-  }
-
-  removeMember(projectId: string, user: IUserRef): Promise<boolean> {
-    const members = this.memberships.get(projectId);
-    const held = members?.get(user.id);
-    if (!members || !held?.length) return Promise.resolve(false);
-    if (held.some((grant) => grant.role === OWNER) && this.owners(projectId) <= 1) return Promise.resolve(false);
-    members.delete(user.id);
-    return Promise.resolve(true);
-  }
-
   roles(projectId: string): Promise<IProjectRole[]> {
-    return Promise.resolve([...(this.ownRoles.get(projectId)?.values() ?? [])].sort((a, b) => a.name.localeCompare(b.name)));
+    const roles = [...(this.ownRoles.get(projectId)?.values() ?? [])].sort((a, b) => a.id.localeCompare(b.id));
+    return Promise.resolve(roles.map((role) => ({ ...role, allowances: role.allowances.map((one) => ({ ...one })), includes: [...role.includes] })));
   }
 
-  setRole(projectId: string, role: IProjectRole): Promise<boolean> {
-    if (!this.projects.has(projectId) || role.name === OWNER) return Promise.resolve(false);
-    const own = this.ownRoles.get(projectId) ?? new Map<string, IProjectRole>();
-    own.set(role.name, { name: role.name, permissions: [...role.permissions], includes: [...role.includes] });
-    this.ownRoles.set(projectId, own);
+  async roleState(projectId: string, candidates: readonly string[] = []): Promise<IProjectRoleState | null> {
+    if (!this.projects.has(projectId)) return null;
+    const members = [...(this.memberships.get(projectId) ?? [])].flatMap(([userId, held]) => held.map(({ roleId }) => ({ userId, roleId })));
+    const relevant = new Set([...candidates, ...members.map(({ userId }) => userId)]);
+    const humanIds = [...new Set(this.identities.filter((identity) => identity.subject !== null && relevant.has(identity.user)).map((identity) => identity.user))];
+    return {
+      projectId, revision: this.roleRevisions.get(projectId)!, scopeIds: [...this.scopeLists.get(projectId)!.keys()],
+      roles: await this.roles(projectId), members, humanIds, invitations: [],
+    };
+  }
+
+  private commitRoles(projectId: string, revision: number, next: IProjectRoleState): Promise<boolean> {
+    if (this.roleRevisions.get(projectId) !== revision || next.projectId !== projectId || next.revision !== revision + 1) return Promise.resolve(false);
+    const state = ProjectRoleChanges.copy(next);
+    const members = new Map<string, IRoleGrant[]>();
+    for (const { userId, roleId } of state.members) members.set(userId, [...(members.get(userId) ?? []), { roleId }]);
+    this.ownRoles.set(projectId, new Map(state.roles.map((role) => [role.id, role])));
+    this.memberships.set(projectId, members);
+    this.roleRevisions.set(projectId, state.revision);
     return Promise.resolve(true);
   }
 
-  removeRole(projectId: string, name: string): Promise<boolean> {
-    if (name === OWNER || !this.ownRoles.get(projectId)?.delete(name)) return Promise.resolve(false);
-    // taken back from whoever held it
-    const members = this.memberships.get(projectId);
-    for (const [id, grants] of members ?? []) {
-      const left = grants.filter((grant) => grant.role !== name);
-      if (left.length) members!.set(id, left);
-      else members!.delete(id);
-    }
-    return Promise.resolve(true);
+  changeRoles(projectId: string, revision: number, actor: IRoleActor, change: TRoleChange, operations: readonly IOperationDefinition[]): Promise<TRoleMutationResult> {
+    const store = { read: (id: string, candidates?: readonly string[]) => this.roleState(id, candidates), commit: (id: string, at: number, next: IProjectRoleState) => this.commitRoles(id, at, next) };
+    return new ProjectRoleRegistry(store, operations).change(projectId, revision, actor, change);
   }
 
   signIn(identity: IIdentity): Promise<IUserRecord> {
