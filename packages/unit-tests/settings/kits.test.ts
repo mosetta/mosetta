@@ -23,6 +23,7 @@ interface IComponent { readonly default: { defaultSettings(): Record<string, unk
 interface IEditor { readonly default: { variants?: readonly { name: string; settings?: Record<string, unknown> }[] } }
 
 describe('the kits\' blocks describe their settings', () => {
+  // Cold Vite transforms share CPU with the other suites; these assertions check metadata, not import speed.
   it.each(blocks.map((b) => [`${b.kit}/${b.name}`, b] as const))('%s: its defaults and variants fit its schema', async (_, block) => {
     const file = path.join(block.dir, `${block.name}.settings.ts`);
     expect(fs.existsSync(file), `${block.name}.settings.ts beside the block`).toBe(true);
@@ -39,5 +40,5 @@ describe('the kits\' blocks describe their settings', () => {
     for (const variant of editor.default.variants ?? []) {
       expect(checkSettings(schema, { ...defaults, ...variant.settings }), `the variant ${variant.name}`).toEqual([]);
     }
-  });
+  }, 15_000);
 });

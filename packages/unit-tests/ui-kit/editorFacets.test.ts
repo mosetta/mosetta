@@ -49,6 +49,7 @@ function checkTree(where: string, nodes: readonly IBlueprintNode[]): void {
 }
 
 describe('the editor facets of the kits', () => {
+  // Cold Vite transforms share CPU with the other suites; these assertions check metadata, not import speed.
   it.each(facets)('$namespace/$name: its preview and variants stand', async ({ name, namespace, file }) => {
     const facet = (await import(file) as { default: IEditorSide }).default;
     const self = `_ns_${namespace}_t_component_n_${name}_v_0_0_1`;
@@ -60,5 +61,5 @@ describe('the editor facets of the kits', () => {
       names.add(variant.name);
       if (variant.children) checkTree(`${name} variant ${variant.name}`, [{ id: '__self', reference: self, children: [...variant.children] }]);
     }
-  });
+  }, 15_000);
 });
