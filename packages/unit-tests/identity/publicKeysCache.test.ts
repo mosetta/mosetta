@@ -1,0 +1,88 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { exportJWK, generateKeyPair } from 'jose';
+import { AccessKeyRepository, PublicAccessKeysCache } from '../../identity/src/identity';
+import type { JWK } from 'jose';
+
+let first: JWK;
+let second: JWK;
+beforeAll(async () => {
+  first = { ...await exportJWK((await generateKeyPair('ES256', { extractable: true })).privateKey), kid: 'first' };
+  second = { ...await exportJWK((await generateKeyPair('ES256', { extractable: true })).privateKey), kid: 'second' };
+});
+
+describe('public key data with request-local transports', () => {
+  it('retains public keys without retaining the first request reader', async () => {
+    let now = 0;
+    let closed = false;
+    const cache = new PublicAccessKeysCache(() => now, 100, 10);
+    const original = cache.using(() => {
+      if (closed) throw new Error('request transport already closed');
+      return Promise.resolve(new AccessKeyRepository({ keys: [first] }).jwks());
+    });
+    const key = await original.resolve('first');
+    closed = true;
+    expect(await cache.using(() => Promise.reject(new Error('cache hit must use no transport'))).resolve('first')).toBe(key);
+    now = 100;
+    expect(await cache.using(() => Promise.resolve(new AccessKeyRepository({ keys: [second] }).jwks())).resolve('second')).toBeTruthy();
+  });
+
+  it('bounds unknown-kid refreshes and permits overlapping rotation after the cooldown', async () => {
+    let now = 0;
+    let reads = 0;
+    const cache = new PublicAccessKeysCache(() => now, 1000, 10);
+    const keys = cache.using(() => {
+      reads += 1;
+      return Promise.resolve(new AccessKeyRepository({ keys: reads === 1 ? [first] : [first, second] }).jwks());
+    });
+    await keys.resolve('first');
+    for (let index = 0; index < 20; index += 1) await expect(keys.resolve('unknown-' + index)).rejects.toMatchObject({ status: 401 });
+    expect(reads).toBe(1);
+    now = 10;
+    await keys.resolve('second');
+    await keys.resolve('first');
+    expect(reads).toBe(2);
+  });
+
+  it('never uses expired keys during outages and bounds retries without another request promise', async () => {
+    let now = 0;
+    let reads = 0;
+    const cache = new PublicAccessKeysCache(() => now, 10, 20);
+    const keys = cache.using(() => {
+      reads += 1;
+      return reads === 1 ? Promise.resolve(new AccessKeyRepository({ keys: [first] }).jwks()) : Promise.reject(new Error('unavailable'));
+    });
+    await keys.resolve('first');
+    now = 10;
+    await expect(keys.resolve('first')).rejects.toMatchObject({ status: 503 });
+    now = 29;
+    await expect(keys.resolve('first')).rejects.toMatchObject({ status: 503 });
+    expect(reads).toBe(2);
+    now = 30;
+    await expect(keys.resolve('first')).rejects.toMatchObject({ status: 503 });
+    expect(reads).toBe(3);
+  });
+
+  it('supports TTL zero and rejects private material or malformed public key sets', async () => {
+    let reads = 0;
+    const cache = new PublicAccessKeysCache(() => 0, 0, 10);
+    const keys = cache.using(() => {
+      reads += 1; return Promise.resolve(new AccessKeyRepository({ keys: [first] }).jwks());
+    });
+    await keys.resolve('first');
+    await keys.resolve('first');
+    expect(reads).toBe(2);
+    for (const value of [{ keys: [first] }, { keys: [] }, { keys: [{ kid: 'first', kty: 'RSA' }] }, null])
+      await expect(new PublicAccessKeysCache().using(() => Promise.resolve(value)).resolve('first')).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('preserves the start deadline of a slow read and validates cache settings', async () => {
+    let now = 0;
+    const keys = new PublicAccessKeysCache(() => now, 10).using(() => {
+      now = 10;
+      return Promise.resolve(new AccessKeyRepository({ keys: [first] }).jwks());
+    });
+    await expect(keys.resolve('first')).rejects.toMatchObject({ status: 503 });
+    for (const ttl of [-1, NaN, 0.5, 86_400_001]) expect(() => new PublicAccessKeysCache(Date.now, ttl)).toThrow();
+    expect(() => new PublicAccessKeysCache(Date.now, 100, 0)).toThrow();
+  });
+});

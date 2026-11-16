@@ -81,3 +81,18 @@ once. Reloading never replaces the first displayed proposal. Confirmation accept
 selected template IDs only and rechecks current project capabilities without caches
 before issuing a code. Browser requests use a private transport and a registry-verified
 exact origin; public clients always request program access with an explicit ceiling.
+
+`IdentityRequestAccess` selects a request's explicit bearer before a trusted browser credential.
+An invalid or revoked bearer never falls back to a more privileged browser session. Its results
+retain the verified credential kind and effective capabilities. `interactive` admits interactive
+sessions only, independently of project content permissions. Raw credentials stay on the server.
+
+`PublicAccessKeysCache.using` binds a public-key reader to the current request. The shared cache
+retains public key data and deadlines only, never an RPC stub or an in-flight request promise.
+
+`IdentityDelegation` optionally narrows a trusted server handoff within the same installation.
+It verifies the actual parent credential, freezes finite current project/operation/scope pairs,
+and preserves the original person, session and grant ancestors. It issues no refresh token and
+cannot outlive its parent. The host supplies the intermediary's name; forwarding headers do not.
+Ordinary trusted APIs can keep the common installation access pass. This port does not authorize
+sending that pass outside the installation or define an external recipient's audience.

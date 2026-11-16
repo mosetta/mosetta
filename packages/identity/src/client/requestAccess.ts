@@ -1,0 +1,66 @@
+import { IdentityError } from '../errors/identityError';
+import { IdentityClient } from './identityClient';
+import type { IResolvedAccess, IIdentityPersonAccess } from './identityClient';
+import type { IIdentityPerson } from '../server/identityService';
+import type { IIdentityDelegatedAccess, IIdentityDelegationRequest, IIdentityDelegationTransport } from '../grants/delegation';
+
+export interface IIdentityBrowserAccess {
+  /** Private host lookup. This credential must never become an application response. */
+  access(request: Request): Promise<string | null>;
+}
+
+export interface IIdentityRequestCaller extends IResolvedAccess {
+  readonly person: IIdentityPerson;
+}
+
+/** One credential selection for every protected host path, preserving kind and the effective ceiling. */
+export class IdentityRequestAccess {
+  constructor(private readonly client: IdentityClient, private readonly browser?: IIdentityBrowserAccess,
+    private readonly delegation?: IIdentityDelegationTransport) {}
+
+  private async credential(request: Request): Promise<string | null> {
+    const authorization = request.headers.get('authorization');
+    if (authorization !== null) {
+      const match = /^Bearer[ \t]+([A-Za-z0-9_.-]+)$/i.exec(authorization);
+      if (!match || match[1].length > 16_384) throw new IdentityError('INVALID_PASS');
+      // An explicit program credential never falls back to a more privileged browser identity.
+      return match[1];
+    }
+    return this.browser ? this.browser.access(request) : null;
+  }
+
+  async resolve(request: Request, projectId: string, options: { readonly fresh?: boolean } = {}): Promise<IResolvedAccess | null> {
+    const token = await this.credential(request);
+    return token === null ? null : this.client.resolve(token, projectId, options);
+  }
+
+  async caller(request: Request, projectId: string, options: { readonly fresh?: boolean } = {}): Promise<IIdentityRequestCaller | null> {
+    const token = await this.credential(request);
+    if (token === null) return null;
+    const resolved = await this.client.resolve(token, projectId, options);
+    const person = await this.client.profile(token);
+    if (person.id !== resolved.proof.personId) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    return { ...resolved, person };
+  }
+
+  /** Identity metadata retains the credential kind even when no project membership is needed. */
+  async identity(request: Request): Promise<IIdentityPersonAccess | null> {
+    const token = await this.credential(request);
+    return token === null ? null : this.client.identity(token);
+  }
+
+  /** Personal interactive history is independent of project permissions, but never opens to a program. */
+  async interactive(request: Request): Promise<IIdentityPersonAccess | null> {
+    const identity = await this.identity(request);
+    if (identity && identity.proof.kind !== 'session') throw new IdentityError('FORBIDDEN');
+    return identity;
+  }
+
+  /** Trusted host only: the caller and its parent ceiling come from the actual selected credential. */
+  async delegate(request: Request, selection: IIdentityDelegationRequest): Promise<IIdentityDelegatedAccess> {
+    if (!this.delegation) throw new IdentityError('INVALID_CONFIG');
+    const token = await this.credential(request);
+    if (token === null) throw new IdentityError('INVALID_PASS');
+    return this.delegation.delegate(token, selection);
+  }
+}

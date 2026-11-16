@@ -1,0 +1,72 @@
+import { IdentityError } from '../errors/identityError';
+import { AccessPassPolicy } from '../access/policy';
+import { AccessKeyRepository } from './accessKeys';
+import type { IAccessVerificationKeys } from '../access/model';
+
+/** Bounded public key data only. Every cache miss uses the current request's transport. */
+export class PublicAccessKeysCache {
+  private held: { readonly keys: AccessKeyRepository; readonly checkedAt: number; readonly expiresAt: number } | null = null;
+
+  private nextAttempt = 0;
+
+  private retryAfter = 0;
+
+  constructor(private readonly now: () => number = Date.now, private readonly ttlMs = 600_000, private readonly cooldownMs = 30_000) {
+    if (!Number.isSafeInteger(ttlMs) || ttlMs < 0 || ttlMs > 86_400_000
+      || !Number.isSafeInteger(cooldownMs) || cooldownMs < 1 || cooldownMs > 600_000) throw new IdentityError('INVALID_CONFIG');
+  }
+
+  /** The returned resolver belongs to one request; neither it nor read is retained in this cache. */
+  using(read: () => Promise<unknown>): IAccessVerificationKeys {
+    return { resolve: (kid) => this.resolve(kid, read) };
+  }
+
+  private static publicKeys(value: unknown): AccessKeyRepository {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    const entries = (value as { keys?: unknown }).keys;
+    if (!Array.isArray(entries) || entries.some((entry: unknown) => !entry || typeof entry !== 'object' || Array.isArray(entry)
+      || Object.hasOwn(entry, 'd'))) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    return new AccessKeyRepository({ keys: entries });
+  }
+
+  private async load(read: () => Promise<unknown>, started: number): Promise<AccessKeyRepository> {
+    // Mark the attempt before I/O so unknown-kid traffic cannot start unlimited refreshes.
+    this.nextAttempt = started + this.cooldownMs;
+    try {
+      const keys = PublicAccessKeysCache.publicKeys(await read());
+      const checkedAt = started;
+      if (!this.held || this.held.checkedAt <= checkedAt) this.held = { keys, checkedAt, expiresAt: checkedAt + this.ttlMs };
+      this.retryAfter = 0;
+      return keys;
+    } catch {
+      this.retryAfter = this.now() + this.cooldownMs;
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+
+  private async resolve(kid: string, read: () => Promise<unknown>): Promise<CryptoKey> {
+    if (!AccessPassPolicy.text(kid, 128)) throw new IdentityError('INVALID_PASS');
+    const started = this.now();
+    if (!Number.isSafeInteger(started) || started < 0) throw new IdentityError('INVALID_CONFIG');
+    const held = this.held;
+    const valid = held && held.checkedAt <= started && held.expiresAt > started;
+    if (valid && held.keys.jwks().keys.some((key) => key.kid === kid)) return this.key(held.keys, kid);
+    if (started < this.retryAfter) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    if (valid && started < this.nextAttempt) throw new IdentityError('INVALID_PASS');
+    if (!valid) this.held = null;
+    const loaded = await this.load(read, started);
+    if (this.ttlMs > 0 && started + this.ttlMs <= this.now()) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    return this.key(loaded, kid);
+  }
+
+  private async key(keys: AccessKeyRepository, kid: string): Promise<CryptoKey> {
+    try {
+      return await keys.resolve(kid);
+    } catch (error) {
+      if (error instanceof IdentityError && error.code === 'INVALID_PASS') throw error;
+      this.held = null;
+      this.retryAfter = this.now() + this.cooldownMs;
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+}

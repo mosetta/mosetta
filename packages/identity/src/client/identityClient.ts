@@ -16,6 +16,11 @@ export interface IResolvedAccess {
   readonly current: ICurrentProjectAccess;
 }
 
+export interface IIdentityPersonAccess {
+  readonly proof: IAccessProof;
+  readonly person: IIdentityPerson;
+}
+
 /** Verifies locally on every call; neither its cache nor its result retains the raw bearer. */
 export class IdentityClient {
   constructor(
@@ -32,10 +37,14 @@ export class IdentityClient {
     return { proof, current };
   }
 
-  async profile(token: string): Promise<IIdentityPerson> {
+  async identity(token: string): Promise<IIdentityPersonAccess> {
     const proof = await this.verifier.verify(token);
     const person = await this.transport.profile(token);
     if (!person || typeof person !== 'object' || person.id !== proof.personId || !AccessPassPolicy.text(person.login, 512) || !AccessPassPolicy.text(person.via, 2048)) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    return { id: person.id, login: person.login, via: person.via };
+    return { proof, person: { id: person.id, login: person.login, via: person.via } };
+  }
+
+  async profile(token: string): Promise<IIdentityPerson> {
+    return (await this.identity(token)).person;
   }
 }
