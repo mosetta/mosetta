@@ -3,7 +3,7 @@
 // (dev) or a minute's age — and everything is read anew.
 import { describe, expect, it } from 'vitest';
 import { parseStoreConnectors } from '../../stores/src/stores';
-import { DOCS_BUDGET_BYTES, PublishedBlueprints } from '../../server/src/PagesRepository';
+import { DOCS_BUDGET_BYTES, PublishedBlueprintCache, PublishedBlueprints } from '../../server/src/PagesRepository';
 
 function store(objects: Record<string, string>) {
   const calls: string[] = [];
@@ -48,6 +48,25 @@ async function request(repo: PublishedBlueprints, now: number) {
 }
 
 describe('PublishedBlueprints', () => {
+  it('shares cached public values across requests while every uncached read uses its own capability', async () => {
+    const cache = new PublishedBlueprintCache();
+    const first = store({ ...site(), 'pages/home/versions/2.json': '{"id":"home"}' });
+    const before = new PublishedBlueprints({ providers: first.providers, cache });
+    before.vouch('same-generation', 0);
+    await before.routes(0);
+    await before.doc('home', 2);
+    const firstReads = first.calls.length;
+    const second = store({ ...site(), 'pages/next/versions/1.json': '{"id":"next"}' });
+    const current = new PublishedBlueprints({ providers: second.providers, cache });
+    expect(current.vouch('same-generation', 1000)).toBe(false);
+    expect((await current.routes(1000)).map(({ name }) => name)).toEqual(['home']);
+    expect(await current.doc('home', 2)).toEqual({ id: 'home' });
+    expect(second.calls).toEqual([]);
+    expect(await current.doc('next', 1)).toEqual({ id: 'next' });
+    expect(second.calls).toEqual(['get pages/next/versions/1.json']);
+    expect(first.calls).toHaveLength(firstReads);
+  });
+
   it('with an unchanged marker, a request costs one conditional read', async () => {
     const { calls, providers } = store({ ...site(), 'generation.json': '{"id":"a"}' });
     const repo = new PublishedBlueprints({ providers });

@@ -16,7 +16,7 @@ import { BlockReader, blockFitsModule } from './blockReader';
 import { draftConnectorsOf, parsePreviewOverride, PREVIEW_OVERRIDE_HEADER } from './previewOverride';
 import type { IPreviewOverride, TOverrides } from './previewOverride';
 import { tileHostsOf, PRIMARY_TILE_HOST, parseStoreConnectors, StoreConnectors, connectorsFromSingleOrigin, StoreCapabilityCore } from '@mosetta/stores';
-import type { IStoreConnector, TCapabilityGrant } from '@mosetta/stores';
+import type { IStoreConnector } from '@mosetta/stores';
 import type { ILineInstruction } from '@mosetta/router/core';
 import type { IRenderEnv, IResponseCache, IWorkerLoader } from './types';
 import { ServerTiming, withServerTiming } from './serverTiming';
@@ -25,9 +25,9 @@ import { iconAddressOf, SITE_ICON_HEADER } from './seo';
 import { siteIconAddress, siteIconTagOf } from '@mosetta/content/siteIcon';
 import type { ISiteIconPointer } from '@mosetta/content/siteIcon';
 import { ARTIFACT_LRU, BLOCK_WORD_MAX, CACHEABLE_ID_RE, CACHE_STORE_CONTROL, EMPTY_FTD, PROVIDER_HEADER, RENDER_CONTROL_HEADER, StoreResolver, asServed, handOverRecord, iconTagOf, inwardHeaders, isEngineId, isSiteIsolate, outward, shortTag, text, withSlash } from './factory/shared';
-import type { IGrants, TDatabaseGrant, TSecretsGrant } from './factory/shared';
+import type { IGrants, TDatabaseGrant, TRequestStoreGrant, TSecretsGrant } from './factory/shared';
 export { CACHEABLE_ID_RE } from './factory/shared';
-export type { TDatabaseGrant, TSecretsGrant } from './factory/shared';
+export type { TDatabaseGrant, TRequestStoreGrant, TSecretsGrant } from './factory/shared';
 import { SiteKnowledge } from './factory/siteKnowledge';
 import { LineRunner } from './factory/lineRunner';
 
@@ -169,7 +169,7 @@ export class FactoryGate {
    * `database` — the host's grant of the project's own database to a server action's isolate (an
    * RPC stub fixed to the project). Without it an action has none: asking fails, saying so.
    */
-  async fetch(request: Request, _env?: IRenderEnv, grant?: TCapabilityGrant, waitUntil?: (work: Promise<unknown>) => void, secrets?: TSecretsGrant, actionGrants?: readonly IStoreConnector[], outbound?: unknown, database?: TDatabaseGrant): Promise<Response> {
+  async fetch(request: Request, _env?: IRenderEnv, grant?: TRequestStoreGrant, waitUntil?: (work: Promise<unknown>) => void, secrets?: TSecretsGrant, actionGrants?: readonly IStoreConnector[], outbound?: unknown, database?: TDatabaseGrant): Promise<Response> {
     const timing = new ServerTiming();
     const grants: IGrants = {
       store: grant ?? ((g) => new StoreCapabilityCore(g, this.fetchImpl)),

@@ -57,45 +57,51 @@ const METAS_MAX = 4096;
  */
 const VOUCH_MAX_MS = 600_000;
 
-export class PublishedBlueprints {
-  private readonly manager: StoreConnectors;
+/** Cached public values for one project. Contains no RPC stubs or in-flight I/O. */
+export class PublishedBlueprintCache {
+  listing: { at: number; routes: readonly IPublishedRoute[] } | null = null;
 
-  private readonly ttlMs: number;
+  readonly docs = new Map<string, { doc: IBlueprint; bytes: number }>();
 
-  private listing: { at: number; routes: readonly IPublishedRoute[] } | null = null;
-
-  private readonly docs = new Map<string, { doc: IBlueprint; bytes: number }>();
-
-  private docsBytes = 0;
+  docsBytes = 0;
 
   /** a page's own words, by `<name>@<rev>` — kept apart from the document they came from */
-  private readonly metas = new Map<string, IPageMeta | null>();
+  readonly metas = new Map<string, IPageMeta | null>();
 
   /** the JSON size of a revision document, by `<name>@<rev>` — what a cache of pages weighs them by */
-  private readonly sizes = new Map<string, number>();
+  readonly sizes = new Map<string, number>();
 
-  private langs: { at: number; languages: ILanguages; namespace: string | null } | null = null;
+  langs: { at: number; languages: ILanguages; namespace: string | null } | null = null;
 
-  private goneListing: { at: number; patterns: readonly string[] } | null = null;
+  goneListing: { at: number; patterns: readonly string[] } | null = null;
 
   // the project's prefabs as READ — values, never another request's promise in flight (its I/O
   // dies with that request, and a waiter would hang)
-  private readonly prefabs = new Map<string, IUnitSource | null>();
+  readonly prefabs = new Map<string, IUnitSource | null>();
 
-  private rootsFile: { at: number; file: IBlueprintManifest } | null = null;
+  rootsFile: { at: number; file: IBlueprintManifest } | null = null;
 
   /** the generation marker as last seen; null — none (everything is read anew) */
-  private generation: { tag: string; at: number } | null = null;
+  generation: { tag: string; at: number } | null = null;
 
   /**
    * Bumped by every drop. A read started before a drop must not land after it: what it read
    * belongs to the generation that was dropped (it is still returned to its own caller).
    */
-  private round = 0;
+  round = 0;
+}
 
-  constructor(opts: { providers: readonly IStoreConnector[]; fetch?: typeof fetch; ttlMs?: number }) {
+export class PublishedBlueprints {
+  private readonly manager: StoreConnectors;
+
+  private readonly ttlMs: number;
+
+  private readonly cache: PublishedBlueprintCache;
+
+  constructor(opts: { providers: readonly IStoreConnector[]; fetch?: typeof fetch; ttlMs?: number; cache?: PublishedBlueprintCache }) {
     this.manager = new StoreConnectors(opts.providers, opts.fetch);
     this.ttlMs = opts.ttlMs ?? 0;
+    this.cache = opts.cache ?? new PublishedBlueprintCache();
   }
 
   /**
@@ -105,9 +111,9 @@ export class PublishedBlueprints {
    * True — it was another generation: what was read is gone.
    */
   vouch(tag: string, now = Date.now()): boolean {
-    if (this.generation?.tag === tag && now - this.generation.at < VOUCH_MAX_MS) return false;
+    if (this.cache.generation?.tag === tag && now - this.cache.generation.at < VOUCH_MAX_MS) return false;
     this.drop();
-    this.generation = { tag, at: now };
+    this.cache.generation = { tag, at: now };
     return true;
   }
 
@@ -120,7 +126,7 @@ export class PublishedBlueprints {
     let tag: string | null = null;
     if (handle) {
       try {
-        const known = this.generation?.tag ?? null;
+        const known = this.cache.generation?.tag ?? null;
         const res = await handle.conditionalGet(GENERATION_PATH, known);
         const etag = res.headers.get('ETag');
         if (res.status === 304 && known) tag = known;
@@ -131,31 +137,31 @@ export class PublishedBlueprints {
         tag = null;
       }
     }
-    const kept = tag !== null && this.generation?.tag === tag && now - this.generation.at < PIN_MAX_MS;
+    const kept = tag !== null && this.cache.generation?.tag === tag && now - this.cache.generation.at < PIN_MAX_MS;
     if (kept) return;
     this.drop();
-    this.generation = tag === null ? null : { tag, at: now };
+    this.cache.generation = tag === null ? null : { tag, at: now };
   }
 
   /** what the live site was read as — all but the revision documents, which never change */
   private drop(): void {
-    this.round += 1;
-    this.listing = null;
-    this.goneListing = null;
-    this.langs = null;
-    this.rootsFile = null;
-    this.prefabs.clear();
+    this.cache.round += 1;
+    this.cache.listing = null;
+    this.cache.goneListing = null;
+    this.cache.langs = null;
+    this.cache.rootsFile = null;
+    this.cache.prefabs.clear();
   }
 
   /** what was read is kept: the generation marker vouches for it, or the TTL does */
   private fresh(cached: { at: number } | null, now: number): boolean {
-    return cached !== null && (this.generation !== null || (this.ttlMs > 0 && now - cached.at < this.ttlMs));
+    return cached !== null && (this.cache.generation !== null || (this.ttlMs > 0 && now - cached.at < this.ttlMs));
   }
 
   /** the route table; while fresh the already-parsed one is returned */
   async routes(now = Date.now()): Promise<readonly IPublishedRoute[]> {
-    const round = this.round;
-    const cached = this.listing;
+    const round = this.cache.round;
+    const cached = this.cache.listing;
     if (this.fresh(cached, now)) return cached!.routes;
     const handle = this.manager.pick('content', 'list');
     if (!handle) return cached?.routes ?? [];
@@ -170,14 +176,14 @@ export class PublishedBlueprints {
         .map((o) => parsePublishedKey(o.key.slice(PUBLISHED_PREFIX.length)))
         .filter((r): r is IPublishedRoute => r !== null),
     );
-    if (round === this.round) this.listing = { at: now, routes };
+    if (round === this.cache.round) this.cache.listing = { at: now, routes };
     return routes;
   }
 
   /** the routes of pages deleted while live (`pages/gone/…`), within the same TTL; unreadable → none */
   async gone(now = Date.now()): Promise<readonly string[]> {
-    const round = this.round;
-    const cached = this.goneListing;
+    const round = this.cache.round;
+    const cached = this.cache.goneListing;
     if (this.fresh(cached, now)) return cached!.patterns;
     const handle = this.manager.pick('content', 'list');
     if (!handle) return [];
@@ -189,7 +195,7 @@ export class PublishedBlueprints {
     } catch {
       return cached?.patterns ?? [];
     }
-    if (round === this.round) this.goneListing = { at: now, patterns };
+    if (round === this.cache.round) this.cache.goneListing = { at: now, patterns };
     return patterns;
   }
 
@@ -204,8 +210,8 @@ export class PublishedBlueprints {
    * (the set is learned by recomposition instead), within the same freshness as the routes.
    */
   async roots(now = Date.now()): Promise<IBlueprintManifest> {
-    const round = this.round;
-    const cached = this.rootsFile;
+    const round = this.cache.round;
+    const cached = this.cache.rootsFile;
     if (this.fresh(cached, now)) return cached!.file;
     const handle = this.manager.pick('content', 'get');
     if (!handle) return EMPTY_ROOTS;
@@ -214,7 +220,7 @@ export class PublishedBlueprints {
       const res = await handle.get(ROOTS_PATH);
       file = res.ok ? parseRoots(await res.json()) : EMPTY_ROOTS;
     } catch { /* store unreachable — the previous answer, same as routes() */ }
-    if (round === this.round) this.rootsFile = { at: now, file };
+    if (round === this.cache.round) this.cache.rootsFile = { at: now, file };
     return file;
   }
 
@@ -224,8 +230,8 @@ export class PublishedBlueprints {
   }
 
   private async config(now: number): Promise<{ languages: ILanguages; namespace: string | null }> {
-    const round = this.round;
-    const cached = this.langs;
+    const round = this.cache.round;
+    const cached = this.cache.langs;
     if (this.fresh(cached, now)) return cached!;
     const handle = this.manager.pick('content', 'get');
     if (!handle) return { languages: DEFAULT_LANGUAGES, namespace: null };
@@ -238,7 +244,7 @@ export class PublishedBlueprints {
       namespace = projectNamespaceOf(config);
     } catch { /* store unreachable — the previous answer, same as routes() */ }
     const read = { at: now, languages, namespace };
-    if (round === this.round) this.langs = read;
+    if (round === this.cache.round) this.cache.langs = read;
     return read;
   }
 
@@ -246,11 +252,11 @@ export class PublishedBlueprints {
   async prefab(name: string): Promise<IUnitSource | null> {
     const handle = this.manager.pick('content', 'get');
     if (!handle) return null;
-    if (this.generation && this.prefabs.has(name)) return this.prefabs.get(name) ?? null;
-    const round = this.round;
+    if (this.cache.generation && this.cache.prefabs.has(name)) return this.cache.prefabs.get(name) ?? null;
+    const round = this.cache.round;
     // a failed read throws and is not kept
     const unit = await contentPrefabLoader((key) => handle.get(key))(name);
-    if (this.generation && round === this.round) this.prefabs.set(name, unit);
+    if (this.cache.generation && round === this.cache.round) this.cache.prefabs.set(name, unit);
     return unit;
   }
 
@@ -260,34 +266,35 @@ export class PublishedBlueprints {
    */
   async meta(name: string, rev: number): Promise<IPageMeta | null> {
     const key = `${name}@${rev}`;
-    if (this.metas.has(key)) return this.metas.get(key) ?? null;
-    const kept = this.docs.get(key)?.doc;
+    if (this.cache.metas.has(key)) return this.cache.metas.get(key) ?? null;
+    const kept = this.cache.docs.get(key)?.doc;
     const doc = kept ?? (await this.read(name, rev))?.doc ?? null;
     const raw = (doc as { meta?: unknown } | null)?.meta;
     const meta = raw && typeof raw === 'object' ? raw as IPageMeta : null;
     // a revision never changes: its meta is kept (unknown revisions are asked again)
-    if (doc) bounded(this.metas, key, meta, METAS_MAX);
+    if (doc) bounded(this.cache.metas, key, meta, METAS_MAX);
     return meta;
   }
 
   /** a published revision's document — immutable, so kept while the budget allows */
   async doc(name: string, rev: number): Promise<IBlueprint | null> {
     const key = `${name}@${rev}`;
-    const known = this.docs.get(key);
+    const known = this.cache.docs.get(key);
     if (known) {
-      this.docs.delete(key);
-      this.docs.set(key, known);
+      this.cache.docs.delete(key);
+      this.cache.docs.set(key, known);
       return known.doc;
     }
     const read = await this.read(name, rev);
     if (!read) return null;
     if (read.bytes <= DOCS_BUDGET_BYTES / 2) {
-      this.docs.set(key, read);
-      this.docsBytes += read.bytes;
-      while (this.docsBytes > DOCS_BUDGET_BYTES) {
-        const [oldest, entry] = this.docs.entries().next().value!;
-        this.docs.delete(oldest);
-        this.docsBytes -= entry.bytes;
+      this.cache.docsBytes -= this.cache.docs.get(key)?.bytes ?? 0;
+      this.cache.docs.set(key, read);
+      this.cache.docsBytes += read.bytes;
+      while (this.cache.docsBytes > DOCS_BUDGET_BYTES) {
+        const [oldest, entry] = this.cache.docs.entries().next().value!;
+        this.cache.docs.delete(oldest);
+        this.cache.docsBytes -= entry.bytes;
       }
     }
     return read.doc;
@@ -295,7 +302,7 @@ export class PublishedBlueprints {
 
   /** the JSON size of a revision document read before; undefined — not read (or forgotten) */
   sizeOf(name: string, rev: number): number | undefined {
-    return this.sizes.get(`${name}@${rev}`);
+    return this.cache.sizes.get(`${name}@${rev}`);
   }
 
   private async read(name: string, rev: number): Promise<{ doc: IBlueprint; bytes: number } | null> {
@@ -307,7 +314,7 @@ export class PublishedBlueprints {
       return null;
     }
     const text = await res.text();
-    bounded(this.sizes, `${name}@${rev}`, text.length, METAS_MAX);
+    bounded(this.cache.sizes, `${name}@${rev}`, text.length, METAS_MAX);
     return { doc: JSON.parse(text) as IBlueprint, bytes: text.length };
   }
 }

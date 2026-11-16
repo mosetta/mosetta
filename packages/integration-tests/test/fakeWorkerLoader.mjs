@@ -1,6 +1,6 @@
 // Test double of workerd's Worker Loader binding: composes once per name (like the real one),
 // executes the map's `index.js` — the runner's UNIVERSAL GLUE, which imports `module.js` and
-// the page's module beside it — and calls its `fetch` with the compose-time env.
+// the page's module beside it — and calls its `fetch` with static env and per-invocation props.
 //
 // The isolate's module map is written to a fresh temp dir and the entry is imported via a
 // file:// URL — so RELATIVE and COMPUTED dynamic sibling imports (`import('./' + name)`, the
@@ -39,9 +39,10 @@ export function fakeWorkerLoader(log = []) {
           const entry = modules['index.js'] ? 'index.js' : 'module.js';
           const { default: module } = await import(pathToFileURL(path.join(dir, entry)).href);
           return {
-            async fetch(req) {
+            async fetch(req, props) {
               try {
-                return await module.fetch(req, env);
+                envs.set(name, { ...env, ...props?.bindings });
+                return await module.fetch(req, env, { props });
               } catch (e) {
                 return new Response(
                   JSON.stringify({ error: { code: 'ISOLATE_FAILED', message: String(e?.message ?? e) } }),
@@ -53,7 +54,7 @@ export function fakeWorkerLoader(log = []) {
         })());
       }
       const p = isolates.get(name);
-      return { getEntrypoint: () => ({ fetch: async (req) => (await p).fetch(req) }) };
+      return { getEntrypoint: (_entrypoint, options) => ({ fetch: async (req) => (await p).fetch(req, options?.props) }) };
     },
   };
 }

@@ -22,7 +22,7 @@ import { CONFIG_PATH, versionPath } from '@mosetta/content/paths';
 import { DEFAULT_LANGUAGES, languageOfPath, metaInLanguage, parseLanguages } from '@mosetta/content/i18n';
 import type { ILanguages } from '@mosetta/content/i18n';
 import { matchPattern, parsePattern, PatternRouter } from '../Router';
-import { PublishedBlueprints } from '../PagesRepository';
+import { PublishedBlueprintCache, PublishedBlueprints } from '../PagesRepository';
 import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
 import type { IRouteMatch } from '@mosetta/core';
@@ -444,7 +444,7 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
   // THE SITE (ADR-0052): what the isolate keeps for as long as it lives — the published content
   // it read (valid while the runner vouches for the same content generation) and the linker that
   // links more as its pages need it
-  let siteRepo: PublishedBlueprints | null = null;
+  const siteContent = new PublishedBlueprintCache();
   // one linker per version policy: a page whose policy differs from another's must not link
   // through a registry that resolved the other's versions (the browser follows each page's own)
   const siteLinkers = new Map<string, ClosureLinker>();
@@ -791,8 +791,7 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
         // everything read so far, another one drops it. Without it (a runner that keeps no
         // marker — dev) the repository asks the marker itself and reads anew what changed
         const generation = request.headers.get(CONTENT_GENERATION_HEADER);
-        siteRepo ??= new PublishedBlueprints({ providers: [contentProvider] });
-        const repo = siteRepo;
+        const repo = new PublishedBlueprints({ providers: [contentProvider], cache: siteContent });
         if (generation !== null) {
           if (repo.vouch(generation)) forgetSitePages();
         } else {

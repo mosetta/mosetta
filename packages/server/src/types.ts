@@ -24,7 +24,7 @@ export interface IWorkerCode {
   readonly globalOutbound?: unknown;
 }
 export interface IWorkerStub {
-  getEntrypoint(): { fetch(request: Request): Promise<Response> };
+  getEntrypoint(name?: string, options?: { readonly props: Record<string, unknown> }): { fetch(request: Request): Promise<Response> };
 }
 export interface IWorkerLoader {
   get(name: string, factory: () => IWorkerCode | Promise<IWorkerCode>): IWorkerStub;

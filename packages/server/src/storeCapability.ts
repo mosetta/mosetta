@@ -9,7 +9,8 @@
 // granted mode — stay on the host's side; the isolate sees five methods, no more.
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { StoreCapabilityCore } from '@mosetta/stores';
-import type { ICapabilityGrant, IListedObject, IPutMeta, IStoreCapability, TCapabilityGrant } from '@mosetta/stores';
+import type { ICapabilityGrant, IListedObject, IPutMeta, IStoreCapability } from '@mosetta/stores';
+import type { TRequestStoreGrant } from './factory/shared';
 
 // how the capability reaches the store: the host may route it (the dev worker serves its own
 // origin from disk — a loopback socket per store call is the exhaustion we have already hit)
@@ -60,7 +61,7 @@ export interface IHostContext {
  * fields, which neither JSON nor structured clone carry — a real Worker Loader would pass the
  * isolate an empty object, a loud failure at the first call, not a silent key.
  */
-export function grantThrough(ctx: IHostContext | undefined): TCapabilityGrant | undefined {
+export function grantThrough(ctx: IHostContext | undefined): TRequestStoreGrant | undefined {
   const entrypoint = ctx?.exports?.StoreCapability as ((options: { props: ICapabilityGrant }) => unknown) | undefined;
   return typeof entrypoint === 'function' ? (grant) => entrypoint({ props: grant }) : undefined;
 }

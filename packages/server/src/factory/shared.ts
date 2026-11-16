@@ -11,7 +11,7 @@ import { versionedUrl } from '@mosetta/runtime/resolver';
 import { BLOCK_GIVEN_HEADER, BLOCK_HEADER, DESCRIBE_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, SERVICE_CALL_HEADER, SESSION_COOKIE } from '@mosetta/server-action/core';
 import { PREVIEW_OVERRIDE_HEADER } from '../previewOverride';
 import { actionGrantIndexOf, effectiveMode, PRIMARY_TILE_HOST, StoreConnectors, registryIndexOf } from '@mosetta/stores';
-import type { IStoreConnector, StoreIntent, TCapabilityGrant } from '@mosetta/stores';
+import type { ICapabilityGrant, IStoreConnector, StoreIntent, TCapabilityGrant } from '@mosetta/stores';
 import type { ILineInstruction, IArtifactRef, IRouterStores } from '@mosetta/router/core';
 
 /** a short word for an icon's address — what a cache key carries of it */
@@ -331,9 +331,12 @@ export type TSecretsGrant = (module: { readonly namespace: string; readonly name
  */
 export type TDatabaseGrant = () => unknown;
 
+/** The effective inward request, after public rendering has discarded authenticated identity. */
+export type TRequestStoreGrant = (grant: ICapabilityGrant, request: Request) => unknown;
+
 /** what the host grants isolates: its stores (every isolate, by kind), its secrets and its database (server actions only) */
 export interface IGrants {
-  readonly store: TCapabilityGrant;
+  readonly store: TRequestStoreGrant;
   readonly secrets: TSecretsGrant | null;
   readonly database: TDatabaseGrant | null;
   /** what actions are granted for this request — the host's own list when it names none */

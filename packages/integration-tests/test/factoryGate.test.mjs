@@ -265,6 +265,67 @@ describe('the factory gate', () => {
     }
   });
 
+  it('refreshes capabilities on a warm action and keeps different people and allowances out of shared globals', async () => {
+    const seen = fakeLoader();
+    const staticEnvs = [];
+    const isolated = { get: (name, factory) => seen.get(name, async () => {
+      const code = await factory();
+      staticEnvs.push(code.env);
+      return code;
+    }) };
+    const granted = new FactoryGate(isolated, origin);
+    const probe = state.probe;
+    state.probe = `let first = null; export default {
+      async fetch(request, env) {
+        const value = await env.SECRETS.get('KEY');
+        first ??= value;
+        return Response.json({ value, first });
+      }
+    };`;
+    const word = (id, permission = '*') => JSON.stringify({ id, may: [{ projectId: 'project', permission, scopeId: '*' }] });
+    const invoke = async (identity, value) => {
+      const response = await granted.fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, {
+        method: 'POST', headers: { 'x-mosetta-identity': identity },
+      }), undefined, undefined, undefined, () => ({ get: () => Promise.resolve(value) }));
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    try {
+      expect(await invoke(word('alice'), 'first')).toEqual({ value: 'first', first: 'first' });
+      expect(await invoke(word('alice'), 'fresh')).toEqual({ value: 'fresh', first: 'first' });
+      expect(await invoke(word('bob'), 'bob')).toEqual({ value: 'bob', first: 'bob' });
+      expect(await invoke(word('alice', 'content.read'), 'limited')).toEqual({ value: 'limited', first: 'limited' });
+      expect(seen.log).toHaveLength(3);
+      expect(staticEnvs.every((env) => !('SECRETS' in env) && !('DATABASE' in env) && !Object.keys(env).some((key) => /^STORE_|^GRANT_/.test(key)))).toBe(true);
+    } finally {
+      state.probe = probe;
+    }
+  });
+
+  it('gives a store grant the effective request after public rendering has dropped identity', async () => {
+    const registry = [
+      { name: 'content', store: 'content', intent: 'read-write', connector: {
+        transport: 's3', endpoint: `${origin}__mosetta_s3__/`, bucket: 'content',
+        credentials: { accessKeyId: 'test-id', secretAccessKey: 'test-key' },
+      } },
+      { name: 'public', store: 'public-code', intent: 'read', connector: { transport: 'web', url: origin } },
+      { name: 'private', store: 'private-code', intent: 'read', connector: { transport: 'web', url: `${origin}private/` } },
+    ];
+    const granted = new FactoryGate(fakeLoader(), origin, undefined, registry);
+    const identities = [];
+    const grant = (_binding, request) => {
+      identities.push(request.headers.get('x-mosetta-identity'));
+      return { get: () => Promise.resolve(new Response(null, { status: 404 })), put: () => Promise.resolve(new Response(null, { status: 403 })) };
+    };
+    const identity = JSON.stringify({ id: 'alice', may: [{ projectId: 'project', permission: '*', scopeId: '*' }] });
+    const publicResponse = await granted.fetch(new Request('http://render:3000/grants', { headers: { 'x-mosetta-identity': identity } }), undefined, grant);
+    expect(publicResponse.status).toBe(200);
+    expect(identities).toEqual([null]);
+    identities.length = 0;
+    await granted.fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, { method: 'POST', headers: { 'x-mosetta-identity': identity } }), undefined, grant);
+    expect(identities).toEqual([identity]);
+  });
+
   it('the project\'s secrets reach an action only — a capability for its own module, asked by name', async () => {
     const asked = [];
     const secrets = (module) => ({

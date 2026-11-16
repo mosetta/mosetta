@@ -7,7 +7,11 @@ export const UNIVERSAL_GLUE_SOURCE = `import module from './module.js';
 export default {
   async fetch(request, env, ctx) {
     try {
-      return await module.fetch(request, env, ctx);
+      const bindings = ctx?.props?.bindings;
+      if (!bindings || typeof bindings !== 'object' || Array.isArray(bindings)) {
+        throw new Error('The host did not supply per-request bindings');
+      }
+      return await module.fetch(request, { ...env, ...bindings }, ctx);
     } catch (e) {
       return new Response(
         JSON.stringify({ error: { code: 'ISOLATE_FAILED', message: String((e && e.message) || e) } }),

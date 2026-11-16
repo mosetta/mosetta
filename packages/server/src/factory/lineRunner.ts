@@ -9,6 +9,7 @@ import { artifactPath, closureHash } from '../router/closure';
 // the header a host names a project's disconnected distributions in (ADR-0059) — read per request
 export { DISABLED_DISTRIBUTIONS_HEADER } from '../siteComposition';
 import { parseTar } from '@mosetta/tar';
+import { IDENTITY_HEADER } from '@mosetta/server-action/core';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { ILineInstruction, IArtifactRef } from '@mosetta/router/core';
 import type { IResponseCache, IWorkerLoader, TWorkerModule } from '../types';
@@ -32,6 +33,15 @@ export class LineRunner {
   private readonly artifacts = new Map<string, string>();
 
   private readonly binaries = new Map<string, ArrayBuffer>();
+
+  private runtimeKey: string | null = null;
+
+  private async runtimeIdentity(): Promise<string> {
+    this.runtimeKey ??= toBase64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(
+      JSON.stringify([UNIVERSAL_GLUE_SOURCE, COMPAT_DATE, COMPAT_FLAGS]),
+    )))).slice(0, 22);
+    return this.runtimeKey;
+  }
 
   // the isolates this runner composed, by name: a warm one is reached without fetching its code
   // again (the loader holds it; if it dropped it, the loader asks the factory, which composes)
@@ -221,7 +231,10 @@ export class LineRunner {
     }
     // named by the code (epoch), the instruction and what it learned — not by the content: a
     // publish reaches a site as the generation its requests carry, the isolate lives on
-    const name = `iso:${this.scope}|${selector}:${epoch}:${iso.cacheId}${suffix}${grants.actionsKey !== null ? `+g:${grants.actionsKey}` : ''}`;
+    // Module globals must not retain one person's data or capabilities for another person.
+    const word = request.headers.get(IDENTITY_HEADER);
+    const authority = word ? `+who:${toBase64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(word)))).slice(0, 22)}` : '';
+    const name = `iso:${this.scope}|${selector}:${epoch}:${iso.cacheId}${suffix}${grants.actionsKey !== null ? `+g:${grants.actionsKey}` : ''}${authority}+rt:${await this.runtimeIdentity()}`;
     const withExtra = (modules: Record<string, TWorkerModule>) => {
       for (const [extra, mod] of Object.entries(extraModules ?? {})) {
         if (modules[extra] === undefined) modules[extra] = mod;
@@ -277,9 +290,8 @@ export class LineRunner {
         // zone's subrequest to itself would otherwise skip
         ...(iso.cacheId.startsWith('sa:') && grants.outbound ? { globalOutbound: grants.outbound } : {}),
         env: {
-          ...grantedEnv(iso, registry, grants.store, grants.actions),
-          ...secretsEnv(iso, grants.secrets),
-          ...databaseEnv(iso, grants.database),
+          // Cached code carries static data only. RPC capabilities belong to each invocation.
+          ...(iso.data ?? {}),
           // a site knows its own map (what a page lacks is asked for by reference) and its engine
           // (a page of another root's facet is handed over)
           ...(site ? {
@@ -293,7 +305,12 @@ export class LineRunner {
     });
     try {
       // the ORIGINAL request — with its body — goes to the target; the response streams through
-      const run = () => isolate.getEntrypoint().fetch(request);
+      const bindings = {
+        ...grantedEnv(iso, registry, (grant) => grants.store(grant, request), grants.actions),
+        ...secretsEnv(iso, grants.secrets),
+        ...databaseEnv(iso, grants.database),
+      };
+      const run = () => isolate.getEntrypoint(undefined, { props: { bindings } }).fetch(request);
       return await (timing ? timing.measure('render', run) : run());
     } catch (e) {
       // e.g. the isolate failed to START (broken artifact) — "can't serve", never a runner crash
