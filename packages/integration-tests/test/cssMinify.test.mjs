@@ -8,6 +8,7 @@
 //     also in the minified one (checked on the real 120-kilobyte vendor css, not just the fixture);
 //  4) the css entity's `integrity` is computed over the SERVED (minified) bytes — otherwise the
 //     runner would reject the delivery.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,7 +28,7 @@ describe('css minification', () => {
     dev = await build(root, { ...nodeBinding, mode: 'development', log: () => {} });
     prod = await build(root, { ...nodeBinding, mode: 'production', log: () => {} });
     cssFiles = [...dev.fs.files.keys()].filter((k) => k.endsWith('.css'));
-  }, 120_000);
+  }, 2 * COLD_BUILD_TIMEOUT);
 
   // 1) — prod is smaller, dev untouched
   it('prod compresses every css artifact, dev stays readable', () => {

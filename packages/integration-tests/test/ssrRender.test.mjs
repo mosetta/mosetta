@@ -4,6 +4,7 @@
 // and the app's Component STREAMED into #root. Pins: markup of a real component inside #root,
 // node-settings flow, asset URLs from the substituted import.meta.url, css links, holder global,
 // and the degrade-to-shell path on broken closures.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -109,7 +110,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
       PROVIDERS,
       PAGE,
     };
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(() => {
     contentSrv?.close();

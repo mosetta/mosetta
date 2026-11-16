@@ -9,6 +9,7 @@
 //     from the public zone at all (404) — drafts live in the private zone;
 //  5) the render repository on top of this: route match, one document fetch, 304 does not
 //     re-download.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -66,7 +67,7 @@ describe('published pages listing', () => {
     // against the REAL content channel: the dev worker serves the published listing
     dev = await startDev({ ...nodeBinding, root, contentRoot, port: await freePort(), typecheck: false });
     base = `${dev.origin}/__mosetta__/`;
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
     await dev?.shutdown();

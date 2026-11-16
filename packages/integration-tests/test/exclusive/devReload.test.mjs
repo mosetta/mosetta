@@ -3,6 +3,7 @@
 // The test drives the LOOP (`startDevBuilder`) without any HTTP: serving and SSE are the
 // worker's job, covered by `devSinglePort`. Here — watch, rebuild, and resolution
 // freshness.
+import { COLD_BUILD_TIMEOUT } from '../harness/coldBuild.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -79,7 +80,7 @@ describe('dev reload policy', () => {
       },
     });
     r0 = rebuilds;
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(() => {
     if (pageOriginal !== null) fs.writeFileSync(pageFile, pageOriginal);

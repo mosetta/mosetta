@@ -2,6 +2,7 @@
 // node renders — useTile suspends (throws the loader promise), <Suspense> shows its fallback, and
 // after the safe loader settles the subtree re-renders with the module. Same mechanism the editor
 // would use to add a component at runtime.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { MessageChannel } from 'node:worker_threads';
@@ -63,7 +64,7 @@ describe('lazy dynamic module loading', () => {
 
     const moduleUrl = (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href;
     loader = createTileLoader(System, (ref) => moduleUrl(ref));
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(() => {
     dom?.window?.close();

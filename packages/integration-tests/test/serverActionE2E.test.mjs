@@ -3,6 +3,7 @@
 //     → fetch monolith + glue from the PRIVATE provider → env.LOADER isolate → DI-resolve → Zod → run
 //     → serialized result. Proves Worker Loader execution, private-namespace read, and the DI/Zod glue.
 // Needs real workerd (Worker Loader is workerd-only) — spawns it, so this test is NOT in the node-only run.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -41,7 +42,7 @@ describe('server-action E2E through workerd (stage 3/4)', () => {
     const config = writeWorkerdConfig({ workerCode, port, providerOrigin: `${provider.origin}/` });
     dir = config.dir;
     child = await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath: config.configPath, port });
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(() => {
     // SIGKILL: workerd occasionally survives SIGTERM and its stdio pipes then keep node alive forever

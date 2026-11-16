@@ -10,6 +10,7 @@
 //     resolution without touching a single source file;
 //  6) a graph file that disappeared is also an invalidation (otherwise dev would keep serving
 //     a dead artifact).
+import { COLD_BUILD_TIMEOUT } from '../harness/coldBuild.mjs';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -50,7 +51,7 @@ describe('artifact cache between build iterations', () => {
     baseline = await build(root, { ...nodeBinding, mode: 'development', log: () => {} });
     await build(root, { ...opts, cache });
     cold = cache.take();
-  }, 120_000);
+  }, 2 * COLD_BUILD_TIMEOUT);
 
   it('first build compiles everything', () => {
     expect(cold.misses, `first build compiles everything (built ${cold.misses})`).toBeGreaterThan(20);
@@ -62,7 +63,7 @@ describe('artifact cache between build iterations', () => {
     expect(warmStats.misses, `nothing changed → nothing to rebuild (rebuilt ${warmStats.misses})`).toBe(0);
     expect(warmStats.hits, 'all artifacts reused').toBe(cold.misses);
     expect(diffs(baseline, warm), 'cached artifacts are byte-identical to an uncached build').toBe(0);
-  });
+  }, COLD_BUILD_TIMEOUT);
 
   it('editing an app module rebuilds exactly one artifact', async () => {
     touch(path.join(root, 'tiles', 'hello', 'hello.component.tsx'));
@@ -70,7 +71,7 @@ describe('artifact cache between build iterations', () => {
     const appStats = cache.take();
     expect(appStats.misses, `editing a module rebuilds exactly it (rebuilt ${appStats.misses})`).toBe(1);
     expect(diffs(baseline, afterApp), 'bytes did not diverge').toBe(0);
-  });
+  }, COLD_BUILD_TIMEOUT);
 
   it('monorepo: workspace library and framework source edits invalidate dependents', async () => {
     const outside = [...warm.watchFiles].filter((f) => !f.startsWith(root));
@@ -92,7 +93,7 @@ describe('artifact cache between build iterations', () => {
     const fwStats = cache.take();
     expect(fwStats.misses, `editing a framework source invalidates dependent artifacts (rebuilt ${fwStats.misses})`).toBeGreaterThanOrEqual(1);
     expect(diffs(baseline, afterFw), 'bytes did not diverge').toBe(0);
-  });
+  }, 2 * COLD_BUILD_TIMEOUT);
 
   it('epoch: mode change and package catalog change reset the cache entirely', async () => {
     await build(root, { ...opts, cache, mode: 'production' });
@@ -110,7 +111,7 @@ describe('artifact cache between build iterations', () => {
     });
     await build(root, { ...opts, cache, mode: 'production', resolver: changedCatalog });
     expect(cache.take().hits, 'a changed package catalog resets the cache (different resolution, same sources)').toBe(0);
-  });
+  }, 3 * COLD_BUILD_TIMEOUT);
 
   it('missing graph file invalidates the artifact', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-cache-'));

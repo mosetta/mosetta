@@ -6,6 +6,7 @@
 //   render: /bench page → three panels from settings, tree children fill panels BY SLOT, tabs
 //           carry titles, and the user's arrangement rides the address bar as a compact query
 //           parameter (a preference, never content).
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { MessageChannel } from 'node:worker_threads';
@@ -34,7 +35,7 @@ describe('mosetta-ui dock e2e', () => {
     const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-dist-')); // own dist: tests run CONCURRENTLY
     distro = path.join(outDir, 'public');
     await staticBuild(root, { ...nodeBinding, outDir, log: () => {} });
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(() => {
     dom?.window.close();

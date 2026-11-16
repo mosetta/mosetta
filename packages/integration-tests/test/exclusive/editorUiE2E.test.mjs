@@ -2,6 +2,7 @@
 // (the workbench shell with its pages list, built from real sources), useServerAction talks
 // through workerd (Worker Loader isolate → content module → provider) and a click on "publish"
 // flips a real revision on disk — with the pages list refetching itself via tag invalidation.
+import { COLD_BUILD_TIMEOUT } from '../harness/coldBuild.mjs';
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { MessageChannel } from 'node:worker_threads';
@@ -154,7 +155,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     rootEl = globalThis.document.getElementById('root');
     rootEl.setAttribute('data-modules-holder', HOLDER);
     await mountRoot({ loader, distro, rootEl, page });
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
     releaseComponents();

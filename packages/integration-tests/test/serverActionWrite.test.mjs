@@ -3,6 +3,7 @@
 //   transport PUTs to the provider's content endpoints → provider writes the folder-per-entity source
 //   (pages/<name>/page.json meta + versions/1.json) on disk.
 // Proves: outbound-fetch from the isolate + the provider descriptor + s3 write surface. Real workerd.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -29,7 +30,7 @@ describe('server-action write path (stage 3/4)', () => {
     // ONE port: dev boots a workerd that serves both rendering and the content
     // channel — no separate provider or manual spawn anymore
     dev = await startDev({ ...nodeBinding, root, port, contentRoot, typecheck: false });
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
     // SIGKILL: workerd occasionally survives SIGTERM and its stdio pipes then keep node alive forever

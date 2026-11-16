@@ -1,6 +1,7 @@
 // Server-action modules build into self-contained PRIVATE monoliths at
 // private/modules/<full-id>/ — one ESM per module, everything bundled (external: []), Web API only,
 // kept OUT of the public client distributive.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -15,7 +16,7 @@ describe('server build (private monoliths)', () => {
 
   beforeAll(async () => {
     state = await build(root, { ...nodeBinding, log: () => {} });
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   it('builds greet.server.ts into a self-contained private monolith exporting `module`', () => {
     const full = '_ns_spike_t_server_n_greet_v_0_0_1';

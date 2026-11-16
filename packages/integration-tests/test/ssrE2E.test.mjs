@@ -5,6 +5,7 @@
 // Pins: real server markup on the wire (settings, provider-absolute assets), the ssrRendered
 // envelope stamp, holes excluded, isolate caching across requests, and the non-ssr page keeping
 // the empty-#root shell. Needs real workerd — NOT in the node-only run.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -29,7 +30,7 @@ describe('SSR E2E through workerd (stage 5)', () => {
     const workerCode = await buildRenderWorker({ mode: 'development' });
     const { configPath } = writeWorkerdConfig({ workerCode, port, providerOrigin: `${provider.origin}/` });
     child = await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath, port });
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(() => {
     if (child) child.kill('SIGKILL');

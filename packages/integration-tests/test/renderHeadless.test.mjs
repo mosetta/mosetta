@@ -1,6 +1,7 @@
 // Headless render proof mirroring the runtime: install the resolve hook from the root
 // node's settings, System.import every referenced module, expose the holder, and mount the root
 // module's Component the way its script facet would (mountRoot mirrors startAndMount).
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { MessageChannel } from 'node:worker_threads';
@@ -67,7 +68,7 @@ describe('headless render (script-facet mount path)', () => {
     // same safe loader the runtime uses → holder exposes the unified getModule/loadModule (ILoadedTile shape)
     loader = createTileLoader(System, (ref) => moduleUrl(ref));
     await Promise.all([...refs].map((ref) => loader.load(ref)));
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(() => {
     if (outDir) fs.rmSync(outDir, { recursive: true, force: true });

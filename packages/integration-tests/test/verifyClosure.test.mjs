@@ -1,5 +1,6 @@
 // Verification: load a built module + its full dependency closure through real SystemJS,
 // using the runtime resolve hook with a late-bound base. Proves the graph links & executes.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -32,7 +33,7 @@ describe('dependency closure via SystemJS', () => {
 
     const base = pathToFileURL(distro).href.replace(/\/?$/, '/'); // injected base (== loader's distributive root)
     installResolver(System, { base });
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(() => {
     fs.rmSync(outDir, { recursive: true, force: true });

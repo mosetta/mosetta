@@ -2,6 +2,7 @@
 // a library released there at its version is not built again, nor a published package released
 // there with what it imports; the app itself and the packages of the distribution's own sources
 // always are, and the app's modules still name what they import.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,7 +23,7 @@ describe('a build into a target that already holds part of it', () => {
 
   beforeAll(async () => {
     full = await build(root, { ...nodeBinding, mode: 'production', log: () => {} });
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   it('builds its own, leaves the released library and the released published package', async () => {
     const before = tileDescriptorsOf(full);
@@ -54,7 +55,7 @@ describe('a build into a target that already holds part of it', () => {
     expect(after.length).toBeLessThan(before.length);
     expect(log.some((line) => /\(1 released — not built\)/.test(line)), 'the library said').toBe(true);
     expect(log.some((line) => /released — not built\)/.test(line) && /package tile/.test(line)), 'the packages said').toBe(true);
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   it('built over a platform\'s descriptor (mosetta build --released), it is a tile palette of its brand', async () => {
     const before = tileDescriptorsOf(full);
@@ -70,5 +71,5 @@ describe('a build into a target that already holds part of it', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 });

@@ -1,6 +1,7 @@
 // Static publish / SSG. Builds the deployable distributive and asserts the layout:
 // concrete-route pages → flat <name>.html, pages.json (array, for SPA router), system.js as a file,
 // artifacts present, pages/ collection NOT shipped, and devOnly page + prefab excluded.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,7 +27,7 @@ describe('static publish (stage 4, SSG)', () => {
   beforeAll(async () => {
     outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-dist-'));
     await staticBuild(root, { ...nodeBinding, outDir, log: () => {} });
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(() => {
     fs.rmSync(outDir, { recursive: true, force: true });

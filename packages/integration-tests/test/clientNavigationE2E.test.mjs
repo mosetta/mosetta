@@ -2,6 +2,7 @@
 // click on a link block — the document of the next page is fetched, the tree swapped in place:
 // the block both pages share under one node id keeps its DOM and its state, the words of the
 // next page appear, the address and the title follow, and Back brings the first page back.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -69,7 +70,7 @@ describe('client navigation e2e', () => {
     // the server-rendered markup is there at once; the handlers only after hydration — a react
     // fiber on the element says the tree is live
     await until('the page hydrated', () => Object.keys(q('[data-counter]')).some((k) => k.startsWith('__reactFiber')));
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
     dom?.window.close();

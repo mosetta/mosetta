@@ -2,6 +2,7 @@
 // html would carry in #pageContent, as json, with the head the protocol writes — what a
 // client-side move fetches. The marker stays out of the route's search; what is not a page
 // answers as it always did (a plain 404), never as a document.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,7 +23,7 @@ describe('the document form of a page', () => {
     contentRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-doc-')));
     fs.cpSync(path.join(root, 'pages'), path.join(contentRoot, 'pages'), { recursive: true });
     dev = await startDev({ ...nodeBinding, root, contentRoot, port: await freePort(), typecheck: false });
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
     await dev?.shutdown();

@@ -6,6 +6,7 @@
 //  2) collectBrowserBoot/catalog: cascade (css entities before module css), dedup across
 //     modules, css entities never enter the js preload; mosaicTileSlice carries the closure
 //     (lazy included) and is accepted by tileDescriptorsOf on par with the aggregate array.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
@@ -33,7 +34,7 @@ describe('shared css entities', () => {
     state = await build(root, { ...nodeBinding, mode: 'production', log: () => {} });
     const entities = JSON.parse(state.fs.get('public/modules.json'));
     catalog = Object.fromEntries(entities.map((e) => [e.id, e]));
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   it('emits css dependencies as catalog entities: dedup, unscoped, descriptors, authored styles intact', () => {
     const btnCss = catalog[BTN].dependencies.filter(isCssId);

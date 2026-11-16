@@ -6,6 +6,7 @@
 // conditional `exports` (`browser`/`import`/`require` pointing at different files) would split
 // them SILENTLY: the artifact would build from a different source. This test is where such a
 // divergence becomes loud.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -37,7 +38,7 @@ describe('monolith port-resolution parity', () => {
     const viaEsbuild = await build(root, { ...nodeBinding, engine: withoutPort, mode: 'production', log: () => {} });
     a = privateOf(viaPort);
     b = privateOf(viaEsbuild);
-  }, 120_000);
+  }, 2 * COLD_BUILD_TIMEOUT);
 
   it('produces the same set of private monoliths with and without the port', () => {
     expect(a.length > 0, 'the fixture must produce at least one private monolith').toBe(true);
@@ -72,5 +73,5 @@ describe('monolith port-resolution parity', () => {
       sawPlugin.length > 0 && sawPlugin.every(Boolean),
       'every monolith build must carry the port plugin',
     ).toBe(true);
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 });

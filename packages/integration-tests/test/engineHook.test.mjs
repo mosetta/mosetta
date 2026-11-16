@@ -3,6 +3,7 @@
 // exactly the hatch contract: the hook loads, its engine WORKS (a build on it yields the same
 // artifacts), and an invalid shape is rejected with a clear error instead of failing deep inside
 // the build.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -79,7 +80,7 @@ export default async function engine({ mode }) {
       if (Buffer.compare(Buffer.from(viaHook.fs.get(rel)), Buffer.from(c)) !== 0) diffs++;
     }
     expect(diffs, `artifacts via hook diverged in ${diffs} files`).toBe(0);
-  });
+  }, 2 * COLD_BUILD_TIMEOUT);
 
   it('invalid hook shape → clear error at load time (file + what is missing)', async () => {
     // invalid shape: error AT LOAD, naming the file — not a failure deep inside the build

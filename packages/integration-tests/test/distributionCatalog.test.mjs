@@ -3,6 +3,7 @@
 // with package.json behind the description and the source. A block's icon is `<name>.icon.svg`
 // beside its module, shipped under a name of its content; what it keeps in its settings is
 // `<name>.settings.ts`, put into its entry as JSON Schema by a host that runs code at build time.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -21,7 +22,7 @@ describe('distributions in the catalog', () => {
   beforeAll(async () => {
     state = await build(root, { ...nodeBinding, log: () => {} });
     catalog = JSON.parse(state.fs.get('public/modules.json'));
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   it('a library that brings blocks is an entity of its own: what it calls itself, its pictures, its source', () => {
     const ui = catalog.find((d) => d.id === `_ns_mosetta-ui_t_distribution_n_mosetta-ui_v_${KIT_VERSION.replace(/\./g, '_')}`);
@@ -64,7 +65,7 @@ describe('distributions in the catalog', () => {
     });
     expect(JSON.parse(String(described.fs.get(`public/modules/${HEADING}/${HEADING}.json`))).settings, 'its descriptor beside the module too').toEqual(heading.settings);
     expect(logged.some((line) => /settings schema/.test(line)), 'nothing to say when they were read').toBe(false);
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   it('a block\'s page ships beside it from the doc comments of its sides, named by `doc`; the palette has a page of its blocks', async () => {
     const heading = catalog.find((d) => d.id === HEADING);
@@ -91,7 +92,7 @@ describe('distributions in the catalog', () => {
     expect(palette, 'every block of the kit links to its page').toContain(`| [text](../${text.id}/${text.id}.doc.md) | `);
     // an undocumented block, listed by its schema's line without a link, is the unit tests' (build/docs.test.ts)
     expect(String(state.fs.get(`public/modules/${ui.id}/doc.md`)), 'where no schema was read, the line is the page\'s own').toMatch(/\| \[text\]\([^)]+\) \| \S/);
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   it('a repository field becomes a link to the package\'s folder', () => {
     expect(sourceLinkOf({ type: 'git', url: 'git+https://github.com/o/r.git', directory: 'packages/kit/' })).toBe('https://github.com/o/r/tree/HEAD/packages/kit');

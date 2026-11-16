@@ -3,6 +3,7 @@
 // version pinned a node harness double instead of what ships to the user.
 // Native-vitest form: the dev worker boots in beforeAll and dies
 // in afterAll; every former ✅-phase is a named it() visible to the reporter.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,7 +43,7 @@ describe('content endpoints v2 (real dev worker)', () => {
   beforeAll(async () => {
     contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-endpoints-'));
     dev = await startDev({ ...nodeBinding, root, port: await freePort(), contentRoot, typecheck: false });
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
     await dev?.shutdown();

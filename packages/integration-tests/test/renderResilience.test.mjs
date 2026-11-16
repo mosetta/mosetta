@@ -2,6 +2,7 @@
 // one (missing artifact → 404). The safe loader resolves the broken one to { error } (no rejection),
 // and the React error boundary renders the page fallback for that subtree only — the sibling and the
 // app survive.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { MessageChannel } from 'node:worker_threads';
@@ -66,7 +67,7 @@ describe('render resilience (broken module isolation)', () => {
 
     const moduleUrl = (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href;
     loader = createTileLoader(System, (ref) => moduleUrl(ref));
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(() => {
     if (outDir) fs.rmSync(outDir, { recursive: true, force: true });

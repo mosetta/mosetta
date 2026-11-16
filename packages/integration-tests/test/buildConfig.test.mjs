@@ -5,6 +5,7 @@
 //  - invariant guard: a plugin breaking the named System.register form fails the build LOUDLY,
 //    pointing at mosetta.build.mjs; the second build() in the SAME process also proves the
 //    mtime cache-bust re-import of the config.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -40,7 +41,7 @@ describe('mosetta.build.mjs extensibility', () => {
       state.fs.get(`private/modules/${SSR}/${SSR}.js`).startsWith('// TAGGED-BY-HOOK'),
       'serverEsbuild hook reached the ssr monolith (banner)',
     ).toBe(true);
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   it('trips the invariant guard loudly and re-imports the config fresh (mtime cache-bust)', async () => {
     await new Promise((r) => setTimeout(r, 10)); // distinct mtime → distinct cache-bust URL
@@ -59,5 +60,5 @@ describe('mosetta.build.mjs extensibility', () => {
     } finally {
       fs.writeFileSync(cfgFile, cfgOriginal);
     }
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 });

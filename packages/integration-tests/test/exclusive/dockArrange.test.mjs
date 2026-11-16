@@ -7,6 +7,7 @@
 //                   palette takes its BOTTOM, settings starts the right column; canvas active
 //   re-arrange    → existing panels are activated, not duplicated
 //   conflict rule → a companion sharing the PRIMARY's group is left inactive (it would cover it)
+import { COLD_BUILD_TIMEOUT } from '../harness/coldBuild.mjs';
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { MessageChannel } from 'node:worker_threads';
@@ -117,7 +118,7 @@ describe('dock arrange (the offered left/center/right arrangement)', () => {
     rootEl = globalThis.document.getElementById('root');
     rootEl.setAttribute('data-modules-holder', HOLDER);
     await mountRoot({ loader, distro, rootEl, page });
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   // NO global teardown: react's scheduler keeps flushing after the file ends, and tearing the
   // window from under it turns every late tick into an uncaught error. The next exclusive file

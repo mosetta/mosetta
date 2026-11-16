@@ -2,6 +2,7 @@
 // in workerd; isolates emulated by fakeWorkerLoader). Proves the WHOLE new chain on a real build:
 // runner → router monolith (fetched from content-private) → verdict → ssr isolate → shell HTML
 // pointing at the provider, with the page tree embedded.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -28,7 +29,7 @@ describe('render worker (node execution of the Workers handler)', () => {
     const imported = await importServer(SERVER_WORKER_ENTRY);
     cleanup = imported.cleanup;
     worker = imported.module.default;
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(() => {
     cleanup?.();

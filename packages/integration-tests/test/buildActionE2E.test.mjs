@@ -5,6 +5,7 @@
 //   → POST of a binary tar container ("sources + lockfile + tarballs") via /api/server-action/…
 //   → isolate: unpack into a memory FS → scan lock+code → build() on wasm engines
 //   → response: a sha256 manifest — and it MUST MATCH a direct local build.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import { freePort } from './harness/freePort.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -48,7 +49,7 @@ describe('build action e2e', () => {
     const workerCode = await buildRenderWorker({ mode: 'development' });
     const { configPath } = writeWorkerdConfig({ workerCode, port, providerOrigin: `${provider.origin}/` });
     child = await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath, port });
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
     child?.kill('SIGKILL');
@@ -79,7 +80,7 @@ describe('build action e2e', () => {
     expect(res.status, `action answered 200, not ${res.status}: ${raw.slice(0, 300)}`).toBe(200);
     out = JSON.parse(raw);
     expect(out.ok, `build inside the isolate succeeded: ${out.error ?? ''}`).toBe(true);
-  });
+  }, 2 * COLD_BUILD_TIMEOUT);
 
   it('matches every artifact sha256 against the local build', () => {
     // byte-level verdict: sha256 of every artifact equals the local build
@@ -123,7 +124,7 @@ describe('build action e2e', () => {
       String(stamped[1]).includes('.a{color:red;margin:0}'),
       'the marker carries the RESULT of the wasm css compiler (Lightning CSS minified the inline)',
     ).toBe(true);
-  });
+  }, 2 * COLD_BUILD_TIMEOUT);
 
   it('SELF-BUILD: the builder builds its own distribution', async () => {
     // The action builds the very distribution whose monolith is currently executing. The most
@@ -148,5 +149,5 @@ describe('build action e2e', () => {
     // the self-build artifacts contain both the builder monolith and its wasm engines
     expect(out3.files[`private/modules/${FULL}/${FULL}.js`], 'builder monolith built').toBeTruthy();
     expect(out3.files[`private/modules/${FULL}/esbuild.wasm`], 'wasm engine re-emitted as an asset').toBeTruthy();
-  });
+  }, 2 * COLD_BUILD_TIMEOUT);
 });

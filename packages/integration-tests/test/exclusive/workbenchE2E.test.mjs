@@ -9,6 +9,7 @@
 //   save     → savePageDraft writes the DRAFT revision to the provider's disk
 //   publish  → pagesPanel flips the revision live (meta on disk)
 // All content IO hits an ISOLATED tmp contentRoot — the repo's pages are never touched.
+import { COLD_BUILD_TIMEOUT } from '../harness/coldBuild.mjs';
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { MessageChannel } from 'node:worker_threads';
@@ -248,7 +249,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     rootEl = globalThis.document.getElementById('root');
     rootEl.setAttribute('data-modules-holder', HOLDER);
     await mountRoot({ loader, distro, rootEl, page });
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
     // SIGKILL: workerd occasionally survives SIGTERM and its stdio pipes then keep node alive forever

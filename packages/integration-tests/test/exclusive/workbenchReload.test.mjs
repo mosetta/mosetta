@@ -4,6 +4,7 @@
 // the same URL on another machine is the same workspace.
 // Then the field report's scenario on top of the restored state: editing a THIRD draft must open
 // a THIRD canvas — the restored ones hold their own drafts and are neither vacant nor mirrors.
+import { COLD_BUILD_TIMEOUT } from '../harness/coldBuild.mjs';
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { MessageChannel } from 'node:worker_threads';
@@ -158,7 +159,7 @@ describe('workbench reload (open canvases survive it)', () => {
     dom.window.scrollTo = () => undefined;
 
     await mountWorkbench();
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
     await dev?.shutdown();

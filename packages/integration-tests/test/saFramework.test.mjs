@@ -2,6 +2,7 @@
 // (DI + @DiServerAction decorator + Zod) must bundle into a clean, self-contained Web-API monolith —
 // NO node builtins. This is what unblocks building real server modules (the legacy framework couldn't:
 // json-server-serializer pulled node:stream).
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -16,7 +17,7 @@ describe('server-action framework bundling', () => {
 
   beforeAll(async () => {
     state = await build(root, { ...nodeBinding, log: () => {} });
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   it('bundles a DI + executor-aspect server module into a clean Web-API monolith with no node builtins', () => {
     const full = '_ns_sa_t_server_n_echo_v_0_0_1';

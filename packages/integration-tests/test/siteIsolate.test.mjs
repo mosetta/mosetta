@@ -4,6 +4,7 @@
 // with is the closure of the roots (derived from the live revisions on dev); a page whose blocks
 // the roots do not name (a LIBRARY's prefab) asks the runner for them by reference, is replayed
 // with them, and the next request finds them in place.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -74,7 +75,7 @@ describe('the site isolate', () => {
       children: [{ id: 'd', reference: TEXT, settings: { text: 'Only in the draft' }, children: [] }],
     }));
     dev = await startDev({ ...nodeBinding, root, contentRoot, port: await freePort(), typecheck: false });
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
     await dev?.shutdown();

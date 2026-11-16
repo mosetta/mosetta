@@ -3,6 +3,7 @@
 // named-register + resolver prolog) → `systemjs-module` entries. Pins: the root's script facet
 // mounted the tree (startAndMount → hydrateRoot over the empty SSG #root), a NON-root early
 // script facet executed, the holder is wired, and the double-mount guard warns + skips.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -83,7 +84,7 @@ describe('boot-through-entries e2e', () => {
     });
     window = dom.window;
     html = fs.readFileSync(path.join(distro, 'home.html'), 'utf8');
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(() => {
     window?.close();

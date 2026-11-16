@@ -3,6 +3,7 @@
 // render is the MIRROR PASS (holes render null → exact parity with server HTML), and after mount
 // the holes fill in. Pins: no hydration errors on the console (both the ssr page AND the
 // empty-shell case), server markup excludes the hole, post-mount DOM includes it.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { MessageChannel } from 'node:worker_threads';
@@ -177,7 +178,7 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
       if (args.some((a) => /hydrat/i.test(String(a)))) hydrationErrors.push(args);
       origError(...args);
     };
-  }, 120_000);
+  }, 2 * COLD_BUILD_TIMEOUT);
 
   afterAll(() => {
     if (origError) console.error = origError;

@@ -14,6 +14,7 @@
 //     the lock is released regardless, and the reason goes to status (`dev.json`) for the overlay;
 //  5) the LOCK is a file: while it exists, the worker answers NEITHER static NOR render;
 //  6) the worker holds SSE reload, and the signal is a counter node bumps on CODE edits.
+import { COLD_BUILD_TIMEOUT } from '../harness/coldBuild.mjs';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -75,11 +76,22 @@ describe('dev single port', () => {
   let jsId = null;
   let sse = null;
 
-  const get = (p, init) => fetch(`${dev.origin}${p}`, init);
+  // Status-only assertions still own their response body. Drain it before the next request
+  // so pooled sockets are not left occupied while the file watcher rebuilds the app.
+  const received = async (p, init, send) => {
+    try {
+      const response = await send();
+      const body = response.body === null ? null : await response.arrayBuffer();
+      return new Response(body, response);
+    } catch (error) {
+      throw new Error(`${init?.method ?? 'GET'} ${p} failed`, { cause: error });
+    }
+  };
+  const get = (p, init) => received(p, init, () => fetch(`${dev.origin}${p}`, init));
   // dev is closed by default: private surfaces require a SigV4 signature;
   // the key's intent = ACL — read reads and lists, write also writes
-  const rget = (p, init) => signedFetch(`${dev.origin}${p}`, init, dev.keys.read);
-  const wsend = (p, init) => signedFetch(`${dev.origin}${p}`, init, dev.keys.write);
+  const rget = (p, init) => received(p, init, () => signedFetch(`${dev.origin}${p}`, init, dev.keys.read));
+  const wsend = (p, init) => received(p, init, () => signedFetch(`${dev.origin}${p}`, init, dev.keys.write));
 
   const contentUrl = (rel) => `/__mosetta__/content/${rel}`;
   const s3ContentUrl = (rel) => `/__mosetta_s3__/content/${rel}`;
@@ -95,7 +107,7 @@ describe('dev single port', () => {
     state = dev.builder.getState();
     entities = JSON.parse(state.fs.get('public/modules.json'));
     jsId = entities.find((e) => state.fs.get(`public/modules/${e.id}/${e.id}.js`) !== undefined).id;
-  }, 240_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
     sse?.destroy();

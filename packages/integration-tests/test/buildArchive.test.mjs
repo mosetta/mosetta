@@ -2,6 +2,7 @@
 // (scan.json + gzip-tar of sources + gzip-tars of packages + meta), unpacked into a memory FS
 // INSIDE, lock+code scan INSIDE, and the build is the same build(). Single criterion: artifacts
 // are BYTE-EQUAL to a direct local build of the same distributive.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import assert from 'node:assert';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,7 +51,7 @@ describe('build archive ("sources + tarballs + scan = build")', () => {
       }
     }
     expect(diffs, `byte-level divergence in ${diffs} files`).toBe(0);
-  });
+  }, 2 * COLD_BUILD_TIMEOUT);
 
   it('pages and prefabs also came from the memory world', () => {
     expect(viaArchive.pages.length, 'pages match').toBe(direct.pages.length);

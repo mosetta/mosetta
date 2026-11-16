@@ -1,6 +1,7 @@
 // deploy upload order: every artifact before the catalogs, the private aggregate last. A catalog
 // published before its artifacts lets a page pin bytes that are not uploaded yet. And what goes up
 // at all: the release plan — and the release itself, against a store that keeps write conditions.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import { describe, expect, it } from 'vitest';
 import {
   checkPaletteBuild,
@@ -358,7 +359,7 @@ describe('push', () => {
     expect(stores.public.objects.has('modules.json')).toBe(false);
     await release(stores, await build());
     expect(stores.public.objects.has('modules.json')).toBe(true);
-  });
+  }, 2 * COLD_BUILD_TIMEOUT);
 
   it('manifest → plan → the files asked for → the same release as written directly', async () => {
     const stores = { public: memoryStore(), private: memoryStore() };
@@ -375,7 +376,7 @@ describe('push', () => {
     const again = await planRelease(stores, describedBuild(readManifest(await manifestOf(await build('a changed button'), {}))));
     expect(again.conflicts.map((c) => c.release)).toEqual(['acme-ui@1.0.0']);
     expect(again.need.public).toContain(`modules/${built.id}/${built.id}.js`);
-  });
+  }, 2 * COLD_BUILD_TIMEOUT);
 
   it('a push brings only the manifest\'s files, each the one it names', async () => {
     const built = await build();
@@ -384,7 +385,7 @@ describe('push', () => {
     await expect(pushedBuild(manifest, new Map([[`public/${key}`, text('tampered')]]))).rejects.toThrow(/is not the file the manifest names/);
     await expect(pushedBuild(manifest, new Map([['public/extra.js', text('x')]]))).rejects.toThrow(/is not in the manifest/);
     expect(() => readManifest({ catalogs: {}, files: {} })).toThrow(ReleaseRefused);
-  });
+  }, COLD_BUILD_TIMEOUT);
 });
 
 describe('a tile palette of the platform', () => {

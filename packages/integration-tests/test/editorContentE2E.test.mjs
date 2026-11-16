@@ -4,6 +4,7 @@
 //   re-publish/archive → pattern-conflict rejection → discard → delete → prefab cycle (the same
 //   actions with kind: 'prefabs').
 // Root = the editorapp fixture (the editor is its devLibrary), contentRoot = temp dir (empty content store).
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -60,7 +61,7 @@ describe('editor content API e2e (real workerd)', () => {
     // ONE port: dev boots a workerd that serves both render and the content channel —
     // no separate provider or manual spawn anymore
     dev = await startDev({ ...nodeBinding, root, port, contentRoot, typecheck: false });
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
     await dev?.shutdown();

@@ -3,6 +3,7 @@
 // a per-entity json next to the monolith and the private/modules.json aggregate. The runner learns
 // the isolate composition from it and verifies delivery integrity. There is no router (ADR-0053):
 // no router entity, no well-known alias.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +23,7 @@ describe('private catalog', () => {
   beforeAll(async () => {
     state = await build(root, { ...nodeBinding, log: () => {} });
     catalog = JSON.parse(state.fs.get('private/modules.json'));
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   it('emits private descriptors with matching integrity and existing assets', () => {
     expect(Array.isArray(catalog) && catalog.length > 0, 'private/modules.json aggregate exists and is non-empty').toBe(true);

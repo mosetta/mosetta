@@ -6,11 +6,11 @@ import { defineConfig } from 'vitest/config';
 // integration-exclusive project (vitest.exclusive.config.mjs), run strictly after this one.
 export default defineConfig({
   test: {
+    bail: 1,
     name: 'integration',
     include: ['test/*.test.mjs'],
     globalSetup: './test/harness/workerdSweep.mjs',
     maxConcurrency: 6,
-    maxWorkers: 6,
     testTimeout: 120_000,
     hookTimeout: 30_000,
   },

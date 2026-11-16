@@ -5,6 +5,7 @@
 //   render: the /ui page (a tree of ui nodes with node.settings) renders headless — settings
 //           reach the markup, variant axes switch classes, named card slots fill, css delivered
 //           via the bare '@mosetta/ui/ui.css' import lands scoped per module.
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { MessageChannel } from 'node:worker_threads';
@@ -45,7 +46,7 @@ describe('mosetta-ui distributive e2e', () => {
     await staticBuild(root, { ...nodeBinding, outDir, log: () => {} });
     modulesIndex = JSON.parse(fs.readFileSync(path.join(distro, 'modules.json'), 'utf8'));
     catalogById = Object.fromEntries(modulesIndex.map((e) => [e.id, e]));
-  }, 120_000);
+  }, COLD_BUILD_TIMEOUT);
 
   afterAll(() => {
     dom?.window.close();

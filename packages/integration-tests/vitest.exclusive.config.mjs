@@ -9,6 +9,7 @@ import { defineConfig } from 'vitest/config';
 // passes --no-file-parallelism explicitly; keep both in sync.
 export default defineConfig({
   test: {
+    bail: 1,
     name: 'integration-exclusive',
     include: ['test/exclusive/*.test.mjs'],
     globalSetup: './test/harness/workerdSweep.mjs',

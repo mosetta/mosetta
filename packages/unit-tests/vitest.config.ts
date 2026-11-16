@@ -5,6 +5,7 @@ import { defineConfig } from 'vitest/config';
 // touching workerd/jsdom/build stays in the integration suite (packages/cli/test).
 export default defineConfig({
   test: {
+    bail: 1,
     name: 'unit',
     environment: 'node',
     include: ['**/*.test.ts'],
