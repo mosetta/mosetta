@@ -59,6 +59,23 @@ export class IdentitySessionManager {
     return tokens;
   }
 
+  /** Trusted browser code exchange only; programs cannot acquire an interactive family branch. */
+  async branch(sessionId: string, personId: string): Promise<IIdentityTokens> {
+    if (!AccessPassPolicy.text(sessionId) || !AccessPassPolicy.text(personId)) throw new IdentityError('INVALID_PASS');
+    const refresh = this.secret();
+    const now = this.now();
+    const session = await this.sessions.branch(sessionId, personId, await IdentitySecrets.hash(refresh), now);
+    if (!session || session.kind !== 'session' || session.personId !== personId || session.id !== sessionId
+      || session.revokedAt !== null || session.expiresAt <= now) throw new IdentityError('INVALID_PASS');
+    return this.tokens(session, refresh);
+  }
+
+  /** Trusted caller supplies the verified person's family, never a public request's asserted IDs. */
+  revoke(sessionId: string, personId: string): Promise<boolean> {
+    if (!AccessPassPolicy.text(sessionId) || !AccessPassPolicy.text(personId)) return Promise.reject(new IdentityError('INVALID_PASS'));
+    return this.sessions.revoke(sessionId, personId, this.now());
+  }
+
   async refresh(token: string): Promise<IIdentityTokens> {
     if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new IdentityError('INVALID_PASS');
     const replacement = this.secret();

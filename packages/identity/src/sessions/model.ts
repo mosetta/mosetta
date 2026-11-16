@@ -14,6 +14,8 @@ export interface IIdentitySession {
 
 export interface IIdentitySessions {
   create(session: IIdentitySession, refreshHash: string, grant: IIdentityGrant | null): Promise<void>;
+  /** Adds an independent refresh branch to an active interactive family after trusted code exchange. */
+  branch(sessionId: string, personId: string, refreshHash: string, now: number): Promise<IIdentitySession | null>;
   /** Atomically rotates once; reusing any consumed hash revokes its whole session family. */
   rotate(refreshHash: string, replacementHash: string, now: number): Promise<IIdentitySession | null>;
   read(id: string): Promise<IIdentitySession | null>;

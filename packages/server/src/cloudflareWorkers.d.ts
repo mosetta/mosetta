@@ -27,6 +27,7 @@ declare module 'cloudflare:workers' {
   }
 
   export interface DurableObjectState {
+    blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>;
     readonly storage: {
       readonly sql: SqlStorage;
       /** the closure's statements in one transaction: all apply, or none */

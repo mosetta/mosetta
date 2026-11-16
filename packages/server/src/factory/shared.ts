@@ -8,7 +8,7 @@ import type { IFactoryTileDescriptor } from '../siteComposition';
 export { DISABLED_DISTRIBUTIONS_HEADER } from '../siteComposition';
 import { graphOf } from '../scriptEntries';
 import { versionedUrl } from '@mosetta/runtime/resolver';
-import { BLOCK_GIVEN_HEADER, BLOCK_HEADER, DESCRIBE_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, SERVICE_CALL_HEADER, SESSION_COOKIE } from '@mosetta/server-action/core';
+import { BLOCK_GIVEN_HEADER, BLOCK_HEADER, DESCRIBE_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, IDENTITY_COOKIE_PREFIX, SERVICE_CALL_HEADER, SESSION_COOKIE } from '@mosetta/server-action/core';
 import { PREVIEW_OVERRIDE_HEADER } from '../previewOverride';
 import { actionGrantIndexOf, effectiveMode, PRIMARY_TILE_HOST, StoreConnectors, registryIndexOf } from '@mosetta/stores';
 import type { ICapabilityGrant, IStoreConnector, StoreIntent, TCapabilityGrant } from '@mosetta/stores';
@@ -235,14 +235,17 @@ export class StoreResolver {
 }
 
 
+function boundaryCookie(name: string): boolean {
+  return name === SESSION_COOKIE || name.startsWith(IDENTITY_COOKIE_PREFIX);
+}
+
 /**
- * An isolate's answer as it leaves the runner: without any Set-Cookie of the platform's session
- * cookie — only the trust boundary mints, clears or replaces it. Under a shared parent domain a
- * project could otherwise overwrite the platform's session, or toss one onto its neighbours.
+ * An isolate's answer as it leaves the runner: only the trust boundary may set identity cookies.
+ * This includes the host-only cookie namespace used by server-side browser sessions.
  */
 export function outward(response: Response): Response {
   const cookies = response.headers.getSetCookie();
-  const ours = (line: string): boolean => line.split(';', 1)[0].split('=', 1)[0].trim() === SESSION_COOKIE;
+  const ours = (line: string): boolean => boundaryCookie(line.split(';', 1)[0].split('=', 1)[0].trim());
   const foreign = cookies.some(ours);
   // the site's word to the runner that a render is degraded is not the reader's business
   if (!foreign && !response.headers.has(DEGRADED_HEADER)) return response;
@@ -267,7 +270,7 @@ export function inwardHeaders(from: Headers): Headers {
   const headers = new Headers(from);
   for (const own of [RECOMPOSED_HEADER, SITE_ENGINE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSE_HEADER, CONTENT_GENERATION_HEADER, BLOCK_HEADER, BLOCK_GIVEN_HEADER, SERVICE_CALL_HEADER, DRAFT_ACCESS_HEADER, PREVIEW_OVERRIDE_HEADER, ENDPOINT_HEADER, DESCRIBE_HEADER]) headers.delete(own);
   const kept = (from.get('cookie') ?? '').split(';').map((part) => part.trim())
-    .filter((part) => part && part.split('=', 1)[0].trim() !== SESSION_COOKIE);
+    .filter((part) => part && !boundaryCookie(part.split('=', 1)[0].trim()));
   if (kept.length) headers.set('cookie', kept.join('; '));
   else headers.delete('cookie');
   return headers;

@@ -60,6 +60,20 @@ export class SqlIdentitySessions implements IIdentitySessions, IIdentityGrants {
     }
   }
 
+  async branch(sessionId: string, personId: string, refreshHash: string, now: number): Promise<IIdentitySession | null> {
+    try {
+      const inserted = await this.db.prepare('INSERT INTO identity_refresh (hash, session_id, used_at, previous_hash) '
+        + 'SELECT ?, s.id, NULL, NULL FROM identity_sessions s WHERE s.id = ? AND s.person_id = ? '
+        + 'AND s.kind = \'session\' AND s.revoked_at IS NULL AND s.expires_at > ?')
+        .bind(refreshHash, sessionId, personId, now).run();
+      if (inserted.meta.changes !== 1) return null;
+      const session = await this.read(sessionId);
+      return session?.revokedAt === null && session.expiresAt > now ? session : null;
+    } catch {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+
   async rotate(hash: string, replacement: string, now: number): Promise<IIdentitySession | null> {
     try {
       const result = await this.db.batch([

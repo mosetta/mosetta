@@ -27,3 +27,8 @@ export type { IIdentityDirectory, IIdentityPerson } from './server/identityServi
 export { IdentityClient } from './client/identityClient';
 export type { IIdentityTransport, IResolvedAccess } from './client/identityClient';
 export { IdentityHttpTransport } from './client/httpTransport';
+export { IdentityAuthorizationCodes } from './codes/authorizationCodes';
+export { MemoryIdentityCodes } from './codes/memoryCodes';
+export { IdentityCodeExchange } from './codes/codeExchange';
+export type { IIdentityCodeExchange } from './codes/codeExchange';
+export type { IIdentityCode, IIdentityCodeInput, IIdentityCodeBinding, IIdentityCodes, TIdentityCodeMode } from './codes/model';

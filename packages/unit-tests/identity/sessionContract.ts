@@ -98,6 +98,44 @@ export function sessionContract(name: string, make: () => Promise<{ store: IIden
       }
     });
 
+    it('gives trusted browser hosts independent refreshes under the original family and deadline', async () => {
+      const f = await fixture();
+      try {
+        const root = await f.manager.open({ personId: f.alice, kind: 'session', label: 'Browser' });
+        f.advance(86400);
+        const branch = await f.manager.branch(root.sessionId, f.alice);
+        expect(branch.sessionId).toBe(root.sessionId);
+        expect(branch.sessionExpiresAt).toBe(root.sessionExpiresAt);
+        expect(branch.expiresAt).toBe(start + 86400 + 600);
+        expect(branch.refreshToken).not.toBe(root.refreshToken);
+        expect((await f.verifier.verify(branch.accessToken)).kind).toBe('session');
+        const refreshedRoot = await f.manager.refresh(root.refreshToken);
+        const refreshedBranch = await f.manager.refresh(branch.refreshToken);
+        expect(refreshedRoot.sessionId).toBe(refreshedBranch.sessionId);
+        await expect(f.manager.refresh(root.refreshToken)).rejects.toMatchObject({ status: 401 });
+        await expect(f.manager.refresh(refreshedBranch.refreshToken)).rejects.toMatchObject({ status: 401 });
+      } finally {
+        f.cleanup?.();
+      }
+    });
+
+    it('refuses browser branches for programs, another person, and revoked or expired families', async () => {
+      const f = await fixture(100);
+      try {
+        const root = await f.manager.open({ personId: f.alice, kind: 'session', label: 'Browser' });
+        const program = await f.manager.open({ personId: f.alice, kind: 'program', label: 'Program', grant: { id: 'no-browser', ceiling: [] } });
+        await expect(f.manager.branch(root.sessionId, f.bob)).rejects.toMatchObject({ status: 401 });
+        await expect(f.manager.branch(program.sessionId, f.alice)).rejects.toMatchObject({ status: 401 });
+        await f.store.revoke(root.sessionId, f.alice, start);
+        await expect(f.manager.branch(root.sessionId, f.alice)).rejects.toMatchObject({ status: 401 });
+        const expiring = await f.manager.open({ personId: f.alice, kind: 'session', label: 'Expiring' });
+        f.advance(100);
+        await expect(f.manager.branch(expiring.sessionId, f.alice)).rejects.toMatchObject({ status: 401 });
+      } finally {
+        f.cleanup?.();
+      }
+    });
+
     it('keeps a program consent reference unchanged across rotation', async () => {
       const f = await fixture();
       try {

@@ -65,6 +65,9 @@ export const PUBLISH_TARGET_HEADER = 'x-mosetta-publish-target';
 // this cookie from every request it hands an isolate, and any Set-Cookie of it from an isolate's
 // answer. Every other cookie is the project's own and passes both ways.
 export const SESSION_COOKIE = 'mosetta-session';
+/** Reserved host-only cookies owned by the trusted identity boundary. */
+export const IDENTITY_COOKIE_PREFIX = '__Host-mosetta-';
+export const BROWSER_SESSION_COOKIE = `${IDENTITY_COOKIE_PREFIX}session`;
 
 /** what the host vouches for about the caller — the host's own words, unread by the framework */
 export interface ICaller {

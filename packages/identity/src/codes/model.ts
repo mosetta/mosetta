@@ -1,0 +1,30 @@
+import type { IProjectAllowance } from '../authorization/policy';
+
+export type TIdentityCodeMode = 'browser' | 'program';
+
+export interface IIdentityCodeBinding {
+  readonly mode: TIdentityCodeMode;
+  readonly clientId: string;
+  readonly redirectUri: string;
+  readonly challenge: string;
+}
+
+/** Trusted authorization context, created after interactive authentication and consent. */
+export interface IIdentityCodeInput extends IIdentityCodeBinding {
+  readonly personId: string;
+  readonly sessionId: string;
+  readonly label: string;
+  readonly ceiling: readonly IProjectAllowance[] | null;
+}
+
+export interface IIdentityCode extends IIdentityCodeInput {
+  readonly hash: string;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+}
+
+export interface IIdentityCodes {
+  create(code: IIdentityCode): Promise<void>;
+  /** One atomic consumption, conditional on every client/redirect/PKCE/mode binding. */
+  consume(hash: string, binding: IIdentityCodeBinding, now: number): Promise<IIdentityCode | null>;
+}

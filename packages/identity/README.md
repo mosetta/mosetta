@@ -65,3 +65,11 @@ an `IIdentityTransport`. `IdentityHttpTransport` uses a configured origin, bound
 requests and no redirects. `CurrentProjectAccessCache.readUsing` accepts a fresh
 transport for each request while retaining only capability data and its original
 deadline. Cached state never holds the raw bearer or a request's RPC binding.
+
+`IdentityAuthorizationCodes` creates opaque one-use codes bound to the exact
+client, redirect URI and PKCE challenge. Its store atomically consumes a matching
+fingerprint. Trusted authorization code issues follow authentication and consent;
+the code manager itself does not grant permissions. Public program exchange opens
+a separate program family with the approved ceiling. Private browser exchange
+adds an independently rotating refresh branch to the original interactive family,
+preserving its ID and absolute end. Programs cannot become interactive sessions.

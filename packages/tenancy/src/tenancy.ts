@@ -55,3 +55,4 @@ export type { IProjectRoleStore, IProjectRolesRegistry, TRoleMutationResult } fr
 export { SqlProjectRoleStore } from './sqlRoles';
 export { SqlOidcAttempts } from './identity/sqlOidcAttempts';
 export { SqlIdentitySessions } from './identity/sqlSessions';
+export { SqlIdentityCodes } from './identity/sqlCodes';

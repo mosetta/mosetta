@@ -25,6 +25,14 @@ export class MemoryIdentitySessions implements IIdentitySessions, IIdentityGrant
     return Promise.resolve();
   }
 
+  branch(sessionId: string, personId: string, refreshHash: string, now: number): Promise<IIdentitySession | null> {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.personId !== personId || session.kind !== 'session' || session.revokedAt !== null || session.expiresAt <= now) return Promise.resolve(null);
+    if (this.refreshes.has(refreshHash)) return Promise.reject(new IdentityError('IDENTITY_UNAVAILABLE'));
+    this.refreshes.set(refreshHash, { sessionId, used: false });
+    return Promise.resolve({ ...session });
+  }
+
   rotate(hash: string, replacement: string, now: number): Promise<IIdentitySession | null> {
     const held = this.refreshes.get(hash);
     const session = held && this.sessions.get(held.sessionId);
