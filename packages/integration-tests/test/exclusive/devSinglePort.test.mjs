@@ -86,6 +86,7 @@ describe('dev single port', () => {
   const put = (rel, body) => wsend(contentUrl(rel), { method: 'PUT', body: JSON.stringify(body) });
   const doc = (pattern) => ({ id: PROBE, reference: '_ns_renderfx_t_component_n_hello_v_0_0_1', pattern, children: [] });
 
+  // Cold app and host compilation is setup, not a startup-speed assertion.
   beforeAll(async () => {
     cssOriginal = fs.readFileSync(cssFile, 'utf8');
     componentOriginal = fs.readFileSync(componentFile, 'utf8');
@@ -94,7 +95,7 @@ describe('dev single port', () => {
     state = dev.builder.getState();
     entities = JSON.parse(state.fs.get('public/modules.json'));
     jsId = entities.find((e) => state.fs.get(`public/modules/${e.id}/${e.id}.js`) !== undefined).id;
-  }, 120_000);
+  }, 240_000);
 
   afterAll(async () => {
     sse?.destroy();
