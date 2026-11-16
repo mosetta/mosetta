@@ -360,7 +360,7 @@ export class SqlRegistry implements IProjectRegistry {
   }
 
   async signIn(identity: IIdentity): Promise<IUserRecord> {
-    const issuer = folded(identity.issuer);
+    const issuer = identity.issuer;
     const login = folded(identity.login);
     const { subject } = identity;
     const at = this.now();
@@ -369,19 +369,12 @@ export class SqlRegistry implements IProjectRegistry {
     let held = await known();
     if (!held) {
       try {
-        // the one awaiting a first sign-in under this login: the provider's id for them is theirs now
-        const taken = await this.db.prepare(
-          'UPDATE identities SET subject = ? WHERE issuer = ? AND login = ? AND subject IS NULL '
-          + 'AND user_id = (SELECT MIN(user_id) FROM identities WHERE issuer = ? AND login = ? AND subject IS NULL)',
-        ).bind(subject, issuer, login, issuer, login).run();
-        if (changed(taken) === 0) {
-          // nobody: a new person, and how the provider knows them — together
-          const id = userIdOf(this.newId());
-          await this.db.batch([
-            this.db.prepare('INSERT INTO users (id, via, login, project_limit, created_at) VALUES (?, ?, ?, NULL, ?)').bind(id, issuer, login, at),
-            this.db.prepare('INSERT INTO identities (user_id, issuer, subject, login, created_at) VALUES (?, ?, ?, ?, ?)').bind(id, issuer, subject, login, at),
-          ]);
-        }
+        // Only the exact verified issuer/subject pair identifies a person. Display names never do.
+        const id = userIdOf(this.newId());
+        await this.db.batch([
+          this.db.prepare('INSERT INTO users (id, via, login, project_limit, created_at) VALUES (?, ?, ?, NULL, ?)').bind(id, issuer, login, at),
+          this.db.prepare('INSERT INTO identities (user_id, issuer, subject, login, created_at) VALUES (?, ?, ?, ?, ?)').bind(id, issuer, subject, login, at),
+        ]);
       } catch (e) {
         // the same sign-in arriving twice: the other one made the identity
         if (!isUniqueViolation(e)) throw e;

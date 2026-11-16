@@ -1,7 +1,7 @@
 // THE CONTRACT every registry adapter keeps — one suite, run against each adapter. An adapter that
 // fails it does not go into the platform: this is what "the database can be replaced" means.
 import { describe, expect, it } from 'vitest';
-import { assignRole, roleChange } from './roleSetup';
+import { signedPerson, assignRole, roleChange } from './roleSetup';
 import type { IProjectRegistry } from '../../tenancy/src/tenancy';
 
 /** a clock that moves one second per record, so "newest first" is decidable */
@@ -18,7 +18,7 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
   describe(`${name}: the registry contract`, () => {
     it('a sign-in names a person by the provider\'s own id for them: a new one the first time, the same one however they are called since', async () => {
       const registry = await make();
-      const first = await registry.signIn({ issuer: 'GitHub', subject: '583231', login: 'Alice' });
+      const first = await registry.signIn({ issuer: 'github', subject: '583231', login: 'Alice' });
       expect(first).toMatchObject({ via: 'github', login: 'alice', projectLimit: null });
       expect(first.id).toMatch(/^u_/);
       const renamed = await registry.signIn({ issuer: 'github', subject: '583231', login: 'alice-smith' });
@@ -31,21 +31,31 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
       expect(elsewhere.id, 'another provider\'s id is another provider\'s').not.toBe(first.id);
     });
 
-    it('a person named by a login alone awaits their first sign-in under it — and is who signed in under it last from then on', async () => {
+    it('never claims an unbound record by a matching display name', async () => {
       const registry = await make();
       const invited = await registry.personAt('GitHub', 'Bob');
       expect(invited).toMatchObject({ via: 'github', login: 'bob', projectLimit: null });
       expect((await registry.personAt('github', 'BOB')).id, 'named twice, one person').toBe(invited.id);
       const came = await registry.signIn({ issuer: 'github', subject: '42', login: 'bob' });
-      expect(came.id, 'the first sign-in under the login takes the place kept for it').toBe(invited.id);
+      expect(came.id, 'a matching display name does not prove an external identity').not.toBe(invited.id);
       const other = await registry.signIn({ issuer: 'github', subject: '43', login: 'bob' });
-      expect(other.id, 'the place is taken once').not.toBe(invited.id);
+      expect(other.id).not.toBe(invited.id);
+      expect(other.id).not.toBe(came.id);
       expect((await registry.personAt('github', 'bob')).id, 'who came under it last').toBe(other.id);
+    });
+
+    it('preserves exact issuer paths and subject case without merging equal names', async () => {
+      const registry = await make();
+      const first = await registry.signIn({ issuer: 'https://provider.test/Realm', subject: 'User', login: 'same@example.test' });
+      const otherRealm = await registry.signIn({ issuer: 'https://provider.test/realm', subject: 'User', login: 'same@example.test' });
+      const otherSubject = await registry.signIn({ issuer: 'https://provider.test/Realm', subject: 'user', login: 'same@example.test' });
+      expect(new Set([first.id, otherRealm.id, otherSubject.id]).size).toBe(3);
+      expect((await registry.signIn({ issuer: 'https://provider.test/Realm', subject: 'User', login: 'renamed' })).id).toBe(first.id);
     });
 
     it('creates a project only within the owner\'s limit — a person nobody set one for may own none unless newcomers may', async () => {
       const registry = await make();
-      const alice = await registry.personAt('github', 'Alice');
+      const alice = await signedPerson(registry, 'Alice');
       expect(await registry.create({ subdomain: 'acme', owner: { id: 'u_nobody' } }), 'nobody the registry knows').toMatchObject({ ok: false, code: 'LIMIT_REACHED' });
       expect(await registry.create({ subdomain: 'acme', owner: alice })).toMatchObject({ ok: false, code: 'LIMIT_REACHED' });
       await registry.setProjectLimit(alice, 1);
@@ -56,9 +66,9 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
 
     it('a person nobody set a limit for may own the newcomer\'s; a limit set for a person is theirs', async () => {
       const registry = await make();
-      const alice = await registry.personAt('github', 'Alice');
-      const bob = await registry.personAt('github', 'bob');
-      const carol = await registry.personAt('github', 'carol');
+      const alice = await signedPerson(registry, 'Alice');
+      const bob = await signedPerson(registry, 'bob');
+      const carol = await signedPerson(registry, 'carol');
       expect((await registry.create({ subdomain: 'acme', owner: alice, newcomerLimit: 1 })).ok).toBe(true);
       expect(await registry.create({ subdomain: 'acme-two', owner: alice, newcomerLimit: 1 }), 'one is the newcomer\'s limit')
         .toMatchObject({ ok: false, code: 'LIMIT_REACHED', message: 'alice may own 1 project(s)' });
@@ -71,7 +81,7 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
 
     it('a created project: provisioning, shared, its own folder of the shared bucket, owned by its creator', async () => {
       const registry = await make();
-      const alice = await registry.personAt('github', 'Alice');
+      const alice = await signedPerson(registry, 'Alice');
       await registry.setProjectLimit(alice, 1);
       const result = await registry.create({ subdomain: 'acme', owner: alice });
       if (!result.ok) throw new Error(result.message);
@@ -86,7 +96,7 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
 
     it('a dedicated project keeps the storage it was given', async () => {
       const registry = await make();
-      const alice = await registry.personAt('github', 'Alice');
+      const alice = await signedPerson(registry, 'Alice');
       await registry.setProjectLimit(alice, 1);
       const result = await registry.create({ subdomain: 'legacy', owner: alice, mode: 'dedicated', status: 'active', storage: { bucket: 'own-bucket', prefix: '' } });
       expect(result).toMatchObject({ ok: true, project: { mode: 'dedicated', status: 'active', storage: { bucket: 'own-bucket', prefix: '' } } });
@@ -94,7 +104,7 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
 
     it('refuses a malformed or reserved subdomain', async () => {
       const registry = await make();
-      const alice = await registry.personAt('github', 'Alice');
+      const alice = await signedPerson(registry, 'Alice');
       await registry.setProjectLimit(alice, 5);
       for (const subdomain of ['ab', 'Acme', '-acme', 'acme-', 'a--b', 'www', 'cdn', 'auth', 'with.dot', 'x'.repeat(33)]) {
         expect(await registry.create({ subdomain, owner: alice }), subdomain).toMatchObject({ ok: false, code: 'INVALID_SUBDOMAIN' });
@@ -103,8 +113,8 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
 
     it('a taken subdomain fails whole: no project and no membership for the second owner', async () => {
       const registry = await make();
-      const alice = await registry.personAt('github', 'Alice');
-      const bob = await registry.personAt('github', 'bob');
+      const alice = await signedPerson(registry, 'Alice');
+      const bob = await signedPerson(registry, 'bob');
       await registry.setProjectLimit(alice, 1);
       await registry.setProjectLimit(bob, 1);
       expect((await registry.create({ subdomain: 'acme', owner: alice })).ok).toBe(true);
@@ -115,7 +125,7 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
 
     it('two creates racing within a limit of one: exactly one wins', async () => {
       const registry = await make();
-      const alice = await registry.personAt('github', 'Alice');
+      const alice = await signedPerson(registry, 'Alice');
       await registry.setProjectLimit(alice, 1);
       const results = await Promise.all([
         registry.create({ subdomain: 'first', owner: alice }),
@@ -127,8 +137,8 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
 
     it('lists a person\'s projects with the roles they hold there, newest first', async () => {
       const registry = await make();
-      const alice = await registry.personAt('github', 'Alice');
-      const bob = await registry.personAt('github', 'bob');
+      const alice = await signedPerson(registry, 'Alice');
+      const bob = await signedPerson(registry, 'bob');
       await registry.setProjectLimit(alice, 2);
       await registry.setProjectLimit(bob, 1);
       const a1 = await registry.create({ subdomain: 'alpha', owner: alice });
@@ -184,7 +194,7 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
 
     it('status changes; an unknown project says so', async () => {
       const registry = await make();
-      const alice = await registry.personAt('github', 'Alice');
+      const alice = await signedPerson(registry, 'Alice');
       await registry.setProjectLimit(alice, 1);
       const result = await registry.create({ subdomain: 'acme', owner: alice });
       if (!result.ok) throw new Error(result.message);
@@ -196,8 +206,8 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
 
     it('a removed project leaves with its memberships: its address free again, its owner\'s count one less', async () => {
       const registry = await make();
-      const alice = await registry.personAt('github', 'Alice');
-      const bob = await registry.personAt('github', 'bob');
+      const alice = await signedPerson(registry, 'Alice');
+      const bob = await signedPerson(registry, 'bob');
       await registry.setProjectLimit(alice, 1);
       const result = await registry.create({ subdomain: 'acme', owner: alice });
       if (!result.ok) throw new Error(result.message);
@@ -214,7 +224,7 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
 
     it('a public origin is an https origin or nothing; an unknown project says so', async () => {
       const registry = await make();
-      const alice = await registry.personAt('github', 'Alice');
+      const alice = await signedPerson(registry, 'Alice');
       await registry.setProjectLimit(alice, 1);
       const result = await registry.create({ subdomain: 'acme', owner: alice });
       if (!result.ok) throw new Error(result.message);
@@ -231,7 +241,7 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
 
     it('a project disconnects distributions by namespace; none at first, an empty list connects them all', async () => {
       const registry = await make();
-      const alice = await registry.personAt('github', 'Alice');
+      const alice = await signedPerson(registry, 'Alice');
       await registry.setProjectLimit(alice, 1);
       const result = await registry.create({ subdomain: 'acme', owner: alice });
       if (!result.ok) throw new Error(result.message);
@@ -247,7 +257,7 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
 
     it('a project\'s own tile palette: its namespace as the brand, made once, attached to its site, gone with the project', async () => {
       const registry = await make();
-      const alice = await registry.personAt('github', 'Alice');
+      const alice = await signedPerson(registry, 'Alice');
       await registry.setProjectLimit(alice, 2);
       const result = await registry.create({ subdomain: 'acme', namespace: 'acme-shop', owner: alice });
       if (!result.ok) throw new Error(result.message);
@@ -275,7 +285,7 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
 
     it('another site\'s palette taken as a service: attached served, its own palette never; detached, it goes — a palette taken as code stays', async () => {
       const registry = await make();
-      const alice = await registry.personAt('github', 'Alice');
+      const alice = await signedPerson(registry, 'Alice');
       await registry.setProjectLimit(alice, 2);
       const shop = await registry.create({ subdomain: 'shop', owner: alice });
       const helper = await registry.create({ subdomain: 'helper', owner: alice });
@@ -297,7 +307,7 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
 
     it('a limit is never negative or fractional', async () => {
       const registry = await make();
-      const alice = await registry.personAt('github', 'Alice');
+      const alice = await signedPerson(registry, 'Alice');
       expect((await registry.setProjectLimit(alice, -3))?.projectLimit).toBe(0);
       expect((await registry.setProjectLimit(alice, 2.7))?.projectLimit).toBe(2);
       expect(await registry.setProjectLimit({ id: 'u_nobody' }, 2), 'nobody to set it for').toBeNull();

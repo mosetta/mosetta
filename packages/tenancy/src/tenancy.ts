@@ -53,3 +53,5 @@ export type { IProjectRoleState, IRoleActor, IRoleMembership, IRoleInvitation, T
 export { ProjectRoleRegistry } from './roleRegistry';
 export type { IProjectRoleStore, IProjectRolesRegistry, TRoleMutationResult } from './roleRegistry';
 export { SqlProjectRoleStore } from './sqlRoles';
+export { SqlOidcAttempts } from './identity/sqlOidcAttempts';
+export { SqlIdentitySessions } from './identity/sqlSessions';

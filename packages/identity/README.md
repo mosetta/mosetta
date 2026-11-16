@@ -13,3 +13,29 @@ and current project capabilities before protected operations.
 `AccessKeyRepository.jwks()` exposes public keys only. Keep the signing repository
 in trusted issuer code. Passing private configuration into application modules is
 never necessary.
+
+`OidcProvider` implements a configured OpenID Connect code flow with discovery,
+PKCE, browser-bound state, nonce and mandatory ID token signature verification.
+Redirect URIs are an explicit allow-list. Its `IOidcAttemptStore` must atomically
+consume each unexpired attempt for the matching browser digest. The host keeps
+the browser token in a host-only HttpOnly cookie and validates the return address
+before calling `begin`; `returnTo` is opaque caller context, not a redirect policy.
+
+The result contains only the verified external issuer/subject and display claims.
+Provider access and refresh tokens stay within the protocol exchange. Link the
+exact issuer/subject pair to Mosetta's own person ID; names and email addresses
+do not establish identity.
+
+`IdentitySessionManager` opens server-authorized sessions and rotates refresh
+tokens. Access defaults to ten minutes, the absolute session end to thirty days.
+Refreshing preserves that end and the immutable program grant reference. Only
+SHA-256 refresh fingerprints reach `IIdentitySessions`. Its `rotate` transaction
+must revoke the family when a consumed fingerprint is reused. The included memory
+adapter is suitable for temporary hosts; persistent hosts need durable storage.
+Opening a program session requires prior server-side consent authorization; a
+grant ID alone is not evidence that its holder may act.
+
+`RemoteAccessKeys` fetches a configured public JWKS, caches verification keys and
+limits refreshes for unknown key IDs. Outages use a retry backoff. An expired key
+cache never silently serves stale verification keys. Key caching does not replace
+current session and capability checks.

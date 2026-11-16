@@ -1,0 +1,62 @@
+import { IdentityError } from '../errors/identityError';
+import { IdentitySecrets } from '../secrets/identitySecrets';
+import { AccessPassIssuer } from '../access/accessPass';
+import { AccessPassPolicy, identityNow } from '../access/policy';
+import { AccessKeyRepository } from '../keys/accessKeys';
+import type { TIdentityClock } from '../access/model';
+import type { IIdentitySession, IIdentitySessions, IIdentityTokens, IOpenSession } from './model';
+
+/** Refresh rotation never changes the absolute session deadline or its consent reference. */
+export class IdentitySessionManager {
+  constructor(
+    private readonly policy: AccessPassPolicy,
+    private readonly keys: AccessKeyRepository,
+    private readonly sessions: IIdentitySessions,
+    private readonly now: TIdentityClock = identityNow,
+    private readonly ttlSeconds = 30 * 86400,
+    private readonly newId: () => string = () => crypto.randomUUID(),
+    private readonly newSecret: () => string = IdentitySecrets.random,
+  ) {
+    if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds < 1) throw new IdentityError('INVALID_CONFIG');
+  }
+
+  private async tokens(session: IIdentitySession, refreshToken: string): Promise<IIdentityTokens> {
+    const now = this.now();
+    const issuer = new AccessPassIssuer(this.policy, this.keys, () => now, this.newId);
+    const accessToken = await issuer.issue({ kind: session.kind, personId: session.personId, sessionId: session.id,
+      sessionExpiresAt: session.expiresAt, ...(session.grantId ? { grantId: session.grantId } : {}) });
+    return { accessToken, refreshToken, expiresAt: Math.min(now + this.policy.ttlSeconds, session.expiresAt),
+      sessionExpiresAt: session.expiresAt, sessionId: session.id };
+  }
+
+  private secret(): string {
+    const secret = this.newSecret();
+    if (!/^[A-Za-z0-9_-]{43}$/.test(secret)) throw new IdentityError('INVALID_CONFIG');
+    return secret;
+  }
+
+  async open(input: IOpenSession): Promise<IIdentityTokens> {
+    if (!input || !AccessPassPolicy.text(input.personId) || !AccessPassPolicy.text(input.label, 200)
+      || input.kind !== 'session' && input.kind !== 'program'
+      || (input.kind === 'session' ? input.grantId !== undefined : !AccessPassPolicy.text(input.grantId))) throw new IdentityError('INVALID_ISSUANCE');
+    const now = this.now();
+    const id = this.newId();
+    if (!AccessPassPolicy.text(id) || !Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(now + this.ttlSeconds)) throw new IdentityError('INVALID_CONFIG');
+    const session: IIdentitySession = { id, personId: input.personId, kind: input.kind, label: input.label,
+      createdAt: now, expiresAt: now + this.ttlSeconds, revokedAt: null, ...(input.grantId ? { grantId: input.grantId } : {}) };
+    const refresh = this.secret();
+    const tokens = await this.tokens(session, refresh);
+    await this.sessions.create(session, await IdentitySecrets.hash(refresh));
+    return tokens;
+  }
+
+  async refresh(token: string): Promise<IIdentityTokens> {
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new IdentityError('INVALID_PASS');
+    const replacement = this.secret();
+    if (replacement === token) throw new IdentityError('INVALID_CONFIG');
+    const now = this.now();
+    const session = await this.sessions.rotate(await IdentitySecrets.hash(token), await IdentitySecrets.hash(replacement), now);
+    if (!session || session.revokedAt !== null || session.expiresAt <= now) throw new IdentityError('INVALID_PASS');
+    return this.tokens(session, replacement);
+  }
+}

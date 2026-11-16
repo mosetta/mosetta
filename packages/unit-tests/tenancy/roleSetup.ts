@@ -1,13 +1,24 @@
 import { SITE_PERMISSIONS } from '../../content/src/permissionCatalogue';
+import { MemoryRegistry } from '../../tenancy/src/tenancy';
 import type { IProjectRegistry, IUserRef, TRoleChange } from '../../tenancy/src/tenancy';
 
 /** Arrange verified identities explicitly; pending login placeholders are never role assignees. */
 export async function verifyPerson(registry: IProjectRegistry, projectId: string, person: IUserRef): Promise<void> {
   const state = await registry.roleState(projectId, [person.id]);
   if (!state || state.humanIds.includes(person.id)) return;
-  const known = await registry.user(person);
-  if (!known) throw new Error('unknown test person');
-  await registry.signIn({ issuer: known.via, subject: `test:${known.id}`, login: known.login });
+  throw new Error('Arrange a verified identity with signIn before assigning test roles');
+}
+
+export function signedPerson(registry: IProjectRegistry, login: string) {
+  return registry.signIn({ issuer: 'github', subject: `test:${login.toLowerCase()}`, login });
+}
+
+/** Fixed IDs are arranged through verified subject pairs, never through display-name claims. */
+export async function verifiedRegistry(logins: readonly string[]): Promise<MemoryRegistry> {
+  const ids = [...logins];
+  const registry = new MemoryRegistry({ newId: () => ids.shift() ?? crypto.randomUUID() });
+  for (const login of logins) await signedPerson(registry, login);
+  return registry;
 }
 
 export async function roleChange(registry: IProjectRegistry, projectId: string, actor: IUserRef, change: TRoleChange) {

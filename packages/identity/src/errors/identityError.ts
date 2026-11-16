@@ -1,11 +1,12 @@
 import { AppError } from '@mosetta/core';
 
-export type TIdentityErrorCode = 'INVALID_CONFIG' | 'INVALID_PASS' | 'INVALID_ISSUANCE' | 'IDENTITY_UNAVAILABLE';
+export type TIdentityErrorCode = 'INVALID_CONFIG' | 'INVALID_PASS' | 'INVALID_ISSUANCE' | 'INVALID_SIGN_IN' | 'IDENTITY_UNAVAILABLE';
 
 const failures: Record<TIdentityErrorCode, { status: number; message: string }> = {
   INVALID_CONFIG: { status: 500, message: 'The identity configuration is invalid' },
   INVALID_PASS: { status: 401, message: 'The access pass is invalid or expired' },
   INVALID_ISSUANCE: { status: 400, message: 'An access pass cannot be issued for this session' },
+  INVALID_SIGN_IN: { status: 401, message: 'The sign-in attempt is invalid or expired' },
   IDENTITY_UNAVAILABLE: { status: 503, message: 'The identity service is unavailable' },
 };
 

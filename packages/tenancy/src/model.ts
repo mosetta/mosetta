@@ -21,8 +21,8 @@ export interface IPersonName {
 export interface IPerson extends IUserRef, IPersonName {}
 
 /**
- * Who a sign-in says a person is: the provider (`github`), its own id for them — which stays theirs
- * whatever they rename — and how they are called there now.
+ * A verified external identity: the exact issuer/subject pair, and words for display. Issuer
+ * strings and subjects are case sensitive; neither a name nor email establishes an identity.
  */
 export interface IIdentity {
   readonly issuer: string;

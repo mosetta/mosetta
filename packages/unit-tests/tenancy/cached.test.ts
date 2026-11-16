@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { CachedRegistry, MemoryRegistry } from '../../tenancy/src/tenancy';
 import type { IProjectRegistry } from '../../tenancy/src/tenancy';
-import { assignRole } from './roleSetup';
+import { signedPerson, assignRole } from './roleSetup';
 import { steppingClock } from './registryContract';
 
 function counting(inner: IProjectRegistry) {
@@ -26,7 +26,7 @@ function counting(inner: IProjectRegistry) {
 describe('CachedRegistry', () => {
   it('serves a found project from memory for its TTL, then asks again', async () => {
     const memory = new MemoryRegistry(steppingClock());
-    const alice = await memory.personAt('github', 'alice');
+    const alice = await signedPerson(memory, 'alice');
     await memory.setProjectLimit(alice, 1);
     await memory.create({ subdomain: 'acme', owner: alice });
     const { wrapped, lookups } = counting(memory);
@@ -56,7 +56,7 @@ describe('CachedRegistry', () => {
 
   it('a create through the cache is visible at once', async () => {
     const memory = new MemoryRegistry(steppingClock());
-    const alice = await memory.personAt('github', 'alice');
+    const alice = await signedPerson(memory, 'alice');
     await memory.setProjectLimit(alice, 1);
     const cached = new CachedRegistry(memory, { now: () => 0 });
     expect(await cached.bySubdomain('acme')).toBeNull();
@@ -66,7 +66,7 @@ describe('CachedRegistry', () => {
 
   it('keeps who may edit for its own short TTL; a membership change through it is seen at once', async () => {
     const memory = new MemoryRegistry(steppingClock());
-    const alice = await memory.personAt('github', 'alice');
+    const alice = await signedPerson(memory, 'alice');
     await memory.setProjectLimit(alice, 1);
     const created = await memory.create({ subdomain: 'acme', owner: alice });
     const id = created.ok ? created.project.id : '';
@@ -89,7 +89,7 @@ describe('CachedRegistry', () => {
     t = 9_000;
     await cached.members(id);
     expect(asked, 'requests together and within the TTL ask once').toBe(1);
-    await assignRole(cached, id, await cached.personAt('github', 'bob'));
+    await assignRole(cached, id, await signedPerson(cached, 'bob'));
     expect((await cached.members(id)).map((m) => m.user.login).sort()).toEqual(['alice', 'bob']);
     t = 30_000;
     await cached.members(id);

@@ -22,7 +22,7 @@ export interface IRegistryClock {
 const sorted = (grants: readonly IRoleGrant[]): IRoleGrant[] => grants.map((grant) => ({ ...grant })).sort((a, b) => a.roleId.localeCompare(b.roleId));
 
 export interface IMemoryRegistryOptions extends IRegistryClock {
-  /** people the registry knows from the start, by the ids given — each awaiting a first sign-in under their login */
+  /** People with no external identity yet; sign-in never claims them by a matching login. */
   readonly people?: readonly IPerson[];
 }
 
@@ -30,7 +30,7 @@ export class MemoryRegistry implements IProjectRegistry {
   /** by id */
   private readonly users = new Map<string, IUserRecord>();
 
-  /** how providers know people: the provider's id for them (null — awaiting a first sign-in), their login there, when they last came */
+  /** Exact external identities; null subjects are unbound legacy records and never claimable by name. */
   private readonly identities: { user: string; issuer: string; subject: string | null; login: string; seenAt: string | null }[] = [];
 
   private readonly projects = new Map<string, IProjectRecord>();
@@ -304,12 +304,10 @@ export class MemoryRegistry implements IProjectRegistry {
   }
 
   signIn(identity: IIdentity): Promise<IUserRecord> {
-    const issuer = folded(identity.issuer);
+    const issuer = identity.issuer;
     const login = folded(identity.login);
     const at = this.now();
     const held = this.identities.find((i) => i.issuer === issuer && i.subject === identity.subject)
-      // the one awaiting a first sign-in under this login: the provider's id for them is theirs now
-      ?? this.identities.filter((i) => i.issuer === issuer && i.login === login && i.subject === null).sort((a, b) => a.user.localeCompare(b.user))[0]
       ?? this.newPerson(issuer, login, at);
     held.subject = identity.subject;
     held.login = login;
@@ -328,7 +326,7 @@ export class MemoryRegistry implements IProjectRegistry {
     return Promise.resolve(this.users.get(held.user)!);
   }
 
-  /** a new person, and the identity that awaits their first sign-in */
+  /** A new person and an unbound identity; only an explicit subject may later identify them. */
   private newPerson(issuer: string, login: string, at: string) {
     const id = userIdOf(this.newId());
     this.users.set(id, { id, via: issuer, login, projectLimit: null, createdAt: at });

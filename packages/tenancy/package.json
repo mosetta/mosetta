@@ -13,8 +13,9 @@
     ".": "./src/tenancy.ts"
   },
   "dependencies": {
-    "@mosetta/server-action": "workspace:*",
-    "@mosetta/content": "workspace:*"
+    "@mosetta/content": "workspace:*",
+    "@mosetta/identity": "workspace:*",
+    "@mosetta/server-action": "workspace:*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

@@ -78,15 +78,14 @@ export interface IProjectRegistry extends IProjectScopesRegistry, IProjectRolesR
   roles(projectId: string): Promise<IProjectRole[]>;
 
   /**
-   * The person a sign-in names, their name kept as the provider calls them now. Known by the
-   * provider's own id for them; else the one awaiting a first sign-in under that login (invited by
-   * it — the id becomes theirs); else a new person.
+   * The person identified by an already verified, exact issuer/subject pair, otherwise a new
+   * person. Matching display names or email addresses never bind an existing record.
    */
   signIn(identity: IIdentity): Promise<IUserRecord>;
   /**
    * The person called `login` at a provider — for naming somebody who may never have signed in (an
-   * invitation, an operator's command). Whoever signed in under it last; else the one awaiting a
-   * first sign-in under it, made when there is none.
+   * legacy operator command). Whoever signed in under it last; else an unbound record, made
+   * when there is none. This lookup never authorizes linking an external identity.
    */
   personAt(issuer: string, login: string): Promise<IUserRecord>;
   user(user: IUserRef): Promise<IUserRecord | null>;

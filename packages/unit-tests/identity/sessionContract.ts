@@ -1,0 +1,143 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { exportJWK, generateKeyPair } from 'jose';
+import type { JWK } from 'jose';
+import { AccessKeyRepository, AccessPassPolicy, AccessPassVerifier, IdentitySecrets, IdentitySessionManager } from '../../identity/src/identity';
+import type { IIdentitySessions } from '../../identity/src/identity';
+
+const start = 1_800_000_000;
+let jwk: JWK;
+const policy = new AccessPassPolicy({ issuer: 'https://auth.test', audience: 'mosetta:test' });
+
+beforeAll(async () => {
+  const pair = await generateKeyPair('ES256', { extractable: true });
+  jwk = { ...await exportJWK(pair.privateKey), kid: 'sessions', alg: 'ES256', use: 'sig' };
+});
+
+export function sessionContract(name: string, make: () => Promise<{ store: IIdentitySessions; alice: string; bob: string; cleanup?: () => void }> | { store: IIdentitySessions; alice: string; bob: string; cleanup?: () => void }) {
+  describe(`${name}: identity sessions`, () => {
+    async function fixture(ttl = 30 * 86400) {
+      const given = await make();
+      let now = start;
+      const keys = new AccessKeyRepository({ keys: [jwk] }, 'sessions');
+      const manager = new IdentitySessionManager(policy, keys, given.store, () => now, ttl);
+      const verifier = new AccessPassVerifier(policy, new AccessKeyRepository(keys.jwks()), () => now);
+      return { ...given, manager, verifier, advance: (seconds: number) => {
+        now += seconds;
+      } };
+    }
+
+    it('issues short access with a hashed refresh and keeps the absolute family deadline', async () => {
+      const f = await fixture();
+      try {
+        const first = await f.manager.open({ personId: f.alice, kind: 'session', label: 'Browser' });
+        expect(first.refreshToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        expect(first.sessionExpiresAt).toBe(start + 30 * 86400);
+        expect(first.expiresAt).toBe(start + 600);
+        const proof = await f.verifier.verify(first.accessToken);
+        expect(proof).toMatchObject({ personId: f.alice, sessionId: first.sessionId, kind: 'session' });
+        f.advance(86400);
+        const next = await f.manager.refresh(first.refreshToken);
+        expect(next.sessionId).toBe(first.sessionId);
+        expect(next.refreshToken).not.toBe(first.refreshToken);
+        expect(next.sessionExpiresAt).toBe(first.sessionExpiresAt);
+        expect(next.expiresAt).toBe(start + 86400 + 600);
+        expect((await f.verifier.verify(next.accessToken)).tokenId).not.toBe(proof.tokenId);
+        expect(await f.store.read(first.sessionId)).toMatchObject({ createdAt: start, expiresAt: first.sessionExpiresAt, revokedAt: null });
+      } finally {
+        f.cleanup?.();
+      }
+    });
+
+    it('clips access to the configured session end and refuses refresh exactly at expiry', async () => {
+      const f = await fixture(650);
+      try {
+        const first = await f.manager.open({ personId: f.alice, kind: 'session', label: 'Short browser' });
+        f.advance(600);
+        const last = await f.manager.refresh(first.refreshToken);
+        expect(last.expiresAt).toBe(start + 650);
+        expect((await f.verifier.verify(last.accessToken)).expiresAt).toBe(start + 650);
+        f.advance(50);
+        await expect(f.manager.refresh(last.refreshToken)).rejects.toMatchObject({ code: 'INVALID_PASS', status: 401 });
+        await expect(f.verifier.verify(last.accessToken)).rejects.toMatchObject({ code: 'INVALID_PASS' });
+      } finally {
+        f.cleanup?.();
+      }
+    });
+
+    it('reusing any consumed refresh revokes the family and all of its later replacements', async () => {
+      const f = await fixture();
+      try {
+        const first = await f.manager.open({ personId: f.alice, kind: 'session', label: 'Browser' });
+        const another = await f.manager.open({ personId: f.bob, kind: 'session', label: 'Other browser' });
+        const second = await f.manager.refresh(first.refreshToken);
+        const third = await f.manager.refresh(second.refreshToken);
+        f.advance(10);
+        await expect(f.manager.refresh(first.refreshToken)).rejects.toMatchObject({ status: 401 });
+        expect((await f.store.read(first.sessionId))?.revokedAt).toBe(start + 10);
+        await expect(f.manager.refresh(third.refreshToken)).rejects.toMatchObject({ status: 401 });
+        expect((await f.manager.refresh(another.refreshToken)).sessionId).toBe(another.sessionId);
+        // A signature is still proof of issuance; current authorization must check this revocation.
+        expect((await f.verifier.verify(third.accessToken)).sessionId).toBe(first.sessionId);
+      } finally {
+        f.cleanup?.();
+      }
+    });
+
+    it('never gives parallel refreshes two usable descendants', async () => {
+      const f = await fixture();
+      try {
+        const first = await f.manager.open({ personId: f.alice, kind: 'session', label: 'Browser' });
+        const raced = await Promise.allSettled([f.manager.refresh(first.refreshToken), f.manager.refresh(first.refreshToken)]);
+        expect(raced.filter((result) => result.status === 'fulfilled').length).toBeLessThanOrEqual(1);
+        expect((await f.store.read(first.sessionId))?.revokedAt).toBe(start);
+        for (const result of raced) {
+          if (result.status === 'fulfilled') await expect(f.manager.refresh(result.value.refreshToken)).rejects.toMatchObject({ status: 401 });
+        }
+      } finally {
+        f.cleanup?.();
+      }
+    });
+
+    it('keeps a program consent reference unchanged across rotation', async () => {
+      const f = await fixture();
+      try {
+        const first = await f.manager.open({ personId: f.alice, kind: 'program', grantId: 'immutable-consent', label: 'CLI' });
+        const next = await f.manager.refresh(first.refreshToken);
+        expect(await f.verifier.verify(next.accessToken)).toMatchObject({ personId: f.alice, kind: 'program', grantId: 'immutable-consent' });
+        expect(await f.store.read(first.sessionId)).toMatchObject({ kind: 'program', grantId: 'immutable-consent' });
+      } finally {
+        f.cleanup?.();
+      }
+    });
+
+    it('lists only the requested person and revokes only their own family, idempotently', async () => {
+      const f = await fixture();
+      try {
+        const alice = await f.manager.open({ personId: f.alice, kind: 'session', label: 'Alice browser' });
+        const bob = await f.manager.open({ personId: f.bob, kind: 'session', label: 'Bob browser' });
+        expect((await f.store.list(f.alice)).map((one) => one.id)).toEqual([alice.sessionId]);
+        expect(await f.store.revoke(alice.sessionId, f.bob, start + 10)).toBe(false);
+        expect(await f.store.revoke(alice.sessionId, f.alice, start + 20)).toBe(true);
+        expect(await f.store.revoke(alice.sessionId, f.alice, start + 30)).toBe(true);
+        expect((await f.store.read(alice.sessionId))?.revokedAt).toBe(start + 20);
+        await expect(f.manager.refresh(alice.refreshToken)).rejects.toMatchObject({ status: 401 });
+        expect((await f.manager.refresh(bob.refreshToken)).sessionId).toBe(bob.sessionId);
+      } finally {
+        f.cleanup?.();
+      }
+    });
+
+    it('rejects malformed or unknown refresh and inconsistent consent kinds', async () => {
+      const f = await fixture();
+      try {
+        await expect(f.manager.refresh('')).rejects.toMatchObject({ status: 401 });
+        await expect(f.manager.refresh('x'.repeat(16384))).rejects.toMatchObject({ status: 401 });
+        await expect(f.manager.refresh(IdentitySecrets.random())).rejects.toMatchObject({ status: 401 });
+        await expect(f.manager.open({ personId: f.alice, kind: 'program', label: 'Missing consent' })).rejects.toMatchObject({ code: 'INVALID_ISSUANCE' });
+        await expect(f.manager.open({ personId: f.alice, kind: 'session', label: 'Wrong consent', grantId: 'wrong' })).rejects.toMatchObject({ code: 'INVALID_ISSUANCE' });
+      } finally {
+        f.cleanup?.();
+      }
+    });
+  });
+}

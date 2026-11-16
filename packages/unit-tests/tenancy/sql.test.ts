@@ -18,7 +18,7 @@ describeAccessContract('SqlAccess over SQLite', async () => {
 describe('people by the platform\'s own id — what the registry held by login is carried over', () => {
   const BY_ID = '0014_people_by_id.sql';
 
-  it('everybody named anywhere is a person with an id; memberships, tokens and installations name it; the first sign-in under the login is theirs', async () => {
+  it('keeps legacy people and memberships without claiming them through a matching sign-in name', async () => {
     const raw = migrated(BY_ID);
     raw.exec(`
       INSERT INTO users (via, login, project_limit, created_at) VALUES ('github', 'alice', 3, '2026-09-01T00:00:00.000Z');
@@ -51,12 +51,12 @@ describe('people by the platform\'s own id — what the registry held by login i
     expect((await new SqlGithubInstallations(db).list(bob)).map((i) => i.installationId)).toEqual([7]);
     expect(await access.signInRequest('BCDF-GHJK', '2026-09-05T00:01:00.000Z'), 'an open request is asked again').toBeNull();
 
-    // the first sign-in under a login kept from before is that person — by the provider's id from then on
+    // Legacy people require an explicit verified binding during cutover, never a name guess.
     const came = await registry.signIn({ issuer: 'github', subject: '583231', login: 'Alice' });
-    expect(came.id).toBe(alice.id);
-    expect((await registry.signIn({ issuer: 'github', subject: '583231', login: 'alice-smith' })).id, 'renamed, still her').toBe(alice.id);
+    expect(came.id).not.toBe(alice.id);
+    expect((await registry.signIn({ issuer: 'github', subject: '583231', login: 'alice-smith' })).id, 'renamed, still her').toBe(came.id);
     expect((await registry.signIn({ issuer: 'github', subject: '777', login: 'alice' })).id, 'her old login is no way in').not.toBe(alice.id);
-    expect((await registry.members('p1')).map((m) => m.user.login)).toEqual(['alice-smith', 'bob']);
+    expect((await registry.members('p1')).map((m) => m.user.login)).toEqual(['alice', 'bob']);
   });
 });
 
