@@ -25,6 +25,8 @@ describe('scope screens with the project registry', () => {
   let savedFetch;
   const moves = [];
   const posts = [];
+  const lists = [];
+  const statuses = [];
 
   beforeAll(async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-scopes-ui-'));
@@ -36,6 +38,7 @@ describe('scope screens with the project registry', () => {
         export { ScopesView, ScopePage, ScopePicker } from '${source}/editor/tiles/content/scopesView.tsx';
         export { createRoot } from 'react-dom/client';
         export { act, createElement } from 'react';
+        export { windowEvents } from '@mosetta/runtime/dom';
         export { MemoryRegistry, ProjectScopeRegistry } from '${source}/tenancy/src/tenancy.ts';
         export { handleScopes } from '${source}/cloudflare/src/scopes.ts';
         export { SITE_PERMISSIONS } from '${source}/content/src/permissionCatalogue.ts';
@@ -65,6 +68,8 @@ describe('scope screens with the project registry', () => {
     moves.length = 0;
     globalThis.__scopePattern = null;
     posts.length = 0;
+    lists.length = 0;
+    statuses.length = 0;
     gatePost = null;
     registry = new app.MemoryRegistry();
     owner = await registry.signIn({ issuer: 'test', subject: 'owner', login: 'Owner' });
@@ -81,7 +86,10 @@ describe('scope screens with the project registry', () => {
       }
       const here = { state: () => registry.roleState(project), scopes: () => registry.scopes(project), permissions: () => Promise.resolve(app.SITE_PERMISSIONS),
         change: (revision, who, change, operations) => new app.ProjectScopeRegistry(registry, operations).change(project, revision, who, change) };
-      return app.handleScopes(request, here, actor);
+      const response = await app.handleScopes(request, here, actor);
+      if (request.method === 'GET') lists.push(await response.clone().json());
+      else statuses.push(response.status);
+      return response;
     };
     dom.window.history.replaceState({}, '', '/workbench/scopes');
     root = app.createRoot(document.getElementById('root'));
@@ -169,6 +177,48 @@ describe('scope screens with the project registry', () => {
     await submit();
     expect((await registry.scope(project, 'common')).title).toBe('Final title');
     expect(posts.at(-1).change.scopeRevision).toBe(2);
+  });
+
+  it.each(['scope settings', 'access'])('keeps an open form pinned after external %s changes and background discovery', async (changed) => {
+    await render(app.ScopePage, { id: 'common' });
+    const baseline = (await registry.roleState(project)).revision;
+    await name('Local draft');
+    if (changed === 'scope settings') {
+      const updated = await registry.updateScope(project, 'common', 1, { title: 'Other tab', description: 'Reviewed elsewhere' });
+      expect(updated.ok).toBe(true);
+    } else {
+      const updated = await registry.changeRoles(project, baseline, actor, { do: 'define', role: {
+        projectId: project, id: 'reviewer', title: 'Reviewer', includes: [], allowances: [{ permission: 'content.read', scopeId: 'common' }],
+      } }, app.SITE_PERMISSIONS);
+      expect(updated.ok).toBe(true);
+    }
+    const current = await registry.scope(project, 'common');
+    const accessRevision = (await registry.roleState(project)).revision;
+    await app.act(async () => app.windowEvents.emit('mosetta:scopes-changed', undefined));
+    expect(lists.at(-1).revision).toBe(accessRevision);
+    expect(document.querySelector('[data-test-id="scope-title"]').value).toBe('Local draft');
+    expect(document.querySelector('textarea').value).toBe('');
+    await submit();
+    expect(posts).toHaveLength(1);
+    expect(posts[0].revision).toBe(baseline);
+    expect(posts[0].change.scopeRevision).toBe(1);
+    expect(statuses).toEqual([409]);
+    expect(document.querySelector('[role="alert"]').textContent).toContain('Reload');
+    expect(document.querySelector('[data-test-id="scope-save"]').disabled).toBe(true);
+    expect(await registry.scope(project, 'common')).toEqual(current);
+    await submit();
+    expect(posts).toHaveLength(1);
+
+    await app.act(async () => [...document.querySelectorAll('button')].find((button) => button.textContent === 'Reload current settings').click());
+    expect(document.querySelector('[data-test-id="scope-title"]').value).toBe(current.title);
+    expect(document.querySelector('textarea').value).toBe(current.description);
+    await name('Reviewed local draft');
+    await submit();
+    expect(statuses).toEqual([409, 200]);
+    expect(posts.at(-1).revision).toBe(accessRevision);
+    expect(posts.at(-1).change.scopeRevision).toBe(current.revision);
+    expect((await registry.scope(project, 'common')).title).toBe('Reviewed local draft');
+    expect((await registry.scope(project, 'common')).description).toBe(current.description);
   });
 
   it('keeps a bounded owner key read-only and never silently replaces an unavailable selection', async () => {

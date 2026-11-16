@@ -224,7 +224,7 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
     ? `${project.authOrigin}/logout?return=${encodeURIComponent(`${window.location.origin}/`)}`
     : null;
   const name = projectNameOf(project.host);
-  const pathTo = (target: 'home' | 'distributions' | 'studio' | 'api' | 'scopes' | ContentKind): string => scopeHref(pathOfView(base, target === 'home' || target === 'distributions' || target === 'studio' || target === 'api' || target === 'scopes'
+  const pathTo = (target: 'home' | 'distributions' | 'studio' | 'api' | 'scopes' | 'people' | 'roles' | ContentKind): string => scopeHref(pathOfView(base, target === 'home' || target === 'distributions' || target === 'studio' || target === 'api' || target === 'scopes' || target === 'people' || target === 'roles'
     ? { view: target }
     : { view: 'list', kind: target }).pathname, selectedScope);
   return (
@@ -334,6 +334,18 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
                                                 testId="workbench-nav-scopes"
                                                 icon={PrefabsIcon}
                                                 tooltip={compact ? 'Scopes' : undefined}>Scopes</NavItem> : null}
+        {project.capabilities.members ? <>
+          <NavItem active={view.view === 'people'}
+                   href={pathTo('people')}
+                   testId="workbench-nav-people"
+                   icon={HomeIcon}
+                   tooltip={compact ? 'People' : undefined}>People</NavItem>
+          <NavItem active={view.view === 'roles'}
+                   href={pathTo('roles')}
+                   testId="workbench-nav-roles"
+                   icon={PrefabsIcon}
+                   tooltip={compact ? 'Roles' : undefined}>Roles</NavItem>
+        </> : null}
         {assistant ? (
           <NavItem active={view.view === 'studio'}
                    href={pathTo('studio')}

@@ -193,7 +193,7 @@ function HomeView({ project, base }: { project: IProjectInfo; base: string }) {
           {project.signedIn ? <NotesCard /> : null}
           {project.signedIn ? <ResourcesCard repositories={project.capabilities.repositories ?? null} /> : null}
           {project.signedIn && project.capabilities.members ? (
-            <PeopleCard path={project.capabilities.members} />
+            <PeopleCard />
           ) : null}
           {project.signedIn ? <JournalCard /> : null}
         </aside>

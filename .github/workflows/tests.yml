@@ -1,0 +1,112 @@
+name: tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_OPTIONS: --max-old-space-size=4096
+
+jobs:
+  checks:
+    name: Lint, types and documentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-tests
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm docs:check
+
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-tests
+      - run: pnpm test:unit --reporter=default --reporter=json --outputFile=reports/unit.json
+      - name: Unit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-report
+          path: reports/unit.json
+          if-no-files-found: error
+          retention-days: 14
+
+  integration:
+    name: Integration ${{ matrix.shard }}/4
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-tests
+      - name: Run this shard
+        run: pnpm test:integration --shard=${{ matrix.shard }}/4 --reporter=default --reporter=json --outputFile=reports/integration-${{ matrix.shard }}.json
+      - name: Shard report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-report-${{ matrix.shard }}
+          path: reports/integration-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 14
+
+  # Exclusive fixtures share files only inside their runner. Other jobs have separate checkouts.
+  exclusive:
+    name: Exclusive integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-tests
+      - run: pnpm test:integration:exclusive --reporter=default --reporter=json --outputFile=reports/exclusive.json
+      - name: Exclusive report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exclusive-report
+          path: reports/exclusive.json
+          if-no-files-found: error
+          retention-days: 14
+
+  gate:
+    name: Test gate
+    if: always()
+    needs: [checks, unit, integration, exclusive]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      CHECKS_RESULT: ${{ needs.checks.result }}
+      UNIT_RESULT: ${{ needs.unit.result }}
+      INTEGRATION_RESULT: ${{ needs.integration.result }}
+      EXCLUSIVE_RESULT: ${{ needs.exclusive.result }}
+    steps:
+      - name: Require every part
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const jobs = {
+            checks: process.env.CHECKS_RESULT,
+            unit: process.env.UNIT_RESULT,
+            integration: process.env.INTEGRATION_RESULT,
+            exclusive: process.env.EXCLUSIVE_RESULT,
+          };
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+            '| Part | Result |\n| --- | --- |\n' + Object.entries(jobs).map(([name, result]) => `| ${name} | ${result} |\n`).join(''));
+          const failed = Object.entries(jobs).filter(([, result]) => result !== 'success');
+          if (failed.length) throw new Error(failed.map(([name, result]) => `${name}: ${result}`).join(', '));
+          JS

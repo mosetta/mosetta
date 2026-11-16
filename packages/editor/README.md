@@ -23,3 +23,11 @@ The selected scope filters page, prefab and API lists and supplies the target fo
 Common is the initial selection. Navigation preserves an explicit selection; opening an existing
 document never moves it into that scope. Published prefabs remain available for reuse across scopes.
 If scope settings or access changed while a form was open, reload its current state before saving.
+
+When the host declares the `members` capability, People and Roles have separate lists and settings
+pages. Roles define capabilities and may include other whole roles; their editor previews the
+resulting capabilities and blocks circular inclusions. Assigning a role gives its complete
+definition, independently of the selected resource scope. Open forms keep the revision they
+displayed during background refreshes; a conflict requires an explicit reload before another
+change. The system Owner definition is protected, and a project must retain a human with universal
+access.

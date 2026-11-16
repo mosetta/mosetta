@@ -21,6 +21,8 @@ import { basePathOf, parseEditorAddress, parseWorkbenchPath } from '../workbench
 import { ApiAddressPage } from '../content/apiView';
 import { AddPalettePage } from '../content/paletteServer';
 import { ScopePage } from '../content/scopesView';
+import { PersonPage } from '../workbenchHome/peopleView';
+import { RolePage } from '../workbenchHome/rolesView';
 
 const PagesIcon = (
   <svg viewBox="0 0 16 16"
@@ -459,6 +461,10 @@ function ItemOrEditor() {
   if (view.view === 'distributions' && view.adding) return <AddPalettePage />;
   if (view.view === 'scopes' && view.scopeId) return <ScopePage key={view.scopeId}
                                                                 id={view.scopeId} />;
+  if (view.view === 'people' && view.personId) return <PersonPage key={view.personId}
+                                                                  id={view.personId} />;
+  if (view.view === 'roles' && view.roleId) return <RolePage key={view.roleId}
+                                                             id={view.roleId} />;
   return <Editor />;
 }
 

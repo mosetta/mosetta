@@ -122,7 +122,11 @@ export function ScopePage({ id }: { id: string }) {
   const base = useScopeBase();
   const state = useScopes();
   const selected = useSelectedScope();
-  const scope = state.data?.scopes.find((one) => one.id === id);
+  const [baseline, setBaseline] = useState<typeof state.data>(null);
+  useEffect(() => {
+    if (state.data && !baseline) setBaseline(state.data);
+  }, [state.data, baseline]);
+  const scope = (baseline ?? state.data)?.scopes.find((one) => one.id === id);
   const creating = id === NEW_ITEM;
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -133,15 +137,16 @@ export function ScopePage({ id }: { id: string }) {
   const [description, setDescription] = useState<string | null>(null);
   const permitted = creating ? state.data?.create === true : scope?.manage === true;
   const save = async () => {
-    if (!state.path || !state.data || pending.current || stale || !permitted || !creating && !scope) return;
+    if (!state.path || !baseline || pending.current || stale || !permitted || !creating && !scope) return;
     pending.current = true;
     setBusy(true);
     setProblem(null);
     try {
       const fields = { title: title ?? scope?.title ?? '', description: description ?? scope?.description ?? '' };
-      const result = await state.repository.change(state.path, state.data.revision, creating ? { do: 'create', fields }
+      const result = await state.repository.change(state.path, baseline.revision, creating ? { do: 'create', fields }
         : { do: 'update', scopeId: id, scopeRevision: scope!.revision, fields });
-      await state.reload();
+      const next = await state.reload();
+      if (next) setBaseline(next);
       windowEvents.emit(SCOPES_CHANGED, undefined);
       const href = scopeHref(scopesHref(base, result.id), selected);
       if (!await router.navigate(href)) window.location.assign(href);
@@ -165,7 +170,8 @@ export function ScopePage({ id }: { id: string }) {
                                    role="alert">{problem ?? state.problem}</p> : null}
     {stale ? <button type="button"
                      className="wb-button"
-                     onClick={() => void state.reload().then(() => {
+                     onClick={() => void state.reload().then((next) => {
+                       if (next) setBaseline(next);
                        setStale(false);
                        setProblem(null);
                        setTitle(null);
