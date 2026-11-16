@@ -26,13 +26,26 @@ The schema lives in `migrations/` as plain SQL files, applied in order.
 - A project always has an owner: the last one cannot be removed.
 - Logins are compared case-insensitively.
 
+## Resource scopes
+
+Logical resource scopes have stable project-local IDs; titles and descriptions are editable.
+Every project starts with Common. `ProjectScopeRegistry` checks the authenticated person's
+current roles and optional program ceiling before creating or updating a definition. Pass the
+authorization revision read by the form. The adapter checks that revision in the same write,
+so a concurrent role change cannot authorize a stale mutation. Updating also checks the scope's
+own revision. Creating a scope does not grant any role.
+
+The lower-level `createScope` and `updateScope` methods are storage operations for trusted
+bootstrap code. Their optional authorization revision is a write guard, not an authentication
+mechanism; user-facing hosts should use `ProjectScopeRegistry`.
+
 ## Project secrets
 
 What a project's server tiles ask for by name — a database token, a mail key, a sender
 address — kept in one store with a flag: a **secret** is sealed and never shown again, a
 **setting** is kept and shown as it is.
 
-- **Scopes are paths**: `/` (the whole project), `/<brand>`, `/<brand>/<tile>`
+- **Secret lookup scopes are paths**, separate from resource scopes: `/` (the whole project), `/<brand>`, `/<brand>/<tile>`
   (no version — a new version keeps its secrets). A tile is given the narrowest scope that names
   a value.
 - **Sealing** (`aesGcmSealer`): AES-GCM under one root key (32 random bytes, base64), a fresh IV

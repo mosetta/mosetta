@@ -383,3 +383,15 @@
   border-radius: 6px;
   object-fit: contain;
 }
+/* The selected scope is navigation context for lists and creation. */
+.workbench__scope {
+  display: grid;
+  gap: 6px;
+  margin: 8px 12px 12px;
+  color: #71717a;
+  font-size: 12px;
+}
+
+.workbench__scope .wb-input {
+  min-width: 0;
+}

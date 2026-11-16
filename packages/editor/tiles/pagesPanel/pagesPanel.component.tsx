@@ -33,9 +33,11 @@ import { SearchField } from '../content/searchField';
 import { noticesOf } from '../content/editingNotices';
 import { PublishModal } from '../content/publishModal';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
-import { API_SEGMENT, basePathOf, DISTRIBUTIONS_SEGMENT, IOpenDoc, kindOfSegment, parseWorkbenchPath, pathOfView } from '../workbench/workbenchAddress';
+import { API_SEGMENT, SCOPES_SEGMENT, basePathOf, DISTRIBUTIONS_SEGMENT, IOpenDoc, kindOfSegment, parseWorkbenchPath, pathOfView } from '../workbench/workbenchAddress';
 import { DistributionsView } from '../content/distributions';
 import { ApiView } from '../content/apiView';
+import { ScopesView } from '../content/scopesView';
+import { scopeHref, useSelectedScope } from '../workbench/selectedScope';
 import { fittingTags, groupKeyOf, IPathMatch, nameFromPattern, rankPaths } from './pagesSearch';
 import { buildRouteTree, IRouteTreeNode } from './routeTree';
 
@@ -98,6 +100,7 @@ function routeVmOf(entity: IPageListEntry, kind: ContentKind): IRouteVm {
  * document opens into the shared session the way it always could.
  */
 function useDocOpener() {
+  const scopeId = useSelectedScope();
   const load = useServerAction({ token: loadPageDraftToken, start: EServerActionStart.START_MANUAL });
   const loadRev = useServerAction({ token: loadPageToken, start: EServerActionStart.START_MANUAL });
   const { kind } = useContext(EntityWords);
@@ -113,7 +116,7 @@ function useDocOpener() {
     const base = basePathOf(route.pattern ?? null, route.path ?? '/');
     const { pathname, version } = pathOfView(base, { view: 'editor', ...doc });
     const query = new URLSearchParams(version).toString();
-    void router.navigate(query ? `${pathname}?${query}` : pathname);
+    void router.navigate(scopeHref(query ? `${pathname}?${query}` : pathname, scopeId));
   } : null;
 
   /** a draft with its doc already in hand (a fresh duplicate) — opened without a load */
@@ -1165,6 +1168,7 @@ const NAME_REFUSED_RE = /[^A-Za-z0-9]/;
 
 function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalProps) {
   const { kind, noun } = useContext(EntityWords);
+  const scopeId = useSelectedScope();
   // a page is created at a PATH (its name derived from it); a prefab by its NAME
   const byName = kind === 'prefabs';
   const [value, setValue] = useState(byName ? '' : '/');
@@ -1220,7 +1224,7 @@ function CreateModal({ routes, own, onClose, onJump, onCreated }: ICreateModalPr
     if (!name || create.isLoading() || !availableComponents) return;
     createdRef.current = name;
     // a page starts as the site's pages do — in its page preset (or its home page's frame)
-    create.start!({ scopeId: 'common', name, page: { id: name, reference: rootId, pattern: byName ? PREFAB_CANVAS_PATTERN : trimmed, children: [] }, kind, ...(byName ? {} : { preset: true }) });
+    create.start!({ scopeId, name, page: { id: name, reference: rootId, pattern: byName ? PREFAB_CANVAS_PATTERN : trimmed, children: [] }, kind, ...(byName ? {} : { preset: true }) });
   };
 
   return (
@@ -1381,7 +1385,8 @@ function FolderRow({ node, depth, folded, onFold }: { node: IRouteTreeNode<IRout
 /** the panel's body: the listing of whichever entities the words name */
 function EntityPanel({ compact }: { compact: boolean }) {
   const words = useContext(EntityWords);
-  const pages = useServerAction({ token: listPagesToken, input: { kind: words.kind } });
+  const scopeId = useSelectedScope();
+  const pages = useServerAction({ token: listPagesToken, input: { kind: words.kind, scopeId } });
   const own = useComponent().reference;
   const di = useDi(DI_CONTAINER_TOKEN);
   const query = useMemo(() => ensureQueryParams(di), [di]);
@@ -1444,8 +1449,8 @@ function EntityPanel({ compact }: { compact: boolean }) {
 
   const routes = useMemo((): IRouteVm[] => (
     // the site's addresses are kept as pages and listed in the API, not here
-    pages.isSuccess() && pages.serverData.ok ? pages.serverData.pages.filter((entity) => !entity.meta.endpoint).map((entity) => routeVmOf(entity, words.kind)) : []
-  ), [pages, words.kind]);
+    pages.isSuccess() && pages.serverData.ok ? pages.serverData.pages.filter((entity) => !entity.meta.endpoint && entity.meta.scopeId === scopeId).map((entity) => routeVmOf(entity, words.kind)) : []
+  ), [pages, words.kind, scopeId]);
 
   // ranked (the empty term ranks everything equal → alphabetical): the compact list groups the
   // matches by their first path segment, keeping the rank order of each group's best entry, so a
@@ -1631,11 +1636,12 @@ function PagesPanel() {
   const asked = typeof named === 'string' ? named : Array.isArray(named) ? named.join('/')
     : located && (located.view === 'list' || located.view === 'editor') ? located.kind
       : located?.view === 'distributions' ? DISTRIBUTIONS_SEGMENT
-        : located?.view === 'api' ? API_SEGMENT : undefined;
+        : located?.view === 'api' ? API_SEGMENT : located?.view === 'scopes' ? SCOPES_SEGMENT : undefined;
   // the list page also shows where the blocks come from (ADR-0059): `/workbench/distributions`
   if (!ownKind && asked === DISTRIBUTIONS_SEGMENT) return <DistributionsView />;
   // and the site's addresses — its API: `/workbench/api`
   if (!ownKind && asked === API_SEGMENT) return <ApiView />;
+  if (!ownKind && asked === SCOPES_SEGMENT) return <ScopesView />;
   const kind: ContentKind | null = ownKind ?? (asked === undefined ? 'pages' : kindOfSegment(asked));
   if (kind === null) return <NoSuchList asked={asked ?? ''} />;
   const words = kind === 'prefabs' ? PREFAB_WORDS : PAGE_WORDS;

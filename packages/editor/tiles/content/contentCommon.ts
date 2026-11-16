@@ -50,7 +50,7 @@ export interface IPageListEntry {
 }
 
 export const listPagesToken = new ServerActionToken<
-  IKindInput,
+  IKindInput & { scopeId?: string },
   ContentActionResult<{ pages: IPageListEntry[] }>
 >({ actionName: 'listPages', serverModuleName: 'content', tags: ['pages'] });
 

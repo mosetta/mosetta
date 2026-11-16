@@ -315,21 +315,23 @@ export class SqlRegistry implements IProjectRegistry {
     return row ? scopeOf(row) : null;
   }
 
-  async createScope(projectId: string, fields: IScopeFields): Promise<TScopeWriteResult> {
+  async createScope(projectId: string, fields: IScopeFields, accessRevision?: number): Promise<TScopeWriteResult> {
     const normalized = ScopeFields.of(fields);
     if (!normalized) return { ok: false, code: 'INVALID_SCOPE' };
     const id = ScopeFields.idOf(this.newId());
     const row = await this.db.prepare(
       'INSERT INTO project_scopes (project_id, id, title, title_key, description, revision, created_at) '
       + 'SELECT ?, ?, ?, ?, ?, 1, ? WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?) '
+      + 'AND (? IS NULL OR EXISTS (SELECT 1 FROM project_access_versions WHERE project_id = ? AND revision = ?)) '
       + 'ON CONFLICT DO NOTHING RETURNING project_id, id, title, description, revision, created_at',
-    ).bind(projectId, id, normalized.title, normalized.key, normalized.description, this.now(), projectId).first<IScopeRow>();
+    ).bind(projectId, id, normalized.title, normalized.key, normalized.description, this.now(), projectId, accessRevision ?? null, projectId, accessRevision ?? null).first<IScopeRow>();
     if (row) return { ok: true, scope: scopeOf(row) };
     if (!await this.byId(projectId)) return { ok: false, code: 'NO_PROJECT' };
+    if (accessRevision !== undefined && (await this.roleState(projectId))?.revision !== accessRevision) return { ok: false, code: 'CONFLICT' };
     return { ok: false, code: await this.scope(projectId, id) ? 'CONFLICT' : 'TITLE_TAKEN' };
   }
 
-  async updateScope(projectId: string, scopeId: string, revision: number, fields: IScopeFields): Promise<TScopeWriteResult> {
+  async updateScope(projectId: string, scopeId: string, revision: number, fields: IScopeFields, accessRevision?: number): Promise<TScopeWriteResult> {
     const normalized = ScopeFields.of(fields);
     if (!normalized) return { ok: false, code: 'INVALID_SCOPE' };
     if (!Number.isSafeInteger(revision) || revision < 1) return { ok: false, code: 'CONFLICT' };
@@ -337,8 +339,9 @@ export class SqlRegistry implements IProjectRegistry {
       const row = await this.db.prepare(
         'UPDATE project_scopes SET title = ?, title_key = ?, description = ?, revision = revision + 1 '
         + 'WHERE project_id = ? AND id = ? AND revision = ? '
+        + 'AND (? IS NULL OR EXISTS (SELECT 1 FROM project_access_versions WHERE project_id = ? AND revision = ?)) '
         + 'RETURNING project_id, id, title, description, revision, created_at',
-      ).bind(normalized.title, normalized.key, normalized.description, projectId, scopeId, revision).first<IScopeRow>();
+      ).bind(normalized.title, normalized.key, normalized.description, projectId, scopeId, revision, accessRevision ?? null, projectId, accessRevision ?? null).first<IScopeRow>();
       if (row) return { ok: true, scope: scopeOf(row) };
     } catch (error) {
       if (isUniqueViolation(error)) return { ok: false, code: 'TITLE_TAKEN' };

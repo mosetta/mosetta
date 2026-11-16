@@ -48,6 +48,8 @@ import {
   parseEditorAddress,
   parseOpenDocs,
   pathOfView,
+  scopeHref,
+  SCOPE_PARAM,
   REVISION_PARAM,
   sameDoc,
   serializeOpenDocs,
@@ -508,12 +510,13 @@ export class AddressWorkspace extends Workspace {
 
   /** a move to another page of the workbench: the router's, or the browser's where there is none */
   private moveTo(pathname: string): void {
-    const fallback = (): void => this.host.location.assign(pathname);
+    const href = scopeHref(pathname, new this.host.URLSearchParams(this.host.location.search).get(SCOPE_PARAM) ?? 'common');
+    const fallback = (): void => this.host.location.assign(href);
     if (!this.router) {
       fallback();
       return;
     }
-    void this.router.navigate(pathname).then((taken) => {
+    void this.router.navigate(href).then((taken) => {
       if (!taken) fallback();
     });
   }

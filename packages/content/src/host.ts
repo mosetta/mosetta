@@ -22,6 +22,8 @@ export const HOST_CAPABILITIES = [
   'services',
   /** the site's people and roles — seen by its people, changed by whoever manages them */
   'members',
+  /** the project's logical resource scopes and their management */
+  'scopes',
 ] as const;
 
 export type THostCapability = (typeof HOST_CAPABILITIES)[number];

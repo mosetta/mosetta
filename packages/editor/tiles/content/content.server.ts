@@ -70,24 +70,24 @@ import { CONTENT_TOOLS } from './contentTools';
 // ---- pages and prefabs ----
 
 @DiServerAction(listPagesToken)
-class ListPagesAction extends ContentAction<IKindInput, { pages: IPageListEntry[] }> {
+class ListPagesAction extends ContentAction<IKindInput & { scopeId?: string }, { pages: IPageListEntry[] }> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
     super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
-    return builder.object({ kind: s.contentKind.optional() });
+    return builder.object({ kind: s.contentKind.optional(), scopeId: builder.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/).optional() });
   }
 
   // The listing carries ROUTES: patterns are versioned with the documents. The live one is read
   // off the publish markers (the route table itself), a draft's comes with its summary — one
   // listing and the entities side by side, no document opened twice. A prefab has no route.
-  protected async run({ kind = 'pages' }: IKindInput) {
+  protected async run({ kind = 'pages', scopeId }: IKindInput & { scopeId?: string }) {
     const [entities, live] = await Promise.all([
       this.content.list(kind),
       kind === 'pages' ? this.content.livePatterns().catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>()),
     ]);
-    const pages: IPageListEntry[] = entities.filter((entity) => this.readable(entity.meta)).map((entity) => ({
+    const pages: IPageListEntry[] = entities.filter((entity) => (scopeId === undefined || entity.meta.scopeId === scopeId) && this.readable(entity.meta)).map((entity) => ({
       name: entity.name,
       meta: entity.meta,
       drafts: entity.drafts.map(({ pattern, ...draft }): IPageDraftListItem => ({ ...draft, pattern: kind === 'pages' ? pattern ?? null : null })),

@@ -172,11 +172,12 @@ export class MemoryRegistry implements IProjectRegistry {
     return Promise.resolve(found ? { ...found } : null);
   }
 
-  createScope(projectId: string, fields: IScopeFields): Promise<TScopeWriteResult> {
+  createScope(projectId: string, fields: IScopeFields, accessRevision?: number): Promise<TScopeWriteResult> {
     const normalized = ScopeFields.of(fields);
     if (!normalized) return Promise.resolve({ ok: false, code: 'INVALID_SCOPE' });
     const scopes = this.scopeLists.get(projectId);
     if (!scopes) return Promise.resolve({ ok: false, code: 'NO_PROJECT' });
+    if (accessRevision !== undefined && this.roleRevisions.get(projectId) !== accessRevision) return Promise.resolve({ ok: false, code: 'CONFLICT' });
     if ([...scopes.values()].some((scope) => scope.title.toLowerCase() === normalized.key)) {
       return Promise.resolve({ ok: false, code: 'TITLE_TAKEN' });
     }
@@ -188,13 +189,14 @@ export class MemoryRegistry implements IProjectRegistry {
     return Promise.resolve({ ok: true, scope: { ...scope } });
   }
 
-  updateScope(projectId: string, scopeId: string, revision: number, fields: IScopeFields): Promise<TScopeWriteResult> {
+  updateScope(projectId: string, scopeId: string, revision: number, fields: IScopeFields, accessRevision?: number): Promise<TScopeWriteResult> {
     const normalized = ScopeFields.of(fields);
     if (!normalized) return Promise.resolve({ ok: false, code: 'INVALID_SCOPE' });
     if (!Number.isSafeInteger(revision) || revision < 1) return Promise.resolve({ ok: false, code: 'CONFLICT' });
     const scopes = this.scopeLists.get(projectId);
     const previous = scopes?.get(scopeId);
     if (!previous) return Promise.resolve({ ok: false, code: 'NOT_FOUND' });
+    if (accessRevision !== undefined && this.roleRevisions.get(projectId) !== accessRevision) return Promise.resolve({ ok: false, code: 'CONFLICT' });
     if (revision !== previous.revision) return Promise.resolve({ ok: false, code: 'CONFLICT' });
     if ([...scopes!.values()].some((scope) => scope.id !== scopeId && scope.title.toLowerCase() === normalized.key)) {
       return Promise.resolve({ ok: false, code: 'TITLE_TAKEN' });

@@ -25,6 +25,8 @@ import { AssistantPanel } from './assistant';
 import { roleRouteOf, useRolePalettes } from './paletteRoles';
 import { ONBOARDING_PARAM, readOnboarding, takeOnboarding, withoutOnboardingParam, writeOnboarding } from './onboarding';
 import { takeTaskToken } from '../memory/memoryCommon';
+import { ScopePicker } from '../content/scopesView';
+import { scopeHref, useSelectedScope } from './selectedScope';
 
 const BackIcon = (
   <svg viewBox="0 0 16 16"
@@ -215,15 +217,16 @@ interface ISidebarProps {
 }
 
 function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCompact, onPinned }: ISidebarProps) {
+  const selectedScope = useSelectedScope();
   const listShown = (kind: ContentKind): boolean => (view.view === 'list' && view.kind === kind)
     || (view.view === 'editor' && view.kind === kind);
   const signOut = project.signedIn && project.authOrigin
     ? `${project.authOrigin}/logout?return=${encodeURIComponent(`${window.location.origin}/`)}`
     : null;
   const name = projectNameOf(project.host);
-  const pathTo = (target: 'home' | 'distributions' | 'studio' | 'api' | ContentKind): string => pathOfView(base, target === 'home' || target === 'distributions' || target === 'studio' || target === 'api'
+  const pathTo = (target: 'home' | 'distributions' | 'studio' | 'api' | 'scopes' | ContentKind): string => scopeHref(pathOfView(base, target === 'home' || target === 'distributions' || target === 'studio' || target === 'api' || target === 'scopes'
     ? { view: target }
-    : { view: 'list', kind: target }).pathname;
+    : { view: 'list', kind: target }).pathname, selectedScope);
   return (
     <nav className={`workbench__sidebar${compact ? ' workbench__sidebar--compact' : ''}`}
          data-test-id="workbench-sidebar"
@@ -290,6 +293,7 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
         </button>
       ) : null}
       <div className="workbench__nav">
+        {!compact && project.capabilities.scopes ? <ScopePicker /> : null}
         <NavItem active={view.view === 'home'}
                  href={pathTo('home')}
                  testId="workbench-nav-home"
@@ -325,6 +329,11 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
                  tooltip={compact ? 'Tile palettes' : undefined}>
           Tile palettes
         </NavItem>
+        {project.capabilities.scopes ? <NavItem active={view.view === 'scopes'}
+                                                href={pathTo('scopes')}
+                                                testId="workbench-nav-scopes"
+                                                icon={PrefabsIcon}
+                                                tooltip={compact ? 'Scopes' : undefined}>Scopes</NavItem> : null}
         {assistant ? (
           <NavItem active={view.view === 'studio'}
                    href={pathTo('studio')}
@@ -342,7 +351,7 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
           {recent.map((entry) => (
             <Link key={`${entry.kind}:${entry.page}`}
                   className="workbench__recent-item"
-                  href={pathOfView(base, { view: 'editor', kind: entry.kind, page: entry.page }).pathname}
+                  href={scopeHref(pathOfView(base, { view: 'editor', kind: entry.kind, page: entry.page }).pathname, selectedScope)}
                   data-recent-kind={entry.kind}
                   data-recent-page={entry.page}
                   data-tooltip={entry.kind === 'prefabs' ? `Open the prefab ${entry.title}` : `Open ${entry.title}`}>
@@ -383,9 +392,10 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
  */
 function StudioNav({ base, project }: { base: string; project: IProjectInfo }) {
   const name = projectNameOf(project.host);
-  const pathTo = (target: 'home' | 'distributions' | 'api' | ContentKind): string => pathOfView(base, target === 'home' || target === 'distributions' || target === 'api'
+  const selectedScope = useSelectedScope();
+  const pathTo = (target: 'home' | 'distributions' | 'api' | ContentKind): string => scopeHref(pathOfView(base, target === 'home' || target === 'distributions' || target === 'api'
     ? { view: target }
-    : { view: 'list', kind: target }).pathname;
+    : { view: 'list', kind: target }).pathname, selectedScope);
   return (
     <nav className="workbench__studio-nav"
          data-test-id="studio-nav">

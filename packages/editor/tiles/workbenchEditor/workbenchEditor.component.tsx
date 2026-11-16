@@ -20,6 +20,7 @@ import { AddressWorkspace, IWorkspaceState, IWorkspaceTab, TREE_WIDTH_MAX, TREE_
 import { basePathOf, parseEditorAddress, parseWorkbenchPath } from '../workbench/workbenchAddress';
 import { ApiAddressPage } from '../content/apiView';
 import { AddPalettePage } from '../content/paletteServer';
+import { ScopePage } from '../content/scopesView';
 
 const PagesIcon = (
   <svg viewBox="0 0 16 16"
@@ -456,6 +457,8 @@ function ItemOrEditor() {
   if (view.view === 'api' && view.address) return <ApiAddressPage key={view.address}
                                                                   name={view.address} />;
   if (view.view === 'distributions' && view.adding) return <AddPalettePage />;
+  if (view.view === 'scopes' && view.scopeId) return <ScopePage key={view.scopeId}
+                                                                id={view.scopeId} />;
   return <Editor />;
 }
 

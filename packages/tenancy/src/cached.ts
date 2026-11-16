@@ -167,14 +167,14 @@ export class CachedRegistry implements IProjectRegistry {
     return this.inner.scope(projectId, scopeId);
   }
 
-  async createScope(projectId: string, fields: IScopeFields): Promise<TScopeWriteResult> {
-    const result = await this.inner.createScope(projectId, fields);
+  async createScope(projectId: string, fields: IScopeFields, accessRevision?: number): Promise<TScopeWriteResult> {
+    const result = await this.inner.createScope(projectId, fields, accessRevision);
     this.scopeLists.delete(projectId);
     return result;
   }
 
-  async updateScope(projectId: string, scopeId: string, revision: number, fields: IScopeFields): Promise<TScopeWriteResult> {
-    const result = await this.inner.updateScope(projectId, scopeId, revision, fields);
+  async updateScope(projectId: string, scopeId: string, revision: number, fields: IScopeFields, accessRevision?: number): Promise<TScopeWriteResult> {
+    const result = await this.inner.updateScope(projectId, scopeId, revision, fields, accessRevision);
     this.scopeLists.delete(projectId);
     return result;
   }

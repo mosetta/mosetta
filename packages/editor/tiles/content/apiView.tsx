@@ -32,6 +32,7 @@ import { hostFallbackOf, hostedPage } from './mountedTree';
 import { useMountedTree } from './useMountedTree';
 import './apiView.css';
 import './workbenchPage.css';
+import { scopeHref, useSelectedScope } from '../workbench/selectedScope';
 
 /** the address parameters: the address opened, and what a palette asked to install */
 export const INSTALL_PARAM = 'install';
@@ -437,6 +438,7 @@ interface INewAddressProps {
 }
 
 function NewAddress({ offers, catalog, taken, install, onCreated, onCancel }: INewAddressProps) {
+  const scopeId = useSelectedScope();
   const call = useContentCall();
   const asked = install ? offers.find((o) => o.kind === install.as && o.module === install.module && o.name === install.name) : undefined;
   // every action may be bound — those offering themselves are shown, the rest on asking
@@ -461,7 +463,7 @@ function NewAddress({ offers, catalog, taken, install, onCreated, onCancel }: IN
       ? { id: name, reference: chosen.module, pattern: route, endpoint: { kind: 'action', action: chosen.name }, children: [] }
       : { id: name, reference: chosen.module, pattern: route, endpoint: { kind: 'handler', handler: chosen.name }, settings, children: [] };
     try {
-      const { draftId } = await call<{ draftId: string }>(createPageToken.actionName, { scopeId: 'common', name, page });
+      const { draftId } = await call<{ draftId: string }>(createPageToken.actionName, { scopeId, name, page });
       await call(publishPageToken.actionName, { name, draftId, title: 'Created in the API' });
       onCreated(name);
     } catch (e) {
@@ -683,7 +685,8 @@ function Address({ listed, offers, catalog, onChanged, onDeleted }: IAddressProp
 const workbenchBase = (): string => basePathOf(null, typeof window === 'undefined' ? '/workbench' : window.location.pathname);
 
 /** the list of addresses, or one of them (NEW_ITEM — a new one) */
-export const apiHref = (address?: string): string => pathOfView(workbenchBase(), address ? { view: 'api', address } : { view: 'api' }).pathname;
+export const apiHref = (address?: string): string => scopeHref(pathOfView(workbenchBase(), address ? { view: 'api', address } : { view: 'api' }).pathname,
+  new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search).get('scope') ?? 'common');
 
 /** a move inside the workbench: in place where the router moves, else the browser's */
 function useGo(): (href: string, replace?: boolean) => void {
@@ -698,17 +701,18 @@ function useGo(): (href: string, replace?: boolean) => void {
 /** the site's addresses, read again when `round` moves */
 function useAddressEntries(round: number): { entries: readonly IPageListEntry[] | null; failed: string | null } {
   const call = useContentCall();
+  const scopeId = useSelectedScope();
   const [entries, setEntries] = useState<readonly IPageListEntry[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    call<{ pages: IPageListEntry[] }>(listPagesToken.actionName, { kind: 'pages' })
+    call<{ pages: IPageListEntry[] }>(listPagesToken.actionName, { kind: 'pages', scopeId })
       .then(({ pages }) => live && setEntries(pages))
       .catch((e: unknown) => live && setFailed(String((e as Error)?.message ?? e)));
     return () => {
       live = false;
     };
-  }, [round]);
+  }, [round, scopeId]);
   return { entries, failed };
 }
 

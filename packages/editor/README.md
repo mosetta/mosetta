@@ -13,3 +13,13 @@ A site names it among its development libraries; the editor's pages are served a
 ```json
 { "brand": "shop", "type": "library", "libraries": ["@mosetta/ui-kit-react"], "devLibraries": ["@mosetta/editor"] }
 ```
+
+When the host declares the `scopes` capability, the workbench offers a Scopes page and a scope
+selector. Each scope has its own settings page. Creation requires project-wide `scopes.create`;
+changing its title or description requires `scopes.manage` in that scope. Creating a scope does
+not assign a role or give its creator additional content access.
+
+The selected scope filters page, prefab and API lists and supplies the target for new resources.
+Common is the initial selection. Navigation preserves an explicit selection; opening an existing
+document never moves it into that scope. Published prefabs remain available for reuse across scopes.
+If scope settings or access changed while a form was open, reload its current state before saving.

@@ -22,9 +22,9 @@ export type TScopeWriteResult = { readonly ok: true; readonly scope: IProjectSco
 export interface IProjectScopesRegistry {
   scopes(projectId: string): Promise<IProjectScope[]>;
   scope(projectId: string, scopeId: string): Promise<IProjectScope | null>;
-  createScope(projectId: string, fields: IScopeFields): Promise<TScopeWriteResult>;
+  createScope(projectId: string, fields: IScopeFields, accessRevision?: number): Promise<TScopeWriteResult>;
   /** replace display fields at this revision; an omitted description clears it */
-  updateScope(projectId: string, scopeId: string, revision: number, fields: IScopeFields): Promise<TScopeWriteResult>;
+  updateScope(projectId: string, scopeId: string, revision: number, fields: IScopeFields, accessRevision?: number): Promise<TScopeWriteResult>;
 }
 
 /** Normalization shared by the SQL and memory adapters. */

@@ -31,6 +31,15 @@
 import type { ContentKind } from '@mosetta/content';
 
 export const OPEN_PARAM = 'open';
+export const SCOPE_PARAM = 'scope';
+
+/** Preserve selected resource context across navigation without changing document ownership. */
+export function scopeHref(href: string, scopeId: string): string {
+  const url = new URL(href, 'https://workbench.invalid');
+  if (scopeId === 'common') url.searchParams.delete(SCOPE_PARAM);
+  else url.searchParams.set(SCOPE_PARAM, scopeId);
+  return `${url.pathname}${url.search}${url.hash}`;
+}
 export const DRAFT_PARAM = 'draft';
 export const REVISION_PARAM = 'rev';
 /** the tree column's width (px) for the document in front — a preference of this document */
@@ -73,6 +82,7 @@ export type TWorkbenchView
   | { readonly view: 'distributions'; readonly adding?: boolean }
   // the assistant's room (ADR-0084) — the shell shows it in the page's place
   | { readonly view: 'studio' }
+  | { readonly view: 'scopes'; readonly scopeId?: string }
   // the site's addresses (its API) — the list page shows them; one address — the editor page does
   | { readonly view: 'api'; readonly address?: string };
 
@@ -81,6 +91,7 @@ export const DISTRIBUTIONS_SEGMENT = 'palettes';
 
 /** the address segment of the site's addresses: `/workbench/api` */
 export const API_SEGMENT = 'api';
+export const SCOPES_SEGMENT = 'scopes';
 
 /** the address segment of the assistant's room: `/workbench/assistant` */
 export const STUDIO_SEGMENT = 'assistant';
@@ -145,6 +156,7 @@ export function pathOfView(base: string, view: TWorkbenchView): { pathname: stri
   if (view.view === 'distributions') return { pathname: `${root}/${DISTRIBUTIONS_SEGMENT}${view.adding ? `/${NEW_ITEM}` : ''}`, version: {} };
   if (view.view === 'studio') return { pathname: `${root}/${STUDIO_SEGMENT}`, version: {} };
   if (view.view === 'api') return { pathname: `${root}/${API_SEGMENT}${view.address ? `/${encodeURIComponent(view.address)}` : ''}`, version: {} };
+  if (view.view === 'scopes') return { pathname: `${root}/${SCOPES_SEGMENT}${view.scopeId ? `/${encodeURIComponent(view.scopeId)}` : ''}`, version: {} };
   const version: Record<string, string> = view.draftId !== undefined
     ? { [DRAFT_PARAM]: view.draftId }
     : view.revision !== undefined ? { [REVISION_PARAM]: String(view.revision) } : {};
@@ -194,6 +206,7 @@ export function parseWorkbenchPath(pathname: string, base: string, query: URLSea
   if (section === DISTRIBUTIONS_SEGMENT && page === NEW_ITEM && rest.length === 0) return { view: 'distributions', adding: true };
   if (section === STUDIO_SEGMENT && !page) return { view: 'studio' };
   if (section === API_SEGMENT && rest.length === 0) return page ? { view: 'api', address: page } : { view: 'api' };
+  if (section === SCOPES_SEGMENT && rest.length === 0) return page ? { view: 'scopes', scopeId: page } : { view: 'scopes' };
   const kind = kindOfSegment(section);
   if (!kind || rest.length > 0) return { view: 'home' };
   if (!page) return { view: 'list', kind };

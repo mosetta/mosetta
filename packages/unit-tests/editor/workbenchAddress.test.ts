@@ -9,11 +9,20 @@ import {
   parseWorkbenchPath,
   pathOfView,
   serializeOpenDocs,
+  scopeHref,
 } from '../../editor/tiles/workbench/workbenchAddress';
 
 const query = (search: string) => new URLSearchParams(search);
 
 describe('workbench address', () => {
+  it('keeps scope selection across lists and versions while document identity remains independent', () => {
+    expect(scopeHref('/workbench/pages/blog?draft=d1#heading', 'blog')).toBe('/workbench/pages/blog?draft=d1&scope=blog#heading');
+    expect(scopeHref('/workbench/prefabs?scope=blog', 'common')).toBe('/workbench/prefabs');
+    expect(parseWorkbenchPath('/workbench/scopes', '/workbench', query('scope=blog'))).toEqual({ view: 'scopes' });
+    expect(parseWorkbenchPath('/workbench/scopes/new', '/workbench', query('scope=blog'))).toEqual({ view: 'scopes', scopeId: 'new' });
+    expect(pathOfView('/edit', { view: 'scopes', scopeId: 'blog' }).pathname).toBe('/edit/scopes/blog');
+    expect(parseWorkbenchPath('/workbench/pages/home', '/workbench', query('scope=blog&rev=3'))).toEqual({ view: 'editor', kind: 'pages', page: 'home', revision: 3 });
+  });
   it('the base is the pattern without its rest tail; without a pattern, the first segment', () => {
     expect(basePathOf('/workbench/{...rest}', '/workbench/pages')).toBe('/workbench');
     expect(basePathOf('/editor/{...tail}', '/')).toBe('/editor');
