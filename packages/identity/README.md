@@ -86,9 +86,17 @@ exact origin; public clients always request program access with an explicit ceil
 An invalid or revoked bearer never falls back to a more privileged browser session. Its results
 retain the verified credential kind and effective capabilities. `interactive` admits interactive
 sessions only, independently of project content permissions. Raw credentials stay on the server.
+Create this consumer for one inbound event: the first selected credential stays fixed for that
+request, while repeated capability reads still respect the authority's original deadline.
+
+`IdentityCallerProfiles` caches display fields only until the matching capability decision expires.
+It retains no transport or pending RPC promise; explicit fresh reads and uncacheable decisions
+also bypass the profile cache. A shorter authority TTL refreshes an older operation catalogue
+once instead of extending its age, and TTL zero still rejects expired source data.
 
 `PublicAccessKeysCache.using` binds a public-key reader to the current request. The shared cache
 retains public key data and deadlines only, never an RPC stub or an in-flight request promise.
+Cold reads use a bounded busy marker to prevent parallel unknown-key refreshes.
 
 `IdentityDelegation` optionally narrows a trusted server handoff within the same installation.
 It verifies the actual parent credential, freezes finite current project/operation/scope pairs,

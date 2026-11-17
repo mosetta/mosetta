@@ -365,17 +365,16 @@ export default [
   // Unit tests call the untyped JS runtime (@mosetta/runtime) — the unsafe-* family flags any
   // coming from JSDoc types; unit correctness is held by the tsc gate and the asserts themselves.
   {
-    // @mosetta/cloudflare: the Worker's env is read in ONE file — the project config is a single
-    // object features consume, so the config's source can change (env → a host lookup) without
-    // touching them. Any other `env.X` in the package is the portability leak this rule catches.
+    // Worker configuration adapters own environment parsing. Features consume their config and
+    // ports, so a different source of configuration does not change feature implementations.
     files: ['packages/cloudflare/src/**/*.ts'],
-    ignores: ['packages/cloudflare/src/hostConfig.ts', 'packages/cloudflare/src/workersAi.ts', 'packages/cloudflare/src/projectConfig.ts', 'packages/cloudflare/src/platformConfig.ts', 'packages/cloudflare/src/auth/authConfig.ts', 'packages/cloudflare/src/apiConfig.ts', 'packages/cloudflare/src/registryDatabase.ts', 'packages/cloudflare/src/identity/identityConfig.ts'],
+    ignores: ['packages/cloudflare/src/hostConfig.ts', 'packages/cloudflare/src/workersAi.ts', 'packages/cloudflare/src/projectConfig.ts', 'packages/cloudflare/src/platformConfig.ts', 'packages/cloudflare/src/apiConfig.ts', 'packages/cloudflare/src/registryDatabase.ts', 'packages/cloudflare/src/identity/identityConfig.ts', 'packages/cloudflare/src/identity/consumerConfig.ts'],
     rules: {
       'no-restricted-syntax': [
         'error',
         {
           selector: 'MemberExpression[object.name="env"]',
-          message: 'read the Worker env only in hostConfig.ts or projectConfig.ts — features consume the config object',
+          message: 'read the Worker environment in a configuration adapter — features consume its config and ports',
         },
       ],
     },

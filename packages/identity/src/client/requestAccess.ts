@@ -1,5 +1,6 @@
 import { IdentityError } from '../errors/identityError';
 import { IdentityClient } from './identityClient';
+import { IdentityCallerProfiles } from './callerProfiles';
 import type { IResolvedAccess, IIdentityPersonAccess } from './identityClient';
 import type { IIdentityPerson } from '../server/identityService';
 import type { IIdentityDelegatedAccess, IIdentityDelegationRequest, IIdentityDelegationTransport } from '../grants/delegation';
@@ -15,10 +16,22 @@ export interface IIdentityRequestCaller extends IResolvedAccess {
 
 /** One credential selection for every protected host path, preserving kind and the effective ceiling. */
 export class IdentityRequestAccess {
-  constructor(private readonly client: IdentityClient, private readonly browser?: IIdentityBrowserAccess,
-    private readonly delegation?: IIdentityDelegationTransport) {}
+  // This consumer belongs to one host event. Never retain it in a shared configuration cache.
+  private readonly credentials = new WeakMap<Request, Promise<string | null>>();
 
-  private async credential(request: Request): Promise<string | null> {
+  constructor(private readonly client: IdentityClient, private readonly browser?: IIdentityBrowserAccess,
+    private readonly delegation?: IIdentityDelegationTransport, private readonly profiles = new IdentityCallerProfiles()) {}
+
+  private credential(request: Request): Promise<string | null> {
+    let selected = this.credentials.get(request);
+    if (!selected) {
+      selected = this.readCredential(request);
+      this.credentials.set(request, selected);
+    }
+    return selected;
+  }
+
+  private async readCredential(request: Request): Promise<string | null> {
     const authorization = request.headers.get('authorization');
     if (authorization !== null) {
       const match = /^Bearer[ \t]+([A-Za-z0-9_.-]+)$/i.exec(authorization);
@@ -38,7 +51,7 @@ export class IdentityRequestAccess {
     const token = await this.credential(request);
     if (token === null) return null;
     const resolved = await this.client.resolve(token, projectId, options);
-    const person = await this.client.profile(token);
+    const person = await this.profiles.read(resolved, () => this.client.profile(token), options);
     if (person.id !== resolved.proof.personId) throw new IdentityError('IDENTITY_UNAVAILABLE');
     return { ...resolved, person };
   }

@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { exportJWK, generateKeyPair } from 'jose';
 import { AccessKeyRepository, AccessPassIssuer, AccessPassPolicy, AccessPassVerifier, CurrentIdentity, CurrentProjectAccess, CurrentProjectAccessCache, IdentityClient,
-  IdentityError, IdentityRequestAccess, IdentityService, IdentitySessionManager, MemoryIdentitySessions, PublicAccessKeysCache } from '../../identity/src/identity';
+  IdentityError, IdentityCallerProfiles, IdentityRequestAccess, IdentityService, IdentitySessionManager, MemoryIdentitySessions, PublicAccessKeysCache } from '../../identity/src/identity';
 
 let keys: AccessKeyRepository;
 const policy = new AccessPassPolicy({ issuer: 'https://identity.test', audience: 'mosetta:test' });
@@ -14,12 +14,16 @@ describe('one request identity and effective program access', () => {
     let time = 1_800_000_000_000;
     let browserReads = 0;
     let projectReads = 0;
+    let profileReads = 0;
+    let browserToken: string | null = null;
+    const delegatedTokens: string[] = [];
     let available = true;
     const now = () => time;
     const seconds = () => Math.floor(time / 1000);
     const sessions = new MemoryIdentitySessions();
     const manager = new IdentitySessionManager(policy, keys, sessions, seconds);
     const human = await manager.open({ personId: 'alice', kind: 'session', label: 'Browser' });
+    browserToken = human.accessToken;
     const program = await manager.open({ personId: 'alice', kind: 'program', label: 'Agent',
       grant: { id: 'program-grant', ceiling: [{ projectId: 'project', permission: 'content.read', scopeId: 'blog' }] } });
     const permissions = [{ projectId: 'project', permission: '*', scopeId: '*' }];
@@ -40,13 +44,23 @@ describe('one request identity and effective program access', () => {
       { person: (id) => Promise.resolve({ id, login: 'Alice', via: 'https://upstream.test' }) });
     const cache = new PublicAccessKeysCache(now);
     const client = new IdentityClient(new AccessPassVerifier(policy, cache.using(() => Promise.resolve(service.jwks())), seconds),
-      { current: (token, projectId, options) => service.current(token, projectId, options), profile: (token) => service.profile(token) },
+      { current: (token, projectId, options) => service.current(token, projectId, options), profile: (token) => {
+        profileReads += 1;
+        if (!available) throw new IdentityError('IDENTITY_UNAVAILABLE');
+        return service.profile(token);
+      } },
       new CurrentProjectAccessCache(null, now));
     const access = new IdentityRequestAccess(client, { access: (request) => {
       browserReads += 1;
-      return Promise.resolve(request.headers.has('cookie') ? human.accessToken : null);
-    } });
-    return { access, human, program, delegated, sessions, permissions, browserReads: () => browserReads, projectReads: () => projectReads,
+      return Promise.resolve(request.headers.has('cookie') ? browserToken : null);
+    } }, { delegate: (token) => {
+      delegatedTokens.push(token);
+      return Promise.resolve({ accessToken: 'private-delegation-result', expiresAt: seconds() + 60 });
+    } }, new IdentityCallerProfiles(now));
+    return { access, human, program, delegated, sessions, permissions, delegatedTokens,
+      browserToken: (token: string) => {
+        browserToken = token;
+      }, profileReads: () => profileReads, browserReads: () => browserReads, projectReads: () => projectReads,
       advance: (ms: number) => {
         time += ms;
       }, unavailable: () => {
@@ -116,6 +130,35 @@ describe('one request identity and effective program access', () => {
     f.advance(10_000);
     await expect(f.access.resolve(asked, 'project')).rejects.toMatchObject({ status: 503 });
     expect(f.browserReads()).toBe(0);
+  });
+
+  it('keeps the same selected credential for resolution and delegation within the request', async () => {
+    const f = await fixture();
+    const asked = request(undefined, true);
+    const original = await f.access.caller(asked, 'project');
+    f.browserToken(f.program.accessToken);
+    asked.headers.set('authorization', 'Bearer changed-after-selection');
+    expect((await f.access.resolve(asked, 'project'))?.proof.tokenId).toBe(original?.proof.tokenId);
+    await f.access.delegate(asked, { via: 'host', projects: [{ projectId: 'project' }] });
+    expect(f.browserReads()).toBe(1);
+    expect(f.delegatedTokens).toEqual([f.human.accessToken]);
+    const next = await f.access.caller(request(undefined, true), 'project');
+    expect(next?.proof.kind).toBe('program');
+  });
+
+  it('uses cached caller metadata only until the same original capability deadline', async () => {
+    const f = await fixture();
+    const asked = request(f.program.accessToken);
+    const first = await f.access.caller(asked, 'project');
+    expect(first?.person.login).toBe('Alice');
+    expect(f.profileReads()).toBe(1);
+    f.unavailable();
+    f.advance(9999);
+    expect(await f.access.caller(asked, 'project')).toEqual(first);
+    expect(f.profileReads()).toBe(1);
+    await expect(f.access.caller(asked, 'project', { fresh: true })).rejects.toMatchObject({ status: 503 });
+    f.advance(1);
+    await expect(f.access.caller(asked, 'project')).rejects.toMatchObject({ status: 503 });
   });
 
   it('retains a trusted delegated chain without turning a human parent into interactive access', async () => {

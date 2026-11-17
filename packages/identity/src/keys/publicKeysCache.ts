@@ -7,6 +7,8 @@ import type { IAccessVerificationKeys } from '../access/model';
 export class PublicAccessKeysCache {
   private held: { readonly keys: AccessKeyRepository; readonly checkedAt: number; readonly expiresAt: number } | null = null;
 
+  private loading: { readonly until: number } | null = null;
+
   private nextAttempt = 0;
 
   private retryAfter = 0;
@@ -32,6 +34,8 @@ export class PublicAccessKeysCache {
   private async load(read: () => Promise<unknown>, started: number): Promise<AccessKeyRepository> {
     // Mark the attempt before I/O so unknown-kid traffic cannot start unlimited refreshes.
     this.nextAttempt = started + this.cooldownMs;
+    const loading = { until: this.nextAttempt };
+    this.loading = loading;
     try {
       const keys = PublicAccessKeysCache.publicKeys(await read());
       const checkedAt = started;
@@ -41,6 +45,8 @@ export class PublicAccessKeysCache {
     } catch {
       this.retryAfter = this.now() + this.cooldownMs;
       throw new IdentityError('IDENTITY_UNAVAILABLE');
+    } finally {
+      if (this.loading === loading) this.loading = null;
     }
   }
 
@@ -53,6 +59,9 @@ export class PublicAccessKeysCache {
     if (valid && held.keys.jwks().keys.some((key) => key.kid === kid)) return this.key(held.keys, kid);
     if (started < this.retryAfter) throw new IdentityError('IDENTITY_UNAVAILABLE');
     if (valid && started < this.nextAttempt) throw new IdentityError('INVALID_PASS');
+    // Other requests cannot borrow this request's pending RPC promise. A bounded busy marker
+    // prevents cold or expired-key traffic from starting parallel reads, including with TTL zero.
+    if (this.loading && this.loading.until > started) throw new IdentityError('IDENTITY_UNAVAILABLE');
     if (!valid) this.held = null;
     const loaded = await this.load(read, started);
     if (this.ttlMs > 0 && started + this.ttlMs <= this.now()) throw new IdentityError('IDENTITY_UNAVAILABLE');

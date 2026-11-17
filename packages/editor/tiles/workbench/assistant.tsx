@@ -24,7 +24,7 @@ import { transcribeByAction } from './paletteRoles';
 import type { IComposerHandle } from '@mosetta/ui';
 import '@mosetta/ui/composer.css';
 import { WORKSPACE_TOKEN } from './workspace';
-import { basePathOf, pathOfView } from './workbenchAddress';
+import { basePathOf, pathOfView, SCOPE_PARAM } from './workbenchAddress';
 import type { IOpenDoc } from './workbenchAddress';
 import {
   changesContent,
@@ -536,6 +536,7 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
     const active = editingSessionHubOf(di)?.active.snapshot();
     return {
       path: `${window.location.pathname}${window.location.search}`,
+      scopeId: new URLSearchParams(window.location.search).get(SCOPE_PARAM) ?? 'common',
       ...(active?.pageName ? {
         selection: {
           kind: active.kind,

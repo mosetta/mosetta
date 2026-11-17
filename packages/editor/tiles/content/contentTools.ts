@@ -21,12 +21,13 @@ import { applyEdits, branchOf, countBlocks, fieldsOf, newBlocks, nodesOf, outlin
 import { compareVersions } from '@mosetta/content/versions';
 import { CONFIG_PATH } from '@mosetta/content/paths';
 import { MEDIA_UPLOAD_PATH } from '@mosetta/content/media';
+import { hostCapabilitiesOf, PROJECT_INFO_PATH } from '@mosetta/content/host';
 import { fetchedIcon, ICON_BYTES_MAX, pictureIcon, removeSiteIcon, SiteIconError, siteIconAddress, SVG_MAX, svgIcon, writeSiteIcon } from '@mosetta/content/siteIcon';
 import { PREFAB_CANVAS_PATTERN, prefabReference, unitOf } from '@mosetta/content/units';
-import { DATABASE_TOKEN, DiInject, DiServerAction, ICreateSchema, REQUEST_TOKEN } from '@mosetta/server-action/server';
-import type { IDatabase } from '@mosetta/server-action/server';
+import { DATABASE_TOKEN, DiInject, DiServerAction, ICreateSchema, REQUEST_TOKEN, ServerAction, SITE_TOKEN } from '@mosetta/server-action/server';
+import type { IDatabase, IServerActionAccess } from '@mosetta/server-action/server';
 import { CALLER_TOKEN, ServerActionToken } from '@mosetta/server-action/core';
-import type { ICaller } from '@mosetta/server-action/core';
+import type { ICaller, ISiteOfCall } from '@mosetta/server-action/core';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
 import type { ZodType } from 'zod';
 import { CATALOG_TOKEN, CatalogService, CONTENT_EDIT, CONTENT_PUBLISH, ContentAction, editedFormOf, endpointIssues, pageReferences, Publisher, PUBLISHER_TOKEN, referenceIssues, storedFormOf } from './contentBase';
@@ -38,6 +39,7 @@ import type { ISiteIconAsk } from './contentCommon';
 const token = <TIn extends {}, TOut>(actionName: string) => new ServerActionToken<TIn, TOut>({ actionName, serverModuleName: 'content' });
 
 type TKindArg = { kind?: ContentKind };
+type TListArgs = TKindArg & { scopeId?: string };
 type TArgs = Record<string, unknown>;
 
 const KIND_WORDS = 'pages (default) or prefabs — the site\'s reusable parts';
@@ -133,30 +135,70 @@ async function documentOf(content: ContentRepository, kind: ContentKind, name: s
 
 // ---- reading ----
 
-const listToken = token<TKindArg, unknown>('toolListPages');
+const scopesToken = token<{}, TArgs>('toolListScopes');
+
+@DiServerAction(scopesToken, {
+  description: 'The site\'s resource scopes and stable IDs. Choose a target explicitly when creating a page or prefab. Existing resources keep their saved scope.',
+  tool: { name: 'list_scopes' },
+  readOnly: true,
+})
+class ToolListScopes extends ServerAction<{}, TArgs> {
+  constructor(@DiInject(SITE_TOKEN) private readonly site: ISiteOfCall) {
+    super();
+  }
+
+  authorize({ caller }: IServerActionAccess<{}>) {
+    // The host checks current participation and the credential ceiling on its scopes door.
+    return typeof caller?.id === 'string' && caller.id.length > 0;
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    return builder.object({});
+  }
+
+  private async read(path: string) {
+    const response = await this.site.fetch(path, { headers: { accept: 'application/json' } });
+    const said = await response.json().catch(() => null) as TArgs | null;
+    return { ok: response.ok, status: response.status, said };
+  }
+
+  async action(): Promise<TArgs> {
+    const described = await this.read(PROJECT_INFO_PATH);
+    if (!described.ok || !described.said) return { ok: false, code: 'SCOPES', message: doorRefusal(described.status, described.said) };
+    const path = hostCapabilitiesOf(described.said.capabilities).scopes;
+    if (!path) return { ok: false, code: 'SCOPES', message: 'This host does not provide resource scopes.' };
+    const scopes = await this.read(path);
+    return scopes.ok && scopes.said ? { ...scopes.said, ok: true }
+      : { ok: false, code: 'SCOPES', message: doorRefusal(scopes.status, scopes.said) };
+  }
+}
+
+const listToken = token<TListArgs, unknown>('toolListPages');
 
 @DiServerAction(listToken, {
   description: 'The site\'s pages (or prefabs): each with its route, whether it is live, and its drafts with the seq the next edit names. An address of the site (its API) is marked as one.',
   tool: { name: 'list_pages' },
   readOnly: true,
 })
-class ToolListPages extends ContentAction<TKindArg, { pages: unknown[] }> {
+class ToolListPages extends ContentAction<TListArgs, { pages: unknown[] }> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
     super(content);
   }
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
-    return builder.object({ kind: s.contentKind.optional().describe(KIND_WORDS) });
+    return builder.object({ kind: s.contentKind.optional().describe(KIND_WORDS),
+      scopeId: builder.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/).optional().describe('include only resources saved in this scope ID from list_scopes') });
   }
 
-  protected async run({ kind = 'pages' }: TKindArg) {
+  protected async run({ kind = 'pages', scopeId }: TListArgs) {
     const [entities, live] = await Promise.all([
       this.content.list(kind),
       kind === 'pages' ? this.content.livePatterns().catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>()),
     ]);
     return {
-      pages: entities.filter((entity) => this.readable(entity.meta)).map((entity) => ({
+      pages: entities.filter((entity) => (scopeId === undefined || entity.meta.scopeId === scopeId) && this.readable(entity.meta)).map((entity) => ({
         name: entity.name,
+        scopeId: entity.meta.scopeId,
         ...(kind === 'pages' ? { route: live.get(entity.name) ?? entity.drafts[0]?.pattern ?? null } : {}),
         live: entity.meta.live,
         ...(entity.meta.endpoint ? { address: entity.meta.endpoint } : {}),
@@ -443,7 +485,7 @@ class ToolCreatePage extends ContentAction<TCreatePageArgs, TArgs> {
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
     return builder.object({
-      scopeId: builder.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/).describe('the target resource scope ID; use common when no other scope is selected'),
+      scopeId: builder.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/).describe('an explicit target scope ID from list_scopes; the selected scope suggests where to create the page'),
       name: s.entityName.describe('the page\'s name: lowerCamel letters and digits, never shown to visitors'),
       route: builder.string().regex(/^\//).max(200).describe('where it is: /about, /blog/{slug}'),
       title: builder.string().max(300).optional().describe('the title in the browser\'s tab and in search'),
@@ -484,7 +526,7 @@ class ToolCreatePage extends ContentAction<TCreatePageArgs, TArgs> {
     };
     const draftId = await this.content.create('pages', name, page, scopeId);
     await journaled(this.db, this.transport, this.caller, 'create_page', `made the page ${route} (a draft)`);
-    return { name, draftId, seq: 1, ...await previewOf(this.request, 'pages', name, draftId, page.pattern), outline: outlineOf(page), ...await newSettingsIssues(this.catalog, null, page) };
+    return { name, scopeId, draftId, seq: 1, ...await previewOf(this.request, 'pages', name, draftId, page.pattern), outline: outlineOf(page), ...await newSettingsIssues(this.catalog, null, page) };
   }
 }
 
@@ -637,7 +679,7 @@ class ToolCreatePrefab extends ContentAction<TPrefabArgs, TArgs> {
 
   protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
     return builder.object({
-      scopeId: builder.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/).describe('the target resource scope ID; use common when no other scope is selected'),
+      scopeId: builder.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/).describe('an explicit target scope ID from list_scopes; the selected scope suggests where to create the prefab'),
       name: s.entityName.describe('the prefab\'s name: lowerCamel letters and digits, unique among the site\'s prefabs'),
       children: builder.array(builder.record(builder.string(), builder.unknown())).max(200).describe('the prefab\'s blocks: [{reference, id?, settings?, slot?, children?}]; give ids to the blocks its open fields name'),
       fields: builder.array(builder.record(builder.string(), builder.unknown())).max(50).optional().describe('its open fields: [{node: a block\'s id in the prefab, setting: one of its settings, label?}] (none: every placement is the same)'),
@@ -659,6 +701,7 @@ class ToolCreatePrefab extends ContentAction<TPrefabArgs, TArgs> {
     await journaled(this.db, this.transport, this.caller, 'create_prefab', `made the prefab ${name} (a draft)`);
     return {
       name,
+      scopeId,
       draftId,
       seq: 1,
       ...(reference ? {
@@ -880,6 +923,7 @@ class ToolSetSiteIcon extends ContentAction<ISiteIconAsk, { icon: string | null 
 
 /** the module's tools — what a site's MCP address offers of its content */
 export const CONTENT_TOOLS = [
+  ToolListScopes,
   ToolListPages,
   ToolReadPage,
   ToolReadNode,

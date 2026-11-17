@@ -48,3 +48,5 @@ export { MemoryIdentityAuthorizationRequests } from './codes/memoryAuthorization
 export { IdentityAuthorizationService } from './codes/authorizationService';
 export type { IIdentityConsentSource, IProgramAuthorizationInput } from './codes/authorizationService';
 export type { IIdentityAuthorizationInput, IIdentityAuthorizationRequest, IIdentityAuthorizationRequests, IIdentityConsentTemplate, IIdentityConsentView } from './codes/authorizationModel';
+
+export { IdentityCallerProfiles } from './client/callerProfiles';

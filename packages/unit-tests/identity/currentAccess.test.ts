@@ -23,6 +23,8 @@ function fixture(ttl = 10_000) {
   let held: readonly IProjectAllowance[] = [{ projectId: 'project', permission: '*', scopeId: '*' }];
   let unavailable = false;
   let catalogueAt: number | null = null;
+  let failFresh = false;
+  let retainExpired = false;
   let ids = 0;
   const requests: { fresh: boolean; at: number }[] = [];
   const clock = () => now;
@@ -34,8 +36,8 @@ function fixture(ttl = 10_000) {
   const issuer = new AccessPassIssuer(configuration, keys, seconds);
   const projectSource: IProjectAuthorizationSource = { read: (_person, projectId, fresh) => {
     requests.push({ fresh, at: now });
-    if (unavailable) return Promise.reject(new IdentityError('IDENTITY_UNAVAILABLE'));
-    if (fresh) catalogueAt = null;
+    if (unavailable || fresh && failFresh) return Promise.reject(new IdentityError('IDENTITY_UNAVAILABLE'));
+    if (fresh && !retainExpired) catalogueAt = null;
     const at = catalogueAt ?? now;
     return Promise.resolve({ projectId, scopeIds: [...scopes], operations: [...operations], may: held.map((one) => ({ ...one, projectId })), checkedAtMs: at, expiresAtMs: at + 10_000 });
   } };
@@ -72,7 +74,14 @@ function fixture(ttl = 10_000) {
     },
     fail: () => {
       unavailable = true;
-    } };
+    },
+    failFresh: () => {
+      failFresh = true;
+    },
+    retainExpired: () => {
+      retainExpired = true;
+    },
+  };
 }
 
 describe('current session and project capabilities', () => {
@@ -137,6 +146,39 @@ describe('current session and project capabilities', () => {
     await expect(f.authority.read({ ...delegated, audience: configuration.audience }, 'project')).rejects.toMatchObject({ status: 401 });
     await f.store.revoke(proof.sessionId, proof.personId, start / 1000);
     await expect(f.authority.read(delegated, 'project')).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe('authority TTL shorter than its operation catalogue', () => {
+  it('refreshes an older source once instead of failing every new credential', async () => {
+    const f = fixture(1000);
+    const { proof } = await f.open();
+    f.time(2000);
+    f.oldCatalogue(0);
+    const current = await f.authority.read(proof, 'project');
+    expect(f.requests.map((one) => one.fresh)).toEqual([false, true]);
+    expect(current.checkedAtMs).toBe(start + 2000);
+    expect(current.expiresAtMs).toBe(start + 3000);
+  });
+
+  it('fails closed if the required fresh source is unavailable, without retrying it', async () => {
+    const f = fixture(1000);
+    const { proof } = await f.open();
+    f.time(2000);
+    f.oldCatalogue(0);
+    f.failFresh();
+    await expect(f.authority.read(proof, 'project')).rejects.toMatchObject({ status: 503 });
+    expect(f.requests.map((one) => one.fresh)).toEqual([false, true]);
+  });
+
+  it('still rejects expired source data when decision caching is disabled', async () => {
+    const f = fixture(0);
+    const { proof } = await f.open();
+    f.time(11000);
+    f.oldCatalogue(0);
+    f.retainExpired();
+    await expect(f.authority.read(proof, 'project')).rejects.toMatchObject({ status: 503 });
+    expect(f.requests.map((one) => one.fresh)).toEqual([true]);
   });
 });
 

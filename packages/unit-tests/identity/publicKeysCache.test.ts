@@ -75,6 +75,30 @@ describe('public key data with request-local transports', () => {
       await expect(new PublicAccessKeysCache().using(() => Promise.resolve(value)).resolve('first')).rejects.toMatchObject({ status: 503 });
   });
 
+  it('bounds concurrent cold reads without sharing a request promise, while TTL zero stays uncached', async () => {
+    for (const ttl of [0, 100]) {
+      const cache = new PublicAccessKeysCache(() => 0, ttl, 10);
+      let reads = 0;
+      let finish!: (value: unknown) => void;
+      const pending = cache.using(() => {
+        reads += 1;
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      }).resolve('first');
+      const other = cache.using(() => {
+        reads += 1;
+        return Promise.resolve(new AccessKeyRepository({ keys: [first] }).jwks());
+      });
+      await expect(other.resolve('first')).rejects.toMatchObject({ status: 503 });
+      expect(reads).toBe(1);
+      finish(new AccessKeyRepository({ keys: [first] }).jwks());
+      await pending;
+      await expect(other.resolve('first')).resolves.toBeTruthy();
+      expect(reads).toBe(ttl === 0 ? 2 : 1);
+    }
+  });
+
   it('preserves the start deadline of a slow read and validates cache settings', async () => {
     let now = 0;
     const keys = new PublicAccessKeysCache(() => now, 10).using(() => {
