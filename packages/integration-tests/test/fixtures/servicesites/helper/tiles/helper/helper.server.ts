@@ -32,7 +32,7 @@ class WorkAction extends ServerAction<{}, IWorked> {
     return {
       caller: this.caller,
       site: this.site.origin,
-      delegated: /^Bearer msa_/.test(this.site.authorization ?? ''),
+      delegated: this.caller?.kind === 'delegated' && !('authorization' in this.site),
       listed: listed.modules.map((m) => m.module),
       orders: [orders.status, await orders.json()],
       till: till.status,

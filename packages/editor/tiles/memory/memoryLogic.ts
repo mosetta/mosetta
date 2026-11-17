@@ -252,6 +252,39 @@ function resourceOf(row: IResourceRow, person: IPersonRef | null): IResource | n
 
 const refOf = (link: TResourceLink): string => JSON.stringify(link.kind === 'github' ? { fullName: link.fullName, installationId: link.installationId } : { url: link.url });
 
+interface IResourceSeed {
+  readonly link: TResourceLink;
+  readonly title: string;
+  readonly addedBy: IPersonRef;
+  readonly addedAt: string;
+}
+
+/** Validate the entire seed before any import; legacy authors require an operator mapping. */
+function resourceSeed(input: unknown): IResourceSeed | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const row = input as Record<string, unknown>;
+  if (Object.keys(row).some((key) => !['id', 'link', 'title', 'addedBy', 'addedAt'].includes(key))
+    || typeof row.title !== 'string' || row.title.length > 200 || typeof row.addedAt !== 'string' || !Number.isFinite(Date.parse(row.addedAt))
+    || !row.addedBy || typeof row.addedBy !== 'object' || Array.isArray(row.addedBy)
+    || !row.link || typeof row.link !== 'object' || Array.isArray(row.link)) return null;
+  const person = row.addedBy as Record<string, unknown>;
+  if (Object.keys(person).some((key) => !['id', 'via', 'login'].includes(key))
+    || typeof person.id !== 'string' || !/^[A-Za-z0-9_.-]{1,200}$/.test(person.id)
+    || typeof person.via !== 'string' || !person.via || typeof person.login !== 'string' || !person.login) return null;
+  const value = row.link as Record<string, unknown>;
+  let link: TResourceLink;
+  if (value.kind === 'github' && typeof value.fullName === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value.fullName)
+    && Number.isSafeInteger(value.installationId) && Number(value.installationId) > 0
+    && Object.keys(value).every((key) => ['kind', 'fullName', 'installationId'].includes(key))) {
+    link = { kind: 'github', fullName: value.fullName, installationId: Number(value.installationId) };
+  } else if (value.kind === 'web' && typeof value.url === 'string' && webAddressOf(value.url)
+    && Object.keys(value).every((key) => ['kind', 'url'].includes(key))) {
+    link = { kind: 'web', url: value.url };
+  } else return null;
+  if (row.id !== undefined && row.id !== resourceIdOf(link)) return null;
+  return { link, title: row.title, addedBy: { id: person.id, via: person.via, login: person.login }, addedAt: row.addedAt };
+}
+
 /**
  * The memory over the site's database: its schema made first — once an isolate, which serves one
  * site (a failure is tried again on the next request).
@@ -285,11 +318,13 @@ export class SiteMemory {
   private async seeded(): Promise<void> {
     const seed = await this.documents.read(RESOURCES_SEED_KEY).catch(() => null);
     if (!Array.isArray(seed)) return;
-    for (const item of seed as { link?: TResourceLink; title?: unknown; addedBy?: IPersonRef; addedAt?: unknown }[]) {
-      if (item?.link && typeof item.addedBy?.id === 'string' && typeof item.title === 'string' && typeof item.addedAt === 'string') {
-        await this.put({ link: item.link, title: item.title, addedBy: item.addedBy, addedAt: item.addedAt });
-      }
-    }
+    const accepted = seed.map((item: unknown) => resourceSeed(item));
+    if (accepted.some((item) => item === null)) return;
+    const rows = accepted as IResourceSeed[];
+    if (new Set(rows.map((item) => resourceIdOf(item.link))).size !== rows.length) return;
+    for (const item of rows) await this.put(item);
+    // Known-ID seeds keep the existing path. Atomic import plus conditional source consumption
+    // belongs to the private Root import port; this delete is not a compare-and-swap operation.
     await this.documents.delete(RESOURCES_SEED_KEY).catch(() => undefined);
   }
 

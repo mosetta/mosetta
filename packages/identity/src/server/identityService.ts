@@ -13,6 +13,13 @@ export interface IIdentityPerson {
   readonly via: string;
 }
 
+/** Flat display metadata; complete timing fields are required before a client may retain it. */
+export interface IIdentityProfile extends IIdentityPerson {
+  readonly cacheable?: boolean;
+  readonly checkedAtMs?: number;
+  readonly expiresAtMs?: number;
+}
+
 export interface IIdentityDirectory {
   person(id: string): Promise<IIdentityPerson | null>;
 }
@@ -26,7 +33,11 @@ export class IdentityService {
     private readonly capabilities: ICurrentProjectAccessReader,
     private readonly sessions: IdentitySessionManager,
     private readonly directory: IIdentityDirectory,
-  ) {}
+    private readonly profileTtlMs = 10_000,
+    private readonly now: () => number = Date.now,
+  ) {
+    if (!Number.isSafeInteger(profileTtlMs) || profileTtlMs < 0) throw new IdentityError('INVALID_CONFIG');
+  }
 
   private static async available<T>(read: () => Promise<T>): Promise<T> {
     try {
@@ -48,13 +59,19 @@ export class IdentityService {
     });
   }
 
-  async profile(token: string): Promise<IIdentityPerson> {
+  async profile(token: string): Promise<IIdentityProfile> {
     return IdentityService.available(async () => {
       const proof = await this.verifier.verify(token);
-      await this.identity.read(proof);
+      const status = await this.identity.read(proof);
       const person = await this.directory.person(proof.personId);
       if (!person || person.id !== proof.personId || !AccessPassPolicy.text(person.login, 512) || !AccessPassPolicy.text(person.via, 2048)) throw new IdentityError('INVALID_PASS');
-      return { id: person.id, login: person.login, via: person.via };
+      const time = this.now();
+      if (!Number.isSafeInteger(time) || time < status.checkedAtMs) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      const credentialEnd = Math.min(proof.expiresAt, status.session.expiresAt, ...status.grants.map((grant) => grant.expiresAt)) * 1000;
+      if (credentialEnd <= time) throw new IdentityError('INVALID_PASS');
+      const expiresAtMs = Math.min(status.checkedAtMs + this.profileTtlMs, credentialEnd);
+      if (!Number.isSafeInteger(expiresAtMs) || this.profileTtlMs > 0 && expiresAtMs <= time) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      return { id: person.id, login: person.login, via: person.via, cacheable: this.profileTtlMs > 0, checkedAtMs: status.checkedAtMs, expiresAtMs };
     });
   }
 

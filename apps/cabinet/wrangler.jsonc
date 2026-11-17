@@ -20,10 +20,7 @@
   ],
   // the platform's shared Worker, which serves the landing behind the front door like any site
   "services": [
-    { "binding": "PLATFORM", "service": "mosetta-platform" },
-    // the cabinet's pages are the platform's own site `cabinet` (frontDoor.ts, serveSiteFront): a call
-    // of its actions goes with the person this Worker vouches for (platformWorker.ts, Vouched)
-    { "binding": "PLATFORM_VOUCHED", "service": "mosetta-platform", "entrypoint": "Vouched" }
+    { "binding": "PLATFORM", "service": "mosetta-platform" }
   ],
   // the projects' databases (ADR-0087) — the platform Worker's class; the registry is read from the
   // cabinet project's one when REGISTRY_FROM says `database` (registryDatabase.ts)
@@ -92,10 +89,7 @@
         { "pattern": "platform.mosetta.dev/*", "zone_name": "mosetta.dev" }
       ],
       "services": [
-        { "binding": "PLATFORM", "service": "mosetta-platform-stage" },
-        // the cabinet's pages are the platform's own site `cabinet` (frontDoor.ts, serveSiteFront): a
-        // call of its actions goes with the person this Worker vouches for (platformWorker.ts, Vouched)
-        { "binding": "PLATFORM_VOUCHED", "service": "mosetta-platform-stage", "entrypoint": "Vouched" }
+        { "binding": "PLATFORM", "service": "mosetta-platform-stage" }
       ],
       "worker_loaders": [
         { "binding": "LOADER" }

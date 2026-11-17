@@ -1,10 +1,10 @@
-// A PALETTE TAKEN AS A SERVICE, on real workerd: two sites, each on a host of its own (hostWorker.ts),
-// each with its own stores. `helper` publishes its palette; `shop` takes it as a service. What is pinned:
+// A PALETTE TAKEN AS A SERVICE, on real workerd: two trusted host configurations share one
+// private Root/runtime, each with its own stores. `helper` publishes its palette; `shop` takes it as a service. What is pinned:
 //   - connecting is the two hosts' handshake over the network: the shop's owner asks, the helper's
 //     own code (`service.install`) decides, the shop confirms the request was its own; the helper
 //     keeps the key's hash in its site's database, the shop the key, sealed in its secrets;
 //   - the palette's action called at the shop runs at the helper — as the connection, for the
-//     person in the shop's words — and works on the shop with a delegation: it lists and calls
+//     person verified by Root — and works on the shop with a finite delegated pass: it lists and calls
 //     what was granted, and nothing else;
 //   - a streaming action's events come through both hosts as they are sent;
 //   - the shop's owner ends it: the call is the shop's own code's again (none), the helper is told.
@@ -16,12 +16,11 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { resolveWorkerdBin, spawnWorkerd } from '../../cli/src/workerd.mjs';
-import { freePort } from './harness/freePort.mjs';
 import { startS3Fake } from './harness/s3Fake.mjs';
-import { bundleHostWorker, writeHostConfig } from './harness/hostWorker.mjs';
+import { bundleHostWorker } from './harness/hostWorker.mjs';
+import { writeIdentityHostsConfig } from './harness/identityHosts.mjs';
 import { readServerActionStream } from '../../server-action/src/core/core.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -32,14 +31,6 @@ const ORDERS = '_ns_shop_t_server_n_orders_v_0_0_1';
 // the CLI runs beside this process's own S3 store: never block the event loop on it
 const run = promisify(execFile);
 
-/** the hosts' own session signing — the same code they verify with */
-async function sessions() {
-  const out = await esbuild.build({
-    entryPoints: [path.resolve(here, '..', '..', 'cloudflare', 'src', 'session.ts')],
-    bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'silent',
-  });
-  return import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`);
-}
 
 describe('a palette taken as a service: two sites on workerd', () => {
   let s3 = null;
@@ -49,7 +40,7 @@ describe('a palette taken as a service: two sites on workerd', () => {
   const dirs = [];
 
   /** a site of its own: its palette built and deployed into its own buckets, its host on workerd */
-  async function startSite(name, { editors, workerCode }) {
+  async function prepareSite(name, { owner }) {
     const credentials = { accessKeyId: `${name}-key`, secretAccessKey: crypto.randomBytes(24).toString('hex') };
     const s3Of = (bucket) => ({ transport: 's3', endpoint: `${s3.origin}/`, bucket, credentials });
     const registry = [
@@ -63,37 +54,23 @@ describe('a palette taken as a service: two sites on workerd', () => {
     const root = path.join(fixtures, name);
     await run(process.execPath, [cli, 'build', '--root', root, '--no-typecheck']);
     await run(process.execPath, [cli, 'deploy', '--root', root, '--registry', registryFile]);
-    const port = await freePort();
-    const secret = crypto.randomBytes(32).toString('base64');
-    const config = writeHostConfig({
-      workerCode,
-      port,
-      text: { PROVIDERS: JSON.stringify(registry), SESSION_SECRET: secret, SECRETS_KEY: crypto.randomBytes(32).toString('base64'), EDITORS: editors },
-    });
-    dirs.push(config.dir);
-    children.push(await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath: config.configPath, port }));
-    const { signSession, SESSION_COOKIE } = await sessions();
-    const origin = `http://127.0.0.1:${port}`;
-    return {
-      origin,
-      cookieOf: async (login) => `${SESSION_COOKIE}=${await signSession({ sub: login, via: 'github', login }, secret)}`,
-      ask: (pathname, { method = 'GET', body, cookie, headers = {} } = {}) => fetch(`${origin}${pathname}`, {
-        method,
-        headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(cookie ? { cookie } : {}), ...headers },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }),
-    };
+    return { name, owner, projectId: 'site-' + name,
+      text: { PROVIDERS: JSON.stringify(registry), SESSION_SECRET: crypto.randomBytes(32).toString('base64'), SECRETS_KEY: crypto.randomBytes(32).toString('base64') } };
+
   }
 
   beforeAll(async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-services-'));
     s3 = await startS3Fake({ publicBuckets: ['shop-code', 'helper-code'] });
     const workerCode = (await bundleHostWorker()).code;
-    const [helper, shop] = await Promise.all([
-      startSite('helper', { editors: 'hana', workerCode }),
-      startSite('shop', { editors: 'ann', workerCode }),
+    const definitions = await Promise.all([
+      prepareSite('helper', { owner: 'hana' }),
+      prepareSite('shop', { owner: 'ann' }),
     ]);
-    Object.assign(sites, { helper, shop });
+    const config = await writeIdentityHostsConfig({ workerCode, sites: definitions, people: ['hana', 'ann', 'stranger'], shared: true });
+    dirs.push(config.dir);
+    children.push(await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath: config.configPath, port: config.rootPort }));
+    Object.assign(sites, config.sites);
   }, 300_000);
 
   afterAll(async () => {
@@ -143,12 +120,14 @@ describe('a palette taken as a service: two sites on workerd', () => {
     const res = await callAtShop('work', {});
     const worked = await res.json();
     expect(res.status, JSON.stringify(worked)).toBe(200);
-    expect(worked.caller).toMatchObject({ via: 'service', site: sites.shop.origin, person: { id: 'ann', via: 'github', login: 'ann', may: [{ projectId: 'site', permission: '*', scopeId: '*' }] } });
+    expect(worked.caller).toMatchObject({ via: 'service', site: sites.shop.origin, kind: 'delegated', person: { id: 'u_ann', via: 'github', login: 'ann', kind: 'delegated', may: expect.arrayContaining([{ projectId: sites.shop.projectId, permission: 'content.read', scopeId: 'common' }]) } });
+    expect(worked.caller.person.may.every((one) => one.projectId === sites.shop.projectId && one.permission !== '*'), 'the delegated ceiling is finite and belongs to the consumer').toBe(true);
     expect(worked.site).toBe(sites.shop.origin);
     expect(worked.delegated).toBe(true);
     // the shop's actions as the service sees them: what the grant names
     expect(worked.listed).toEqual([ORDERS]);
-    expect(worked.orders).toEqual([200, { by: { id: 'ann', via: 'github', login: 'ann', may: [{ projectId: 'site', permission: '*', scopeId: '*' }], service: sites.helper.origin }, orders: ['#1 stickers', '#2 mugs'] }]);
+    expect(worked.orders).toMatchObject([200, { by: { id: 'u_ann', via: 'github', login: 'ann', kind: 'delegated', may: expect.arrayContaining([{ projectId: sites.shop.projectId, permission: 'content.read', scopeId: 'common' }]) }, orders: ['#1 stickers', '#2 mugs'] }]);
+    expect(worked.orders[1].by.through, 'the callback keeps the verified installation delegation').toContain('service:' + worked.caller.installation);
     expect(worked.till, 'what was not granted').toBe(403);
   });
 

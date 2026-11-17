@@ -1,14 +1,13 @@
 import { AccessPassVerifier } from '../access/accessPass';
 import { CurrentProjectAccessCache } from '../authorization/currentCache';
-import { AccessPassPolicy } from '../access/policy';
-import { IdentityError } from '../errors/identityError';
+import { IdentityProfiles } from './identityProfiles';
 import type { IAccessProof } from '../access/model';
 import type { ICurrentProjectAccess } from '../authorization/currentModel';
-import type { IIdentityPerson } from '../server/identityService';
+import type { IIdentityPerson, IIdentityProfile } from '../server/identityService';
 
 export interface IIdentityTransport {
   current(token: string, projectId: string, options: { readonly fresh: boolean }): Promise<ICurrentProjectAccess>;
-  profile(token: string): Promise<IIdentityPerson>;
+  profile(token: string): Promise<IIdentityProfile>;
 }
 
 export interface IResolvedAccess {
@@ -27,6 +26,7 @@ export class IdentityClient {
     private readonly verifier: AccessPassVerifier,
     private readonly transport: IIdentityTransport,
     private readonly cache = new CurrentProjectAccessCache(null),
+    private readonly profiles = new IdentityProfiles(),
   ) {}
 
   async resolve(token: string, projectId: string, options: { readonly fresh?: boolean } = {}): Promise<IResolvedAccess> {
@@ -37,11 +37,25 @@ export class IdentityClient {
     return { proof, current };
   }
 
-  async identity(token: string): Promise<IIdentityPersonAccess> {
+  private async identified(token: string, options: { readonly fresh?: boolean }) {
     const proof = await this.verifier.verify(token);
-    const person = await this.transport.profile(token);
-    if (!person || typeof person !== 'object' || person.id !== proof.personId || !AccessPassPolicy.text(person.login, 512) || !AccessPassPolicy.text(person.via, 2048)) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    return { proof, person: { id: person.id, login: person.login, via: person.via } };
+    const profile = await this.profiles.read(proof, () => this.transport.profile(token), options);
+    return { proof, profile };
+  }
+
+  async identity(token: string): Promise<IIdentityPersonAccess> {
+    return this.cachedIdentity(token, { fresh: true });
+  }
+
+  /** WHO only. Personal/interactive callers keep the fresh identity() path. */
+  async cachedIdentity(token: string, options: { readonly fresh?: boolean } = {}): Promise<IIdentityPersonAccess> {
+    const { proof, profile } = await this.identified(token, options);
+    return { proof, person: { id: profile.id, login: profile.login, via: profile.via } };
+  }
+
+  /** Carries the original bounded WHO stamp to a capability-bound display cache. */
+  async cachedProfile(token: string, options: { readonly fresh?: boolean } = {}): Promise<IIdentityProfile> {
+    return (await this.identified(token, options)).profile;
   }
 
   async profile(token: string): Promise<IIdentityPerson> {

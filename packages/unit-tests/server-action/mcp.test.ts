@@ -1,12 +1,12 @@
 // MCP for a handler (`@mosetta/server-action/mcp`): the protocol, and a server whose tools are the
 // site's actions. What is pinned: the handshake, a list, a call, a refusal as the tool's error, a
 // notification, protocol errors; the site's tools named by the action's word, each name once, an
-// action that takes no object wrapped; a call is an ordinary fetch of the action with the
-// request's own key; an address may serve only some tools. The tools one action serves (a palette's
+// action that takes no object wrapped; calls use a supplied site capability; an address may serve only some tools. The tools one action serves (a palette's
 // own): its list and calls asked with the caller's key, a picture passed on, an unreachable one
 // serving none; servers joined — the first to name a tool serves it, a call asks no server after it.
 import { describe, expect, it } from 'vitest';
 import { actionMcpTools, joinedMcpServers, resourceMetadataOf, serveMcp, signInFirst, siteActionTools, textResult, toolIdOf, toolsOfOffers } from '../../server-action/src/mcp/mcp';
+import type { ISiteOfCall } from '../../server-action/src/core/core';
 import type { IMcpServer, IOfferingModule } from '../../server-action/src/mcp/mcp';
 
 const CONTENT = '_ns_mosetta-editor_t_server_n_content_v_0_0_69';
@@ -49,9 +49,11 @@ describe('MCP over the site\'s actions', () => {
     if (url.endsWith('/list')) return Promise.resolve(Response.json({ error: { code: 'SERVER_ACTION_FORBIDDEN' } }, { status: 403 }));
     return Promise.resolve(Response.json({ ok: true, pages: ['home'] }));
   }) as typeof fetch;
+  const site: ISiteOfCall = { origin: 'https://shop.example', code: null,
+    fetch: (path, init) => fakeFetch(new URL(path, 'https://shop.example'), init) };
   const post = (body: unknown) => {
     const request = new Request('https://shop.example/mcp', { method: 'POST', headers: { authorization: 'Bearer msa_key' }, body: JSON.stringify(body) });
-    return serveMcp(request, siteActionTools(request, { name: 'Shop', instructions: 'A shop.', fetch: fakeFetch }));
+    return serveMcp(request, siteActionTools(site, { name: 'Shop', instructions: 'A shop.' }));
   };
 
   it('the handshake: the revision asked for, the name and what the assistant is told', async () => {
@@ -59,11 +61,11 @@ describe('MCP over the site\'s actions', () => {
     expect(body.result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: 'Shop' }, instructions: 'A shop.', capabilities: { tools: { listChanged: false } } });
   });
 
-  it('a call is an ordinary fetch of the action with the caller\'s own key; a wrapped tool hands over its `input`', async () => {
+  it('a call uses the injected site capability without copying request credentials; a wrapped tool hands over its `input`', async () => {
     seen.length = 0;
     const listed = await (await post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_pages', arguments: {} } })).json();
     expect(JSON.parse(listed.result.content[0].text)).toEqual({ ok: true, pages: ['home'] });
-    expect(seen.at(-1)).toEqual({ url: `https://shop.example/api/server-action/${CONTENT}/toolListPages`, authorization: 'Bearer msa_key', body: '{}' });
+    expect(seen.at(-1)).toEqual({ url: `https://shop.example/api/server-action/${CONTENT}/toolListPages`, authorization: null, body: '{}' });
     await post({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list_2', arguments: { input: 'order-7' } } });
     expect(seen.at(-1)?.body).toBe('"order-7"');
   });
@@ -80,7 +82,7 @@ describe('MCP over the site\'s actions', () => {
     expect((await (await post({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'nope' } })).json()).error.code).toBe(-32602);
     expect((await (await post({ jsonrpc: '2.0', id: 7, method: 'resources/list' })).json()).error.code).toBe(-32601);
     expect((await post({ jsonrpc: '2.0', method: 'notifications/initialized' })).status).toBe(202);
-    expect((await serveMcp(new Request('https://shop.example/mcp'), siteActionTools(new Request('https://shop.example/mcp'), { name: 'x', fetch: fakeFetch }))).status).toBe(405);
+    expect((await serveMcp(new Request('https://shop.example/mcp'), siteActionTools(site, { name: 'x' }))).status).toBe(405);
   });
 
   it('nobody signed in: 401, naming where this address\'s sign-in is', () => {
@@ -110,16 +112,16 @@ describe('the tools one action serves, and servers joined', () => {
     if (body.call.name === 'read_code') return Promise.resolve(Response.json({ error: { code: 'FORBIDDEN', message: 'the site gave no way to its code' } }, { status: 403 }));
     return Promise.resolve(Response.json({ result: { content: [{ type: 'text', text: 'looked' }, { type: 'image', data: 'AAAA', mimeType: 'image/png' }] } }));
   }) as typeof fetch;
-  const host = (only: ReadonlySet<string> | null = null) => actionMcpTools('https://shop.example/api/server-action/_ns_assistant_t_server_n_assistant_v_0_0_6/tools', { name: 'assistant', authorization: 'Bearer msa_key', only, fetch: hostFetch });
+  const host = (only: ReadonlySet<string> | null = null) => actionMcpTools('https://shop.example/api/server-action/_ns_assistant_t_server_n_assistant_v_0_0_6/tools', { name: 'assistant', only, fetch: hostFetch });
 
-  it('lists and calls the action\'s tools with the caller\'s key; a picture comes through; a refusal is the tool\'s answer', async () => {
+  it('lists and calls the action\'s tools through its supplied transport; a picture comes through; a refusal is the tool\'s answer', async () => {
     asked.length = 0;
     expect((await host().tools()).map((t) => t.name), 'what is no tool is not listed').toEqual(['list_pages', 'look_at_page', 'read_code']);
     expect(await host(new Set(['look_at_page'])).tools()).toHaveLength(1);
     const looked = await host().call('look_at_page', { name: 'home' });
     expect(looked.content[1]).toEqual({ type: 'image', data: 'AAAA', mimeType: 'image/png' });
     expect(await host().call('read_code', {})).toEqual({ content: [{ type: 'text', text: 'read_code: the site gave no way to its code' }], isError: true });
-    expect(asked.every((a) => a.authorization === 'Bearer msa_key')).toBe(true);
+    expect(asked.every((a) => a.authorization === null)).toBe(true);
     expect(asked.map((a) => a.call)).toEqual([null, null, 'look_at_page', 'read_code']);
     const instructions = host().instructions;
     expect(typeof instructions === 'function' ? await instructions() : instructions).toBe('The palette\'s rules.');

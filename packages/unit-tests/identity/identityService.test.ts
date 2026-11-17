@@ -26,7 +26,7 @@ async function fixture(directory?: IIdentityDirectory) {
   } }, clock), clock);
   const verifier = new AccessPassVerifier(policy, new AccessKeyRepository(keys.jwks()), () => start);
   const service = new IdentityService(keys, verifier, new CurrentIdentity(store, store, clock), capabilities, manager,
-    directory ?? { person: (id) => Promise.resolve({ id, login: 'Alice', via: 'https://upstream.test' }) });
+    directory ?? { person: (id) => Promise.resolve({ id, login: 'Alice', via: 'https://upstream.test' }) }, 10_000, clock);
   return { service, http: new IdentityHttpHandler(service), tokens, store, policy, keys, lookups: () => lookups };
 }
 
@@ -72,7 +72,7 @@ describe('identity service HTTP and trusted server transport', () => {
 
   it('reads the current profile without needing a project content permission, and checks revocation', async () => {
     const f = await fixture();
-    expect(await f.service.profile(f.tokens.accessToken)).toEqual({ id: 'alice', login: 'Alice', via: 'https://upstream.test' });
+    expect(await f.service.profile(f.tokens.accessToken)).toEqual({ id: 'alice', login: 'Alice', via: 'https://upstream.test', cacheable: true, checkedAtMs: start * 1000, expiresAtMs: start * 1000 + 10_000 });
     expect(f.lookups()).toBe(0);
     await f.store.revoke(f.tokens.sessionId, 'alice', start);
     expect((await f.http.handle(new Request('https://identity.test/profile', { headers: { authorization: `Bearer ${f.tokens.accessToken}` } })))?.status).toBe(401);

@@ -1,3 +1,4 @@
+import type { ICallerFetch } from '../core/callerFetch';
 /**
  * @doc Writing a server side
  *
@@ -468,6 +469,8 @@ export interface IServerActionIsolateEnv {
   readonly SECRETS?: unknown;
   /** the host's database capability for this project (see DATABASE_TOKEN) */
   readonly DATABASE?: unknown;
+  /** Fresh host callback authority from this invocation, never static module data. */
+  readonly CALLER_OUTBOUND?: ICallerFetch | null;
 }
 
 /** what the runtime lends a request beyond its answer: work that goes on after it (as a Worker's ctx) */
@@ -592,7 +595,7 @@ function requestScope(services: readonly unknown[], request: Request, env: IServ
   di.registerValueOfToken(SECRETS_TOKEN, secretsOf(env?.SECRETS));
   di.registerValueOfToken(DATABASE_TOKEN, databaseOf(env?.DATABASE));
   di.registerValueOfToken(REQUEST_TOKEN, request);
-  di.registerValueOfToken(SITE_TOKEN, siteOfRequest(request));
+  di.registerValueOfToken(SITE_TOKEN, siteOfRequest(request, env?.CALLER_OUTBOUND));
   return { di, caller, block };
 }
 

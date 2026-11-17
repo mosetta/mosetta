@@ -1,7 +1,7 @@
 import { IdentityError } from '../errors/identityError';
 import { ProjectAccessRevisions } from '../authorization/accessRevision';
 import type { ICurrentProjectAccess } from '../authorization/currentModel';
-import type { IIdentityPerson } from '../server/identityService';
+import type { IIdentityProfile } from '../server/identityService';
 import type { IIdentityTransport } from './identityClient';
 
 /** Sends the actual bearer only to the configured identity origin, never following redirects. */
@@ -44,7 +44,7 @@ export class IdentityHttpTransport implements IIdentityTransport {
     return current;
   }
 
-  async profile(token: string): Promise<IIdentityPerson> {
-    return await this.request('/profile', token) as IIdentityPerson;
+  async profile(token: string): Promise<IIdentityProfile> {
+    return await this.request('/profile', token) as IIdentityProfile;
   }
 }

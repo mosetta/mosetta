@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { exportJWK, generateKeyPair } from 'jose';
 import { AccessKeyRepository, AccessPassIssuer, AccessPassPolicy, AccessPassVerifier, CurrentIdentity, CurrentProjectAccess, CurrentProjectAccessCache, IdentityClient,
-  IdentityError, IdentityCallerProfiles, IdentityRequestAccess, IdentityService, IdentitySessionManager, MemoryIdentitySessions, PublicAccessKeysCache } from '../../identity/src/identity';
+  IdentityError, IdentityCallerProfiles, IdentityProfiles, IdentityRequestAccess, IdentityService, IdentitySessionManager, MemoryIdentitySessions, PublicAccessKeysCache } from '../../identity/src/identity';
 
 let keys: AccessKeyRepository;
 const policy = new AccessPassPolicy({ issuer: 'https://identity.test', audience: 'mosetta:test' });
@@ -41,7 +41,7 @@ describe('one request identity and effective program access', () => {
     const delegated = await new AccessPassIssuer(policy, keys, seconds).issue({ personId: 'alice', sessionId: human.sessionId,
       kind: 'delegated', grantId: 'delegated-grant', sessionExpiresAt: human.sessionExpiresAt, parent, via: ['platform'] });
     const service = new IdentityService(keys, verifier, new CurrentIdentity(sessions, sessions, now), current, manager,
-      { person: (id) => Promise.resolve({ id, login: 'Alice', via: 'https://upstream.test' }) });
+      { person: (id) => Promise.resolve({ id, login: 'Alice', via: 'https://upstream.test' }) }, 10_000, now);
     const cache = new PublicAccessKeysCache(now);
     const client = new IdentityClient(new AccessPassVerifier(policy, cache.using(() => Promise.resolve(service.jwks())), seconds),
       { current: (token, projectId, options) => service.current(token, projectId, options), profile: (token) => {
@@ -49,7 +49,7 @@ describe('one request identity and effective program access', () => {
         if (!available) throw new IdentityError('IDENTITY_UNAVAILABLE');
         return service.profile(token);
       } },
-      new CurrentProjectAccessCache(null, now));
+      new CurrentProjectAccessCache(null, now), new IdentityProfiles(now));
     const access = new IdentityRequestAccess(client, { access: (request) => {
       browserReads += 1;
       return Promise.resolve(request.headers.has('cookie') ? browserToken : null);

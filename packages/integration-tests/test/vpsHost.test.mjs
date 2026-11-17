@@ -1,6 +1,6 @@
 // THE VPS PROFILE: an installation of mosetta with nothing of Cloudflare's — a site deployed by
 // `mosetta deploy` into an S3-compatible store of its own, served by a host of its own
-// (hostWorker.ts — nothing of the platform's in it) on plain workerd with text bindings only (its stores, its root key, its session key, its editors).
+// (hostWorker.ts — no platform registry in it) with native Root identity and callback bindings.
 // No D1, no R2 binding, no KV, no Secrets Store, no Workers AI. While this stays green, code
 // written over mosetta has not grown into the platform or into Cloudflare:
 //   - the site opens, rendered on the server;
@@ -13,7 +13,7 @@
 //     whole — its status, its headers, a stream;
 //   - an editor makes an MCP address of the site's actions, and an assistant calls them as the
 //     person it signed in as — signed in on the host itself (OAuth: the person agrees on the
-//     site's own page, the program gets a key good on this site only).
+//     Root consent page, the program gets a signed pass with a frozen site ceiling).
 // Real workerd (the Worker Loader is workerd's) — spawned, so not in the node-only run.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -22,12 +22,13 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import esbuild from 'esbuild';
+import { createLocalJWKSet, jwtVerify } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { resolveWorkerdBin, spawnWorkerd } from '../../cli/src/workerd.mjs';
 import { freePort } from './harness/freePort.mjs';
 import { startS3Fake } from './harness/s3Fake.mjs';
-import { bundleHostWorker, writeHostConfig } from './harness/hostWorker.mjs';
+import { bundleHostWorker } from './harness/hostWorker.mjs';
+import { writeIdentityHostsConfig } from './harness/identityHosts.mjs';
 import { editorId } from './harness/editorVersion.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -40,14 +41,6 @@ const VAULT = '_ns_vps_t_server_n_vault_v_0_0_1';
 // the CLI runs beside this process's own S3 store: never block the event loop on it
 const run = promisify(execFile);
 
-/** the host's own session signing — the same code the host verifies with */
-async function sessions() {
-  const out = await esbuild.build({
-    entryPoints: [path.resolve(here, '..', '..', 'cloudflare', 'src', 'session.ts')],
-    bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'silent',
-  });
-  return import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`);
-}
 
 describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
   const SESSION_SECRET = crypto.randomBytes(32).toString('base64');
@@ -59,12 +52,15 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
   let origin = '';
   let editor = '';
   let stranger = '';
+  let identity = null;
+  let rootEditor = '';
+  let rootStranger = '';
 
   const ask = (pathname, { method = 'GET', body, cookie, headers = {} } = {}) => fetch(`${origin}${pathname}`, {
     method,
     headers: {
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-      ...(cookie ? { cookie } : {}),
+      ...(cookie ? { cookie, ...('origin' in headers || 'sec-fetch-site' in headers ? {} : { 'sec-fetch-site': 'same-origin' }) } : {}),
       ...headers,
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -95,22 +91,19 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
 
     const port = await freePort();
     origin = `http://127.0.0.1:${port}`;
-    const config = writeHostConfig({
+    const config = await writeIdentityHostsConfig({
       workerCode: (await bundleHostWorker()).code,
-      port,
-      text: {
-        PROVIDERS: JSON.stringify(registry),
-        SESSION_SECRET,
-        SECRETS_KEY,
-        EDITORS: 'octocat',
-      },
+      people: ['octocat', 'somebody'],
+      sites: [{ name: 'vps', projectId: 'site', owner: 'octocat', port,
+        text: { PROVIDERS: JSON.stringify(registry), SESSION_SECRET, SECRETS_KEY } }],
     });
+    identity = config;
     dir = config.dir;
-    child = await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath: config.configPath, port });
-
-    const { signSession, SESSION_COOKIE } = await sessions();
-    editor = `${SESSION_COOKIE}=${await signSession({ sub: 'octocat', via: 'github', login: 'octocat' }, SESSION_SECRET)}`;
-    stranger = `${SESSION_COOKIE}=${await signSession({ sub: 'somebody', via: 'github', login: 'somebody' }, SESSION_SECRET)}`;
+    child = await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath: config.configPath, port: config.rootPort });
+    editor = await config.sites.vps.cookieOf('octocat');
+    stranger = await config.sites.vps.cookieOf('somebody');
+    rootEditor = await config.cookieOf('octocat', config.rootOrigin);
+    rootStranger = await config.cookieOf('somebody', config.rootOrigin);
   }, 240_000);
 
   afterAll(async () => {
@@ -128,14 +121,13 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(html).toContain('<title>A host of its own</title>');
   });
 
-  it('the host says what it keeps for the editor: secrets and services — no assistant; notes and conversations are the editor\'s own code', async () => {
+  it('the standalone host declares secrets; private service runtime is explicit and no assistant is built in', async () => {
     const described = await (await ask('/__mosetta__/project', { cookie: editor })).json();
-    expect(described.signedIn).toEqual({ id: 'octocat', via: 'github', login: 'octocat' });
+    expect(described.signedIn).toEqual({ id: 'u_octocat', via: 'github', login: 'octocat' });
     expect(described.capabilities).toEqual({
       secrets: '/__mosetta__/secrets',
-      // the services it takes from other sites: their connections are kept in its secrets
-      services: '/__mosetta__/services',
     });
+    expect(described.capabilities, 'no private service runtime is injected into this standalone host').not.toHaveProperty('services');
   });
 
   it('the site\'s memory is the editor\'s own code: notes in its content, what it links and its journal in its own database', async () => {
@@ -309,56 +301,66 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(every).toEqual(expect.arrayContaining(['peek_setting', 'list_pages', 'edit_draft', 'discard_draft', 'save_draft', 'create_prefab', 'share_preview', 'media_upload_url', 'upload_media_from_url', 'read_notes', 'edit_notes', 'list_resources', 'read_journal']));
   });
 
-  it('an assistant signs in to the site on the host itself: registers, the person agrees, the key calls the tools', async () => {
+  it('an assistant signs in through Root: registers, the person approves a frozen site ceiling, and its pass calls the tools', async () => {
     const resource = await (await ask('/.well-known/oauth-protected-resource/mcp')).json();
-    expect(resource).toMatchObject({ resource: `${origin}/mcp`, authorization_servers: [origin] });
-    const server = await (await ask('/.well-known/oauth-authorization-server')).json();
-    expect(server).toMatchObject({ issuer: origin, code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'] });
+    expect(resource).toMatchObject({ resource: `${origin}/mcp`, authorization_servers: [identity.rootOrigin] });
+    const server = await (await identity.rootAsk('/.well-known/oauth-authorization-server')).json();
+    expect(server).toMatchObject({ issuer: identity.rootOrigin, code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'] });
 
     const back = 'http://127.0.0.1:9/callback';
-    const registered = await ask(new URL(server.registration_endpoint).pathname, { method: 'POST', body: { redirect_uris: [back], client_name: 'A test assistant' } });
+    const registered = await identity.rootAsk(new URL(server.registration_endpoint).pathname, { method: 'POST', body: { redirect_uris: [back], client_name: 'A test assistant' } });
     expect(registered.status).toBe(201);
     const { client_id: clientId } = await registered.json();
-    expect((await ask('/__mosetta__/oauth/register', { method: 'POST', body: { redirect_uris: ['http://evil.example/cb'] } })).status, 'a plain-http address elsewhere').toBe(400);
+    expect((await identity.rootAsk('/register', { method: 'POST', body: { redirect_uris: ['http://evil.example/cb'] } })).status, 'a plain-http address elsewhere').toBe(400);
 
     const verifier = crypto.randomBytes(32).toString('base64url');
     const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
     const asked = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: back, code_challenge: challenge, code_challenge_method: 'S256', state: 'st-1', resource: `${origin}/mcp` });
-    expect((await ask(`/__mosetta__/oauth/authorize?${asked}`)).status, 'nobody signed in: sign in first').toBe(401);
+    const begin = async (parameters = asked, cookie = rootEditor) => {
+      const started = await identity.rootAsk(`/authorize?${parameters}`, { cookie });
+      expect(started.status).toBe(302);
+      return identity.rootAsk(new URL(started.headers.get('location')).pathname + new URL(started.headers.get('location')).search, { cookie });
+    };
+    expect((await begin(asked, null)).status, 'nobody signed in: Root asks for sign-in').toBe(302);
     const other = new URLSearchParams(asked);
     other.set('redirect_uri', 'https://elsewhere.example/cb');
-    const unregistered = await ask(`/__mosetta__/oauth/authorize?${other}`, { cookie: editor });
+    const unregistered = await identity.rootAsk(`/authorize?${other}`, { cookie: rootEditor });
     expect(unregistered.status, 'an address it did not register: nothing is sent anywhere').toBe(400);
     expect(unregistered.headers.get('location')).toBeNull();
-
-    const consentPage = await ask(`/__mosetta__/oauth/authorize?${asked}`, { cookie: editor });
+    const consentPage = await begin();
     expect(consentPage.status).toBe(200);
     expect(consentPage.headers.get('x-frame-options')).toBe('DENY');
     const html = await consentPage.text();
-    expect(html).toContain('A test assistant wants to work with 127.0.0.1 as you');
-    const consent = /name="consent" value="([^"]+)"/.exec(html)[1];
-    const agree = (decision, cookie = editor) => fetch(`${origin}/__mosetta__/oauth/authorize`, {
-      method: 'POST',
-      redirect: 'manual',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie },
-      body: new URLSearchParams({ ...Object.fromEntries(asked), consent, decision }).toString(),
+    expect(html).toContain('Connect A test assistant');
+    expect(html).toContain('New projects, scopes and permissions will require new consent');
+    const requestOf = (page) => /name="request" value="([^"]+)"/.exec(page)[1];
+    const agree = (nonce, decision, cookie = rootEditor) => identity.rootAsk('/authorize', {
+      method: 'POST', cookie, headers: { origin: identity.rootOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ request: nonce, decision, 'template.0': 'yes' }).toString(),
     });
-    expect((await agree('allow', stranger)).status, 'another person cannot use this agreement').toBe(400);
-    const denied = new URL((await agree('deny')).headers.get('location'));
+    const nonce = requestOf(html);
+    expect((await agree(nonce, 'approve', rootStranger)).status, 'another person cannot use this agreement').toBe(401);
+    const denied = new URL((await agree(nonce, 'deny')).headers.get('location'));
     expect(denied.searchParams.get('error')).toBe('access_denied');
-    const allowed = await agree('allow');
+    const approvedPage = await begin();
+    const allowed = await agree(requestOf(await approvedPage.text()), 'approve');
     expect(allowed.status).toBe(302);
     const location = new URL(allowed.headers.get('location'));
     expect(`${location.origin}${location.pathname}`).toBe(back);
     expect(location.searchParams.get('state')).toBe('st-1');
-    expect(location.searchParams.get('iss')).toBe(origin);
     const code = location.searchParams.get('code');
 
-    const trade = (fields) => fetch(`${origin}/__mosetta__/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(fields).toString() });
+    const trade = (fields) => fetch(`${identity.rootOrigin}/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(fields).toString() });
     expect((await trade({ grant_type: 'authorization_code', code, redirect_uri: back, client_id: clientId, code_verifier: crypto.randomBytes(32).toString('base64url') })).status, 'a wrong proof').toBe(400);
     const keys = await (await trade({ grant_type: 'authorization_code', code, redirect_uri: back, client_id: clientId, code_verifier: verifier })).json();
-    expect(keys).toMatchObject({ token_type: 'Bearer', expires_in: 3600 });
-    expect(keys.access_token).toMatch(/^msa_/);
+    expect(keys.token_type).toBe('Bearer');
+    expect(keys.expires_in).toBeGreaterThan(0);
+    expect(keys.expires_in).toBeLessThanOrEqual(600);
+    expect(keys.access_token).toMatch(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    const jwks = await (await identity.rootAsk('/.well-known/jwks.json')).json();
+    expect(jwks.keys.every((key) => !('d' in key)), 'only public verification keys leave Root').toBe(true);
+    const verified = await jwtVerify(keys.access_token, createLocalJWKSet(jwks), { issuer: identity.rootOrigin, audience: identity.audience, algorithms: ['ES256'], typ: 'mosetta-access+jwt' });
+    expect(verified.payload).toMatchObject({ iss: identity.rootOrigin, kind: 'program', sub: 'u_octocat' });
     expect((await trade({ grant_type: 'authorization_code', code, redirect_uri: back, client_id: clientId, code_verifier: verifier })).status, 'a code is good once').toBe(400);
 
     const withKey = (token) => ask('/mcp', { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'peek_setting', arguments: { name: 'MAIL_KEY' } } } });
@@ -366,7 +368,8 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(JSON.parse(called.result.content[0].text)).toEqual({ value: 'k3y-from-the-owner' });
     const echoed = await (await ask('/hooks/echo', { method: 'POST', headers: { authorization: `Bearer ${keys.access_token}` }, body: {} })).json();
     expect(echoed.caller.login, 'the key stands for the person who agreed').toBe('octocat');
-    expect(echoed.keyed, 'the site\'s own key reaches its handlers: they call its actions with it').toBe(true);
+    expect(echoed.keyed, 'a private callback reaches the site; the raw program pass stays at its host').toBe(true);
+    expect(echoed.caller.kind).toBe('program');
     expect((await withKey(`${keys.access_token}x`)).status, 'a forged key is nobody').toBe(401);
 
     // the editor's content tools answer the key as the person: a draft opened — with a link the
@@ -374,7 +377,9 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     const tool = async (name, args) => {
       const said = await (await ask('/mcp-all', { method: 'POST', headers: { authorization: `Bearer ${keys.access_token}` }, body: { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name, arguments: args } } })).json();
       expect(said.result.isError, JSON.stringify(said)).toBeUndefined();
-      return JSON.parse(said.result.content[0].text);
+      const result = JSON.parse(said.result.content[0].text);
+      expect(result, name + ': ' + JSON.stringify(result)).not.toMatchObject({ ok: false });
+      return result;
     };
     const opened = await tool('create_draft', { name: 'mcp' });
     expect(opened.preview, 'a link to the draft, made by the host').toMatch(new RegExp(`^${origin}/`));
@@ -404,7 +409,7 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(entries[0]).toMatchObject({ by: { login: 'octocat' }, source: 'assistant', action: 'create_prefab', summary: 'made the prefab callout (a draft)' });
 
     const refreshed = await (await trade({ grant_type: 'refresh_token', refresh_token: keys.refresh_token, client_id: clientId })).json();
-    expect(refreshed.access_token).toMatch(/^msa_/);
+    expect(refreshed.access_token).toMatch(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
     expect((await withKey(refreshed.access_token)).status).toBe(200);
   });
 

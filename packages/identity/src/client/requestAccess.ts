@@ -51,7 +51,7 @@ export class IdentityRequestAccess {
     const token = await this.credential(request);
     if (token === null) return null;
     const resolved = await this.client.resolve(token, projectId, options);
-    const person = await this.profiles.read(resolved, () => this.client.profile(token), options);
+    const person = await this.profiles.read(resolved, () => this.client.cachedProfile(token, options), options);
     if (person.id !== resolved.proof.personId) throw new IdentityError('IDENTITY_UNAVAILABLE');
     return { ...resolved, person };
   }
@@ -60,6 +60,12 @@ export class IdentityRequestAccess {
   async identity(request: Request): Promise<IIdentityPersonAccess | null> {
     const token = await this.credential(request);
     return token === null ? null : this.client.identity(token);
+  }
+
+  /** Bounded display/status data for non-interactive WHO admission, preserving actual proof kind. */
+  async cachedIdentity(request: Request, options: { readonly fresh?: boolean } = {}): Promise<IIdentityPersonAccess | null> {
+    const token = await this.credential(request);
+    return token === null ? null : this.client.cachedIdentity(token, options);
   }
 
   /** Personal interactive history is independent of project permissions, but never opens to a program. */

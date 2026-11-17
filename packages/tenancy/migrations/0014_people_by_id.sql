@@ -101,6 +101,10 @@ INSERT INTO github_installations_by_id (user_id, installation_id, account, creat
 DROP TABLE github_installations;
 ALTER TABLE github_installations_by_id RENAME TO github_installations;
 
+-- Preserve legacy resources and journal as a closed primary-registry archive.
+-- An operator must verify per-project backfill and restore before retiring these tables.
+-- Their original project foreign keys remain: no implicit deletion or cascade is authorized.
+
 -- the CLI's sign-in requests live ten minutes: the open ones are asked again
 DROP TABLE sign_in_requests;
 CREATE TABLE sign_in_requests (
@@ -112,7 +116,3 @@ CREATE TABLE sign_in_requests (
   -- who approved it; NULL — nobody yet
   approved_by TEXT REFERENCES users (id)
 );
-
--- a project's resources and journal are its site's own now, kept in the site's database
-DROP TABLE project_resources;
-DROP TABLE project_journal;

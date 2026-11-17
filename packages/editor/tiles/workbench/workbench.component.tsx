@@ -220,9 +220,26 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
   const selectedScope = useSelectedScope();
   const listShown = (kind: ContentKind): boolean => (view.view === 'list' && view.kind === kind)
     || (view.view === 'editor' && view.kind === kind);
-  const signOut = project.signedIn && project.authOrigin
-    ? `${project.authOrigin}/logout?return=${encodeURIComponent(`${window.location.origin}/`)}`
-    : null;
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+  const signOutHere = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      const reply = await fetch('/__mosetta__/identity/logout', { method: 'POST', credentials: 'same-origin', redirect: 'follow' });
+      const landed = new URL(reply.url);
+      if (!reply.ok || landed.origin !== window.location.origin || landed.pathname !== '/__mosetta__/identity/signed-out') {
+        throw new Error('Sign out did not finish. Please try again.');
+      }
+      window.location.assign(landed.toString());
+    } catch {
+      setSignOutError('Sign out did not finish. Please try again.');
+    } finally {
+      setSigningOut(false);
+    }
+  };
+  const signOut = Boolean(project.signedIn && project.authOrigin);
   const name = projectNameOf(project.host);
   const pathTo = (target: 'home' | 'distributions' | 'studio' | 'api' | 'scopes' | 'people' | 'roles' | ContentKind): string => scopeHref(pathOfView(base, target === 'home' || target === 'distributions' || target === 'studio' || target === 'api' || target === 'scopes' || target === 'people' || target === 'roles'
     ? { view: target }
@@ -382,8 +399,11 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
                     size={28}
                     className="workbench__account-mosaic" />
             <span className="workbench__account-login">{project.signedIn.login}</span>
-            {signOut ? <a className="workbench__account-out"
-                          href={signOut}>Sign out</a> : null}
+            {signOut ? <button type="button"
+                               className="workbench__account-out"
+                               disabled={signingOut}
+                               onClick={() => void signOutHere()}>Sign out</button> : null}
+            {signOutError ? <span role="alert">{signOutError}</span> : null}
           </>
         ) : (
           <>

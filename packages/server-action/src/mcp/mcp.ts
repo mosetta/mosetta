@@ -41,7 +41,8 @@
 //
 // A handler that wants other tools (its own code, another service) gives `serveMcp` a server of its
 // own. Nothing here is the runner's: a site's MCP is a handler like any other.
-import { serverActionRoute, siteOfRequest } from '../core/core';
+import { serverActionRoute } from '../core/core';
+import type { ISiteOfCall } from '../core/core';
 import type { IDescribedAction, IDescribedHandler } from '../core/core';
 
 /** the protocol revisions spoken here, newest first — a client asking for another gets the newest */
@@ -270,27 +271,17 @@ export interface ISiteToolsOptions {
   readonly instructions?: string;
   /** the tools to serve, by id (`<palette>/<module>.<action>`); none — every tool the site offers */
   readonly only?: readonly string[] | null;
-  /** how the site is reached — the global `fetch` unless a host gives another way */
-  readonly fetch?: typeof fetch;
 }
 
 /**
  * A server whose tools are the site's actions that offer themselves as tools: listed by the site
- * (`GET /api/server-action/` on the request's own origin), called with an ordinary `fetch` of the
- * action carrying the request's own `Authorization` — so an action answers the assistant exactly as
+ * (`GET /api/server-action/` on the request's own origin), called through the private request-bound site capability — so an action answers the assistant exactly as
  * it would answer the person whose key it is.
  */
-export function siteActionTools(request: Request, options: ISiteToolsOptions): IMcpServer {
-  const doFetch = options.fetch ?? fetch.bind(globalThis);
-  // the site the call works for, as the host said it — the request's own where it said none; the
-  // caller's key there as the host gave it, else the key the request came with (a program's)
-  const site = siteOfRequest(request, doFetch);
-  const origin = site.origin;
-  const authorization = site.authorization ?? request.headers.get('authorization');
-  const headers = (extra: Record<string, string> = {}): Record<string, string> => ({ ...(authorization ? { authorization } : {}), ...extra });
+export function siteActionTools(site: ISiteOfCall, options: ISiteToolsOptions): IMcpServer {
   let listed: Promise<ISiteTool[]> | null = null;
   const tools = (): Promise<ISiteTool[]> => (listed ??= (async () => {
-    const res = await doFetch(`${origin}/api/server-action/`, { headers: headers({ accept: 'application/json' }) });
+    const res = await site.fetch('/api/server-action/', { headers: { accept: 'application/json' } });
     if (!res.ok) throw new Error(`the site did not list its tools (${res.status})`);
     const { modules } = await res.json() as { modules?: IOfferingModule[] };
     return toolsOfOffers(modules ?? [], options.only);
@@ -301,9 +292,9 @@ export function siteActionTools(request: Request, options: ISiteToolsOptions): I
     tools: async () => (await tools()).map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, ...(annotations ? { annotations } : {}) })),
     async call(name, args) {
       const tool = (await tools()).find((t) => t.name === name)!;
-      const res = await doFetch(`${origin}${serverActionRoute(tool.module, tool.action)}`, {
+      const res = await site.fetch(serverActionRoute(tool.module, tool.action), {
         method: 'POST',
-        headers: headers({ 'content-type': 'application/json' }),
+        headers: { 'content-type': 'application/json' },
         body: JSON.stringify(tool.wrapped ? args.input : args),
       });
       return resultOfAction(res);
@@ -315,8 +306,6 @@ export function siteActionTools(request: Request, options: ISiteToolsOptions): I
 
 export interface IActionToolsOptions {
   readonly name: string;
-  /** the caller's key, carried to the action as it came */
-  readonly authorization?: string | null;
   /** the tools served, by name; none — every one the action lists */
   readonly only?: ReadonlySet<string> | null;
   readonly fetch?: typeof fetch;
@@ -333,7 +322,7 @@ interface IActionToolsAnswer {
  * A server whose tools ONE ACTION serves — a palette's own tools for the site's assistants (the
  * part `tools` it plays for a site): the action asked with `{}` lists them (`{instructions?,
  * tools}`), asked with `{call: {name, args}}` answers one (`{result}` — words and pictures, as MCP
- * carries them). Every call carries the caller's own key, so the action decides who may do what.
+ * carries them). The supplied fetch capability preserves the selected caller, and each action decides what it allows.
  * An action that cannot be reached serves no tools (the site's own still do).
  */
 export function actionMcpTools(url: string, options: IActionToolsOptions): IMcpServer {
@@ -341,7 +330,7 @@ export function actionMcpTools(url: string, options: IActionToolsOptions): IMcpS
   const ask = async (input: unknown): Promise<IActionToolsAnswer> => {
     const res = await doFetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json', ...(options.authorization ? { authorization: options.authorization } : {}) },
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify(input),
     });
     if (!res.ok) {

@@ -34,6 +34,7 @@
  */
 
 import { SingleDiToken } from '@mosetta/di';
+import type { ICallerFetch } from './callerFetch';
 
 // @mosetta/server-action / core — the shared contract, imported by BOTH the client hook and the server
 // module. Web-API native: serializers speak the platform `Request`/`Response`, never node
@@ -162,84 +163,88 @@ export function parseBlock(header: string | null | undefined): IBlock | null {
  *
  * An action often works on a site through that site's own actions — an assistant reads pages and
  * edits drafts by calling them, as the person who asked. The host says which site that is and how to
- * call it: `SITE_TOKEN` (server side) gives `{ origin, authorization, fetch }` — the site's origin, a
- * short key good there for the person who called (null: nobody was vouched for) and a `fetch` that
- * carries it. For an action of the site's own palette, it is the site itself and the caller's key
- * to it. An action never builds such a key and never reads one from its input: only the host says it.
+ * call it: `SITE_TOKEN` (server side) gives the site's origin and a private request-bound `fetch` capability. For an action of the site's own palette, it is the site itself. The host retains the selected
+ * credential and bounds every callback; an action cannot replace it or read a transferable key.
  */
 
-// THE SITE A CALL WORKS FOR, in the host's word (set by the host only, stripped from every incoming
-// request): the site's origin, and a key there for the person the host vouched for — `msa_…`, short,
-// good on that site only. Absent: the request's own site, and no key.
+// The host names callback destinations; authority travels only through a private invocation port.
 export const SITE_HEADER = 'x-mosetta-site';
 
-/** the host's word on the site a call works for */
+/** The address route selected by the trusted host. */
+export const ENDPOINT_HEADER = 'x-mosetta-endpoint';
+
 export interface ISiteWord {
   readonly origin: string;
-  /** a key there for the caller (`msa_…`, without `Bearer`) — null: nobody was vouched for */
-  readonly key: string | null;
-  /**
-   * Where the site's own code is kept (its tile palette, through the installation's API) and a key there
-   * for the caller, good for that palette alone and for the call — where the host gives one (a service
-   * the site granted its code)
-   */
   readonly code?: ISiteCode;
 }
 
-/** the site's own code: the API that keeps it, the palette (its brand), a key there for the call */
+/** Public routing metadata for the site's code. It carries no credential. */
 export interface ISiteCode {
   readonly api: string;
   readonly palette: string;
-  readonly key: string;
 }
 
 export const encodeSite = (site: ISiteWord): string => toBase64Url(JSON.stringify(site));
 
-/** the header's site, or null: absent or not one */
-export function parseSite(header: string | null | undefined): ISiteWord | null {
-  if (!header) return null;
+function siteOrigin(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
   try {
-    const raw = JSON.parse(fromBase64Url(header)) as Partial<ISiteWord> | null;
-    if (!raw || typeof raw.origin !== 'string' || !/^https?:\/\/[^/]+$/.test(raw.origin)) return null;
-    const code = raw.code as Partial<ISiteCode> | undefined;
-    const codeOk = code && typeof code.api === 'string' && /^https?:\/\/[^/]+$/.test(code.api) && typeof code.palette === 'string'
-      && /^[a-z0-9][a-z0-9-]{0,62}$/.test(code.palette) && typeof code.key === 'string' && code.key.length > 0;
-    return {
-      origin: raw.origin,
-      key: typeof raw.key === 'string' && raw.key ? raw.key : null,
-      ...(codeOk ? { code: { api: code.api, palette: code.palette, key: code.key } } : {}),
-    };
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
+      && value === url.origin ? url.origin : null;
   } catch {
     return null;
   }
 }
 
-/** the site a call works for, to call as the caller */
-export interface ISiteOfCall {
-  readonly origin: string;
-  /** `Bearer <key>` — the caller's key there; null: nobody was vouched for */
-  readonly authorization: string | null;
-  /** a request to the site (a path, or a whole address on it) as the caller */
-  fetch(path: string, init?: RequestInit): Promise<Response>;
-  /** the site's own code and a key there for the call — null: the host gave none */
-  readonly code: ISiteCode | null;
+/** Strict callback metadata. Replaced credential-bearing words are refused. */
+export function parseSite(header: string | null | undefined): ISiteWord | null {
+  if (!header) return null;
+  try {
+    const value: unknown = JSON.parse(fromBase64Url(header));
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const raw = value as Record<string, unknown>;
+    const origin = siteOrigin(raw.origin);
+    if (!origin || Object.keys(raw).some((key) => !['origin', 'code'].includes(key))) return null;
+    if (raw.code === undefined) return { origin };
+    if (!raw.code || typeof raw.code !== 'object' || Array.isArray(raw.code)) return null;
+    const code = raw.code as Record<string, unknown>;
+    const api = siteOrigin(code.api);
+    if (!api || typeof code.palette !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(code.palette)
+      || Object.keys(code).some((key) => !['api', 'palette'].includes(key))) return null;
+    return { origin, code: { api, palette: code.palette } };
+  } catch {
+    return null;
+  }
 }
 
-/** the site the request works for, as the host said it — else the request's own, with no key */
-export function siteOfRequest(request: Request, doFetch: typeof fetch = fetch.bind(globalThis)): ISiteOfCall {
+export interface ISiteCodeOfCall extends ISiteCode {
+  fetch(path: string, init?: RequestInit): Promise<Response>;
+}
+
+/** Destination-bound callback capabilities. No transferable access token is exposed. */
+export interface ISiteOfCall {
+  readonly origin: string;
+  readonly code: ISiteCodeOfCall | null;
+  fetch(path: string, init?: RequestInit): Promise<Response>;
+}
+
+/** Each action receives this wrapper from its fresh request scope, never from module globals. */
+export function siteOfRequest(request: Request, caller?: ICallerFetch | null): ISiteOfCall {
   const word = parseSite(request.headers.get(SITE_HEADER));
   const origin = word?.origin ?? new URL(request.url).origin;
-  const authorization = word?.key ? `Bearer ${word.key}` : null;
-  return {
-    origin,
-    authorization,
-    code: word?.code ?? null,
-    fetch(path, init = {}) {
-      const headers = new Headers(init.headers);
-      if (authorization && !headers.has('authorization')) headers.set('authorization', authorization);
-      return doFetch(new URL(path, origin).toString(), { ...init, headers });
-    },
+  const send = (expected: string, path: string, init: RequestInit = {}) => {
+    const url = new URL(path, expected);
+    if (url.origin !== expected) throw new Error('A site callback must stay on its declared origin');
+    const headers = new Headers(init.headers);
+    if (headers.has('authorization') || headers.has('cookie')) throw new Error('A site callback cannot replace its caller credentials');
+    for (const name of [IDENTITY_HEADER, SITE_HEADER, SERVICE_CALL_HEADER, BLOCK_GIVEN_HEADER, BLOCK_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, PUBLISH_TARGET_HEADER, 'x-mosetta-project-access']) headers.delete(name);
+    const target = new Request(url, { ...init, headers, redirect: 'manual', signal: init.signal ? AbortSignal.any([request.signal, init.signal]) : request.signal,
+      ...(init.body instanceof ReadableStream ? { duplex: 'half' } : {}) });
+    return caller ? caller.fetch(target) : fetch(target);
   };
+  return { origin, fetch: (path, init) => send(origin, path, init),
+    code: word?.code ? { ...word.code, fetch: (path, init) => send(word.code!.api, path, init) } : null };
 }
 
 // ---- the site's ADDRESSES --------------------------------------------------------------------
@@ -249,8 +254,6 @@ export function siteOfRequest(request: Request, doFetch: typeof fetch = fetch.bi
 // matches the request to it and hands the module the request whole, with this header saying which
 // address it came to (set by the runner only, stripped from every incoming request); the handler
 // answers with a Response of its own making: status, headers, a stream.
-export const ENDPOINT_HEADER = 'x-mosetta-endpoint';
-
 /** which address a request came to, as the runner read it from the published site */
 export interface IEndpointCall {
   /** the address's name — the page it is kept as */

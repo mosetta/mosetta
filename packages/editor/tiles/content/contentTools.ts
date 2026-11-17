@@ -24,7 +24,7 @@ import { MEDIA_UPLOAD_PATH } from '@mosetta/content/media';
 import { hostCapabilitiesOf, PROJECT_INFO_PATH } from '@mosetta/content/host';
 import { fetchedIcon, ICON_BYTES_MAX, pictureIcon, removeSiteIcon, SiteIconError, siteIconAddress, SVG_MAX, svgIcon, writeSiteIcon } from '@mosetta/content/siteIcon';
 import { PREFAB_CANVAS_PATTERN, prefabReference, unitOf } from '@mosetta/content/units';
-import { DATABASE_TOKEN, DiInject, DiServerAction, ICreateSchema, REQUEST_TOKEN, ServerAction, SITE_TOKEN } from '@mosetta/server-action/server';
+import { DATABASE_TOKEN, DiInject, DiServerAction, ICreateSchema, ServerAction, SITE_TOKEN } from '@mosetta/server-action/server';
 import type { IDatabase, IServerActionAccess } from '@mosetta/server-action/server';
 import { CALLER_TOKEN, ServerActionToken } from '@mosetta/server-action/core';
 import type { ICaller, ISiteOfCall } from '@mosetta/server-action/core';
@@ -55,15 +55,10 @@ const PREVIEW_SHARE_PATH = '/__mosetta__/preview/share';
 
 /**
  * One of the HOST's doors for editors (a preview link, a place in the media store), asked as the
- * caller — their key, or their session; a service's delegation where the site granted that door.
+ * caller through the private site capability and the service grants attached by the host.
  */
-async function hostDoor(request: Request, path: string, body: unknown): Promise<{ ok: boolean; status: number; said: Record<string, unknown> | null }> {
-  const headers: Record<string, string> = { 'content-type': 'application/json' };
-  for (const header of ['authorization', 'cookie']) {
-    const value = request.headers.get(header);
-    if (value) headers[header] = value;
-  }
-  const res = await fetch(new URL(path, request.url), { method: 'POST', headers, body: JSON.stringify(body) });
+async function hostDoor(site: ISiteOfCall, path: string, body: unknown): Promise<{ ok: boolean; status: number; said: Record<string, unknown> | null }> {
+  const res = await site.fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const said = await res.json().catch(() => null) as Record<string, unknown> | null;
   return { ok: res.ok, status: res.status, said };
 }
@@ -78,12 +73,12 @@ const previewTokenOf = (kind: ContentKind, name: string, draft: string): string 
 const previewPathOf = (kind: ContentKind, pattern: unknown): string => (kind === 'prefabs' ? PREFAB_CANVAS_PATTERN : typeof pattern === 'string' ? pattern : '/');
 
 /**
- * A link that shows a draft for a day to whoever opens it, made by the host as the caller (their
- * key, or their session) — the assistant gives it to the person; none where the host makes none.
+ * A link that shows a draft for a day, obtained through the host's private callback.
+ * The assistant gives it to the person; hosts without a preview door omit it.
  */
-async function previewOf(request: Request, kind: ContentKind, name: string, draftId: string, pattern: unknown): Promise<{ preview?: string }> {
+async function previewOf(site: ISiteOfCall, kind: ContentKind, name: string, draftId: string, pattern: unknown): Promise<{ preview?: string }> {
   try {
-    const { ok, said } = await hostDoor(request, PREVIEW_SHARE_PATH, { previewToken: previewTokenOf(kind, name, draftId), path: previewPathOf(kind, pattern), hours: 24 });
+    const { ok, said } = await hostDoor(site, PREVIEW_SHARE_PATH, { previewToken: previewTokenOf(kind, name, draftId), path: previewPathOf(kind, pattern), hours: 24 });
     return ok && typeof said?.url === 'string' ? { preview: said.url } : {};
   } catch {
     return {};
@@ -386,7 +381,7 @@ class ToolCreateDraft extends ContentAction<TCreateDraftArgs, TArgs> {
 
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
-    @DiInject(REQUEST_TOKEN) private readonly request: Request,
+    @DiInject(SITE_TOKEN) private readonly site: ISiteOfCall,
   ) {
     super(content);
   }
@@ -402,7 +397,7 @@ class ToolCreateDraft extends ContentAction<TCreateDraftArgs, TArgs> {
   protected async run({ name, fromRev, kind = 'pages' }: TCreateDraftArgs) {
     const { id, doc } = await this.content.createDraft(kind, name, fromRev);
     const page = editedFormOf(kind, doc);
-    return { name, draftId: id, seq: (page as { seq?: number }).seq ?? 1, ...await previewOf(this.request, kind, name, id, (page as { pattern?: unknown }).pattern), outline: outlineOf(contentOf(page)) };
+    return { name, draftId: id, seq: (page as { seq?: number }).seq ?? 1, ...await previewOf(this.site, kind, name, id, (page as { pattern?: unknown }).pattern), outline: outlineOf(contentOf(page)) };
   }
 }
 
@@ -433,7 +428,7 @@ class ToolEditDraft extends ContentAction<TEditArgs, TArgs> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
-    @DiInject(REQUEST_TOKEN) private readonly request: Request,
+    @DiInject(SITE_TOKEN) private readonly site: ISiteOfCall,
   ) {
     super(content);
   }
@@ -455,7 +450,7 @@ class ToolEditDraft extends ContentAction<TEditArgs, TArgs> {
     if (at !== seq) throw new ContentError('CONFLICT', `the draft is at seq ${at} — somebody saved after seq ${seq}; read it again`);
     const { page, done } = applyEdits(stored, ops, kind);
     await this.content.saveDraft(kind, name, draftId, storedFormOf(kind, { ...page, seq: seq + 1 }));
-    return { name, draftId, seq: seq + 1, done, ...await previewOf(this.request, kind, name, draftId, page.pattern), ...await newSettingsIssues(this.catalog, stored, page) };
+    return { name, draftId, seq: seq + 1, done, ...await previewOf(this.site, kind, name, draftId, page.pattern), ...await newSettingsIssues(this.catalog, stored, page) };
   }
 }
 
@@ -475,7 +470,7 @@ class ToolCreatePage extends ContentAction<TCreatePageArgs, TArgs> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
-    @DiInject(REQUEST_TOKEN) private readonly request: Request,
+    @DiInject(SITE_TOKEN) private readonly site: ISiteOfCall,
     @DiInject(DATABASE_TOKEN) private readonly db: IDatabase,
     @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport,
     @DiInject(CALLER_TOKEN) private readonly caller: ICaller | null,
@@ -526,7 +521,7 @@ class ToolCreatePage extends ContentAction<TCreatePageArgs, TArgs> {
     };
     const draftId = await this.content.create('pages', name, page, scopeId);
     await journaled(this.db, this.transport, this.caller, 'create_page', `made the page ${route} (a draft)`);
-    return { name, scopeId, draftId, seq: 1, ...await previewOf(this.request, 'pages', name, draftId, page.pattern), outline: outlineOf(page), ...await newSettingsIssues(this.catalog, null, page) };
+    return { name, scopeId, draftId, seq: 1, ...await previewOf(this.site, 'pages', name, draftId, page.pattern), outline: outlineOf(page), ...await newSettingsIssues(this.catalog, null, page) };
   }
 }
 
@@ -611,7 +606,7 @@ class ToolSaveDraft extends ContentAction<TSaveArgs, TArgs> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
-    @DiInject(REQUEST_TOKEN) private readonly request: Request,
+    @DiInject(SITE_TOKEN) private readonly site: ISiteOfCall,
   ) {
     super(content);
   }
@@ -646,7 +641,7 @@ class ToolSaveDraft extends ContentAction<TSaveArgs, TArgs> {
     await this.content.saveDraft(kind, name, draftId, storedFormOf(kind, page));
     return {
       name, draftId, seq: seq + 1,
-      ...await previewOf(this.request, kind, name, draftId, page.pattern),
+      ...await previewOf(this.site, kind, name, draftId, page.pattern),
       ...(warnings.length ? { warnings } : {}),
       ...await newSettingsIssues(this.catalog, stored, page),
     };
@@ -669,7 +664,7 @@ class ToolCreatePrefab extends ContentAction<TPrefabArgs, TArgs> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
     @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
-    @DiInject(REQUEST_TOKEN) private readonly request: Request,
+    @DiInject(SITE_TOKEN) private readonly site: ISiteOfCall,
     @DiInject(DATABASE_TOKEN) private readonly db: IDatabase,
     @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport,
     @DiInject(CALLER_TOKEN) private readonly caller: ICaller | null,
@@ -708,7 +703,7 @@ class ToolCreatePrefab extends ContentAction<TPrefabArgs, TArgs> {
         reference,
         placing: `once published: insert {"reference":"${reference}"${open.length ? ',"settings":{"fields":{"<block id>":{"<setting>":value}}}' : ''}} on a page draft`,
       } : {}),
-      ...await previewOf(this.request, 'prefabs', name, draftId, PREFAB_CANVAS_PATTERN),
+      ...await previewOf(this.site, 'prefabs', name, draftId, PREFAB_CANVAS_PATTERN),
       outline: outlineOf(prefab),
       ...await newSettingsIssues(this.catalog, null, prefab),
     };
@@ -730,7 +725,7 @@ const SHARE_HOURS_MAX = 168;
 class ToolSharePreview extends ContentAction<TShareArgs, TArgs> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
-    @DiInject(REQUEST_TOKEN) private readonly request: Request,
+    @DiInject(SITE_TOKEN) private readonly site: ISiteOfCall,
   ) {
     super(content);
   }
@@ -749,7 +744,7 @@ class ToolSharePreview extends ContentAction<TShareArgs, TArgs> {
   protected async run({ name, draftId, rev, hours = 24, kind = 'pages', override }: TShareArgs) {
     const { page, about } = await documentOf(this.content, kind, name, draftId, rev);
     const shown = draftId ?? `r${String((about as { rev?: number }).rev)}`;
-    const { ok, status, said } = await hostDoor(this.request, PREVIEW_SHARE_PATH, {
+    const { ok, status, said } = await hostDoor(this.site, PREVIEW_SHARE_PATH, {
       previewToken: previewTokenOf(kind, name, shown), path: previewPathOf(kind, page.pattern), hours, ...(override ? { previewOverride: override } : {}),
     });
     if (!ok || typeof said?.url !== 'string') throw new PageEditError(`no preview link: ${doorRefusal(status, said)}`);
@@ -770,7 +765,7 @@ class ToolMediaUploadUrl extends ContentAction<TPlaceArgs, TArgs> {
 
   protected override readonly permission = CONTENT_EDIT;
 
-  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository, @DiInject(REQUEST_TOKEN) private readonly request: Request) {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository, @DiInject(SITE_TOKEN) private readonly site: ISiteOfCall) {
     super(accessContent);
   }
 
@@ -784,7 +779,7 @@ class ToolMediaUploadUrl extends ContentAction<TPlaceArgs, TArgs> {
   }
 
   protected async run(input: TPlaceArgs) {
-    const { ok, status, said } = await hostDoor(this.request, MEDIA_UPLOAD_PATH, input);
+    const { ok, status, said } = await hostDoor(this.site, MEDIA_UPLOAD_PATH, input);
     if (!ok || !said) throw new ContentError('MEDIA', `no place for the file: ${doorRefusal(status, said)}`);
     return said;
   }
@@ -831,7 +826,7 @@ class ToolUploadMediaFromUrl extends ContentAction<TCopyArgs, TArgs> {
 
   protected override readonly permission = CONTENT_EDIT;
 
-  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository, @DiInject(REQUEST_TOKEN) private readonly request: Request) {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository, @DiInject(SITE_TOKEN) private readonly site: ISiteOfCall) {
     super(accessContent);
   }
 
@@ -856,7 +851,7 @@ class ToolUploadMediaFromUrl extends ContentAction<TCopyArgs, TArgs> {
     const bytes = await bytesUpTo(fetched, COPIED_MEDIA_MAX);
     const type = (fetched.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
     const kept = name ?? (decodeURIComponent(new URL(source).pathname.split('/').pop() || '') || 'image');
-    const { ok, status, said } = await hostDoor(this.request, MEDIA_UPLOAD_PATH, { scopeId, name: kept.slice(0, 200), type, size: bytes.byteLength });
+    const { ok, status, said } = await hostDoor(this.site, MEDIA_UPLOAD_PATH, { scopeId, name: kept.slice(0, 200), type, size: bytes.byteLength });
     const place = said as { upload?: { method?: string; url?: string; headers?: Record<string, string> }; url?: string } | null;
     if (!ok || !place?.upload?.url || typeof place.url !== 'string') throw new ContentError('MEDIA', `no place for the file: ${doorRefusal(status, said)}`);
     const put = await fetch(place.upload.url, { method: place.upload.method ?? 'PUT', headers: place.upload.headers ?? {}, body: bytes });

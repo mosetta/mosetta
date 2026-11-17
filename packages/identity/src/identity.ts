@@ -27,7 +27,7 @@ export { ProjectAccessRevisions } from './authorization/accessRevision';
 export type { ICurrentProjectAccess, ICurrentProjectAccessReader, IProjectAuthorizationSnapshot, IProjectAuthorizationSource } from './authorization/currentModel';
 export { IdentityService } from './server/identityService';
 export { IdentityHttpHandler } from './server/identityHttp';
-export type { IIdentityDirectory, IIdentityPerson } from './server/identityService';
+export type { IIdentityDirectory, IIdentityPerson, IIdentityProfile } from './server/identityService';
 export { IdentityClient } from './client/identityClient';
 export { IdentityRequestAccess } from './client/requestAccess';
 export type { IIdentityBrowserAccess, IIdentityRequestCaller } from './client/requestAccess';
@@ -51,3 +51,5 @@ export type { IIdentityConsentSource, IProgramAuthorizationInput } from './codes
 export type { IIdentityAuthorizationInput, IIdentityAuthorizationRequest, IIdentityAuthorizationRequests, IIdentityConsentTemplate, IIdentityConsentView } from './codes/authorizationModel';
 
 export { IdentityCallerProfiles } from './client/callerProfiles';
+
+export { IdentityProfiles } from './client/identityProfiles';

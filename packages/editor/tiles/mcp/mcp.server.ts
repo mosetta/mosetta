@@ -1,16 +1,10 @@
-// A CONNECTOR FOR ASSISTANTS (MCP): an ordinary handler of a site's address. An assistant that
-// signed in to the site (its own OAuth — the host's) lists the tools the site's palettes offer and
-// calls them; each call is an ordinary `fetch` of the action with the assistant's own key, so the
-// action answers as it would answer the person. Beside them, the tools a PALETTE serves of its own
-// (the part `tools` it plays for the site — @mosetta/content/workbench: the assistant's way to see a
-// page, write the site's blocks, set its icon) — asked of that palette's action at this site's own
-// address, with the same key: the site's server answers for a palette held as code, the host sends
-// the call on to the publisher of one taken as a service. What an address of it sets: the name the
-// assistant shows it by, what the assistant is told, whether it lets in callers nobody signed in for,
-// and which of the tools it serves (none named — all of them).
+// A site's MCP endpoint discovers and calls tools through its invocation's SITE_TOKEN.
+// The trusted host retains credentials and bounds each callback; actions retain their own
+// authorization checks. Endpoint settings choose the advertised name, tools and sign-in policy.
 import { hostCapabilitiesOf, PROJECT_INFO_PATH } from '@mosetta/content/host';
-import { serverActionRoute, siteOfRequest } from '@mosetta/server-action/core';
-import { DiServerEndpoint, defineServerSide, ServerEndpoint } from '@mosetta/server-action/server';
+import { serverActionRoute } from '@mosetta/server-action/core';
+import type { ISiteOfCall } from '@mosetta/server-action/core';
+import { DiInject, DiServerEndpoint, defineServerSide, ServerEndpoint, SITE_TOKEN } from '@mosetta/server-action/server';
 import type { IServerEndpointCall } from '@mosetta/server-action/server';
 import { actionMcpTools, joinedMcpServers, moduleParts, paletteToolIdOf, serveMcp, signInFirst, siteActionTools, textResult } from '@mosetta/server-action/mcp';
 import type { IMcpServer, IOfferingModule } from '@mosetta/server-action/mcp';
@@ -42,14 +36,14 @@ The site's notes are its memory across conversations (read_notes, edit_notes): k
 
 /** the editor's content tools, by name — the rules above are theirs */
 const CONTENT_TOOL_NAMES = new Set([
-  'list_pages', 'read_page', 'read_node', 'list_blocks', 'describe_block', 'create_draft', 'edit_draft', 'save_draft', 'create_page', 'create_prefab',
+  'list_scopes', 'list_pages', 'read_page', 'read_node', 'list_blocks', 'describe_block', 'create_draft', 'edit_draft', 'save_draft', 'create_page', 'create_prefab',
   'publish_page', 'discard_draft', 'share_preview', 'media_upload_url', 'upload_media_from_url',
 ]);
 
 /** a JSON answer of this site's own, asked as the caller — null: refused, or not JSON */
-async function asked<T>(url: string, authorization: string | null, init: RequestInit = {}): Promise<T | null> {
+async function asked<T>(site: ISiteOfCall, path: string, init: RequestInit = {}): Promise<T | null> {
   try {
-    const res = await fetch(url, { ...init, headers: { accept: 'application/json', ...(authorization ? { authorization } : {}), ...init.headers } });
+    const res = await site.fetch(path, { ...init, headers: { accept: 'application/json', ...init.headers } });
     if (!res.ok) {
       await res.body?.cancel();
       return null;
@@ -66,19 +60,19 @@ async function asked<T>(url: string, authorization: string | null, init: Request
  * capability `services`) first, then the ones the site holds as code (its catalog says the parts
  * they play). None for a caller the site lets see neither.
  */
-async function toolPalettes(origin: string, authorization: string | null): Promise<{ brand: string; route: string }[]> {
-  const info = await asked<{ capabilities?: unknown; disabledDistributions?: unknown }>(`${origin}${PROJECT_INFO_PATH}`, null);
+async function toolPalettes(site: ISiteOfCall): Promise<{ brand: string; route: string }[]> {
+  const info = await asked<{ capabilities?: unknown; disabledDistributions?: unknown }>(site, PROJECT_INFO_PATH);
   const services = hostCapabilitiesOf(info?.capabilities).services;
   const disabled = Array.isArray(info?.disabledDistributions) ? info.disabledDistributions.filter((n): n is string => typeof n === 'string') : [];
   const [taken, listing] = await Promise.all([
-    services ? asked<{ services?: ITakenService[] }>(`${origin}${services}`, authorization) : null,
-    asked<{ modules?: IOfferingModule[] }>(`${origin}/api/server-action/`, authorization),
+    services ? asked<{ services?: ITakenService[] }>(site, services) : null,
+    asked<{ modules?: IOfferingModule[] }>(site, '/api/server-action/'),
   ]);
   const takenServices = Array.isArray(taken?.services) ? taken.services : [];
   // the catalog is the editor's own content module's to read
   const content = (listing?.modules ?? []).find(({ module, actions }) => moduleParts(module).name === 'content' && actions.some((action) => action.name === 'paletteRoles'));
   const catalog = content
-    ? await asked<{ ok?: boolean; palettes?: { palette: string; version: string; workbench: IRolePalette['workbench'] }[] }>(`${origin}${serverActionRoute(content.module, 'paletteRoles')}`, authorization, {
+    ? await asked<{ ok?: boolean; palettes?: { palette: string; version: string; workbench: IRolePalette['workbench'] }[] }>(site, serverActionRoute(content.module, 'paletteRoles'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: '{}',
@@ -92,16 +86,19 @@ async function toolPalettes(origin: string, authorization: string | null): Promi
  * The tools palettes serve of their own (each by its `tools` action), found out the first time they
  * are needed. `only` — the tools served, by id (`<palette>/<name>`).
  */
-function paletteTools(request: Request, only: readonly string[] | null): IMcpServer {
-  const origin = new URL(request.url).origin;
-  const authorization = siteOfRequest(request).authorization ?? request.headers.get('authorization');
+function paletteTools(site: ISiteOfCall, only: readonly string[] | null): IMcpServer {
+  const origin = site.origin;
+  const callback: typeof fetch = (input, init) => {
+    const request = new Request(input, init);
+    return site.fetch(request.url, { method: request.method, headers: request.headers, body: request.body, signal: request.signal });
+  };
   let found: Promise<IMcpServer> | null = null;
-  const server = (): Promise<IMcpServer> => (found ??= toolPalettes(origin, authorization)
+  const server = (): Promise<IMcpServer> => (found ??= toolPalettes(site)
     .catch(() => [])
     .then((palettes) => joinedMcpServers('palettes', palettes.map(({ brand, route }) => {
       const prefix = paletteToolIdOf(brand, '');
       const named = only ? new Set(only.flatMap((id) => (id.startsWith(prefix) ? [id.slice(prefix.length)] : []))) : null;
-      return actionMcpTools(`${origin}${route}`, { name: brand, authorization, only: named });
+      return actionMcpTools(`${origin}${route}`, { name: brand, fetch: callback, only: named });
     }))));
   return {
     name: 'palettes',
@@ -121,6 +118,10 @@ function paletteTools(request: Request, only: readonly string[] | null): IMcpSer
   settings: settingsSchema,
 })
 class McpEndpoint extends ServerEndpoint {
+  constructor(@DiInject(SITE_TOKEN) private readonly site: ISiteOfCall) {
+    super();
+  }
+
   authorize() {
     return true; // who may do what is each tool's own `authorize`; who must sign in, the address's setting
   }
@@ -130,8 +131,8 @@ class McpEndpoint extends ServerEndpoint {
     if (!caller && settings.signIn !== 'optional') return signInFirst(request);
     const only = settings.tools ?? null;
     const name = settings.title?.trim() || new URL(request.url).hostname;
-    const actions = siteActionTools(request, { name, only });
-    const palettes = paletteTools(request, only);
+    const actions = siteActionTools(this.site, { name, only });
+    const palettes = paletteTools(this.site, only);
     // the content tools' rules, where the editor's content tools are served and no palette serving
     // tools of its own tells them (the assistant's palette tells them all, these included)
     const rules: IMcpServer = {

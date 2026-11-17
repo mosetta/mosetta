@@ -8,6 +8,8 @@ import {
   IServerActionPayload,
   IServerEndpointCall,
   SECRETS_TOKEN,
+  SITE_TOKEN,
+  ISiteOfCall,
   ServerAction,
   ServerEndpoint,
 } from '@mosetta/server-action/server';
@@ -39,14 +41,23 @@ class PeekAction extends ServerAction<{ name: string }, { value: string | null }
 // A HANDLER: what an address of the site pointed at it answers — the request whole, a Response of its own.
 @DiServerEndpoint('echo', { description: 'Says back what it was sent', route: '/hooks/echo' })
 class EchoEndpoint extends ServerEndpoint {
+  constructor(@DiInject(SITE_TOKEN) private readonly site: ISiteOfCall) {
+    super();
+  }
+
   authorize() {
     return true; // a test fixture: anyone
   }
 
   async handle({ request, caller, endpoint }: IServerEndpointCall) {
     const body = request.method === 'POST' ? await request.text() : '';
-    // the site's own key, when a program came with one: a handler may call the site's actions with it
-    const keyed = /^Bearer msa_/.test(request.headers.get('authorization') ?? '');
+    // The callback is private; no transferable program credential reaches the handler.
+    let keyed = false;
+    if (caller && !request.headers.has('authorization')) {
+      const response = await this.site.fetch('/__mosetta__/project');
+      const project = await response.json() as { signedIn?: { id?: string } };
+      keyed = response.ok && project.signedIn?.id === caller.id;
+    }
     return new Response(JSON.stringify({ method: request.method, body, caller, endpoint, keyed }), {
       status: 201,
       headers: { 'content-type': 'application/json', 'x-echo': endpoint.handler },

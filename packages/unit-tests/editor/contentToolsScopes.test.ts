@@ -4,7 +4,7 @@ import { DiContainer } from '../../di/src/di';
 import { ContentRepository, CONTENT_REPOSITORY_TOKEN } from '../../content/src/repository';
 import { CONTENT_TRANSPORT_TOKEN } from '../../content/src/transport';
 import type { IContentTransport } from '../../content/src/transport';
-import { CALLER_TOKEN } from '../../server-action/src/core/core';
+import { CALLER_TOKEN, siteOfRequest } from '../../server-action/src/core/core';
 import type { ICaller, ISiteOfCall } from '../../server-action/src/core/core';
 import { __createSyntheticServerActionToken, DATABASE_TOKEN, REQUEST_TOKEN, SITE_TOKEN } from '../../server-action/src/server/server';
 import { ProjectAccess } from '../../server-action/src/access/access';
@@ -48,7 +48,7 @@ function actions(caller: ICaller, request: Request, site?: ISiteOfCall) {
   di.registerValueOfToken(REQUEST_TOKEN, request);
   di.registerValueOfToken(CALLER_TOKEN, caller);
   di.registerValueOfToken(DATABASE_TOKEN, {} as never);
-  if (site) di.registerValueOfToken(SITE_TOKEN, site);
+  di.registerValueOfToken(SITE_TOKEN, site ?? siteOfRequest(request));
   const action = (name: string) => di.getByToken(__createSyntheticServerActionToken<TArgs, TArgs>(name));
   const call = async (name: string, input: TArgs) => {
     const found = action(name);
@@ -89,7 +89,7 @@ describe('the embedded assistant\'s scope contract', () => {
     });
     const globalFetch = vi.fn(() => Promise.reject(new Error('use the private site port')));
     vi.stubGlobal('fetch', globalFetch);
-    const site: ISiteOfCall = { origin: 'https://site.test', authorization: null, code: null, fetch: reach };
+    const site: ISiteOfCall = { origin: 'https://site.test', code: null, fetch: reach };
     const caller: ICaller = { id: editor.id, may: allowances.map((one) => ({ projectId: project, ...one })) };
     const { action, call } = actions(caller, new Request('https://site.test/api/server-action/content/toolListScopes'), site);
     const list = await call('toolListScopes', {});
@@ -103,7 +103,7 @@ describe('the embedded assistant\'s scope contract', () => {
 
   it.each([null, '//elsewhere.example/scopes', 'https://elsewhere.example/scopes'])('does not guess a scope door when the host capability is unavailable (%s)', async (scopes) => {
     const reach = vi.fn(() => Promise.resolve(Response.json({ capabilities: { scopes } })));
-    const site: ISiteOfCall = { origin: 'https://site.test', authorization: null, code: null, fetch: reach };
+    const site: ISiteOfCall = { origin: 'https://site.test', code: null, fetch: reach };
     const { call } = actions({ id: 'author' }, new Request('https://site.test'), site);
     expect(await call('toolListScopes', {})).toMatchObject({ ok: false, code: 'SCOPES', message: 'This host does not provide resource scopes.' });
     expect(reach).toHaveBeenCalledTimes(1);
@@ -127,6 +127,35 @@ describe('the embedded assistant\'s scope contract', () => {
     expect(await call('toolCreatePrefab', { scopeId: 'blog', name: 'contact', children: [] })).toMatchObject({ ok: true, scopeId: 'blog' });
     expect((await content.meta('pages', 'about')).scopeId).toBe('blog');
     expect((await content.meta('prefabs', 'contact')).scopeId).toBe('blog');
+  });
+
+  it('uses the private site callback for preview and upload doors without copying request credentials', async () => {
+    const globalFetch = vi.fn(() => Promise.reject(new Error('host doors require the private callback')));
+    vi.stubGlobal('fetch', globalFetch);
+    const request = ProjectAccess.withContext(new Request('https://site.test/workbench', {
+      headers: { authorization: 'Bearer parent-stays-at-host', cookie: 'private-cookie=stays-at-host' },
+    }), { projectId: 'project', scopeIds: ['common', 'blog'] });
+    const caller: ICaller = { id: 'author', may: ['content.edit', 'content.read'].map((permission) => ({ projectId: 'project', permission, scopeId: 'blog' })) };
+    const reach = vi.fn(async (target: Request) => {
+      expect(target.headers.has('authorization')).toBe(false);
+      expect(target.headers.has('cookie')).toBe(false);
+      expect(target.method).toBe('POST');
+      const input = await target.json() as TArgs;
+      if (new URL(target.url).pathname === '/__mosetta__/preview/share') {
+        expect(input).toMatchObject({ previewToken: expect.stringMatching(/^about\.[A-Za-z0-9-]+$/), path: '/about', hours: 24 });
+        return Response.json({ url: 'https://site.test/about?previewGrant=host-created' });
+      }
+      expect(new URL(target.url).pathname).toBe('/__mosetta__/media/upload');
+      expect(input).toEqual({ scopeId: 'blog', name: 'cover.png', type: 'image/png', size: 5 });
+      return Response.json({ upload: { method: 'PUT', url: 'https://staging.test/object', headers: {} } });
+    });
+    const { call } = actions(caller, request, siteOfRequest(request, { fetch: reach }));
+    expect(await call('toolCreatePage', { scopeId: 'blog', name: 'about', route: '/about', root: ROOT }))
+      .toMatchObject({ ok: true, preview: 'https://site.test/about?previewGrant=host-created' });
+    expect(await call('toolMediaUploadUrl', { scopeId: 'blog', name: 'cover.png', type: 'image/png', size: 5 }))
+      .toMatchObject({ ok: true, upload: { url: 'https://staging.test/object' } });
+    expect(reach).toHaveBeenCalledTimes(2);
+    expect(globalFetch).not.toHaveBeenCalled();
   });
 
   it('filters lists by saved scope while retaining the caller\'s independent read permissions', async () => {

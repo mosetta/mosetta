@@ -1,0 +1,172 @@
+import { WorkerEntrypoint } from 'cloudflare:workers';
+import { AccessKeyRepository, AccessPassPolicy, AccessPassVerifier, CurrentIdentity, CurrentProjectAccess, IdentityDelegation,
+  IdentityError, IdentityService, IdentitySessionManager, MemoryIdentitySessions } from '../../identity/src/identity';
+import { SITE_PERMISSIONS } from '../../content/src/permissionCatalogue';
+import { IdentityReplies } from '../../cloudflare/src/identity/transport';
+import { identityConsumerOf } from '../../cloudflare/src/identity/consumer';
+import { serviceCallbackFetch, serviceInvocationFetch, serviceConsumerOf } from '../../cloudflare/src/identity/serviceHost';
+import { AccessPolicy } from '../../server-action/src/access/access';
+import { fullServerTileId, IDENTITY_HEADER, SITE_HEADER } from '../../server-action/src/core/core';
+import { CODE_GRANT } from '../../cloudflare/src/services';
+import { LineRunner } from '../../server/src/factory/lineRunner';
+import { SiteKnowledge } from '../../server/src/factory/siteKnowledge';
+import { StoreResolver } from '../../server/src/factory/shared';
+import { StoreConnectors } from '../../stores/src/stores';
+import { ISOLATE_ENTRY_MODULE, storesFromSingleOrigin } from '@mosetta/router/core';
+
+const ACTION_SOURCE = __ACTION_SOURCE__;
+const PRIVATE_KEY = __PRIVATE_JWK__;
+const SHOP = 'https://shop.test';
+const PUBLISHER = 'https://assistant.test';
+const API = 'https://api.test';
+const PROJECT = 'shop-project';
+const BRAND = 'service-probe';
+const VERSION = '1.0.0';
+const MODULE = fullServerTileId({ namespace: BRAND, name: 'bridgeProbe', version: VERSION });
+const TURN = '/api/server-action/' + MODULE + '/turn';
+const CONTENT = '_ns_mosetta-editor_t_server_n_content_v_0_0_84';
+const policy = new AccessPassPolicy({ issuer: 'https://root.test', audience: 'mosetta:native-service-proof' });
+const keys = new AccessKeyRepository({ keys: [PRIVATE_KEY] }, PRIVATE_KEY.kid);
+const sessions = new MemoryIdentitySessions();
+const manager = new IdentitySessionManager(policy, keys, sessions);
+const verifier = new AccessPassVerifier(policy, keys);
+const identity = new CurrentIdentity(sessions, sessions);
+const projectSource = { read: async (_person: string, projectId: string) => {
+  if (projectId !== PROJECT) throw new IdentityError('FORBIDDEN');
+  return { projectId, accessRevision: 1, scopeIds: ['common', 'blog'], may: [{ projectId, permission: '*', scopeId: '*' }], operations: SITE_PERMISSIONS,
+    checkedAtMs: Date.now(), expiresAtMs: Date.now() + 10_000 };
+} };
+const current = new CurrentProjectAccess(sessions, sessions, projectSource);
+const root = new IdentityService(keys, verifier, identity, current, manager,
+  { person: (id: string) => Promise.resolve({ id, via: 'https://oidc.test', login: id === 'alice' ? 'Иван 😀' : 'Bob' }) });
+const delegation = new IdentityDelegation(policy, keys, verifier, identity, current, projectSource, sessions);
+let active = true;
+let compositions = 0;
+let forwards = 0;
+let runner;
+const shop = { id: PROJECT, namespace: 'shop', subdomain: 'shop', status: 'active', mode: 'shared', storage: { bucket: null, prefix: 'shop/' }, createdAt: '2026-01-01T00:00:00Z' };
+const publisher = { ...shop, id: 'publisher-project', namespace: BRAND, subdomain: 'assistant' };
+const technicalGrant = ['mosetta-editor/content', CODE_GRANT];
+const held = { brand: BRAND, publisher: PUBLISHER, installation: 'installation_1', key: 'msi_technical-not-human', version: VERSION,
+  grant: technicalGrant, at: '2026-01-01T00:00:00Z', by: 'operator' };
+const installation = { id: held.installation, keyHash: 'not-a-human-credential', consumer: SHOP, brand: BRAND, version: VERSION,
+  grant: technicalGrant, person: null, status: 'active', createdAt: held.at };
+const connections = {
+  get: async (brand: string) => active && brand === BRAND ? { ...held, grant: [...technicalGrant] } : null,
+  list: async () => active ? [held] : [], put: async () => {}, remove: async () => false, decline: async () => {}, declined: async () => new Set(),
+};
+const installations = { byId: async (id: string) => id === installation.id ? installation : null,
+  list: async () => [installation], create: async () => {}, setStatus: async () => {} };
+
+export class FixtureIdentityAuthority extends WorkerEntrypoint {
+  publicKeys() { return Promise.resolve({ ok: true, value: root.jwks() }); }
+  current(token: string, projectId: string, fresh: boolean) { return IdentityReplies.capture(() => root.current(token, projectId, { fresh })); }
+  profile(token: string) { return IdentityReplies.capture(() => root.profile(token)); }
+  delegate(token: string, selection) { return IdentityReplies.capture(() => delegation.issue(token, selection)); }
+}
+
+function runtimeOf(env, ctx) {
+  return {
+    registry: { byId: async (id: string) => id === PROJECT ? shop : id === publisher.id ? publisher : null,
+      byNamespace: async (brand: string) => brand === 'shop' ? shop : brand === BRAND ? publisher : null,
+      palette: async (brand: string) => brand === 'shop' ? { brand, projectId: PROJECT, createdAt: held.at } : null },
+    apiOrigin: API,
+    project: async (origin: string) => origin === SHOP ? shop : origin === PUBLISHER ? publisher : null,
+    origin: (project) => project.id === PROJECT ? SHOP : PUBLISHER,
+    connections: () => connections,
+    installations: () => installations,
+    publisher: async (request: Request, _publisher, admit) => admit(request, async (admitted: Request, executionOverride) => {
+      if (!executionOverride) throw new Error('Missing trusted execution override');
+      const secondRequest = admitted.clone();
+      const input = await secondRequest.clone().json();
+      const execute = async (selected: Request) => {
+        const execution = await executionOverride(selected, { moduleId: MODULE, source: { store: 'provider-private', path: 'probe.server.js' }, endpoint: null });
+        if (execution instanceof Response) return execution;
+        runner ??= new LineRunner({ get(name, factory) { return env.LOADER.get(name, async () => { compositions += 1; return factory(); }); } },
+          'native-service-proof', fetch.bind(globalThis), null, new SiteKnowledge(0));
+        const instruction = { cacheId: 'sa:' + MODULE, modules: {}, sources: { [ISOLATE_ENTRY_MODULE]: ACTION_SOURCE },
+          data: { CALLER_OUTBOUND: 'forged static module binding' } };
+        const resolver = new StoreResolver(new StoreConnectors([]), storesFromSingleOrigin('https://unused.test/'), fetch.bind(globalThis));
+        return runner.runLine(instruction, execution.request, resolver, 'fixed', 'epoch', [], {
+          store() { throw new Error('This probe requests no raw store'); }, secrets: null, database: null, actions: [], actionsKey: null,
+          outbound: null, callerOutbound: execution.callerOutbound,
+        });
+      };
+      const first = await execute(admitted);
+      if (input.mode !== 'normal' || !first.ok) return first;
+      const initial = await first.json();
+      const second = await execute(secondRequest);
+      const response = new Response(second.body, second);
+      response.headers.set('x-first-module-calls', String(initial.calls));
+      response.headers.set('x-first-child-id', initial.caller.tokenId);
+      return response;
+    }),
+    forward: async (request: Request) => {
+      forwards += 1;
+      const token = /^Bearer (\S+)$/.exec(request.headers.get('authorization') ?? '')?.[1];
+      if (!token) throw new IdentityError('INVALID_PASS');
+      const proof = await verifier.verify(token);
+      const access = await root.current(token, PROJECT, { fresh: true });
+      if (proof.kind !== 'delegated') throw new IdentityError('FORBIDDEN');
+      const url = new URL(request.url);
+      const isApi = url.origin === API;
+      const revoke = url.pathname.endsWith('/revokeConnection');
+      const operation = isApi ? 'code.edit' : revoke ? 'content.edit' : 'content.read';
+      const targetScope = isApi ? '*' : proof.personId === 'alice' ? 'common' : 'blog';
+      if (!new AccessPolicy(PROJECT, access.scopeIds).can(access, operation, targetScope)) throw new IdentityError('FORBIDDEN');
+      const body = request.method === 'POST' ? await request.json() : null;
+      if (revoke) active = false;
+      return Response.json({ personId: proof.personId, kind: proof.kind, tokenId: proof.tokenId, parentTokenId: proof.parentTokenId,
+        through: proof.via, may: access.may, projectId: access.projectId, body,
+        receivedBearer: true, receivedCookie: request.headers.has('cookie'), receivedIdentityHeader: request.headers.has(IDENTITY_HEADER),
+        receivedSiteHeader: request.headers.has(SITE_HEADER), clientAddress: request.headers.get('cf-connecting-ip') });
+    },
+  };
+}
+
+// Exported stubs expose fetch only; runtime construction stays outside the RPC method surface.
+export class ServiceInvocation extends WorkerEntrypoint {
+  fetch(request: Request) {
+    return serviceInvocationFetch(request, this.env, this.ctx, this.ctx.props, runtimeOf(this.env, this.ctx));
+  }
+}
+export class ServiceCallback extends WorkerEntrypoint {
+  fetch(request: Request) {
+    return serviceCallbackFetch(request, this.env, this.ctx, this.ctx.props, runtimeOf(this.env, this.ctx));
+  }
+}
+
+export default {
+  async fetch(request: Request, env, ctx) {
+    const url = new URL(request.url);
+    if (url.pathname === '/__mosetta_ping__') return new Response(null, { status: 204 });
+    if (url.pathname === '/reset') { active = true; return Response.json({ ready: true }); }
+    if (url.pathname === '/seed') {
+      const alice = await manager.open({ personId: 'alice', kind: 'program', label: 'Native Alice', grant: { id: crypto.randomUUID(), ceiling: [
+        { projectId: PROJECT, permission: 'assistant.use', scopeId: 'common' }, { projectId: PROJECT, permission: 'content.read', scopeId: 'common' },
+        { projectId: PROJECT, permission: 'content.edit', scopeId: 'common' }, { projectId: PROJECT, permission: 'code.edit', scopeId: '*' },
+      ] } });
+      const bob = await manager.open({ personId: 'bob', kind: 'program', label: 'Native Bob', grant: { id: crypto.randomUUID(), ceiling: [
+        { projectId: PROJECT, permission: 'assistant.use', scopeId: 'blog' }, { projectId: PROJECT, permission: 'content.read', scopeId: 'blog' },
+      ] } });
+      return Response.json({ alice: { token: alice.accessToken, tokenId: (await verifier.verify(alice.accessToken)).tokenId },
+        bob: { token: bob.accessToken, tokenId: (await verifier.verify(bob.accessToken)).tokenId } });
+    }
+    try {
+      if (url.pathname !== '/run') return new Response(null, { status: 404 });
+      const payload = await request.clone().json();
+      const incoming = new Request(SHOP + TURN, { method: 'POST', headers: request.headers, body: JSON.stringify(payload) });
+      const selected = identityConsumerOf(env);
+      const invocation = serviceConsumerOf({ delegate: (selection) => selected.delegate(request, selection) }, ctx, SHOP, PROJECT, connections, '2001:db8::7');
+      if (!invocation) return Response.json({ error: 'native bridge unavailable' }, { status: 501 });
+      const answer = await invocation.invoke(incoming, { brand: BRAND, installation: held.installation, publisher: PUBLISHER, block: null });
+      const response = new Response(answer.body, answer);
+      response.headers.set('x-compositions', String(compositions));
+      response.headers.set('x-forwards', String(forwards));
+      return response;
+    } catch (error) {
+      const failure = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
+      return Response.json({ error: { code: failure.code, message: failure.message } }, { status: failure.status });
+    }
+  },
+};

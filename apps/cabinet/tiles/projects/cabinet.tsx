@@ -183,6 +183,26 @@ export function useAccount(): { load: TLoad; auth: string | null | undefined } {
 }
 
 export function TopBar({ account, auth }: { account: IAccount | null; auth: string | null | undefined }) {
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+  const signOutHere = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      const reply = await fetch('/__mosetta__/identity/logout', { method: 'POST', credentials: 'same-origin', redirect: 'follow' });
+      const landed = new URL(reply.url);
+      if (!reply.ok || landed.origin !== window.location.origin || landed.pathname !== '/__mosetta__/identity/signed-out') {
+        throw new Error('Sign out did not finish. Please try again.');
+      }
+      hintSignedIn(null);
+      window.location.assign(landed.toString());
+    } catch {
+      setSignOutError('Sign out did not finish. Please try again.');
+    } finally {
+      setSigningOut(false);
+    }
+  };
   return (
     <header className="cab-bar">
       <a className="cab-brand"
@@ -200,9 +220,11 @@ export function TopBar({ account, auth }: { account: IAccount | null; auth: stri
           <Link className="cab-who__out"
                 data-test-id="cab-tokens-link"
                 href={TOKENS_PAGE}>Access tokens</Link>
-          <a className="cab-who__out"
-             href={`${auth}/logout?return=${encodeURIComponent(`${window.location.origin}/`)}`}
-             onClick={() => hintSignedIn(null)}>Sign out</a>
+          <button type="button"
+                  className="cab-who__out"
+                  disabled={signingOut}
+                  onClick={() => void signOutHere()}>Sign out</button>
+          {signOutError ? <span role="alert">{signOutError}</span> : null}
         </div>
       )}
     </header>
