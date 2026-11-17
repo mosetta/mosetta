@@ -246,6 +246,77 @@ describe('the factory gate', () => {
     expect((await bad.json()).error.code).toBe('BAD_SERVER_ACTION_ROUTE');
   });
 
+  it('resolves private execution only after matching an action or custom handler, never for public rendering', async () => {
+    const seen = [];
+    const gate = new FactoryGate(fakeLoader(), origin);
+    const roots = state.roots;
+    state.roots = { ...ROOTS, pages: { ...ROOTS.pages,
+      hook: { refs: [], endpoint: { pattern: '/private-hook', kind: 'handler', module: ACTION, handler: 'incoming' } },
+    } };
+    const execute = (request, target) => {
+      seen.push({ target, url: request.url });
+      return Promise.resolve(new Response('blocked before execution', { status: 403 }));
+    };
+    const invoke = (path, init) => gate.fetch(new Request(`http://render:3000${path}`, init),
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, execute);
+    try {
+      expect((await invoke('/public', { headers: { authorization: 'malformed' } })).status).toBe(200);
+      expect(seen).toEqual([]);
+      expect((await invoke(`/api/server-action/${ACTION}/save`, { method: 'POST' })).status).toBe(403);
+      expect(seen[0].target).toMatchObject({ moduleId: ACTION, endpoint: null });
+      expect(seen[0].target.source).toBeTruthy();
+      expect((await invoke('/private-hook')).status).toBe(403);
+      expect(seen[1].target).toMatchObject({ moduleId: ACTION, endpoint: { address: 'hook', handler: 'incoming' } });
+      expect(seen).toHaveLength(2);
+    } finally {
+      state.roots = roots;
+    }
+  });
+
+  it('uses late request grants while preserving the action body and avoids starting a refused isolate', async () => {
+    const seen = fakeLoader();
+    const gate = new FactoryGate(seen, origin);
+    const asked = () => new Request(`http://render:3000/api/server-action/${ACTION}/save`, { method: 'POST', body: 'intact-body' });
+    const refused = await gate.fetch(asked(), undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      () => Promise.resolve(new Response(null, { status: 403 })));
+    expect(refused.status).toBe(403);
+    expect(seen.log).toEqual([]);
+    let grantCalls = 0;
+    const response = await gate.fetch(asked(), undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      (request) => Promise.resolve({ request, store: (_grant, inward, view) => {
+        grantCalls += 1;
+        expect(inward.bodyUsed).toBe(false);
+        expect(view).toBe('action');
+        return { get: () => Promise.resolve(new Response(null, { status: 404 })),
+          put: () => Promise.resolve(new Response(null, { status: 409 })) };
+      } }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ intent: 'read-write', write: 'status 409', read: 404, body: 'intact-body' });
+    expect(grantCalls).toBeGreaterThan(0);
+  });
+
+  it('replaces the private callback capability for the same caller and warm action code', async () => {
+    const seen = fakeLoader();
+    const gate = new FactoryGate(seen, origin);
+    const probe = state.probe;
+    state.probe = `let calls = 0; export default { async fetch(request, env) {
+      calls += 1;
+      return Response.json({ calls, callback: await (await env.CALLER_OUTBOUND.fetch(new Request('https://site.test/tools'))).json() });
+    } };`;
+    try {
+      for (const [index, marker] of ['first', 'second'].entries()) {
+        const response = await gate.fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, {
+          method: 'POST', headers: { 'x-mosetta-identity': JSON.stringify({ id: 'alice', kind: 'program', may: [] }) },
+        }), undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+        (request) => Promise.resolve({ request, callerOutbound: { fetch: () => Promise.resolve(Response.json({ marker })) } }));
+        expect(await response.json()).toEqual({ calls: index + 1, callback: { marker } });
+      }
+      expect(seen.log).toHaveLength(1);
+    } finally {
+      state.probe = probe;
+    }
+  });
+
   it('what the host grants actions only reaches an action — found by name, writing with its condition', async () => {
     const grant = { name: 'platform:public-code', store: 'public-code', intent: 'read-write', connector: { transport: 's3', endpoint: origin, bucket: 'grants', prefix: 'platform/' } };
     const granted = new FactoryGate(fakeLoader(), origin, undefined, null, null, '', 0, [grant]);

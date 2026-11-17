@@ -4,6 +4,8 @@ import type { IOperationDefinition, IProjectAllowance } from './policy';
 /** The authoritative role expansion and catalogue, preserving the original source deadline. */
 export interface IProjectAuthorizationSnapshot {
   readonly projectId: string;
+  /** Revision of the primary role snapshot, unchanged across transports and caches. */
+  readonly accessRevision: number;
   readonly scopeIds: readonly string[];
   readonly may: readonly IProjectAllowance[];
   readonly operations: readonly IOperationDefinition[];
@@ -26,6 +28,8 @@ export interface ICurrentProjectAccess {
   readonly kind: TAccessKind;
   readonly grantId?: string;
   readonly projectId: string;
+  /** Revision of the primary role snapshot, unchanged across transports and caches. */
+  readonly accessRevision: number;
   readonly scopeIds: readonly string[];
   readonly may: readonly IProjectAllowance[];
   readonly checkedAtMs: number;

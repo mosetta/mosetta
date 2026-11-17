@@ -30,7 +30,7 @@ describe('one request identity and effective program access', () => {
     const current = new CurrentProjectAccess(sessions, sessions, { read: (_personId, projectId) => {
       projectReads += 1;
       if (!available) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      return Promise.resolve({ projectId, scopeIds: ['common', 'blog'], may: permissions,
+      return Promise.resolve({ projectId, accessRevision: 1, scopeIds: ['common', 'blog'], may: permissions,
         operations: [{ name: 'content.read', target: 'resource' }], checkedAtMs: now(), expiresAtMs: now() + 10_000 });
     } }, now);
     const verifier = new AccessPassVerifier(policy, keys, seconds);
@@ -159,6 +159,46 @@ describe('one request identity and effective program access', () => {
     await expect(f.access.caller(asked, 'project', { fresh: true })).rejects.toMatchObject({ status: 503 });
     f.advance(1);
     await expect(f.access.caller(asked, 'project')).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('forwards the frozen pass inside a trusted transport without promoting a program to its owner', async () => {
+    const f = await fixture();
+    const asked = request(f.program.accessToken, true);
+    const original = await f.access.caller(asked, 'project');
+    asked.headers.set('authorization', 'Bearer ' + f.human.accessToken);
+    const target = new Request('https://api.test/action', {
+      method: 'POST', body: 'payload', headers: { authorization: 'Bearer ' + f.human.accessToken, cookie: 'browser=owner' },
+    });
+    const response = await f.access.forward(asked, target, async (forwarded) => {
+      expect(forwarded.redirect).toBe('manual');
+      expect(forwarded.headers.has('cookie')).toBe(false);
+      expect(await forwarded.text()).toBe('payload');
+      const caller = await f.access.caller(forwarded, 'project');
+      expect(caller?.proof).toEqual(original?.proof);
+      expect(caller?.current.may).toEqual([{ projectId: 'project', permission: 'content.read', scopeId: 'blog' }]);
+      return new Response(JSON.stringify({ kind: caller?.proof.kind }), { status: 202 });
+    });
+    expect(response.status).toBe(202);
+    expect(await response.json()).toEqual({ kind: 'program' });
+    expect(f.browserReads()).toBe(0);
+  });
+
+  it('strips target credentials for an anonymous proxy and rejects a malformed selected credential before sending', async () => {
+    const f = await fixture();
+    const target = () => new Request('https://api.test/', { headers: { authorization: 'Bearer owner', cookie: 'browser=owner' } });
+    await f.access.forward(request(), target(), (forwarded) => {
+      expect(forwarded.headers.has('authorization')).toBe(false);
+      expect(forwarded.headers.has('cookie')).toBe(false);
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    const malformed = new Request('https://site.test/', { headers: { authorization: 'Basic bad', cookie: 'browser=owner' } });
+    let sent = false;
+    await expect(f.access.forward(malformed, target(), () => {
+      sent = true;
+      return Promise.resolve(new Response());
+    })).rejects.toMatchObject({ status: 401 });
+    expect(sent).toBe(false);
+    expect(f.browserReads()).toBe(1);
   });
 
   it('retains a trusted delegated chain without turning a human parent into interactive access', async () => {

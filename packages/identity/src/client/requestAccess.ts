@@ -69,6 +69,16 @@ export class IdentityRequestAccess {
     return identity;
   }
 
+  /** Trusted destination-bound host transport only. The selected pass never becomes a return value. */
+  async forward(request: Request, target: Request, send: (request: Request) => Promise<Response>): Promise<Response> {
+    const token = await this.credential(request);
+    const headers = new Headers(target.headers);
+    headers.delete('authorization');
+    headers.delete('cookie');
+    if (token !== null) headers.set('authorization', `Bearer ${token}`);
+    return send(new Request(target, { headers, redirect: 'manual' }));
+  }
+
   /** Trusted host only: the caller and its parent ceiling come from the actual selected credential. */
   async delegate(request: Request, selection: IIdentityDelegationRequest): Promise<IIdentityDelegatedAccess> {
     if (!this.delegation) throw new IdentityError('INVALID_CONFIG');

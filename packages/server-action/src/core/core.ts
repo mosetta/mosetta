@@ -642,3 +642,5 @@ export const SERVER_ACTION_EXECUTOR_TOKEN = new SingleDiToken<ServerActionExecut
 export function serverActionRoute(fullId: string, actionName: string): string {
   return `/${['api', 'server-action', fullId, actionName].join('/')}`;
 }
+export { CALLER_OUTBOUND_BINDING } from './callerFetch';
+export type { ICallerFetch } from './callerFetch';

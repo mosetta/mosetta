@@ -9,7 +9,7 @@ import { artifactPath, closureHash } from '../router/closure';
 // the header a host names a project's disconnected distributions in (ADR-0059) — read per request
 export { DISABLED_DISTRIBUTIONS_HEADER } from '../siteComposition';
 import { parseTar } from '@mosetta/tar';
-import { IDENTITY_HEADER } from '@mosetta/server-action/core';
+import { IDENTITY_HEADER, CALLER_OUTBOUND_BINDING } from '@mosetta/server-action/core';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { ILineInstruction, IArtifactRef } from '@mosetta/router/core';
 import type { IResponseCache, IWorkerLoader, TWorkerModule } from '../types';
@@ -310,6 +310,7 @@ export class LineRunner {
         ...grantedEnv(iso, registry, (grant) => grants.store(grant, request, view), grants.actions),
         ...secretsEnv(iso, grants.secrets),
         ...databaseEnv(iso, grants.database),
+        [CALLER_OUTBOUND_BINDING]: view === 'action' ? grants.callerOutbound : null,
       };
       const run = () => isolate.getEntrypoint(undefined, { props: { bindings } }).fetch(request);
       return await (timing ? timing.measure('render', run) : run());

@@ -27,7 +27,7 @@ describe('private delegation from actual credentials', () => {
     const source: IProjectAuthorizationSource = { read: (_id, projectId, fresh) => {
       reads.push(fresh);
       if (!available) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      return Promise.resolve({ projectId, scopeIds, operations, may: [{ projectId, permission: '*', scopeId: '*' }], checkedAtMs: time, expiresAtMs: time + 10_000 });
+      return Promise.resolve({ projectId, accessRevision: 1, scopeIds, operations, may: [{ projectId, permission: '*', scopeId: '*' }], checkedAtMs: time, expiresAtMs: time + 10_000 });
     } };
     const verifier = new AccessPassVerifier(policy, keys, seconds);
     const identity = new CurrentIdentity(sessions, sessions, () => time);

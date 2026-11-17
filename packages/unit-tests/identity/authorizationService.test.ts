@@ -35,7 +35,7 @@ describe('authorization consent from actual interactive credentials', () => {
     let proposals = 0;
     const current = new CurrentProjectAccess(sessions, sessions, { read: (_personId, projectId, bypass) => {
       fresh.push(bypass);
-      return Promise.resolve({ projectId, scopeIds: ['common', 'blog'], may: [...may],
+      return Promise.resolve({ projectId, accessRevision: 1, scopeIds: ['common', 'blog'], may: [...may],
         operations: [{ name: 'content.read', target: 'resource' }], checkedAtMs: 1_000_000, expiresAtMs: 1_010_000 });
     } }, () => 1_000_000);
     const service = new IdentityAuthorizationService(verifier, new CurrentIdentity(sessions, sessions, () => 1_000_000), requests,

@@ -1,4 +1,5 @@
 import { IdentityError } from '../errors/identityError';
+import { ProjectAccessRevisions } from '../authorization/accessRevision';
 import type { ICurrentProjectAccess } from '../authorization/currentModel';
 import type { IIdentityPerson } from '../server/identityService';
 import type { IIdentityTransport } from './identityClient';
@@ -38,7 +39,9 @@ export class IdentityHttpTransport implements IIdentityTransport {
   }
 
   async current(token: string, projectId: string, options: { readonly fresh: boolean }): Promise<ICurrentProjectAccess> {
-    return await this.request('/capabilities', token, { projectId, fresh: options.fresh }) as ICurrentProjectAccess;
+    const current = await this.request('/capabilities', token, { projectId, fresh: options.fresh }) as ICurrentProjectAccess;
+    ProjectAccessRevisions.require(current?.accessRevision);
+    return current;
   }
 
   async profile(token: string): Promise<IIdentityPerson> {

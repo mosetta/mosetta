@@ -1,4 +1,5 @@
 import { IdentityError } from '../errors/identityError';
+import { ProjectAccessRevisions } from './accessRevision';
 import { ProjectAllowances } from './policy';
 import type { IProjectAllowance } from './policy';
 import type { IAccessProof } from '../access/model';
@@ -19,7 +20,7 @@ export class CurrentProjectAccessCache implements ICurrentProjectAccessReader {
 
   private static copy(value: ICurrentProjectAccess): ICurrentProjectAccess {
     return { cacheable: value.cacheable, personId: value.personId, sessionId: value.sessionId, tokenId: value.tokenId, audience: value.audience,
-      kind: value.kind, ...(value.grantId ? { grantId: value.grantId } : {}), projectId: value.projectId,
+      kind: value.kind, ...(value.grantId ? { grantId: value.grantId } : {}), projectId: value.projectId, accessRevision: value.accessRevision,
       scopeIds: [...value.scopeIds], may: value.may.map((one) => ({ ...one })), checkedAtMs: value.checkedAtMs, expiresAtMs: value.expiresAtMs };
   }
 
@@ -39,6 +40,7 @@ export class CurrentProjectAccessCache implements ICurrentProjectAccessReader {
     this.kept.delete(key);
     let value = await source.read(proof, projectId, { fresh });
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    ProjectAccessRevisions.require(value.accessRevision);
     if (!fresh && value.cacheable && Math.min(value.expiresAtMs, value.checkedAtMs + this.ttlMs) <= this.now()) {
       // A shorter local TTL also bypasses an older upstream cache, rather than restarting it.
       value = await source.read(proof, projectId, { fresh: true });
@@ -52,6 +54,7 @@ export class CurrentProjectAccessCache implements ICurrentProjectAccessReader {
       || new Set(value.scopeIds).size !== value.scopeIds.length || !Array.isArray(value.may)
       || ProjectAllowances.of({ may: value.may }).length !== value.may.length
       || value.may.some((one: IProjectAllowance) => one.projectId !== projectId || one.scopeId !== '*' && !value.scopeIds.includes(one.scopeId))) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    ProjectAccessRevisions.require(value.accessRevision);
     if (proof.expiresAt * 1000 <= this.now()) throw new IdentityError('INVALID_PASS');
     const result = CurrentProjectAccessCache.copy({ ...value, cacheable: value.cacheable && this.ttlMs > 0,
       expiresAtMs: Math.min(value.expiresAtMs, value.checkedAtMs + this.ttlMs, proof.expiresAt * 1000) });

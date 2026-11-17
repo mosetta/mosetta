@@ -1,3 +1,4 @@
+import type { ICallerFetch } from '@mosetta/server-action/core';
 // What the factory gate's parts share: the constants, the headers it speaks, small helpers and the
 // store resolver. Moved out of FactoryGate.ts as it is — the parts of the gate import it.
 import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
@@ -350,6 +351,8 @@ export interface IGrants {
   readonly actionsKey: string | null;
   /** a server action's way out (a Fetcher): its own site back through the host, the rest to the network */
   readonly outbound: unknown;
+  /** Private caller authority is fresh for every invocation, unlike the static network route. */
+  readonly callerOutbound: ICallerFetch | null;
 }
 
 export const SERVER_MODULE_ID_RE = /^_ns_(.+?)_t_server_n_([A-Za-z0-9]+)_v_[A-Za-z0-9_]+$/;

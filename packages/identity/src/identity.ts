@@ -23,6 +23,7 @@ export { CurrentProjectAccess } from './authorization/currentAccess';
 export { CurrentIdentity } from './authorization/currentIdentity';
 export type { ICurrentIdentity } from './authorization/currentIdentity';
 export { CurrentProjectAccessCache } from './authorization/currentCache';
+export { ProjectAccessRevisions } from './authorization/accessRevision';
 export type { ICurrentProjectAccess, ICurrentProjectAccessReader, IProjectAuthorizationSnapshot, IProjectAuthorizationSource } from './authorization/currentModel';
 export { IdentityService } from './server/identityService';
 export { IdentityHttpHandler } from './server/identityHttp';

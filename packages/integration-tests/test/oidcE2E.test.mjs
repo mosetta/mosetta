@@ -99,7 +99,7 @@ const manager = new IdentitySessionManager(policy, keys, sessions);
 const verifier = new AccessPassVerifier(policy, new AccessKeyRepository(keys.jwks()));
 const projects = {
   async read(personId, projectId) {
-    return { projectId, scopeIds: ['common'], operations: [{ name: 'content.read', target: 'resource' }],
+    return { projectId, accessRevision: 1, scopeIds: ['common'], operations: [{ name: 'content.read', target: 'resource' }],
       may: personId === 'mosetta-person' ? [{ projectId, permission: 'content.read', scopeId: 'common' }] : [],
       checkedAtMs: Date.now(), expiresAtMs: Number.MAX_SAFE_INTEGER };
   },

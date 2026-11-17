@@ -21,7 +21,7 @@ async function fixture(directory?: IIdentityDirectory) {
   const tokens = await manager.open({ personId: 'alice', kind: 'session', label: 'Browser' });
   const capabilities = new CurrentProjectAccessCache(new CurrentProjectAccess(store, store, { read: (_personId, projectId) => {
     lookups += 1;
-    return Promise.resolve({ projectId, scopeIds: ['common'], may: [{ projectId, permission: 'content.read', scopeId: 'common' }],
+    return Promise.resolve({ projectId, accessRevision: 1, scopeIds: ['common'], may: [{ projectId, permission: 'content.read', scopeId: 'common' }],
       operations: [{ name: 'content.read', target: 'resource' }], checkedAtMs: clock(), expiresAtMs: clock() + 10_000 });
   } }, clock), clock);
   const verifier = new AccessPassVerifier(policy, new AccessKeyRepository(keys.jwks()), () => start);
@@ -46,7 +46,7 @@ describe('identity service HTTP and trusted server transport', () => {
     const response = await f.http.handle(query(f.tokens.accessToken));
     expect(response?.status).toBe(200);
     expect(response?.headers.get('cache-control')).toBe('no-store');
-    expect(await response!.json()).toMatchObject({ personId: 'alice', projectId: 'project', may: [{ projectId: 'project', permission: 'content.read', scopeId: 'common' }] });
+    expect(await response!.json()).toMatchObject({ personId: 'alice', projectId: 'project', accessRevision: 1, may: [{ projectId: 'project', permission: 'content.read', scopeId: 'common' }] });
     expect(f.lookups()).toBe(1);
   });
 
@@ -177,5 +177,22 @@ describe('identity client over the verified HTTP service', () => {
     const other = new IdentityClient(new AccessPassVerifier(f.policy, new AccessKeyRepository(f.keys.jwks()), () => start),
       new IdentityHttpTransport('https://identity.test', () => Promise.resolve(Response.json({ id: 'bob', login: 'Bob', via: 'https://upstream.test' }))));
     await expect(other.profile(f.tokens.accessToken)).rejects.toMatchObject({ status: 503 });
+  });
+});
+
+
+describe('HTTP access revision boundary', () => {
+  it.each([0, 18, Number.MAX_SAFE_INTEGER])('preserves revision %s and the source deadline directly over HTTP', async (accessRevision) => {
+    const f = await fixture();
+    const valid = { ...await f.service.current(f.tokens.accessToken, 'project'), accessRevision };
+    const transport = new IdentityHttpTransport('https://identity.test', () => Promise.resolve(Response.json(valid)));
+    expect(await transport.current(f.tokens.accessToken, 'project', { fresh: false })).toEqual(valid);
+  });
+
+  it.each([undefined, null, -1, 0.5, '1', Number.MAX_SAFE_INTEGER + 1])('refuses missing or malformed HTTP revision %s without coercion', async (accessRevision) => {
+    const f = await fixture();
+    const valid = await f.service.current(f.tokens.accessToken, 'project');
+    const transport = new IdentityHttpTransport('https://identity.test', () => Promise.resolve(Response.json({ ...valid, accessRevision })));
+    await expect(transport.current(f.tokens.accessToken, 'project', { fresh: false })).rejects.toMatchObject({ status: 503 });
   });
 });

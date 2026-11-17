@@ -52,6 +52,9 @@ verified access proof. `CurrentProjectAccessCache` preserves the original source
 deadline across layers, bounds storage and fails after expiry when the authority
 is unavailable. TTL zero forces a fresh source calculation and marks the decision
 as uncacheable, including for downstream callers.
+Each decision carries the primary role snapshot's `accessRevision` unchanged. Transports reject
+missing or malformed revisions. This field is a concurrency witness, not standalone authority;
+protected mutations still need an atomic check against primary state.
 
 `IdentityService` verifies the actual bearer before returning capabilities or a
 profile. `CurrentIdentity` checks session and grant status without requiring a
@@ -88,6 +91,9 @@ retain the verified credential kind and effective capabilities. `interactive` ad
 sessions only, independently of project content permissions. Raw credentials stay on the server.
 Create this consumer for one inbound event: the first selected credential stays fixed for that
 request, while repeated capability reads still respect the authority's original deadline.
+Its `forward` method keeps the selected pass inside a trusted host transport and strips target
+credentials before sending. The host must restrict the destination; this method is not an
+application callback or a way to authorize an arbitrary URL.
 
 `IdentityCallerProfiles` caches display fields only until the matching capability decision expires.
 It retains no transport or pending RPC promise; explicit fresh reads and uncacheable decisions

@@ -1,15 +1,17 @@
+import type { TRequestExecution } from './factory/requestExecution';
+export type { TRequestExecution, IRequestExecution, IExecutionTarget } from './factory/requestExecution';
 // THE FACTORY GATE (ADR-0053, ADR-0071): decides where a request goes — an action line, a preview
 // line or the site line — looks in the mosaic cache, merges the tile host descriptors of the site
 // into one factory tile descriptor, and lays the lines from the tiles they need. It never decides
 // which page an address names: the site line does. (Wire names stay: `PROVIDERS`, `modules.json`,
 // the `site:`/`sa:` line names, the Server-Timing labels.)
-import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER, storesFromSingleOrigin } from '@mosetta/router/core';
+import { ISOLATE_ENTRY_MODULE, CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER, storesFromSingleOrigin } from '@mosetta/router/core';
 import { ACTION_ROUTE_PREFIX, actionLineInstruction, CACHE_KEY_PARAM, pageCallerWord, defaultRootRendererOf, disabledDistributionsOf, normalizedSiteUrl, manifestAtLatestTools, siteLineInstruction, siteLineSet } from './siteComposition';
 
 // the header a host names a project's disconnected distributions in (ADR-0059) — read per request
 export { DISABLED_DISTRIBUTIONS_HEADER } from './siteComposition';
 import type { IBlueprintManifest } from '@mosetta/content/roots';
-import { BLOCK_GIVEN_HEADER, BLOCK_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, encodeBlock, encodeEndpoint, ENDPOINT_HEADER, IDENTITY_HEADER, parseBlock, serverActionRoute, SERVICE_CALL_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
+import { BLOCK_GIVEN_HEADER, BLOCK_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, encodeBlock, encodeEndpoint, ENDPOINT_HEADER, IDENTITY_HEADER, parseBlock, serverActionRoute, SERVICE_CALL_HEADER, SITE_HEADER, parseEndpoint } from '@mosetta/server-action/core';
 import type { IBlock } from '@mosetta/server-action/core';
 import { actionCallOf, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf, servicesOffered } from './siteEndpoints';
 import { BlockReader, blockFitsModule } from './blockReader';
@@ -171,7 +173,7 @@ export class FactoryGate {
    * `database` — the host's grant of the project's own database to a server action's isolate (an
    * RPC stub fixed to the project). Without it an action has none: asking fails, saying so.
    */
-  async fetch(request: Request, _env?: IRenderEnv, grant?: TRequestStoreGrant, waitUntil?: (work: Promise<unknown>) => void, secrets?: TSecretsGrant, actionGrants?: readonly IStoreConnector[], outbound?: unknown, database?: TDatabaseGrant): Promise<Response> {
+  async fetch(request: Request, _env?: IRenderEnv, grant?: TRequestStoreGrant, waitUntil?: (work: Promise<unknown>) => void, secrets?: TSecretsGrant, actionGrants?: readonly IStoreConnector[], outbound?: unknown, database?: TDatabaseGrant, execution?: TRequestExecution): Promise<Response> {
     const timing = new ServerTiming();
     const grants: IGrants = {
       store: grant ?? ((g, asked, view) => createStoreCapability(storeGrantFor(g, asked, view), this.fetchImpl)),
@@ -180,8 +182,9 @@ export class FactoryGate {
       actions: actionGrants ?? this.actionGrants,
       actionsKey: actionGrants ? actionGrants.map((g) => g.name).sort().join(',') : null,
       outbound: outbound ?? null,
+      callerOutbound: null,
     };
-    const answer = outward(await this.serve(request, grants, timing, waitUntil ?? ((work) => void work)));
+    const answer = outward(await this.serve(request, grants, timing, waitUntil ?? ((work) => void work), execution));
     // no answer may be kept by a browser longer than the bound — whatever the isolate said
     const bounded = withBoundedBrowserCaching(answer);
     if (bounded !== answer) {
@@ -203,7 +206,7 @@ export class FactoryGate {
    *                    next visitor;
    *   (4. outward    — what leaves, in `fetch`: the platform's cookie never, browser caching bounded.)
    */
-  private async serve(request: Request, grants: IGrants, timing: ServerTiming, waitUntil: (work: Promise<unknown>) => void): Promise<Response> {
+  private async serve(request: Request, grants: IGrants, timing: ServerTiming, waitUntil: (work: Promise<unknown>) => void, execution?: TRequestExecution): Promise<Response> {
     // socket readiness — answered by the runner itself (the code may not even be fetchable yet)
     if (new URL(request.url).pathname === '/__mosetta_ping__') return new Response(null, { status: 204 });
     const site = await this.siteAsked(request, timing);
@@ -223,6 +226,20 @@ export class FactoryGate {
     }
     const line = await this.lineFor(asked, site, grants, timing);
     if (line instanceof Response) return line;
+    if (execution && line.iso.cacheId.startsWith('sa:')) {
+      const source = line.iso.modules[ISOLATE_ENTRY_MODULE];
+      if (!source) return text(502, 'mosetta factory gate: action source is missing');
+      const context = await execution(asked, { moduleId: line.iso.cacheId.slice(3), source,
+        endpoint: parseEndpoint(line.endpointWord) });
+      if (context instanceof Response) return context;
+      return this.answer(context.request, site, line, {
+        ...grants,
+        store: context.store ?? grants.store,
+        secrets: context.secrets === undefined ? grants.secrets : context.secrets,
+        database: context.database === undefined ? grants.database : context.database,
+        callerOutbound: context.callerOutbound ?? null,
+      }, timing, waitUntil);
+    }
     return this.answer(asked, site, line, grants, timing, waitUntil);
   }
 

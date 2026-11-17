@@ -18,6 +18,7 @@ beforeAll(async () => {
 
 function fixture(ttl = 10_000) {
   let now = start;
+  let revision = 0;
   let scopes = ['common', 'blog'];
   let operations = [...baseOperations];
   let held: readonly IProjectAllowance[] = [{ projectId: 'project', permission: '*', scopeId: '*' }];
@@ -39,7 +40,7 @@ function fixture(ttl = 10_000) {
     if (unavailable || fresh && failFresh) return Promise.reject(new IdentityError('IDENTITY_UNAVAILABLE'));
     if (fresh && !retainExpired) catalogueAt = null;
     const at = catalogueAt ?? now;
-    return Promise.resolve({ projectId, scopeIds: [...scopes], operations: [...operations], may: held.map((one) => ({ ...one, projectId })), checkedAtMs: at, expiresAtMs: at + 10_000 });
+    return Promise.resolve({ projectId, accessRevision: revision, scopeIds: [...scopes], operations: [...operations], may: held.map((one) => ({ ...one, projectId })), checkedAtMs: at, expiresAtMs: at + 10_000 });
   } };
   const authority = new CurrentProjectAccess(store, store, projectSource, clock, ttl);
   const rootCache = new CurrentProjectAccessCache(authority, clock, ttl);
@@ -60,11 +61,14 @@ function fixture(ttl = 10_000) {
     return recipient.verify(token);
   }
   return { store, authority, rootCache, requests, open, delegate, clock,
+    revision: (value: unknown) => {
+      revision = value as number;
+    },
     time: (value: number) => {
       now = start + value;
     },
     rights: (value: readonly IProjectAllowance[]) => {
-      held = value;
+      held = value; revision += 1;
     },
     catalogue: (value: readonly IOperationDefinition[], scopeIds = scopes) => {
       operations = [...value]; scopes = [...scopeIds];
@@ -88,7 +92,7 @@ describe('current session and project capabilities', () => {
   it('uses current roles and retains a human Owner wildcard without freezing ordinary browser access', async () => {
     const f = fixture();
     const { proof } = await f.open();
-    expect((await f.authority.read(proof, 'project')).may).toEqual([{ projectId: 'project', permission: '*', scopeId: '*' }]);
+    expect(await f.authority.read(proof, 'project')).toMatchObject({ accessRevision: 0, kind: 'session', may: [{ projectId: 'project', permission: '*', scopeId: '*' }] });
     f.rights([{ projectId: 'project', permission: 'content.read', scopeId: 'common' }]);
     expect((await f.authority.read(proof, 'project')).may).toEqual([{ projectId: 'project', permission: 'content.read', scopeId: 'common' }]);
   });
@@ -190,13 +194,14 @@ describe('bounded capabilities caches across APIs', () => {
     f.time(9000);
     const downstream = new CurrentProjectAccessCache(f.rootCache, f.clock);
     const held = await downstream.read(proof, 'project');
+    expect(held.accessRevision).toBe(0);
     expect(held.checkedAtMs).toBe(start);
     expect(held.expiresAtMs).toBe(start + 10_000);
     f.rights([]);
     f.time(9999);
     expect((await downstream.read(proof, 'project')).may.length).toBeGreaterThan(0);
     f.time(10_000);
-    expect((await downstream.read(proof, 'project')).may).toEqual([]);
+    expect(await downstream.read(proof, 'project')).toMatchObject({ accessRevision: 1, may: [], checkedAtMs: start + 10_000, expiresAtMs: start + 20_000 });
     expect(f.requests).toHaveLength(2);
   });
 
@@ -267,6 +272,8 @@ describe('bounded capabilities caches across APIs', () => {
     const small = new CurrentProjectAccessCache(f.authority, f.clock, 10_000, 1);
     const value = await small.read(proof, 'project');
     (value.may as IProjectAllowance[]).splice(0);
+    (value as { accessRevision: number }).accessRevision = 900;
+    expect((await small.read(proof, 'project')).accessRevision).toBe(0);
     expect((await small.read(proof, 'project')).may.length).toBeGreaterThan(0);
     await small.read(proof, 'another');
     await small.read(proof, 'project');
@@ -294,5 +301,60 @@ describe('bounded capabilities caches across APIs', () => {
       const cache = new CurrentProjectAccessCache({ read: () => Promise.resolve({ ...current, ...changed }) }, f.clock);
       await expect(cache.read(proof, 'project')).rejects.toMatchObject({ status: 503 });
     }
+  });
+});
+
+
+describe('primary access revision witness', () => {
+  it('accepts the largest safe primary revision without changing a delegated kind, floor or deadline', async () => {
+    const f = fixture();
+    const { proof } = await f.open('program');
+    const floor = [{ projectId: 'project', permission: 'content.read', scopeId: 'blog' }];
+    const delegated = await f.delegate(proof, floor);
+    f.revision(Number.MAX_SAFE_INTEGER);
+    const current = await f.rootCache.read(delegated, 'project');
+    expect(current).toMatchObject({ accessRevision: Number.MAX_SAFE_INTEGER, kind: 'delegated', grantId: delegated.grantId,
+      tokenId: delegated.tokenId, may: floor, checkedAtMs: start, expiresAtMs: start + 10_000 });
+    f.time(9000);
+    const downstream = new CurrentProjectAccessCache(f.rootCache, f.clock);
+    expect(await downstream.read(delegated, 'project')).toEqual(current);
+    f.time(10_000);
+    f.fail();
+    await expect(downstream.read(delegated, 'project')).rejects.toMatchObject({ status: 503 });
+  });
+
+  it.each([undefined, null, -1, 0.5, '1', NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])('rejects malformed primary revision %s', async (revision) => {
+    const f = fixture();
+    const { proof } = await f.open();
+    f.revision(revision);
+    await expect(f.authority.read(proof, 'project')).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE', status: 503 });
+  });
+
+  it('never substitutes a fresh source revision for an invalid aged cached response', async () => {
+    const f = fixture();
+    const { proof } = await f.open();
+    const valid = await f.authority.read(proof, 'project');
+    let reads = 0;
+    f.time(2000);
+    const cache = new CurrentProjectAccessCache({ read: () => {
+      reads += 1;
+      return Promise.resolve({ ...valid, accessRevision: undefined } as never);
+    } }, f.clock, 1000);
+    await expect(cache.read(proof, 'project')).rejects.toMatchObject({ status: 503 });
+    expect(reads).toBe(1);
+  });
+
+  it('rejects an invalid fresh revision after a shorter-TTL refresh and retains no old witness', async () => {
+    const f = fixture();
+    const { proof } = await f.open();
+    const valid = await f.authority.read(proof, 'project');
+    f.time(2000);
+    const reads: boolean[] = [];
+    const cache = new CurrentProjectAccessCache({ read: (_proof, _project, options) => {
+      reads.push(options?.fresh === true);
+      return Promise.resolve(options?.fresh ? { ...valid, accessRevision: undefined } as never : valid);
+    } }, f.clock, 1000);
+    await expect(cache.read(proof, 'project')).rejects.toMatchObject({ status: 503 });
+    expect(reads).toEqual([false, true]);
   });
 });

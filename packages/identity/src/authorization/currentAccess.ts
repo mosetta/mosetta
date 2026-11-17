@@ -1,4 +1,5 @@
 import { IdentityError } from '../errors/identityError';
+import { ProjectAccessRevisions } from './accessRevision';
 import { AccessPolicy, ProjectAllowances } from './policy';
 import { GrantCeilings } from '../grants/ceilings';
 import { CurrentIdentity } from './currentIdentity';
@@ -26,6 +27,7 @@ export class CurrentProjectAccess implements ICurrentProjectAccessReader {
     if (!source || typeof source !== 'object' || source.projectId !== projectId || !Number.isSafeInteger(source.checkedAtMs)
       || source.checkedAtMs < 0 || source.checkedAtMs > this.now() || !Number.isSafeInteger(source.expiresAtMs)
       || source.expiresAtMs < source.checkedAtMs) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    ProjectAccessRevisions.require(source.accessRevision);
   }
 
   async read(proof: IAccessProof, projectId: string, options: { readonly fresh?: boolean } = {}): Promise<ICurrentProjectAccess> {
@@ -53,6 +55,6 @@ export class CurrentProjectAccess implements ICurrentProjectAccessReader {
     if (proof.expiresAt * 1000 <= this.now()) throw new IdentityError('INVALID_PASS');
     if (this.ttlMs > 0 && expiresAtMs <= this.now()) throw new IdentityError('IDENTITY_UNAVAILABLE');
     return { cacheable: this.ttlMs > 0, personId: proof.personId, sessionId: proof.sessionId, tokenId: proof.tokenId, audience: proof.audience, kind: proof.kind,
-      ...(proof.grantId ? { grantId: proof.grantId } : {}), projectId, scopeIds: [...source.scopeIds], may, checkedAtMs, expiresAtMs };
+      ...(proof.grantId ? { grantId: proof.grantId } : {}), projectId, accessRevision: source.accessRevision, scopeIds: [...source.scopeIds], may, checkedAtMs, expiresAtMs };
   }
 }
