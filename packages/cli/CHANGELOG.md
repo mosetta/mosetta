@@ -1,5 +1,10 @@
 # @mosetta/cli
 
+## 0.0.35
+
+- Sign programs in through the installation identity authority with bounded permissions and refresh sessions.
+- Carry scoped content, code and secret operations through the protected API transport.
+
 ## 0.0.34
 
 ### Patch Changes

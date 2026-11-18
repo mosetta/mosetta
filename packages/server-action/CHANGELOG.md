@@ -1,5 +1,10 @@
 # @mosetta/server-action
 
+## 0.0.35
+
+- Use installation identity and scoped permission contracts for protected actions and tools.
+- Preserve bounded HTTP and streaming failures without leaking caller credentials.
+
 ## 0.0.34
 
 ### Patch Changes

@@ -1,5 +1,10 @@
 # @mosetta/tenancy
 
+## 0.0.35
+
+- Persist scopes, role grants, resource ownership and checked execution state.
+- Preserve projects and people through identity migration, creation and non-destructive retirement.
+
 ## 0.0.34
 
 ## 0.0.33

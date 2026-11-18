@@ -1,5 +1,11 @@
 # @mosetta/editor
 
+## 0.0.84
+
+- Manage project scopes, scoped roles, people, invitations and sessions from the workbench.
+- Edit, publish and preview saved resources through typed authority checks; preserve HTTP failures in tools.
+- Use managed media and project memory while keeping each person’s conversations private.
+
 ## 0.0.83
 
 - The parts a palette plays in the workbench — its assistant, dictation — belong to the palette, whichever way the site connects it: a palette that runs here as the site's own code can play them too, and its page names them.

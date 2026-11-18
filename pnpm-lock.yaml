@@ -573,9 +573,6 @@ importers:
 
   packages/editor:
     dependencies:
-      '@mosetta/identity':
-        specifier: workspace:*
-        version: link:../identity
       '@mosetta/content':
         specifier: workspace:*
         version: link:../content
@@ -585,6 +582,9 @@ importers:
       '@mosetta/di':
         specifier: workspace:*
         version: link:../di
+      '@mosetta/identity':
+        specifier: workspace:*
+        version: link:../identity
       '@mosetta/react':
         specifier: workspace:*
         version: link:../react

@@ -1,5 +1,10 @@
 # @mosetta/server
 
+## 0.0.35
+
+- Carry private caller, content and service capabilities through composed handlers.
+- Keep saved preview targets and public rendering within their admitted source and resource boundaries.
+
 ## 0.0.34
 
 ### Patch Changes

@@ -1,5 +1,10 @@
 # @mosetta/content
 
+## 0.0.35
+
+- Expose typed content, media and project-memory commands with saved resource identity and scope.
+- Keep workbench roles and site icons with their palette and project data.
+
 ## 0.0.34
 
 ### Patch Changes

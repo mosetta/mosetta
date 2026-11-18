@@ -1,5 +1,10 @@
 # @mosetta/build
 
+## 0.0.35
+
+- Compile the identity, scoped content and private service contracts into distribution metadata.
+- Keep icon and workbench capability declarations with the published palette.
+
 ## 0.0.34
 
 ### Patch Changes

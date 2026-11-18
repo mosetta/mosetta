@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/content",
-  "version": "0.0.34",
+  "version": "0.0.35",
   "license": "MIT",
   "description": "mosetta content domain: revisioned pages/prefabs model, zod schema factories, content transport (dev HTTP / prod S3 seam) and the revision state-machine repository. Web-API clean.",
   "type": "module",

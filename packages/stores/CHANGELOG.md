@@ -1,4 +1,8 @@
-# @mosetta/stores (formerly @mosetta/provider)
+# @mosetta/stores
+
+## 0.0.35
+
+- Align framework dependencies with the identity and scoped content release.
 
 ## 0.0.34
 

@@ -1,5 +1,9 @@
 # @mosetta/ui-kit-react
 
+## 0.0.7
+
+- Load image and video previews through the scoped media contract and explicitly publish their managed assets.
+
 ## 0.0.6
 
 - Every block has its page: what it is for, its settings, how to restyle it, the pitfalls — shipped beside the block and named in the catalog, so the workbench and assistants read it. Nothing a page shows changed; a page on 0.0.5 keeps it until its author updates it.
