@@ -9,6 +9,7 @@ import { SqlProjectResourceCatalogues } from '../../tenancy/src/resources/sqlCat
 import { SqlResourceOwnership } from '../../tenancy/src/resources/sqlOwnership';
 import { SqlResourceReservations } from '../../tenancy/src/resources/sqlReservations';
 import { SqlResourceExecution } from '../../tenancy/src/resources/sqlExecution';
+import { ResourceReservationAuthority } from '../../tenancy/src/resources/authority';
 import { MaterializedProjectAuthorization, FixedCredentialResourceAuthority } from '../../cloudflare/src/identity/resourceAuthority';
 import { ProjectPermissionCatalogues } from '../../cloudflare/src/projectPermissions';
 import type { IResourceMutationIntent } from '../../tenancy/src/resources/model';
@@ -208,6 +209,34 @@ describe('one-use execution ownership and fresh per-I/O claims', () => {
     const execution = await f.execution.claim(operation.operationId, operation.nonce);
     expect(execution).toBeNull();
     expect(f.db.prepare('SELECT COUNT(*) AS n FROM resource_execution').get()!.n).toBe(0);
+  });
+  it('allows a live claimed executor to seal after the initial window using a new bounded snapshot', async () => {
+    const f = await fixture(1000); const operation = await f.reserve();
+    const handle = (await f.execution.claim(operation.operationId, operation.nonce))!;
+    await f.execution.step(handle, 'first', digest, () => Promise.resolve({ confirmed: true, value: null }));
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, operation.authority.decisionDeadlineMs - Date.now() + 10)));
+    await expect(f.execution.step(handle, 'later', digest, () => Promise.resolve({ confirmed: true, value: 'fresh' }))).resolves.toBe('fresh');
+    await f.execution.sealContentPlan(handle, { commandDigest: operation.intent.payloadDigest, planDigest: digest,
+      stagingRef: operation.intent.recovery.stagingRef!, stageRequestDigest: digest, steps: [] });
+    const later = JSON.parse(f.db.prepare('SELECT authority_json FROM resource_execution_steps WHERE step_id=?').get('later')!.authority_json as string) as { checkedAtMs: number; decisionDeadlineMs: number; proof: { expiresAt: number } };
+    expect(later.checkedAtMs).toBeGreaterThan(operation.authority.decisionDeadlineMs);
+    expect(later.decisionDeadlineMs - later.checkedAtMs).toBeLessThanOrEqual(1000);
+    expect(later.proof.expiresAt).toBe(operation.authority.proof.expiresAt);
+    expect(f.db.prepare('SELECT COUNT(*) AS n FROM resource_content_plans').get()!.n).toBe(1);
+  });
+  it('refuses a changed effective ceiling on a later fresh step even when its permission remains allowed', async () => {
+    const f = await fixture(); const operation = await f.reserve(); let changed = false;
+    const authority = new ResourceReservationAuthority(async (challenge) => {
+      const check = f.root.authority.consume(await f.root.authority.prepare(challenge), challenge);
+      return changed ? { ...check, ceilingDigest: 'f'.repeat(64) } : check;
+    });
+    const execution = new SqlResourceExecution(f.sql, authority);
+    const handle = (await execution.claim(operation.operationId, operation.nonce))!; changed = true; let sends = 0;
+    await expect(execution.step(handle, 'changed-ceiling', digest, () => {
+      sends++; return Promise.resolve({ confirmed: true, value: null });
+    })).rejects.toMatchObject({ status: 403 });
+    expect(sends).toBe(0);
+    expect((await f.reservations.inspect(operation.operationId))!.state).toBe('uncertain');
   });
   it('keeps an ambiguous external result uncertain and never repeats the same callback', async () => {
     const f = await fixture(0); const operation = await f.reserve(); const handle = (await f.execution.claim(operation.operationId, operation.nonce))!;

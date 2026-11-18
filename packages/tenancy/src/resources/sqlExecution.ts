@@ -7,15 +7,16 @@ import { SqlResourceOwnership } from './sqlOwnership';
 import { RESOURCE_AUTHORITY_CTE, RESOURCE_AUTHORITY_FROM, RESOURCE_AUTHORITY_GUARD } from './reserveSql';
 
 interface IExecution { readonly operation: IResourceMutation; readonly claimNonce: string }
-const originalGuard = ` AND m.operation_id = json_extract(i.intent, '$.operationId') AND m.nonce = ? AND m.state = 'reserved'
+const bindingGuard = ` AND m.operation_id = json_extract(i.intent, '$.operationId') AND m.nonce = ? AND m.state = 'reserved'
  AND r.active_operation_id = m.operation_id AND m.intent_json = i.intent AND m.credential_key = i.credential_key
  AND json_extract(m.authority_json, '$.accessRevision') = json_extract(i.authority, '$.accessRevision')
+ AND json_extract(m.authority_json, '$.ceilingDigest') = json_extract(i.authority, '$.ceilingDigest')
  AND json_extract(m.authority_json, '$.catalogue.sourceKey') = c.source_key
  AND json_extract(m.authority_json, '$.catalogue.sourceGeneration') = c.source_generation
  AND json_extract(m.authority_json, '$.catalogue.revision') = c.revision AND json_extract(m.authority_json, '$.catalogue.hash') = c.operations_hash
- AND json_extract(m.authority_json, '$.sourceDeadlineMs') > t.now_ms
  AND json_extract(m.authority_json, '$.sourcePolicy') IS json_extract(i.authority, '$.sourcePolicy')
- AND json_extract(m.authority_json, '$.proof.expiresAt') * 1000 > t.now_ms
+ AND json_extract(m.authority_json, '$.proof.expiresAt') * 1000 > t.now_ms`;
+const originalWindowGuard = ` AND json_extract(m.authority_json, '$.sourceDeadlineMs') > t.now_ms
  AND (json_extract(m.authority_json, '$.cacheable') = 0 OR json_extract(m.authority_json, '$.decisionDeadlineMs') > t.now_ms)`;
 const joinMutation = 'JOIN resource_mutations m ON m.project_id = r.project_id AND m.resource_id = r.resource_id\n';
 
@@ -56,7 +57,7 @@ export class SqlResourceExecution {
     const claimNonce = crypto.randomUUID();
     try {
       const result = await this.db.prepare(`${RESOURCE_AUTHORITY_CTE}INSERT INTO resource_execution (operation_id, claim_nonce, state, claimed_at_ms)
-SELECT m.operation_id, i.nonce, 'owned', t.now_ms ${RESOURCE_AUTHORITY_FROM}${joinMutation}${RESOURCE_AUTHORITY_GUARD}${originalGuard}
+SELECT m.operation_id, i.nonce, 'owned', t.now_ms ${RESOURCE_AUTHORITY_FROM}${joinMutation}${RESOURCE_AUTHORITY_GUARD}${bindingGuard}${originalWindowGuard}
 ON CONFLICT (operation_id) DO NOTHING`).bind(...SqlResourceExecution.bindings(check, operation, claimNonce)).run();
       if (result.meta.changes === 0) return null;
       if (result.meta.changes !== 1) throw new IdentityError('IDENTITY_UNAVAILABLE');
@@ -106,7 +107,7 @@ AND (? = 0 OR EXISTS (SELECT 1 FROM resource_execution_steps x WHERE x.operation
 (operation_id, step_id, step_nonce, step_order, request_digest, authority_json, state, claimed_at_ms)
 SELECT m.operation_id, ?, i.nonce, e.step_count + 1, ?, i.authority, 'claimed', t.now_ms ${RESOURCE_AUTHORITY_FROM}${joinMutation}
 JOIN resource_execution e ON e.operation_id = m.operation_id
-${RESOURCE_AUTHORITY_GUARD}${originalGuard} AND e.claim_nonce = ? AND e.state = 'owned' AND e.step_count < 128
+${RESOURCE_AUTHORITY_GUARD}${bindingGuard} AND e.claim_nonce = ? AND e.state = 'owned' AND e.step_count < 128
 AND NOT EXISTS (SELECT 1 FROM resource_execution_steps x WHERE x.operation_id = m.operation_id AND (x.step_id = ? OR x.state <> 'completed'))${planGate}`)
           .bind(...SqlResourceExecution.bindings(check, operation, stepNonce).slice(0, 4), stepId, requestDigest, operation.nonce, claimNonce, stepId, ...planBindings),
         this.db.prepare('UPDATE resource_execution SET step_count = step_count + 1 WHERE operation_id = ? AND claim_nonce = ? AND state = \'owned\' '
@@ -115,11 +116,13 @@ AND NOT EXISTS (SELECT 1 FROM resource_execution_steps x WHERE x.operation_id = 
       if (result[0].meta.changes !== 1 || result[1].meta.changes !== 1) throw new IdentityError('FORBIDDEN');
       const checkpoint = () => {
         const at = this.now();
-        if (!Number.isSafeInteger(at) || at < 0 || [check, operation.authority].some((one) => one.checkedAtMs > at
-          || one.proof.expiresAt * 1000 <= at || one.sourceDeadlineMs <= at || one.cacheable && one.decisionDeadlineMs <= at)) throw new IdentityError('FORBIDDEN');
+        if (!Number.isSafeInteger(at) || at < 0 || operation.authority.checkedAtMs > at || operation.authority.proof.expiresAt * 1000 <= at
+          || check.checkedAtMs > at || check.proof.expiresAt * 1000 <= at || check.sourceDeadlineMs <= at
+          || check.cacheable && check.decisionDeadlineMs <= at) throw new IdentityError('FORBIDDEN');
       };
       checkpoint();
       const response = await send(checkpoint);
+      checkpoint();
       if (!response || response.confirmed !== true) throw new IdentityError('IDENTITY_UNAVAILABLE');
       const done = await this.db.prepare('UPDATE resource_execution_steps SET state = \'completed\' WHERE operation_id = ? AND step_nonce = ? AND state = \'claimed\' '
         + 'AND EXISTS (SELECT 1 FROM resource_execution e JOIN resource_mutations m ON m.operation_id = e.operation_id '
@@ -149,7 +152,7 @@ AND NOT EXISTS (SELECT 1 FROM resource_execution_steps x WHERE x.operation_id = 
       const result = await this.db.prepare(`${RESOURCE_AUTHORITY_CTE}INSERT INTO resource_content_plans
 (operation_id,claim_nonce,command_digest,plan_digest,staging_ref,stage_request_digest,steps_json,created_at_ms)
 SELECT m.operation_id,e.claim_nonce,?,?,?,?,?,t.now_ms ${RESOURCE_AUTHORITY_FROM}${joinMutation}
-JOIN resource_execution e ON e.operation_id = m.operation_id ${RESOURCE_AUTHORITY_GUARD}${originalGuard}
+JOIN resource_execution e ON e.operation_id = m.operation_id ${RESOURCE_AUTHORITY_GUARD}${bindingGuard}
 AND e.claim_nonce = ? AND e.state = 'owned' AND e.step_count + ? <= 128
 AND NOT EXISTS (SELECT 1 FROM resource_execution_steps x WHERE x.operation_id = m.operation_id AND x.state <> 'completed')
 ON CONFLICT (operation_id) DO NOTHING`)
