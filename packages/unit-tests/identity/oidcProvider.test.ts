@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import type { JWK } from 'jose';
 import { OidcProvider } from '../../identity/src/oidc/provider';
@@ -9,6 +9,7 @@ const callback = 'https://auth.test/callback/oidc';
 const clientId = 'oidc-client';
 let signing: CryptoKey;
 let publicKey: JWK;
+afterEach(() => vi.restoreAllMocks());
 
 beforeAll(async () => {
   const pair = await generateKeyPair('RS256', { extractable: true });
@@ -106,6 +107,29 @@ describe('configured OIDC identity provider', () => {
     expect(f.calls.filter((url) => url.endsWith('/token'))).toHaveLength(1);
   });
 
+  it('logs only allowlisted failure metadata and stays silent after a successful completion', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const good = fixture(), first = await good.begin();
+    await good.provider.finish(first.query, first.browserToken);
+    expect(warn).not.toHaveBeenCalled();
+    const bad = fixture({ claims: { nonce: 'private-nonce-value' } }), started = await bad.begin();
+    const attempt = bad.attempts.values.get(started.state)!;
+    await expect(bad.provider.finish(started.query, started.browserToken)).rejects.toMatchObject({ code: 'INVALID_SIGN_IN' });
+    expect(warn).toHaveBeenCalledExactlyOnceWith('OIDC callback rejected', {
+      phase: 'claims', code: 'OAUTH_JWT_CLAIM_COMPARISON_FAILED', claim: 'nonce',
+    });
+    const logged = JSON.stringify(warn.mock.calls);
+    for (const secret of ['private-nonce-value', started.state, started.browserToken, attempt.nonce, attempt.verifier,
+      'test-client-secret', 'one-use-code', 'upstream-access-must-stay-private', 'upstream-refresh-must-stay-private', 'alice@example.test']) expect(logged).not.toContain(secret);
+  });
+
+  it('does not log an unrecognized upstream error value', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const f = fixture({ tokenError: 'private-provider-error-value' }), started = await f.begin();
+    await expect(f.provider.finish(started.query, started.browserToken)).rejects.toMatchObject({ code: 'INVALID_SIGN_IN' });
+    expect(warn).toHaveBeenCalledExactlyOnceWith('OIDC callback rejected', { phase: 'claims', code: 'OAUTH_RESPONSE_BODY_ERROR' });
+  });
+
   it('supports an explicitly configured client_secret_post method without putting the secret in a URL', async () => {
     const f = fixture({ clientAuthentication: 'client_secret_post' });
     const start = await f.begin();
@@ -140,9 +164,11 @@ describe('configured OIDC identity provider', () => {
   });
 
   it.each([{ badSignature: true }, { missingIdToken: true }])('requires a signed ID Token: %j', async (options) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const f = fixture(options);
     const start = await f.begin();
     await expect(f.provider.finish(start.query, start.browserToken)).rejects.toMatchObject({ code: 'INVALID_SIGN_IN' });
+    expect(warn).toHaveBeenCalledWith('OIDC callback rejected', expect.objectContaining({ phase: options.badSignature ? 'signature' : 'claims' }));
   });
 
   it('pins the discovery issuer and refuses unsafe endpoint metadata', async () => {
@@ -187,10 +213,12 @@ describe('configured OIDC identity provider', () => {
   });
 
   it('distinguishes provider client configuration failure from a rejected authorization code', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     for (const tokenError of ['invalid_client', 'invalid_grant']) {
       const f = fixture({ tokenError });
       const start = await f.begin();
       await expect(f.provider.finish(start.query, start.browserToken)).rejects.toMatchObject({ status: tokenError === 'invalid_client' ? 503 : 401 });
+      expect(warn).toHaveBeenLastCalledWith('OIDC callback rejected', { phase: 'claims', code: 'OAUTH_RESPONSE_BODY_ERROR', error: tokenError });
     }
   });
 });

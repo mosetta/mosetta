@@ -125,13 +125,33 @@ export class OidcProvider {
     const attempt = await this.attempts.consume(state, await IdentitySecrets.hash(browserToken), this.now());
     if (!attempt || attempt.expiresAt <= this.now() || !this.callbacks.has(attempt.redirectUri)) throw new IdentityError('INVALID_SIGN_IN');
     const metadata = await this.discovery();
+    let phase = 'authorization_response';
     try {
       const parameters = oauth.validateAuthResponse(metadata, this.client, query, attempt.state);
+      phase = 'code_exchange';
       const response = await oauth.authorizationCodeGrantRequest(metadata, this.client, this.authenticate, parameters, attempt.redirectUri, attempt.verifier, this.options());
+      phase = 'claims';
       const result = await oauth.processAuthorizationCodeResponse(metadata, this.client, response, { expectedNonce: attempt.nonce, requireIdToken: true });
+      phase = 'signature';
       await oauth.validateApplicationLevelSignature(metadata, response, this.options());
+      phase = 'identity';
       return { identity: OidcProvider.identity(oauth.getValidatedIdTokenClaims(result)!), returnTo: attempt.returnTo };
     } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+      const cause = error instanceof oauth.OperationProcessingError ? error.cause : undefined;
+      const claim = cause && typeof cause === 'object' && 'claim' in cause ? cause.claim
+        : error instanceof oauth.OperationProcessingError
+          ? /^JWT "(nonce|aud|iss|exp|iat|sub|auth_time)" \([a-z ]+\) claim missing$/.exec(error.message)?.[1] : undefined;
+      const upstream = error instanceof oauth.ResponseBodyError || error instanceof oauth.AuthorizationResponseError ? error.error : undefined;
+      console.warn('OIDC callback rejected', { phase,
+        ...(typeof code === 'string' && [oauth.AUTHORIZATION_RESPONSE_ERROR, oauth.RESPONSE_BODY_ERROR, oauth.WWW_AUTHENTICATE_CHALLENGE,
+          oauth.INVALID_RESPONSE, oauth.INVALID_REQUEST, oauth.JWT_CLAIM_COMPARISON, oauth.JWT_TIMESTAMP_CHECK, oauth.KEY_SELECTION,
+          oauth.PARSE_ERROR, oauth.RESPONSE_IS_NOT_JSON, oauth.RESPONSE_IS_NOT_CONFORM, oauth.MISSING_SERVER_METADATA,
+          oauth.INVALID_SERVER_METADATA, oauth.UNSUPPORTED_OPERATION].includes(code) ? { code } : {}),
+        ...(typeof claim === 'string' && ['nonce', 'aud', 'iss', 'exp', 'iat', 'nbf', 'azp', 'sub', 'auth_time'].includes(claim) ? { claim } : {}),
+        ...(upstream && ['invalid_grant', 'invalid_client', 'invalid_request', 'unauthorized_client', 'unsupported_grant_type',
+          'invalid_scope', 'access_denied', 'server_error', 'temporarily_unavailable'].includes(upstream) ? { error: upstream } : {}),
+      });
       if (error instanceof IdentityError) throw error;
       if (error instanceof oauth.ResponseBodyError
         && ['invalid_client', 'unauthorized_client', 'unsupported_grant_type', 'invalid_scope', 'server_error', 'temporarily_unavailable'].includes(error.error)) {
