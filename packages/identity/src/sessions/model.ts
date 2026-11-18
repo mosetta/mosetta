@@ -23,6 +23,11 @@ export interface IIdentitySessions {
   /** Atomically rotates once; reusing any consumed hash revokes its whole session family. */
   rotate(refreshHash: string, replacementHash: string, now: number): Promise<IIdentitySession | null>;
   read(id: string): Promise<IIdentitySession | null>;
+  /** One fresh storage snapshot; missing or malformed grants remain invalid, never omitted by policy. */
+  readFamily?(sessionId: string, leafGrantId?: string): Promise<{
+    readonly session: IIdentitySession | null;
+    readonly grants: readonly (IIdentityGrant | null)[];
+  }>;
   /** Identifies a refresh family, including consumed fingerprints, before public client binding checks. */
   readRefresh(refreshHash: string): Promise<IIdentitySession | null>;
   list(personId: string): Promise<readonly IIdentitySession[]>;

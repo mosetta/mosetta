@@ -1,7 +1,7 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { exportJWK, generateKeyPair } from 'jose';
 import type { JWK } from 'jose';
-import { AccessKeyRepository, AccessPassIssuer, AccessPassPolicy, AccessPassVerifier, CurrentProjectAccess, CurrentProjectAccessCache,
+import { AccessKeyRepository, AccessPassIssuer, AccessPassPolicy, AccessPassVerifier, CurrentIdentity, CurrentProjectAccess, CurrentProjectAccessCache,
   GrantCeilings, IdentityError, IdentitySessionManager, MemoryIdentitySessions } from '../../identity/src/identity';
 import type { IAccessProof, IIdentityGrant, IProjectAuthorizationSource } from '../../identity/src/identity';
 import { AccessPolicy } from '../../identity/src/authorization';
@@ -150,6 +150,48 @@ describe('current session and project capabilities', () => {
     await expect(f.authority.read({ ...delegated, audience: configuration.audience }, 'project')).rejects.toMatchObject({ status: 401 });
     await f.store.revoke(proof.sessionId, proof.personId, start / 1000);
     await expect(f.authority.read(delegated, 'project')).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe('current identity family storage selection', () => {
+  it('keeps session then grant reads for a store without a bulk snapshot port', async () => {
+    const f = fixture();
+    const { proof } = await f.open('program');
+    const reads: string[] = [];
+    const read = f.store.read.bind(f.store), grant = f.store.grant.bind(f.store);
+    vi.spyOn(f.store, 'read').mockImplementation((id) => {
+      reads.push('session'); return read(id);
+    });
+    vi.spyOn(f.store, 'grant').mockImplementation((id) => {
+      reads.push('grant'); return grant(id);
+    });
+    expect(await new CurrentIdentity(f.store, f.store, f.clock).read(proof)).toMatchObject({
+      session: { id: proof.sessionId }, grants: [{ id: proof.grantId }],
+    });
+    expect(reads).toEqual(['session', 'grant']);
+  });
+
+  it('never substitutes a session adapter bulk snapshot for a distinct grant port', async () => {
+    const f = fixture();
+    const { proof } = await f.open('program');
+    const readFamily = vi.fn(() => Promise.reject(new IdentityError('IDENTITY_UNAVAILABLE')));
+    Object.assign(f.store, { readFamily });
+    const separate = { grant: f.store.grant.bind(f.store), createGrant: f.store.createGrant.bind(f.store),
+      revokeGrant: f.store.revokeGrant.bind(f.store) };
+    expect((await new CurrentIdentity(f.store, separate, f.clock).read(proof)).grants).toHaveLength(1);
+    expect(readFamily).not.toHaveBeenCalled();
+  });
+
+  it('propagates an unavailable bulk snapshot without falling back to separate reads', async () => {
+    const f = fixture();
+    const { proof } = await f.open('program');
+    const failure = new IdentityError('IDENTITY_UNAVAILABLE');
+    const readFamily = vi.fn(() => Promise.reject(failure));
+    Object.assign(f.store, { readFamily });
+    const session = vi.spyOn(f.store, 'read'), grants = vi.spyOn(f.store, 'grant');
+    await expect(new CurrentIdentity(f.store, f.store, f.clock).read(proof)).rejects.toBe(failure);
+    expect(readFamily).toHaveBeenCalledExactlyOnceWith(proof.sessionId, proof.grantId);
+    expect(session).not.toHaveBeenCalled(); expect(grants).not.toHaveBeenCalled();
   });
 });
 

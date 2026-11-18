@@ -28,6 +28,20 @@ interface IGrantRow {
   parent_token_id: string | null;
 }
 
+interface IFamilyRow extends ISessionRow {
+  family_id: string | null;
+  family_person_id: string;
+  family_session_id: string;
+  family_kind: string;
+  family_audience: string;
+  family_ceiling: string;
+  family_issued_at: number;
+  family_expires_at: number;
+  family_revoked_at: number | null;
+  family_parent_id: string | null;
+  family_parent_token_id: string | null;
+}
+
 /** One authoritative transaction rotates refresh or revokes the family on reuse. */
 export class SqlIdentitySessions implements IIdentitySessions, IIdentityGrants {
   constructor(private readonly db: ISqlDatabase) {}
@@ -36,6 +50,18 @@ export class SqlIdentitySessions implements IIdentitySessions, IIdentityGrants {
     return { id: row.id, personId: row.person_id, kind: row.kind, label: row.label, createdAt: row.created_at,
       expiresAt: row.expires_at, revokedAt: row.revoked_at, ...(row.grant_id ? { grantId: row.grant_id } : {}),
       ...(row.client_id === null ? {} : { clientId: row.client_id }) };
+  }
+
+  private static grantRecord(row: IGrantRow): IIdentityGrant | null {
+    let ceiling: unknown;
+    try {
+      ceiling = JSON.parse(row.ceiling) as unknown;
+    } catch {
+      return null; // Corrupt stored consent never becomes an unrestricted grant.
+    }
+    return IdentityGrantPolicy.copy({ id: row.id, personId: row.person_id, sessionId: row.session_id, kind: row.kind,
+      audience: row.audience, ceiling, issuedAt: row.issued_at, expiresAt: row.expires_at, revokedAt: row.revoked_at,
+      ...(row.parent_id === null ? {} : { parentId: row.parent_id }), ...(row.parent_token_id === null ? {} : { parentTokenId: row.parent_token_id }) });
   }
 
   private insertGrant(grant: IIdentityGrant): ISqlStatement {
@@ -133,6 +159,34 @@ export class SqlIdentitySessions implements IIdentitySessions, IIdentityGrants {
     }
   }
 
+  async readFamily(sessionId: string, leafGrantId?: string): Promise<{
+    readonly session: IIdentitySession | null;
+    readonly grants: readonly (IIdentityGrant | null)[];
+  }> {
+    try {
+      // Nine rows match CurrentIdentity's bound. Its unchanged traversal rejects cycles,
+      // missing parents and truncated chains; SQL never filters malformed or revoked rows.
+      const rows = await this.db.prepare(`WITH RECURSIVE chain AS (
+ SELECT g.*, 0 AS depth FROM identity_grants g WHERE g.id = ?
+ UNION ALL
+ SELECT p.*, c.depth + 1 FROM identity_grants p JOIN chain c ON p.id = c.parent_id WHERE c.depth < 8
+)
+SELECT s.*, g.id AS family_id, g.person_id AS family_person_id, g.session_id AS family_session_id,
+ g.kind AS family_kind, g.audience AS family_audience, g.ceiling AS family_ceiling,
+ g.issued_at AS family_issued_at, g.expires_at AS family_expires_at, g.revoked_at AS family_revoked_at,
+ g.parent_id AS family_parent_id, g.parent_token_id AS family_parent_token_id
+FROM identity_sessions s LEFT JOIN chain g ON 1 = 1 WHERE s.id = ?`).bind(leafGrantId ?? null, sessionId).all<IFamilyRow>();
+      return { session: rows.results.length ? SqlIdentitySessions.session(rows.results[0]) : null,
+        grants: rows.results.filter((row) => row.family_id !== null).map((row) => SqlIdentitySessions.grantRecord({
+          id: row.family_id!, person_id: row.family_person_id, session_id: row.family_session_id, kind: row.family_kind,
+          audience: row.family_audience, ceiling: row.family_ceiling, issued_at: row.family_issued_at, expires_at: row.family_expires_at,
+          revoked_at: row.family_revoked_at, parent_id: row.family_parent_id, parent_token_id: row.family_parent_token_id,
+        })) };
+    } catch {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+
   async readRefresh(hash: string): Promise<IIdentitySession | null> {
     try {
       const row = await this.db.prepare('SELECT s.* FROM identity_sessions s JOIN identity_refresh r ON r.session_id = s.id WHERE r.hash = ?')
@@ -165,16 +219,7 @@ export class SqlIdentitySessions implements IIdentitySessions, IIdentityGrants {
   async grant(id: string): Promise<IIdentityGrant | null> {
     try {
       const row = await this.db.prepare('SELECT * FROM identity_grants WHERE id = ?').bind(id).first<IGrantRow>();
-      if (!row) return null;
-      let ceiling: unknown;
-      try {
-        ceiling = JSON.parse(row.ceiling) as unknown;
-      } catch {
-        return null; // Corrupt stored consent never becomes an unrestricted grant.
-      }
-      return IdentityGrantPolicy.copy({ id: row.id, personId: row.person_id, sessionId: row.session_id, kind: row.kind,
-        audience: row.audience, ceiling, issuedAt: row.issued_at, expiresAt: row.expires_at, revokedAt: row.revoked_at,
-        ...(row.parent_id === null ? {} : { parentId: row.parent_id }), ...(row.parent_token_id === null ? {} : { parentTokenId: row.parent_token_id }) });
+      return row ? SqlIdentitySessions.grantRecord(row) : null;
     } catch {
       throw new IdentityError('IDENTITY_UNAVAILABLE');
     }
