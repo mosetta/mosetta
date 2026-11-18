@@ -7,7 +7,7 @@ import { FixedCredentialResourceAuthority } from '../../cloudflare/src/identity/
 import { FixedCredentialStoreReadAuthority, ResourceStoreCapability } from '../../cloudflare/src/identity/resourceStore';
 import { SqlResourceReadGuard } from '../../tenancy/src/resources/sqlReadGuard';
 import { SqlResourceOwnership } from '../../tenancy/src/resources/sqlOwnership';
-import { IdentitySessionManager } from '../../identity/src/identity';
+import { CurrentIdentity, IdentitySessionManager } from '../../identity/src/identity';
 import { createContentSchemas } from '../../content/src/content';
 import { ContentRepository } from '../../content/src/repository';
 import { ContentTransportError } from '../../content/src/transport';
@@ -98,7 +98,7 @@ export async function scopeContentFixture(permissions: readonly string[]) {
     commandStatuses.push(response.status); return response;
   } });
   const primary = new SqlResourceReadGuard(f.sql);
-  const readAuthority = await FixedCredentialStoreReadAuthority.bind(f.projectId, pass.accessToken, f.verifier, f.current, primary);
+  const readAuthority = await FixedCredentialStoreReadAuthority.bind(f.projectId, pass.accessToken, f.verifier, f.current, primary, new CurrentIdentity(f.sessions, f.sessions));
   const provider: IStoreConnector = { name: 'content', store: 'content', intent: 'read-write', connector: { transport: 's3', endpoint: 'https://objects.test/', bucket: 'content',
     credentials: { accessKeyId: 'fixture', secretAccessKey: 'fixture-secret' } } };
   const physicalFetch: typeof fetch = async (input, init) => {
