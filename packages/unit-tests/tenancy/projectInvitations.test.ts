@@ -283,6 +283,7 @@ describe('durable project invitation primary transaction', () => {
     expect(response.status).toBe(200); const made = await response.json() as { id: string; url: string }; const secret = new URL(made.url).searchParams.get('secret')!;
     const controller = new IdentityInvitationHttp(f.origin, (token) => invitationRuntimeOf(f.env, token));
     const first = (await controller.handle(new Request(made.url)))!; expect(first.status).toBe(303); expect(first.headers.get('location')).toBe(f.origin + '/invite');
+    expect(first.headers.get('referrer-policy')).toBe('no-referrer');
     const cookie = first.headers.get('set-cookie')!.split(';')[0];
     const anonymous = (await controller.handle(new Request(f.origin + '/invite', { headers: { cookie } })))!;
     expect(anonymous.headers.get('location')).toBe(f.origin + '/start?return=' + encodeURIComponent(f.origin + '/invite'));
@@ -290,9 +291,11 @@ describe('durable project invitation primary transaction', () => {
     const view = await f.second.view(secret);
     const browser = new IdentityInvitationHttp(f.origin, (token) => invitationRuntimeOf(f.env, token), { access: () => Promise.resolve(f.two.accessToken) });
     const page = (await browser.handle(new Request(f.origin + '/invite', { headers: { cookie } })))!;
-    const html = await page.text(); expect(html).toContain('Accept project roles'); expect(html).toContain('&lt;img'); expect(html).not.toContain('<img'); expect(html).not.toContain(secret); expect(page.headers.get('referrer-policy')).toBe('no-referrer');
+    const html = await page.text(); expect(html).toContain('Accept project roles'); expect(html).toContain('&lt;img'); expect(html).not.toContain('<img'); expect(html).not.toContain(secret); expect(page.headers.get('referrer-policy')).toBe('same-origin');
+    expect(page.headers.get('content-security-policy')).toContain('default-src \'none\'');
+    expect(page.headers.get('content-security-policy')).not.toContain('form-action');
     const body = new URLSearchParams({ id: view.id, revision: String(view.revision), receiverId: view.receiverId });
-    expect((await browser.handle(new Request(f.origin + '/invite', { method: 'POST', headers: { origin: 'https://attacker.invalid', cookie, 'content-type': 'application/x-www-form-urlencoded' }, body })))!.status).toBe(403);
+    for (const origin of ['null', 'https://attacker.invalid']) expect((await browser.handle(new Request(f.origin + '/invite', { method: 'POST', headers: { origin, cookie, 'content-type': 'application/x-www-form-urlencoded' }, body })))!.status).toBe(403);
     const accepted = (await authWorker.fetch(new Request(f.origin + '/invite', { method: 'POST', headers: { authorization: 'Bearer ' + f.two.accessToken, origin: f.origin, cookie, 'content-type': 'application/x-www-form-urlencoded' }, body }), f.env));
     expect(accepted.status).toBe(200); expect(f.db.prepare('SELECT state FROM project_invitations').get()!.state).toBe('accepted');
   });

@@ -147,9 +147,18 @@ for (const sql of [false, true]) describe(`Root device flow (${sql ? 'real SQLit
       expect(await metadata?.json()).toMatchObject({ device_authorization_endpoint: f.origin + '/device_authorization', grant_types_supported: expect.arrayContaining([DEVICE_GRANT]) });
       const started = await f.start();
       const verify = (origin: string) => new Request(f.origin + '/device', { method: 'POST', headers: { origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ user_code: started.user_code }) });
-      expect((await f.browser.handle(verify('https://evil.test')))?.status).toBe(403);
-      expect((await f.browser.handle(verify(f.origin)))?.headers.get('location')).toContain(f.origin + '/authorize?request=');
-      expect((await f.browser.handle(new Request(f.origin + '/device?user_code=%22%3E%3Cscript%3E')))?.status).toBe(400);
+      const form = (await f.browser.handle(new Request(f.origin + '/device?user_code=' + started.user_code)))!;
+      expect(form.headers.get('referrer-policy')).toBe('same-origin');
+      expect(form.headers.get('content-security-policy')).toContain('default-src \'none\'');
+      expect(form.headers.get('content-security-policy')).not.toContain('form-action');
+      expect(await form.text()).toContain('<form method="post" action="/device">');
+      for (const origin of ['null', 'https://evil.test']) expect((await f.browser.handle(verify(origin)))?.status).toBe(403);
+      const redirect = (await f.browser.handle(verify(f.origin)))!;
+      expect(redirect.headers.get('location')).toContain(f.origin + '/authorize?request=');
+      expect(redirect.headers.get('referrer-policy')).toBe('no-referrer');
+      const invalid = (await f.browser.handle(new Request(f.origin + '/device?user_code=%22%3E%3Cscript%3E')))!;
+      expect(invalid.status).toBe(400);
+      expect(invalid.headers.get('referrer-policy')).toBe('no-referrer');
     } finally {
       f.close();
     }
