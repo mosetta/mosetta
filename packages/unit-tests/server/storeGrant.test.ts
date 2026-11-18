@@ -12,11 +12,13 @@ describe('the host selects the content view', () => {
   const request = new Request('https://site.test/?previewToken=blog.draft-shared');
 
   it('derives an exact key only for a preview, independently of a read-only action store', () => {
-    expect(storeGrantFor(grant, request, 'preview')).toMatchObject({ view: 'preview', previewKey: 'pages/blog/drafts/draft-shared.json' });
+    const verified = { reader: { fetch: () => Promise.resolve(new Response(null, { status: 404 })) }, isolationKey: 'fixture-sealed-view' };
+    expect(storeGrantFor(grant, request, 'preview')).not.toHaveProperty('previewKey');
+    expect(storeGrantFor(grant, request, 'preview', [], undefined, verified)).toMatchObject({ view: 'preview', previewKey: 'pages/blog/drafts/draft-shared.json' });
     expect(storeGrantFor(grant, request, 'action')).toMatchObject({ mode: 'read', view: 'action' });
     expect(storeGrantFor(grant, request, 'action')).not.toHaveProperty('previewKey');
     expect(storeGrantFor(grant, request, 'public')).not.toHaveProperty('previewKey');
-    expect(storeGrantFor(grant, new Request('https://site.test/?previewToken=prefab.card.r3'), 'preview').previewKey).toBe('prefabs/card/versions/3.json');
+    expect(storeGrantFor(grant, new Request('https://site.test/?previewToken=prefab.card.r3'), 'preview', [], undefined, verified).previewKey).toBe('prefabs/card/versions/3.json');
   });
 
   it('fails closed for an absent or malformed preview target without reading a private document', async () => {

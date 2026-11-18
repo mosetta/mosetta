@@ -5,6 +5,7 @@
 // the notices — owned by no panel, plain DOM on the body, armed only in the real workbench.
 import { DiContainer, SingleDiToken } from '@mosetta/di';
 import { ContentKind, EditingSession, ILoadedDraft, IPageDoc } from '@mosetta/content';
+import type { IContentMutationTarget } from '@mosetta/content';
 import { PREVIEW_TYPE_TOKEN } from '@mosetta/runtime/client';
 import { fullServerTileId } from '@mosetta/server-action/core';
 import {
@@ -16,10 +17,10 @@ import type { ITileReference } from '@mosetta/core';
 import { ContentActionResult, forkPageDraftToken, loadPageDraftToken } from './contentCommon';
 import { EditingNotices, noticesOf } from './editingNotices';
 
-type TForkInput = { name: string; page: IPageDoc; kind?: ContentKind };
-type TForkOutput = ContentActionResult<{ draftId: string; page: IPageDoc }>;
+type TForkInput = { name: string; target: IContentMutationTarget; page: IPageDoc; kind?: ContentKind };
+type TForkOutput = ContentActionResult<{ draftId: string; target: IContentMutationTarget }>;
 type TReloadInput = { name: string; draftId: string; kind?: ContentKind };
-type TReloadOutput = ContentActionResult<{ draft: ILoadedDraft<IPageDoc> }>;
+type TReloadOutput = ContentActionResult<{ draft: ILoadedDraft<IPageDoc>; target: IContentMutationTarget }>;
 
 const STYLE = `
 .mosetta-conflict { position: fixed; inset: 0; z-index: 2147483090; display: flex; align-items: center;
@@ -47,6 +48,8 @@ export class EditingConflicts {
 
   private reloadInFlight = false;
 
+  private loadingFork = false;
+
   /** the SESSION the in-flight resolution belongs to — the facade routes at access time, and a
    * canvas switch mid-request must not open the result into the other canvas's session */
   private resolveInto: { openPage: EditingSession['openPage']; pageName: string; kind: ContentKind } | null = null;
@@ -73,19 +76,20 @@ export class EditingConflicts {
   };
 
   private readonly onFork = (): void => {
-    if (this.forkInFlight) return;
-    const { kind, pageName, doc } = this.session.snapshot();
-    if (pageName === null || !doc) return;
+    if (this.forkInFlight || this.reloadInFlight) return;
+    const { kind, pageName, target, doc } = this.session.snapshot();
+    if (pageName === null || !target || !doc) return;
     this.forkInFlight = true;
     this.resolveInto = { openPage: this.session.openPage.bind(this.session), pageName, kind };
-    this.fork.snapshot().start!({ name: pageName, page: doc, kind });
+    this.fork.snapshot().start!({ name: pageName, target, page: doc, kind });
   };
 
   private readonly onRollback = (): void => {
-    if (this.reloadInFlight) return;
+    if (this.reloadInFlight || this.forkInFlight) return;
     const { kind, pageName, draftId } = this.session.snapshot();
     if (pageName === null || draftId === null) return;
     this.reloadInFlight = true;
+    this.loadingFork = false;
     this.resolveInto = { openPage: this.session.openPage.bind(this.session), pageName, kind };
     this.reload.snapshot().start!({ name: pageName, draftId, kind });
   };
@@ -100,10 +104,11 @@ export class EditingConflicts {
         return;
       }
       if (this.resolveInto) {
-        const { draftId, page } = data.serverData;
-        // the local copy lives on under its fresh identity; opening it clears the failure → hides
-        this.resolveInto.openPage(this.resolveInto.pageName, draftId, page, this.resolveInto.kind);
-        this.notices?.show('fork', 'Forked into your own draft');
+        const { draftId } = data.serverData;
+        // The mutation returns no document. Opening the copy is an independent authorized read.
+        this.loadingFork = true;
+        this.reloadInFlight = true;
+        this.reload.snapshot().start!({ name: this.resolveInto.pageName, draftId, kind: this.resolveInto.kind });
       }
       return;
     }
@@ -123,9 +128,9 @@ export class EditingConflicts {
         return;
       }
       if (this.resolveInto) {
-        const { draft } = data.serverData;
-        this.resolveInto.openPage(draft.name, draft.id, draft.doc, this.resolveInto.kind);
-        this.notices?.show('undo', 'Rolled back to the saved draft');
+        const { draft, target } = data.serverData;
+        this.resolveInto.openPage(draft.name, draft.id, draft.doc, this.resolveInto.kind, target);
+        this.notices?.show(this.loadingFork ? 'fork' : 'undo', this.loadingFork ? 'Forked into your own draft' : 'Rolled back to the saved draft');
       }
       return;
     }

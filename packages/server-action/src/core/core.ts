@@ -66,6 +66,8 @@ export const PUBLISH_TARGET_HEADER = 'x-mosetta-publish-target';
 // this cookie from every request it hands an isolate, and any Set-Cookie of it from an isolate's
 // answer. Every other cookie is the project's own and passes both ways.
 export const SESSION_COOKIE = 'mosetta-session';
+/** The explicit local developer profile owns this HttpOnly credential too. */
+export const DEV_SESSION_COOKIE = 'mosetta_dev_content';
 /** Reserved host-only cookies owned by the trusted identity boundary. */
 export const IDENTITY_COOKIE_PREFIX = '__Host-mosetta-';
 export const BROWSER_SESSION_COOKIE = `${IDENTITY_COOKIE_PREFIX}session`;
@@ -352,6 +354,8 @@ export interface IServerActionRequest {
 // transport-level failures are mapped into the same shape by the client executor.
 export interface IServerActionError {
   readonly code: string;
+  /** The original private callback refusal after an action stream has already begun. */
+  readonly status?: number;
   readonly message?: string;
   readonly issues?: unknown[];
 }
@@ -572,7 +576,8 @@ export async function readServerActionStream<TEvent>(
       let error: IServerActionError = { code: 'SERVER_ACTION_FAILED' };
       try {
         const said = JSON.parse(data.join('\n')) as Partial<IServerActionError>;
-        if (typeof said.code === 'string') error = { code: said.code, ...(typeof said.message === 'string' ? { message: said.message } : {}) };
+        if (typeof said.code === 'string') error = { code: said.code, ...(typeof said.message === 'string' ? { message: said.message } : {}),
+          ...(typeof said.status === 'number' && Number.isInteger(said.status) && said.status >= 400 && said.status <= 599 ? { status: said.status } : {}) };
       } catch {
         // a broken error frame is still a failure
       }
@@ -645,5 +650,10 @@ export const SERVER_ACTION_EXECUTOR_TOKEN = new SingleDiToken<ServerActionExecut
 export function serverActionRoute(fullId: string, actionName: string): string {
   return `/${['api', 'server-action', fullId, actionName].join('/')}`;
 }
-export { CALLER_OUTBOUND_BINDING } from './callerFetch';
+export { CALLER_OUTBOUND_BINDING, CallerFetchError } from './callerFetch';
 export type { ICallerFetch } from './callerFetch';
+
+export { PERSONAL_MEMORY_BINDING, PLATFORM_BINDING, CODE_IO_BINDING } from './privatePorts';
+
+export { PersonalMemoryClient, PersonalMemoryError, PERSONAL_MEMORY_TOKEN } from './personalMemory';
+export type { IPersonalMemory } from './personalMemory';

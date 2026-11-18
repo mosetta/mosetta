@@ -82,18 +82,22 @@ export class IdentityAuthorizationService {
     return request;
   }
 
-  private async ceiling(request: IIdentityAuthorizationRequest, proof: IAccessProof, selected: readonly string[]) {
+  private async ceiling(request: IIdentityAuthorizationRequest, proof: IAccessProof, selected: readonly string[], operations: readonly { readonly template: number; readonly index: number }[]) {
     if (!Array.isArray(selected) || selected.length > 256 || !selected.every((one) => typeof one === 'string')
       || new Set(selected).size !== selected.length) throw new IdentityError('INVALID_REQUEST');
+    if (!Array.isArray(operations) || selected.length + operations.length > 256 || operations.some((one: { readonly template: number; readonly index: number }) => !one
+      || !Number.isSafeInteger(one.template) || one.template < 0 || !Number.isSafeInteger(one.index) || one.index < 0)
+      || new Set(operations.map((one: { readonly template: number; readonly index: number }) => one.template + ':' + one.index)).size !== operations.length) throw new IdentityError('INVALID_REQUEST');
     if (request.mode === 'browser') {
       if (!await this.source.browser(new URL(request.redirectUri).origin, request.browserProjectId)) throw new IdentityError('FORBIDDEN');
-      if (selected.length) throw new IdentityError('INVALID_REQUEST');
+      if (selected.length || operations.length) throw new IdentityError('INVALID_REQUEST');
       return null;
     }
     const templates = request.view?.templates ?? [];
     const chosen = selected.map((id) => templates.find((one) => one.id === id));
-    if (!chosen.length || chosen.some((one) => !one)) throw new IdentityError('INVALID_REQUEST');
-    const may = GrantCeilings.parse(ProjectAllowances.unique(chosen.flatMap((one) => one!.may)));
+    const atomic = operations.map((one: { readonly template: number; readonly index: number }) => templates[one.template]?.may[one.index]);
+    if (!chosen.length && !atomic.length || chosen.some((one) => !one) || atomic.some((one) => !one)) throw new IdentityError('INVALID_REQUEST');
+    const may = GrantCeilings.parse(ProjectAllowances.unique([...chosen.flatMap((one) => one!.may), ...atomic]));
     if (!may?.length) throw new IdentityError('INVALID_REQUEST');
     for (const projectId of new Set(may.map((one) => one.projectId))) {
       const current = await this.current.read(proof, projectId, { fresh: true });
@@ -102,11 +106,11 @@ export class IdentityAuthorizationService {
     return may;
   }
 
-  async approve(nonce: string, token: string, selected: readonly string[]): Promise<string> {
+  async approve(nonce: string, token: string, selected: readonly string[], operations: readonly { readonly template: number; readonly index: number }[] = []): Promise<string> {
     const proof = await this.proof(token);
     const request = await this.requests.read(nonce);
     if (request.view?.personId !== proof.personId || request.view.sessionId !== proof.sessionId) throw new IdentityError('INVALID_PASS');
-    const ceiling = await this.ceiling(request, proof, selected);
+    const ceiling = await this.ceiling(request, proof, selected, operations);
     const taken = await this.requests.take(nonce, proof);
     const issued = await this.codes.issue({ mode: taken.mode, clientId: taken.clientId, redirectUri: taken.redirectUri,
       challenge: taken.challenge, personId: proof.personId, sessionId: proof.sessionId, label: taken.label, ceiling });

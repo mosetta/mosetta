@@ -23,5 +23,5 @@ export type TRemoveSite
   = | { readonly ok: true }
   | { readonly ok: false; readonly code: string; readonly message: string };
 
-export const createSiteToken = new ServerActionToken<{ subdomain: string }, TCreateSite>({ actionName: 'createSite', serverModuleName: 'projects', invalidates: [ACCOUNT_TAG] });
+export const createSiteToken = new ServerActionToken<{ requestId: string; subdomain: string }, TCreateSite>({ actionName: 'createSite', serverModuleName: 'projects', invalidates: [ACCOUNT_TAG] });
 export const removeSiteToken = new ServerActionToken<{ id: string; confirm: string }, TRemoveSite>({ actionName: 'removeSite', serverModuleName: 'projects', invalidates: [ACCOUNT_TAG] });

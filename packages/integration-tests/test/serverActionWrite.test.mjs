@@ -1,8 +1,5 @@
-// The write path: a server action WRITES a page end-to-end.
-//   POST /api/server-action/<full-id>/savePage → workerd isolate → DI-injected content repository →
-//   transport PUTs to the provider's content endpoints → provider writes the folder-per-entity source
-//   (pages/<name>/page.json meta + versions/1.json) on disk.
-// Proves: outbound-fetch from the isolate + the provider descriptor + s3 write surface. Real workerd.
+// Real editor writes cross the source-qualified callback into the typed local Root actor.
+// Raw custom repository/transport opt-in remains a negative guard, even with a real developer cookie.
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import path from 'node:path';
 import os from 'node:os';
@@ -12,6 +9,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDev } from '../../cli/src/dev.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { freePort } from './harness/freePort.mjs';
+import { editorId } from './harness/editorVersion.mjs';
+import { devEditorSession } from './harness/devEditorSession.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'sawrite'); // build root (resolves @mosetta/server-action)
@@ -19,6 +18,7 @@ const FULL = '_ns_sa_t_server_n_store_v_0_0_1';
 
 describe('server-action write path (stage 3/4)', () => {
   let dev = null;
+  let session = null;
   let contentRoot = '';
   let port = 0;
 
@@ -30,6 +30,7 @@ describe('server-action write path (stage 3/4)', () => {
     // ONE port: dev boots a workerd that serves both rendering and the content
     // channel — no separate provider or manual spawn anymore
     dev = await startDev({ ...nodeBinding, root, port, contentRoot, typecheck: false });
+    session = await devEditorSession(dev);
   }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
@@ -47,24 +48,25 @@ describe('server-action write path (stage 3/4)', () => {
     expect(content?.connector.transport, 'content travels over the S3 entry').toBe('s3');
   });
 
-  // 2) savePage → action runs, repository writes THROUGH the transport, provider writes source files
-  it('savePage E2E: isolate → repository → transport → provider → source files on disk', async () => {
-    const page = { pattern: '/', reference: '_ns_sa_t_component_n_x_v_0_0_1', children: [] };
-    const res = await fetch(`http://127.0.0.1:${port}/api/server-action/${FULL}/savePage`, {
+  // The actual editor source owns the positive typed mutation path.
+  it('actual editor action E2E: isolate → typed Root command → source files on disk', async () => {
+    const page = { id: 'home', pattern: '/', reference: editorId('component', 'page'), children: [] };
+    const res = await session.fetch(`http://127.0.0.1:${port}/api/server-action/${editorId('server', 'content')}/createPage`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'home', page }),
+      body: JSON.stringify({ name: 'home', scopeId: 'common', page }),
     });
-    expect(res.status, 'savePage returns 200').toBe(200);
     const body = await res.json();
-    expect(body.saved, 'action reports success').toBe(true);
+    expect(res.status, `createPage returns 200: ${JSON.stringify(body)}`).toBe(200);
+    expect(body.ok, 'the actual editor reports a typed mutation success').toBe(true);
+    expect(body.target).toMatchObject({ resourceId: expect.any(String), incarnation: expect.any(String), accessVersion: 1 });
     expect(typeof body.draftId, 'creation answers with the first draft id').toBe('string');
 
     const meta = path.join(contentRoot, 'pages', 'home', 'page.json');
     const written = path.join(contentRoot, 'pages', 'home', 'drafts', `${body.draftId}.json`);
     expect(fs.existsSync(meta), 'entity meta written (folder-per-entity layout)').toBe(true);
     expect(JSON.parse(fs.readFileSync(meta, 'utf8')), 'meta = empty publish history, drafts unrecorded').toEqual({ scopeId: 'common', accessVersion: 1, live: null, versions: {} });
-    expect(fs.existsSync(written), 'draft written to the source folder on disk (via isolate → provider)').toBe(true);
+    expect(fs.existsSync(written), 'the typed Root actor wrote the draft after the editor callback').toBe(true);
     const stored = JSON.parse(fs.readFileSync(written, 'utf8'));
     // the stamped working fields: the sequence, the birth time, and the two-word name a draft goes by
     expect(stored.title, 'a new draft is named with two words').toMatch(/^[a-z]+-[a-z]+$/);
@@ -72,11 +74,23 @@ describe('server-action write path (stage 3/4)', () => {
       .toEqual({ ...page, seq: 1, createdAt: stored.createdAt, title: stored.title });
   });
 
+  it('a custom raw repository cannot acquire managed write authority by opting into a transport', async () => {
+    const res = await session.fetch(`/api/server-action/${FULL}/savePage`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'rawProbe', page: { pattern: '/raw-probe', reference: '_ns_sa_t_component_n_x_v_0_0_1', children: [] } }),
+    });
+    const refused = await res.json();
+    expect(res.ok, 'the custom action reached the managed-write refusal').toBe(false);
+    expect(refused).toMatchObject({ error: { code: 'SERVER_ACTION_FAILED' } });
+    expect(refused.error.message).toContain('Managed writes require a typed Root executor');
+    expect(fs.existsSync(path.join(contentRoot, 'pages', 'rawProbe'))).toBe(false);
+  });
+
   // the project's secrets on dev: .mosetta/secrets.json, the narrowest scope naming a value, read anew on every ask
   it('a module asks the project\'s dev secrets by name: the narrowest scope wins, an edit is seen at once', async () => {
     const file = path.join(root, '.mosetta', 'secrets.json');
     const peek = async (name) => {
-      const res = await fetch(`http://127.0.0.1:${port}/api/server-action/_ns_sa_t_server_n_vault_v_0_0_1/peek`, {
+      const res = await session.fetch(`http://127.0.0.1:${port}/api/server-action/_ns_sa_t_server_n_vault_v_0_0_1/peek`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ name }),
@@ -101,7 +115,7 @@ describe('server-action write path (stage 3/4)', () => {
   // action as a D1-shaped client — a table kept across calls, a batch that is all or nothing
   it('a module keeps a table in the project\'s database: counts across calls, a broken batch leaves nothing', async () => {
     const ledger = async (op, name) => {
-      const res = await fetch(`http://127.0.0.1:${port}/api/server-action/_ns_sa_t_server_n_ledger_v_0_0_1/ledger`, {
+      const res = await session.fetch(`http://127.0.0.1:${port}/api/server-action/_ns_sa_t_server_n_ledger_v_0_0_1/ledger`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ op, name }),
@@ -124,7 +138,7 @@ describe('server-action write path (stage 3/4)', () => {
 
   // 3) SECURITY: a module that did NOT opt into a transport is DENIED write access — the framework blesses none
   it('security: non-opted-in module is denied write, nothing lands on disk', async () => {
-    const rogue = await fetch(`http://127.0.0.1:${port}/api/server-action/_ns_sa_t_server_n_rogue_v_0_0_1/rogueWrite`, {
+    const rogue = await session.fetch(`http://127.0.0.1:${port}/api/server-action/_ns_sa_t_server_n_rogue_v_0_0_1/rogueWrite`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: 'rogue' }),

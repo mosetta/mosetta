@@ -21,6 +21,7 @@ export default defineEditorSide<IImageSettings>({
     const themeVariables = useThemeVariables();
     const uploader = useMediaUpload();
     const fileInput = useRef<HTMLInputElement>(null);
+    const localPreview = uploader?.preview?.(draft.src);
     const [status, setStatus] = useState<string | null>(null);
     const onPicked = async (file: File | undefined) => {
       if (!file || !uploader) return;
@@ -54,7 +55,15 @@ export default defineEditorSide<IImageSettings>({
                              data-upload-status>{status}</Text>}
           </div>
         )}
-        <FormLabel>Image URL</FormLabel>
+        {localPreview && <img src={localPreview}
+                              alt="Local uploaded file preview"
+                              style={{ maxWidth: '100%' }} />}
+        {uploader?.publish && draft.src.startsWith('/__mosetta__/media/resource/') && <button type="button"
+                                                                                              className={editorForm.button}
+                                                                                              onClick={() => {
+                                                                                                void uploader.publish!(draft.src).then(() => setStatus('File published'), (error: unknown) => setStatus((error as Error).message));
+                                                                                              }}>Publish this picture</button>}
+        <FormLabel>Image reference or URL</FormLabel>
         <Input value={draft.src}
                data-field="src"
                onChange={(e) => update({ src: e.target.value })} />

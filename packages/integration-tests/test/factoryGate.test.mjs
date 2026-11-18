@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeWorkerLoader as fakeLoader } from './fakeWorkerLoader.mjs';
+import { factoryPreviewGrant, factoryStoreGrant } from './harness/factoryPreview.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const importCode = (code) =>
@@ -33,6 +34,7 @@ const state = {
   roots: ROOTS, // null → 404 → derived from the live revisions
   published: [], // publish markers, for the derivation
   docs: {}, // `pages/<name>/versions/<rev>.json` → doc, for the derivation
+  metas: {}, // published projection verifies the revision against its real metadata
   config: null, // the project's content config; null → 404 → the default query policy
   icon: null, // the site's own icon: { pointer, pictures: { <tag>: picture } }; null → 404 → none of its own
   fail: {}, // path → how many next reads answer 503 (a store that fails)
@@ -128,8 +130,13 @@ describe('the factory gate', () => {
   let loader = null;
   let worker = null;
   let FactoryGate = null;
+  let previewGrant = null;
 
-  const call = (pathOrUrl, init) => worker.fetch(new Request(`http://render:3000${pathOrUrl}`, init));
+  const call = (pathOrUrl, init) => {
+    const request = new Request(`http://render:3000${pathOrUrl}`, init);
+    const selected = new URL(request.url).searchParams.get('previewToken');
+    return worker.fetch(request, undefined, selected === 'home.draft-one1' ? previewGrant : undefined);
+  };
   const sites = (log) => log.filter((n) => n.includes(':site:') || n.includes(':site-preview:'));
 
   beforeAll(async () => {
@@ -182,6 +189,11 @@ describe('the factory gate', () => {
         const doc = state.docs[version[1]];
         return doc ? res.writeHead(200).end(JSON.stringify(doc)) : res.writeHead(404).end('NoSuchKey');
       }
+      const meta = /^\/__mosetta_s3__\/content\/(pages\/[^/]+\/page\.json)$/.exec(p);
+      if (meta) {
+        const value = state.metas[meta[1]];
+        return value ? res.writeHead(200).end(JSON.stringify(value)) : res.writeHead(404).end('NoSuchKey');
+      }
       if (p === `${S3}pages/home/drafts/draft-one1.json`) return res.writeHead(200).end(JSON.stringify({ reference: MAIN, children: [] }));
       if (p === `${S3}pages/probe.json` && req.method === 'PUT') return res.writeHead(200).end();
       if (p === '/grants/platform/x.txt' && req.method === 'PUT') {
@@ -221,6 +233,7 @@ describe('the factory gate', () => {
     origin = `http://127.0.0.1:${server.address().port}/`;
 
     loader = fakeLoader();
+    previewGrant = await factoryPreviewGrant('home.draft-one1');
     worker = new FactoryGate(loader, origin);
   }, 120_000);
 
@@ -240,7 +253,7 @@ describe('the factory gate', () => {
 
   it('a server action goes by its path to its module; a malformed path is a 400', async () => {
     const res = await call(`/api/server-action/${ACTION}/save`, { method: 'POST', body: 'x' });
-    expect(await res.json()).toEqual({ intent: 'read-write', write: 'status 200', read: 404, body: 'x' });
+    expect(await res.json()).toEqual({ intent: 'read-write', write: 'refused: Managed writes require a typed Root executor', read: 404, body: 'x' });
     const bad = await call('/api/server-action/onlyone', { method: 'POST' });
     expect(bad.status).toBe(400);
     expect((await bad.json()).error.code).toBe('BAD_SERVER_ACTION_ROUTE');
@@ -317,7 +330,7 @@ describe('the factory gate', () => {
     }
   });
 
-  it('what the host grants actions only reaches an action — found by name, writing with its condition', async () => {
+  it('a named code grant reaches only its action and cannot bypass the typed Root writer', async () => {
     const grant = { name: 'platform:public-code', store: 'public-code', intent: 'read-write', connector: { transport: 's3', endpoint: origin, bucket: 'grants', prefix: 'platform/' } };
     const granted = new FactoryGate(fakeLoader(), origin, undefined, null, null, '', 0, [grant]);
     const probe = state.probe;
@@ -325,14 +338,15 @@ describe('the factory gate', () => {
       async fetch(request, env) {
         const named = (env.PROVIDERS ?? []).find((p) => p.name === 'platform:public-code');
         const stub = named && env[named.connector.binding];
-        const res = stub ? await stub.put('x.txt', 'bytes', { ifNoneMatch: '*' }) : null;
-        return new Response(JSON.stringify({ binding: named ? named.connector.binding : null, intent: named ? named.intent : null, status: res ? res.status : null }));
+        let res = null, error = null;
+        try { res = stub ? await stub.put('x.txt', 'bytes', { ifNoneMatch: '*' }) : null; } catch (cause) { error = cause.message; }
+        return new Response(JSON.stringify({ binding: named ? named.connector.binding : null, intent: named ? named.intent : null, status: res ? res.status : null, error }));
       },
     };`;
     try {
       const res = await granted.fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, { method: 'POST' }));
-      expect(await res.json()).toEqual({ binding: 'GRANT_0', intent: 'read-write', status: 200 });
-      expect(state.granted).toEqual({ body: 'bytes', ifNoneMatch: '*' });
+      expect(await res.json()).toEqual({ binding: 'GRANT_0', intent: 'read-write', status: null, error: 'Managed writes require a typed Root executor' });
+      expect(state.granted, 'no unsigned physical write was attempted').toBeNull();
       // the runner without grants offers none
       const plain = await new FactoryGate(fakeLoader(), origin).fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, { method: 'POST' }));
       expect((await plain.json()).binding).toBeNull();
@@ -389,17 +403,20 @@ describe('the factory gate', () => {
     ];
     const granted = new FactoryGate(fakeLoader(), origin, undefined, registry);
     const identities = [];
-    const grant = (_binding, request) => {
+    const grant = await factoryStoreGrant((_binding, request) => {
       identities.push(request.headers.get('x-mosetta-identity'));
-      return { get: () => Promise.resolve(new Response(null, { status: 404 })), put: () => Promise.resolve(new Response(null, { status: 403 })) };
-    };
+      expect(request.headers.get('authorization')).toBeNull();
+      expect(request.headers.get('cookie') ?? '').not.toContain('private-session');
+    });
     const identity = JSON.stringify({ id: 'alice', may: [{ projectId: 'project', permission: '*', scopeId: '*' }] });
-    const publicResponse = await granted.fetch(new Request('http://render:3000/grants', { headers: { 'x-mosetta-identity': identity } }), undefined, grant);
+    const publicResponse = await granted.fetch(new Request('http://render:3000/grants', { headers: { 'x-mosetta-identity': identity, authorization: 'Bearer private-key', cookie: 'mosetta-session=private-session' } }), undefined, grant);
     expect(publicResponse.status).toBe(200);
-    expect(identities).toEqual([null]);
+    expect(identities.length).toBeGreaterThan(0);
+    expect(identities.every(one => one === null), 'public pre-reads and isolate grants are anonymous').toBe(true);
     identities.length = 0;
     await granted.fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, { method: 'POST', headers: { 'x-mosetta-identity': identity } }), undefined, grant);
-    expect(identities).toEqual([identity]);
+    expect(identities.filter(one => one !== null).length).toBeGreaterThan(0);
+    expect(identities.filter(one => one !== null).every(one => one === identity)).toBe(true);
   });
 
   it('removes private authentication and scope context from pages and previews while actions keep their caller', async () => {
@@ -485,6 +502,7 @@ describe('the factory gate', () => {
     state.roots = null;
     state.published = [`${encodeURIComponent('/')}~home~1`];
     state.docs = { 'pages/home/versions/1.json': { reference: MAIN, ssr: true, children: [{ id: 'h', reference: HELLO, children: [] }] } };
+    state.metas = { 'pages/home/page.json': { live: 1, versions: { 1: 'published' } } };
     expect(await (await call('/derived')).text(), 'the set from the live revisions').toBe(`echo:${MAIN_ENGINE}:live:none:hello:/derived:`);
     // a roots file that names no page is read again from the live site: nothing published there either
     state.roots = { v: 1, pages: {}, prefabs: {} };
@@ -783,7 +801,7 @@ describe('the factory gate', () => {
     expect((await noLoader.fetch(new Request('http://x/r'))).status).toBe(501);
   });
 
-  it('no key enters any isolate: an action writes, the site reads the published only, its preview reads drafts', async () => {
+  it('no key enters any isolate: managed writes need Root and only an admitted preview reads its draft', async () => {
     const SECRET = { accessKeyId: 'AKIA-RUNNER-TEST', secretAccessKey: 'runner-secret-value' };
     const registry = [
       { name: 'content', store: 'content', intent: 'read-write', connector: { transport: 's3', endpoint: `${origin}__mosetta_s3__/`, bucket: 'content', credentials: SECRET } },
@@ -792,16 +810,18 @@ describe('the factory gate', () => {
     ];
     const keyedLoader = fakeLoader();
     const keyed = new FactoryGate(keyedLoader, origin, undefined, registry);
-    const hit = async (p, init) => (await keyed.fetch(new Request(`http://render:3000${p}`, init))).json();
+    const hit = async (p, init, grant) => (await keyed.fetch(new Request(`http://render:3000${p}`, init), undefined, grant)).json();
 
-    expect(await hit(`/api/server-action/${ACTION}/save`, { method: 'POST', body: 'x' }), 'an action is granted read-write, signed by the runner')
-      .toEqual({ intent: 'read-write', write: 'status 200', read: 404, body: 'x' });
+    expect(await hit(`/api/server-action/${ACTION}/save`, { method: 'POST', body: 'x' }), 'a configured write mode cannot bypass the managed Root executor')
+      .toEqual({ intent: 'read-write', write: 'refused: Managed writes require a typed Root executor', read: 404, body: 'x' });
     const site = await hit('/grants');
     expect(site.intent, 'the site reads').toBe('read');
     expect(site.draft, 'the published only: hidden drafts read like missing resources').toBe('status 404');
     expect(site.write, 'and writes nothing').toMatch(/^refused: .*read-only/);
-    const preview = await hit('/grants?previewToken=home.draft-one1');
-    expect(preview.draft, 'the preview reads the drafts').toBe('status 200');
+    const unverified = await hit('/grants?previewToken=home.draft-one1');
+    expect(unverified.draft, 'a selector alone grants no private read').toBe('status 404');
+    const preview = await hit('/grants?previewToken=home.draft-one1', undefined, previewGrant);
+    expect(preview.draft, 'the admitted preview reads its exact draft').toBe('status 200');
     expect(preview.write, 'and writes nothing either').toMatch(/^refused: .*read-only/);
     for (const [name, env] of keyedLoader.envs) {
       const wire = JSON.stringify(env);

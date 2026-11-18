@@ -1,9 +1,6 @@
-// A SITE'S MEMORY, as the editor's own server code keeps it (`memory.server.ts`) and the workbench,
-// the assistant and any program working on the site ask it: the site's notes — what it is and for
-// whom, what was decided; the conversations each person had with the assistant; what the site links
-// from outside (the repository its code came from, the site it moved from); its journal — what
-// was changed and when; and a task left for the assistant by whoever made the site for a person. Notes and conversations are kept in the site's content, the resources and
-// the journal in its own database.
+// The editor memory module's public action contracts. Shared project documents use Root's
+// scoped metadata port; personal history and tasks use a separate session-bound self port.
+import type { IManagedProjectNotes, IProjectMemoryTarget, IProjectNotesEdit, IProjectResource, IProjectJournalEntry, TProjectMemoryResult } from '@mosetta/content';
 import { ServerActionToken } from '@mosetta/server-action/core';
 
 const MEMORY = 'memory';
@@ -60,7 +57,7 @@ export type TResourceLink
   = | { readonly kind: 'github'; readonly fullName: string; readonly installationId: number }
   | { readonly kind: 'web'; readonly url: string };
 
-/** what the site links from outside, as anybody working on it reads it */
+/** Legacy/operator shape. Runtime project actions use IProjectResource from @mosetta/content. */
 export interface IResource {
   /** its kind and what it names — one resource a repository, one an address */
   readonly id: string;
@@ -73,7 +70,7 @@ export interface IResource {
   /** who linked it, as they were called then */
   readonly addedBy: IPersonName;
   readonly addedAt: string;
-  /** the person asking may unlink it — they linked it (or nobody knows who did) */
+  /** Legacy projection hint; Root authorizes runtime unlink by the saved-scope delete permission. */
   readonly removable: boolean;
 }
 
@@ -93,22 +90,21 @@ export interface IJournalEntry {
   readonly summary: string;
 }
 
-export const readNotesToken = new ServerActionToken<{}, { notes: INotes }>({ actionName: 'readNotes', serverModuleName: MEMORY, tags: ['notes'] });
-/** the notes changed by an assistant's edit (memoryLogic.ts: editedNotes) — a tool of the site */
-export const editNotesToken = new ServerActionToken<{ edits?: { old: string; new: string }[]; append?: string; text?: string; rev?: number }, TNotesEdited>({ actionName: 'toolEditNotes', serverModuleName: MEMORY, invalidates: ['notes'] });
-export const writeNotesToken = new ServerActionToken<{ text: string; rev: number; byAssistant?: boolean }, TNotesWrite>({ actionName: 'writeNotes', serverModuleName: MEMORY, invalidates: ['notes'] });
+export const readNotesToken = new ServerActionToken<{}, { notes: IManagedProjectNotes | null }>({ actionName: 'readNotes', serverModuleName: MEMORY, tags: ['notes'] });
+export const createNotesToken = new ServerActionToken<{ scopeId: string; text: string }, TProjectMemoryResult>({ actionName: 'createNotes', serverModuleName: MEMORY, invalidates: ['notes'] });
+export const editNotesToken = new ServerActionToken<IProjectNotesEdit, TProjectMemoryResult>({ actionName: 'toolEditNotes', serverModuleName: MEMORY, invalidates: ['notes'] });
+export const writeNotesToken = new ServerActionToken<{ target: IProjectMemoryTarget | null; scopeId?: string; text: string; rev: number; byAssistant?: boolean }, TProjectMemoryResult>({ actionName: 'writeNotes', serverModuleName: MEMORY, invalidates: ['notes'] });
 
 export const listConversationsToken = new ServerActionToken<{}, { conversations: readonly IConversationHead[] }>({ actionName: 'listConversations', serverModuleName: MEMORY });
 export const readConversationToken = new ServerActionToken<{ id: string }, { conversation: IKeptConversation | null }>({ actionName: 'readConversation', serverModuleName: MEMORY });
 export const keepConversationToken = new ServerActionToken<{ id: string; title: string; state: IConversationState }, TKept>({ actionName: 'keepConversation', serverModuleName: MEMORY });
 export const removeConversationToken = new ServerActionToken<{ id: string }, { conversations: readonly IConversationHead[] }>({ actionName: 'removeConversation', serverModuleName: MEMORY });
 
-export const listResourcesToken = new ServerActionToken<{}, { resources: readonly IResource[] }>({ actionName: 'listResources', serverModuleName: MEMORY, tags: ['resources'] });
-export const linkResourceToken = new ServerActionToken<TResourceLink, TResourcesChange>({ actionName: 'linkResource', serverModuleName: MEMORY, invalidates: ['resources'] });
-export const unlinkResourceToken = new ServerActionToken<{ id: string }, TResourcesChange>({ actionName: 'unlinkResource', serverModuleName: MEMORY, invalidates: ['resources'] });
-
-export const readJournalToken = new ServerActionToken<{ limit?: number }, { entries: readonly IJournalEntry[] }>({ actionName: 'readJournal', serverModuleName: MEMORY, tags: ['journal'] });
-export const addJournalToken = new ServerActionToken<{ source: IJournalEntry['source']; action: string; summary: string }, { ok: boolean }>({ actionName: 'addJournal', serverModuleName: MEMORY, invalidates: ['journal'] });
+export const listResourcesToken = new ServerActionToken<{}, { resources: readonly IProjectResource[] }>({ actionName: 'listResources', serverModuleName: MEMORY, tags: ['resources'] });
+export const linkResourceToken = new ServerActionToken<{ scopeId: string; link: TResourceLink }, TProjectMemoryResult>({ actionName: 'linkResource', serverModuleName: MEMORY, invalidates: ['resources'] });
+export const unlinkResourceToken = new ServerActionToken<{ target: IProjectMemoryTarget }, TProjectMemoryResult>({ actionName: 'unlinkResource', serverModuleName: MEMORY, invalidates: ['resources'] });
+export const readJournalToken = new ServerActionToken<{ limit?: number }, { entries: readonly IProjectJournalEntry[] }>({ actionName: 'readJournal', serverModuleName: MEMORY, tags: ['journal'] });
+export const addJournalToken = new ServerActionToken<{ scopeId: string; source: IJournalEntry['source']; action: string; summary: string }, TProjectMemoryResult>({ actionName: 'addJournal', serverModuleName: MEMORY, invalidates: ['journal'] });
 
 /** a task left for the workbench's assistant, as it is handed to the person it was left for */
 export interface IWaitingTask {

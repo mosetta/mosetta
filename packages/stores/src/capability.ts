@@ -77,6 +77,13 @@ export function safeStoreKey(key: string, { allowEmpty = false, allowTrailingSla
  * is checked — the key is a plain store key, a write needs a read-write grant — and then goes
  * through an ordinary provider handle, which signs it and keeps it inside the provider's folder.
  */
+/** Root-owned personal originals remain private archives; no runtime adoption or aliases. */
+export function isPersonalMemoryKey(key: string): boolean {
+  return key === 'conversations' || key.startsWith('conversations/') || key === 'task.json' || key === 'onboarding.json';
+}
+
+const privateMediaKey = (key: string) => key === '__mosetta_media__' || key.startsWith('__mosetta_media__/');
+
 export class StoreCapabilityCore implements IStoreCapability {
   // TRUE private fields: the grant holds the keys, and a `#` field is invisible to anything that
   // walks the object — JSON, structured clone, a curious `Object.keys`
@@ -98,22 +105,55 @@ export class StoreCapabilityCore implements IStoreCapability {
   }
 
   async list(prefix: string): Promise<IListedObject[]> {
+    if (privateMediaKey(prefix)) return [];
     const listed = await this.#handle.list(this.#readable(safeStoreKey(prefix, { allowEmpty: true, allowTrailingSlash: true })));
-    return this.#grant.published ? listed.filter((o) => !isDraftKey(o.key)) : listed;
+    return listed.filter((o) => !privateMediaKey(o.key) && !(this.#grant.provider.store === 'content' && isPersonalMemoryKey(o.key))
+      && !(this.#grant.published && isDraftKey(o.key)));
   }
 
   put(key: string, body: string | Uint8Array, meta: IPutMeta = {}): Promise<Response> {
     this.#writable();
-    return this.#handle.put(safeStoreKey(key), body, meta);
+    if (privateMediaKey(safeStoreKey(key)) || this.#grant.provider.store === 'media') throw new CapabilityError('Media writes require Root media commands');
+    return this.#handle.put(this.#readable(safeStoreKey(key)), body, meta);
   }
 
   delete(key: string): Promise<Response> {
     this.#writable();
-    return this.#handle.delete(safeStoreKey(key));
+    if (privateMediaKey(safeStoreKey(key)) || this.#grant.provider.store === 'media') throw new CapabilityError('Media writes require Root media commands');
+    return this.#handle.delete(this.#readable(safeStoreKey(key)));
   }
 
   /** a published-only grant refuses a draft before any request is made */
   #readable(key: string): string {
+    if (privateMediaKey(key)) throw new CapabilityError('Private media requires Root media commands');
+    const mediaConnector = this.#grant.provider.connector;
+    if (mediaConnector.transport === 'web') {
+      const base = new URL(mediaConnector.url); const target = new URL(mediaConnector.url + key);
+      if (!target.pathname.startsWith(base.pathname)) throw new CapabilityError('Store key left its provider');
+      let effective: string; try {
+        effective = decodeURIComponent(target.pathname.slice(base.pathname.length)).replace(/^\/+/, '');
+      } catch {
+        throw new CapabilityError('Invalid store key');
+      }
+      if (privateMediaKey(effective)) throw new CapabilityError('Private media requires Root media commands');
+    }
+    if (this.#grant.provider.store === 'content') {
+      let addressed = key;
+      const connector = this.#grant.provider.connector;
+      if (connector.transport === 'web') {
+        // HTTP normalizes encoded dot segments and the destination decodes its object path.
+        // Validate that effective key too; S3 encodes literal percent characters itself.
+        const base = new URL(connector.url);
+        const target = new URL(connector.url + key);
+        if (!target.pathname.startsWith(base.pathname)) throw new CapabilityError('Managed content key left its provider');
+        try {
+          addressed = decodeURIComponent(target.pathname.slice(base.pathname.length)).replace(/^\/+/, '');
+        } catch {
+          throw new CapabilityError('Invalid managed content key');
+        }
+      }
+      if (isPersonalMemoryKey(addressed)) throw new CapabilityError('Personal memory requires its private Root port');
+    }
     if (this.#grant.published && isDraftKey(key)) throw new CapabilityError(`store "${this.#grant.provider.name}": drafts are not granted`);
     return key;
   }
@@ -166,7 +206,7 @@ export function capabilityView(
   const providers: IStoreConnector[] = [];
   const bindings: Record<string, unknown> = {};
   registry.forEach((provider, index) => {
-    if (provider.connector.transport === 'web') {
+    if (provider.connector.transport === 'web' && provider.store !== 'content') {
       providers.push(provider);
       return;
     }

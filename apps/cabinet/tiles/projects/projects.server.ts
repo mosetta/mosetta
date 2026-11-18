@@ -1,130 +1,82 @@
-// The cabinet's own server code — the platform as a project of its own (docs: the platform as a
-// tenant): what the cabinet's Worker answered itself is asked here of the project's own database,
-// as any project on the platform reads a database of its own. The registry — projects, members,
-// tokens — is the cabinet project's database since ADR-0087: the person's account is read from it,
-// and their sites are made and removed in it.
-import {
-  DATABASE_TOKEN,
-  defineServerSide,
-  DiInject,
-  DiServerAction,
-  ICreateSchema,
-  REQUEST_TOKEN,
-  SECRETS_TOKEN,
-  ServerAction,
-} from '@mosetta/server-action/server';
-import { CALLER_TOKEN } from '@mosetta/server-action/core';
-import type { ICaller } from '@mosetta/server-action/core';
-import type { IDatabase, ISecrets, IServerActionAccess, IServerActionPayload } from '@mosetta/server-action/server';
-import type { IPerson } from '@mosetta/tenancy';
-import { accountOf, hostOf, provision, removeProject } from '@mosetta/cloudflare/provisioning';
-import { NO_PROVISIONING, provisioningOf } from './platformProvisioning';
-import type { IAccount } from './cabinet';
+// Cabinet actions receive typed Root operations. Identity and provisioning remain on the host.
+import { defineServerSide, DiInject, DiServerAction, PLATFORM_TOKEN, PlatformControlError, ServerAction } from '@mosetta/server-action/server';
+import type { ICreateSchema, IPlatformOperations, IServerActionPayload } from '@mosetta/server-action/server';
 import { createSiteToken, myAccountToken, removeSiteToken } from './projectsCommon';
 import type { TCreateSite, TMyAccount, TRemoveSite } from './projectsCommon';
 
-const signedIn = (caller: ICaller | null): caller is ICaller & { id: string; via: string; login: string } => typeof caller?.id === 'string' && caller.id.length > 0 && typeof caller.via === 'string' && typeof caller.login === 'string' && caller.login.length > 0;
+const problem = (error: unknown) => ({ ok: false as const,
+  code: error instanceof PlatformControlError ? error.code : 'PLATFORM_UNAVAILABLE',
+  message: 'The platform operation could not be completed.' });
 
-const personOf = (caller: ICaller | null): IPerson | null => (signedIn(caller) ? { id: caller.id, via: caller.via, login: caller.login } : null);
-
-@DiServerAction(myAccountToken, { description: 'The account of the person signed in: their sites, how many they may make, the platform\'s palettes' })
+@DiServerAction(myAccountToken, { description: 'The signed-in person’s sites and project quota' })
 class MyAccountAction extends ServerAction<{}, TMyAccount> {
-  constructor(
-    @DiInject(DATABASE_TOKEN) private readonly db: IDatabase,
-    @DiInject(SECRETS_TOKEN) private readonly secrets: ISecrets,
-    @DiInject(CALLER_TOKEN) private readonly caller: ICaller | null,
-    @DiInject(REQUEST_TOKEN) private readonly request: Request,
-  ) {
+  constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {
     super();
   }
 
-  // anybody may ask: nobody signed in is told so, and the page offers the sign-in
   authorize() {
     return true;
   }
 
   createSchema({ builder }: ICreateSchema) {
-    return builder.object({});
+    return builder.object({}).strict();
   }
 
   async action(): Promise<TMyAccount> {
-    const person = personOf(this.caller);
-    if (!person) return { ok: false, code: 'SIGN_IN_REQUIRED', message: 'nobody is signed in' };
-    const p = (await provisioningOf(this.db, this.secrets, this.request))?.p ?? null;
-    if (!p) return { ok: false, code: 'NO_PROVISIONING', message: NO_PROVISIONING };
+    if (!this.platform) return { ok: false, code: 'SIGN_IN_REQUIRED', message: 'Sign in to see your sites.' };
     try {
-      // (the platform keeps secrets: who manages a shared site's sets them — the summary says who may)
-      const account: IAccount = await accountOf(p, person);
-      return { ok: true, account };
-    } catch (e) {
-      return { ok: false, code: 'REGISTRY_FAILED', message: String((e as Error).message ?? e).slice(0, 300) };
+      return { ok: true, account: await this.platform.account() };
+    } catch (error) {
+      return { ok: false, code: error instanceof PlatformControlError && error.code === 'SIGN_IN_REQUIRED' ? 'SIGN_IN_REQUIRED' : 'REGISTRY_FAILED', message: 'The account could not be loaded.' };
     }
   }
 }
 
-// MAKING AND REMOVING A SITE, as the cabinet project's own code: the record in the registry (this
-// project's database) and the template's content copied into the new project's folder — with the
-// platform's store template from this project's secrets (platformProvisioning.ts), as any business
-// project on the platform reaches a bucket of its own. The words are the same the Worker spoke
-// (provisioning.ts).
-
-@DiServerAction(createSiteToken, { description: 'A new site of the signed-in person: its record and the template\'s content, under the address asked' })
-class CreateSiteAction extends ServerAction<{ subdomain: string }, TCreateSite> {
-  constructor(
-    @DiInject(DATABASE_TOKEN) private readonly db: IDatabase,
-    @DiInject(SECRETS_TOKEN) private readonly secrets: ISecrets,
-    @DiInject(CALLER_TOKEN) private readonly caller: ICaller | null,
-    @DiInject(REQUEST_TOKEN) private readonly request: Request,
-  ) {
+@DiServerAction(createSiteToken, { description: 'Create a site with a stable creation attempt' })
+class CreateSiteAction extends ServerAction<{ requestId: string; subdomain: string }, TCreateSite> {
+  constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {
     super();
   }
 
-  authorize({ caller }: IServerActionAccess<{ subdomain: string }>) {
-    return signedIn(caller);
+  authorize() {
+    return true;
   }
 
   createSchema({ builder }: ICreateSchema) {
-    return builder.object({ subdomain: builder.string().min(1).max(64) });
+    return builder.object({ requestId: builder.string().uuid(), subdomain: builder.string().min(1).max(64) }).strict();
   }
 
-  async action({ input }: IServerActionPayload<{ subdomain: string }>): Promise<TCreateSite> {
-    const person = personOf(this.caller);
-    if (!person) return { ok: false, code: 'SIGN_IN_REQUIRED', message: 'nobody is signed in' };
-    const p = (await provisioningOf(this.db, this.secrets, this.request))?.p ?? null;
-    if (!p) return { ok: false, code: 'NO_PROVISIONING', message: NO_PROVISIONING };
-    const made = await provision(p, person, input.subdomain);
-    if (!made.ok) return { ok: false, code: made.code, message: made.message };
-    return { ok: true, id: made.project.id, subdomain: made.project.subdomain, host: hostOf(made.project, p) };
+  async action({ input }: IServerActionPayload<{ requestId: string; subdomain: string }>): Promise<TCreateSite> {
+    if (!this.platform) return { ok: false, code: 'SIGN_IN_REQUIRED', message: 'Sign in to create a site.' };
+    try {
+      return { ok: true, ...await this.platform.create(input.requestId, input.subdomain) };
+    } catch (error) {
+      return problem(error);
+    }
   }
 }
 
-@DiServerAction(removeSiteToken, { description: 'Removes a site of the signed-in person — its owner types its address again to say they mean it' })
+@DiServerAction(removeSiteToken, { description: 'Remove a site after confirming its address' })
 class RemoveSiteAction extends ServerAction<{ id: string; confirm: string }, TRemoveSite> {
-  constructor(
-    @DiInject(DATABASE_TOKEN) private readonly db: IDatabase,
-    @DiInject(SECRETS_TOKEN) private readonly secrets: ISecrets,
-    @DiInject(CALLER_TOKEN) private readonly caller: ICaller | null,
-    @DiInject(REQUEST_TOKEN) private readonly request: Request,
-  ) {
+  constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {
     super();
   }
 
-  authorize({ caller }: IServerActionAccess<{ id: string; confirm: string }>) {
-    return signedIn(caller);
+  authorize() {
+    return true;
   }
 
   createSchema({ builder }: ICreateSchema) {
-    return builder.object({ id: builder.string().min(1).max(64), confirm: builder.string().max(64) });
+    return builder.object({ id: builder.string().min(1).max(512), confirm: builder.string().max(64) }).strict();
   }
 
   async action({ input }: IServerActionPayload<{ id: string; confirm: string }>): Promise<TRemoveSite> {
-    const person = personOf(this.caller);
-    if (!person) return { ok: false, code: 'SIGN_IN_REQUIRED', message: 'nobody is signed in' };
-    const p = (await provisioningOf(this.db, this.secrets, this.request))?.p ?? null;
-    if (!p) return { ok: false, code: 'NO_PROVISIONING', message: NO_PROVISIONING };
-    const removed = await removeProject(p, person, input.id, input.confirm);
-    return removed.ok ? { ok: true } : { ok: false, code: removed.code, message: removed.message };
+    if (!this.platform) return { ok: false, code: 'SIGN_IN_REQUIRED', message: 'Sign in to remove a site.' };
+    try {
+      await this.platform.remove(input.id, input.confirm); return { ok: true };
+    } catch (error) {
+      return problem(error);
+    }
   }
 }
-
 export default defineServerSide({ services: [MyAccountAction, CreateSiteAction, RemoveSiteAction] });

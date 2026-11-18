@@ -1,0 +1,36 @@
+import { ConnectorHandle, parseStoreConnectors, StoreConnectors } from '@mosetta/stores';
+import type { IStoreConnector, StoreKind, StoreOp } from '@mosetta/stores';
+import { inwardHeaders } from './shared';
+import type { TRequestStoreGrant } from './shared';
+import { BLOCK_ORIGIN_HEADER, IDENTITY_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
+import { PROJECT_ACCESS_HEADER } from '@mosetta/server-action/access';
+
+/** Factory pre-reads have the same public/verified-preview policy as the eventual isolate. */
+export class FactoryContentStores extends StoreConnectors {
+  private readonly content: ConnectorHandle | null;
+
+  constructor(registry: readonly IStoreConnector[], fetchImpl: typeof fetch, grant: TRequestStoreGrant, request: Request) {
+    super(registry, fetchImpl);
+    const provider = registry.find((one) => one.store === 'content');
+    if (!provider) {
+      this.content = null; return;
+    }
+    const selected = new URL(request.url).searchParams.get('previewToken')
+      ?? new URLSearchParams(request.headers.get(BLOCK_ORIGIN_HEADER) ?? '').get('preview');
+    const headers = inwardHeaders(request.headers);
+    for (const name of ['authorization', IDENTITY_HEADER, SITE_HEADER, PROJECT_ACCESS_HEADER]) headers.delete(name);
+    // Pre-reads use public data or a host-held preview port, never the visitor's credentials.
+    const inward = new Request(request.url, { headers, signal: request.signal });
+    const stub = grant({ provider, mode: 'read' }, inward, selected ? 'preview' : 'public', []);
+    const projected = parseStoreConnectors([{ ...provider, intent: 'read', connector: { transport: 'capability', binding: 'FACTORY_CONTENT' } }], { FACTORY_CONTENT: stub });
+    this.content = projected[0] ? new ConnectorHandle(projected[0]) : null;
+  }
+
+  override pick(store: StoreKind, ...need: StoreOp[]): ConnectorHandle | null {
+    return store === 'content' ? this.content && need.every((op) => this.content!.ops.has(op)) ? this.content : null : super.pick(store, ...need);
+  }
+
+  override pickIn(host: string, store: StoreKind, ...need: StoreOp[]): ConnectorHandle | null {
+    return store === 'content' ? this.pick(store, ...need) : super.pickIn(host, store, ...need);
+  }
+}

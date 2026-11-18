@@ -1,7 +1,6 @@
 import { IdentityError } from '../errors/identityError';
 import { IdentityAuthorizationCodes } from './authorizationCodes';
 import { IdentitySessionManager } from '../sessions/sessionManager';
-import { IdentitySecrets } from '../secrets/identitySecrets';
 import { identityNow } from '../access/policy';
 import type { TIdentityClock } from '../access/model';
 import type { IIdentitySessions, IIdentityTokens } from '../sessions/model';
@@ -43,7 +42,6 @@ export class IdentityCodeExchange {
   async program(input: IIdentityCodeExchange): Promise<IIdentityTokens> {
     const record = await this.consume(input, 'program');
     if (record.ceiling === null) throw new IdentityError('INVALID_PASS');
-    return this.manager.open({ personId: record.personId, kind: 'program', label: record.label, clientId: record.clientId,
-      grant: { id: IdentitySecrets.random(), ceiling: record.ceiling } });
+    return this.manager.openProgram(record);
   }
 }

@@ -1,5 +1,5 @@
-// A HOST DESCRIBES ITSELF. Every installation answers the protocol's own routes (the pages, the
-// content, a media upload, the translator); beyond them each keeps what it can — the project's
+// A HOST DESCRIBES ITSELF. Every installation answers its pages/content/translator routes. A
+// configured native media plane is declared explicitly; each host keeps what it can — the project's
 // secrets, the services it takes, the person's own repositories to link. (The project's notes, its
 // journal, what it links and the conversations are the editor's own code since ADR-0088; an
 // assistant, its tools and dictation are a palette's the site takes — neither is the host's.) At `/__mosetta__/project` it says which, by
@@ -12,6 +12,8 @@ export const PROJECT_INFO_PATH = '/__mosetta__/project';
 
 /** what a host may keep for the editor beyond the protocol's routes */
 export const HOST_CAPABILITIES = [
+  /** private staged upload, verified save and separate publication */
+  'media',
   /** the person's own repositories the platform's GitHub app reads — one to link to the project */
   'repositories',
   /** the tile palettes the site takes, switched by its owner */
@@ -22,6 +24,8 @@ export const HOST_CAPABILITIES = [
   'services',
   /** the site's people and roles — seen by its people, changed by whoever manages them */
   'members',
+  /** one-time project role invitations */
+  'invitations',
   /** the project's logical resource scopes and their management */
   'scopes',
 ] as const;

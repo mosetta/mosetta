@@ -21,10 +21,10 @@ import { DiContainer } from '@mosetta/di';
 import { fullServerTileId, serverActionRoute } from '@mosetta/server-action/core';
 import type { IDescribedAction, IDescribedHandler } from '@mosetta/server-action/core';
 import { ENTITY_NAME_RE } from '@mosetta/content';
-import type { ICatalogEntry, IPageDoc } from '@mosetta/content';
+import type { ICatalogEntry, IPageDoc, IContentMutationTarget, ILoadedDraft } from '@mosetta/content';
 import { Composer } from '@mosetta/ui';
 import '@mosetta/ui/composer.css';
-import { createPageDraftToken, createPageToken, deletePageToken, listComponentsToken, listPagesToken, loadPageToken, publishPageToken, savePageDraftToken } from './contentCommon';
+import { createPageDraftToken, createPageToken, deletePageToken, listComponentsToken, listPagesToken, loadPageToken, loadPageDraftToken, publishPageToken, savePageDraftToken } from './contentCommon';
 import type { IPageListEntry } from './contentCommon';
 import { basePathOf, NEW_ITEM, pathOfView } from '../workbench/workbenchAddress';
 import { formRootOf } from './formRoot';
@@ -407,13 +407,14 @@ function useCatalogCtx(): ICatalogCtx | null {
 
 interface IAddressListed {
   readonly name: string;
+  readonly target: IContentMutationTarget;
   readonly route: string | null;
   readonly live: number | null;
 }
 
 const listedOf = (entries: readonly IPageListEntry[]): IAddressListed[] => entries
   .filter((e) => e.meta.endpoint)
-  .map((e) => ({ name: e.name, route: e.livePattern ?? e.drafts[0]?.pattern ?? null, live: e.meta.live }))
+  .map((e) => ({ name: e.name, target: e.target, route: e.livePattern ?? e.drafts[0]?.pattern ?? null, live: e.meta.live }))
   .sort((a, b) => (a.route ?? '').localeCompare(b.route ?? ''));
 
 /** what an address answers with, among what is offered (the same tile at any version) */
@@ -463,8 +464,8 @@ function NewAddress({ offers, catalog, taken, install, onCreated, onCancel }: IN
       ? { id: name, reference: chosen.module, pattern: route, endpoint: { kind: 'action', action: chosen.name }, children: [] }
       : { id: name, reference: chosen.module, pattern: route, endpoint: { kind: 'handler', handler: chosen.name }, settings, children: [] };
     try {
-      const { draftId } = await call<{ draftId: string }>(createPageToken.actionName, { scopeId, name, page });
-      await call(publishPageToken.actionName, { name, draftId, title: 'Created in the API' });
+      const { draftId, target } = await call<{ draftId: string; target: IContentMutationTarget }>(createPageToken.actionName, { scopeId, name, page });
+      await call(publishPageToken.actionName, { name, target, draftId, title: 'Created in the API' });
       onCreated(name);
     } catch (e) {
       setProblem(String((e as Error)?.message ?? e));
@@ -593,9 +594,10 @@ function Address({ listed, offers, catalog, onChanged, onDeleted }: IAddressProp
     setBusy(true);
     setProblem(null);
     try {
-      const { draftId, page } = await call<{ draftId: string; page: IPageDoc & { seq?: number } }>(createPageDraftToken.actionName, { name: listed.name });
-      await call(savePageDraftToken.actionName, { name: listed.name, draftId, page: { ...page, seq: (page.seq ?? 1) + 1, settings } });
-      await call(publishPageToken.actionName, { name: listed.name, draftId, title: 'Settings changed in the API' });
+      const { draftId, target } = await call<{ draftId: string; target: IContentMutationTarget }>(createPageDraftToken.actionName, { name: listed.name, target: listed.target });
+      const { draft } = await call<{ draft: ILoadedDraft<IPageDoc> }>(loadPageDraftToken.actionName, { name: listed.name, draftId });
+      await call(savePageDraftToken.actionName, { name: listed.name, target, draftId, page: { ...draft.doc, seq: (draft.doc.seq ?? 1) + 1, settings } });
+      await call(publishPageToken.actionName, { name: listed.name, target, draftId, title: 'Settings changed in the API' });
       onChanged();
     } catch (e) {
       setProblem(String((e as Error)?.message ?? e));
@@ -606,7 +608,7 @@ function Address({ listed, offers, catalog, onChanged, onDeleted }: IAddressProp
   const remove = async () => {
     setBusy(true);
     try {
-      await call(deletePageToken.actionName, { name: listed.name });
+      await call(deletePageToken.actionName, { name: listed.name, target: listed.target });
       onDeleted();
     } catch (e) {
       setProblem(String((e as Error)?.message ?? e));

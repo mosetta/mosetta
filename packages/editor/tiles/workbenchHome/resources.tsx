@@ -3,11 +3,13 @@
 // memory module (memory.server.ts). The assistant reads them too. Any editor links more: one of their
 // own repositories (the host lists them — the platform's GitHub app is its; GitHub is connected, or a
 // repository added to the app, in the cabinet, which sends them back here) or a site's address;
-// whoever linked one may unlink it.
+// saved scope permissions determine who may unlink it.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useServerActionCall } from '@mosetta/react/server-action';
 import { linkResourceToken, listResourcesToken, unlinkResourceToken } from '../memory/memoryCommon';
-import type { IResource, TResourceLink, TResourcesChange } from '../memory/memoryCommon';
+import type { IProjectResource as IResource, TProjectMemoryResult as TResourcesChange } from '@mosetta/content';
+import type { TResourceLink } from '../memory/memoryCommon';
+import { useSelectedScope } from '../workbench/selectedScope';
 import { resourceIdOf } from '../memory/memoryLogic';
 
 /** back from GitHub, the address says how it went */
@@ -85,6 +87,7 @@ export function rankOwnRepositories<T extends { fullName: string }>(repositories
 
 /** the resources, asked once — null while asked, and where the site's code cannot keep them */
 function useResources() {
+  const selectedScope = useSelectedScope();
   const list = useServerActionCall(listResourcesToken);
   const linkCall = useServerActionCall(linkResourceToken);
   const unlinkCall = useServerActionCall(unlinkResourceToken);
@@ -101,16 +104,19 @@ function useResources() {
     try {
       const said = await work();
       if (!said.ok) return said.message;
-      setResources(said.resources);
+      setResources((await list({})).resources);
       return null;
     } catch (e) {
       return (e as Error).message || 'the site could not be reached';
     }
-  }, []);
+  }, [list]);
   return {
     resources,
-    unlink: (id: string) => change(() => unlinkCall({ id })),
-    link: (asked: TResourceLink) => change(() => linkCall(asked)),
+    unlink: (id: string) => {
+      const saved = resources?.find((one) => one.id === id);
+      return saved ? change(() => unlinkCall({ target: saved.target })) : Promise.resolve('Resource changed; reload first');
+    },
+    link: (asked: TResourceLink) => change(() => linkCall({ scopeId: selectedScope, link: asked })),
   };
 }
 
@@ -291,7 +297,7 @@ export function ResourcesCard({ repositories }: { repositories: string | null })
       {adding === 'repository' && repositories ? (
         <RepositoryPicker path={repositories}
                           address={oldSite}
-                          linked={new Set(resources.map((r) => r.id))}
+                          linked={new Set(resources.map((r) => resourceIdOf(r.link)))}
                           onClose={() => setAdding(null)}
                           onLink={(repository) => void run(() => link({ kind: 'github', fullName: repository.fullName, installationId: repository.installationId }), () => setAdding(null))} />
       ) : null}

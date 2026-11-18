@@ -2,7 +2,7 @@
 // registry (`myAccount`, projects.server.ts), the bar on top, the sign-in, and the settings of a
 // site — the pages are the list of sites (projects) and one site's settings (site).
 import { useEffect, useState } from 'react';
-import { Link, useAddToHead } from '@mosetta/react';
+import { useAddToHead } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
 import { Mosaic } from '@mosetta/ui';
 import { myAccountToken } from './projectsCommon';
@@ -22,7 +22,7 @@ export interface IProject {
   readonly publicOrigin: string | null;
   /** the distributions it disconnected, by namespace */
   readonly disabledDistributions?: readonly string[];
-  /** the person may remove it — its owner, a shared site, not the template */
+  /** Removal is supported and allowed for this shared, unprotected site. */
   readonly removable?: boolean;
   /** the namespace of its own code */
   readonly namespace?: string;
@@ -58,6 +58,7 @@ export interface IDistribution {
 }
 
 export interface IAccount {
+  readonly id: string;
   readonly login: string;
   readonly limit: number;
   readonly owned: number;
@@ -82,7 +83,7 @@ export const PROBLEMS: Record<string, string> = {
   CONFIRMATION_MISMATCH: 'The name typed is not the site\'s',
   TEMPLATE_PROTECTED: 'New sites are copied from this one — it stays',
   DEDICATED_PROJECT: 'A dedicated site is retired by the platform',
-  REMOVE_FAILED: 'Not everything of the site could be removed — delete it again to finish',
+  REMOVE_FAILED: 'The site could not be removed. Check its status and try again',
   NO_SUCH_TOKEN: 'This token is already gone',
   SIGN_IN_GONE: 'No sign-in waits under this code — it expired or was already used. Run mosetta login again',
 };
@@ -120,11 +121,8 @@ export const STATUS_LABEL: Record<IProject['status'], string> = {
   provisioning: 'Being created',
   active: 'Live',
   suspended: 'Suspended',
-  deleting: 'Being deleted',
+  deleting: 'Removed',
 };
-
-/** the person's access tokens — programs acting as them */
-export const TOKENS_PAGE = '/tokens';
 
 /** where a site's settings live in the cabinet */
 export const settingsPath = (site: Pick<IProject, 'subdomain'>, tab?: string): string => `/sites/${encodeURIComponent(site.subdomain)}${tab ? `/${tab}` : ''}`;
@@ -151,15 +149,19 @@ export function hintSignedIn(login: string | null): void {
  * browser's session names. Read by the cabinet's own code; a site made, removed or changed asks it
  * again by itself (the actions invalidate the account's tag).
  */
-export function useAccount(): { load: TLoad; auth: string | null | undefined } {
+export function useAccount(): { load: TLoad; auth: string | null | undefined; accountUrl: string | null } {
   const addToHead = useAddToHead();
   addToHead('cab-fonts', 'link', { rel: 'stylesheet', href: FONTS });
   const [auth, setAuth] = useState<string | null | undefined>(undefined);
+  const [accountUrl, setAccountUrl] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
     fetch(PROJECT).then(async (res) => {
-      const described = res.ok ? (await res.json()) as { authOrigin?: unknown } : null;
-      if (alive) setAuth(typeof described?.authOrigin === 'string' ? described.authOrigin : null);
+      const described = res.ok ? (await res.json()) as { authOrigin?: unknown; accountUrl?: unknown } : null;
+      if (alive) {
+        setAuth(typeof described?.authOrigin === 'string' ? described.authOrigin : null);
+        setAccountUrl(typeof described?.accountUrl === 'string' ? described.accountUrl : null);
+      }
     }).catch(() => alive && setAuth(null));
     return () => {
       alive = false;
@@ -179,10 +181,10 @@ export function useAccount(): { load: TLoad; auth: string | null | undefined } {
   useEffect(() => {
     if (login !== undefined) hintSignedIn(login);
   }, [login]);
-  return { load, auth };
+  return { load, auth, accountUrl };
 }
 
-export function TopBar({ account, auth }: { account: IAccount | null; auth: string | null | undefined }) {
+export function TopBar({ account, auth, accountUrl }: { account: IAccount | null; auth: string | null | undefined; accountUrl?: string | null }) {
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const signOutHere = async () => {
@@ -211,15 +213,15 @@ export function TopBar({ account, auth }: { account: IAccount | null; auth: stri
                 size={22} />
         <span className="cab-brand__name">mosetta</span>
       </a>
+      {accountUrl ? <a className="cab-who__out"
+                       data-test-id="cab-account-link"
+                       href={accountUrl}>Sessions and keys</a> : null}
       {account && auth && (
         <div className="cab-who">
           <Mosaic seed={account.login.toLowerCase()}
                   size={22}
                   className="cab-who__tile" />
           <span className="cab-who__login">{account.login}</span>
-          <Link className="cab-who__out"
-                data-test-id="cab-tokens-link"
-                href={TOKENS_PAGE}>Access tokens</Link>
           <button type="button"
                   className="cab-who__out"
                   disabled={signingOut}

@@ -6,6 +6,8 @@ import type { TDatabaseGrant, TRequestStoreGrant, TSecretsGrant } from './shared
 export interface IExecutionTarget {
   readonly moduleId: string;
   readonly source: IArtifactRef;
+  /** Actual resolver location, never forwarding metadata or application input. */
+  readonly sourceUrl?: string | null;
   readonly endpoint: IEndpointCall | null;
 }
 
@@ -16,6 +18,9 @@ export interface IRequestExecution {
   readonly secrets?: TSecretsGrant | null;
   readonly database?: TDatabaseGrant | null;
   readonly callerOutbound?: ICallerFetch | null;
+  readonly personal?: ICallerFetch | null;
+  readonly platform?: ICallerFetch | null;
+  readonly code?: ICallerFetch | null;
 }
 
 /** Resolves protected action context after routing; public page rendering never invokes it. */

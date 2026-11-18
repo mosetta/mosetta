@@ -121,6 +121,7 @@ export class MemoryRegistry implements IProjectRegistry {
       subdomain: input.subdomain,
       namespace,
       status: input.status ?? 'provisioning',
+      ready: true,
       mode: input.mode ?? 'shared',
       storage: input.storage ?? { bucket: null, prefix: projectPrefix(id) },
       createdAt: this.now(),

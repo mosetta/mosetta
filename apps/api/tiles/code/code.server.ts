@@ -12,7 +12,10 @@
 // changes, the catalogs grow, a catalog is written over exactly the copy the plan was made from, a
 // fresh module's bytes are the ones its catalog entry vouches for. A project's TILE PALETTE (the
 // host says so, naming its brand) takes a build of that brand alone, every tile with its integrity.
-import { parseStoreConnectors, ConnectorHandle } from '@mosetta/stores';
+import { safeStoreKey } from '@mosetta/stores';
+import { CodeIoSession, CodeIoRefused } from '@mosetta/server-action/server';
+import { CODE_IO_BINDING } from '@mosetta/server-action/core';
+import type { ICallerFetch } from '@mosetta/server-action/core';
 import { IDENTITY_HEADER, parseCaller, PUBLISH_TARGET_HEADER } from '@mosetta/server-action/core';
 import { checkPaletteBuild, contentTypeOf, describedBuild, planRelease, pushedBuild, readManifest, release, RELEASE_MANIFEST, ReleaseRefused } from '@mosetta/build/release';
 import { addDraft, DraftRefused, draftsOf } from './drafts';
@@ -27,7 +30,7 @@ interface ITarget {
 }
 
 interface IActionEnv {
-  readonly PROVIDERS?: unknown;
+  readonly [CODE_IO_BINDING]?: ICallerFetch | null;
 }
 
 const json = (status: number, body: unknown): Response => new Response(JSON.stringify(body), {
@@ -53,13 +56,24 @@ function targetOf(request: Request): ITarget | null {
   }
 }
 
-/** the target's two stores, as the host granted them — by name */
-function storesOf(env: IActionEnv | undefined, target: string): { public: ConnectorHandle; private: ConnectorHandle } | null {
-  const granted = parseStoreConnectors(env?.PROVIDERS, env as Record<string, unknown> | undefined);
-  const named = (store: string) => granted.find((p) => p.name === `${target}:${store}` && p.connector.transport === 'capability');
-  const pub = named('public-code');
-  const priv = named('private-code');
-  return pub && priv ? { public: new ConnectorHandle(pub), private: new ConnectorHandle(priv) } : null;
+/** A private invocation port is the only authority; provider metadata is never a fallback. */
+function storesOf(env: IActionEnv | undefined, _target: string): CodeIoSession | null {
+  const port = env?.[CODE_IO_BINDING];
+  return port && typeof port.fetch === 'function' ? new CodeIoSession(port) : null;
+}
+
+function checkedManifest(value: unknown, release: boolean): ReturnType<typeof readManifest> {
+  const manifest = readManifest(value);
+  const files = manifest.files as Record<'public' | 'private', readonly { key: string }[]>;
+  for (const side of ['public', 'private'] as const) for (const file of files[side]) {
+    try {
+      safeStoreKey(file.key);
+    } catch {
+      throw new ReleaseRefused('push refused: invalid artifact path');
+    }
+    if (release && /^(sources|drafts|releases)\//.test(file.key)) throw new ReleaseRefused('push refused: reserved artifact path');
+  }
+  return manifest;
 }
 
 const decoder = new TextDecoder();
@@ -80,7 +94,7 @@ function unpacked(bytes: Uint8Array): { manifest: unknown; files: Map<string, Ui
 const randomId = (): string => [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 async function plan(request: Request, target: ITarget, stores: NonNullable<ReturnType<typeof storesOf>>): Promise<Response> {
-  const manifest = readManifest(await request.json());
+  const manifest = checkedManifest(await request.json(), true);
   if (target.palette) checkPaletteBuild(manifest.catalogs, target.palette);
   const planned = await planRelease(stores, describedBuild(manifest));
   return json(200, { ok: true, target: target.name, ...planned });
@@ -88,7 +102,7 @@ async function plan(request: Request, target: ITarget, stores: NonNullable<Retur
 
 async function push(request: Request, target: ITarget, stores: NonNullable<ReturnType<typeof storesOf>>): Promise<Response> {
   const { manifest: raw, files } = unpacked(new Uint8Array(await request.arrayBuffer()));
-  const manifest = readManifest(raw);
+  const manifest = checkedManifest(raw, true);
   if (target.palette) checkPaletteBuild(manifest.catalogs, target.palette);
   const provenance = manifest.provenance as { commit?: unknown; dirty?: unknown };
   if (target.requireClean && provenance.dirty !== false) {
@@ -107,19 +121,21 @@ async function push(request: Request, target: ITarget, stores: NonNullable<Retur
     provenance,
     ...result,
   };
-  const traced = await stores.private.put(`releases/${record.id}.json`, JSON.stringify(record, null, 2), { contentType: 'application/json; charset=utf-8', ifNoneMatch: '*' });
+  const traced = await stores.trace(record.id, record);
   await traced.arrayBuffer();
+  await stores.finish();
   return json(200, { ok: true, release: record, traced: traced.ok });
 }
 
 async function draft(request: Request, target: ITarget, stores: NonNullable<ReturnType<typeof storesOf>>): Promise<Response> {
   if (!target.palette) return refused(`draft refused: "${target.name}" is no tile palette — a draft goes into a palette`);
   const { manifest: raw, files } = unpacked(new Uint8Array(await request.arrayBuffer()));
-  const manifest = readManifest(raw);
+  const manifest = checkedManifest(raw, false);
   checkPaletteBuild(manifest.catalogs, target.palette);
   // a draft is the WHOLE build — every file of it, not what a release would still need
   const build = await pushedBuild(manifest, files) as Parameters<typeof addDraft>[2];
   const made = await addDraft(stores, target.palette, build, { by: parseCaller(request.headers.get(IDENTITY_HEADER)), provenance: manifest.provenance as Record<string, unknown> }, { contentTypeOf });
+  await stores.finish();
   return json(200, { ok: true, ...made });
 }
 
@@ -137,6 +153,10 @@ export default {
       if (action === 'drafts') return json(200, { ok: true, drafts: target.palette ? await draftsOf(stores.private) : [] });
       return json(404, { ok: false, error: { code: 'NO_SUCH_ACTION', message: `code has no action "${action}"` } });
     } catch (e) {
+      await stores.abandon().catch(() => undefined);
+      if (e instanceof CodeIoRefused) {
+        return json(e.status, { ok: false, error: { code: e.code, message: e.message } });
+      }
       if (e instanceof ReleaseRefused) return refused(e.message, { conflicts: (e as ReleaseRefused & { conflicts?: unknown }).conflicts ?? [] });
       if (e instanceof DraftRefused) return refused(e.message);
       throw e;

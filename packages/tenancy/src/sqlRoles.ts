@@ -11,6 +11,7 @@ interface IRoleSnapshotRow {
   human_ids: string;
   roles: string;
   members: string;
+  invitations: string;
 }
 
 /** Universal ownership through included roles, regardless of a display title or role ID. */
@@ -24,7 +25,7 @@ export const OWNED_PROJECT_COUNT = `(WITH RECURSIVE held(project_id, role_id) AS
 SELECT COUNT(DISTINCT h.project_id) FROM held h
   JOIN project_roles r ON r.project_id = h.project_id AND r.id = h.role_id
   JOIN json_each(r.allowances) a
-WHERE json_extract(a.value, '$.permission') = '*' AND json_extract(a.value, '$.scopeId') = '*')`;
+WHERE NOT EXISTS(SELECT 1 FROM project_retirements tombstone WHERE tombstone.project_id=h.project_id) AND json_extract(a.value, '$.permission') = '*' AND json_extract(a.value, '$.scopeId') = '*')`;
 
 /** Normalized role storage; all reads in an authorization decision share one SQLite snapshot. */
 export class SqlProjectRoleStore implements IProjectRoleStore {
@@ -51,13 +52,16 @@ export class SqlProjectRoleStore implements IProjectRoleStore {
       + '(SELECT json_group_array(json_object(\'projectId\', project_id, \'id\', id, \'title\', title, \'allowances\', json(allowances), \'includes\', json(includes))) '
       + 'FROM (SELECT * FROM project_roles WHERE project_id = v.project_id ORDER BY id)) AS roles, '
       + '(SELECT json_group_array(json_object(\'userId\', user_id, \'roleId\', role_id)) FROM '
-      + '(SELECT user_id, role_id FROM grants WHERE project_id = v.project_id ORDER BY user_id, role_id)) AS members '
+      + '(SELECT user_id, role_id FROM grants WHERE project_id = v.project_id ORDER BY user_id, role_id)) AS members, '
+      + '(SELECT json_group_array(json_object(\'id\', id, \'roleIds\', json(role_ids))) FROM '
+      + '(SELECT id, role_ids FROM project_invitations WHERE project_id = v.project_id AND state = \'pending\' '
+      + 'AND expires_at_ms > (CAST(strftime(\'%s\', \'now\') AS INTEGER) * 1000 + CAST(substr(strftime(\'%f\', \'now\'), 4, 3) AS INTEGER)) ORDER BY id)) AS invitations '
       + 'FROM project_access_versions v WHERE v.project_id = ?',
     ).bind(JSON.stringify(candidates), projectId).first<IRoleSnapshotRow>();
     if (!row) return null;
     return {
       projectId: row.project_id, revision: row.revision, scopeIds: JSON.parse(row.scope_ids) as string[],
-      humanIds: JSON.parse(row.human_ids) as string[], roles: JSON.parse(row.roles) as IRoleDefinition[], members: JSON.parse(row.members) as IRoleMembership[], invitations: [],
+      humanIds: JSON.parse(row.human_ids) as string[], roles: JSON.parse(row.roles) as IRoleDefinition[], members: JSON.parse(row.members) as IRoleMembership[], invitations: JSON.parse(row.invitations) as IProjectRoleState['invitations'],
     };
   }
 

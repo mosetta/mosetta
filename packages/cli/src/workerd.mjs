@@ -31,12 +31,21 @@ const CTX_EXPORTS_DEFAULT_SINCE = '2025-11-17';
 export function writeWorkerdConfig({
   workerCode, port, providerOrigin, compatibilityDate = '2024-11-01',
   staticDir = null, appRoot = null, contentRoot = null, providersJson = null,
+  contentProfile = null,
 }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-workerd-'));
   fs.writeFileSync(path.join(dir, 'worker.js'), workerCode);
   // where the project's database lives between runs (workerd wants the folder there already)
   const databaseDir = appRoot ? path.join(appRoot, '.mosetta', 'database') : null;
   if (databaseDir) fs.mkdirSync(databaseDir, { recursive: true });
+  if (contentProfile && (!staticDir || !appRoot || !/^[a-f0-9]{64}$/.test(contentProfile.root)
+    || !/^[a-f0-9]{96}$/.test(contentProfile.bootstrap) || !Number.isSafeInteger(contentProfile.expiresAtMs))) throw new Error('invalid managed local content profile');
+  if (contentProfile) fs.mkdirSync(contentProfile.stateDir, { recursive: true, mode: 0o700 });
+  const profileBindings = contentProfile ? `
+    (name = "DEV_CONTENT_PROFILE", text = "managed-local-v1"),
+    (name = "DEV_CONTENT_ROOT", text = ${JSON.stringify(contentProfile.root)}),
+    (name = "DEV_CONTENT_BOOTSTRAP", text = ${JSON.stringify(contentProfile.bootstrap)}),
+    (name = "DEV_CONTENT_BOOTSTRAP_EXPIRES", text = ${JSON.stringify(String(contentProfile.expiresAtMs))}),` : '';
 
   // ONE PORT in dev: workerd serves static itself, so a single address is exposed outward
   // (cloudflared/ngrok tunnel). The byte source is a DIRECTORY ON DISK written by node: the
@@ -54,14 +63,15 @@ export function writeWorkerdConfig({
     (name = "media", disk = (path = ${JSON.stringify(`${contentRoot ?? appRoot}/media`)}, writable = true)),
     (name = "app", disk = (path = ${JSON.stringify(appRoot)}, writable = false)),
     (name = "secrets", disk = (path = ${JSON.stringify(path.join(appRoot, '.mosetta'))}, writable = false)),
-    (name = "database", disk = (path = ${JSON.stringify(databaseDir)}, writable = true)),` : '')
+    (name = "database", disk = (path = ${JSON.stringify(databaseDir)}, writable = true)),${contentProfile ? `
+    (name = "dev-content-state", disk = (path = ${JSON.stringify(contentProfile.stateDir)}, writable = true)),` : ''}` : '')
     : '';
   // the project's database on dev: a SQLite-backed Durable Object, its file in .mosetta/database/
   // (outside git) — the same object class the platform runs, so an action's DATABASE behaves alike
   const devObjects = staticDir && appRoot
     ? `
   durableObjectNamespaces = [
-    (className = "ProjectDatabase", uniqueKey = "mosetta-project-database", enableSql = true),
+    (className = "${contentProfile ? 'DevProjectDatabase' : 'ProjectDatabase'}", uniqueKey = "mosetta-project-database", enableSql = true),
   ],
   durableObjectStorage = (localDisk = "database"),`
     : '';
@@ -76,14 +86,16 @@ export function writeWorkerdConfig({
     # the project's dev secrets: .mosetta/secrets.json, read by the DevSecrets entrypoint only
     (name = "DEV_SECRETS", service = "secrets"),
     # the project's database: the object the DatabaseCapability entrypoint reaches for an action
-    (name = "PROJECT_DATABASE", durableObjectNamespace = "ProjectDatabase"),` : '')
+    (name = "PROJECT_DATABASE", durableObjectNamespace = "${contentProfile ? 'DevProjectDatabase' : 'ProjectDatabase'}"),` : '')
     : '';
+  const contentBinding = contentProfile ? `
+    (name = "DEV_CONTENT_PROJECT", durableObjectNamespace = (serviceName = "dev-content", className = "DevContentProject")),` : '';
 
   const capnp = `using Workerd = import "/workerd/workerd.capnp";
 
 const config :Workerd.Config = (
   services = [
-    (name = "main", worker = .mainWorker),
+    (name = "main", worker = .mainWorker),${contentProfile ? '\n    (name = "dev-content", worker = .devContentWorker),' : ''}
     (name = "internet", network = (allow = ["public", "private", "local"])),${devServices}
   ],
   sockets = [
@@ -108,9 +120,24 @@ const mainWorker :Workerd.Worker = (
     # EXPLICIT provider registry with credentials: the runner registry + the dev-S3 key table
     (name = "PROVIDERS", text = ${JSON.stringify(providersJson)}),` : ''}
     # Worker Loader: the thin runner composes EVERY isolate with it. Requires --experimental.
-    (name = "LOADER", workerLoader = ()),${devBindings}
+    (name = "LOADER", workerLoader = ()),${devBindings}${profileBindings}${contentBinding}
   ],
 );
+${contentProfile ? `
+const devContentWorker :Workerd.Worker = (
+  modules = [(name = "worker.js", esModule = embed "worker.js")],
+  compatibilityDate = "${compatibilityDate}",${compatibilityDate < CTX_EXPORTS_DEFAULT_SINCE ? '\n  compatibilityFlags = ["enable_ctx_exports"],' : ''}
+  durableObjectNamespaces = [(className = "DevContentProject", uniqueKey = "mosetta-dev-content-profile", enableSql = true)],
+  durableObjectStorage = (localDisk = "dev-content-state"),
+  bindings = [
+    (name = "DEFAULT_PROVIDER_ORIGIN", text = ${JSON.stringify(providerOrigin)}),
+    (name = "FILES", service = "files"),
+    (name = "PAGES", service = "pages"),
+    (name = "PREFABS", service = "prefabs"),
+    (name = "APP", service = "app"),${profileBindings}
+  ],
+);
+` : ''}
 `;
   const configPath = path.join(dir, 'config.capnp');
   fs.writeFileSync(configPath, capnp);

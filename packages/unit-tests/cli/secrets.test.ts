@@ -2,11 +2,29 @@
 // input alone, the call through the installation's front door on to the cabinet, which takes it to
 // the site's own host for the token's holder; the scope the site's own code or one tile of it.
 import { Readable } from 'node:stream';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { credentialPath, writeCredential } from '../../cli/src/oauthCredentials.mjs';
 import { describe, expect, it } from 'vitest';
 import { secretArgsOf, secretCommand, secretLinesOf, valueFromStdin } from '../../cli/src/secrets.mjs';
 
 interface IHeld { scope?: string; name?: string; secret?: boolean; value?: string }
 interface IAsked { url: string; method: string; authorization: string | null; body: IHeld | null }
+
+const currentPass = Buffer.from(JSON.stringify({ typ: 'mosetta-access+jwt', alg: 'ES256' })).toString('base64url') + '.'
+  + Buffer.from(JSON.stringify({ v: 1, kind: 'program', iss: 'https://root.example.org', exp: Math.floor(Date.now() / 1000) + 600 })).toString('base64url') + '.signature';
+
+function withDiscovery(handler: typeof fetch): typeof fetch {
+  return (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input.toString());
+    if (url.pathname === '/.well-known/oauth-protected-resource/mcp') return Promise.resolve(Response.json({ resource: 'https://example.org/mcp', authorization_servers: ['https://root.example.org'] }));
+    if (url.pathname === '/.well-known/oauth-authorization-server') return Promise.resolve(Response.json({ issuer: 'https://root.example.org',
+      token_endpoint: 'https://root.example.org/token', registration_endpoint: 'https://root.example.org/register', device_authorization_endpoint: 'https://root.example.org/device_authorization',
+      grant_types_supported: ['urn:ietf:params:oauth:grant-type:device_code'], code_challenge_methods_supported: ['S256'] }));
+    return handler(input, init);
+  };
+}
 
 /** an installation: the front door at example.org sends the cabinet's endpoints on to platform.example.org */
 function installation() {
@@ -18,7 +36,7 @@ function installation() {
     const body = typeof init.body === 'string' ? JSON.parse(init.body) as IHeld : null;
     asked.push({ url: url.href, method: init.method ?? 'GET', authorization: headers.get('authorization'), body });
     if (url.hostname === 'example.org') return Promise.resolve(new Response(null, { status: 308, headers: { location: `https://platform.example.org${url.pathname}` } }));
-    if (headers.get('authorization') !== 'Bearer t-1') return Promise.resolve(new Response(JSON.stringify({ error: { code: 'SIGN_IN_REQUIRED' } }), { status: 401 }));
+    if (headers.get('authorization') !== `Bearer ${currentPass}`) return Promise.resolve(new Response(JSON.stringify({ error: { code: 'SIGN_IN_REQUIRED' } }), { status: 401 }));
     // a site the token's holder does not own: its host says so
     if (url.pathname === '/__mosetta__/sites/shared/secrets') return Promise.resolve(Response.json({ error: { code: 'OWNER_ONLY', message: 'only an owner of the project manages its secrets' } }, { status: 403 }));
     if (url.pathname === '/__mosetta__/sites/acme/secrets') {
@@ -28,18 +46,25 @@ function installation() {
     }
     return Promise.resolve(new Response('nothing here', { status: 404 }));
   }) as unknown as typeof fetch;
-  return { asked, held, fetchImpl };
+  return { asked, held, fetchImpl: withDiscovery(fetchImpl) };
 }
 
-const env = { MOSETTA_TOKEN: 't-1' };
+
 type TWords = { sub: string | null; name: string | null; site?: string; tile?: string; scope?: string; setting?: boolean };
-const run = (fetchImpl: typeof fetch, words: string[], stdin: Readable = Readable.from([])) => secretCommand('/nowhere', {
-  ...secretArgsOf(['secret', ...words]) as TWords,
-  cabinet: 'https://example.org',
-  fetchImpl,
-  env,
-  stdin,
-});
+const run = async (fetchImpl: typeof fetch, words: string[], stdin: Readable = Readable.from([]), destinations = ['https://example.org', 'https://platform.example.org']) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-secret-oauth-'));
+  try {
+    writeCredential(credentialPath(dir, 'https://example.org'), { version: 1, installation: 'https://example.org', issuer: 'https://root.example.org',
+      clientId: 'client', state: 'ready', destinations, accessToken: currentPass, refreshToken: 'r'.repeat(43),
+      accessExpiresAt: Date.now() + 600_000, sessionExpiresAt: Date.now() + 86400_000 });
+    return await secretCommand('/nowhere', {
+      ...secretArgsOf(['secret', ...words]) as TWords,
+      cabinet: 'https://example.org', fetchImpl: withDiscovery(fetchImpl), env: {}, dir, stdin,
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+};
 
 describe('mosetta secret', () => {
   it('puts a secret read from standard input, through the front door with the token, for the site\'s own code', async () => {
@@ -50,9 +75,10 @@ describe('mosetta secret', () => {
       'PUT https://example.org/__mosetta__/sites/acme/secrets',
       'PUT https://platform.example.org/__mosetta__/sites/acme/secrets',
     ]);
-    expect(asked.every((a) => a.authorization === 'Bearer t-1'), 'the token goes along').toBe(true);
+    expect(asked.every((a) => a.authorization === `Bearer ${currentPass}`), 'the token goes along').toBe(true);
     expect(asked[1].body?.value, 'the value whole, its line break dropped').toBe('tok-123');
     expect(secretLinesOf(done)).toEqual(['secret D1_TOKEN set for acme at /acme', '/acme  D1_TOKEN  (secret)']);
+    await expect(run(fetchImpl, ['list', '--site', 'acme'], Readable.from([]), ['https://example.org'])).rejects.toThrow('pinned destinations');
   });
 
   it('--tile narrows the scope and --setting keeps the value in the open; list shows, remove takes away', async () => {
@@ -74,7 +100,7 @@ describe('mosetta secret', () => {
     await expect(run(fetchImpl, ['put', '--site', 'acme'])).rejects.toThrow(/needs the NAME/);
     await expect(run(fetchImpl, ['rotate', 'X'])).rejects.toThrow(/put <NAME>/);
     const elsewhere = (() => Promise.resolve(new Response(null, { status: 308, headers: { location: 'https://evil.example.net/__mosetta__/sites/acme/secrets' } }))) as unknown as typeof fetch;
-    await expect(run(elsewhere, ['list', '--site', 'acme'])).rejects.toThrow(/outside its domain \(evil.example.net\)/);
+    await expect(run(elsewhere, ['list', '--site', 'acme'])).rejects.toThrow(/outside its pinned destinations \(evil.example.net\)/);
     const signedOut = (() => Promise.resolve(new Response(JSON.stringify({ error: { code: 'SIGN_IN_REQUIRED' } }), { status: 401 }))) as unknown as typeof fetch;
     await expect(run(signedOut, ['list', '--site', 'acme'])).rejects.toThrow(/401 SIGN_IN_REQUIRED/);
   });

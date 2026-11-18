@@ -54,8 +54,9 @@ describe('mosetta mcp', () => {
   });
 
   it('an installation\'s API by its cabinet; an event stream read whole', () => {
-    expect(apiOfCabinet('https://mosetta.dev')).toBe('https://api.mosetta.dev');
+    expect(apiOfCabinet('https://platform.mosetta.dev')).toBe('https://api.mosetta.dev');
     expect(answersOf('data: {"id":1}\n\ndata: [{"id":2},{"id":3}]\n')).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
     expect(answersOf('')).toEqual([]);
+    expect(() => apiOfCabinet('https://untrusted.test')).toThrow('never guessed');
   });
 });

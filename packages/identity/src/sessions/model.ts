@@ -1,5 +1,6 @@
 import type { TAccessKind } from '../access/model';
 import type { IIdentityGrant, IProgramConsent } from '../grants/model';
+import type { IIdentityCode } from '../codes/model';
 
 export interface IIdentitySession {
   readonly id: string;
@@ -15,6 +16,8 @@ export interface IIdentitySession {
 
 export interface IIdentitySessions {
   create(session: IIdentitySession, refreshHash: string, grant: IIdentityGrant | null): Promise<void>;
+  /** Private consumed-approval path: final parent/deadline check and all three inserts are atomic. */
+  createProgram?(session: IIdentitySession, refreshHash: string, grant: IIdentityGrant, approval: IIdentityCode, now: number): Promise<void>;
   /** Adds an independent refresh branch to an active interactive family after trusted code exchange. */
   branch(sessionId: string, personId: string, refreshHash: string, now: number): Promise<IIdentitySession | null>;
   /** Atomically rotates once; reusing any consumed hash revokes its whole session family. */

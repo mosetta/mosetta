@@ -19,6 +19,7 @@ import { PROBLEMS, SignIn, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount } from '../projects/cabinet';
 import { addressFrom } from './startAddress';
 import { addressOf, fixedQuestion, presetAnswer, presetOf, wishAnswer, NO_GITHUB, guessLang, languageOf, rankRepositories, REPOSITORIES_SHOWN, repositoryWords, roleOf, saveInterview, scopeOf, takeSavedInterview, useInterviewSteps, useTranscribe } from './interview';
+import { creationAttempt } from '../projects/creationAttempt';
 import { moveInToken } from './startCommon';
 import type { IAnswer, IFacts, IGithubStatus, IPick, IPlan, IQuestion, IRepository, IWishRead, TPreset } from './interview';
 import { PlanPages } from './planView';
@@ -627,7 +628,7 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
     setBusy(true);
     setProblem(null);
     try {
-      const made = await moveIn({
+      const intent = {
         subdomain: subdomain.trim(),
         onboarding: {
           from: address ?? '',
@@ -640,8 +641,11 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
           ...(plan.state === 'ready' ? { plan: plan.value } : {}),
           ...(repository ? { repository: { fullName: repository.fullName, installationId: repository.installationId } } : {}),
         },
-      });
+      };
+      const attempt = await creationAttempt(account.id, 'move-in', intent);
+      const made = await moveIn({ ...intent, requestId: attempt.requestId });
       if (made.ok) {
+        attempt.complete();
         // the page stays frozen until the workbench replaces it
         window.location.assign(made.workbench);
         return;
@@ -814,7 +818,7 @@ function Interview({ account, lang, onLang }: { account: IAccount; lang: TLang; 
 
 export default defineComponentSide<Record<string, never>>({
   Component() {
-    const { load, auth } = useAccount();
+    const { load, auth, accountUrl } = useAccount();
     const account = load.state === 'ready' ? load.account : null;
     // the browser's language until one is picked — English while the page is rendered on a server
     const browser = useSyncExternalStore(noChange, guessLang, () => 'en' as const);
@@ -829,7 +833,8 @@ export default defineComponentSide<Record<string, never>>({
     return (
       <div className="cab">
         <TopBar account={account}
-                auth={auth} />
+                auth={auth}
+                accountUrl={accountUrl} />
         <main className="cab-main start">
           <div className="start-head"
                lang={lang}>

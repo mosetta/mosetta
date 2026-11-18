@@ -44,7 +44,7 @@ let active = true;
 let compositions = 0;
 let forwards = 0;
 let runner;
-const shop = { id: PROJECT, namespace: 'shop', subdomain: 'shop', status: 'active', mode: 'shared', storage: { bucket: null, prefix: 'shop/' }, createdAt: '2026-01-01T00:00:00Z' };
+const shop = { id: PROJECT, namespace: 'shop', subdomain: 'shop', status: 'active', ready: true, mode: 'shared', storage: { bucket: null, prefix: 'shop/' }, createdAt: '2026-01-01T00:00:00Z' };
 const publisher = { ...shop, id: 'publisher-project', namespace: BRAND, subdomain: 'assistant' };
 const technicalGrant = ['mosetta-editor/content', CODE_GRANT];
 const held = { brand: BRAND, publisher: PUBLISHER, installation: 'installation_1', key: 'msi_technical-not-human', version: VERSION,

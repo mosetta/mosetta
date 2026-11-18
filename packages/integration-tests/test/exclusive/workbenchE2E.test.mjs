@@ -25,6 +25,7 @@ import { createTileLoader } from '@mosetta/runtime/tile-loader';
 import { freePort } from '../harness/freePort.mjs';
 import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
+import { devEditorSession } from '../harness/devEditorSession.mjs';
 import { editorId, KIT_VERSION } from '../harness/editorVersion.mjs';
 import { withLatestTools } from '../../../server/src/versionAlignment';
 import { tileDescriptorsOf } from '../../../server/src/scriptEntries';
@@ -52,6 +53,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   let otherId = '';
   const agentCommands = [];
   let agentPort = null;
+  let session = null;
+  let originalFetch = null;
 
   async function until(what, cond, timeoutMs = 15000) {
     const startedAt = Date.now();
@@ -199,9 +202,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // the editor needs exactly the channel, so the test drives the real dev, not a harness provider
     dev = await startDev({ ...nodeBinding, root, port: PORT, contentRoot, write: true, typecheck: false });
 
-    const nodeFetch = globalThis.fetch.bind(globalThis);
-    globalThis.fetch = (input, init) =>
-      nodeFetch(typeof input === 'string' && input.startsWith('/') ? `${WORKER_ORIGIN}${input}` : input, init);
+    originalFetch = globalThis.fetch;
+    session = await devEditorSession(dev, originalFetch.bind(globalThis));
+    globalThis.fetch = session.fetch;
 
     // mounted here, past the server: led the way the server leads it (versionAlignment.ts)
     page = asServed(JSON.parse(fs.readFileSync(path.join(distro, 'pages', 'draft.json'), 'utf8')));
@@ -253,6 +256,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
   afterAll(async () => {
     // SIGKILL: workerd occasionally survives SIGTERM and its stdio pipes then keep node alive forever
+    if (globalThis.fetch === session?.fetch) globalThis.fetch = originalFetch;
     await dev?.shutdown();
     try { fs.rmSync(contentRoot, { recursive: true, force: true }); } catch { /* ignore */ }
   });

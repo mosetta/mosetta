@@ -15,6 +15,7 @@ import { freePort } from './harness/freePort.mjs';
 import { startDev } from '../../cli/src/dev.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { editorId } from './harness/editorVersion.mjs';
+import { devEditorSession } from './harness/devEditorSession.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'editorapp');
@@ -30,14 +31,26 @@ describe('editor content API e2e (real workerd)', () => {
   let dev = null;
   let contentRoot = '';
   let port = 0;
+  let session = null;
+  const pinnedTargets = new Map();
+  const needsTarget = new Set(['createPageDraft', 'forkPageDraft', 'savePageDraft', 'publishPage', 'discardPageDraft', 'deletePage']);
 
   const call = async (action, input) => {
-    const res = await fetch(`http://127.0.0.1:${port}/api/server-action/${FULL}/${action}`, {
+    const key = `${input.kind ?? 'pages'}/${input.name}`;
+    const target = input.target ?? (needsTarget.has(action) ? pinnedTargets.get(key) : undefined);
+    if (needsTarget.has(action)) assert.ok(target, `${action}: use the target returned by create/load/list, without a hidden reload`);
+    const res = await session.fetch(`http://127.0.0.1:${port}/api/server-action/${FULL}/${action}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(input),
+      body: JSON.stringify(needsTarget.has(action) ? { ...input, target } : input),
     });
-    return { status: res.status, body: await res.json() };
+    const body = await res.json();
+    if (res.status === 200 && body.ok) {
+      if (body.target && input.name) pinnedTargets.set(key, Object.freeze({ ...body.target }));
+      for (const entry of body.pages ?? []) if (entry.target) pinnedTargets.set(`${input.kind ?? 'pages'}/${entry.name}`, Object.freeze({ ...entry.target }));
+      if (action === 'deletePage') pinnedTargets.delete(key);
+    }
+    return { status: res.status, body };
   };
   const ok = async (action, input) => {
     const { status, body } = await call(action, input);
@@ -60,7 +73,8 @@ describe('editor content API e2e (real workerd)', () => {
     port = await freePort();
     // ONE port: dev boots a workerd that serves both render and the content channel —
     // no separate provider or manual spawn anymore
-    dev = await startDev({ ...nodeBinding, root, port, contentRoot, typecheck: false });
+    dev = await startDev({ ...nodeBinding, root, port, contentRoot, write: true, typecheck: false });
+    session = await devEditorSession(dev);
   }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
@@ -134,9 +148,10 @@ describe('editor content API e2e (real workerd)', () => {
     // a save that does not continue the stored chain is a CONFLICT (someone else's draft, or a
     // draft that no longer exists) — the fork-or-rollback modal's trigger
     await domainFail('savePageDraft', { name: 'landing', draftId: 'zzzz99-gone', page: { ...page, seq: 5 } }, 'CONFLICT');
-    const draft = await ok('createPageDraft', { name: 'landing' });
-    expect(draft.page.baseRev, 'the draft remembers the version it forked').toBe(1);
-    expect(draft.page.seq, 'a fresh draft starts its chain at 1').toBe(1);
+    const draft = await ok('createPageDraft', { name: 'landing', fromRev: 1 });
+    const loadedDraft = (await ok('loadPageDraft', { name: 'landing', draftId: draft.draftId })).draft.doc;
+    expect(loadedDraft.baseRev, 'the draft remembers the version it forked').toBe(1);
+    expect(loadedDraft.seq, 'a fresh draft starts its chain at 1').toBe(1);
     await domainFail(
       'savePageDraft',
       { name: 'landing', draftId: draft.draftId, page: { ...page, pattern: '/landing-v2', seq: 5 } },
@@ -154,7 +169,7 @@ describe('editor content API e2e (real workerd)', () => {
     // history is the draft's working memory (EDITOR-UNDO-1): the schema must DECLARE it (zod strips
     // unknown keys — an undeclared field would silently vanish on every save), and publish must
     // shed it — the published revision is immutable and seeds every future draft
-    const draft = await ok('createPageDraft', { name: 'landing' });
+    const draft = await ok('createPageDraft', { name: 'landing', fromRev: 2 });
     const entry = { action: { type: 'settings', nodeId: 'c1' }, before: { ...page, pattern: '/landing-v2' } };
     const undone = { action: { type: 'ssr', nodeId: 'c1' }, after: { ...page, pattern: '/landing-v2' } };
     const edited = { ...page, pattern: '/landing-v2', history: [entry], redo: [undone], seq: 2 };
@@ -209,7 +224,9 @@ describe('editor content API e2e (real workerd)', () => {
     await ok('discardPageDraft', { name: 'clone', draftId: cloneDraftId });
     expect(fs.existsSync(onDisk('pages', 'clone', 'drafts', `${cloneDraftId}.json`)), 'discarded draft removed from disk').toBe(false);
     await ok('deletePage', { name: 'clone' });
-    expect(fs.existsSync(onDisk('pages', 'clone')), 'entity folder removed').toBe(false);
+    const left = fs.existsSync(onDisk('pages', 'clone'))
+      ? fs.readdirSync(onDisk('pages', 'clone'), { recursive: true, withFileTypes: true }).filter((entry) => !entry.isDirectory()) : [];
+    expect(left, 'all entity files removed; an empty local directory may remain').toEqual([]);
     const pages = await ok('listPages', {});
     expect(pages.pages.map((p) => p.name)).toEqual(['landing']);
     expect(pages.pages[0].drafts, 'the listing carries the draft summaries (none left here)').toEqual([]);
@@ -233,7 +250,7 @@ describe('editor content API e2e (real workerd)', () => {
     expect((await ok('listPages', {})).pages.map((p) => p.name), 'the pages listing knows no prefab').not.toContain('promo');
     // a prefab holds no prefab: one level only
     const nested = { ...asPage, children: [{ id: 'n', reference: '_ns_app_t_prefab_n_other_v_live', children: [] }] };
-    const again = (await ok('createPageDraft', { name: 'promo', kind: 'prefabs' })).draftId;
+    const again = (await ok('createPageDraft', { name: 'promo', fromRev: 1, kind: 'prefabs' })).draftId;
     await ok('savePageDraft', { name: 'promo', draftId: again, page: { ...nested, seq: 2 }, kind: 'prefabs' });
     const refused = await domainFail('publishPage', { name: 'promo', draftId: again, kind: 'prefabs' }, 'PUBLISH_VALIDATION');
     expect(refused.issues.join(' ')).toContain('a prefab cannot hold a prefab');

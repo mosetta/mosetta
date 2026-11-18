@@ -6,6 +6,7 @@ import { HOST_CAPABILITIES, hostCapabilitiesOf } from '../../content/src/host';
 describe('the capabilities a host declares', () => {
   it('known names with a path on the host are kept; anything else is dropped', () => {
     expect(hostCapabilitiesOf({
+      media: '/__mosetta__/media/upload',
       repositories: '/__mosetta__/repositories',
       secrets: '/admin/secrets',
       assistant: 'https://elsewhere.example/assistant',
@@ -15,7 +16,7 @@ describe('the capabilities a host declares', () => {
       palettes: 'relative/path',
       transcribe: 42,
       teleport: '/__mosetta__/teleport',
-    })).toEqual({ repositories: '/__mosetta__/repositories', secrets: '/admin/secrets' });
+    })).toEqual({ media: '/__mosetta__/media/upload', repositories: '/__mosetta__/repositories', secrets: '/admin/secrets' });
   });
 
   it('nothing declared, or not an object: nothing offered', () => {

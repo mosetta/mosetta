@@ -15,6 +15,7 @@ import {
   IPageDoc,
 } from '@mosetta/content';
 import type { TWorkbenchRoles } from '@mosetta/content/workbench';
+import type { IContentMutationTarget } from '@mosetta/content';
 import { ServerActionToken } from '@mosetta/server-action/core';
 
 // Domain failures are structured results (not transport 5xx): the editor UI branches on `code`
@@ -43,6 +44,7 @@ export interface IPageDraftListItem extends Omit<IDraftSummary, 'pattern'> {
  */
 export interface IPageListEntry {
   readonly name: string;
+  readonly target: IContentMutationTarget;
   readonly meta: IContentMeta;
   readonly drafts: readonly IPageDraftListItem[];
   /** the live revision's route, or null while nothing is published */
@@ -56,12 +58,12 @@ export const listPagesToken = new ServerActionToken<
 
 export const loadPageToken = new ServerActionToken<
   { name: string; rev?: number } & IKindInput,
-  ContentActionResult<{ page: ILoadedContent<IPageDoc> }>
+  ContentActionResult<{ page: ILoadedContent<IPageDoc>; target: IContentMutationTarget }>
 >({ actionName: 'loadPage', serverModuleName: 'content', tags: ['pages'] });
 
 export const loadPageDraftToken = new ServerActionToken<
   { name: string; draftId: string } & IKindInput,
-  ContentActionResult<{ draft: ILoadedDraft<IPageDoc> }>
+  ContentActionResult<{ draft: ILoadedDraft<IPageDoc>; target: IContentMutationTarget }>
 >({ actionName: 'loadPageDraft', serverModuleName: 'content', tags: ['pages'] });
 
 /**
@@ -70,32 +72,32 @@ export const loadPageDraftToken = new ServerActionToken<
  */
 export const createPageToken = new ServerActionToken<
   { scopeId: string; name: string; page: IPageDoc; preset?: boolean } & IKindInput,
-  ContentActionResult<{ draftId: string; started?: 'pagePreset' | 'home' }>
+  ContentActionResult<{ draftId: string; target: IContentMutationTarget; started?: 'pagePreset' | 'home' }>
 >({ actionName: 'createPage', serverModuleName: 'content', invalidates: ['pages'] });
 
 export const savePageDraftToken = new ServerActionToken<
-  { name: string; draftId: string; page: IPageDoc } & IKindInput,
+  { name: string; target: IContentMutationTarget; draftId: string; page: IPageDoc } & IKindInput,
   ContentActionResult<{ warnings: string[] }>
 >({ actionName: 'savePageDraft', serverModuleName: 'content', invalidates: ['pages'] });
 
 export const createPageDraftToken = new ServerActionToken<
-  { name: string; fromRev?: number } & IKindInput,
-  ContentActionResult<{ draftId: string; page: IPageDoc }>
+  { name: string; target: IContentMutationTarget; fromRev?: number } & IKindInput,
+  ContentActionResult<{ draftId: string; target: IContentMutationTarget }>
 >({ actionName: 'createPageDraft', serverModuleName: 'content', invalidates: ['pages'] });
 
 // the conflict modal's "fork": the LOCAL working copy survives under a fresh draft identity
 export const forkPageDraftToken = new ServerActionToken<
-  { name: string; page: IPageDoc } & IKindInput,
-  ContentActionResult<{ draftId: string; page: IPageDoc }>
+  { name: string; target: IContentMutationTarget; page: IPageDoc } & IKindInput,
+  ContentActionResult<{ draftId: string; target: IContentMutationTarget }>
 >({ actionName: 'forkPageDraft', serverModuleName: 'content', invalidates: ['pages'] });
 
 export const publishPageToken = new ServerActionToken<
-  { name: string; draftId: string; title?: string } & IKindInput,
+  { name: string; target: IContentMutationTarget; draftId: string; title?: string } & IKindInput,
   ContentActionResult<{ live: number }>
 >({ actionName: 'publishPage', serverModuleName: 'content', invalidates: ['pages'] });
 
 export const discardPageDraftToken = new ServerActionToken<
-  { name: string; draftId: string } & IKindInput,
+  { name: string; target: IContentMutationTarget; draftId: string } & IKindInput,
   ContentActionResult<{}>
 >({ actionName: 'discardPageDraft', serverModuleName: 'content', invalidates: ['pages'] });
 
@@ -127,9 +129,14 @@ export const refreshLiveSiteToken = new ServerActionToken<
 >({ actionName: 'refreshLiveSite', serverModuleName: 'content' });
 
 export const deletePageToken = new ServerActionToken<
-  { name: string } & IKindInput,
+  { name: string; target: IContentMutationTarget } & IKindInput,
   ContentActionResult<{}>
 >({ actionName: 'deletePage', serverModuleName: 'content', invalidates: ['pages'] });
+
+export const movePageToken = new ServerActionToken<
+  { name: string; target: IContentMutationTarget; scopeId: string; newName?: string } & IKindInput,
+  ContentActionResult<{ target: IContentMutationTarget }>
+>({ actionName: 'movePage', serverModuleName: 'content', invalidates: ['pages'] });
 
 // ---- catalog ----
 /** a draft build of a tile palette (ADR-0076), as the workbench shows it */
@@ -192,3 +199,5 @@ export const listComponentsToken = new ServerActionToken<
   { types?: string[] },
   ContentActionResult<{ components: ICatalogEntry[]; distributions?: IDistributionEntry[]; prefabs?: ILibraryPrefabEntry[] }>
 >({ actionName: 'listComponents', serverModuleName: 'content', tags: ['catalog'] });
+
+export const publishedPrefabsToken = new ServerActionToken<{}, ContentActionResult<{ namespace: string | null; prefabs: readonly { name: string; rev: number }[] }>>({ actionName: 'publishedPrefabs', serverModuleName: 'content', tags: ['pages'] });

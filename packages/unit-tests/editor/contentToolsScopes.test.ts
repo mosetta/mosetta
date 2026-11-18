@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { DiContainer } from '../../di/src/di';
 import { ContentRepository, CONTENT_REPOSITORY_TOKEN } from '../../content/src/repository';
+import { CONTENT_MUTATIONS_TOKEN, HostContentMutations } from '../../content/src/content';
+import { scopeContentFixture } from './contentToolsScopesFixture';
 import { CONTENT_TRANSPORT_TOKEN } from '../../content/src/transport';
 import type { IContentTransport } from '../../content/src/transport';
 import { CALLER_TOKEN, siteOfRequest } from '../../server-action/src/core/core';
@@ -36,8 +38,9 @@ function memoryContent() {
   return { content: new ContentRepository(transport), transport };
 }
 
-function actions(caller: ICaller, request: Request, site?: ISiteOfCall) {
-  const { content, transport } = memoryContent();
+function actions(caller: ICaller, request: Request, site?: ISiteOfCall, backend?: Awaited<ReturnType<typeof scopeContentFixture>>) {
+  const { content, transport } = backend ?? memoryContent();
+  const callback = backend?.site(request, site) ?? site ?? siteOfRequest(request);
   const catalog = new CatalogService([]);
   vi.spyOn(catalog, 'entries').mockResolvedValue([{ id: ROOT, reference: { namespace: 'shop', type: 'component', name: 'page', version: '1.0.0' }, isRoot: true, hasEditor: false }]);
   const di = new DiContainer();
@@ -48,7 +51,8 @@ function actions(caller: ICaller, request: Request, site?: ISiteOfCall) {
   di.registerValueOfToken(REQUEST_TOKEN, request);
   di.registerValueOfToken(CALLER_TOKEN, caller);
   di.registerValueOfToken(DATABASE_TOKEN, {} as never);
-  di.registerValueOfToken(SITE_TOKEN, site ?? siteOfRequest(request));
+  di.registerValueOfToken(SITE_TOKEN, callback);
+  if (backend) di.registerValueOfToken(CONTENT_MUTATIONS_TOKEN, new HostContentMutations(callback));
   const action = (name: string) => di.getByToken(__createSyntheticServerActionToken<TArgs, TArgs>(name));
   const call = async (name: string, input: TArgs) => {
     const found = action(name);
@@ -112,30 +116,41 @@ describe('the embedded assistant\'s scope contract', () => {
   it('requires explicit creation scopes, persists them, and never derives ownership from an opened URL', async () => {
     const outbound = vi.fn(() => Promise.resolve(new Response(null, { status: 404 })));
     vi.stubGlobal('fetch', outbound);
-    const request = ProjectAccess.withContext(new Request('https://site.test/workbench/pages/home?scope=common'), { projectId: 'project', scopeIds: ['common', 'blog'] });
-    const caller: ICaller = { id: 'author', may: [{ projectId: 'project', permission: 'content.edit', scopeId: 'blog' }] };
-    const { action, call, content, transport } = actions(caller, request);
-    const writes = vi.spyOn(transport, 'write');
+    const backend = await scopeContentFixture(['content.edit']);
+    const { projectId, blog, caller } = backend;
+    const request = ProjectAccess.withContext(new Request('https://site.test/workbench/pages/home?scope=common'), { projectId, scopeIds: ['common', blog] });
+    const { action, call } = actions(caller, request, undefined, backend);
     for (const name of ['toolCreatePage', 'toolCreatePrefab']) {
       const schema = action(name).createSchema({ builder: z });
       expect(schema.safeParse({ name: 'newPage', route: '/new', children: [] }).success).toBe(false);
-      expect(await action(name).authorize({ caller, request, input: { scopeId: 'common' }, block: null })).toBe(false);
     }
-    expect(writes).not.toHaveBeenCalled();
+    expect(backend.commands).toEqual([]);
+    expect(backend.writes).toEqual([]);
     expect(outbound).not.toHaveBeenCalled();
-    expect(await call('toolCreatePage', { scopeId: 'blog', name: 'about', route: '/about', root: ROOT })).toMatchObject({ ok: true, scopeId: 'blog' });
-    expect(await call('toolCreatePrefab', { scopeId: 'blog', name: 'contact', children: [] })).toMatchObject({ ok: true, scopeId: 'blog' });
-    expect((await content.meta('pages', 'about')).scopeId).toBe('blog');
-    expect((await content.meta('prefabs', 'contact')).scopeId).toBe('blog');
+    await expect(call('toolCreatePage', { scopeId: 'common', name: 'deniedPage', route: '/denied', root: ROOT })).rejects.toMatchObject({ status: 403, code: 'CONTENT_COMMAND_REFUSED' });
+    await expect(call('toolCreatePrefab', { scopeId: 'common', name: 'deniedPrefab', children: [] })).rejects.toMatchObject({ status: 403, code: 'CONTENT_COMMAND_REFUSED' });
+    expect(backend.commandStatuses).toEqual([403, 403]);
+    expect(backend.writes).toEqual([]);
+    expect(await backend.ownership.lookup(projectId, 'pages', 'pages/deniedPage')).toBeNull();
+    expect(await backend.ownership.lookup(projectId, 'prefabs', 'prefabs/deniedPrefab')).toBeNull();
+    expect(await call('toolCreatePage', { scopeId: blog, name: 'about', route: '/about', root: ROOT })).toMatchObject({ ok: true, scopeId: blog });
+    expect(await call('toolCreatePrefab', { scopeId: blog, name: 'contact', children: [] })).toMatchObject({ ok: true, scopeId: blog });
+    expect(backend.stored('pages/about/page.json')).toMatchObject({ scopeId: blog, accessVersion: 1 });
+    expect(backend.stored('prefabs/contact/prefab.json')).toMatchObject({ scopeId: blog, accessVersion: 1 });
+    expect(await backend.ownership.lookup(projectId, 'pages', 'pages/about')).toMatchObject({ scopeId: blog, state: 'live', activeOperationId: null });
+    expect(await backend.ownership.lookup(projectId, 'prefabs', 'prefabs/contact')).toMatchObject({ scopeId: blog, state: 'live', activeOperationId: null });
+    expect(backend.commands).toHaveLength(4);
+    expect(outbound).not.toHaveBeenCalled();
   });
 
   it('uses the private site callback for preview and upload doors without copying request credentials', async () => {
     const globalFetch = vi.fn(() => Promise.reject(new Error('host doors require the private callback')));
     vi.stubGlobal('fetch', globalFetch);
+    const backend = await scopeContentFixture(['content.edit', 'content.read']);
+    const { projectId, blog, caller } = backend;
     const request = ProjectAccess.withContext(new Request('https://site.test/workbench', {
       headers: { authorization: 'Bearer parent-stays-at-host', cookie: 'private-cookie=stays-at-host' },
-    }), { projectId: 'project', scopeIds: ['common', 'blog'] });
-    const caller: ICaller = { id: 'author', may: ['content.edit', 'content.read'].map((permission) => ({ projectId: 'project', permission, scopeId: 'blog' })) };
+    }), { projectId, scopeIds: ['common', blog] });
     const reach = vi.fn(async (target: Request) => {
       expect(target.headers.has('authorization')).toBe(false);
       expect(target.headers.has('cookie')).toBe(false);
@@ -146,28 +161,30 @@ describe('the embedded assistant\'s scope contract', () => {
         return Response.json({ url: 'https://site.test/about?previewGrant=host-created' });
       }
       expect(new URL(target.url).pathname).toBe('/__mosetta__/media/upload');
-      expect(input).toEqual({ scopeId: 'blog', name: 'cover.png', type: 'image/png', size: 5 });
+      expect(input).toEqual({ scopeId: blog, name: 'cover.png', type: 'image/png', size: 5, sha256: 'a'.repeat(64) });
       return Response.json({ upload: { method: 'PUT', url: 'https://staging.test/object', headers: {} } });
     });
-    const { call } = actions(caller, request, siteOfRequest(request, { fetch: reach }));
-    expect(await call('toolCreatePage', { scopeId: 'blog', name: 'about', route: '/about', root: ROOT }))
-      .toMatchObject({ ok: true, preview: 'https://site.test/about?previewGrant=host-created' });
-    expect(await call('toolMediaUploadUrl', { scopeId: 'blog', name: 'cover.png', type: 'image/png', size: 5 }))
+    const { call } = actions(caller, request, siteOfRequest(request, { fetch: reach }), backend);
+    const created = await call('toolCreatePage', { scopeId: blog, name: 'about', route: '/about', root: ROOT });
+    expect(created).toMatchObject({ ok: true, scopeId: blog, target: { accessVersion: 1 } });
+    expect(await call('toolSharePreview', { name: 'about', draftId: created.draftId })).toMatchObject({ ok: true, url: 'https://site.test/about?previewGrant=host-created' });
+    expect(await call('toolMediaUploadUrl', { scopeId: blog, name: 'cover.png', type: 'image/png', size: 5, sha256: 'a'.repeat(64) }))
       .toMatchObject({ ok: true, upload: { url: 'https://staging.test/object' } });
     expect(reach).toHaveBeenCalledTimes(2);
     expect(globalFetch).not.toHaveBeenCalled();
   });
 
   it('filters lists by saved scope while retaining the caller\'s independent read permissions', async () => {
-    const request = ProjectAccess.withContext(new Request('https://site.test/workbench?scope=common'), { projectId: 'project', scopeIds: ['common', 'blog'] });
-    const caller: ICaller = { id: 'reader', may: [{ projectId: 'project', permission: 'content.read', scopeId: 'blog' }] };
-    const { call, content } = actions(caller, request);
+    const backend = await scopeContentFixture(['content.read']);
+    const { projectId, blog, caller } = backend;
+    const request = ProjectAccess.withContext(new Request('https://site.test/workbench?scope=common'), { projectId, scopeIds: ['common', blog] });
+    const { call } = actions(caller, request, undefined, backend);
     const page = { id: 'post', reference: ROOT, pattern: '/post', children: [] };
-    await content.create('pages', 'post', page, 'blog');
-    await content.create('pages', 'home', { ...page, id: 'home', pattern: '/' }, 'common');
-    await content.create('prefabs', 'footer', { id: 'footer', children: [] }, 'blog', 'unit');
-    expect(await call('toolListPages', {})).toMatchObject({ ok: true, pages: [{ name: 'post', scopeId: 'blog' }] });
+    await backend.seed('pages', 'post', blog, page);
+    await backend.seed('pages', 'home', 'common', { ...page, id: 'home', pattern: '/' });
+    await backend.seed('prefabs', 'footer', blog, { root: { id: 'footer', reference: ROOT, children: [] } }, 'unit');
+    expect(await call('toolListPages', {})).toMatchObject({ ok: true, pages: [{ name: 'post', scopeId: blog }] });
     expect(await call('toolListPages', { scopeId: 'common' })).toEqual({ ok: true, pages: [] });
-    expect(await call('toolListPages', { kind: 'prefabs', scopeId: 'blog' })).toMatchObject({ ok: true, pages: [{ name: 'footer', scopeId: 'blog' }] });
+    expect(await call('toolListPages', { kind: 'prefabs', scopeId: blog })).toMatchObject({ ok: true, pages: [{ name: 'footer', scopeId: blog }] });
   });
 });

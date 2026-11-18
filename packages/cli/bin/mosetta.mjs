@@ -24,6 +24,8 @@ const opt = (name, dflt) => {
   return i >= 0 ? args[i + 1] : dflt;
 };
 
+const values = (name) => args.flatMap((word, index) => word === name && args[index + 1] ? [args[index + 1]] : []);
+
 const root = path.resolve(opt('--root', process.cwd()));
 
 // Binding the build to the environment happens HERE and only here: the builder itself has no
@@ -119,9 +121,9 @@ switch (cmd) {
     // kept in the person's config folder per installation; --target picks mosetta.json's
     // publish.<name> (default: publish.default), --cabinet <origin> names one outright
     try {
-      const { cabinet } = publishTargetOf(root, opt('--target', 'default'), { cabinet: opt('--cabinet', undefined) });
-      if (cmd === 'login') await login(cabinet, { open: flag('--no-browser') ? () => undefined : undefined });
-      else sectionLog('cli')(forget(cabinet) ? `signed out of ${cabinet} here — revoke the token in the cabinet's access tokens to end it everywhere` : `not signed in to ${cabinet}`);
+      const { cabinet, api, authOrigins } = publishTargetOf(root, opt('--target', 'default'), { cabinet: opt('--cabinet', undefined) });
+      if (cmd === 'login') await login(cabinet, { api: opt('--api', api), authOrigins, allowOrigins: values('--allow-origin'), open: flag('--no-browser') ? () => undefined : undefined });
+      else sectionLog('cli')((await forget(cabinet)) ? `signed out of ${cabinet} here — revoke the program connection in Root to end it everywhere` : `not signed in to ${cabinet}`);
     } catch (e) {
       sectionLog('cli')(e.message);
       process.exitCode = 1;
@@ -130,14 +132,14 @@ switch (cmd) {
   }
   case 'mcp': {
     // the installation's MCP over stdio for an assistant, signed in with this CLI's own sign-in:
-    // `claude mcp add mosetta -- mosetta mcp`, `--cabinet https://mosetta.dev` for another
+    // `claude mcp add mosetta -- mosetta mcp`, `--cabinet https://platform.mosetta.dev` for another
     // installation (or --target <name> of mosetta.json's publish). stdout is JSON-RPC alone.
     const named = opt('--cabinet', undefined);
     const target = opt('--target', undefined);
-    const where = named ? { cabinet: named } : target ? publishTargetOf(root, target) : { cabinet: 'https://mosetta.org' };
+    const where = named ? { cabinet: named } : target ? publishTargetOf(root, target) : { cabinet: 'https://platform.mosetta.org', api: 'https://api.mosetta.org' };
     const cabinet = new URL(where.cabinet).origin;
     const api = (opt('--api', undefined) ?? where.api ?? apiOfCabinet(cabinet)).replace(/\/+$/, '');
-    await bridgeMcp({ api, token: () => tokenFor(cabinet)?.token ?? null, signIn: `mosetta login --cabinet ${cabinet}` });
+    await bridgeMcp({ api, token: async () => (await tokenFor(cabinet, { destination: api }))?.token ?? null, signIn: `mosetta login --cabinet ${cabinet}` });
     break;
   }
   case 'secret': {
@@ -165,5 +167,5 @@ switch (cmd) {
     }
     break;
   default:
-    sectionLog('cli')('usage: mosetta <dev|build|deploy|push|login|logout|mcp|version> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--released <descriptor url|file>] [--registry <file> | --target <name>] [--content|--force-content|--content-only] [--dry-run] [--draft [--note <words>]]; mosetta version <patch|minor|major> [--package <brand|name>]');
+    sectionLog('cli')('usage: mosetta <dev|build|deploy|push|login|logout|mcp|version> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--released <descriptor url|file>] [--registry <file> | --target <name>] [--content|--force-content|--content-only] [--dry-run] [--draft [--note <words>]]; mosetta version <patch|minor|major> [--package <brand|name>]; mosetta login [--target <name> | --cabinet <origin>] [--api <origin>] [--allow-origin <origin>] [--no-browser]');
 }

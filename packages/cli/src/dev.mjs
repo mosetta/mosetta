@@ -22,6 +22,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { startDevBuilder } from './devBuilder.mjs';
 import { buildRenderWorker } from './buildWorker.mjs';
 import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd, killWorkerd, probePort } from './workerd.mjs';
@@ -111,8 +112,47 @@ export async function startDev({
   const keys = loadDevKeys(appRoot, clog);
   const registry = devRegistry(origin, keys);
 
-  const workerCode = await buildRenderWorker({ mode: 'development', dev: true });
-  const { dir, configPath } = writeWorkerdConfig({
+  // An explicit local profile owns its source and its private metadata. No HTTP identity header
+  // is a write principal. The browser's one-use login URL stays in a private local file.
+  const metadataDir = path.join(contentSource, '.mosetta', 'content-profile');
+  fs.mkdirSync(metadataDir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(metadataDir, 0o700);
+  const lockPath = path.join(metadataDir, 'writer.lock');
+  const lockId = crypto.randomUUID();
+  let lock;
+  try {
+    try { lock = fs.openSync(lockPath, 'wx', 0o600); }
+    catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const previous = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+      for (const pid of [previous.pid, previous.childPid].filter((value) => Number.isSafeInteger(value) && value > 0)) {
+        try { process.kill(pid, 0); throw new Error('this content root already has a managed dev writer'); }
+        catch (running) { if (running.code !== 'ESRCH') throw running; }
+      }
+      fs.unlinkSync(lockPath);
+      lock = fs.openSync(lockPath, 'wx', 0o600);
+    }
+    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, id: lockId }));
+    fs.closeSync(lock);
+  } catch (error) {
+    tsWatch?.stop(); builder.close(); fs.rmSync(staticDir, { recursive: true, force: true }); throw error;
+  }
+  const browserKey = crypto.randomBytes(48).toString('hex');
+  const browserLink = new URL('/__mosetta__/dev/session', origin); browserLink.searchParams.set('key', browserKey);
+  const browserLinkPath = path.join(metadataDir, 'developer-login.url');
+  fs.writeFileSync(browserLinkPath, browserLink.toString() + '\n', { mode: 0o600 });
+  fs.chmodSync(browserLinkPath, 0o600);
+  const contentProfile = { root: crypto.createHash('sha256').update(contentSource).digest('hex'), bootstrap: browserKey,
+    expiresAtMs: Date.now() + 8 * 60 * 60 * 1000, stateDir: path.join(metadataDir, 'state') };
+  const releaseProfile = () => {
+    try { if (JSON.parse(fs.readFileSync(lockPath, 'utf8')).id === lockId) fs.unlinkSync(lockPath); } catch { /* Another process never loses its lock. */ }
+    try { if (fs.readFileSync(browserLinkPath, 'utf8').trim() === browserLink.toString()) fs.unlinkSync(browserLinkPath); } catch { /* Already removed. */ }
+  };
+
+  let dir; let configPath;
+  try {
+    const workerCode = await buildRenderWorker({ mode: 'development', dev: true });
+    ({ dir, configPath } = writeWorkerdConfig({
     workerCode,
     port,
     // the provider for both browser and runner is the worker ITSELF (one origin, no cross-origin)
@@ -121,24 +161,33 @@ export async function startDev({
     appRoot,
     contentRoot: contentSource,
     providersJson: JSON.stringify(registry),
-  });
+    contentProfile,
+    }));
+  } catch (error) {
+    releaseProfile(); tsWatch?.stop(); builder.close(); fs.rmSync(staticDir, { recursive: true, force: true }); throw error;
+  }
 
   const binPath = resolveWorkerdBin();
   let child;
-  const cleanup = () => {
+  const cleanup = (release = true) => {
     tsWatch?.stop();
     builder.close();
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.rmSync(staticDir, { recursive: true, force: true });
+    if (release) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(staticDir, { recursive: true, force: true });
+      releaseProfile();
+    }
   };
   try {
     child = await spawnWorkerd({ binPath, configPath, port, log: sectionLog('workerd') });
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, childPid: child.pid, id: lockId }), { mode: 0o600 });
   } catch (e) {
-    cleanup();
+    cleanup(await killWorkerd(child));
     throw e;
   }
 
   if (!quiet) clog(`dev: ${origin}  (single port: render, static, content; node holds no sockets)`);
+  if (!quiet) clog(`developer access: open the local URL kept in ${browserLinkPath}`);
 
   let down = false;
   // GUARANTEED kill: SIGTERM → wait → SIGKILL. A surviving workerd holds the port and the next
@@ -148,7 +197,7 @@ export async function startDev({
     down = true;
     const dead = await killWorkerd(child);
     if (!dead) clog(`workerd (pid ${child.pid}) did not exit — port ${port} may stay taken`);
-    cleanup();
+    cleanup(dead);
   };
   const bye = () => { shutdown().finally(() => process.exit(0)); };
   process.on('SIGINT', bye);
@@ -162,5 +211,5 @@ export async function startDev({
     if (!down) clog(`workerd exited (code=${code} signal=${signal})`);
   });
 
-  return { builder, child, dir, origin, staticDir, keys, registry, shutdown };
+  return { builder, child, dir, origin, staticDir, keys, registry, browserLinkPath, shutdown };
 }

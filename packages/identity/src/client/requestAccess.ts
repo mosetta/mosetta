@@ -14,6 +14,20 @@ export interface IIdentityRequestCaller extends IResolvedAccess {
   readonly person: IIdentityPerson;
 }
 
+/** Trusted event factory input. Never expose this callback or credential to application code. */
+export interface IIdentityInvocation {
+  readonly credential: string;
+  readonly proof: IIdentityRequestCaller['proof'];
+  readonly person: IIdentityPerson;
+}
+
+/** A native Fetcher is the only allowed result of binding the selected credential. */
+export interface IIdentityPrivatePort {
+  fetch(request: Request): Promise<Response>;
+}
+
+export type TIdentityInvocationFactory<T extends IIdentityPrivatePort> = (input: IIdentityInvocation) => T | null | Promise<T | null>;
+
 /** One credential selection for every protected host path, preserving kind and the effective ceiling. */
 export class IdentityRequestAccess {
   // This consumer belongs to one host event. Never retain it in a shared configuration cache.
@@ -73,6 +87,14 @@ export class IdentityRequestAccess {
     const identity = await this.identity(request);
     if (identity && identity.proof.kind !== 'session') throw new IdentityError('FORBIDDEN');
     return identity;
+  }
+
+  /** Server-only native binding. Same selected credential, fresh global identity, no raw getter. */
+  async bindInvocation<T extends IIdentityPrivatePort>(request: Request, create: TIdentityInvocationFactory<T>): Promise<T | null> {
+    const token = await this.credential(request);
+    if (token === null) return null;
+    const access = await this.client.identity(token);
+    return create({ credential: token, proof: access.proof, person: access.person });
   }
 
   /** Trusted destination-bound host transport only. The selected pass never becomes a return value. */

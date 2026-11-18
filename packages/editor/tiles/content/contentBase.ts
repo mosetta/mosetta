@@ -1,3 +1,8 @@
+import { HostContentMutations, CONTENT_MUTATIONS_TOKEN, HostContentReuse, CONTENT_REUSE_TOKEN } from '@mosetta/content';
+import { SITE_TOKEN } from '@mosetta/server-action/server';
+import { CallerFetchError } from '@mosetta/server-action/core';
+import type { ISiteOfCall } from '@mosetta/server-action/core';
+import { boundedContentValidationIssues, ContentCommandError } from '@mosetta/content';
 import type { ICaller } from '@mosetta/server-action/core';
 import type { AccessPolicy } from '@mosetta/server-action/access';
 // What every action of the editor's content module stands on: the site's catalog (CatalogService),
@@ -6,6 +11,12 @@ import type { AccessPolicy } from '@mosetta/server-action/access';
 // contentTools.ts (the same work as an assistant's tools).
 import {
   ContentError,
+  ContentPublisher,
+  PublishValidationError,
+  collectNodeReferences,
+  pageReferences,
+  referenceIssues,
+  endpointIssues,
   ContentRepository,
   ContentSchemas,
   ContentTransportError,
@@ -17,26 +28,21 @@ import {
   IDistributionEntry,
   ILibraryPrefabEntry,
   IModuleDescriptor,
-  IBlueprintNodeDoc,
   IPageDoc,
   IPrefabDoc,
   pageAsPrefab,
   prefabAsPage,
   prefabReference,
-  publishedFormOf,
 } from '@mosetta/content';
 import type { ContentKind, IContentTransport, IContentMeta } from '@mosetta/content';
 import { DiInject, ICreateSchema, IServerActionPayload, ServerAction, TILE_HOSTS_TOKEN } from '@mosetta/server-action/server';
 import type { IServerActionAccess, ITileHostBase } from '@mosetta/server-action/server';
-import { ProjectAccess } from '@mosetta/server-action/access';
+import { ProjectAccess, ProjectAllowances } from '@mosetta/server-action/access';
 import { mergeTileHosts } from '@mosetta/core';
 import { DiService, SingleDiToken } from '@mosetta/di';
 import type { ZodType } from 'zod';
-import { endpointEntryOf, endpointSpecOf, isEndpointDoc, isReservedRoute, projectNamespaceOf, unitOf } from '@mosetta/content';
-import { CONFIG_PATH } from '@mosetta/content/paths';
 import { workbenchRolesOf } from '@mosetta/content/workbench';
 import { PageEditError } from '@mosetta/content/pageEdits';
-import { PAGE_PRESET } from './pagePreset';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
 import type { ICatalogSettingsEntry } from '@mosetta/settings/check';
 import type { ContentActionResult, IPaletteDraft, IPaletteDrafts, IPaletteRoles } from './contentCommon';
@@ -195,54 +201,13 @@ export class CatalogService {
 
 // ---- shared action machinery ----
 
-export function collectNodeReferences(node: IBlueprintNodeDoc, into: Set<string>): void {
-  into.add(node.reference);
-  for (const child of node.children ?? []) collectNodeReferences(child, into);
-}
-
-export function pageReferences(page: IPageDoc): string[] {
-  const refs = new Set<string>();
-  collectNodeReferences(page, refs);
-  if (page.fallback) refs.add(page.fallback);
-  return [...refs];
-}
-
-/**
- * A tree's references checked the way each kind exists: a module against the catalog; a live
- * PREFAB is content (the project's) or the distribution's and never in the catalog — a missing one
- * renders the node's children without it. Inside a prefab a prefab is refused: one level only —
- * except in the site's page preset, which is never placed but copied into a new page, its prefabs
- * becoming the page's own (pagePreset.ts).
- */
-export function referenceIssues(refs: readonly string[], known: ReadonlySet<string>, kind: ContentKind, name: string): string[] {
-  const holdsPrefabs = kind === 'pages' || name === PAGE_PRESET;
-  return refs.flatMap((ref) => {
-    if (unitOf(ref) !== null) return holdsPrefabs ? [] : [`a prefab cannot hold a prefab: ${ref}`];
-    return known.has(ref) ? [] : [`unknown tile reference: ${ref}`];
-  });
-}
-
-/**
- * What an ADDRESS must be to go live: a route of the site's own (not the host's), and a handler of a
- * server module named. Whether the module holds the handler the runner learns from the catalog.
- */
-export function endpointIssues(doc: IPageDoc): string[] {
-  if (!endpointSpecOf(doc)) return ['an address names a handler: {"kind": "handler", "handler": <its name>}'];
-  if (isReservedRoute(doc.pattern)) return [`the route ${doc.pattern} is the host's own — an address cannot take it`];
-  return endpointEntryOf(doc) ? [] : ['the address names no handler of a server module'];
-}
+export { collectNodeReferences, pageReferences, referenceIssues, endpointIssues, PublishValidationError };
 
 /** the document as it is stored: a prefab edited in a page's shape goes back to being a prefab */
 export const storedFormOf = (kind: ContentKind, page: IPageDoc): unknown => (kind === 'prefabs' ? pageAsPrefab(page) : page);
 
 /** the document as the editor edits it: a prefab in a page's shape */
 export const editedFormOf = (kind: ContentKind, doc: unknown): IPageDoc => (kind === 'prefabs' ? prefabAsPage(doc as IPrefabDoc) : doc as IPageDoc);
-
-export class PublishValidationError extends Error {
-  constructor(readonly issues: string[]) {
-    super(`publish validation failed: ${issues.join('; ')}`);
-  }
-}
 
 export const CONTENT_READ = 'content.read';
 export const CONTENT_EDIT = 'content.edit';
@@ -319,13 +284,17 @@ export abstract class ContentAction<TIn extends {}, TOut extends {}> extends Ser
     try {
       return { ok: true, ...(await this.run(input)) };
     } catch (e) {
+      if (e instanceof ContentCommandError) return { ok: false, code: e.code, message: e.message, ...(e.issues ? { issues: e.issues } : {}) };
       if (e instanceof ContentError) return { ok: false, code: e.code, message: e.message };
       if (e instanceof PublishValidationError) {
-        return { ok: false, code: 'PUBLISH_VALIDATION', message: e.message, issues: e.issues };
+        return { ok: false, code: 'PUBLISH_VALIDATION', message: 'Content command refused', issues: boundedContentValidationIssues(e.issues) };
       }
       // an assistant's operation that cannot be made as asked: said back, never a failure of the site
       if (e instanceof PageEditError) return { ok: false, code: 'BAD_EDIT', message: e.message };
       if (e instanceof ContentTransportError) {
+        if (e.status === 401 || e.status === 403 || e.status >= 500 && e.status <= 599) {
+          throw new CallerFetchError(e.status, 'CONTENT_COMMAND_REFUSED', 'The content request could not be completed');
+        }
         return { ok: false, code: e.status === 409 ? 'IMMUTABLE' : 'TRANSPORT', message: e.message };
       }
       throw e; // unexpected → the glue's 500
@@ -355,57 +324,38 @@ export interface IPublishInput {
  * the publish itself. An ADDRESS points at server code, not at blocks: what it must be is its own.
  */
 @DiService(PUBLISHER_TOKEN)
-export class Publisher {
+export class Publisher extends ContentPublisher {
   constructor(
-    @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
-    @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
-    @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport,
-  ) {}
-
-  /** a prefab of the project the page places must be published — a draft-only one would show nothing */
-  private async unpublishedPrefabs(refs: readonly string[]): Promise<string[]> {
-    const namespace = projectNamespaceOf(await this.transport.read(CONFIG_PATH).catch(() => null));
-    const own = refs.map(unitOf).filter((unit) => unit !== null && unit.namespace === namespace);
-    if (!own.length) return [];
-    const live = new Set((await this.content.list('prefabs')).filter((e) => e.meta.live != null).map((e) => e.name));
-    return own.filter((unit) => !live.has(unit!.name)).map((unit) => `the prefab ${unit!.name} is not published`);
+    @DiInject(CONTENT_REPOSITORY_TOKEN) content: ContentRepository,
+    @DiInject(CATALOG_TOKEN) catalog: CatalogService,
+    @DiInject(CONTENT_TRANSPORT_TOKEN) transport: IContentTransport,
+  ) {
+    super(content, catalog, transport, (page, descriptors) => treeSettingsIssues(page, blockSchemas(descriptors as readonly ICatalogSettingsEntry[])).map(settingsIssueLine));
   }
+}
 
-  /** the draft as the next live revision — its number; what it fails is a PublishValidationError */
-  async publish(schemas: ContentSchemas, { name, draftId, kind = 'pages', title }: IPublishInput): Promise<number> {
-    const { doc: stored } = await this.content.loadDraft<object>(kind, name, draftId);
-    const doc = publishedFormOf(stored);
-    const issues: string[] = [];
+/** All protected bytes and permissions belong to Root. This proxy performs no implicit resource read. */
+export abstract class ContentMutationAction<TIn extends {}, TOut extends {}> extends ContentAction<TIn, TOut> {
+  override authorize({ caller, request }: IServerActionAccess<TIn>): Promise<boolean> {
+    const policy = ProjectAccess.of(request);
+    // An empty or foreign project floor cannot mint a private callback. Root checks the actual saved scope and operation.
+    return Promise.resolve(!!caller && !!policy && ProjectAllowances.of(caller).some((one) => one.projectId === policy.projectId));
+  }
+}
+export const mutationTargetSchema = (builder: ICreateSchema['builder']) => builder.object({
+  resourceId: builder.string().min(1).max(512), incarnation: builder.string().min(1).max(512), accessVersion: builder.number().int().positive(),
+}).strict();
 
-    const shape = (kind === 'prefabs' ? schemas.prefabDoc : schemas.pageDoc).safeParse(doc);
-    if (!shape.success) issues.push(...shape.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`));
+@DiService(CONTENT_MUTATIONS_TOKEN)
+export class EditorContentMutations extends HostContentMutations {
+  constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
+    super(site);
+  }
+}
 
-    const edited = editedFormOf(kind, doc);
-    const address = kind === 'pages' && isEndpointDoc(doc);
-    const refs = address ? [] : pageReferences(edited);
-    if (address) {
-      issues.push(...endpointIssues(edited));
-    } else {
-      const descriptors = await this.catalog.descriptors();
-      const known = new Set(descriptors.map((d) => d.id));
-      issues.push(...referenceIssues(refs, known, kind, name));
-      issues.push(...treeSettingsIssues(edited, blockSchemas(descriptors as readonly ICatalogSettingsEntry[])).map(settingsIssueLine));
-    }
-    // blocks taken from drafts (ADR-0076) are a preview's, never the site's: released first
-    const fromDrafts = (doc as IPageDoc).previewOverride;
-    if (fromDrafts) issues.push(`this page shows blocks from drafts (${fromDrafts}) — release them, then take the released version in each block's version menu`);
-
-    if (kind === 'pages') {
-      // the live routes are the publish markers — read side by side with the prefab check
-      const pattern = (doc as IPageDoc).pattern;
-      const [prefabIssues, live] = await Promise.all([this.unpublishedPrefabs(refs), this.content.livePatterns()]);
-      issues.push(...prefabIssues);
-      for (const [other, otherPattern] of live) {
-        if (other !== name && otherPattern === pattern) issues.push(`pattern ${pattern} is already live on page ${other}`);
-      }
-    }
-
-    if (issues.length) throw new PublishValidationError(issues);
-    return this.content.publish(kind, name, draftId, title);
+@DiService(CONTENT_REUSE_TOKEN)
+export class EditorContentReuse extends HostContentReuse {
+  constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
+    super(site);
   }
 }

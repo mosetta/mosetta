@@ -185,14 +185,15 @@ function SiteSettings({ site, account }: { site: IProject; account: IAccount }) 
 
 export default defineComponentSide<Record<string, never>>({
   Component() {
-    const { load, auth } = useAccount();
+    const { load, auth, accountUrl } = useAccount();
     const name = useRouteParam('name');
     const account = load.state === 'ready' ? load.account : null;
     const site = account?.projects.find((candidate) => candidate.subdomain === name) ?? null;
     return (
       <div className="cab">
         <TopBar account={account}
-                auth={auth} />
+                auth={auth}
+                accountUrl={accountUrl} />
         <main className="cab-main">
           {load.state === 'signed-out' && <SignIn auth={auth} />}
           {load.state === 'failed' && <p className="cab-problem">The site could not be loaded — {load.message}. Reload the page to try again.</p>}

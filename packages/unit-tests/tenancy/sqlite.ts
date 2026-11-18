@@ -42,9 +42,12 @@ const steps = (): string[] => fs.readdirSync(migrations).filter((f) => f.endsWit
 export function migrated(until?: string): DatabaseSync {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON');
+  db.exec('CREATE TABLE _mosetta_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
   for (const file of steps()) {
     if (until && file >= until) break;
     db.exec(fs.readFileSync(path.join(migrations, file), 'utf8'));
+    db.prepare('INSERT INTO _mosetta_migrations (name, applied_at) VALUES (?, ?)')
+      .run(file.replace(/\.sql$/, ''), '2026-11-17T00:00:00Z');
   }
   return db;
 }

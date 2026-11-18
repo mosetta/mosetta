@@ -52,8 +52,9 @@ describe('a palette taken as a service: two sites on workerd', () => {
     const registryFile = path.join(tmp, `${name}.providers.json`);
     fs.writeFileSync(registryFile, JSON.stringify(registry));
     const root = path.join(fixtures, name);
-    await run(process.execPath, [cli, 'build', '--root', root, '--no-typecheck']);
-    await run(process.execPath, [cli, 'deploy', '--root', root, '--registry', registryFile]);
+    const releaseRoot = path.join(tmp, name);
+    await run(process.execPath, [cli, 'build', '--root', root, '--out', path.join(releaseRoot, 'dist'), '--no-typecheck']);
+    await run(process.execPath, [cli, 'deploy', '--root', releaseRoot, '--registry', registryFile]);
     return { name, owner, projectId: 'site-' + name,
       text: { PROVIDERS: JSON.stringify(registry), SESSION_SECRET: crypto.randomBytes(32).toString('base64'), SECRETS_KEY: crypto.randomBytes(32).toString('base64') } };
 
@@ -69,6 +70,7 @@ describe('a palette taken as a service: two sites on workerd', () => {
     ]);
     const config = await writeIdentityHostsConfig({ workerCode, sites: definitions, people: ['hana', 'ann', 'stranger'], shared: true });
     dirs.push(config.dir);
+    await config.bootstrapServiceIo(resolveWorkerdBin());
     children.push(await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath: config.configPath, port: config.rootPort }));
     Object.assign(sites, config.sites);
   }, 300_000);
@@ -107,13 +109,12 @@ describe('a palette taken as a service: two sites on workerd', () => {
     expect(res.status, JSON.stringify(said)).toBe(200);
     expect(said.service).toMatchObject({ brand: 'helper', publisher: sites.helper.origin, version: '0.0.1', grant: ['shop/orders'], by: 'ann' });
     expect(said.service).not.toHaveProperty('key');
-    expect(said.composed, 'a host of its own keeps no composition to add its blocks to').toBe(false);
+    expect(said.composed, 'Root attaches the registered publisher palette in primary').toBe(true);
+    expect(JSON.stringify(said)).not.toContain('msi_');
     const listed = await (await sites.shop.ask('/__mosetta__/services', { cookie: await sites.shop.cookieOf('ann') })).json();
     expect(listed.services.map((s) => s.brand)).toEqual(['helper']);
-    // sealed in the shop's own store: the key is in no file in the clear
-    const kept = s3.keys('shop-site', 'secrets/').map((key) => s3.text('shop-site', key)).join('\n');
-    expect(kept).toContain('SERVICE_HELPER');
-    expect(kept).not.toContain('msi_');
+    // Host-only technical connections are sealed in primary SQL, never in project content.
+    expect(s3.keys('shop-site', 'secrets/')).toEqual([]);
   });
 
   it('runs at the helper, for the shop\'s person, and works on the shop within the grant', async () => {

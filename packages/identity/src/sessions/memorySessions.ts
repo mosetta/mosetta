@@ -1,3 +1,5 @@
+import { ProgramFamilyApproval } from './programApproval';
+import type { IIdentityCode } from '../codes/model';
 import { IdentityError } from '../errors/identityError';
 import { IdentityGrantPolicy } from '../grants/grantPolicy';
 import type { IIdentityGrant, IIdentityGrants } from '../grants/model';
@@ -23,6 +25,15 @@ export class MemoryIdentitySessions implements IIdentitySessions, IIdentityGrant
     this.refreshes.set(refreshHash, { sessionId: session.id, used: false });
     if (valid) this.grants.set(valid.id, valid);
     return Promise.resolve();
+  }
+
+  createProgram(session: IIdentitySession, hash: string, grant: IIdentityGrant, approval: IIdentityCode, now: number): Promise<void> {
+    const parent = this.sessions.get(approval.sessionId);
+    if (!ProgramFamilyApproval.matches(session, grant, approval, now) || !parent || parent.kind !== 'session'
+      || parent.personId !== approval.personId || parent.revokedAt !== null || parent.createdAt > approval.createdAt
+      || parent.expiresAt <= now) return Promise.reject(new IdentityError('INVALID_PASS'));
+    // Validation and all map writes are synchronous: revoke cannot interleave between them.
+    return this.create(session, hash, grant);
   }
 
   branch(sessionId: string, personId: string, refreshHash: string, now: number): Promise<IIdentitySession | null> {

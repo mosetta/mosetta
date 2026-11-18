@@ -6,14 +6,17 @@
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startStaticProvider } from './harness/staticProvider.mjs';
-import { buildRenderWorker } from '../../cli/src/buildWorker.mjs';
-import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from '../../cli/src/workerd.mjs';
+import { bundleServer } from '../../cli/src/serverPackage.mjs';
+import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd, killWorkerd } from '../../cli/src/workerd.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { freePort } from './harness/freePort.mjs';
+import { devEditorSession } from './harness/devEditorSession.mjs';
 import { encodeBlock, parseBlock, readServerActionStream } from '../../server-action/src/core/core.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -25,9 +28,11 @@ describe('server-action E2E through workerd (stage 3/4)', () => {
   let provider = null;
   let dir = '';
   let child = null;
+  let contentRoot = '';
+  let session = null;
 
-  function post(route, body, headers = {}, signal = undefined) {
-    return fetch(`http://127.0.0.1:${port}/api/server-action/${route}`, {
+  function post(route, body, headers = {}, signal = undefined, fetcher = fetch) {
+    return fetcher(`http://127.0.0.1:${port}/api/server-action/${route}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body),
@@ -38,18 +43,32 @@ describe('server-action E2E through workerd (stage 3/4)', () => {
   beforeAll(async () => {
     port = await freePort();
     provider = await startStaticProvider({ ...nodeBinding, root, port: await freePort() });
-    const workerCode = await buildRenderWorker({ mode: 'development' });
-    const config = writeWorkerdConfig({ workerCode, port, providerOrigin: `${provider.origin}/` });
+    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-action-content-'));
+    fs.cpSync(path.join(root, 'pages'), path.join(contentRoot, 'pages'), { recursive: true });
+    for (const name of ['prefabs', 'media', '.mosetta', 'static']) fs.mkdirSync(path.join(contentRoot, name), { recursive: true });
+    const origin = `http://127.0.0.1:${port}`;
+    const bootstrap = crypto.randomBytes(48).toString('hex');
+    const browserLinkPath = path.join(contentRoot, '.mosetta', 'developer-login.url');
+    fs.writeFileSync(browserLinkPath, `${origin}/__mosetta__/dev/session?key=${bootstrap}\n`, { mode: 0o600 });
+    const providers = [
+      { name: 'fixture', store: 'content', intent: 'read', connector: { transport: 's3', endpoint: `${provider.origin}/__mosetta_s3__/`, bucket: 'content' } },
+      { name: 'fixture', store: 'public-code', intent: 'read', connector: { transport: 'web', url: `${provider.origin}/` } },
+      { name: 'fixture', store: 'private-code', intent: 'read', connector: { transport: 'web', url: `${provider.origin}/private/` } },
+    ];
+    const workerCode = await bundleServer(path.join(here, 'harness', 'serverActionHost.ts'));
+    const config = writeWorkerdConfig({ workerCode, port, providerOrigin: `${origin}/`, providersJson: JSON.stringify(providers), appRoot: contentRoot, contentRoot, staticDir: path.join(contentRoot, 'static'),
+      contentProfile: { root: crypto.createHash('sha256').update(contentRoot).digest('hex'), bootstrap, expiresAtMs: Date.now() + 60_000, stateDir: path.join(contentRoot, '.mosetta', 'state') } });
     dir = config.dir;
     child = await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath: config.configPath, port });
+    session = await devEditorSession({ origin, browserLinkPath });
   }, COLD_BUILD_TIMEOUT);
 
-  afterAll(() => {
-    // SIGKILL: workerd occasionally survives SIGTERM and its stdio pipes then keep node alive forever
-    if (child) { try { child.kill('SIGKILL'); } catch { /* ignore */ } }
+  afterAll(async () => {
+    await killWorkerd(child);
     provider?.watcher.close();
     provider?.server.close();
     if (dir) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ } }
+    if (contentRoot) fs.rmSync(contentRoot, { recursive: true, force: true });
   });
 
   // 1) happy path → action runs in the isolate, echoes input
@@ -76,15 +95,22 @@ describe('server-action E2E through workerd (stage 3/4)', () => {
   // 4) the calling block: the runner reads the node off the page itself — the browser only says
   // where the call comes from; a block forged from outside never reaches the action
   it('hands the action the block it is called from, read off the page by the runner', async () => {
-    const whence = async (headers) => (await (await post(`${FULL}/whence`, {}, headers)).json()).block;
+    const whence = async (headers, fetcher = fetch) => {
+      const response = await post(`${FULL}/whence`, {}, headers, undefined, fetcher);
+      expect(response.status).toBe(200); return (await response.json()).block;
+    };
     expect(await whence({ 'x-mosetta-block-origin': 'page=home&node=form' })).toEqual({
       page: 'home', node: 'form', reference: '_ns_sa_t_component_n_echo_v_0_0_1', settings: { greeting: 'Здравствуйте', hours: ['10:00'] }, draft: false,
     });
     const forged = btoa(JSON.stringify({ page: 'home', node: 'form', reference: 'x', settings: { hours: ['03:00'] }, draft: false }));
     expect(await whence({ 'x-mosetta-block': forged }), 'a block from outside is nobody\'s word').toBeNull();
     expect(await whence({ 'x-mosetta-block-origin': 'page=home&node=older' }), 'another release\'s block').toBeNull();
-    expect(await whence({ 'x-mosetta-block-origin': 'preview=home.d00dfeed-0001&node=fresh', 'x-mosetta-draft-access': '1' }), 'a draft, with the host\'s leave')
+    const previewOrigin = { 'x-mosetta-block-origin': 'preview=home.d00dfeed-0001&node=fresh' };
+    expect(await whence({ ...previewOrigin, 'x-mosetta-draft-access': '1' }), 'a client flag grants no draft access').toBeNull();
+    expect(await whence(previewOrigin, session.fetch), 'a draft, with the real local host session')
       .toMatchObject({ node: 'fresh', settings: { greeting: 'draft' }, draft: true });
+    expect((await session.fetch('/__mosetta__/dev/session/revoke', { method: 'POST' })).status).toBe(200);
+    expect(await whence(previewOrigin, session.fetch), 'the same revoked session grants no draft access').toBeNull();
   });
 
   // 4a) a palette taken as a service: the consumer's runner reads the block alone and runs nothing;

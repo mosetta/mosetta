@@ -94,11 +94,12 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     const config = await writeIdentityHostsConfig({
       workerCode: (await bundleHostWorker()).code,
       people: ['octocat', 'somebody'],
-      sites: [{ name: 'vps', projectId: 'site', owner: 'octocat', port,
+      sites: [{ name: 'vps', projectId: 'site', owner: 'octocat', port, fixture: { root, contentSeeds: ['pages/home'] },
         text: { PROVIDERS: JSON.stringify(registry), SESSION_SECRET, SECRETS_KEY } }],
     });
     identity = config;
     dir = config.dir;
+    await config.bootstrapServiceIo(resolveWorkerdBin());
     child = await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath: config.configPath, port: config.rootPort });
     editor = await config.sites.vps.cookieOf('octocat');
     stranger = await config.sites.vps.cookieOf('somebody');
@@ -132,12 +133,17 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
 
   it('the site\'s memory is the editor\'s own code: notes in its content, what it links and its journal in its own database', async () => {
     expect((await act(MEMORY, 'readNotes', {}, stranger)).status, 'not an editor').toBe(403);
-    expect((await act(MEMORY, 'readNotes', {})).body).toEqual({ notes: { text: '', rev: 0, at: null, by: null } });
-    expect((await act(MEMORY, 'writeNotes', { text: 'A shop of stickers.', rev: 0 })).body).toMatchObject({ ok: true, notes: { text: 'A shop of stickers.', rev: 1, by: 'octocat' } });
-    expect((await act(MEMORY, 'writeNotes', { text: 'stale', rev: 0 })).body).toMatchObject({ ok: false, code: 'CONFLICT' });
-    const linked = await act(MEMORY, 'linkResource', { kind: 'web', url: 'acme.com' });
-    expect(linked.body).toMatchObject({ ok: true, resources: [{ id: 'web:https://acme.com/', title: 'acme.com', removable: true, addedBy: { login: 'octocat' } }] });
-    expect((await act(MEMORY, 'addJournal', { source: 'editor', action: 'publish_page', summary: 'published the page home' })).body).toEqual({ ok: true });
+    expect((await act(MEMORY, 'readNotes', {})).body).toEqual({ notes: null });
+    const created = await act(MEMORY, 'writeNotes', { target: null, scopeId: 'common', text: 'A shop of stickers.', rev: 0 });
+    expect(created.body).toMatchObject({ ok: true, rev: 1, target: { accessVersion: 1 } });
+    const notes = await act(MEMORY, 'readNotes', {});
+    expect(notes.body).toMatchObject({ notes: { text: 'A shop of stickers.', rev: 1, by: 'octocat', scopeId: 'common', target: created.body.target } });
+    expect((await act(MEMORY, 'writeNotes', { target: created.body.target, text: 'A shop of stickers and mugs.', rev: 1 })).body).toMatchObject({ ok: true, rev: 2 });
+    expect((await act(MEMORY, 'writeNotes', { target: created.body.target, text: 'stale', rev: 1 })).body).toMatchObject({ ok: false, code: 'CONFLICT' });
+    const linked = await act(MEMORY, 'linkResource', { scopeId: 'common', link: { kind: 'web', url: 'https://acme.com/' } });
+    expect(linked.body).toMatchObject({ ok: true, target: { accessVersion: 1 } });
+    expect((await act(MEMORY, 'listResources', {})).body).toMatchObject({ resources: [{ id: linked.body.target.resourceId, target: linked.body.target, scopeId: 'common', link: { kind: 'web', url: 'https://acme.com/' }, href: 'https://acme.com/', title: 'acme.com', removable: true, addedBy: { login: 'octocat' } }] });
+    expect((await act(MEMORY, 'addJournal', { scopeId: 'common', source: 'editor', action: 'publish_page', summary: 'published the page home' })).body).toMatchObject({ ok: true, target: { accessVersion: 1 } });
     expect((await act(MEMORY, 'readJournal', { limit: 5 })).body).toMatchObject({ entries: [{ by: { login: 'octocat' }, source: 'editor', summary: 'published the page home' }] });
     const kept = await act(MEMORY, 'keepConversation', { id: 'aaaaaaaa-1', title: 'First talk', state: { items: [{ said: 'hi' }], history: [] } });
     expect(kept.body).toMatchObject({ ok: true, conversations: [{ id: 'aaaaaaaa-1', title: 'First talk' }] });
@@ -173,7 +179,7 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     const created = await act(CONTENT, 'createPage', { scopeId: 'common', name: 'about', page });
     expect(created.status, JSON.stringify(created.body)).toBe(200);
     expect(created.body.ok, JSON.stringify(created.body)).toBe(true);
-    const published = await act(CONTENT, 'publishPage', { name: 'about', draftId: created.body.draftId });
+    const published = await act(CONTENT, 'publishPage', { target: created.body.target, name: 'about', draftId: created.body.draftId });
     expect(published.body, JSON.stringify(published.body)).toMatchObject({ ok: true, live: 1 });
     expect(s3.keys('site', 'pages/about/'), 'the page is in the site\'s own store').toContain('pages/about/versions/1.json');
 
@@ -199,11 +205,14 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(await served.text()).toBe(SVG.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"'));
     const page = await (await ask('/about', { headers: { accept: 'text/html' } })).text();
     expect(page.includes(`rel="icon" href="${address}"`), 'the page wears it').toBe(true);
+    expect((await act(MEMORY, 'addJournal', { scopeId: 'common', source: 'editor', action: 'set_site_icon', summary: 'set the site\'s icon' })).body).toMatchObject({ ok: true });
     const journal = await act(MEMORY, 'readJournal', {});
     expect(journal.body.entries.map((e) => e.summary)).toContain('set the site\'s icon');
     expect((await act(CONTENT, 'toolSetSiteIcon', { remove: true })).body).toMatchObject({ ok: true, icon: null });
     expect(await described()).toBeNull();
-    expect(s3.keys('site', 'icon')).toEqual([]);
+    expect(s3.keys('site', 'icon').sort()).toEqual(['icon.json', `icons/${address.slice(-12)}.json`]);
+    expect(s3.text('site', 'icon.json'), 'the typed Root command clears the pointer with JSON null').toBe('null');
+    expect((await ask(address)).status, 'the archived immutable icon remains readable').toBe(200);
     expect((await (await ask('/about', { headers: { accept: 'text/html' } })).text()).includes(`rel="icon" href="${address}"`), 'no page wears it any more').toBe(false);
   });
 
@@ -214,7 +223,7 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
   const publishPage = async (name, page) => {
     const created = await act(CONTENT, 'createPage', { scopeId: 'common', name, page });
     expect(created.body?.ok, JSON.stringify(created.body)).toBe(true);
-    const published = await act(CONTENT, 'publishPage', { name, draftId: created.body.draftId });
+    const published = await act(CONTENT, 'publishPage', { target: created.body.target, name, draftId: created.body.draftId });
     expect(published.body, JSON.stringify(published.body)).toMatchObject({ ok: true, live: 1 });
   };
 
@@ -258,7 +267,7 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(await ticks.text()).toBe('data: tick 1\n\ndata: tick 2\n\ndata: tick 3\n\n');
 
     const taken = await act(CONTENT, 'createPage', { scopeId: 'common', name: 'hostOwn', page: { id: 'h', reference: VAULT, pattern: '/__mosetta__/x', endpoint: { kind: 'handler', handler: 'echo' }, children: [] } });
-    const refused = await act(CONTENT, 'publishPage', { name: 'hostOwn', draftId: taken.body.draftId });
+    const refused = await act(CONTENT, 'publishPage', { target: taken.body.target, name: 'hostOwn', draftId: taken.body.draftId });
     expect(JSON.stringify(refused.body), 'the host\'s own routes are no address\'s').toContain('the host\'s own');
   });
 
@@ -381,30 +390,34 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
       expect(result, name + ': ' + JSON.stringify(result)).not.toMatchObject({ ok: false });
       return result;
     };
-    const opened = await tool('create_draft', { name: 'mcp' });
-    expect(opened.preview, 'a link to the draft, made by the host').toMatch(new RegExp(`^${origin}/`));
-    expect(await tool('discard_draft', { name: 'mcp', draftId: opened.draftId })).toEqual({ ok: true, name: 'mcp', discarded: opened.draftId });
+    const mcpPage = await tool('read_page', { name: 'mcp', format: 'outline' });
+    const opened = await tool('create_draft', { target: mcpPage.target, name: 'mcp' });
+    const openedPreview = await tool('share_preview', { name: 'mcp', draftId: opened.draftId });
+    expect(openedPreview.url, 'a link to the draft, explicitly made by the host').toMatch(new RegExp(`^${origin}/`));
+    expect(await tool('discard_draft', { target: opened.target, name: 'mcp', draftId: opened.draftId }))
+      .toMatchObject({ ok: true, target: opened.target, discarded: opened.draftId });
 
-    // the rest of what an assistant works with — once the host's own tools, now the site's own code:
-    // a prefab, a draft replaced whole, a preview for longer, the notes, and the journal of it
-    const prefab = await tool('create_prefab', { scopeId: 'common',
-      name: 'callout',
+    const prefab = await tool('create_prefab', { scopeId: 'common', name: 'callout',
       children: [{ id: 'say', reference: '_ns_vps_t_component_n_greeting_v_0_0_1', settings: { text: 'Hi' } }],
       fields: [{ node: 'say', setting: 'text' }],
     });
-    // (a host of its own names the site no prefab namespace in its content: no reference to place by)
-    expect(prefab).toMatchObject({ ok: true, name: 'callout', seq: 1, outline: expect.stringContaining('say') });
-    expect(prefab.preview).toMatch(new RegExp(`^${origin}/`));
-    const draft = await tool('create_draft', { name: 'about' });
-    const { page } = await tool('read_page', { name: 'about', draftId: draft.draftId, format: 'full' });
-    const saved = await tool('save_draft', { name: 'about', draftId: draft.draftId, seq: draft.seq, page: { ...page, meta: { title: 'About the shop' } } });
-    expect(saved).toMatchObject({ ok: true, seq: draft.seq + 1 });
+    expect(prefab).toMatchObject({ ok: true, name: 'callout', seq: 1, target: { accessVersion: 1 } });
+    expect(await tool('read_page', { kind: 'prefabs', name: 'callout', draftId: prefab.draftId })).toMatchObject({ outline: expect.stringContaining('say') });
+    expect((await tool('share_preview', { kind: 'prefabs', name: 'callout', draftId: prefab.draftId })).url).toMatch(new RegExp(`^${origin}/`));
+    const about = await tool('read_page', { name: 'about', format: 'outline' });
+    const draft = await tool('create_draft', { target: about.target, name: 'about' });
+    const { page, seq } = await tool('read_page', { name: 'about', draftId: draft.draftId, format: 'full' });
+    const saved = await tool('save_draft', { target: draft.target, name: 'about', draftId: draft.draftId, seq, page: { ...page, meta: { title: 'About the shop' } } });
+    expect(saved).toMatchObject({ ok: true, seq: seq + 1 });
     expect((await tool('read_page', { name: 'about', draftId: draft.draftId, format: 'full' })).page.meta).toEqual({ title: 'About the shop' });
     const shared = await tool('share_preview', { name: 'about', hours: 48 });
     expect(shared.url, 'the live page, for two days').toMatch(new RegExp(`^${origin}/`));
-    await tool('discard_draft', { name: 'about', draftId: draft.draftId });
-    expect(await tool('edit_notes', { append: 'Ships to the EU.' })).toMatchObject({ ok: true, rev: 2 });
-    expect((await tool('read_notes', {})).notes).toMatchObject({ text: 'A shop of stickers.\nShips to the EU.', by: 'octocat (assistant)' });
+    await tool('discard_draft', { target: draft.target, name: 'about', draftId: draft.draftId });
+    const { notes } = await tool('read_notes', {});
+    expect(await tool('edit_notes', { target: notes.target, append: 'Ships to the EU.' })).toMatchObject({ ok: true, rev: 3 });
+    expect((await tool('read_notes', {})).notes).toMatchObject({ text: 'A shop of stickers and mugs.\nShips to the EU.', by: 'octocat (assistant)' });
+    const recorded = await ask(`/api/server-action/${MEMORY}/addJournal`, { method: 'POST', headers: { authorization: `Bearer ${keys.access_token}` }, body: { scopeId: 'common', source: 'assistant', action: 'create_prefab', summary: 'made the prefab callout (a draft)' } });
+    expect(recorded.status, await recorded.clone().text()).toBe(200);
     const { entries } = await tool('read_journal', { limit: 5 });
     expect(entries[0]).toMatchObject({ by: { login: 'octocat' }, source: 'assistant', action: 'create_prefab', summary: 'made the prefab callout (a draft)' });
 

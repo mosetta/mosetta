@@ -31,7 +31,7 @@ export interface IListingPage {
 export function parseListing(body: string): IListingPage {
   if (!body.trimStart().startsWith('<')) {
     // dev imitation: JSON without pagination
-    const json = JSON.parse(body) as { Contents?: { Key?: unknown; Size?: unknown; ETag?: unknown }[] };
+    const json = JSON.parse(body) as { Contents?: { Key?: unknown; Size?: unknown; ETag?: unknown; Target?: unknown }[] };
     return {
       contents: (json.Contents ?? [])
         .filter((c) => typeof c.Key === 'string')
@@ -39,6 +39,7 @@ export function parseListing(body: string): IListingPage {
           key: c.Key as string,
           size: Number(c.Size ?? 0),
           etag: typeof c.ETag === 'string' ? c.ETag : '',
+          ...(c.Target !== undefined ? { target: c.Target } : {}),
         })),
       next: null,
     };

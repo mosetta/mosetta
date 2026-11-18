@@ -9,7 +9,7 @@ import type { IFactoryTileDescriptor } from '../siteComposition';
 export { DISABLED_DISTRIBUTIONS_HEADER } from '../siteComposition';
 import { graphOf } from '../scriptEntries';
 import { versionedUrl } from '@mosetta/runtime/resolver';
-import { BLOCK_GIVEN_HEADER, BLOCK_HEADER, DESCRIBE_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, IDENTITY_COOKIE_PREFIX, SERVICE_CALL_HEADER, SESSION_COOKIE } from '@mosetta/server-action/core';
+import { BLOCK_GIVEN_HEADER, BLOCK_HEADER, DESCRIBE_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, IDENTITY_COOKIE_PREFIX, DEV_SESSION_COOKIE, SERVICE_CALL_HEADER, SESSION_COOKIE } from '@mosetta/server-action/core';
 import { PREVIEW_OVERRIDE_HEADER } from '../previewOverride';
 import { actionGrantIndexOf, effectiveMode, PRIMARY_TILE_HOST, StoreConnectors, registryIndexOf } from '@mosetta/stores';
 import type { ICapabilityGrant, IStoreConnector, StoreIntent, TCapabilityGrant } from '@mosetta/stores';
@@ -193,6 +193,7 @@ export const msg = (e: unknown) => String((e as Error)?.message ?? e);
  * plain fetch: they are URL views by definition.
  */
 export interface ILocated {
+  readonly asset?: Omit<import('../storeBoundary').IMaterializedStoreAsset, 'integrity'>;
   readonly url: string;
   read(): Promise<Response>;
   /** what the bytes must hash to (the catalog's integrity), when known */
@@ -215,14 +216,15 @@ export class StoreResolver {
     const viaHandle = (store: 'public-code' | 'private-code'): ILocated | null => {
       const handle = this.manager.pickIn(source, store, 'get');
       if (!handle) return null;
+      const asset = { providerKey: source, store, key: ref.path, sourceUrl: handle.urlFor(ref.path) };
       const integrity = ref.integrity ? { integrity: ref.integrity } : {};
       // a web store (a CDN) is read at the address the BROWSER reads — content-addressed by the
       // integrity (`?v=`), so no cached copy of another build under the same path answers
       if (ref.integrity && handle.provider.connector.transport === 'web') {
         const url = versionedUrl(handle.urlFor(ref.path), ref.integrity);
-        return { url, read: () => this.fetchImpl(url), ...integrity };
+        return { url, asset, read: () => this.fetchImpl(url), ...integrity };
       }
-      return { url: handle.urlFor(ref.path), read: () => handle.get(ref.path), ...integrity };
+      return { url: handle.urlFor(ref.path), asset, read: () => handle.get(ref.path), ...integrity };
     };
     const plain = (url: string): ILocated => ({ url, read: () => this.fetchImpl(url) });
     switch (ref.store) {
@@ -237,7 +239,7 @@ export class StoreResolver {
 
 
 function boundaryCookie(name: string): boolean {
-  return name === SESSION_COOKIE || name.startsWith(IDENTITY_COOKIE_PREFIX);
+  return name.startsWith('mosetta-preview.') || name === 'mosetta-look' || name === SESSION_COOKIE || name === DEV_SESSION_COOKIE || name.startsWith(IDENTITY_COOKIE_PREFIX);
 }
 
 /**
@@ -338,10 +340,11 @@ export type TDatabaseGrant = () => unknown;
 /** A store's view follows the trusted isolate kind, independently of its configured write mode. */
 export type TStoreView = 'action' | 'public' | 'preview';
 /** The effective inward request, after public rendering has discarded authenticated identity. */
-export type TRequestStoreGrant = (grant: ICapabilityGrant, request: Request, view: TStoreView) => unknown;
+export type TRequestStoreGrant = ((grant: ICapabilityGrant, request: Request, view: TStoreView, assets?: readonly import('../storeBoundary').IMaterializedStoreAsset[]) => unknown) & { readonly viewKey?: string | null };
 
 /** what the host grants isolates: its stores (every isolate, by kind), its secrets and its database (server actions only) */
 export interface IGrants {
+  readonly viewKey?: string | null;
   readonly store: TRequestStoreGrant;
   readonly secrets: TSecretsGrant | null;
   readonly database: TDatabaseGrant | null;
@@ -353,6 +356,10 @@ export interface IGrants {
   readonly outbound: unknown;
   /** Private caller authority is fresh for every invocation, unlike the static network route. */
   readonly callerOutbound: ICallerFetch | null;
+  /** Root source-qualified ports are fresh invocation bindings, never cached module data. */
+  readonly personal?: ICallerFetch | null;
+  readonly platform?: ICallerFetch | null;
+  readonly code?: ICallerFetch | null;
 }
 
 export const SERVER_MODULE_ID_RE = /^_ns_(.+?)_t_server_n_([A-Za-z0-9]+)_v_[A-Za-z0-9_]+$/;
@@ -371,4 +378,3 @@ export function databaseEnv(iso: ILineInstruction, database: TDatabaseGrant | nu
 
 /** the site with no catalog read yet: nothing composed, nothing linked */
 export const EMPTY_FTD: IFactoryTileDescriptor = { entities: [], catalog: {}, graph: graphOf({}) };
-

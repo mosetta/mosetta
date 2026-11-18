@@ -17,6 +17,7 @@ import { createTileLoader } from '@mosetta/runtime/tile-loader';
 import { freePort } from '../harness/freePort.mjs';
 import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
+import { devEditorSession } from '../harness/devEditorSession.mjs';
 import { editorId } from '../harness/editorVersion.mjs';
 import { withLatestTools } from '../../../server/src/versionAlignment';
 import { tileDescriptorsOf } from '../../../server/src/scriptEntries';
@@ -35,6 +36,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
   let dom = null;
   let rootEl = null;
   let originalFetch = null;
+  let session = null;
   let releaseComponents = () => {};
   let componentsRequested = false;
 
@@ -95,16 +97,15 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
 
     // origin-absolute /api/... fetches from the hook must reach workerd (jsdom has no own network)
     originalFetch = globalThis.fetch;
-    const nodeFetch = originalFetch.bind(globalThis);
+    session = await devEditorSession(dev, originalFetch.bind(globalThis));
     const componentsReady = new Promise((resolve) => { releaseComponents = resolve; });
     globalThis.fetch = async (input, init) => {
-      const target = typeof input === 'string' && input.startsWith('/') ? `${WORKER_ORIGIN}${input}` : input;
-      const url = new URL(typeof target === 'string' ? target : target.url ?? String(target));
+      const url = new URL(input instanceof Request ? input.url : input, session.origin);
       if (url.pathname.endsWith('/listComponents')) {
         componentsRequested = true;
         await componentsReady;
       }
-      return nodeFetch(target, init);
+      return session.fetch(input, init);
     };
 
     // the dev workbench page (devOnly) — main.app root with the workbench shell
@@ -255,7 +256,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     expect(fs.existsSync(path.join(contentRoot, 'pages', 'seed', 'drafts', 'seed-work1.json')), 'the draft became the version').toBe(false);
   });
 
-  it('delete page: the whole-page trash asks in a dialog that shows what goes, then the entity folder goes', async () => {
+  it('delete page: the whole-page trash asks in a dialog that shows what goes, then every entity file goes', async () => {
     await expandRoute('seed');
     const trash = () => rootEl.querySelector('[data-page="seed"] [data-action="delete-page"]');
     const modal = () => dom.window.document.querySelector('[data-test-id="pages-delete-modal"]');
@@ -276,12 +277,14 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     await until('the dialog closed', () => modal() === null);
     expect(fs.existsSync(path.join(contentRoot, 'pages', 'seed')), 'cancel deletes nothing').toBe(true);
 
-    // confirm: the provider drops the folder, the list refetches and the route is gone
+    // confirm: known content files are deleted, the list refetches and the route is gone
     clickEl(trash());
     await until('the delete dialog opened again', () => modal() !== null);
     clickEl(modal().querySelector('[data-test-id="pages-delete-confirm"]'));
     await until('the seed route left the list', () => rootEl.querySelector('[data-page="seed"]') === null);
     expect(modal(), 'the dialog left with it').toBeNull();
-    expect(fs.existsSync(path.join(contentRoot, 'pages', 'seed')), 'the entity folder is gone with its history').toBe(false);
+    const left = fs.existsSync(path.join(contentRoot, 'pages', 'seed'))
+      ? fs.readdirSync(path.join(contentRoot, 'pages', 'seed'), { recursive: true, withFileTypes: true }).filter((entry) => !entry.isDirectory()) : [];
+    expect(left, 'all entity files and history are gone; empty local directories may remain').toEqual([]);
   });
 });

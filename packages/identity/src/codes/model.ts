@@ -25,6 +25,8 @@ export interface IIdentityCode extends IIdentityCodeInput {
 
 export interface IIdentityCodes {
   create(code: IIdentityCode): Promise<void>;
+  /** Private non-consuming binding check for a Root device completion callback. */
+  inspect(hash: string, binding: IIdentityCodeBinding, now: number): Promise<IIdentityCode | null>;
   /** One atomic consumption, conditional on every client/redirect/PKCE/mode binding. */
   consume(hash: string, binding: IIdentityCodeBinding, now: number): Promise<IIdentityCode | null>;
 }

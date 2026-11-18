@@ -7,8 +7,8 @@ import { useEffect, useMemo, useRef } from 'react';
 import type { DiContainer } from '@mosetta/di';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/client';
-import { projectNamespaceOf, unitOf } from '@mosetta/content';
-import { IPrefabTree, listPagesToken, prefabTreesToken, projectConfigToken } from './contentCommon';
+import { unitOf } from '@mosetta/content';
+import { IPrefabTree, publishedPrefabsToken, prefabTreesToken } from './contentCommon';
 import { ensurePrefabTrees } from './prefabParts';
 
 export interface IProjectPrefabs {
@@ -28,18 +28,17 @@ const MANUAL = { start: EServerActionStart.START_MANUAL } as const;
  */
 export function useProjectPrefabs(enabled = true): IProjectPrefabs {
   const start = enabled ? {} : MANUAL;
-  const config = useServerAction({ token: projectConfigToken, input: {}, ...start });
-  const listing = useServerAction({ token: listPagesToken, input: { kind: 'prefabs' }, ...start });
+  const listing = useServerAction({ token: publishedPrefabsToken, input: {}, ...start });
   // the names hold while the listing is asked again (an edit invalidates it): the trees' query
   // keeps its key instead of flickering through an empty one
   const known = useRef<string[]>([]);
   if (listing.isSuccess() && listing.serverData.ok) {
-    const names = listing.serverData.pages.filter((p) => p.meta.live != null).map((p) => p.name).sort();
+    const names = listing.serverData.prefabs.map((p) => p.name).sort();
     if (names.join('|') !== known.current.join('|')) known.current = names;
   }
   const names = known.current;
   const trees = useServerAction({ token: prefabTreesToken, input: { names }, ...start });
-  const namespace = config.isSuccess() && config.serverData.ok ? projectNamespaceOf(config.serverData.config) : null;
+  const namespace = listing.isSuccess() && listing.serverData.ok ? listing.serverData.namespace : null;
   const prefabs = useMemo(() => (trees.isSuccess() && trees.serverData.ok ? trees.serverData.prefabs : []), [trees]);
   return useMemo(() => ({
     namespace,

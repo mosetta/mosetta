@@ -41,6 +41,15 @@ export class IdentityAuthorizationCodes {
     return { code, expiresAt };
   }
 
+  /** Server-only check; no code is consumed or exchanged by a browser completion callback. */
+  async programBinding(code: string, clientId: string, redirectUri: string, challenge: string): Promise<boolean> {
+    if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(code) || !AccessPassPolicy.text(clientId, 512)
+      || !IdentityRedirects.valid(redirectUri) || typeof challenge !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) return false;
+    const record = await this.store.inspect(await IdentitySecrets.hash(code), { mode: 'program', clientId, redirectUri, challenge }, this.now());
+    return !!record && record.mode === 'program' && record.clientId === clientId && record.redirectUri === redirectUri
+      && record.challenge === challenge && record.expiresAt > this.now() && GrantCeilings.parse(record.ceiling) !== null;
+  }
+
   /** mode is selected by the trusted endpoint, never by a public token request's body. */
   async consume(code: string, clientId: string, redirectUri: string, verifier: string, mode: TIdentityCodeMode): Promise<IIdentityCode> {
     if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(code)

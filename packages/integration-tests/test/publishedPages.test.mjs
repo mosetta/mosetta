@@ -20,6 +20,7 @@ import { startDev } from '../../cli/src/dev.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { freePort } from './harness/freePort.mjs';
 import { signedFetch } from './harness/sign.mjs';
+import { devEditorSession } from './harness/devEditorSession.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
@@ -63,6 +64,10 @@ describe('published pages listing', () => {
       { 1: docOf('/'), 2: docOf('/') });
     writeEntity('shop', { scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' } }, { 1: docOf('/shop/{id}') });
     writeEntity('drafty', { scopeId: 'common', accessVersion: 1, live: null, versions: { 1: 'draft' } }, { 1: docOf('/draft') });
+    // Inventory this known resource before bootstrap. Its next publication is a typed runtime
+    // mutation; no later filesystem write silently adopts a resource into the local actor.
+    writeEntity('extra', { scopeId: 'common', accessVersion: 1, live: null, versions: { 1: 'archived', 2: 'archived' } },
+      { 1: docOf('/extra'), 2: docOf('/extra') });
 
     // against the REAL content channel: the dev worker serves the published listing
     dev = await startDev({ ...nodeBinding, root, contentRoot, port: await freePort(), typecheck: false });
@@ -86,7 +91,19 @@ describe('published pages listing', () => {
   });
 
   it('shows a publication in the routes WITHOUT rebuilding the distributive', async () => {
-    writeEntity('extra', { scopeId: 'common', accessVersion: 1, live: 3, versions: { 3: 'published' } }, { 3: docOf('/extra') });
+    const session = await devEditorSession(dev);
+    const meta = await signedFetch(`${dev.origin}/__mosetta_s3__/content/pages/extra/page.json`, {}, dev.keys.read);
+    expect(meta.status).toBe(200);
+    const target = JSON.parse(meta.headers.get('x-mosetta-resource-target'));
+    expect(target).toMatchObject({ accessVersion: 1 });
+    await meta.body?.cancel();
+    const command = async (action, input) => {
+      const response = await session.fetch('/__mosetta__/content/commands', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, input }) });
+      expect(response.status).toBe(200);
+      const result = await response.json(); expect(result.ok).toBe(true); return result;
+    };
+    const forked = await command('fork', { target, source: { document: docOf('/extra') } });
+    expect(await command('publish', { target, draftId: forked.draftId })).toMatchObject({ live: 3 });
     const after = await (await fetch(`${base}pages/published/`)).json();
     expect(after.some((k) => k.includes('~extra~3')), 'a newly published page is visible immediately').toBeTruthy();
   });

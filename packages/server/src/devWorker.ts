@@ -1,6 +1,14 @@
+import { devStoreReadsThrough, devPreviewReadsThrough } from './devStoreReads';
+export { DevStoreRead } from './devStoreReads';
+import { handleDevProjectMemory, DEV_MEMORY_REVOKE_PATH } from './devProjectMemoryRoute';
+import { PROJECT_MEMORY_PATH } from '@mosetta/content';
+import { PUBLISHED_PREFIX } from '@mosetta/content/paths';
+import { WorkerEntrypoint } from 'cloudflare:workers';
+import { DEV_CONTENT_PROFILE, devContentContext, handleDevContentBootstrap, handleDevContentCommands, handleDevSiteIcon, handleDevContentInfo, devContentExecution, devContentCallbackRequest, verifyDevContentPrincipal, devContentFailure, devManagedRead, devManagedList, devPublicPublished } from './devContentCommands';
+import type { IDevContentEnv, IDevContentPrincipal, IDevContentCallbackProps } from './devContentCommands';
 import { ProjectAccess } from '@mosetta/server-action/access';
 import { FactoryGate } from './FactoryGate';
-import { contentObject, handleContent, listContentKeys } from './devContent';
+import { contentObject, devPathOf, handleContent, listContentKeys } from './devContent';
 import type { IContentEnv } from './devContent';
 import type { IRenderEnv } from './types';
 import { parseStoreConnectors, connectorsFromSingleOrigin, verifyPresigned, verifyRequest } from '@mosetta/stores';
@@ -16,7 +24,7 @@ import { MEDIA_PREFIX } from '@mosetta/content/media';
 import { echoTranslator, handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n';
 import { BLOCK_GIVEN_HEADER, DRAFT_ACCESS_HEADER, IDENTITY_HEADER, SERVICE_CALL_HEADER } from '@mosetta/server-action/core';
 import { PREVIEW_OPEN_PATH, previewOpenTarget } from '@mosetta/content/preview';
-import { handleMediaUpload, MEDIA_UPLOAD_PATH } from './mediaUpload';
+import { handleMediaUpload, MEDIA_UPLOAD_PATH, MEDIA_COMPLETE_PATH } from './mediaUpload';
 
 /**
  * Workerd DEV entry: rendering AND static serving on ONE port.
@@ -92,13 +100,13 @@ const ctypeOf = (key: string) => CTYPES[key.slice(key.lastIndexOf('.') + 1).toLo
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
 
 /** who calls on dev: the developer at the machine, an editor of the project (as the platform says it) */
-const DEV_CALLER = JSON.stringify({ id: 'developer', via: 'dev', login: 'developer', may: [{ projectId: 'dev', permission: '*', scopeId: '*' }] });
+const DEV_CALLER = JSON.stringify({ id: 'developer', via: 'dev', login: 'developer', may: [{ projectId: 'dev', permission: '*', scopeId: 'common' }] });
 
 interface IFetcher {
   fetch(input: string | Request, init?: RequestInit): Promise<Response>;
 }
 
-interface IDevEnv extends IRenderEnv, IContentEnv {
+interface IDevEnv extends IRenderEnv, IContentEnv, IDevContentEnv {
   /** disk service: directory of artifact generations (plus the pointer, lock, and reload counter) */
   readonly FILES?: IFetcher;
   /** explicit provider registry with credentials: runner registry + dev-S3 key table */
@@ -156,8 +164,8 @@ const isWriteMethod = (method: string) => method === 'PUT' || method === 'DELETE
  * overlay). Through an HTTP tunnel the Host is public — both are closed there; a raw TCP tunnel
  * does not rewrite Host — that is the documented boundary of the exception.
  */
-function requiredAccess(request: Request, url: URL): 'read' | 'write' | null {
-  const p = url.pathname;
+function requiredAccess(request: Request, url: URL, path: string): 'read' | 'write' | null {
+  const p = path;
   if (p.startsWith(S3_PREFIX)) {
     const bucket = p.slice(S3_PREFIX.length).split('/')[0];
     // public-code reads are what a CDN serves — open; a WRITE there (an upload) needs the write key
@@ -175,8 +183,8 @@ function requiredAccess(request: Request, url: URL): 'read' | 'write' | null {
 
 /** `null` — allowed through; Response — refusal. An empty key table = an open library build
  *  (closedness is guaranteed by the CLI, which ALWAYS seeds keys) */
-async function authorize(request: Request, url: URL, env: IDevEnv): Promise<Response | null> {
-  const access = requiredAccess(request, url);
+async function authorize(request: Request, url: URL, env: IDevEnv, path: string): Promise<Response | null> {
+  const access = requiredAccess(request, url, path);
   if (!access) return null;
   const { keys } = registryOf(env);
   if (keys.size === 0) return null;
@@ -190,7 +198,22 @@ async function authorize(request: Request, url: URL, env: IDevEnv): Promise<Resp
   return null;
 }
 
-const diskGet = (env: IDevEnv, filePath: string) => env.FILES!.fetch(`http://files/${filePath}`);
+function rawContentWrite(request: Request, path: string): boolean {
+  return isWriteMethod(request.method) && (path.startsWith(CONTENT_PRIVATE_PREFIX) || path === S3_PREFIX + 'content' || path.startsWith(S3_PREFIX + 'content/'));
+}
+async function verifiedDevWrite(request: Request, url: URL, env: IDevEnv): Promise<boolean> {
+  const { keys } = registryOf(env);
+  if (!keys.size) return false;
+  const lookup = (id: string) => keys.get(id)?.secret ?? null;
+  const verified = url.searchParams.has('X-Amz-Signature') ? await verifyPresigned(request, lookup) : await verifyRequest(request, lookup);
+  return !!verified && keys.get(verified.accessKeyId)?.write === true;
+}
+function managedContentEnv(env: IDevEnv): IContentEnv {
+  return env.DEV_CONTENT_PROFILE === DEV_CONTENT_PROFILE ? { ...env, managedRead: (request, key) => devManagedRead(request, env, key).catch(devContentFailure) } : env;
+}
+
+// Decoded '%' is filename data: a second URL consumer must not reinterpret encoded traversal.
+const diskGet = (env: IDevEnv, filePath: string) => env.FILES!.fetch(`http://files/${filePath.split('/').map(encodeURIComponent).join('/')}`);
 // artifacts live in `current/`, which node replaces wholesale with two `rename`s:
 // all-or-nothing, so a reader can never see a half-built tree
 const CURRENT = 'current';
@@ -322,9 +345,9 @@ async function mediaObject(request: Request, rel: string, env: IDevEnv): Promise
  * runner's `localFetch` (our own origin is served without a socket, and the runner now addresses
  * content in the S3 form).
  */
-async function serveS3(request: Request, url: URL, env: IDevEnv): Promise<Response | null> {
-  if (!env.FILES || !url.pathname.startsWith(S3_PREFIX)) return null;
-  const rest = url.pathname.slice(S3_PREFIX.length);
+async function serveS3(request: Request, url: URL, env: IDevEnv, path: string): Promise<Response | null> {
+  if (!env.FILES || !path.startsWith(S3_PREFIX)) return null;
+  const rest = path.slice(S3_PREFIX.length);
   const slash = rest.indexOf('/');
   const bucket = slash === -1 ? rest : rest.slice(0, slash);
   const keyPart = slash === -1 ? '' : rest.slice(slash + 1);
@@ -336,8 +359,17 @@ async function serveS3(request: Request, url: URL, env: IDevEnv): Promise<Respon
   );
 
   if (bucket === 'content') {
-    if (wantList) return listing(await listContentKeys(env, prefix));
-    return contentObject(request, keyPart, env);
+    if (rawContentWrite(request, path)) return new Response('Use typed content commands', { status: 403, headers: CORS });
+    if (wantList) {
+      if (env.DEV_CONTENT_PROFILE === DEV_CONTENT_PROFILE && prefix === PUBLISHED_PREFIX) {
+        return listing((await devPublicPublished(env)).map((bare) => {
+          const Key = PUBLISHED_PREFIX + bare; return { Key, Size: 0, ETag: `"${Key}"` };
+        }));
+      }
+      return listing(env.DEV_CONTENT_PROFILE === DEV_CONTENT_PROFILE && /^(pages|prefabs)\//.test(prefix)
+        ? await devManagedList(env, prefix) : await listContentKeys(env, prefix));
+    }
+    return contentObject(request, keyPart, managedContentEnv(env));
   }
   const zone = CODE_BUCKETS[bucket];
   if (!zone) return new Response('unknown bucket', { status: 404, headers: CORS });
@@ -438,17 +470,20 @@ function localFetch(): typeof fetch {
     const own = env.DEFAULT_PROVIDER_ORIGIN ?? '';
     if (!own || !request.url.startsWith(own)) return real(request);
     const requestUrl = new URL(request.url);
+    const path = devPathOf(requestUrl);
+    if (path === null) return new Response('bad request path', { status: 400 });
+    if (rawContentWrite(request, path)) return new Response('Use the private typed callback', { status: 403 });
     // S3 form BEFORE keyFor: otherwise `/__mosetta_s3__/…` would match the public zone
-    const s3 = await serveS3(request, requestUrl, env);
+    const s3 = await serveS3(request, requestUrl, env, path);
     if (s3) return s3;
-    const key = keyFor(requestUrl.pathname);
+    const key = keyFor(path);
     if (key) {
       const hit = await serveObject(env, key, request);
       if (hit) return hit;
     }
     // not an artifact but a content surface (the app's config.json, revisions) — serve it RIGHT
     // HERE from our own bindings: no socket comes into play at all
-    const inside = await handleContent(request, new URL(request.url), env);
+    const inside = await handleContent(request, requestUrl, env, path);
     if (inside) return inside;
     console.warn(`[mosetta dev] self-fetch not served locally: ${request.url}`);
     return real(request);
@@ -461,113 +496,158 @@ export { StoreCapability } from './storeCapability';
 export { DevSecrets } from './devSecrets';
 // the project's database (`.mosetta/database/`, a SQLite-backed Durable Object) — the stub behind an action's `DATABASE`
 export { DatabaseCapability, ProjectDatabase } from './database/projectDatabase';
+export { DevProjectDatabase } from './devProjectDatabase';
 // …and it reaches our own origin the way the runner does: from disk, no loopback socket
 useCapabilityFetch(localFetch());
 
-export default {
-  async fetch(request: Request, env: IDevEnv, ctx?: IHostContext): Promise<Response> {
-    const url = new URL(request.url);
-    activeEnv = env;
+export async function serveDev(request: Request, env: IDevEnv, ctx?: IHostContext, privatePrincipal?: IDevContentPrincipal): Promise<Response> {
+  const url = new URL(request.url);
+  const path = devPathOf(url);
+  if (path === null) return new Response('bad request path', { status: 400, headers: CORS });
+  activeEnv = env;
 
-    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
 
-    // closed-by-default dev: the signature is checked BEFORE any dispatching;
-    // the runner's internal reads go through localFetch and never get here
-    const denied = await authorize(request, url, env);
-    if (denied) return denied;
+  // closed-by-default dev: the signature is checked BEFORE any dispatching;
+  // the runner's internal reads go through localFetch and never get here
+  const bootstrap = await handleDevContentBootstrap(request, env, path);
+  if (bootstrap) return bootstrap;
+  const protectedCall = [PROJECT_MEMORY_PATH, DEV_MEMORY_REVOKE_PATH, '/__mosetta__/site/icon'].includes(path) || path.startsWith('/api/server-action') || path === '/__mosetta__/content/commands' || path === '/__mosetta__/project';
+  const previewNavigation = request.method === 'GET' && (path === PREVIEW_OPEN_PATH || url.searchParams.has('previewToken'));
+  const principal = privatePrincipal ?? (protectedCall ? await devContentContext(request, env, await verifiedDevWrite(request, url, env))
+    : previewNavigation ? await devContentContext(request, env, false) : null);
+  const memory = await handleDevProjectMemory(request, env, principal, path);
+  if (memory) return memory;
+  const icon = await handleDevSiteIcon(request, env, principal, path);
+  if (icon) return icon;
+  const command = await handleDevContentCommands(request, env, principal, path);
+  if (command) return command;
+  const information = handleDevContentInfo(request, env, principal, path);
+  if (information) return information;
+  if (rawContentWrite(request, path)) return new Response('Use typed content commands', { status: 403, headers: CORS });
+  const denied = await authorize(request, url, env, path);
+  if (denied) return denied;
 
-    if (env.FILES) {
-      // SSE is held by us: the connection is long-lived, the lock does not apply to it
-      if (url.pathname === RELOAD_PATH) return sseReload(env);
-      // build status for the error overlay ANSWERS DURING A REBUILD TOO — reporting "a build is
-      // in progress / broken" is its whole purpose, and a status request parked on the lock
-      // stacks up with every page's poller until the browser's connection budget runs dry
-      if (url.pathname === STATUS_PATH) {
-        const res = await diskGet(env, 'dev.json');
-        return new Response(res.ok ? res.body : '{"ok":true}', {
-          headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' },
-        });
-      }
-      // a rebuild is in progress — every OTHER request waits for it to finish
-      await waitUnlocked(env);
-      // self-description: a provider list derived from the REQUEST origin — works through a
-      // tunnel too. Replaced `/__mosetta__/capabilities`: writable is no longer a flag but the
-      // content provider's `put` operation.
-      if (url.pathname === PROVIDERS_PATH) {
-        return new Response(JSON.stringify(connectorsFromSingleOrigin(url.origin)), {
-          headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' },
-        });
-      }
+  if (env.FILES) {
+    // SSE is held by us: the connection is long-lived, the lock does not apply to it
+    if (path === RELOAD_PATH) return sseReload(env);
+    // build status for the error overlay ANSWERS DURING A REBUILD TOO — reporting "a build is
+    // in progress / broken" is its whole purpose, and a status request parked on the lock
+    // stacks up with every page's poller until the browser's connection budget runs dry
+    if (path === STATUS_PATH) {
+      const res = await diskGet(env, 'dev.json');
+      return new Response(res.ok ? res.body : '{"ok":true}', {
+        headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' },
+      });
     }
-
-    const s3 = await serveS3(request, url, env);
-    if (s3) return s3;
-
-    // the translator dev offers: an echo that marks the language — the flow is exercised, no
-    // model is called (the platform's Worker answers the same path with a real one)
-    if (url.pathname === TRANSLATE_PATH) {
-      const answered = await handleTranslate(request, echoTranslator);
-      return new Response(answered.body, { status: answered.status, headers: { ...CORS, ...Object.fromEntries(answered.headers) } });
+    // a rebuild is in progress — every OTHER request waits for it to finish
+    await waitUnlocked(env);
+    // self-description: a provider list derived from the REQUEST origin — works through a
+    // tunnel too. Replaced `/__mosetta__/capabilities`: writable is no longer a flag but the
+    // content provider's `put` operation.
+    if (path === PROVIDERS_PATH) {
+      return new Response(JSON.stringify(connectorsFromSingleOrigin(url.origin)), {
+        headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' },
+      });
     }
+  }
 
-    // a preview opened from the workbench: dev keeps no keys — straight on to the preview
-    if (url.pathname === PREVIEW_OPEN_PATH) {
-      const target = previewOpenTarget(url);
-      return target ? Response.redirect(target.toString(), 302) : new Response('preview: previewToken and path, please', { status: 400 });
-    }
+  const s3 = await serveS3(request, url, env, path);
+  if (s3) return s3;
 
-    // a media upload, signed by the host: dev has no editors to check — the registry's own
-    // write key signs, and the browser puts the file into the media folder below
-    if (url.pathname === MEDIA_UPLOAD_PATH) {
-      const answered = await handleMediaUpload(request, registryOf(env).providers);
-      return new Response(answered.body, { status: answered.status, headers: { ...CORS, ...Object.fromEntries(answered.headers) } });
-    }
+  // the translator dev offers: an echo that marks the language — the flow is exercised, no
+  // model is called (the platform's Worker answers the same path with a real one)
+  if (path === TRANSLATE_PATH) {
+    const answered = await handleTranslate(request, echoTranslator);
+    return new Response(answered.body, { status: answered.status, headers: { ...CORS, ...Object.fromEntries(answered.headers) } });
+  }
 
-    // uploaded pictures: the public URL form of the media folder
-    if (request.method === 'GET' && url.pathname.startsWith(`/${MEDIA_PREFIX}`)) {
-      const media = await serveMedia(env, url.pathname.slice(MEDIA_PREFIX.length + 1));
-      if (media) return media;
-    }
+  // The selector names a draft; only the persistent server-issued local session opens it.
+  if (path === PREVIEW_OPEN_PATH) {
+    if (env.DEV_CONTENT_PROFILE === DEV_CONTENT_PROFILE && !principal) return new Response('Local session required', { status: 403 });
+    const target = previewOpenTarget(url);
+    return target ? Response.redirect(target.toString(), 302) : new Response('preview: previewToken and path, please', { status: 400 });
+  }
 
-    // static in "CDN form": the public zone from the root, private and content zones under their
-    // own prefixes (the same URLs the standalone node provider served — nothing below changes)
-    const key = env.FILES ? keyFor(url.pathname) : null;
-    if (env.FILES && key && request.method === 'GET') {
-      // source-map pairing: a public js file's map lives in its private twin
-      const extra: Record<string, string> = {};
-      if (key.startsWith('public/') && key.endsWith('.js')) {
-        const rel = key.slice('public/'.length);
-        const map = await diskGet(env, `${CURRENT}/private/${rel}.map`);
-        if (map.ok) extra.SourceMap = `/private/${rel}.map`;
-        await map.arrayBuffer();
-      }
-      const hit = await serveObject(env, key, request, extra);
-      if (hit) return hit;
-    }
+  // Scoped media requires an original-credential-bound Root port. Dev has none by default.
+  if (url.pathname === MEDIA_UPLOAD_PATH || url.pathname === MEDIA_COMPLETE_PATH) {
+    const answered = await handleMediaUpload(request, null);
+    return new Response(answered.body, { status: answered.status, headers: { ...CORS, ...Object.fromEntries(answered.headers) } });
+  }
 
-    // content channel: reading/writing revisions, listing published documents, config.json as a
-    // regular storage object. The worker itself owns the source folders (writable disk bindings).
-    const content = await handleContent(request, url, env);
-    if (content) return content;
+  // uploaded pictures: the public URL form of the media folder
+  if (request.method === 'GET' && path.startsWith(`/${MEDIA_PREFIX}`)) {
+    const media = await serveMedia(env, path.slice(MEDIA_PREFIX.length + 1));
+    if (media) return media;
+  }
 
-    // everything else is rendering (page routes, server actions). Dev is the trust boundary here,
-    // and the one at the machine is the site's developer: vouched for in the platform's words, as
-    // an editor of the project — an incoming identity is replaced, never believed; as an editor,
-    // their server actions read the blocks of drafts too
-    {
-      const headers = new Headers(request.headers);
-      headers.set(IDENTITY_HEADER, DEV_CALLER);
-      headers.set(DRAFT_ACCESS_HEADER, '1');
-      // the hosts' words about services: no browser says them
-      headers.delete(SERVICE_CALL_HEADER);
-      headers.delete(BLOCK_GIVEN_HEADER);
-      request = ProjectAccess.withContext(new Request(request, { headers }), { projectId: 'dev', scopeIds: ['common'] });
+  // static in "CDN form": the public zone from the root, private and content zones under their
+  // own prefixes (the same URLs the standalone node provider served — nothing below changes)
+  const key = env.FILES ? keyFor(path) : null;
+  if (env.FILES && key && request.method === 'GET') {
+    // source-map pairing: a public js file's map lives in its private twin
+    const extra: Record<string, string> = {};
+    if (key.startsWith('public/') && key.endsWith('.js')) {
+      const rel = key.slice('public/'.length);
+      const map = await diskGet(env, `${CURRENT}/private/${rel}.map`);
+      if (map.ok) extra.SourceMap = `/private/${rel.split('/').map(encodeURIComponent).join('/')}.map`;
+      await map.arrayBuffer();
     }
-    if (!worker) {
-      worker = env.FILES
-        ? new FactoryGate(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '', localFetch(), registryOf(env).providers)
-        : FactoryGate.fromEnv(env);
+    const hit = await serveObject(env, key, request, extra);
+    if (hit) return hit;
+  }
+
+  // content channel: reading/writing revisions, listing published documents, config.json as a
+  // regular storage object. The worker itself owns the source folders (writable disk bindings).
+  if (env.DEV_CONTENT_PROFILE === DEV_CONTENT_PROFILE && path === CONTENT_PUBLIC_PREFIX + PUBLISHED_PREFIX && request.method === 'GET') {
+    const body = JSON.stringify(await devPublicPublished(env));
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body)));
+    const etag = '"' + [...digest].map((one) => one.toString(16).padStart(2, '0')).join('') + '"';
+    const headers = { ...CORS, ETag: etag, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' };
+    return new Response(request.headers.get('if-none-match') === etag ? null : body, { status: request.headers.get('if-none-match') === etag ? 304 : 200, headers });
+  }
+  const content = await handleContent(request, url, managedContentEnv(env), path);
+  if (content) return content;
+
+  // everything else is rendering (page routes, server actions). Dev is the trust boundary here,
+  // and the one at the machine is the site's developer: vouched for in the platform's words, as
+  // an editor of the project — an incoming identity is replaced, never believed; as an editor,
+  // their server actions read the blocks of drafts too
+  {
+    const headers = new Headers(request.headers);
+    headers.delete(IDENTITY_HEADER); headers.delete(DRAFT_ACCESS_HEADER);
+    if (principal) {
+      headers.delete('authorization'); headers.delete('x-amz-security-token');
     }
-    return worker.fetch(request, env, grantThrough(ctx), undefined, devSecretsThrough(ctx), undefined, undefined, databaseThrough(ctx, DEV_PROJECT));
-  },
-};
+    if (principal) {
+      headers.set(IDENTITY_HEADER, DEV_CALLER); headers.set(DRAFT_ACCESS_HEADER, '1');
+    }
+    // the hosts' words about services: no browser says them
+    headers.delete(SERVICE_CALL_HEADER);
+    headers.delete(BLOCK_GIVEN_HEADER);
+    const safeUrl = new URL(request.url);
+    if (principal) for (const name of [...safeUrl.searchParams.keys()]) if (name.toLowerCase().startsWith('x-amz-')) safeUrl.searchParams.delete(name);
+    request = ProjectAccess.withContext(new Request(safeUrl, new Request(request, { headers })), { projectId: 'dev', scopeIds: principal ? ['common'] : [] });
+  }
+  if (!worker) {
+    worker = env.FILES
+      ? new FactoryGate(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '', localFetch(), registryOf(env).providers)
+      : FactoryGate.fromEnv(env);
+  }
+  return worker.fetch(request, env, grantThrough(ctx, devStoreReadsThrough(ctx, principal), await devPreviewReadsThrough(request, env, ctx, principal)), undefined, devSecretsThrough(ctx), undefined, undefined, databaseThrough(ctx, DEV_PROJECT), devContentExecution(principal, env, ctx, url.origin));
+}
+
+export default { fetch: (request: Request, env: IDevEnv, ctx?: IHostContext) => serveDev(request, env, ctx).catch(devContentFailure) };
+export { DevContentProject } from './devContentCommands';
+/** A fresh, private invocation callback. No identity header, cookie or globalOutbound confers it. */
+export class DevCallerOutbound extends WorkerEntrypoint<IDevEnv, IDevContentCallbackProps> {
+  async fetch(request: Request): Promise<Response> {
+    try {
+      const forwarded = devContentCallbackRequest(request, this.ctx.props);
+      if (!await verifyDevContentPrincipal(this.env, this.ctx.props.principal)) return new Response('Local principal expired', { status: 403 });
+      return serveDev(forwarded, this.env, this.ctx as unknown as IHostContext, this.ctx.props.principal);
+    } catch (error) {
+      return devContentFailure(error);
+    }
+  }
+}

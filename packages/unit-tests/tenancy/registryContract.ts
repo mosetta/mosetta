@@ -2,7 +2,7 @@
 // fails it does not go into the platform: this is what "the database can be replaced" means.
 import { describe, expect, it } from 'vitest';
 import { signedPerson, assignRole, roleChange } from './roleSetup';
-import type { IProjectRegistry } from '../../tenancy/src/tenancy';
+import type { IProjectRecord, IProjectRegistry } from '../../tenancy/src/tenancy';
 
 /** a clock that moves one second per record, so "newest first" is decidable */
 export function steppingClock() {
@@ -88,8 +88,11 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
       const { project } = result;
       expect(project).toMatchObject({ subdomain: 'acme', status: 'provisioning', mode: 'shared' });
       expect(project.storage).toEqual({ bucket: null, prefix: `projects/${project.id}/` });
-      expect(await registry.bySubdomain('acme')).toEqual(project);
-      expect(await registry.byId(project.id)).toEqual(project);
+      // Optional projection flags have the same meaning on both registry adapters.
+      const projection = (record: IProjectRecord | null) => record && ({ ...record, ready: record.ready ?? true, retired: record.retired ?? false });
+      expect(projection(await registry.bySubdomain('acme'))).toEqual(projection(project));
+      expect(projection(await registry.byId(project.id))).toEqual(projection(project));
+      expect(projection(project)).toMatchObject({ ready: true, retired: false });
       expect(await registry.members(project.id)).toEqual([{ user: { id: alice.id, via: 'github', login: 'alice' }, roleId: 'owner' }]);
       expect((await registry.listFor(alice)).map((m) => [m.project.id, m.grants])).toEqual([[project.id, [{ roleId: 'owner' }]]]);
     });

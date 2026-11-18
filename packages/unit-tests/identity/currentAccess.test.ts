@@ -40,7 +40,7 @@ function fixture(ttl = 10_000) {
     if (unavailable || fresh && failFresh) return Promise.reject(new IdentityError('IDENTITY_UNAVAILABLE'));
     if (fresh && !retainExpired) catalogueAt = null;
     const at = catalogueAt ?? now;
-    return Promise.resolve({ projectId, accessRevision: revision, scopeIds: [...scopes], operations: [...operations], may: held.map((one) => ({ ...one, projectId })), checkedAtMs: at, expiresAtMs: at + 10_000 });
+    return Promise.resolve({ catalogue: { sourceKey: 'c'.repeat(64), sourceGeneration: 1, revision: 1, hash: 'd'.repeat(64) }, projectId, accessRevision: revision, scopeIds: [...scopes], operations: [...operations], may: held.map((one) => ({ ...one, projectId })), checkedAtMs: at, expiresAtMs: at + 10_000 });
   } };
   const authority = new CurrentProjectAccess(store, store, projectSource, clock, ttl);
   const rootCache = new CurrentProjectAccessCache(authority, clock, ttl);
@@ -356,5 +356,19 @@ describe('primary access revision witness', () => {
     } }, f.clock, 1000);
     await expect(cache.read(proof, 'project')).rejects.toMatchObject({ status: 503 });
     expect(reads).toEqual([false, true]);
+  });
+});
+
+describe('coherent private mutation authorization', () => {
+  it('reads exactly one fresh snapshot and retains its source deadline when decision TTL is zero', async () => {
+    const f = fixture(0);
+    const { proof } = await f.open('program');
+    const result = await f.authority.readForMutation(proof, 'project');
+    expect(f.requests.map((one) => one.fresh)).toEqual([true]);
+    expect(result.current).toMatchObject({ kind: 'program', checkedAtMs: start, expiresAtMs: start, cacheable: false });
+    expect(result.sourceExpiresAtMs).toBe(start + 10_000);
+    expect(result.catalogue).toEqual({ sourceKey: 'c'.repeat(64), sourceGeneration: 1, revision: 1, hash: 'd'.repeat(64) });
+    expect(result.current).not.toHaveProperty('sourceExpiresAtMs');
+    expect(result.current).not.toHaveProperty('catalogue');
   });
 });

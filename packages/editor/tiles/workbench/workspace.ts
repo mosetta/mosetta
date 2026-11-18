@@ -31,6 +31,7 @@ import {
   SERVER_DATA_MANAGER,
 } from '@mosetta/server-action/client';
 import type { ITileReference } from '@mosetta/core';
+import type { IContentMutationTarget } from '@mosetta/content';
 import type { IRouter } from '@mosetta/runtime/client';
 import {
   ContentActionResult,
@@ -96,11 +97,10 @@ export abstract class Workspace {
 
   /**
    * Show a document in the editor: the tab already showing it comes to the front, otherwise a
-   * fresh tab opens and the document loads into it (`loaded` spares the load when the caller
-   * holds the document already — a draft just created). A document named without a version
+   * fresh tab opens and the managed document is read into it. A document named without a version
    * opens its live revision, or its newest draft while nothing is published.
    */
-  abstract open(doc: IOpenDoc, loaded?: IPageDoc): void;
+  abstract open(doc: IOpenDoc): void;
 
   /** bring an open tab to the front */
   abstract activate(tabId: string): void;
@@ -154,9 +154,9 @@ export function treeWidthOf(value: string | number | null | undefined): number |
 }
 
 type TDraftInput = { name: string; draftId: string; kind?: ContentKind };
-type TDraftOutput = ContentActionResult<{ draft: ILoadedDraft<IPageDoc> }>;
+type TDraftOutput = ContentActionResult<{ draft: ILoadedDraft<IPageDoc>; target: IContentMutationTarget }>;
 type TRevisionInput = { name: string; rev: number; kind?: ContentKind };
-type TRevisionOutput = ContentActionResult<{ page: ILoadedContent<IPageDoc> }>;
+type TRevisionOutput = ContentActionResult<{ page: ILoadedContent<IPageDoc>; target: IContentMutationTarget }>;
 type TListInput = { kind?: ContentKind };
 type TListOutput = ContentActionResult<{ pages: IPageListEntry[] }>;
 
@@ -366,13 +366,13 @@ export class AddressWorkspace extends Workspace {
     this.moveTo(pathname);
   }
 
-  open(doc: IOpenDoc, loaded?: IPageDoc): void {
+  open(doc: IOpenDoc): void {
     this.picker = null;
     if (isUnversioned(doc)) {
       this.resolveVersion(doc);
       return;
     }
-    const tab = this.findTab(doc) ?? this.openTab(doc, loaded);
+    const tab = this.findTab(doc) ?? this.openTab(doc);
     this.bringFront(tab);
     this.record(true);
     this.emit();
@@ -638,7 +638,7 @@ export class AddressWorkspace extends Workspace {
     return held?.pageName ? docOfSession(held) : tab.wanted;
   }
 
-  private openTab(doc: IOpenDoc, loaded?: IPageDoc): ITabRecord {
+  private openTab(doc: IOpenDoc): ITabRecord {
     this.counter += 1;
     const id = `c${this.counter}`;
     const session = this.hub.sessionFor(id);
@@ -647,11 +647,9 @@ export class AddressWorkspace extends Workspace {
     this.tabs.push(tab);
     // the session may hold the document already: the default session, adopted with the work
     // started before any tab existed (a draft created from the list)
-    if (sameDoc(docOfSession(session.snapshot()), doc) && session.snapshot().doc) {
+    if (sameDoc(docOfSession(session.snapshot()), doc) && session.snapshot().doc && session.snapshot().target) {
       tab.loaded = true;
       this.noteRecent(tab);
-    } else if (loaded && doc.draftId !== undefined) {
-      session.openPage(doc.page, doc.draftId, loaded, doc.kind);
     } else {
       this.load(tab, session);
     }
@@ -677,8 +675,8 @@ export class AddressWorkspace extends Workspace {
         const data = handle.snapshot();
         if (data.isLoading() || settled) return;
         if (data.isSuccess() && data.serverData.ok) {
-          const { page } = data.serverData;
-          session.openRevision(page.name, page.rev, page.doc, wanted.kind);
+          const { page, target } = data.serverData;
+          session.openRevision(page.name, page.rev, page.doc, wanted.kind, target);
         } else {
           // the revision is gone from the store: nothing to show — and when the store itself
           // said so (not a transport failure), the page has no place in the recent list either
@@ -694,8 +692,8 @@ export class AddressWorkspace extends Workspace {
         const data = handle.snapshot();
         if (data.isLoading() || settled) return;
         if (data.isSuccess() && data.serverData.ok) {
-          const { draft } = data.serverData;
-          session.openPage(draft.name, draft.id, draft.doc, wanted.kind);
+          const { draft, target } = data.serverData;
+          session.openPage(draft.name, draft.id, draft.doc, wanted.kind, target);
         } else {
           if (data.isSuccess()) this.forget(wanted, true);
           this.dropTab(tab);

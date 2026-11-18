@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PermissionCatalogue, SITE_PERMISSIONS } from '../../content/src/permissionCatalogue';
-import { CachedRegistry, MemoryRegistry, ProjectRoleChanges, SqlProjectRoleStore, SqlRegistry } from '../../tenancy/src/tenancy';
+import { CachedRegistry, MemoryRegistry, ProjectRoleChanges, REGISTRY_MIGRATIONS, SqlProjectRoleStore, SqlRegistry } from '../../tenancy/src/tenancy';
 import type { IProjectRegistry, IProjectRoleState, TRoleChange } from '../../tenancy/src/tenancy';
 import { steppingClock } from './registryContract';
 import { d1Like, migrated, migrations } from './sqlite';
@@ -140,6 +140,11 @@ describe('scoped role migration', () => {
   it('keeps the confirmed identity and whole assignment while installing explicit Common defaults', async () => {
     const db = legacy();
     db.exec(fs.readFileSync(path.join(migrations, '0017_scoped_roles.sql'), 'utf8'));
+    expect(db.prepare('SELECT project_id, user_id, role_id FROM grants').all())
+      .toEqual([{ project_id: 'old-project', user_id: 'alice', role_id: 'owner' }]);
+    // The current registry also reads invitation usages introduced by later migrations.
+    // Verify the conversion first, then finish the schema before opening the current adapter.
+    for (const step of REGISTRY_MIGRATIONS.filter((one) => one.name > '0017_scoped_roles')) db.exec(step.sql);
     const state = await snapshot(new SqlRegistry(d1Like(db)), 'old-project');
     expect(state).toMatchObject({ humanIds: ['alice'], members: [{ userId: 'alice', roleId: 'owner' }], scopeIds: ['common'] });
     expect(state.roles).toEqual(new PermissionCatalogue().initialRoles('old-project').sort((a, b) => a.id.localeCompare(b.id)));

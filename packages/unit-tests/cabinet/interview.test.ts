@@ -46,7 +46,7 @@ describe('the interview\'s first questions', () => {
   });
 
   it('the repositories: the one named like the site first, the rest as GitHub listed them', () => {
-    const repo = (fullName: string) => ({ fullName, installationId: 1, private: true, description: null });
+    const repo = (fullName: string) => ({ fullName, installationId: 1, private: true, description: null, defaultBranch: 'main' });
     const listed = [repo('JohnSutray/dotfiles'), repo('JohnSutray/andy-web-old'), repo('JohnSutray/andy-web.dev'), repo('mosetta/mosetta')];
     expect(rankRepositories(listed, 'https://www.andy-web.dev/').map((r) => r.fullName)).toEqual(['JohnSutray/andy-web.dev', 'JohnSutray/andy-web-old', 'JohnSutray/dotfiles', 'mosetta/mosetta']);
     expect(rankRepositories(listed, null).map((r) => r.fullName), 'no address: as listed').toEqual(listed.map((r) => r.fullName));

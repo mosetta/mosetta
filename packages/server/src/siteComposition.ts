@@ -88,6 +88,8 @@ export interface IFactoryTileDescriptor {
   readonly sources?: readonly ITileHostBase[];
   /** a private entity's id → the source it is read from; absent from it — not the site's */
   readonly privateTileHostOf?: ReadonlyMap<string, string>;
+  /** The same trusted private catalogue used to choose the actual routed monolith. */
+  readonly privateCatalog?: TTileDescriptors;
   /** in a look with overrides (ADR-0076): the blocks led to their drafts' versions */
   readonly overrides?: TOverrides;
   /** what each server module offers (its tools, its handlers), as its build described it */
@@ -112,7 +114,8 @@ export interface IBlueprintManifestSource {
 const privateRef = (fullId: string, snap: IFactoryTileDescriptor | null): IArtifactRef => {
   const source = snap?.privateTileHostOf?.get(fullId);
   const host = snap?.sources?.[0]?.key;
-  return { store: 'provider-private', path: `modules/${fullId}/${fullId}.js`, ...(source && source !== host ? { provider: source } : {}) };
+  const integrity = snap?.privateCatalog?.[fullId]?.integrity;
+  return { store: 'provider-private', path: `modules/${fullId}/${fullId}.js`, ...(integrity ? { integrity } : {}), ...(source && source !== host ? { provider: source } : {}) };
 };
 
 /** the roots could not be READ (the store failed, not answered "none"): nothing to cache */
@@ -236,11 +239,11 @@ export function siteLineSet(roots: IBlueprintManifest, snap: IFactoryTileDescrip
   return { siblings, hash: closureHash([...closure.map((id) => `${id}|${snap.catalog[id]?.integrity ?? ''}`), ...disabled.map((n) => `off:${n}`)]) };
 }
 
-/** the registry as an isolate may name it: web entries as they are, the rest by capability */
+/** the registry as an isolate may name it: managed content and code by capability, including web connectors */
 export function capabilityRefs(registry: readonly IStoreConnector[]): IStoreConnector[] {
-  return registry.map((provider, index) => (provider.connector.transport === 'web'
+  return registry.map((provider, index) => (provider.connector.transport === 'web' && !['content', 'public-code', 'private-code'].includes(provider.store)
     ? provider
-    : { name: provider.name, store: provider.store, intent: provider.intent, connector: { transport: 'capability', binding: capabilityBinding(index) } }));
+    : { name: provider.name, store: provider.store, intent: provider.intent, ...(provider.source ? { source: provider.source } : {}), connector: { transport: 'capability', binding: capabilityBinding(index) } }));
 }
 
 /** what the host grants server actions only, as an action may name it: by capability, found by its name */

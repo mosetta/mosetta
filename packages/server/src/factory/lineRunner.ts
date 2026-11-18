@@ -9,7 +9,8 @@ import { artifactPath, closureHash } from '../router/closure';
 // the header a host names a project's disconnected distributions in (ADR-0059) — read per request
 export { DISABLED_DISTRIBUTIONS_HEADER } from '../siteComposition';
 import { parseTar } from '@mosetta/tar';
-import { IDENTITY_HEADER, CALLER_OUTBOUND_BINDING } from '@mosetta/server-action/core';
+import { IDENTITY_HEADER, CALLER_OUTBOUND_BINDING, PERSONAL_MEMORY_BINDING, PLATFORM_BINDING, CODE_IO_BINDING } from '@mosetta/server-action/core';
+import type { IMaterializedStoreAsset } from '../storeBoundary';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { ILineInstruction, IArtifactRef } from '@mosetta/router/core';
 import type { IResponseCache, IWorkerLoader, TWorkerModule } from '../types';
@@ -18,6 +19,10 @@ import { ARTIFACT_LRU, ARTIFACT_STORE_CONTROL, COMPAT_DATE, COMPAT_FLAGS, COMPOS
 import { databaseEnv, grantedEnv, secretsEnv } from './shared';
 import type { SiteKnowledge } from './siteKnowledge';
 import type { IGrants, ILocated, IPrivateDescriptor, TStoreView } from './shared';
+
+import { instructionSourceIdentity } from './sourceIdentity';
+
+class ArtifactIntegrityMismatch extends Error {}
 
 export class LineRunner {
   constructor(
@@ -46,6 +51,10 @@ export class LineRunner {
   // the isolates this runner composed, by name: a warm one is reached without fetching its code
   // again (the loader holds it; if it dropped it, the loader asks the factory, which composes)
   private readonly composed = new Set<string>();
+
+  private readonly materialized = new Map<string, readonly IMaterializedStoreAsset[]>();
+
+  private readonly compositionAssets = new WeakMap<Record<string, TWorkerModule>, readonly IMaterializedStoreAsset[]>();
 
   // compositions under way, by isolate name, and since when: a concurrent cold request waits for
   // one to land instead of composing the same isolate again (a publish or a deploy sends every
@@ -234,7 +243,8 @@ export class LineRunner {
     // Module globals must not retain one person's data or capabilities for another person.
     const word = request.headers.get(IDENTITY_HEADER);
     const authority = word ? `+who:${toBase64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(word)))).slice(0, 22)}` : '';
-    const name = `iso:${this.scope}|${selector}:${epoch}:${iso.cacheId}${suffix}${grants.actionsKey !== null ? `+g:${grants.actionsKey}` : ''}${authority}+rt:${await this.runtimeIdentity()}`;
+    const sourceIdentity = iso.cacheId.startsWith('sa:') ? '+src:' + await instructionSourceIdentity(iso, resolver) : '';
+    const name = `iso:${this.scope}|${selector}:${epoch}:${iso.cacheId}${sourceIdentity}${suffix}${grants.actionsKey !== null ? `+g:${grants.actionsKey}` : ''}${authority}${grants.viewKey ? '+view:' + grants.viewKey : ''}+rt:${await this.runtimeIdentity()}`;
     const withExtra = (modules: Record<string, TWorkerModule>) => {
       for (const [extra, mod] of Object.entries(extraModules ?? {})) {
         if (modules[extra] === undefined) modules[extra] = mod;
@@ -257,8 +267,11 @@ export class LineRunner {
           const result = await this.compose(iso, resolver, epoch);
           // known as composed BEFORE the mark goes: a waiter that wakes finds it landed
           if (!(result instanceof Response)) {
+            this.materialized.set(name, this.compositionAssets.get(result) ?? []);
             this.composed.add(name);
-            if (this.composed.size > ARTIFACT_LRU) this.composed.delete(this.composed.values().next().value!);
+            if (this.composed.size > ARTIFACT_LRU) {
+              const first = this.composed.values().next().value!; this.composed.delete(first); this.materialized.delete(first);
+            }
           }
           return result;
         } finally {
@@ -269,16 +282,22 @@ export class LineRunner {
       if (composed instanceof Response) return composed;
       if (composed) ready = withExtra(composed);
     }
+    const assets = this.materialized.get(name) ?? [];
+    const assetIdentity = await sriOf(JSON.stringify(assets));
     // a warm isolate's code is not fetched again: the loader holds it. Should it have dropped it,
     // it asks this factory, which composes as above — a failure then surfaces as the isolate's
     const modules = async (): Promise<Record<string, TWorkerModule>> => {
       if (ready) return ready;
       const composed = await this.compose(iso, resolver, epoch);
       if (composed instanceof Response) throw new Error(`composition failed (${composed.status})`);
+      if (JSON.stringify(this.compositionAssets.get(composed) ?? []) !== JSON.stringify(assets)) {
+        this.composed.delete(name); this.materialized.delete(name);
+        throw new Error('Materialized source assets changed during code reload');
+      }
       return withExtra(composed);
     };
     const site = isSiteIsolate(iso);
-    const isolate = this.loader!.get(name, async () => {
+    const isolate = this.loader!.get(name + '+assets:' + assetIdentity, async () => {
       const composedModules = await modules();
       return {
         compatibilityDate: COMPAT_DATE,
@@ -307,10 +326,13 @@ export class LineRunner {
       // the ORIGINAL request — with its body — goes to the target; the response streams through
       const view: TStoreView = iso.cacheId.startsWith('sa:') ? 'action' : isLiveSite(iso) ? 'public' : 'preview';
       const bindings = {
-        ...grantedEnv(iso, registry, (grant) => grants.store(grant, request, view), grants.actions),
+        ...grantedEnv(iso, registry, (grant) => grants.store(grant, request, view, assets), grants.actions),
         ...secretsEnv(iso, grants.secrets),
         ...databaseEnv(iso, grants.database),
         [CALLER_OUTBOUND_BINDING]: view === 'action' ? grants.callerOutbound : null,
+        [PERSONAL_MEMORY_BINDING]: view === 'action' ? grants.personal ?? null : null,
+        [PLATFORM_BINDING]: view === 'action' ? grants.platform ?? null : null,
+        [CODE_IO_BINDING]: view === 'action' ? grants.code ?? null : null,
       };
       const run = () => isolate.getEntrypoint(undefined, { props: { bindings } }).fetch(request);
       return await (timing ? timing.measure('render', run) : run());
@@ -328,14 +350,21 @@ export class LineRunner {
   async compose(iso: ILineInstruction, resolver: StoreResolver, epoch: string): Promise<Record<string, TWorkerModule> | Response> {
     const fetched = await Promise.all(Object.entries(iso.modules).map(async ([name, ref]) => {
       const located = resolver.locate(ref);
-      if (!located) return { name, ref, located: false as const, code: null, described: null };
-      const [code, described] = await Promise.all([this.artifact(located, epoch), this.describe(ref, resolver, epoch)]);
-      return { name, ref, located: true as const, code, described };
+      if (!located) return { name, ref, located: false as const, code: null, described: null, integrityMismatch: false };
+      let integrityMismatch = false;
+      const checkedArtifact = this.artifactOrThrow(located, epoch).catch((error: unknown) => {
+        if (error instanceof ArtifactIntegrityMismatch) integrityMismatch = true;
+        else console.warn(`[mosetta factory gate] ${located.url} unreadable: ${msg(error)}`);
+        return null;
+      });
+      const [code, described] = await Promise.all([checkedArtifact, this.describe(ref, resolver, epoch)]);
+      return { name, ref, located: true as const, code, described, integrityMismatch };
     }));
     // the runner's own modules first (the catalog): a fetched one of the same name wins
+    const assets: IMaterializedStoreAsset[] = [];
     const modules: Record<string, TWorkerModule> = { ...(iso.sources ?? {}), 'index.js': UNIVERSAL_GLUE_SOURCE };
     const site = isSiteIsolate(iso);
-    for (const { name, ref, located, code, described } of fetched) {
+    for (const { name, ref, located, code, described, integrityMismatch } of fetched) {
       if (!located) return text(502, `mosetta factory gate: unresolvable store ref for "${name}"`);
       if (code === null && site && name !== ISOLATE_ENTRY_MODULE) {
         // a block of the site's set that cannot be had (gone from the store, not what the catalog
@@ -343,18 +372,24 @@ export class LineRunner {
         console.warn(`[mosetta factory gate] ${iso.cacheId}: ${ref.path} left out of the set (missing or not what its tile descriptor names)`);
         continue;
       }
+      if (integrityMismatch) return errorJson(502, { code: 'INTEGRITY_MISMATCH', name, id: described?.id ?? ref.path });
       if (code === null) return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name, store: ref.store, path: ref.path });
       modules[name] = code;
+      const actualSource = resolver.locate(ref);
+      const integrity = actualSource?.integrity ?? described?.integrity;
+      const verifiedSource = actualSource?.asset && integrity && (await sriOf(code)) === integrity;
+      if (verifiedSource) assets.push(Object.freeze({ ...actualSource.asset, integrity: integrity }));
       // private catalog: the descriptor next to the monolith — delivery integrity check
       // plus the set's assets (wasm as declared modules)
       if (described) {
         if (described.integrity && (await sriOf(code)) !== described.integrity) {
           return errorJson(502, { code: 'INTEGRITY_MISMATCH', name, id: described.id });
         }
-        const missing = await this.composeAssets(modules, described, resolver, epoch, ref.provider);
+        const missing = await this.composeAssets(modules, described, resolver, epoch, ref.provider, verifiedSource ? assets : []);
         if (missing) return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name: missing, store: ref.store });
       }
     }
+    this.compositionAssets.set(modules, Object.freeze(assets));
     return modules;
   }
 
@@ -383,6 +418,7 @@ export class LineRunner {
     epoch: string,
     // the code source the module was read from: its assets are beside it
     provider?: string,
+    assets: IMaterializedStoreAsset[] = [],
   ): Promise<string | null> {
     for (const asset of described.assets ?? []) {
       if (!asset.endsWith('.wasm')) continue;
@@ -391,6 +427,10 @@ export class LineRunner {
       const bytes = located ? await this.artifactBytes(located, epoch) : null;
       if (!bytes) return `${described.id}/${asset}`;
       modules[asset] = { wasm: bytes };
+      if (located?.asset) {
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+        assets.push(Object.freeze({ ...located.asset, integrity: 'sha256-' + toBase64(digest) }));
+      }
     }
     return null;
   }
@@ -398,7 +438,7 @@ export class LineRunner {
   // binary artifacts (wasm engines — megabytes): a tiny dedicated cache so neighboring
   // compositions of the same epoch do not re-download them
   async artifactBytes(located: ILocated, epoch: string): Promise<ArrayBuffer | null> {
-    const key = `${epoch}|${located.url}`;
+    const key = `${epoch}|${located.url}|${located.integrity ?? ''}`;
     const hit = this.binaries.get(key);
     if (hit !== undefined) return hit;
     const res = await located.read();
@@ -424,7 +464,7 @@ export class LineRunner {
   }
 
   async artifactOrThrow(located: ILocated, epoch: string): Promise<string | null> {
-    const key = `${epoch}|${located.url}`;
+    const key = `${epoch}|${located.url}|${located.integrity ?? ''}`;
     const hit = this.artifacts.get(key);
     if (hit !== undefined) {
       // refresh LRU position
@@ -446,13 +486,13 @@ export class LineRunner {
         return null;
       }
       code = await res.text();
-      if (located.integrity && (await sriOf(code)) !== located.integrity) {
-        console.warn(`[mosetta factory gate] ${located.url}: the bytes are not what the tile descriptor names (${located.integrity})`);
-        return null;
-      }
-      // awaited: a put left running after the answer may be cut off with it
-      if (edgeKey) await this.mosaicCache!.put(edgeKey, new Response(code, { headers: { 'cache-control': ARTIFACT_STORE_CONTROL } })).catch(() => undefined);
     }
+    // Cached bytes are subject to the same current SRI requirement as origin bytes.
+    if (located.integrity && (await sriOf(code)) !== located.integrity) {
+      throw new ArtifactIntegrityMismatch('The artifact bytes do not match the pinned integrity');
+    }
+    // awaited: a put left running after the answer may be cut off with it
+    if (!kept && edgeKey) await this.mosaicCache!.put(edgeKey, new Response(code, { headers: { 'cache-control': ARTIFACT_STORE_CONTROL } })).catch(() => undefined);
     this.artifacts.set(key, code);
     if (this.artifacts.size > ARTIFACT_LRU) this.artifacts.delete(this.artifacts.keys().next().value!);
     return code;

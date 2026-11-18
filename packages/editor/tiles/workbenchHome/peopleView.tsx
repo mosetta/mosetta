@@ -1,3 +1,4 @@
+import { InvitationsView } from './invitationsView';
 import { useState } from 'react';
 import { Link } from '@mosetta/react';
 import { heldRoleLabel, roleSummary } from './peopleModel';
@@ -16,6 +17,8 @@ export function PeopleView() {
     {state.problem ? <p className="wb-problem"
                         role="alert">{state.problem}</p> : null}
     {!state.data && !state.problem ? <p className="wb-note">Loading people…</p> : null}
+    {state.data ? <InvitationsView people={state.data}
+                                   reloadPeople={state.reload} /> : null}
     <ul className="wb-cards">{state.data?.people.map((person) => <li className="wb-card"
                                                                      key={person.id}
                                                                      data-test-id="person-card">

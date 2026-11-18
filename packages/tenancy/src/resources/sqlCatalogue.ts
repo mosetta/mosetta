@@ -1,0 +1,81 @@
+import { IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
+import type { IProjectCatalogueWitness } from '@mosetta/identity';
+import type { IOperationDefinition } from '@mosetta/identity/authorization';
+import type { IProjectRecord, TProjectMode, TProjectStatus } from '../model';
+import type { ISqlDatabase } from '../sql';
+import { RESOURCE_SQL_NOW } from './reserveSql';
+
+interface ISourceRow {
+  id: string; subdomain: string; namespace: string | null; status: TProjectStatus; ready: number; mode: TProjectMode; storage_bucket: string | null;
+  storage_prefix: string; created_at: string; public_origin: string | null; disabled_distributions: string | null; attachments: string;
+  source_key: string | null; source_generation: number; revision: number;
+}
+interface ICatalogueRow {
+  source_key: string; source_generation: number; revision: number; operations_hash: string; operations_json: string; checked_at_ms: number; expires_at_ms: number;
+}
+export interface IResourceCatalogueSource {
+  readonly project: IProjectRecord;
+  readonly sourceKey: string | null;
+  readonly sourceGeneration: number;
+  readonly revision: number;
+}
+export interface IMaterializedResourceCatalogue {
+  readonly witness: IProjectCatalogueWitness;
+  readonly operations: readonly IOperationDefinition[];
+  readonly checkedAtMs: number;
+  readonly expiresAtMs: number;
+}
+
+/** Primary materialized authority; only trusted Root code may bind a provider/source configuration. */
+export class SqlProjectResourceCatalogues {
+  constructor(private readonly db: ISqlDatabase) {}
+
+  async source(projectId: string): Promise<IResourceCatalogueSource> {
+    const row = await this.db.prepare('SELECT p.*, c.source_key, c.source_generation, c.revision, '
+      + '(SELECT json_group_array(json_object(\'brand\', brand, \'served\', served_by)) FROM '
+      + '(SELECT brand, served_by FROM palette_attachments WHERE project_id = p.id ORDER BY attached_at, brand)) AS attachments '
+      + 'FROM projects p JOIN project_resource_catalogues c ON c.project_id = p.id WHERE p.id = ?').bind(projectId).first<ISourceRow>();
+    if (!row) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    const disabled = row.disabled_distributions === null ? [] : JSON.parse(row.disabled_distributions) as unknown;
+    const attached = JSON.parse(row.attachments) as { brand: string; served: string | null }[];
+    if (!Array.isArray(disabled) || !disabled.every((one: unknown) => typeof one === 'string') || !Array.isArray(attached)) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    return { project: { id: row.id, subdomain: row.subdomain, namespace: row.namespace ?? row.subdomain, status: row.status, ready: row.ready === 1, mode: row.mode,
+      storage: { bucket: row.storage_bucket, prefix: row.storage_prefix }, createdAt: row.created_at, publicOrigin: row.public_origin,
+      disabledDistributions: disabled, palettes: attached.map((one) => one.brand), servedPalettes: attached.filter((one) => one.served !== null).map((one) => one.brand) },
+    sourceKey: row.source_key, sourceGeneration: row.source_generation, revision: row.revision };
+  }
+
+  /** Operator/deployment configuration only. A stale invocation cannot replace this key on refresh. */
+  async bindSource(projectId: string, generation: number, sourceKey: string): Promise<boolean> {
+    if (!/^[a-f0-9]{64}$/.test(sourceKey) || !Number.isSafeInteger(generation) || generation < 1) throw new IdentityError('INVALID_REQUEST');
+    const result = await this.db.prepare('UPDATE project_resource_catalogues SET source_key = ?, source_generation = source_generation + 1, '
+      + 'operations_hash = NULL, operations_json = NULL, checked_at_ms = NULL, expires_at_ms = NULL WHERE project_id = ? AND source_generation = ?')
+      .bind(sourceKey, projectId, generation).run();
+    return result.meta.changes === 1;
+  }
+
+  /** Source producers invalidate before changing permission-defining configuration or catalogues. */
+  async invalidate(projectId: string, generation: number): Promise<boolean> {
+    const result = await this.db.prepare('UPDATE project_resource_catalogues SET source_generation = source_generation + 1, '
+      + 'operations_hash = NULL, operations_json = NULL, checked_at_ms = NULL, expires_at_ms = NULL WHERE project_id = ? AND source_generation = ?')
+      .bind(projectId, generation).run();
+    return result.meta.changes === 1;
+  }
+
+  async materialize(source: IResourceCatalogueSource, expectedSourceKey: string, operations: readonly IOperationDefinition[], checkedAtMs: number, expiresAtMs: number): Promise<IMaterializedResourceCatalogue> {
+    if (source.sourceKey !== expectedSourceKey || source.project.status !== 'active'
+      || ![checkedAtMs, expiresAtMs].every((one) => Number.isSafeInteger(one) && one >= 0) || expiresAtMs <= checkedAtMs) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    const canonical = ProjectCataloguePolicy.operations(operations);
+    const hash = await ProjectCataloguePolicy.digest(expectedSourceKey, canonical);
+    const row = await this.db.prepare('UPDATE project_resource_catalogues SET revision = revision + CASE WHEN operations_hash IS ? THEN 0 ELSE 1 END, '
+      + 'operations_hash = ?, operations_json = ?, checked_at_ms = ?, expires_at_ms = ? '
+      + 'WHERE project_id = ? AND source_generation = ? AND revision = ? AND source_key = ? '
+      + `AND NOT EXISTS(SELECT 1 FROM project_io_catalogues transition WHERE transition.state<>'completed' AND (transition.brand IS NULL OR EXISTS(SELECT 1 FROM project_io_catalogue_projects affected WHERE affected.operation_id=transition.operation_id AND affected.project_id=project_resource_catalogues.project_id) OR EXISTS(SELECT 1 FROM palette_attachments attachment WHERE attachment.project_id=project_resource_catalogues.project_id AND attachment.brand=transition.brand))) AND ? <= ${RESOURCE_SQL_NOW} AND ? > ${RESOURCE_SQL_NOW} AND EXISTS (SELECT 1 FROM projects p WHERE p.id = project_id AND p.status = 'active') `
+      + 'RETURNING source_key, source_generation, revision, operations_hash, operations_json, checked_at_ms, expires_at_ms')
+      .bind(hash, hash, JSON.stringify(canonical), checkedAtMs, expiresAtMs, source.project.id, source.sourceGeneration, source.revision, expectedSourceKey, checkedAtMs, expiresAtMs)
+      .first<ICatalogueRow>();
+    if (!row) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    return { witness: ProjectCataloguePolicy.witness({ sourceKey: row.source_key, sourceGeneration: row.source_generation, revision: row.revision, hash: row.operations_hash }),
+      operations: ProjectCataloguePolicy.operations(JSON.parse(row.operations_json) as IOperationDefinition[]), checkedAtMs: row.checked_at_ms, expiresAtMs: row.expires_at_ms };
+  }
+}

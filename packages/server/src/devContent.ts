@@ -27,9 +27,23 @@ export interface IContentEnv {
   readonly PREFABS?: IFetcher;
   /** app root, read-only — the runtime `config.json` is read from here */
   readonly APP?: IFetcher;
+  /** Trusted host adapter only; never parsed from HTTP or projected into a module. */
+  readonly managedRead?: (request: Request, key: string) => Promise<Response>;
 }
 
 const CONTENT_PREFIX = '/__mosetta__/content/';
+
+/** One URL-path read for both authorization and dispatch; downstream must not decode it again. */
+export function devPathOf(url: URL): string | null {
+  try {
+    const path = decodeURIComponent(url.pathname);
+    // eslint-disable-next-line no-control-regex
+    if (/[\\\u0000-\u001f\u007f]/.test(path) || path.split('/').some((segment) => segment === '.' || segment === '..')) return null;
+    return path;
+  } catch {
+    return null;
+  }
+}
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
 const JSON_HEADERS = { ...CORS, 'Content-Type': 'application/json; charset=utf-8' };
 
@@ -131,6 +145,11 @@ export async function contentObject(request: Request, rel: string, env: IContent
     return text(404, 'content: gone markers are not kept in dev');
   }
 
+  if (env.managedRead && (rel === 'icon.json' || rel === 'generation.json' || /^icons\/[a-f0-9]{12}\.json$/.test(rel))) {
+    if (request.method !== 'GET') return text(403, 'Use typed site icon commands');
+    return env.managedRead(request, rel);
+  }
+
   const target = parseContentPath(rel);
   if (!target) return text(400, 'bad content path');
   const binding = bindingFor(env, target.collection);
@@ -148,6 +167,11 @@ export async function contentObject(request: Request, rel: string, env: IContent
         .map((e) => e.name.slice(0, -'.json'.length))
         .sort();
       return json(ids);
+    }
+    if (env.managedRead) {
+      const managed = await env.managedRead(request, rel);
+      return new Response(managed.body, { status: managed.status, headers: { ...JSON_HEADERS, ...Object.fromEntries(managed.headers),
+        'Access-Control-Expose-Headers': 'etag,x-mosetta-resource-target' } });
     }
     const res = await binding.fetch(objectUrl);
     if (!res.ok) return text(404, 'content: not found');
@@ -255,8 +279,9 @@ export async function listContentKeys(env: IContentEnv, prefix: string): Promise
 /**
  * Serves the content surface; `null` — not our path (let it continue down the worker's chain).
  */
-export async function handleContent(request: Request, url: URL, env: IContentEnv): Promise<Response | null> {
-  const p = decodeURIComponent(url.pathname);
+export async function handleContent(request: Request, url: URL, env: IContentEnv, path = devPathOf(url)): Promise<Response | null> {
+  if (path === null) return text(400, 'bad request path');
+  const p = path;
 
   // listing of published pages + documents of published revisions
   if (p === `/__mosetta__/${PUBLISHED_PREFIX}`) {

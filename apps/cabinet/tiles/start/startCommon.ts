@@ -46,4 +46,4 @@ export const nextQuestionToken = new ServerActionToken<IInterviewAsk, TNext>({ a
 export const understandToken = new ServerActionToken<{ wish: string }, IWishRead>({ actionName: 'understand', serverModuleName: START });
 export const planToken = new ServerActionToken<IPlanAskInput, { plan: IPlan | null }>({ actionName: 'plan', serverModuleName: START });
 /** `onboarding` is what the interview gathered — checked by the platform's words (onboardingOf) */
-export const moveInToken = new ServerActionToken<{ subdomain: string; onboarding: Record<string, unknown> }, TMoveIn>({ actionName: 'moveIn', serverModuleName: START, invalidates: [ACCOUNT_TAG] });
+export const moveInToken = new ServerActionToken<{ requestId: string; subdomain: string; onboarding: Record<string, unknown> }, TMoveIn>({ actionName: 'moveIn', serverModuleName: START, invalidates: [ACCOUNT_TAG] });

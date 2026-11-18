@@ -103,6 +103,11 @@ export class ProjectSecrets {
     this.cacheMs = cacheMs;
   }
 
+  /** Root-only event adapter. The clone seals first, then the wrapped store authorizes its actual commit. */
+  withStore(wrap: (store: ISecretsStore) => ISecretsStore): ProjectSecrets {
+    return new ProjectSecrets(wrap(this.store), this.sealer, { now: this.now, cacheMax: 0, cacheMs: 0 });
+  }
+
   async list(projectId: string): Promise<ISecretView[]> {
     return (await this.store.list(projectId))
       .map(({ scope, name, secret, value, updatedAt, updatedBy }) => ({ scope, name, secret, ...(secret ? {} : { value }), updatedAt, updatedBy }))

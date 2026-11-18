@@ -52,13 +52,14 @@ function Step({ step }: { step: string }) {
 
 export default defineComponentSide<Record<string, never>>({
   Component() {
-    const { load, auth } = useAccount();
+    const { load, auth, accountUrl } = useAccount();
     const step = useRouteParam('step') ?? '';
     const account = load.state === 'ready' ? load.account : null;
     return (
       <div className="cab">
         <TopBar account={account}
-                auth={auth} />
+                auth={auth}
+                accountUrl={accountUrl} />
         <main className="cab-main">
           {load.state === 'signed-out' && <SignIn auth={auth} />}
           {load.state === 'failed' && <p className="cab-problem">Your account could not be read — {load.message}. Reload the page to try again.</p>}

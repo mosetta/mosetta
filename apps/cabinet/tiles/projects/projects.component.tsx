@@ -13,10 +13,11 @@
 // A card stays COMPACT: the site and its doors (the editor, the site); in its corner the settings —
 // what a site can be set grows (distributions, its own domain, …) on a page of its own (the site
 // block) — and, for its owner, removing it: a window that asks for the site's name typed again.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { defineComponentSide, Link } from '@mosetta/react';
-import { useServerAction } from '@mosetta/react/server-action';
+import { creationAttempt } from './creationAttempt';
+import { useServerAction, useServerActionCall } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/core';
 import { ICONS, PROBLEMS, settingsPath, SignIn, SiteFace, STATUS_LABEL, TopBar, useAccount } from './cabinet';
 import type { IAccount, IProject } from './cabinet';
@@ -81,13 +82,13 @@ function RemoveSite({ site, onClose }: { site: IProject; onClose: () => void }) 
             data-test-id="site-remove-dialog"
             onSubmit={(event) => void submit(event)}>
         <h2 id="cab-remove-title"
-            className="cab-modal__title">{`Delete ${site.subdomain}?`}</h2>
+            className="cab-modal__title">{`Remove ${site.subdomain}?`}</h2>
         <p className="cab-modal__text">
-          Its pages, drafts, prefabs and media are removed, and
-          {' '}
           <span className="cab-mono">{site.host}</span>
           {' '}
-          stops answering at once. This cannot be undone.
+          stops serving and frees a site slot. Its files and history are kept, and this address stays reserved.
+          {' '}
+          This cannot be undone.
         </p>
         <label className="cab-modal__label"
                htmlFor="cab-remove-name">
@@ -117,7 +118,7 @@ function RemoveSite({ site, onClose }: { site: IProject; onClose: () => void }) 
                   className="cab-button cab-button--danger"
                   data-test-id="site-remove-confirm"
                   disabled={!named || busy}>
-            {busy ? 'Deleting…' : 'Delete the site'}
+            {busy ? 'Removing…' : 'Remove the site'}
           </button>
         </div>
       </form>
@@ -159,8 +160,8 @@ function SiteCard({ site }: { site: IProject }) {
             <button type="button"
                     className="cab-icon-button cab-icon-button--danger"
                     data-test-id="site-remove"
-                    title="Delete the site"
-                    aria-label={`Delete ${site.subdomain}`}
+                    title="Remove the site"
+                    aria-label={`Remove ${site.subdomain}`}
                     onClick={() => setRemoving(true)}>{ICONS.remove}</button>
           ) : null}
         </div>
@@ -190,22 +191,28 @@ function NewSite({ account }: { account: IAccount }) {
   const [subdomain, setSubdomain] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const left = account.limit - account.owned;
-  // the cabinet's own code makes it (projects.server.ts); the account is read anew by itself once it is there
-  const create = useServerAction({ token: createSiteToken, start: EServerActionStart.START_MANUAL });
-  const busy = create.isLoading();
-  useEffect(() => {
-    if (create.isSuccess()) {
-      const said = create.serverData;
-      if (said.ok) setSubdomain('');
-      else setProblem(problemOf(said.code, said.message, 'The site could not be created'));
-    } else if (create.isError()) setProblem(problemOf(create.serverError.code, create.serverError.message, 'The site could not be created'));
-  }, [create]);
-  const submit = useCallback((event: FormEvent) => {
+  const create = useServerActionCall(createSiteToken);
+  const submitting = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const submit = useCallback(async (event: FormEvent) => {
     event.preventDefault();
-    if (busy) return;
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
     setProblem(null);
-    create.start?.({ subdomain });
-  }, [subdomain, busy, create]);
+    try {
+      const attempt = await creationAttempt(account.id, 'create', { subdomain });
+      const said = await create({ requestId: attempt.requestId, subdomain });
+      if (said.ok) {
+        attempt.complete(); setSubdomain('');
+      } else setProblem(problemOf(said.code, said.message, 'The site could not be created'));
+    } catch {
+      setProblem('The creation result is unknown. Retry with the same address to check this attempt.');
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }, [account.id, subdomain, create]);
 
   if (left <= 0) return null;
   // the first card of the sites: a site to come
@@ -244,7 +251,7 @@ function NewSite({ account }: { account: IAccount }) {
 
 export default defineComponentSide<Record<string, never>>({
   Component() {
-    const { load, auth } = useAccount();
+    const { load, auth, accountUrl } = useAccount();
     const account = load.state === 'ready' ? load.account : null;
     const sites = account?.projects ?? [];
     // the landing's way in to moving a site: its steps, after the sign-in that brought the person here
@@ -255,7 +262,8 @@ export default defineComponentSide<Record<string, never>>({
     return (
       <div className="cab">
         <TopBar account={account}
-                auth={auth} />
+                auth={auth}
+                accountUrl={accountUrl} />
         <main className="cab-main">
           {load.state === 'signed-out' && <SignIn auth={auth} />}
           {load.state === 'failed' && <p className="cab-problem">Your sites could not be loaded — {load.message}. Reload the page to try again.</p>}

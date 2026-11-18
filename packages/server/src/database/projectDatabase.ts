@@ -19,7 +19,7 @@ export interface IProjectDatabaseNamespace {
 }
 
 export interface IDatabaseEnv {
-  /** the projects' databases — a Durable Object per project */
+  /** Business SQL only. Bind ProjectAppDatabase, never the legacy or internal namespace. */
   readonly PROJECT_DATABASE?: IProjectDatabaseNamespace;
 }
 
@@ -83,6 +83,12 @@ export class ProjectDatabase extends DurableObject implements IDatabaseRpc {
   }
 }
 
+/** New business namespace. The legacy ProjectDatabase class and its object names are retained. */
+export class ProjectAppDatabase extends ProjectDatabase {}
+
+/** Root-only editor/service metadata namespace. No application capability reaches this class. */
+export class ProjectInternalDatabase extends ProjectDatabase {}
+
 /**
  * The capability behind every `DATABASE` stub of a server action's isolate: the words of the
  * project's object, the project fixed by the host in the grant's props. The isolate names nothing;
@@ -90,18 +96,18 @@ export class ProjectDatabase extends DurableObject implements IDatabaseRpc {
  */
 export class DatabaseCapability extends WorkerEntrypoint<IDatabaseEnv, IDatabaseGrantProps> implements IDatabaseRpc {
   query(sql: string, params: readonly unknown[]): Promise<IDatabaseQuery> {
-    return this.own().query(sql, params);
+    return this.#own().query(sql, params);
   }
 
   batch(statements: readonly IDatabaseStatement[]): Promise<IDatabaseQuery[]> {
-    return this.own().batch(statements);
+    return this.#own().batch(statements);
   }
 
   migrate(migrations: readonly IMigration[]): Promise<string[]> {
-    return this.own().migrate(migrations);
+    return this.#own().migrate(migrations);
   }
 
-  private own(): IDatabaseRpc {
+  #own(): IDatabaseRpc {
     const namespace = this.env.PROJECT_DATABASE;
     if (!namespace) throw new Error('no database here: this host has no PROJECT_DATABASE bound');
     return namespace.get(namespace.idFromName(this.ctx.props.project));

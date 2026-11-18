@@ -1,3 +1,5 @@
+import { ProgramFamilyApproval } from './programApproval';
+import type { IIdentityCode } from '../codes/model';
 import { IdentityError } from '../errors/identityError';
 import { IdentitySecrets } from '../secrets/identitySecrets';
 import { GrantCeilings } from '../grants/ceilings';
@@ -37,7 +39,20 @@ export class IdentitySessionManager {
     return secret;
   }
 
-  async open(input: IOpenSession): Promise<IIdentityTokens> {
+  open(input: IOpenSession): Promise<IIdentityTokens> {
+    return this.openWith(input);
+  }
+
+  /** Only the consumed-code exchange calls this; no ordinary-open fallback is permitted. */
+  openProgram(approval: IIdentityCode): Promise<IIdentityTokens> {
+    const code: IIdentityCode = { ...approval, ceiling: GrantCeilings.parse(approval?.ceiling) };
+    if (code.mode !== 'program' || !/^[a-f0-9]{64}$/.test(code.hash) || !code.ceiling?.length) return Promise.reject(new IdentityError('INVALID_PASS'));
+    return this.openWith({ personId: code.personId, kind: 'program', label: code.label, clientId: code.clientId,
+      grant: { id: 'approval_' + code.hash, ceiling: code.ceiling } }, code);
+  }
+
+  private async openWith(input: IOpenSession, approval?: IIdentityCode): Promise<IIdentityTokens> {
+    if (approval && typeof this.sessions.createProgram !== 'function') throw new IdentityError('INVALID_CONFIG');
     if (!input || typeof input !== 'object' || Array.isArray(input)
       || Object.keys(input).some((key) => !['personId', 'kind', 'grant', 'label', 'clientId'].includes(key))
       || !AccessPassPolicy.text(input.personId) || !AccessPassPolicy.text(input.label, 200)
@@ -57,7 +72,13 @@ export class IdentitySessionManager {
       issuedAt: now, expiresAt: session.expiresAt, revokedAt: null } : null;
     const refresh = this.secret();
     const tokens = await this.tokens(session, refresh);
-    await this.sessions.create(session, await IdentitySecrets.hash(refresh), grant);
+    const hash = await IdentitySecrets.hash(refresh);
+    if (approval) {
+      if (!grant || !ProgramFamilyApproval.matches(session, grant, approval, this.now())) throw new IdentityError('INVALID_PASS');
+      await this.sessions.createProgram!(session, hash, grant, approval, this.now());
+    } else {
+      await this.sessions.create(session, hash, grant);
+    }
     return tokens;
   }
 

@@ -131,6 +131,7 @@ export class SiteKnowledge {
       graph: graphOf(catalog),
       sources: sources.map((key) => ({ key, publicBase: publicBaseOf(registry, key), ...(draftOf.has(key) ? { overlay: true } : {}) })),
       privateTileHostOf: merged.private.tileHostOf,
+      privateCatalog: tileDescriptorsOf(merged.private.entities),
       // what each server module offers, as its build described it
       offers: new Map(merged.private.entities.flatMap((entity) => {
         const offers = descriptorOffers(entity);

@@ -1,3 +1,4 @@
+import { DEVICE_GRANT } from '../device/model';
 import { IdentityError } from '../errors/identityError';
 import { AccessPassPolicy, identityNow } from '../access/policy';
 import { IdentitySecrets } from '../secrets/identitySecrets';
@@ -12,9 +13,9 @@ export interface IIdentityOAuthClient {
   readonly grantTypes: readonly TIdentityOAuthGrant[];
 }
 
-export type TIdentityOAuthGrant = 'authorization_code' | 'refresh_token';
+export type TIdentityOAuthGrant = 'authorization_code' | 'refresh_token' | typeof DEVICE_GRANT;
 
-const supportedGrants: readonly TIdentityOAuthGrant[] = ['authorization_code', 'refresh_token'];
+const supportedGrants: readonly TIdentityOAuthGrant[] = ['authorization_code', 'refresh_token', DEVICE_GRANT];
 
 export interface IIdentityOAuthClients {
   create(client: IIdentityOAuthClient): Promise<void>;
@@ -31,7 +32,7 @@ export class IdentityOAuthClients {
     if (!AccessPassPolicy.text(value.id, 512) || !AccessPassPolicy.text(value.name, 200)
       || !Array.isArray(value.redirectUris) || !value.redirectUris.length || value.redirectUris.length > 16
       || !value.redirectUris.every(IdentityRedirects.valid) || new Set(value.redirectUris).size !== value.redirectUris.length
-      || !Array.isArray(value.grantTypes) || !value.grantTypes.length || value.grantTypes.length > 2
+      || !Array.isArray(value.grantTypes) || !value.grantTypes.length || value.grantTypes.length > 3
       || !value.grantTypes.includes('authorization_code')
       || !value.grantTypes.every((one) => supportedGrants.includes(one as TIdentityOAuthGrant)) || new Set(value.grantTypes).size !== value.grantTypes.length
       || !Number.isSafeInteger(value.createdAt) || (value.createdAt as number) < 0) return null;
@@ -43,7 +44,7 @@ export class IdentityOAuthClients {
     if (!input || typeof input !== 'object' || Array.isArray(input)
       || Object.keys(input).some((one) => !['name', 'redirectUris', 'grantTypes'].includes(one))) throw new IdentityError('INVALID_REQUEST');
     const client = IdentityOAuthClients.copy({ id: 'client_' + IdentitySecrets.random(), name: input.name, redirectUris: input.redirectUris,
-      grantTypes: input.grantTypes ?? supportedGrants, createdAt: this.now() });
+      grantTypes: input.grantTypes ?? ['authorization_code', 'refresh_token'], createdAt: this.now() });
     if (!client) throw new IdentityError('INVALID_REQUEST');
     await this.store.create(client);
     return IdentityOAuthClients.copy(client)!;

@@ -4,9 +4,8 @@
 // can pull a module straight from someone else's dev, and one address is tunneled. Pins:
 //  1) static of all zones is served from the same port as render, byte-identical to the build;
 //  2) S3-like entry: bucket = STORE: code buckets are readable and listable,
-//     the content bucket is writable under the SAME revision policy as the legacy channel;
-//  3) the CONTENT CHANNEL inside the worker itself: read, revision write, publish, immutability
-//     (409), delete — on top of writable disk services over pages/ and prefabs/;
+//     managed content is read/list only; typed Root commands own writes;
+//  3) typed managed creation/publication/deletion; raw writes refused403 on both storage surfaces;
 //  3a) the self-description descriptor `/__mosetta__/providers` instead of capabilities;
 //  3b) CLOSED BY DEFAULT: private surfaces respond only to a SigV4 signature, the
 //      key's intent = ACL; sourcemaps are open ONLY for loopback (DevTools cannot sign);
@@ -19,6 +18,7 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDev } from '../../../cli/src/dev.mjs';
@@ -26,6 +26,7 @@ import { probePort } from '../../../cli/src/workerd.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
 import { freePort } from '../harness/freePort.mjs';
 import { signedFetch } from '../harness/sign.mjs';
+import { devEditorSession } from '../harness/devEditorSession.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..', 'fixtures', 'renderapp');
@@ -71,6 +72,9 @@ describe('dev single port', () => {
   let componentOriginal = null;
   let port = 0;
   let dev = null;
+  let session = null;
+  let contentRoot = '';
+  let target = null;
   let state = null;
   let entities = null;
   let jsId = null;
@@ -96,14 +100,22 @@ describe('dev single port', () => {
   const contentUrl = (rel) => `/__mosetta__/content/${rel}`;
   const s3ContentUrl = (rel) => `/__mosetta_s3__/content/${rel}`;
   const put = (rel, body) => wsend(contentUrl(rel), { method: 'PUT', body: JSON.stringify(body) });
-  const doc = (pattern) => ({ id: PROBE, reference: '_ns_renderfx_t_component_n_hello_v_0_0_1', pattern, children: [] });
+  const doc = (pattern) => ({ id: PROBE, reference: '_ns_renderfx_t_component_n_main_v_0_0_1', pattern, children: [] });
+  async function command(action, input) {
+    const response = await session.fetch('/__mosetta__/content/commands', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, input }) });
+    const body = await response.json(); expect(response.status, `${action}: ${JSON.stringify(body)}`).toBe(200);
+    expect(body.ok, `${action}: ${JSON.stringify(body)}`).toBe(true); return body;
+  }
 
   // Cold app and host compilation is setup, not a startup-speed assertion.
   beforeAll(async () => {
     cssOriginal = fs.readFileSync(cssFile, 'utf8');
     componentOriginal = fs.readFileSync(componentFile, 'utf8');
     port = await freePort();
-    dev = await startDev({ root, port, typecheck: false, ...nodeBinding });
+    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-devsingle-content-'));
+    for (const name of ['pages', 'prefabs']) if (fs.existsSync(path.join(root, name))) fs.cpSync(path.join(root, name), path.join(contentRoot, name), { recursive: true });
+    dev = await startDev({ root, contentRoot, port, typecheck: false, ...nodeBinding });
+    session = await devEditorSession(dev);
     state = dev.builder.getState();
     entities = JSON.parse(state.fs.get('public/modules.json'));
     jsId = entities.find((e) => state.fs.get(`public/modules/${e.id}/${e.id}.js`) !== undefined).id;
@@ -114,8 +126,8 @@ describe('dev single port', () => {
     if (dev) fs.rmSync(path.join(dev.staticDir, 'lock'), { force: true });
     if (cssOriginal !== null) fs.writeFileSync(cssFile, cssOriginal);
     if (componentOriginal !== null) fs.writeFileSync(componentFile, componentOriginal);
-    fs.rmSync(path.join(root, 'pages', PROBE), { recursive: true, force: true });
     await dev?.shutdown();
+    if (contentRoot) fs.rmSync(contentRoot, { recursive: true, force: true });
   });
 
   it('serves static of all zones from the render port: public/private, ETag+304', async () => {
@@ -160,49 +172,47 @@ describe('dev single port', () => {
     expect(html.includes('<html') && html.includes('pageContent'), 'this is the render shell HTML').toBe(true);
   });
 
-  it('content channel in the worker: write, publish, immutability; closed by default, read key cannot write', async () => {
-    expect((await put(`pages/${PROBE}/versions/1.json`, doc('/tmpprobe'))).status, 'draft written').toBe(200);
-    expect(fs.existsSync(path.join(root, 'pages', PROBE, 'versions', '1.json')),
-      'file appeared on disk — the worker itself wrote it, node was not involved').toBe(true);
-    expect((await put(`pages/${PROBE}/page.json`, { scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' } })).status,
-      'publish: meta accepted').toBe(200);
-    expect((await put(`pages/${PROBE}/versions/1.json`, doc('/tmpprobe'))).status,
-      'published revision is immutable (checked at the trust boundary)').toBe(409);
+  it('typed content writes publish through a saved target while every raw managed write stays closed', async () => {
+    expect((await put(`pages/${PROBE}/versions/1.json`, doc('/tmpprobe'))).status, 'raw write key is not a managed writer').toBe(403);
+    expect(fs.existsSync(path.join(contentRoot, 'pages', PROBE)), 'raw refusal precedes source I/O').toBe(false);
+    const created = await command('create', { kind: 'pages', name: PROBE, scopeId: 'common', document: doc('/tmpprobe') });
+    target = Object.freeze({ ...created.target });
+    expect(target).toMatchObject({ resourceId: expect.any(String), incarnation: expect.any(String), accessVersion: 1 });
+    expect(fs.existsSync(path.join(contentRoot, 'pages', PROBE, 'drafts', `${created.draftId}.json`)), 'the Root actor wrote a draft').toBe(true);
+    expect((await command('publish', { target, draftId: created.draftId })).live).toBe(1);
+    const meta = fs.readFileSync(path.join(contentRoot, 'pages', PROBE, 'page.json'), 'utf8');
+    expect((await put(`pages/${PROBE}/versions/1.json`, doc('/changed'))).status, 'raw version replacement denied').toBe(403);
     expect((await put(`pages/${PROBE}/page.json`, { scopeId: 'common', accessVersion: 1, live: null, versions: { 1: 'draft' } })).status,
-      'a published revision cannot go back to draft').toBe(409);
+      'raw rollback of publication denied').toBe(403);
+    const cookieWrite = await session.fetch(contentUrl(`pages/${PROBE}/versions/1.json`), { method: 'PUT', body: '{}' });
+    expect(cookieWrite.status, 'a browser session also has no raw write port').toBe(403); await cookieWrite.body?.cancel();
+    expect(fs.readFileSync(path.join(contentRoot, 'pages', PROBE, 'page.json'), 'utf8')).toBe(meta);
     const published = await (await get('/__mosetta__/pages/published/')).json();
-    expect(published.some((k) => k.includes(`~${PROBE}~1`)), 'the published page made it into the route table').toBe(true);
-    expect((await (await get(`/__mosetta__/pages/${PROBE}/1.json`)).json()).pattern,
-      'the published revision document is served').toBe('/tmpprobe');
-    const names = await (await rget(contentUrl('pages/'))).json();
-    expect(names.includes(PROBE), 'entity is visible in the collection listing').toBe(true);
-
-    // the same object through the S3 surface of the content store: one implementation, two URL surfaces
+    expect(published.some((key) => key.includes(`~${PROBE}~1`)), 'typed publication enters the route table').toBe(true);
+    expect((await (await get(`/__mosetta__/pages/${PROBE}/1.json`)).json()).pattern).toBe('/tmpprobe');
+    expect((await (await rget(contentUrl('pages/'))).json()).includes(PROBE)).toBe(true);
     const s3Keys = await (await rget(`/__mosetta_s3__/content/?prefix=pages/${PROBE}/`)).json();
-    expect(s3Keys.Contents.some((o) => o.Key === `pages/${PROBE}/versions/1.json`),
-      'S3 list of the content store enumerates source keys').toBe(true);
-    // publish markers: in prod publish puts them into the bucket, dev synthesizes them from metas
+    expect(s3Keys.Contents.some((one) => one.Key === `pages/${PROBE}/versions/1.json`)).toBe(true);
     const markers = await (await rget('/__mosetta_s3__/content/?prefix=pages/published/')).json();
-    expect(markers.Contents.some((o) => o.Key.endsWith(`~${PROBE}~1`)),
-      'pages/published/ markers are synthesized in the S3 list — the router sees the publication via the provider').toBe(true);
-    expect((await (await rget(s3ContentUrl(`pages/${PROBE}/versions/1.json`))).json()).pattern,
-      'content object read through the S3 entry').toBe('/tmpprobe');
+    expect(markers.Contents.some((one) => one.Key.endsWith(`~${PROBE}~1`)), 'S3 marker projection agrees with the public table').toBe(true);
+    expect((await (await rget(s3ContentUrl(`pages/${PROBE}/versions/1.json`))).json()).pattern).toBe('/tmpprobe');
     expect((await wsend(s3ContentUrl(`pages/${PROBE}/versions/1.json`), { method: 'PUT', body: JSON.stringify(doc('/x')) })).status,
-      'the revision policy applies on the S3 surface too: published is immutable').toBe(409);
-
-    // CLOSED BY DEFAULT: without a signature, private does not answer;
-    // the key's intent is a real ACL
-    expect((await get('/__mosetta_s3__/content/?prefix=pages/')).status, 'content store without a signature is closed').toBe(403);
-    expect((await get('/__mosetta_s3__/private-code/modules.json')).status, 'private-code without a signature is closed').toBe(403);
-    expect((await get(contentUrl(`pages/${PROBE}/versions/1.json`))).status, 'the legacy form is closed by the same check').toBe(403);
-    expect((await rget(s3ContentUrl('pages/authprobe/versions/1.json'), { method: 'PUT', body: '{}' })).status,
-      'the READ key does not write: write intent is an ACL, not a declaration').toBe(403);
-    expect(fs.existsSync(path.join(root, 'pages', 'authprobe')), 'the refusal happened BEFORE touching disk').toBe(false);
+      'S3 managed writes are denied too').toBe(403);
+    expect((await get('/__mosetta_s3__/content/?prefix=pages/')).status).toBe(403);
+    expect((await get('/__mosetta_s3__/private-code/modules.json')).status).toBe(403);
+    expect((await get(contentUrl(`pages/${PROBE}/versions/1.json`))).status).toBe(403);
+    expect((await rget(s3ContentUrl('pages/authprobe/versions/1.json'), { method: 'PUT', body: '{}' })).status).toBe(403);
+    expect(fs.existsSync(path.join(contentRoot, 'pages', 'authprobe')), 'read-key refusal precedes source I/O').toBe(false);
   });
 
-  it('deletes the entity through the content channel, folder disappears from disk', async () => {
-    expect((await wsend(contentUrl(`pages/${PROBE}`), { method: 'DELETE' })).status, 'entity deleted as a whole').toBe(200);
-    expect(fs.existsSync(path.join(root, 'pages', PROBE)), 'entity folder disappeared from disk').toBe(false);
+  it('deletes through the typed saved target and denies raw deletion first', async () => {
+    expect((await wsend(contentUrl(`pages/${PROBE}`), { method: 'DELETE' })).status).toBe(403);
+    expect(fs.existsSync(path.join(contentRoot, 'pages', PROBE))).toBe(true);
+    await command('delete', { target });
+    expect(fs.existsSync(path.join(contentRoot, 'pages', PROBE, 'page.json'))).toBe(false);
+    expect(fs.existsSync(path.join(contentRoot, 'pages', PROBE, 'versions', '1.json'))).toBe(false);
+    expect((await rget(contentUrl(`pages/${PROBE}/page.json`))).status).toBe(404);
+    expect(await (await rget(contentUrl('pages/'))).json()).not.toContain(PROBE);
   });
 
   it('providers descriptor: content writable, endpoint from request origin', async () => {

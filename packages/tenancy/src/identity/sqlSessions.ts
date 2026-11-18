@@ -1,5 +1,5 @@
-import { IdentityError, IdentityGrantPolicy } from '@mosetta/identity';
-import type { IIdentityGrant, IIdentityGrants, IIdentitySession, IIdentitySessions } from '@mosetta/identity';
+import { IdentityError, IdentityGrantPolicy, ProgramFamilyApproval } from '@mosetta/identity';
+import type { IIdentityGrant, IIdentityGrants, IIdentitySession, IIdentitySessions, IIdentityCode } from '@mosetta/identity';
 import type { ISqlDatabase, ISqlStatement } from '../sql';
 
 interface ISessionRow {
@@ -59,6 +59,30 @@ export class SqlIdentitySessions implements IIdentitySessions, IIdentityGrants {
       await this.db.batch(statements);
     } catch {
       throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+
+  async createProgram(session: IIdentitySession, hash: string, grant: IIdentityGrant, approval: IIdentityCode, now: number): Promise<void> {
+    if (!ProgramFamilyApproval.matches(session, grant, approval, now)) throw new IdentityError('INVALID_PASS');
+    try {
+      const result = await this.db.batch([
+        this.db.prepare('INSERT INTO identity_sessions (id, person_id, kind, grant_id, label, created_at, expires_at, revoked_at, client_id) '
+          + 'SELECT ?, ?, ?, ?, ?, ?, ?, NULL, ? FROM identity_sessions parent '
+          + 'WHERE parent.id = ? AND parent.person_id = ? AND parent.kind = \'session\' AND parent.grant_id IS NULL '
+          + 'AND parent.revoked_at IS NULL AND parent.created_at <= ? AND parent.expires_at > CAST(strftime(\'%s\', \'now\') AS INTEGER) '
+          + 'AND ? > CAST(strftime(\'%s\', \'now\') AS INTEGER) AND ? <= CAST(strftime(\'%s\', \'now\') AS INTEGER)')
+          .bind(session.id, session.personId, session.kind, session.grantId, session.label, session.createdAt, session.expiresAt, session.clientId,
+            approval.sessionId, approval.personId, approval.createdAt, approval.expiresAt, approval.createdAt),
+        this.db.prepare('INSERT INTO identity_refresh (hash, session_id, used_at, previous_hash) '
+          + 'SELECT ?, id, NULL, NULL FROM identity_sessions WHERE id = ? AND person_id = ? AND changes() = 1')
+          .bind(hash, session.id, session.personId),
+        this.db.prepare('INSERT INTO identity_grants (id, person_id, session_id, kind, audience, ceiling, issued_at, expires_at, revoked_at, parent_id, parent_token_id) '
+          + 'SELECT ?, ?, id, ?, ?, ?, ?, ?, NULL, NULL, NULL FROM identity_sessions WHERE id = ? AND person_id = ? AND changes() = 1')
+          .bind(grant.id, grant.personId, grant.kind, grant.audience, JSON.stringify(grant.ceiling), grant.issuedAt, grant.expiresAt, session.id, session.personId),
+      ]);
+      if (result.some((one) => one.meta.changes !== 1)) throw new IdentityError('INVALID_PASS');
+    } catch (error) {
+      throw error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
     }
   }
 

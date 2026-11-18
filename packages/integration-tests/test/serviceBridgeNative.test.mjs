@@ -1,3 +1,4 @@
+import { nativeFixtureFetch } from './harness/nativeFixtureFetch.mjs';
 // One native workerd, two real ctx.exports Fetcher hops and one cached SDK action isolate.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,17 +40,17 @@ describe('physical private service invocation and callbacks', () => {
     child = await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath: configuration.configPath, port,
       log: (message) => fs.appendFileSync(path.join(testTraceDir, 'workerd.log'), message + '\n') });
     origin = 'http://127.0.0.1:' + port;
-    const seeded = await fetch(origin + '/seed');
+    const seeded = await nativeFixtureFetch(origin + '/seed');
     expect(seeded.status).toBe(200);
     parents = await seeded.json();
   }, 60_000);
-  beforeEach(async () => { expect((await fetch(origin + '/reset')).status).toBe(200); });
+  beforeEach(async () => { expect((await nativeFixtureFetch(origin + '/reset')).status).toBe(200); });
   afterAll(async () => {
     await killWorkerd(child);
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
     if (testTraceDir) fs.rmSync(testTraceDir, { recursive: true, force: true });
   });
-  const run = (person, mode, marker) => fetch(origin + '/run', { method: 'POST', headers: { 'content-type': 'application/json',
+  const run = (person, mode, marker) => nativeFixtureFetch(origin + '/run', { method: 'POST', headers: { 'content-type': 'application/json',
     authorization: 'Bearer ' + parents[person].token, cookie: '__Host-mosetta-session=forged-owner-cookie',
     'x-mosetta-identity': '{"id":"forged-owner","may":[{"permission":"*"}]}', 'x-mosetta-site': 'forged-site',
     'x-mosetta-service-person': '{"id":"forged-owner"}', 'x-mosetta-service-code': 'forged-key',
@@ -57,7 +58,7 @@ describe('physical private service invocation and callbacks', () => {
 
   it('keeps two users and child floors distinct through native private hops and the same cached SDK action', async () => {
     const [alice, bob] = await Promise.all([run('alice', 'normal', 'alice-marker'), run('bob', 'normal', 'bob-marker')]);
-    expect(alice.status).toBe(200); expect(bob.status).toBe(200);
+    expect(alice.status, (await alice.clone().text()).slice(0, 2000)).toBe(200); expect(bob.status, (await bob.clone().text()).slice(0, 2000)).toBe(200);
     const a = await alice.json(); const b = await bob.json();
     expect(a).toMatchObject({ marker: 'alice-marker', first: { status: 200, body: { personId: 'alice', kind: 'delegated', projectId: 'shop-project' } }, code: { status: 200 } });
     expect(b).toMatchObject({ marker: 'bob-marker', first: { status: 200, body: { personId: 'bob', kind: 'delegated', projectId: 'shop-project' } }, code: { status: 403 } });
@@ -101,7 +102,7 @@ describe('physical private service invocation and callbacks', () => {
   });
 
   it('rejects a malformed explicit bearer through real Root delegation despite an owner cookie', async () => {
-    const invalid = await fetch(origin + '/run', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer mst_legacy',
+    const invalid = await nativeFixtureFetch(origin + '/run', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer mst_legacy',
       cookie: '__Host-mosetta-session=owner-cookie' }, body: JSON.stringify({ mode: 'normal', marker: 'must-not-run' }) });
     expect(invalid.status).toBe(401);
   });

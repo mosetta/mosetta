@@ -39,6 +39,24 @@ export class SqlIdentityCodes implements IIdentityCodes {
     }
   }
 
+  async inspect(hash: string, binding: IIdentityCodeBinding, now: number): Promise<IIdentityCode | null> {
+    try {
+      const row = await this.db.prepare('SELECT * FROM identity_codes WHERE hash = ? AND mode = ? AND client_id = ? '
+        + 'AND redirect_uri = ? AND challenge = ? AND expires_at > ? '
+        + 'AND EXISTS (SELECT 1 FROM identity_sessions s WHERE s.id = identity_codes.session_id '
+        + 'AND s.person_id = identity_codes.person_id AND s.kind = \'session\' AND s.revoked_at IS NULL AND s.expires_at > ?)')
+        .bind(hash, binding.mode, binding.clientId, binding.redirectUri, binding.challenge, now, now).first<ICodeRow>();
+      if (!row) return null;
+      const ceiling = row.ceiling === null ? null : GrantCeilings.parse(JSON.parse(row.ceiling) as unknown);
+      if (row.mode === 'browser' ? row.ceiling !== null : ceiling === null) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      return { hash: row.hash, mode: row.mode, clientId: row.client_id, redirectUri: row.redirect_uri, challenge: row.challenge,
+        personId: row.person_id, sessionId: row.session_id, label: row.label, ceiling, createdAt: row.created_at, expiresAt: row.expires_at };
+    } catch (error) {
+      if (error instanceof IdentityError) throw error;
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+
   async consume(hash: string, binding: IIdentityCodeBinding, now: number): Promise<IIdentityCode | null> {
     try {
       const row = await this.db.prepare('DELETE FROM identity_codes WHERE hash = ? AND mode = ? AND client_id = ? '

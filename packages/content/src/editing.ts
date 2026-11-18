@@ -17,6 +17,7 @@ import {
   IPrefabField,
 } from './model';
 import { unitOwnerOf } from './units';
+import type { IContentMutationTarget } from './mutations';
 
 /**
  * Where the next block goes, as picked in the preview: a place inside a parent's slot, at a
@@ -44,6 +45,8 @@ export interface IEditingState {
   readonly kind: ContentKind;
   /** the open entity's name — a page's or a prefab's */
   readonly pageName: string | null;
+  /** The managed incarnation loaded with this document; absent for local specimens. */
+  readonly target: IContentMutationTarget | null;
   /** the DRAFT being edited (saves target it); null while a published revision is inspected */
   readonly draftId: string | null;
   /**
@@ -124,7 +127,7 @@ export interface IEditingState {
 }
 
 const IDLE: IEditingState = {
-  kind: 'pages', pageName: null, draftId: null, revision: null, seq: 1, doc: null, selectedNodeId: null, hoveredNodeId: null,
+  kind: 'pages', pageName: null, target: null, draftId: null, revision: null, seq: 1, doc: null, selectedNodeId: null, hoveredNodeId: null,
   selectionStamp: 0, selectedSlot: null, declaredSlots: [], multiSelectedIds: [], insertionPoint: null,
   movingNodeId: null, inspecting: true, dirty: false, saveFailure: null, savedCount: 0, views: {},
 };
@@ -397,11 +400,12 @@ export class EditingSession {
   }
 
   /** open a DRAFT for editing; the root starts selected (= default insertion target) */
-  openPage(pageName: string, draftId: string, doc: IPageDoc, kind: ContentKind = 'pages'): void {
+  openPage(pageName: string, draftId: string, doc: IPageDoc, kind: ContentKind = 'pages', target: IContentMutationTarget | null = null): void {
     this.set({
       ...this.state,
       kind,
       pageName,
+      target: target ? { ...target } : null,
       draftId,
       revision: null,
       seq: doc.seq ?? 1,
@@ -425,11 +429,12 @@ export class EditingSession {
    * selection, hover and the preview all work — but the mutation doorway is shut (`revision`
    * non-null), so the tree cannot change and nothing ever dirties or autosaves.
    */
-  openRevision(pageName: string, revision: number, doc: IPageDoc, kind: ContentKind = 'pages'): void {
+  openRevision(pageName: string, revision: number, doc: IPageDoc, kind: ContentKind = 'pages', target: IContentMutationTarget | null = null): void {
     this.set({
       ...this.state,
       kind,
       pageName,
+      target: target ? { ...target } : null,
       draftId: null,
       revision,
       seq: 1,

@@ -399,6 +399,8 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
                     size={28}
                     className="workbench__account-mosaic" />
             <span className="workbench__account-login">{project.signedIn.login}</span>
+            {project.accountUrl ? <a className="workbench__account-out"
+                                     href={project.accountUrl}>Sessions and keys</a> : null}
             {signOut ? <button type="button"
                                className="workbench__account-out"
                                disabled={signingOut}

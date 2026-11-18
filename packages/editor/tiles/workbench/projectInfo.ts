@@ -18,6 +18,7 @@ export interface IProjectInfo {
   readonly signedIn: { readonly via: string; readonly login: string } | null;
   /** the platform's sign-in service — where signing out happens; null on a dev server */
   readonly authOrigin: string | null;
+  readonly accountUrl?: string | null;
   /** the platform's own site (the projects list) — the way back from a project; null on a dev server */
   readonly platformOrigin: string | null;
   /** the distributions the project disconnected (by namespace) — the editor offers them no more */
@@ -51,6 +52,7 @@ const fromLocation = (): IProjectInfo => ({
   pages: [],
   signedIn: null,
   authOrigin: null,
+  accountUrl: null,
   platformOrigin: null,
   disabledDistributions: [],
   capabilities: {},
@@ -71,6 +73,7 @@ function describedHost(): Promise<IProjectInfo | null> {
         pages: Array.isArray(body.pages) ? body.pages : [],
         signedIn: body.signedIn && typeof body.signedIn.login === 'string' ? body.signedIn : null,
         authOrigin: typeof body.authOrigin === 'string' ? body.authOrigin : null,
+        accountUrl: typeof body.accountUrl === 'string' ? body.accountUrl : null,
         platformOrigin: typeof body.platformOrigin === 'string' ? body.platformOrigin : null,
         disabledDistributions: Array.isArray(body.disabledDistributions) ? body.disabledDistributions.filter((n): n is string => typeof n === 'string') : [],
         capabilities,

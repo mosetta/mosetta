@@ -12,6 +12,12 @@ export class MemoryIdentityCodes implements IIdentityCodes {
     return Promise.resolve();
   }
 
+  inspect(hash: string, binding: IIdentityCodeBinding, now: number): Promise<IIdentityCode | null> {
+    const code = this.codes.get(hash);
+    return Promise.resolve(code && code.expiresAt > now && code.mode === binding.mode && code.clientId === binding.clientId
+      && code.redirectUri === binding.redirectUri && code.challenge === binding.challenge ? structuredClone(code) : null);
+  }
+
   consume(hash: string, binding: IIdentityCodeBinding, now: number): Promise<IIdentityCode | null> {
     const code = this.codes.get(hash);
     if (!code || code.expiresAt <= now || code.mode !== binding.mode || code.clientId !== binding.clientId

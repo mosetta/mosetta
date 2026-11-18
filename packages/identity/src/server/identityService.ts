@@ -1,3 +1,4 @@
+import type { TIdentityVerifiedUse } from '../account/activity';
 import { AccessKeyRepository } from '../keys/accessKeys';
 import { AccessPassVerifier } from '../access/accessPass';
 import { CurrentIdentity } from '../authorization/currentIdentity';
@@ -35,6 +36,7 @@ export class IdentityService {
     private readonly directory: IIdentityDirectory,
     private readonly profileTtlMs = 10_000,
     private readonly now: () => number = Date.now,
+    private readonly observed?: TIdentityVerifiedUse,
   ) {
     if (!Number.isSafeInteger(profileTtlMs) || profileTtlMs < 0) throw new IdentityError('INVALID_CONFIG');
   }
@@ -71,6 +73,11 @@ export class IdentityService {
       if (credentialEnd <= time) throw new IdentityError('INVALID_PASS');
       const expiresAtMs = Math.min(status.checkedAtMs + this.profileTtlMs, credentialEnd);
       if (!Number.isSafeInteger(expiresAtMs) || this.profileTtlMs > 0 && expiresAtMs <= time) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      await this.observed?.(proof, status.checkedAtMs);
+      const completed = this.now();
+      if (!Number.isSafeInteger(completed) || completed < time) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      if (credentialEnd <= completed) throw new IdentityError('INVALID_PASS');
+      if (this.profileTtlMs > 0 && expiresAtMs <= completed) throw new IdentityError('IDENTITY_UNAVAILABLE');
       return { id: person.id, login: person.login, via: person.via, cacheable: this.profileTtlMs > 0, checkedAtMs: status.checkedAtMs, expiresAtMs };
     });
   }

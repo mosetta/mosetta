@@ -19,6 +19,7 @@ import { createTileLoader } from '@mosetta/runtime/tile-loader';
 import { freePort } from '../harness/freePort.mjs';
 import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
+import { devEditorSession } from '../harness/devEditorSession.mjs';
 import { withLatestTools } from '../../../server/src/versionAlignment';
 import { tileDescriptorsOf } from '../../../server/src/scriptEntries';
 
@@ -39,6 +40,8 @@ describe('workbench reload (open canvases survive it)', () => {
   let loader = null;
   let page = null;
   let reactRoot = null;
+  let originalFetch = null;
+  let session = null;
 
   async function until(what, cond, timeoutMs = 15000) {
     const startedAt = Date.now();
@@ -114,9 +117,9 @@ describe('workbench reload (open canvases survive it)', () => {
 
     dev = await startDev({ ...nodeBinding, root, port: PORT, contentRoot, write: true, typecheck: false });
 
-    const nodeFetch = globalThis.fetch.bind(globalThis);
-    globalThis.fetch = (input, init) =>
-      nodeFetch(typeof input === 'string' && input.startsWith('/') ? `${WORKER_ORIGIN}${input}` : input, init);
+    originalFetch = globalThis.fetch;
+    session = await devEditorSession(dev, originalFetch.bind(globalThis));
+    globalThis.fetch = session.fetch;
 
     page = asServed(JSON.parse(fs.readFileSync(path.join(distro, 'pages', 'draft.json'), 'utf8')));
     dom = new JSDOM('<!doctype html><html><body></body></html>', {
@@ -162,6 +165,7 @@ describe('workbench reload (open canvases survive it)', () => {
   }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
+    if (globalThis.fetch === session?.fetch) globalThis.fetch = originalFetch;
     await dev?.shutdown();
     try { fs.rmSync(contentRoot, { recursive: true, force: true }); } catch { /* ignore */ }
   });

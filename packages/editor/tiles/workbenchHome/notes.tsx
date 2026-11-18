@@ -1,14 +1,11 @@
-// The project's NOTES on Home — its memory across conversations: what the site is and for whom, its
-// tone and look, what was decided. The assistant starts every conversation with them and keeps them
-// as it works; an editor reads and writes them here, through the editor's own memory module
-// (memory.server.ts, kept in the site's content). A write names the revision it was read at: written
-// meanwhile, the newer notes come back and the editor's own text stays put. Where the site's code
-// cannot keep them (no content store), the card is not there.
+// Project notes on Home use the scoped Root metadata port. The form keeps its saved target
+// and revision; a conflict preserves the draft until the person reloads the baseline.
 import { useEffect, useState } from 'react';
 import { useServerActionCall } from '@mosetta/react/server-action';
-import { NOTES_MAX } from '../memory/memoryLogic';
+import { NOTES_MAX } from '@mosetta/content';
 import { readNotesToken, writeNotesToken } from '../memory/memoryCommon';
-import type { INotes } from '../memory/memoryCommon';
+import type { IManagedProjectNotes } from '@mosetta/content';
+import { useSelectedScope } from '../workbench/selectedScope';
 
 const whenOf = (at: string | null): string => {
   if (!at) return '';
@@ -18,33 +15,47 @@ const whenOf = (at: string | null): string => {
 
 /** the notes card */
 export function NotesCard() {
+  const selectedScope = useSelectedScope();
   const read = useServerActionCall(readNotesToken);
   const write = useServerActionCall(writeNotesToken);
-  const [notes, setNotes] = useState<INotes | null>(null);
+  const [notes, setNotes] = useState<IManagedProjectNotes | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [conflicted, setConflicted] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    read({}).then((answer) => alive && setNotes(answer.notes), () => undefined);
+    read({}).then((answer) => {
+      if (alive) {
+        setNotes(answer.notes); setLoaded(true);
+      }
+    }, () => undefined);
     return () => {
       alive = false;
     };
   }, [read]);
-  if (!notes) return null;
+  if (!loaded) return null;
+  const shown = notes ?? { text: '', rev: 0, at: null, by: null };
   const save = async () => {
     if (draft === null) return;
     setSaving(true);
     setSaid(null);
     try {
-      const written = await write({ text: draft, rev: notes.rev });
+      const written = await write({ target: notes?.target ?? null, ...(notes ? {} : { scopeId: selectedScope }), text: draft, rev: shown.rev });
       if (written.ok) {
-        setNotes(written.notes);
+        if (written.rev === undefined) {
+          setConflicted(true);
+          setSaid('Saved. Reload the revision before editing again.');
+          return;
+        }
+        // This is the text just submitted, not a read of any previously hidden notes.
+        setNotes({ target: written.target, scopeId: notes?.scopeId ?? selectedScope, text: draft.trim(), rev: written.rev, at: null, by: null });
         setDraft(null);
+        setConflicted(false);
       } else if (written.code === 'CONFLICT') {
-        // theirs come in under the editor's own text: saving again writes this text over them
-        setNotes(written.notes);
-        setSaid(`${written.notes.by ?? 'Somebody'} changed the notes meanwhile. Your text is still here — save again to put it over theirs, or cancel to read theirs.`);
+        setConflicted(true);
+        setSaid('The notes changed. Reload their revision before saving; your text is still here.');
       } else {
         setSaid(written.message);
       }
@@ -69,7 +80,8 @@ export function NotesCard() {
                   className="workbench__home-notes-edit"
                   data-test-id="workbench-home-notes-edit"
                   onClick={() => {
-                    setDraft(notes.text);
+                    setDraft(shown.text);
+                    setConflicted(false);
                     setSaid(null);
                   }}>
             Edit
@@ -95,19 +107,26 @@ export function NotesCard() {
                     }}>
               Cancel
             </button>
+            {conflicted ? <button type="button"
+                                  className="workbench__button"
+                                  onClick={() => {
+                                    void read({}).then((answer) => {
+                                      setNotes(answer.notes); setConflicted(false); setSaid('Revision reloaded. Review your text before saving.');
+                                    });
+                                  }}>Reload revision</button> : null}
             <button type="button"
                     className="workbench__button"
                     data-test-id="workbench-home-notes-save"
-                    disabled={draft.trim() === notes.text.trim()}
+                    disabled={conflicted || draft.trim() === shown.text.trim()}
                     onClick={() => void save()}>
               Save
             </button>
           </div>
         </>
-      ) : notes.text ? (
+      ) : shown.text ? (
         <div className="workbench__home-notes-text"
              data-test-id="workbench-home-notes-text">
-          {notes.text}
+          {shown.text}
         </div>
       ) : (
         <p className="workbench__home-notes-empty">
@@ -115,8 +134,8 @@ export function NotesCard() {
         </p>
       )}
       {said ? <span className="workbench__home-resource-failure">{said}</span> : null}
-      {!editing && notes.by ? (
-        <span className="workbench__home-notes-by">{`written by ${notes.by}${whenOf(notes.at) ? `, ${whenOf(notes.at)}` : ''}`}</span>
+      {!editing && shown.by ? (
+        <span className="workbench__home-notes-by">{`written by ${shown.by}${whenOf(shown.at) ? `, ${whenOf(shown.at)}` : ''}`}</span>
       ) : null}
     </div>
   );

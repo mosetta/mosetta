@@ -27,13 +27,16 @@
     "./host": "./src/host.ts",
     "./workbench": "./src/workbench.ts",
     "./siteIcon": "./src/siteIcon.ts",
-    "./access": "./src/access.ts"
+    "./siteIconMutations": "./src/siteIconMutations.ts",
+    "./access": "./src/access.ts",
+    "./mediaDigest": "./src/mediaDigest.ts"
   },
   "dependencies": {
     "@mosetta/core": "workspace:*",
     "@mosetta/di": "workspace:*",
     "@mosetta/stores": "workspace:*",
-    "@mosetta/server-action": "workspace:*"
+    "@mosetta/server-action": "workspace:*",
+    "fast-sha256": "1.3.0"
   },
   "devDependencies": {
     "zod": "^3"

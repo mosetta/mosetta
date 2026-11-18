@@ -30,7 +30,7 @@ export { IdentityHttpHandler } from './server/identityHttp';
 export type { IIdentityDirectory, IIdentityPerson, IIdentityProfile } from './server/identityService';
 export { IdentityClient } from './client/identityClient';
 export { IdentityRequestAccess } from './client/requestAccess';
-export type { IIdentityBrowserAccess, IIdentityRequestCaller } from './client/requestAccess';
+export type { IIdentityBrowserAccess, IIdentityRequestCaller, IIdentityInvocation, IIdentityPrivatePort, TIdentityInvocationFactory } from './client/requestAccess';
 export type { IIdentityTransport, IResolvedAccess, IIdentityPersonAccess } from './client/identityClient';
 export { IdentityHttpTransport } from './client/httpTransport';
 export { IdentityAuthorizationCodes } from './codes/authorizationCodes';
@@ -53,3 +53,24 @@ export type { IIdentityAuthorizationInput, IIdentityAuthorizationRequest, IIdent
 export { IdentityCallerProfiles } from './client/callerProfiles';
 
 export { IdentityProfiles } from './client/identityProfiles';
+
+export { ProjectCataloguePolicy } from './authorization/projectCatalogue';
+export type { IProjectCatalogueWitness } from './authorization/projectCatalogue';
+export type { IProjectMutationAccess } from './authorization/currentModel';
+
+export { DEVICE_GRANT, IdentityDeviceError } from './device/model';
+export type { IIdentityDevice, IIdentityDevices, TDevicePoll, TDeviceStatus, TDeviceError } from './device/model';
+export { IdentityDeviceAuthorizations } from './device/deviceAuthorizations';
+export { MemoryIdentityDevices } from './device/memoryDevices';
+
+export { ProgramFamilyApproval } from './sessions/programApproval';
+export { IdentityActivitySamples } from './account/activity';
+export type { TIdentityVerifiedUse } from './account/activity';
+export { IdentityAccountManager } from './account/accountManager';
+export type { IIdentityAccountRecords, IIdentityAccountFamily, IIdentityAccountFamilies, IIdentityAccountCursor } from './account/model';
+
+export { ProjectInvitationsClient } from './client/invitations';
+export type { ICreatedInvitation, IInvitationList, IInvitationShown } from './client/invitations';
+
+export { IdentityContinuations } from './authorization/continuations';
+export type { IIdentityContinuation, IIdentityAncestorWitness } from './authorization/continuations';

@@ -4,13 +4,15 @@
   "libraries": [],
   "publish": {
     "default": {
-      "cabinet": "https://mosetta.org",
+      "cabinet": "https://platform.mosetta.org",
       "api": "https://api.mosetta.org",
+      "authOrigins": ["https://platform.mosetta.org", "https://api.mosetta.org"],
       "target": "palettes/cabinet"
     },
     "stage": {
-      "cabinet": "https://mosetta.dev",
+      "cabinet": "https://platform.mosetta.dev",
       "api": "https://api.mosetta.dev",
+      "authOrigins": ["https://platform.mosetta.dev", "https://api.mosetta.dev"],
       "target": "palettes/cabinet"
     }
   },

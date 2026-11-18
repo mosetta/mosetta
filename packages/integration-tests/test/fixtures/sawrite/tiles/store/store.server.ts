@@ -13,8 +13,8 @@ import {
 } from '@mosetta/server-action/server';
 import { savePageToken } from './storeCommon';
 
-// Writes a page into the source folder — the isolate has no disk, so the content repository delegates
-// to the provider over the injected transport (revisioned layout on the provider side).
+// Legacy raw repository fixture: the action resolves, but managed writes must be refused.
+// A real developer session does not turn transport registration into Root mutation authority.
 @DiServerAction(savePageToken)
 class SavePageAction extends ServerAction<{ name: string; page?: unknown }, { saved: boolean; draftId: string }> {
   constructor(
@@ -41,6 +41,5 @@ class SavePageAction extends ServerAction<{ name: string; page?: unknown }, { sa
   }
 }
 
-// This module (editor stand-in) OPTS IN to write access by including DevContentTransport in its services —
-// the framework grants nothing by default; an ordinary module without this line has no content transport.
+// Registering the legacy transport supplies an API, not permission to bypass typed Root commands.
 export default defineServerSide({ services: [SavePageAction, ContentRepository, DevContentTransport] });

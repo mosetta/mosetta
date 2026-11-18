@@ -1,3 +1,5 @@
+import { PersonalMemoryClient, PersonalMemoryError, PERSONAL_MEMORY_TOKEN } from '../core/personalMemory';
+import { CallerFetchError } from '../core/callerFetch';
 import type { ICallerFetch } from '../core/callerFetch';
 /**
  * @doc Writing a server side
@@ -121,6 +123,8 @@ import { Constructable, DiContainer, DiService, SingleDiToken } from '@mosetta/d
 import { parseStoreConnectors } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import { z, ZodType } from 'zod';
+/** Trusted schema builder for server-owned domain adapters. */
+export { z as serverSchemaBuilder };
 import {
   BLOCK_HEADER,
   BLOCK_TOKEN,
@@ -145,6 +149,11 @@ import {
 import type { IBlock, ICaller, IDescribedAction, IDescribedHandler, IEndpointCall, IModuleDescription, ISiteOfCall } from '../core/core';
 import { jsonSchemaOf } from './jsonSchema';
 import { DATABASE_TOKEN, databaseOf } from './database';
+import { PLATFORM_TOKEN, platformOf } from './platform';
+export { PLATFORM_TOKEN, PLATFORM_BINDING, PLATFORM_CONTROL_ORIGIN, PlatformOperations, PlatformControlError, platformOf } from './platform';
+export type { IPlatformOperations, IPlatformAccount, IPlatformProject, IPlatformSite, IPlatformSiteIcon, IPlatformMoveIn, IPlatformGithubStatus, IPlatformRepository, IPlatformGithubGo, IPlatformGithubDone, TPlatformGithubTo } from './platform';
+export { createPlatformStartSchemas } from './platformStart';
+export type { IPlatformStartSchemas, TPlatformStartCommand, TPlatformStartInput } from './platformStart';
 
 // the project's database (database.ts): the D1-shaped client over the stub the host grants
 export { DATABASE_TOKEN, databaseOf, parameterOf } from './database';
@@ -471,6 +480,8 @@ export interface IServerActionIsolateEnv {
   readonly DATABASE?: unknown;
   /** Fresh host callback authority from this invocation, never static module data. */
   readonly CALLER_OUTBOUND?: ICallerFetch | null;
+  readonly PERSONAL_MEMORY?: ICallerFetch | null;
+  readonly PLATFORM?: ICallerFetch | null;
 }
 
 /** what the runtime lends a request beyond its answer: work that goes on after it (as a Worker's ctx) */
@@ -541,7 +552,10 @@ function streamAnswer(action: AnyStreamAction, request: Request, input: unknown,
       await action.stream({ input, block, signal: stop.signal, emit: (event: unknown) => send(streamEventFrame(event)) });
       send(STREAM_END_FRAME);
     } catch (e) {
-      send(streamErrorFrame({ code: 'SERVER_ACTION_FAILED', message: String((e as Error)?.message ?? e) }));
+      if (e instanceof PersonalMemoryError || e instanceof CallerFetchError) {
+        const safe = new CallerFetchError(e.status, e.code, e.message.slice(0, 1024));
+        send(streamErrorFrame({ code: safe.code, status: safe.status, message: safe.message }));
+      } else send(streamErrorFrame({ code: 'SERVER_ACTION_FAILED', message: String((e as Error)?.message ?? e) }));
     } finally {
       request.signal?.removeEventListener?.('abort', gone);
       const wasOpen = open;
@@ -594,8 +608,10 @@ function requestScope(services: readonly unknown[], request: Request, env: IServ
   di.registerValueOfToken(BLOCK_TOKEN, block);
   di.registerValueOfToken(SECRETS_TOKEN, secretsOf(env?.SECRETS));
   di.registerValueOfToken(DATABASE_TOKEN, databaseOf(env?.DATABASE));
+  di.registerValueOfToken(PLATFORM_TOKEN, platformOf(env?.PLATFORM));
   di.registerValueOfToken(REQUEST_TOKEN, request);
   di.registerValueOfToken(SITE_TOKEN, siteOfRequest(request, env?.CALLER_OUTBOUND));
+  di.registerValueOfToken(PERSONAL_MEMORY_TOKEN, new PersonalMemoryClient(env?.PERSONAL_MEMORY ?? null));
   return { di, caller, block };
 }
 
@@ -685,6 +701,7 @@ export function defineServerSide({ services }: IServerSideDefinition): IServerSi
           headers: { 'content-type': serialized.contentType },
         });
       } catch (e) {
+        if (e instanceof PersonalMemoryError || e instanceof CallerFetchError) return json({ error: { code: e.code, message: e.message } }, e.status);
         return json(
           { error: { code: 'SERVER_ACTION_FAILED', message: String((e as Error)?.message ?? e) } },
           500,
@@ -698,3 +715,5 @@ export { BLOCK_TOKEN, CALLER_TOKEN, IDENTITY_HEADER, parseCaller, ServerActionSt
 export type { ISiteCode, ISiteOfCall } from '../core/core';
 export type { IBlock, ICaller, IDescribedAction, IDescribedHandler, IEndpointCall, IModuleDescription } from '../core/core';
 export { jsonSchemaOf } from './jsonSchema';
+
+export { CodeIoStore, CodeIoSession, CodeIoRefused, CODE_IO_ORIGIN, CODE_IO_ERROR, CODE_IO_META } from './codeIo';

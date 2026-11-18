@@ -58,6 +58,11 @@ export default defineEditorSide({
   Component() {
     const { draft, update } = useSettingsDraft<IVideoSettings>();
     const themeVariables = useThemeVariables();
+    const uploader = useMediaUpload();
+    const [publication, setPublication] = useState<string | null>(null);
+    const publish = (reference: string) => {
+      void uploader?.publish?.(reference).then(() => setPublication('File published'), (error: unknown) => setPublication((error as Error).message));
+    };
     const flag = (key: 'controls' | 'autoplay' | 'loop' | 'muted' | 'rounded', label: string) => (
       <label className="dui:flex dui:items-center dui:gap-2 dui:text-sm">
         <input type="checkbox"
@@ -73,7 +78,16 @@ export default defineEditorSide({
                       label="Upload a video (mp4, webm — up to 100 MB)"
                       action="upload-video"
                       onUploaded={(url) => update({ src: url })} />
-        <FormLabel>Video URL</FormLabel>
+        {uploader?.preview?.(draft.src) && <video src={uploader.preview(draft.src)!}
+                                                  controls
+                                                  preload="metadata"
+                                                  style={{ maxWidth: '100%' }} />}
+        {uploader?.publish && draft.src.startsWith('/__mosetta__/media/resource/') && <button type="button"
+                                                                                              className={editorForm.button}
+                                                                                              onClick={() => publish(draft.src)}>Publish this video</button>}
+        {publication && <Text size="sm"
+                              tone="muted">{publication}</Text>}
+        <FormLabel>Video reference or URL</FormLabel>
         <Input value={draft.src}
                data-field="src"
                onChange={(e) => update({ src: e.target.value })} />
@@ -81,7 +95,10 @@ export default defineEditorSide({
                       label="Upload a poster picture"
                       action="upload-poster"
                       onUploaded={(url) => update({ poster: url })} />
-        <FormLabel>Poster URL (shown before it plays)</FormLabel>
+        {uploader?.publish && draft.poster.startsWith('/__mosetta__/media/resource/') && <button type="button"
+                                                                                                 className={editorForm.button}
+                                                                                                 onClick={() => publish(draft.poster)}>Publish this poster</button>}
+        <FormLabel>Poster reference or URL (shown before it plays)</FormLabel>
         <Input value={draft.poster}
                data-field="poster"
                onChange={(e) => update({ poster: e.target.value })} />

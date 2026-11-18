@@ -85,21 +85,20 @@ function brandOf(root) {
   }
 }
 
-/** whether an address is the installation's own: its host, or one under it */
-function within(location, origin) {
+/** Only destinations recorded by an explicit login may receive a forwarded credential. */
+function within(location, origin, destinations) {
   const to = new URL(location, origin);
-  const home = new URL(origin);
-  return to.protocol === home.protocol && (to.hostname === home.hostname || to.hostname.endsWith(`.${home.hostname}`));
+  return !to.username && !to.password && (to.origin === new URL(origin).origin || destinations.includes(to.origin));
 }
 
-/** the call, sent on where the installation's front door sends it (307/308) — within its domain only */
-async function callOf(fetchImpl, origin, url, init) {
+/** Follow only exact recorded origins, never a subdomain guess or a new repository setting. */
+async function callOf(fetchImpl, origin, url, init, destinations) {
   let at = url;
   for (let hop = 0; hop < 3; hop += 1) {
     const res = await fetchImpl(at, { ...init, redirect: 'manual' });
     const location = res.headers.get('location');
     if ((res.status !== 307 && res.status !== 308) || !location) return res;
-    if (!within(location, origin)) throw new Error(`secret: ${origin} sends the call outside its domain (${new URL(location, at).host}) — not followed`);
+    if (!within(location, origin, destinations)) throw new Error(`secret: ${origin} sends the call outside its pinned destinations (${new URL(location, at).host}) — not followed`);
     at = new URL(location, at).href;
   }
   throw new Error(`secret: ${origin} keeps sending the call on`);
@@ -149,14 +148,14 @@ export async function secretCommand(root, {
   if (tile && scope) throw new Error('secret: --tile or --scope, not both');
   const where = publishTargetOf(root, target, { cabinet });
   const origin = installationOf(where.cabinet);
-  const held = tokenFor(origin, { env, ...(dir ? { dir } : {}) });
+  const held = await tokenFor(origin, { env, fetchImpl, destination: origin, ...(dir ? { dir } : {}) });
   if (!held) throw new Error(`secret: not signed in to ${origin} — mosetta login${cabinet ? ` --cabinet ${cabinet}` : target === 'default' ? '' : ` --target ${target}`}`);
   const subdomain = site ?? brandOf(root);
   if (!subdomain) throw new Error('secret: which site? --site <its address> — or run it in an app whose mosetta.json names a brand');
 
-  const call = (url, init = {}) => callOf(fetchImpl, origin, url, { ...init, headers: { authorization: `Bearer ${held.token}`, ...(init.headers ?? {}) } });
+  const call = (url, init = {}) => callOf(fetchImpl, origin, url, { ...init, headers: { authorization: `Bearer ${held.token}`, ...(init.headers ?? {}) } }, held.destinations);
   // the site's own host answers — it seals the secrets and decides who may set them; the cabinet
-  // only vouches for the token's holder on the way there
+  // forwards the selected access through its private installation transport
   const at = `${origin}/__mosetta__/sites/${encodeURIComponent(subdomain)}/secrets`;
   // its own code's scope: the palette's brand — the app's here, else the site's name (--scope for another)
   const namespace = brandOf(root) ?? subdomain;

@@ -5,7 +5,7 @@
 // every page gets a draft whose content inside the site's frame is the code's — the blocks there
 // before go — and is published with --publish.
 //
-//   node tools/docs/compose.mjs --cabinet https://mosetta.dev --api https://api.mosetta.dev [--only core,react] [--publish]
+//   node tools/docs/compose.mjs --cabinet https://platform.mosetta.dev --api https://api.mosetta.dev [--only core,react] [--publish]
 //
 // The site's pages are the code's: a hand edit is overwritten by the next run. A published page's
 // open drafts are discarded before its new one is made; a page never published keeps its newest
@@ -30,7 +30,7 @@ const git = (...words) => execFileSync('git', words, { cwd: repo, encoding: 'utf
 const commit = git('rev-parse', '--short', 'HEAD');
 const dirty = git('status', '--porcelain', '--', 'packages') !== '';
 
-const mcp = mcpClient(api, tokenFor(cabinet));
+const mcp = mcpClient(api, () => tokenFor(cabinet, api));
 await mcp.initialize();
 const call = (name, input) => mcp.json(name, { site: SITE, ...input });
 

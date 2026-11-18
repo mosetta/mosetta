@@ -23,7 +23,7 @@ import type { ContentKind } from '@mosetta/content';
 import { previewOpenHref } from '@mosetta/content/preview';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/client';
-import { createPageDraftToken, listPagesToken, paletteDraftsToken, publishPageToken, type IPaletteDrafts } from '../content/contentCommon';
+import { createPageDraftToken, loadPageDraftToken, listPagesToken, paletteDraftsToken, publishPageToken, type IPaletteDrafts } from '../content/contentCommon';
 import { TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
 import { PublishModal } from '../content/publishModal';
 import { UpdatesModal, upgradeKey } from '../content/updatesModal';
@@ -1494,16 +1494,38 @@ function Canvas() {
   // A REVISION's way to an edit: a fresh draft of it, opened in a tab beside — like the pages list's
   // "New draft"; without the workbench's tabs, in this canvas
   const createDraft = useServerAction({ token: createPageDraftToken, start: EServerActionStart.START_MANUAL });
+  const readCreatedDraft = useServerAction({ token: loadPageDraftToken, start: EServerActionStart.START_MANUAL });
+  const creatingRef = useRef<{ name: string; kind: ContentKind; draftId?: string; openPage: typeof session.openPage } | null>(null);
   const tabs = useDiOptional(WORKSPACE_TOKEN);
   useEffect(() => {
-    if (!createDraft.isSuccess() || !createDraft.serverData.ok || state.pageName === null) return;
-    const { draftId, page } = createDraft.serverData;
-    if (tabs) tabs.open({ kind: state.kind, page: state.pageName, draftId }, page);
-    else session.openPage(state.pageName, draftId, page, state.kind);
+    const asked = creatingRef.current;
+    if (!createDraft.isSuccess() || !createDraft.serverData.ok || !asked) return;
+    const { draftId } = createDraft.serverData;
+    if (tabs) {
+      tabs.open({ kind: asked.kind, page: asked.name, draftId });
+      creatingRef.current = null;
+    } else {
+      asked.draftId = draftId;
+      readCreatedDraft.start!({ name: asked.name, draftId, kind: asked.kind });
+    }
   }, [createDraft]);
+  useEffect(() => {
+    const asked = creatingRef.current;
+    if (!readCreatedDraft.isSuccess() || !readCreatedDraft.serverData.ok || !asked) return;
+    const { draft, target } = readCreatedDraft.serverData;
+    if (draft.name !== asked.name || draft.id !== asked.draftId) return;
+    creatingRef.current = null;
+    asked.openPage(draft.name, draft.id, draft.doc, asked.kind, target);
+  }, [readCreatedDraft]);
   useEffect(() => {
     if (createDraft.isSuccess() && !createDraft.serverData.ok) notices?.show('refuse', 'Could not make a draft of this revision');
   }, [createDraft]);
+  useEffect(() => {
+    if (readCreatedDraft.isError() || readCreatedDraft.isSuccess() && !readCreatedDraft.serverData.ok) {
+      creatingRef.current = null;
+      notices?.show('refuse', 'The draft was created, but it could not be opened');
+    }
+  }, [readCreatedDraft]);
   useEffect(() => {
     const asked = publishingRef.current;
     if (!asked || publish.isLoading()) return;
@@ -1513,7 +1535,7 @@ function Canvas() {
       const held = hub ? hub.keys().map((key) => hub.peek(key)).filter((s): s is NonNullable<typeof s> => s !== null) : [session];
       for (const s of held) {
         const st = s.snapshot();
-        if (st.kind === asked.kind && st.pageName === asked.name && st.draftId === asked.draftId && st.doc) s.openRevision(asked.name, live, st.doc, asked.kind);
+        if (st.kind === asked.kind && st.pageName === asked.name && st.draftId === asked.draftId && st.doc) s.openRevision(asked.name, live, st.doc, asked.kind, st.target);
       }
       notices?.show('publish', `Published as r${live}`);
       setPublishAsk(false);
@@ -1832,9 +1854,13 @@ function Canvas() {
                      count: upgrades.outdated.length,
                      onOpen: () => setUpdatesOpen(true),
                    } : null}
-                   newDraft={state.revision != null && state.pageName !== null && !pageLocked ? {
+                   newDraft={state.revision != null && state.pageName !== null && state.target !== null && !pageLocked ? {
                      busy: createDraft.isLoading(),
-                     onNewDraft: () => createDraft.start!({ name: state.pageName!, fromRev: state.revision!, kind: state.kind }),
+                     onNewDraft: () => {
+                       if (!state.target || !state.pageName) return;
+                       creatingRef.current = { name: state.pageName, kind: state.kind, openPage: session.openPage.bind(session) };
+                       createDraft.start!({ name: state.pageName, target: state.target, fromRev: state.revision!, kind: state.kind });
+                     },
                    } : null}
                    canCut={state.revision == null && session.copySelection().length > 0}
                    canCopy={session.copySelection().length > 0}
@@ -2041,7 +2067,7 @@ function Canvas() {
                           onCancel={() => setUpdatesOpen(false)}
                           onConfirm={(selected) => void runUpdates(selected)} />
           ) : null}
-          {publishAsk && state.draftId !== null && state.pageName !== null && typeof document !== 'undefined' ? (
+          {publishAsk && state.draftId !== null && state.pageName !== null && state.target !== null && typeof document !== 'undefined' ? (
             <PublishModal host={document}
                           noun={state.kind === 'prefabs' ? 'prefab' : 'page'}
                           route={state.kind === 'prefabs' ? state.pageName : pattern}
@@ -2051,10 +2077,10 @@ function Canvas() {
                           error={publishError}
                           onCancel={() => setPublishAsk(false)}
                           onConfirm={(title) => {
-                            if (state.draftId === null || state.pageName === null) return;
+                            if (state.draftId === null || state.pageName === null || state.target === null) return;
                             setPublishError(null);
                             publishingRef.current = { name: state.pageName, draftId: state.draftId, kind: state.kind };
-                            publish.start!({ name: state.pageName, draftId: state.draftId, kind: state.kind, title });
+                            publish.start!({ name: state.pageName, target: state.target, draftId: state.draftId, kind: state.kind, title });
                           }} />
           ) : null}
           {showSettings && selectedNode ? (

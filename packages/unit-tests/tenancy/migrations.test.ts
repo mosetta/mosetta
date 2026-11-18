@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { REGISTRY_MIGRATIONS } from '../../tenancy/src/tenancy';
 
@@ -23,8 +24,21 @@ describe('the registry\'s migrations', () => {
     const names = REGISTRY_MIGRATIONS.map((m) => m.name);
     expect([...names].sort()).toEqual(names);
     expect(new Set(names).size).toBe(names.length);
-    for (const step of REGISTRY_MIGRATIONS) {
-      expect(step.sql, `${step.name} leaves transactions to the object`).not.toMatch(/^\s*(BEGIN|COMMIT|PRAGMA)\b/im);
+    const db = new DatabaseSync(':memory:');
+    try {
+      db.exec('PRAGMA foreign_keys = ON');
+      db.exec('BEGIN');
+      for (const step of REGISTRY_MIGRATIONS) {
+        expect(step.sql, `${step.name} leaves connection settings to the object`).not.toMatch(/^\s*PRAGMA\b/im);
+        // Trigger bodies also contain BEGIN. Execute inside the object's transaction so real
+        // transaction control is rejected without mistaking a valid trigger for a nested one.
+        db.exec(step.sql);
+        expect(db.isTransaction, `${step.name} preserves the object's transaction`).toBe(true);
+      }
+      db.exec('ROLLBACK');
+      expect(db.prepare('SELECT COUNT(*) AS n FROM sqlite_schema WHERE type = \'table\'').get()).toEqual({ n: 0 });
+    } finally {
+      db.close();
     }
   });
 });

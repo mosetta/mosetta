@@ -62,6 +62,7 @@ interface IProjectRow {
   id: string;
   subdomain: string;
   status: string;
+  ready: number; retired: number;
   mode: string;
   storage_bucket: string | null;
   storage_prefix: string;
@@ -81,7 +82,7 @@ interface IUserRow {
 
 const USER_COLUMNS = 'id, via, login, project_limit, created_at';
 
-const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.mode, p.storage_bucket, p.storage_prefix, p.created_at, p.public_origin, p.namespace, p.disabled_distributions';
+const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.ready, EXISTS(SELECT 1 FROM project_retirements tombstone WHERE tombstone.project_id=p.id) AS retired, p.mode, p.storage_bucket, p.storage_prefix, p.created_at, p.public_origin, p.namespace, p.disabled_distributions';
 
 /** a project with the palettes attached to it: a row per palette (one with none when there is none) */
 const PROJECT_WITH_PALETTES = `SELECT ${PROJECT_COLUMNS}, a.brand AS palette, a.served_by AS served_by FROM projects p LEFT JOIN palette_attachments a ON a.project_id = p.id`;
@@ -109,6 +110,7 @@ const projectOf = (row: IProjectRow): IProjectRecord => ({
   namespace: row.namespace ?? row.subdomain,
   subdomain: row.subdomain,
   status: row.status as TProjectStatus,
+  ready: row.ready === 1, retired: row.retired === 1,
   mode: row.mode as TProjectMode,
   storage: { bucket: row.storage_bucket, prefix: row.storage_prefix },
   createdAt: row.created_at,

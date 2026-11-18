@@ -9,7 +9,7 @@ import './pagesPanel.css';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { EServerActionStart } from '@mosetta/server-action/client';
-import { ContentKind, EditingSession, editingSessionHubOf, ENTITY_NAME_RE, IPageDoc, PREFAB_CANVAS_PATTERN } from '@mosetta/content';
+import { ContentKind, EditingSession, editingSessionHubOf, ENTITY_NAME_RE, PREFAB_CANVAS_PATTERN } from '@mosetta/content';
 import { previewOpenHref } from '@mosetta/content/preview';
 import type { ITileReference } from '@mosetta/core';
 import {
@@ -25,6 +25,7 @@ import {
   loadPageDraftToken,
   loadPageToken,
   publishPageToken,
+  movePageToken,
   refreshLiveSiteToken,
 } from '../content/contentCommon';
 import { useEditingSession } from '../content/useEditingSession';
@@ -37,6 +38,9 @@ import { API_SEGMENT, SCOPES_SEGMENT, PEOPLE_SEGMENT, ROLES_SEGMENT, basePathOf,
 import { DistributionsView } from '../content/distributions';
 import { ApiView } from '../content/apiView';
 import { ScopesView } from '../content/scopesView';
+import { ensureScopesRepository } from '../content/scopesRepository';
+import type { IScopesShown } from '../content/scopesRepository';
+import { useHostDescription } from '../workbench/projectInfo';
 import { PeopleView } from '../workbenchHome/peopleView';
 import { RolesView } from '../workbenchHome/rolesView';
 import { scopeHref, useSelectedScope } from '../workbench/selectedScope';
@@ -121,13 +125,6 @@ function useDocOpener() {
     void router.navigate(scopeHref(query ? `${pathname}?${query}` : pathname, scopeId));
   } : null;
 
-  /** a draft with its doc already in hand (a fresh duplicate) — opened without a load */
-  const openWithDoc = (name: string, draftId: string, doc: IPageDoc): void => {
-    if (workspace) workspace.open({ kind, page: name, draftId }, doc);
-    else if (moveToEditor) moveToEditor({ kind, page: name, draftId });
-    else session.openPage(name, draftId, doc, kind);
-  };
-
   const openDraft = (name: string, draftId: string): void => {
     if (workspace) {
       workspace.open({ kind, page: name, draftId });
@@ -140,7 +137,7 @@ function useDocOpener() {
     if (session.snapshot().draftId === draftId) return;
     const loaded = load.isSuccess() && load.serverData.ok ? load.serverData.draft : null;
     // a cached answer will not re-run the effect below — open it here instead of waiting
-    if (loaded && loaded.name === name && loaded.id === draftId) session.openPage(loaded.name, loaded.id, loaded.doc, kind);
+    if (loaded && loaded.name === name && loaded.id === draftId) session.openPage(loaded.name, loaded.id, loaded.doc, kind, load.isSuccess() && load.serverData.ok ? load.serverData.target : null);
     else load.start!({ name, draftId, kind });
   };
 
@@ -157,7 +154,7 @@ function useDocOpener() {
     const held = session.snapshot();
     if (held.kind === kind && held.pageName === name && held.revision === rev) return;
     const loaded = loadRev.isSuccess() && loadRev.serverData.ok ? loadRev.serverData.page : null;
-    if (loaded && loaded.name === name && loaded.rev === rev) session.openRevision(loaded.name, loaded.rev, loaded.doc, kind);
+    if (loaded && loaded.name === name && loaded.rev === rev) session.openRevision(loaded.name, loaded.rev, loaded.doc, kind, loadRev.isSuccess() && loadRev.serverData.ok ? loadRev.serverData.target : null);
     else loadRev.start!({ name, rev, kind });
   };
 
@@ -186,7 +183,7 @@ function useDocOpener() {
     for (const s of held) {
       const state = s.snapshot();
       if (state.kind !== kind || state.pageName !== name || state.draftId !== draftId) continue;
-      if (live !== undefined && state.doc) s.openRevision(name, live, state.doc, kind);
+      if (live !== undefined && state.doc) s.openRevision(name, live, state.doc, kind, state.target);
       else s.closePage();
     }
   };
@@ -194,19 +191,19 @@ function useDocOpener() {
   useEffect(() => {
     if (workspace) return;
     if (load.isSuccess() && load.serverData.ok) {
-      const { draft } = load.serverData;
-      session.openPage(draft.name, draft.id, draft.doc, kind);
+      const { draft, target } = load.serverData;
+      session.openPage(draft.name, draft.id, draft.doc, kind, target);
     }
   }, [load, session]);
   useEffect(() => {
     if (workspace) return;
     if (loadRev.isSuccess() && loadRev.serverData.ok) {
-      const { page } = loadRev.serverData;
-      session.openRevision(page.name, page.rev, page.doc, kind);
+      const { page, target } = loadRev.serverData;
+      session.openRevision(page.name, page.rev, page.doc, kind, target);
     }
   }, [loadRev, session]);
 
-  return { openDraft, openWithDoc, openRevision, closeDocsOf, retireDraft };
+  return { openDraft, openRevision, closeDocsOf, retireDraft };
 }
 
 /** the matched characters lit inside the text — what the search found is what the eye finds */
@@ -612,6 +609,83 @@ function DeletePageModal({ host, route, deleting, error, onCancel, onConfirm }: 
 
 // ---- one route -----------------------------------------------------------------------------------
 
+function MoveResourceModal({ host, noun, name, scopeId, moving, error, onCancel, onConfirm }: {
+  readonly host: Document;
+  readonly noun: string;
+  readonly name: string;
+  readonly scopeId: string;
+  readonly moving: boolean;
+  readonly error: string | null;
+  readonly onCancel: () => void;
+  readonly onConfirm: (scopeId: string, newName: string) => void;
+}) {
+  const self = useComponent().reference;
+  const { info } = useHostDescription();
+  const repository = ensureScopesRepository(useDi(DI_CONTAINER_TOKEN));
+  const [scopes, setScopes] = useState<IScopesShown | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [destination, setDestination] = useState(scopeId);
+  const [newName, setNewName] = useState(name);
+  const path = info?.capabilities.scopes ?? null;
+  useEffect(() => {
+    let alive = true;
+    if (path) void repository.list(path).then((list) => {
+      if (alive) setScopes(list);
+    }).catch(() => {
+      if (alive) setProblem('The scopes could not be loaded.');
+    });
+    return () => {
+      alive = false;
+    };
+  }, [path, repository]);
+  const valid = scopes?.scopes.some((scope) => scope.id === destination) && ENTITY_NAME_RE.test(newName)
+    && (destination !== scopeId || newName !== name);
+  return createPortal(
+    <div className={tileScopeClass(self)}
+         style={{ display: 'contents' }}>
+      <div className="pages-panel__modal-overlay"
+           data-test-id="pages-move-modal"
+           onClick={() => {
+             if (!moving) onCancel();
+           }}>
+        <div className="pages-panel__modal"
+             role="dialog"
+             aria-label={`Move or rename this ${noun}`}
+             onClick={(event) => event.stopPropagation()}>
+          <div className="pages-panel__modal-title">Move or rename this {noun}</div>
+          <label>Destination scope
+            <select className="pages-panel__modal-input"
+                    data-test-id="pages-move-scope"
+                    value={destination}
+                    disabled={moving || !scopes}
+                    onChange={(event) => setDestination(event.target.value)}>
+              {scopes?.scopes.map((scope) => <option key={scope.id}
+                                                     value={scope.id}>{scope.title}</option>)}
+            </select>
+          </label>
+          <label>Name
+            <input className="pages-panel__modal-input"
+                   data-test-id="pages-move-name"
+                   value={newName}
+                   disabled={moving}
+                   onChange={(event) => setNewName(event.target.value)} />
+          </label>
+          {problem || error || !path ? <p role="alert">{problem ?? error ?? 'This host does not offer scope definitions.'}</p> : null}
+          <div className="pages-panel__delete-buttons">
+            <button type="button"
+                    disabled={moving}
+                    onClick={onCancel}>Cancel</button>
+            <button type="button"
+                    data-test-id="pages-move-confirm"
+                    disabled={moving || !valid}
+                    onClick={() => onConfirm(destination, newName)}>{moving ? 'Moving…' : 'Move'}</button>
+          </div>
+        </div>
+      </div>
+    </div>, host.body,
+  );
+}
+
 interface IRouteItemProps {
   readonly busyPanel: IPanelBusy;
   readonly route: IRouteVm;
@@ -651,11 +725,12 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
   const loadForFork = useServerAction({ token: loadPageDraftToken, start: EServerActionStart.START_MANUAL });
   const fork = useServerAction({ token: forkPageDraftToken, start: EServerActionStart.START_MANUAL });
   const remove = useServerAction({ token: deletePageToken, start: EServerActionStart.START_MANUAL });
+  const move = useServerAction({ token: movePageToken, start: EServerActionStart.START_MANUAL });
   const busy = createDraft.isLoading() || publish.isLoading() || discard.isLoading() || fork.isLoading()
-    || remove.isLoading();
+    || remove.isLoading() || move.isLoading();
   // the panel freezes while any of this row's actions runs, and until the listing it changed
   // is back: which actions were in flight is remembered so their outcome decides the wait
-  const actions = [createDraft, publish, discard, fork, remove];
+  const actions = [createDraft, publish, discard, fork, remove, move];
   const inFlight = useRef(new Set<number>());
   useEffect(() => {
     const wasBusy = inFlight.current.size > 0;
@@ -680,6 +755,7 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
   const [deleteArmed, setDeleteArmed] = useState<string | null>(null);
   /** the whole page is deleted through a confirmation dialog that shows what goes */
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [moving, setMoving] = useState(false);
   /** the draft being published — the dialog asks the publication's name first */
   const [publishingDraft, setPublishingDraft] = useState<IPageDraftListItem | null>(null);
   /** duplicating a draft loads its doc first — this remembers which duplicate is in flight */
@@ -690,8 +766,8 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
   // a fresh draft duplicated from a REVISION is the start of editing — it opens where a draft opens
   useEffect(() => {
     if (createDraft.isSuccess() && createDraft.serverData.ok) {
-      const { draftId, page } = createDraft.serverData;
-      opener.openWithDoc(entity.name, draftId, page);
+      const { draftId } = createDraft.serverData;
+      opener.openDraft(entity.name, draftId);
     }
   }, [createDraft]);
   // a duplicate of a DRAFT just appears as a row: the fork lands, the listing refetches itself
@@ -700,7 +776,7 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
       const { draft } = loadForFork.serverData;
       if (draft.id === forkingRef.current) {
         forkingRef.current = null;
-        fork.start!({ name: entity.name, page: draft.doc, kind });
+        fork.start!({ name: entity.name, target: entity.target, page: draft.doc, kind });
       }
     }
   }, [loadForFork]);
@@ -714,6 +790,13 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
       notices?.show('delete', `Deleted the ${noun} ${pattern} with every revision and draft`);
     }
   }, [remove]);
+  useEffect(() => {
+    if (move.isSuccess() && move.serverData.ok) {
+      setMoving(false);
+      opener.closeDocsOf(entity.name);
+      notices?.show('move', `Moved the ${noun} ${pattern}`);
+    }
+  }, [move]);
   // a discarded draft is gone; a published one became a revision — the canvases holding it let go
   useEffect(() => {
     if (!retiringRef.current || !discard.isSuccess() || !discard.serverData.ok) return;
@@ -900,7 +983,7 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
                            tooltip={`New draft from r${live}, the live revision — it opens in the editor`}
                            disabled={busy}
                            icon={NewDraftIcon}
-                           onClick={() => createDraft.start!({ name: entity.name, fromRev: live, kind })}>
+                           onClick={() => createDraft.start!({ name: entity.name, target: entity.target, fromRev: live, kind })}>
                 New draft
               </RouteButton>
             ) : null}
@@ -916,6 +999,17 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
               </RouteButton>
             )}
           </span>
+        ) : null}
+        {!locked ? (
+          <button type="button"
+                  className="pages-panel__versions"
+                  data-test-id="pages-route-move"
+                  aria-label={`Move or rename this ${noun}`}
+                  disabled={busy}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setMoving(true);
+                  }}>Move</button>
         ) : null}
         {tree ? null : (
           <button type="button"
@@ -970,7 +1064,7 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
                                tooltip={`Clone r${rev} into a new draft — it opens in a canvas for editing`}
                                disabled={busy}
                                icon={NewDraftIcon}
-                               onClick={() => createDraft.start!({ name: entity.name, fromRev: rev, kind })}>
+                               onClick={() => createDraft.start!({ name: entity.name, target: entity.target, fromRev: rev, kind })}>
                     Clone
                   </RouteButton>
                 )}
@@ -989,7 +1083,7 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
                               label={`New draft from r${rev}`}
                               tooltip={`New draft from r${rev} — it opens in a canvas for editing`}
                               disabled={busy}
-                              onClick={() => createDraft.start!({ name: entity.name, fromRev: rev, kind })}>
+                              onClick={() => createDraft.start!({ name: entity.name, target: entity.target, fromRev: rev, kind })}>
                     {NewDraftIcon}
                   </ActionIcon>
                 )}
@@ -1073,7 +1167,7 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
                               if (deleteArmed === draft.id) {
                                 setDeleteArmed(null);
                                 retiringRef.current = draft.id;
-                                discard.start!({ name: entity.name, draftId: draft.id, kind });
+                                discard.start!({ name: entity.name, target: entity.target, draftId: draft.id, kind });
                               } else {
                                 setDeleteArmed(draft.id);
                               }
@@ -1119,6 +1213,16 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
           )}
         </div>
       ) : null}
+      {moving && itemEl ? (
+        <MoveResourceModal host={itemEl.ownerDocument}
+                           noun={noun}
+                           name={entity.name}
+                           scopeId={entity.meta.scopeId}
+                           moving={move.isLoading()}
+                           error={move.isError() ? move.serverError.code : move.isSuccess() && !move.serverData.ok ? move.serverData.code : null}
+                           onCancel={() => setMoving(false)}
+                           onConfirm={(scopeId, newName) => move.start!({ name: entity.name, target: entity.target, kind, scopeId, newName })} />
+      ) : null}
       {publishingDraft && itemEl ? (
         <PublishModal host={itemEl.ownerDocument}
                       noun={noun}
@@ -1134,7 +1238,7 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
                       onCancel={() => setPublishingDraft(null)}
                       onConfirm={(title) => {
                         retiringRef.current = publishingDraft.id;
-                        publish.start!({ name: entity.name, draftId: publishingDraft.id, kind, title });
+                        publish.start!({ name: entity.name, target: entity.target, draftId: publishingDraft.id, kind, title });
                       }} />
       ) : null}
       {confirmingDelete && itemEl ? (
@@ -1143,7 +1247,7 @@ function RouteItem({ busyPanel, route, text, lit, tree, depth, expanded, highlig
                          deleting={remove.isLoading()}
                          error={removeError}
                          onCancel={() => setConfirmingDelete(false)}
-                         onConfirm={() => remove.start!({ name: entity.name, kind })} />
+                         onConfirm={() => remove.start!({ name: entity.name, target: entity.target, kind })} />
       ) : null}
     </li>
   );

@@ -6,8 +6,8 @@
  * command. The bridge forwards each message to `<api>/mcp` with the token
  * {@link login|mosetta login} keeps, read on every request — no token is copied into the
  * assistant's settings, and signing in again needs no change there. The installation is
- * `mosetta.org` unless `--cabinet` or a `publish.<target>` of `mosetta.json` names another; its
- * API is `api.<that host>` unless `--api` says otherwise. Standard output carries JSON-RPC alone;
+ * `platform.mosetta.org` unless `--cabinet` or a `publish.<target>` of `mosetta.json` names another; its
+ * Known stage/production APIs have explicit defaults; custom installations use `--api`. Standard output carries JSON-RPC alone;
  * everything else goes to standard error.
  */
 
@@ -21,7 +21,7 @@
  *
  * The assistant then has the installation's tools — your sites, pages, drafts, blocks and code —
  * as the person you signed in as. Another installation: `claude mcp add mosetta-stage -- mosetta
- * mcp --cabinet https://mosetta.dev`.
+ * mcp --cabinet https://platform.mosetta.dev`.
  */
 
 import readline from 'node:readline';
@@ -52,7 +52,7 @@ export function answersOf(text) {
  * there is no token.
  * @param {{
  *   api: string,
- *   token: () => string | null,
+ *   token: () => string | null | Promise<string | null>,
  *   signIn: string,
  *   input?: NodeJS.ReadableStream,
  *   output?: { write(text: string): unknown },
@@ -70,7 +70,7 @@ export async function bridgeMcp({ api, token, signIn, input = process.stdin, out
     else log(`mcp: ${words}`);
   };
   const forward = async (message) => {
-    const bearer = token();
+    const bearer = await token();
     if (!bearer) return fail(message, `not signed in — run: ${signIn}`);
     if (message.method === 'initialize' && typeof message.params?.protocolVersion === 'string') protocol = message.params.protocolVersion;
     const headers = { authorization: `Bearer ${bearer}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
@@ -78,7 +78,7 @@ export async function bridgeMcp({ api, token, signIn, input = process.stdin, out
     if (session) headers['mcp-session-id'] = session;
     let res;
     try {
-      res = await fetchImpl(`${api}/mcp`, { method: 'POST', headers, body: JSON.stringify(message) });
+      res = await fetchImpl(`${api}/mcp`, { method: 'POST', redirect: 'manual', headers, body: JSON.stringify(message) });
     } catch (e) {
       return fail(message, `${api} could not be reached: ${e.message}`);
     }
@@ -110,8 +110,10 @@ export async function bridgeMcp({ api, token, signIn, input = process.stdin, out
   await chain;
 }
 
-/** the API of an installation by its cabinet's origin: mosetta.org → api.mosetta.org */
+/** Known installation defaults only; custom installations name an API explicitly. */
 export const apiOfCabinet = (cabinet) => {
-  const url = new URL(cabinet);
-  return `${url.protocol}//api.${url.host}`;
+  const origin = new URL(cabinet).origin;
+  const known = { 'https://platform.mosetta.org': 'https://api.mosetta.org', 'https://platform.mosetta.dev': 'https://api.mosetta.dev' };
+  if (!known[origin]) throw new Error('mcp: name the API explicitly with --api; it is never guessed from a cabinet host');
+  return known[origin];
 };

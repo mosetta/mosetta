@@ -9,6 +9,8 @@ import { StoreConnectors, parseStoreConnectors } from '@mosetta/stores';
 import type { IStoreConnector, ConnectorHandle, StoreOp } from '@mosetta/stores';
 import { metaPath } from './paths';
 import type { ContentKind } from './model';
+import { requireResourceTarget, RESOURCE_TARGET_HEADER } from './managed';
+import type { IManagedContentRead, IManagedContentObject } from './managed';
 
 export interface IContentTransport {
   /** read a JSON document; null when it does not exist */
@@ -69,6 +71,29 @@ export class DevContentTransport implements IContentTransport {
     if (res.status === 404) return null;
     if (!res.ok) throw new ContentTransportError(res.status, `content read ${path} failed: ${res.status} ${await res.text()}`);
     return res.json();
+  }
+
+  async readManaged(path: string): Promise<IManagedContentRead | null> {
+    const response = await (await this.handle('get')).get(path);
+    if (response.status === 404) {
+      await response.body?.cancel(); return null;
+    }
+    if (!response.ok) {
+      await response.body?.cancel(); throw new ContentTransportError(response.status, 'Managed content read refused');
+    }
+    const document: unknown = await response.json();
+    let target: unknown;
+    try {
+      target = JSON.parse(response.headers.get(RESOURCE_TARGET_HEADER) ?? 'null') as unknown;
+    } catch {
+      throw new ContentTransportError(503, 'Invalid managed resource target');
+    }
+    return { document, target: requireResourceTarget(target) };
+  }
+
+  async listManaged(prefix: string): Promise<readonly IManagedContentObject[]> {
+    const objects = await (await this.handle('list')).list(prefix);
+    return objects.map((one) => ({ ...one, target: requireResourceTarget((one as IManagedContentObject).target) }));
   }
 
   async write(path: string, json: unknown): Promise<void> {

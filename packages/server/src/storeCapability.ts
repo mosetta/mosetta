@@ -9,6 +9,8 @@
 // granted mode — stay on the host's side; the isolate sees five methods, no more.
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { createStoreCapability, storeGrantFor } from './storeGrant';
+import type { IPreviewReadView } from './previewGrant';
+import type { IManagedStoreReadPort } from './storeBoundary';
 import type { IHostStoreGrant } from './storeGrant';
 import type { IListedObject, IPutMeta, IStoreCapability } from '@mosetta/stores';
 import type { TRequestStoreGrant } from './factory/shared';
@@ -62,7 +64,11 @@ export interface IHostContext {
  * fields, which neither JSON nor structured clone carry — a real Worker Loader would pass the
  * isolate an empty object, a loud failure at the first call, not a silent key.
  */
-export function grantThrough(ctx: IHostContext | undefined): TRequestStoreGrant | undefined {
+export function grantThrough(ctx: IHostContext | undefined, managedRead?: IManagedStoreReadPort, previewRead?: IPreviewReadView): TRequestStoreGrant | undefined {
   const entrypoint = ctx?.exports?.StoreCapability as ((options: { props: IHostStoreGrant }) => unknown) | undefined;
-  return typeof entrypoint === 'function' ? (grant, request, view) => entrypoint({ props: storeGrantFor(grant, request, view) }) : undefined;
+  return typeof entrypoint === 'function' ? Object.assign((grant: Parameters<TRequestStoreGrant>[0], request: Request, view: Parameters<TRequestStoreGrant>[2], assets?: Parameters<TRequestStoreGrant>[3]) => entrypoint({ props: storeGrantFor(grant, request, view, assets, managedRead, previewRead) }), { viewKey: previewRead?.isolationKey ?? null }) : undefined;
 }
+
+export type { IManagedStoreReadPort, IMaterializedStoreAsset } from './storeBoundary';
+
+export type { IPreviewResourceGrant, IPreviewReadView } from './previewGrant';

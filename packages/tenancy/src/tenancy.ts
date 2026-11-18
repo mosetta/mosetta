@@ -39,16 +39,12 @@ export { SqlRegistry } from './sql';
 export type { ISqlDatabase, ISqlStatement } from './sql';
 export { CachedRegistry } from './cached';
 export type { ICacheOptions } from './cached';
-export type { IAccessRegistry, IAccessToken, ICreateSignInInput, ICreateTokenInput, ISignInRequest, TSignInTake } from './access';
-export { MemoryAccess } from './memoryAccess';
-export { SqlAccess } from './sqlAccess';
 export { MemoryGithubInstallations, SqlGithubInstallations } from './github';
 export type { IGithubInstallation, IGithubInstallations } from './github';
 export { resourceIdOf } from './resources';
 export type { IProjectResource, TResourceLink } from './resources';
 export { REGISTRY_MIGRATIONS } from './migrations';
 export type { IMigration } from './migrations';
-export { issueToken, labelOf, MAX_TOKEN_DAYS, newSecret, newUserCode, sha256Hex, TOKEN_DAYS, TOKEN_PREFIX, USER_CODE_RE } from './tokens';
 
 export { ProjectRoleChanges } from './roleChanges';
 export type { IProjectRoleState, IRoleActor, IRoleMembership, IRoleInvitation, TRoleChange, TRoleChangeResult, TRoleUse } from './roleChanges';
@@ -62,3 +58,76 @@ export { SqlIdentityAuthorizationRequests } from './identity/sqlAuthorizationReq
 export { SqlIdentityOAuthClients } from './identity/sqlClients';
 export { SqlIdentityBootstrap } from './identity/sqlBootstrap';
 export type { IIdentityBootstrapReference, IIdentityBootstrapMapping } from './identity/sqlBootstrap';
+
+export { ResourceReservationAuthority } from './resources/authority';
+export { SqlResourceOwnership } from './resources/sqlOwnership';
+export { SqlResourceReservations } from './resources/sqlReservations';
+export type { IResourceOwnership, IResourceSeed, IResourceMutationIntent, IResourceAuthorityChallenge, IResourceAuthorityCheck, TReadFreshResourceAuthority, IResourceMutation, TResourceOperation, TResourceReserveResult } from './resources/model';
+
+export { SqlProjectResourceCatalogues } from './resources/sqlCatalogue';
+export type { IResourceCatalogueSource, IMaterializedResourceCatalogue } from './resources/sqlCatalogue';
+export { SqlResourceExecution } from './resources/sqlExecution';
+
+export { SqlIdentityDevices } from './identity/sqlDevices';
+
+export { SqlResourceInitializations } from './resources/sqlInitializations';
+export type { IResourceContentPlanSeal } from './resources/model';
+export { SqlProjectDeletion, PROJECT_DELETION_SCHEMA_SQL } from './sqlProjectDeletion';
+export type { IProjectDeletion } from './sqlProjectDeletion';
+
+export { SqlRootSourcePolicies, rootSourcePinId, ROOT_SOURCE_POLICY_GUARD, rootSourceGuardValues } from './identity/sqlSourcePolicies';
+export type { IRootSourcePin, IRootSourcePolicySeal, ISealedRootSourcePin, TRootSourceSlot } from './identity/sqlSourcePolicies';
+export { SqlPersonalMemory } from './identity/sqlPersonalMemory';
+export type { IPersonalSqlActor, IPersonalSqlOperation } from './identity/sqlPersonalMemory';
+
+export { SqlPersonalTaskSeeds } from './identity/sqlPersonalTasks';
+export type { IPersonalTaskSeedActor } from './identity/sqlPersonalTasks';
+
+export { SqlIdentityAccount } from './identity/sqlAccount';
+export { SqlIdentityActivity } from './identity/sqlActivity';
+
+export { InvitationAuthority } from './invitations/authority';
+export { SqlProjectInvitations } from './invitations/sqlInvitations';
+export type { IInvitationAccept, IInvitationAuthorityCheck, IInvitationChallenge, IInvitationList, IInvitationShown, IInvitationView, TInvitationCommand } from './invitations/model';
+
+export type { IResourceSourcePolicy } from './resources/model';
+
+export * from './resources/sqlProjectMemory';
+
+export { SqlProjectCreations } from './projects/sqlProjectCreations';
+export { SqlProjectTemplateSources } from './projects/sqlTemplateSources';
+export type { IProjectTemplateEntry, IProjectCreationResource, IProjectTemplateSource, IProjectCreationIntent, IProjectCreationReceipt, TProjectCreationAllocation } from './projects/model';
+
+export { SqlPlatformIdentity } from './identity/sqlPlatformIdentity';
+export { SqlPlatformGithub } from './identity/sqlPlatformGithub';
+
+export { SqlMediaUploads } from './resources/sqlMediaUploads';
+export type { IMediaTicketRecord } from './resources/sqlMediaUploads';
+export { SqlMediaResources } from './resources/sqlMediaResources';
+export type { IMediaSavedRecord } from './resources/mediaResourceModel';
+
+export { SqlResourceReadGuard } from './resources/sqlReadGuard';
+
+export { SqlProjectIo } from './projectIo/sqlProjectIo';
+export type { IProjectIoCheck, IProjectIoTarget, IProjectIoOperation, IProjectIoLease, IProjectIoStep, TProjectIoPermission, TReadProjectIo } from './projectIo/model';
+
+
+export { SqlProjectCataloguePublish } from './projectIo/sqlCataloguePublish';
+
+export { ensureProjectPalette } from './projectIo/sqlEnsurePalette';
+
+export { RESOURCE_SQL_NOW as PROJECT_IO_SQL_NOW } from './resources/reserveSql';
+
+export { PROJECT_IO_PENDING_GUARD } from './projectIo/guardSql';
+
+export { SqlProjectRetirements, PROJECT_RETIREMENT_IDLE_GUARD } from './projects/sqlProjectRetirements';
+
+export type { IProjectRetirementReceipt, IProjectRetirementRecord, IProjectRetirementIntent, TProjectRetirementResult } from './projects/retirementModel';
+
+export { SqlServiceTechnical, SERVICE_TECHNICAL_PENDING_GUARD } from './projectIo/sqlServiceTechnical';
+export type { IServiceTechnicalAttempt, IServiceTechnicalProject } from './projectIo/sqlServiceTechnical';
+export { SqlPreviewReads } from './resources/sqlPreviewReads';
+export type { IPrimaryPreviewTarget } from './resources/sqlPreviewReads';
+
+export { SqlMediaStorageBindings, mediaStorageFingerprint, MEDIA_BINDING_COLUMNS, mediaBindingValues } from './resources/sqlMediaStorageBindings';
+export type { IManagedMediaProfile, IProjectMediaStorageBinding } from './resources/sqlMediaStorageBindings';

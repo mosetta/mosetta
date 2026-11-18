@@ -20,18 +20,27 @@
   ],
   // the platform's shared Worker, which serves the landing behind the front door like any site
   "services": [
-    { "binding": "PLATFORM", "service": "mosetta-platform" }
+    { "binding": "PLATFORM", "service": "mosetta-platform" },
+    { "binding": "IDENTITY_AUTHORITY", "service": "mosetta-auth", "entrypoint": "IdentityAuthority" },
+    { "binding": "CONTENT_AUTHORITY", "service": "mosetta-platform", "entrypoint": "ContentAuthority" },
+    { "binding": "PROJECT_MEMORY_AUTHORITY", "service": "mosetta-platform", "entrypoint": "ProjectMemoryAuthorityPort" },
+    { "binding": "PERSONAL_MEMORY_AUTHORITY", "service": "mosetta-platform", "entrypoint": "RootPersonalAuthority" },
+    { "binding": "RESOURCE_READ_AUTHORITY", "service": "mosetta-platform", "entrypoint": "ResourceReadAuthority" },
+    { "binding": "PREVIEW_AUTHORITY", "service": "mosetta-platform", "entrypoint": "PreviewAuthority" },
+    { "binding": "PLATFORM_CONTROL_AUTHORITY", "service": "mosetta-platform", "entrypoint": "RootPlatformAuthority" },
+    { "binding": "MEDIA_AUTHORITY", "service": "mosetta-platform", "entrypoint": "MediaBinding" }
   ],
   // the projects' databases (ADR-0087) — the platform Worker's class; the registry is read from the
-  // cabinet project's one when REGISTRY_FROM says `database` (registryDatabase.ts)
+  // cabinet project's one when the explicit REGISTRY_OBJECT binding selects it (registryDatabase.ts)
   "durable_objects": {
     "bindings": [
-      { "name": "PROJECT_DATABASE", "class_name": "ProjectDatabase", "script_name": "mosetta-platform" }
+      { "name": "REGISTRY_OBJECT", "class_name": "ProjectDatabase", "script_name": "mosetta-platform" },
+      { "name": "PROJECT_INTERNAL_DATABASE", "class_name": "ProjectInternalDatabase", "script_name": "mosetta-platform" },
+      { "name": "PROJECT_DATABASE", "class_name": "ProjectAppDatabase", "script_name": "mosetta-platform" }
     ]
   },
-  // the platform's project registry (@mosetta/tenancy): people, projects, memberships. The
-  // schema is the package's plain SQL migrations — `wrangler d1 migrations apply mosetta-platform
-  // --remote` from here applies the new ones
+  // Retained D1 is a copy. REGISTRY_OBJECT + REGISTRY_OBJECT_NAME select the primary registry.
+  // D1 migrations do not migrate that primary; use the explicit approved operator cutover plan.
   "d1_databases": [
     {
       "binding": "PLATFORM_DB",
@@ -47,9 +56,13 @@
   ],
   "vars": {
     "PUBLIC_ORIGIN": "https://platform.mosetta.org",
-    // the registry is the cabinet project's own database (ADR-0087, registryDatabase.ts)
-    "REGISTRY_FROM": "database",
+    "IDENTITY_ISSUER": "https://auth.mosetta.org",
+    "IDENTITY_AUDIENCE": "mosetta:prod",
+    "AUTHORIZATION_TTL_MS": "10000",
+    // the retained primary object name is explicit and independent of the current cabinet project
+    "REGISTRY_OBJECT_NAME": "bd52403a-7e1f-4c19-aa6e-2f4f36a2537c",
     "CABINET_PROJECT": "bd52403a-7e1f-4c19-aa6e-2f4f36a2537c",
+    "PROJECT_ID": "bd52403a-7e1f-4c19-aa6e-2f4f36a2537c",
     // the front door: the apex shows the landing site
     "FRONT_HOST": "mosetta.org",
     "LANDING_SITE": "landing.mosetta.app",
@@ -89,14 +102,24 @@
         { "pattern": "platform.mosetta.dev/*", "zone_name": "mosetta.dev" }
       ],
       "services": [
-        { "binding": "PLATFORM", "service": "mosetta-platform-stage" }
+        { "binding": "PLATFORM", "service": "mosetta-platform-stage" },
+        { "binding": "IDENTITY_AUTHORITY", "service": "mosetta-auth-stage", "entrypoint": "IdentityAuthority" },
+        { "binding": "CONTENT_AUTHORITY", "service": "mosetta-platform-stage", "entrypoint": "ContentAuthority" },
+        { "binding": "PROJECT_MEMORY_AUTHORITY", "service": "mosetta-platform-stage", "entrypoint": "ProjectMemoryAuthorityPort" },
+        { "binding": "PERSONAL_MEMORY_AUTHORITY", "service": "mosetta-platform-stage", "entrypoint": "RootPersonalAuthority" },
+        { "binding": "RESOURCE_READ_AUTHORITY", "service": "mosetta-platform-stage", "entrypoint": "ResourceReadAuthority" },
+        { "binding": "PREVIEW_AUTHORITY", "service": "mosetta-platform-stage", "entrypoint": "PreviewAuthority" },
+        { "binding": "PLATFORM_CONTROL_AUTHORITY", "service": "mosetta-platform-stage", "entrypoint": "RootPlatformAuthority" },
+        { "binding": "MEDIA_AUTHORITY", "service": "mosetta-platform-stage", "entrypoint": "MediaBinding" }
       ],
       "worker_loaders": [
         { "binding": "LOADER" }
       ],
       "durable_objects": {
         "bindings": [
-          { "name": "PROJECT_DATABASE", "class_name": "ProjectDatabase", "script_name": "mosetta-platform-stage" }
+          { "name": "REGISTRY_OBJECT", "class_name": "ProjectDatabase", "script_name": "mosetta-platform-stage" },
+      { "name": "PROJECT_INTERNAL_DATABASE", "class_name": "ProjectInternalDatabase", "script_name": "mosetta-platform-stage" },
+      { "name": "PROJECT_DATABASE", "class_name": "ProjectAppDatabase", "script_name": "mosetta-platform-stage" }
         ]
       },
       "d1_databases": [
@@ -112,9 +135,13 @@
       ],
       "vars": {
         "PUBLIC_ORIGIN": "https://platform.mosetta.dev",
-        // the registry is the cabinet project's own database (ADR-0087, registryDatabase.ts)
-        "REGISTRY_FROM": "database",
+        "IDENTITY_ISSUER": "https://auth.mosetta.dev",
+        "IDENTITY_AUDIENCE": "mosetta:stage",
+        "AUTHORIZATION_TTL_MS": "10000",
+        // the retained primary object name is explicit and independent of the current cabinet project
+        "REGISTRY_OBJECT_NAME": "e049e0f9-7736-47b3-9b77-cc4466829a7b",
         "CABINET_PROJECT": "e049e0f9-7736-47b3-9b77-cc4466829a7b",
+        "PROJECT_ID": "e049e0f9-7736-47b3-9b77-cc4466829a7b",
         "FRONT_HOST": "mosetta.dev",
         "LANDING_SITE": "landing.mosetta.dev",
         // the cabinet's pages: the platform's own site (its endpoints stay this Worker's)

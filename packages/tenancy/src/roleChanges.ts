@@ -167,6 +167,15 @@ export class ProjectRoleChanges {
     return this.finish(this.state.roles.filter((role) => role.id !== roleId), this.state.members);
   }
 
+  /** The same wildcard-preserving whole-role test is used for membership and durable invitations. */
+  canAssign(actor: IRoleActor, roleIds: readonly string[]): boolean {
+    const ids = new Set(roleIds);
+    if (!ids.size || ids.size !== roleIds.length || [...ids].some((id) => !this.state.roles.some((role) => role.id === id))) return false;
+    const included = new Set([...ids].flatMap((id) => [...this.includedIds(id, this.state.roles)]));
+    return !this.before.issues().some((issue) => included.has(issue.roleId))
+      && this.permitted(this.may(actor), 'roles.assign', this.requirements(ids, this.state.roles));
+  }
+
   private membership(change: Exclude<TRoleChange, { do: 'define' | 'delete' }>, may: readonly IProjectAllowance[]): TRoleChangeResult {
     const held = this.state.members.filter((member) => member.userId === change.userId);
     const ids = new Set(change.do === 'remove-member' ? held.map((member) => member.roleId) : [change.roleId]);

@@ -1,3 +1,4 @@
+import { FactoryContentStores } from './factory/contentStores';
 import type { TRequestExecution } from './factory/requestExecution';
 export type { TRequestExecution, IRequestExecution, IExecutionTarget } from './factory/requestExecution';
 // THE FACTORY GATE (ADR-0053, ADR-0071): decides where a request goes — an action line, a preview
@@ -176,7 +177,8 @@ export class FactoryGate {
   async fetch(request: Request, _env?: IRenderEnv, grant?: TRequestStoreGrant, waitUntil?: (work: Promise<unknown>) => void, secrets?: TSecretsGrant, actionGrants?: readonly IStoreConnector[], outbound?: unknown, database?: TDatabaseGrant, execution?: TRequestExecution): Promise<Response> {
     const timing = new ServerTiming();
     const grants: IGrants = {
-      store: grant ?? ((g, asked, view) => createStoreCapability(storeGrantFor(g, asked, view), this.fetchImpl)),
+      viewKey: grant?.viewKey ?? null,
+      store: grant ?? ((g, asked, view, assets) => createStoreCapability(storeGrantFor(g, asked, view, assets), this.fetchImpl)),
       secrets: secrets ?? null,
       database: database ?? null,
       actions: actionGrants ?? this.actionGrants,
@@ -209,7 +211,7 @@ export class FactoryGate {
   private async serve(request: Request, grants: IGrants, timing: ServerTiming, waitUntil: (work: Promise<unknown>) => void, execution?: TRequestExecution): Promise<Response> {
     // socket readiness — answered by the runner itself (the code may not even be fetchable yet)
     if (new URL(request.url).pathname === '/__mosetta_ping__') return new Response(null, { status: 204 });
-    const site = await this.siteAsked(request, timing);
+    const site = await this.siteAsked(request, timing, grants);
     if (site instanceof Response) return site;
     // the site's own icon — its content says which (siteIcon.ts): its pages wear it in place of the
     // host's default, and the site answers for it at /favicon.ico
@@ -227,18 +229,30 @@ export class FactoryGate {
     const line = await this.lineFor(asked, site, grants, timing);
     if (line instanceof Response) return line;
     if (execution && line.iso.cacheId.startsWith('sa:')) {
-      const source = line.iso.modules[ISOLATE_ENTRY_MODULE];
-      if (!source) return text(502, 'mosetta factory gate: action source is missing');
-      const context = await execution(asked, { moduleId: line.iso.cacheId.slice(3), source,
+      const routedSource = line.iso.modules[ISOLATE_ENTRY_MODULE];
+      if (!routedSource) return text(502, 'mosetta factory gate: action source is missing');
+      // Admission and materialization use the same immutable router-owned monolith reference.
+      const source = Object.freeze({ ...routedSource });
+      const checkedLine = { ...line, iso: { ...line.iso, modules: { ...line.iso.modules, [ISOLATE_ENTRY_MODULE]: source } } };
+      const context = await execution(asked, { moduleId: line.iso.cacheId.slice(3), source, sourceUrl: site.resolver.locate(source)?.url ?? null,
         endpoint: parseEndpoint(line.endpointWord) });
       if (context instanceof Response) return context;
-      return this.answer(context.request, site, line, {
+      const answer = await this.answer(context.request, site, checkedLine, {
         ...grants,
         store: context.store ?? grants.store,
         secrets: context.secrets === undefined ? grants.secrets : context.secrets,
         database: context.database === undefined ? grants.database : context.database,
         callerOutbound: context.callerOutbound ?? null,
+        personal: context.personal ?? null,
+        platform: context.platform ?? null,
+        code: context.code ?? null,
       }, timing, waitUntil);
+      if (context.personal || context.platform || context.code || context.store || grants.viewKey) {
+        const headers = new Headers(answer.headers);
+        headers.set('cache-control', 'private, no-store');
+        return new Response(answer.body, { status: answer.status, statusText: answer.statusText, headers });
+      }
+      return answer;
     }
     return this.answer(asked, site, line, grants, timing, waitUntil);
   }
@@ -277,7 +291,7 @@ export class FactoryGate {
    * exactly the buckets in its own registry (and holds their keys itself); an unregistered origin is
    * simply not served.
    */
-  private async siteAsked(request: Request, timing: ServerTiming): Promise<ISiteAsked | Response> {
+  private async siteAsked(request: Request, timing: ServerTiming, grants: IGrants): Promise<ISiteAsked | Response> {
     const origin = request.headers.get(PROVIDER_HEADER) ?? this.defaultOrigin;
     if (!origin) return text(502, 'mosetta factory gate: no provider (header or DEFAULT_PROVIDER_ORIGIN)');
     if (!this.registry.has(withSlash(origin))) {
@@ -295,11 +309,11 @@ export class FactoryGate {
     // — and a page DRAFT's own: the blocks its author took from drafts, shown in its previews (the
     // tab's rules win over the page's for a block both name)
     const tab = parsePreviewOverride(request.headers.get(PREVIEW_OVERRIDE_HEADER));
-    const page = await this.knowledge.pageDraftOverridesOf(request, new StoreConnectors(registry, this.fetchImpl));
+    const page = await this.knowledge.pageDraftOverridesOf(request, new FactoryContentStores(registry, this.fetchImpl, grants.store, request));
     const override = page ? parsePreviewOverride([page, tab?.key].filter(Boolean).join(',')) : tab;
     const ownSources = tileHostsOf(registry);
     if (override) registry = [...registry, ...draftConnectorsOf(registry, override)];
-    const manager = new StoreConnectors(registry, this.fetchImpl);
+    const manager = new FactoryContentStores(registry, this.fetchImpl, grants.store, request);
     // the site's code sources (ADR-0070): the host first, then the rest — catalogs of every one
     const sources = tileHostsOf(registry);
     const resolver = new StoreResolver(manager, stores, this.fetchImpl, sources[0] ?? PRIMARY_TILE_HOST);

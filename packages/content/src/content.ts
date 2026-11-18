@@ -15,3 +15,21 @@ export * from './versions';
 export * from './names';
 export * from './roots';
 export * from './endpoints';
+
+export { ContentPublisher, PublishValidationError, collectNodeReferences, pageReferences, referenceIssues, endpointIssues } from './publisher';
+export type { IContentPublicationCatalog, TPublicationSettingsIssues, IContentPublishInput } from './publisher';
+export { CONTENT_MUTATIONS_TOKEN } from './mutations';
+export type { IContentMutationPort, IContentMutationTarget, TContentMutationResult } from './mutations';
+
+export * from './hostMutations';
+export * from './managed';
+export * from './pagePreset';
+export * from './commandError';
+export * from './managedSnapshot';
+
+export { HostContentReuse, CONTENT_REUSE_TOKEN, publishedPrefabProjection, requireContentReuseInput } from './reuse';
+export type { IContentPublishedPrefab, IContentReuseInput, IContentReuseResult, IContentReusePort } from './reuse';
+
+export * from './projectMemory';
+
+export { createProjectMemorySchemas } from './projectMemorySchemas';

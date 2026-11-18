@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeWorkerLoader } from './fakeWorkerLoader.mjs';
+import { factoryPreviewGrant } from './harness/factoryPreview.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const importCode = (code) => import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
@@ -57,7 +58,13 @@ describe('a look with draft blocks', () => {
   let server = null;
   let worker = null;
   let loader = null;
-  const call = (p, override, init = {}) => worker.fetch(new Request(`http://render:3000${p}`, { ...init, headers: { ...(override ? { [OVERRIDE]: override } : {}), ...(init.headers ?? {}) } }));
+  const previews = new Map();
+  const call = (p, override, init = {}) => {
+    const request = new Request(`http://render:3000${p}`, { ...init, headers: { ...(override ? { [OVERRIDE]: override } : {}), ...(init.headers ?? {}) } });
+    const selected = new URL(request.url).searchParams.get('previewToken')
+      ?? new URLSearchParams(request.headers.get('x-mosetta-block-origin') ?? '').get('preview');
+    return worker.fetch(request, undefined, previews.get(selected));
+  };
   const look = async (override) => (await call('/', override)).json();
 
   beforeAll(async () => {
@@ -111,6 +118,7 @@ describe('a look with draft blocks', () => {
       { name: 'acme', source: 'acme', store: 'private-code', intent: 'read', connector: { transport: 'web', url: `${origin}acme/private/` } },
     ];
     loader = fakeWorkerLoader();
+    for (const selected of ['home.withdraft', 'home.plaindraft']) previews.set(selected, await factoryPreviewGrant(selected));
     worker = new FactoryGate(loader, origin, undefined, registry);
   }, 120_000);
 

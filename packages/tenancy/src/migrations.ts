@@ -1,3 +1,5 @@
+import { MEDIA_RESOURCE_MIGRATION } from './resources/mediaResourceSchema';
+import { MEDIA_UPLOAD_MIGRATION } from './resources/mediaSchema';
 // THE REGISTRY'S SCHEMA as a module: the same statements as the plain SQL files in ../migrations/,
 // which wrangler applies to D1 — kept here too so a host can apply them to a project's own database
 // (ADR-0087: the registry as the cabinet project's database). A unit test keeps the two in step;
@@ -618,4 +620,730 @@ CREATE TABLE identity_bootstrap (
 );
 `,
   },
+  {
+    name: '0025_resource_reservations',
+    sql: `-- Internal primary authority only. App SQL must never reach these tables.
+CREATE TABLE resource_ownership (
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  resource_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  lookup_key TEXT NOT NULL,
+  incarnation TEXT NOT NULL,
+  scope_id TEXT,
+  access_version INTEGER NOT NULL CHECK (access_version > 0 AND access_version <= 9007199254740991),
+  state TEXT NOT NULL CHECK (state IN ('live', 'tombstone')),
+  active_operation_id TEXT REFERENCES resource_mutations (operation_id),
+  PRIMARY KEY (project_id, resource_id),
+  UNIQUE (project_id, incarnation),
+  FOREIGN KEY (project_id, scope_id) REFERENCES project_scopes (project_id, id),
+  CHECK ((state = 'live' AND scope_id IS NOT NULL) OR (state = 'tombstone' AND scope_id IS NULL AND active_operation_id IS NULL))
+);
+CREATE UNIQUE INDEX resource_active_lookup ON resource_ownership (project_id, kind, lookup_key) WHERE state = 'live';
+
+CREATE TABLE resource_mutations (
+  operation_id TEXT PRIMARY KEY,
+  nonce TEXT NOT NULL UNIQUE,
+  project_id TEXT NOT NULL,
+  resource_id TEXT NOT NULL,
+  incarnation TEXT NOT NULL,
+  access_version INTEGER NOT NULL CHECK (access_version > 0 AND access_version <= 9007199254740991),
+  operation TEXT NOT NULL CHECK (operation IN ('save', 'publish', 'delete', 'move', 'metadata')),
+  intent_json TEXT NOT NULL CHECK (json_valid(intent_json)),
+  authority_json TEXT NOT NULL CHECK (json_valid(authority_json)),
+  credential_key TEXT NOT NULL,
+  payload_digest TEXT NOT NULL,
+  recovery_payload TEXT,
+  staging_ref TEXT,
+  projection INTEGER NOT NULL CHECK (projection IN (0, 1)),
+  state TEXT NOT NULL CHECK (state IN ('reserved', 'uncertain', 'completed', 'cancelled')),
+  created_at_ms INTEGER NOT NULL,
+  result_json TEXT CHECK (result_json IS NULL OR json_valid(result_json)),
+  recovery_evidence TEXT,
+  FOREIGN KEY (project_id, resource_id) REFERENCES resource_ownership (project_id, resource_id),
+  CHECK ((recovery_payload IS NOT NULL) <> (staging_ref IS NOT NULL))
+);
+CREATE TABLE resource_projection_locks (
+  project_id TEXT PRIMARY KEY REFERENCES projects (id),
+  operation_id TEXT NOT NULL UNIQUE REFERENCES resource_mutations (operation_id)
+);
+CREATE TABLE resource_lookup_locks (
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  kind TEXT NOT NULL,
+  lookup_key TEXT NOT NULL,
+  operation_id TEXT NOT NULL UNIQUE REFERENCES resource_mutations (operation_id),
+  PRIMARY KEY (project_id, kind, lookup_key)
+);
+CREATE TRIGGER resource_create_lookup BEFORE INSERT ON resource_ownership
+WHEN NEW.state = 'live' AND EXISTS (SELECT 1 FROM resource_lookup_locks l
+  WHERE l.project_id = NEW.project_id AND l.kind = NEW.kind AND l.lookup_key = NEW.lookup_key)
+BEGIN
+  SELECT RAISE(ABORT, 'resource lookup is reserved');
+END;
+
+-- A transition may settle an intent but cannot rewrite what was authorized or its caller.
+CREATE TRIGGER resource_mutation_immutable BEFORE UPDATE OF
+  operation_id, nonce, project_id, resource_id, incarnation, access_version, operation,
+  intent_json, authority_json, credential_key, payload_digest, recovery_payload, staging_ref, projection, created_at_ms
+ON resource_mutations BEGIN
+  SELECT RAISE(ABORT, 'resource mutation intent is immutable');
+END;
+CREATE TRIGGER resource_identity_immutable BEFORE UPDATE OF project_id, resource_id, kind, incarnation ON resource_ownership BEGIN
+  SELECT RAISE(ABORT, 'resource identity is immutable');
+END;
+-- Lookup/scope changes require the exact completing move/delete intent while its lock is held.
+CREATE TRIGGER resource_ownership_transition BEFORE UPDATE OF lookup_key, scope_id, access_version, state ON resource_ownership
+WHEN (NEW.lookup_key IS NOT OLD.lookup_key OR NEW.scope_id IS NOT OLD.scope_id
+  OR NEW.access_version IS NOT OLD.access_version OR NEW.state IS NOT OLD.state) AND NOT EXISTS (
+  SELECT 1 FROM resource_mutations m WHERE m.operation_id = OLD.active_operation_id
+    AND m.project_id = OLD.project_id AND m.resource_id = OLD.resource_id AND m.incarnation = OLD.incarnation
+    AND m.access_version = OLD.access_version AND m.state = 'completed'
+    AND ((m.operation = 'move' AND NEW.state = 'live' AND NEW.access_version = OLD.access_version + 1
+      AND NEW.lookup_key = json_extract(m.intent_json, '$.move.lookupKey') AND NEW.scope_id = json_extract(m.intent_json, '$.move.scopeId'))
+      OR (m.operation = 'delete' AND NEW.state = 'tombstone' AND NEW.scope_id IS NULL
+        AND NEW.lookup_key = OLD.lookup_key AND NEW.access_version = OLD.access_version + 1))
+) BEGIN
+  SELECT RAISE(ABORT, 'resource ownership requires a completing mutation');
+END;
+`,
+  },
+  {
+    name: '0026_resource_authority',
+    sql: `-- Authoritative known operations. External catalogues are inputs, never a second SQL authority.
+CREATE TABLE project_resource_catalogues (
+  project_id TEXT PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+  source_key TEXT,
+  source_generation INTEGER NOT NULL DEFAULT 1 CHECK (source_generation > 0 AND source_generation < 9007199254740991),
+  revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0 AND revision < 9007199254740991),
+  operations_hash TEXT,
+  operations_json TEXT CHECK (operations_json IS NULL OR json_valid(operations_json)),
+  checked_at_ms INTEGER,
+  expires_at_ms INTEGER,
+  CHECK ((operations_hash IS NULL AND operations_json IS NULL AND checked_at_ms IS NULL AND expires_at_ms IS NULL)
+    OR (source_key IS NOT NULL AND operations_hash IS NOT NULL AND operations_json IS NOT NULL
+      AND checked_at_ms IS NOT NULL AND expires_at_ms > checked_at_ms))
+);
+INSERT INTO project_resource_catalogues (project_id) SELECT id FROM projects;
+CREATE TRIGGER resource_catalogue_project_insert AFTER INSERT ON projects BEGIN
+  INSERT INTO project_resource_catalogues (project_id) VALUES (NEW.id);
+END;
+CREATE TRIGGER resource_catalogue_project_update AFTER UPDATE ON projects
+WHEN OLD.subdomain IS NOT NEW.subdomain OR OLD.namespace IS NOT NEW.namespace OR OLD.status IS NOT NEW.status
+  OR OLD.mode IS NOT NEW.mode OR OLD.storage_bucket IS NOT NEW.storage_bucket OR OLD.storage_prefix IS NOT NEW.storage_prefix
+  OR OLD.public_origin IS NOT NEW.public_origin OR OLD.disabled_distributions IS NOT NEW.disabled_distributions
+BEGIN
+  UPDATE project_resource_catalogues SET source_generation = source_generation + 1,
+    operations_hash = NULL, operations_json = NULL, checked_at_ms = NULL, expires_at_ms = NULL
+  WHERE project_id = NEW.id OR project_id IN (SELECT a.project_id FROM palette_attachments a
+    JOIN tile_palettes p ON p.brand = a.brand WHERE p.project_id = NEW.id);
+END;
+CREATE TRIGGER resource_catalogue_attachment_insert AFTER INSERT ON palette_attachments BEGIN
+  UPDATE project_resource_catalogues SET source_generation = source_generation + 1,
+    operations_hash = NULL, operations_json = NULL, checked_at_ms = NULL, expires_at_ms = NULL WHERE project_id = NEW.project_id;
+END;
+CREATE TRIGGER resource_catalogue_attachment_delete AFTER DELETE ON palette_attachments BEGIN
+  UPDATE project_resource_catalogues SET source_generation = source_generation + 1,
+    operations_hash = NULL, operations_json = NULL, checked_at_ms = NULL, expires_at_ms = NULL WHERE project_id = OLD.project_id;
+END;
+CREATE TRIGGER resource_catalogue_attachment_update AFTER UPDATE ON palette_attachments BEGIN
+  UPDATE project_resource_catalogues SET source_generation = source_generation + 1,
+    operations_hash = NULL, operations_json = NULL, checked_at_ms = NULL, expires_at_ms = NULL WHERE project_id IN (OLD.project_id, NEW.project_id);
+END;
+CREATE TRIGGER resource_catalogue_palette_update AFTER UPDATE ON tile_palettes BEGIN
+  UPDATE project_resource_catalogues SET source_generation = source_generation + 1,
+    operations_hash = NULL, operations_json = NULL, checked_at_ms = NULL, expires_at_ms = NULL
+  WHERE project_id IN (SELECT project_id FROM palette_attachments WHERE brand IN (OLD.brand, NEW.brand));
+END;
+
+-- One executor wins. No API can reconstruct its runtime handle from this row or an op nonce.
+CREATE TABLE resource_execution (
+  operation_id TEXT PRIMARY KEY REFERENCES resource_mutations (operation_id),
+  claim_nonce TEXT NOT NULL UNIQUE,
+  state TEXT NOT NULL CHECK (state IN ('owned', 'finished', 'uncertain')),
+  step_count INTEGER NOT NULL DEFAULT 0 CHECK (step_count >= 0 AND step_count <= 128),
+  claimed_at_ms INTEGER NOT NULL
+);
+CREATE TABLE resource_execution_steps (
+  operation_id TEXT NOT NULL REFERENCES resource_execution (operation_id),
+  step_id TEXT NOT NULL,
+  step_nonce TEXT NOT NULL UNIQUE,
+  step_order INTEGER NOT NULL,
+  request_digest TEXT NOT NULL,
+  authority_json TEXT NOT NULL CHECK (json_valid(authority_json)),
+  state TEXT NOT NULL CHECK (state IN ('claimed', 'completed')),
+  claimed_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (operation_id, step_id),
+  UNIQUE (operation_id, step_order)
+);
+CREATE TRIGGER resource_execution_uncertain AFTER UPDATE OF state ON resource_mutations
+WHEN NEW.state = 'uncertain' BEGIN
+  UPDATE resource_execution SET state = 'uncertain' WHERE operation_id = NEW.operation_id;
+END;
+-- Once an executor could have started I/O, inspection/op nonce cannot finalize around it.
+CREATE TRIGGER resource_execution_completion_guard BEFORE UPDATE OF state ON resource_mutations
+WHEN OLD.state = 'reserved' AND NEW.state = 'completed'
+  AND EXISTS (SELECT 1 FROM resource_execution WHERE operation_id = OLD.operation_id AND state <> 'finished')
+BEGIN
+  SELECT RAISE(ABORT, 'resource execution is not finished');
+END;
+CREATE TRIGGER resource_execution_step_immutable BEFORE UPDATE OF operation_id, step_id, step_nonce, step_order, request_digest, authority_json, claimed_at_ms ON resource_execution_steps BEGIN
+  SELECT RAISE(ABORT, 'resource execution step is immutable');
+END;
+`,
+  },
+  { name: '0027_identity_devices', sql: `-- Root device authorization reuses program consent and S256 authorization-code exchange.
+CREATE TABLE identity_devices (
+  hash TEXT PRIMARY KEY,
+  user_hash TEXT NOT NULL UNIQUE,
+  state_hash TEXT NOT NULL UNIQUE,
+  client_id TEXT NOT NULL REFERENCES identity_oauth_clients(id),
+  challenge TEXT NOT NULL,
+  authorization_nonce TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  interval_seconds INTEGER NOT NULL,
+  next_poll_at INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('pending','approved','denied')),
+  code TEXT,
+  consumed_at INTEGER,
+  poll_result TEXT NOT NULL DEFAULT 'pending' CHECK(poll_result IN ('pending','approved','denied','slow_down'))
+);
+CREATE INDEX identity_devices_expiry ON identity_devices(expires_at);
+
+-- The host supplies a trusted client address; only its hash is kept here.
+CREATE TABLE identity_device_attempts (
+  key_hash TEXT PRIMARY KEY,
+  started_at INTEGER NOT NULL,
+  hits INTEGER NOT NULL
+);
+` },
+  {
+    name: '0028_content_plans',
+    sql: `-- 0027 belongs to the CLI slice. Content initialization and plans never erase old audit rows.
+CREATE TABLE resource_initializations (
+  project_id TEXT NOT NULL,
+  resource_id TEXT NOT NULL,
+  operation_id TEXT NOT NULL UNIQUE REFERENCES resource_mutations (operation_id),
+  state TEXT NOT NULL CHECK (state IN ('pending', 'committed', 'aborted')),
+  PRIMARY KEY (project_id, resource_id),
+  FOREIGN KEY (project_id, resource_id) REFERENCES resource_ownership (project_id, resource_id)
+);
+CREATE TABLE resource_content_plans (
+  operation_id TEXT PRIMARY KEY REFERENCES resource_mutations (operation_id),
+  claim_nonce TEXT NOT NULL REFERENCES resource_execution (claim_nonce),
+  command_digest TEXT NOT NULL,
+  plan_digest TEXT NOT NULL,
+  staging_ref TEXT NOT NULL,
+  stage_request_digest TEXT NOT NULL,
+  steps_json TEXT NOT NULL CHECK (json_valid(steps_json)),
+  created_at_ms INTEGER NOT NULL
+);
+CREATE TRIGGER resource_content_plan_immutable BEFORE UPDATE ON resource_content_plans BEGIN
+  SELECT RAISE(ABORT, 'content plan is immutable');
+END;
+DROP TRIGGER resource_ownership_transition;
+CREATE TRIGGER resource_ownership_transition BEFORE UPDATE OF lookup_key, scope_id, access_version, state ON resource_ownership
+WHEN (NEW.lookup_key IS NOT OLD.lookup_key OR NEW.scope_id IS NOT OLD.scope_id
+  OR NEW.access_version IS NOT OLD.access_version OR NEW.state IS NOT OLD.state) AND NOT EXISTS (
+  SELECT 1 FROM resource_mutations m WHERE m.operation_id = OLD.active_operation_id
+    AND m.project_id = OLD.project_id AND m.resource_id = OLD.resource_id AND m.incarnation = OLD.incarnation
+    AND m.access_version = OLD.access_version
+    AND ((m.state = 'completed' AND ((m.operation = 'move' AND NEW.state = 'live' AND NEW.access_version = OLD.access_version + 1
+      AND NEW.lookup_key = json_extract(m.intent_json, '$.move.lookupKey') AND NEW.scope_id = json_extract(m.intent_json, '$.move.scopeId'))
+      OR (m.operation = 'delete' AND NEW.state = 'tombstone' AND NEW.scope_id IS NULL
+        AND NEW.lookup_key = OLD.lookup_key AND NEW.access_version = OLD.access_version + 1)))
+      OR (m.state = 'cancelled' AND m.operation = 'save' AND NEW.state = 'tombstone' AND NEW.scope_id IS NULL
+        AND NEW.lookup_key = OLD.lookup_key AND NEW.access_version = OLD.access_version + 1
+        AND EXISTS (SELECT 1 FROM resource_initializations x WHERE x.project_id = m.project_id AND x.resource_id = m.resource_id
+          AND x.operation_id = m.operation_id AND x.state = 'aborted')))
+) BEGIN
+  SELECT RAISE(ABORT, 'resource ownership requires a completing mutation');
+END;
+`,
+  },
+  MEDIA_UPLOAD_MIGRATION,
+  {
+    name: '0030_identity_session_activity',
+    sql: `-- Sampled full-verification metadata, separate from immutable family/grant/access proof fields.
+CREATE TABLE identity_session_activity (
+  session_id TEXT PRIMARY KEY REFERENCES identity_sessions (id) ON DELETE CASCADE,
+  person_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  last_verified_at_ms INTEGER NOT NULL CHECK (last_verified_at_ms >= 0),
+  last_verified_kind TEXT NOT NULL CHECK (last_verified_kind IN ('session', 'program', 'delegated'))
+);
+CREATE INDEX identity_activity_by_person ON identity_session_activity (person_id, last_verified_at_ms);
+`,
+  },
+  {
+    name: '0031_project_invitations',
+    sql: `-- Invitation capabilities persist only as hashes. History retains its original family references.
+CREATE TABLE project_invitations (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  secret_hash TEXT NOT NULL UNIQUE CHECK (length(secret_hash) = 64),
+  issuer_id TEXT NOT NULL REFERENCES users (id),
+  issuer_session_id TEXT NOT NULL REFERENCES identity_sessions (id),
+  issuer_grant_id TEXT REFERENCES identity_grants (id),
+  role_ids TEXT NOT NULL CHECK (json_valid(role_ids) AND json_type(role_ids) = 'array' AND json_array_length(role_ids) > 0),
+  ceiling TEXT NOT NULL CHECK (json_valid(ceiling) AND json_type(ceiling) = 'array'),
+  origin_json TEXT NOT NULL CHECK (json_valid(origin_json)),
+  created_at_ms INTEGER NOT NULL,
+  expires_at_ms INTEGER NOT NULL CHECK (expires_at_ms > created_at_ms),
+  state TEXT NOT NULL CHECK (state IN ('pending', 'accepted', 'revoked')),
+  accepted_by TEXT REFERENCES users (id),
+  changed_by TEXT REFERENCES users (id),
+  changed_at_ms INTEGER,
+  write_nonce TEXT,
+  CHECK ((state = 'accepted') = (accepted_by IS NOT NULL)),
+  CHECK ((state = 'pending') = (changed_at_ms IS NULL))
+);
+CREATE INDEX project_invitations_pending ON project_invitations (project_id, state, expires_at_ms);
+CREATE TRIGGER project_invitation_immutable BEFORE UPDATE OF id, project_id, secret_hash, issuer_id, issuer_session_id,
+  issuer_grant_id, role_ids, ceiling, origin_json, created_at_ms, expires_at_ms ON project_invitations BEGIN
+  SELECT RAISE(ABORT, 'invitation intent is immutable');
+END;
+CREATE TRIGGER project_invitation_terminal BEFORE UPDATE OF state, accepted_by, changed_by, changed_at_ms ON project_invitations
+WHEN OLD.state <> 'pending' BEGIN
+  SELECT RAISE(ABORT, 'invitation is terminal');
+END;
+CREATE TRIGGER project_invitation_history BEFORE DELETE ON project_invitations BEGIN
+  SELECT RAISE(ABORT, 'invitation history is retained');
+END;
+CREATE VIEW project_invitation_audit AS SELECT id AS invitation_id, project_id, issuer_id, issuer_session_id,
+  issuer_grant_id, role_ids, json_extract(origin_json, '$.provenance.proof.via') AS through_json,
+  json_extract(origin_json, '$.provenance.catalogue') AS issued_source_json,
+  created_at_ms, expires_at_ms, state AS result, accepted_by, changed_by, changed_at_ms
+FROM project_invitations;
+`,
+  },
+  MEDIA_RESOURCE_MIGRATION,
+  { name: '0033_root_source_policy', sql: `-- Only an authenticated operator deployment may write these rows. No module SQL grants.
+CREATE TABLE root_source_deployments (
+  deployment_id TEXT PRIMARY KEY,
+  revision INTEGER NOT NULL CHECK (revision >= 1),
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+);
+CREATE TABLE root_source_pins (
+  deployment_id TEXT NOT NULL REFERENCES root_source_deployments(deployment_id),
+  slot TEXT NOT NULL CHECK (slot IN ('personal', 'platform', 'content')),
+  pin_id TEXT NOT NULL,
+  module_id TEXT NOT NULL,
+  path TEXT NOT NULL,
+  provider TEXT,
+  integrity TEXT NOT NULL,
+  source_url TEXT NOT NULL,
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  PRIMARY KEY (deployment_id, slot, pin_id)
+);
+-- A pin mutation always invalidates outstanding invocation seals, including disable/re-enable.
+CREATE TRIGGER root_source_pin_insert AFTER INSERT ON root_source_pins BEGIN
+  UPDATE root_source_deployments SET revision = revision + 1 WHERE deployment_id = NEW.deployment_id;
+END;
+CREATE TRIGGER root_source_pin_update AFTER UPDATE ON root_source_pins BEGIN
+  UPDATE root_source_deployments SET revision = revision + 1 WHERE deployment_id IN (OLD.deployment_id, NEW.deployment_id);
+END;
+CREATE TRIGGER root_source_pin_delete AFTER DELETE ON root_source_pins BEGIN
+  UPDATE root_source_deployments SET revision = revision + 1 WHERE deployment_id = OLD.deployment_id;
+END;
+-- Revocation never revives an old invocation seal when a deployment is enabled again.
+CREATE TRIGGER root_source_deployment_toggle AFTER UPDATE OF enabled ON root_source_deployments
+WHEN NEW.enabled IS NOT OLD.enabled AND NEW.revision = OLD.revision BEGIN
+  UPDATE root_source_deployments SET revision = revision + 1 WHERE deployment_id = NEW.deployment_id;
+END;
+CREATE TRIGGER root_source_deployment_revision BEFORE UPDATE OF revision ON root_source_deployments
+WHEN NEW.revision <= OLD.revision BEGIN SELECT RAISE(ABORT,'Root source revision must increase'); END;
+CREATE TRIGGER root_source_deployment_identity BEFORE UPDATE OF deployment_id ON root_source_deployments
+BEGIN SELECT RAISE(ABORT,'Root source deployment identity is immutable'); END;
+CREATE TRIGGER root_source_deployment_retention BEFORE DELETE ON root_source_deployments
+BEGIN SELECT RAISE(ABORT,'Root source deployment history cannot be deleted'); END;
+` },
+  { name: '0034_personal_memory', sql: `-- Root person-owned data. Project identifiers are context only, deliberately no project FK.
+CREATE TABLE personal_memory_conversations (
+  project_id TEXT NOT NULL,
+  person_id TEXT NOT NULL REFERENCES users(id),
+  conversation_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  state_json TEXT NOT NULL CHECK(json_valid(state_json)),
+  updated_at TEXT NOT NULL,
+  operation_id TEXT NOT NULL,
+  PRIMARY KEY(project_id, person_id, conversation_id)
+);
+CREATE TABLE personal_memory_tasks (
+  project_id TEXT NOT NULL,
+  person_id TEXT NOT NULL REFERENCES users(id),
+  task_id TEXT NOT NULL,
+  payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
+  consumed_operation TEXT,
+  PRIMARY KEY(project_id, person_id, task_id)
+);
+-- Approved offline imports preserve full originals, counters and provenance without runtime aliases.
+CREATE TABLE personal_memory_imports (
+  manifest_id TEXT NOT NULL,
+  source_key TEXT NOT NULL,
+  source_sha256 TEXT NOT NULL,
+  person_id TEXT NOT NULL REFERENCES users(id),
+  payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
+  PRIMARY KEY(manifest_id, source_key)
+);
+CREATE TABLE personal_memory_operations (
+  operation_id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  person_id TEXT NOT NULL REFERENCES users(id),
+  command TEXT NOT NULL CHECK(command IN ('keep', 'remove', 'take')),
+  request_digest TEXT NOT NULL,
+  request_json TEXT NOT NULL CHECK(json_valid(request_json)),
+  at TEXT NOT NULL,
+  response_json TEXT CHECK(response_json IS NULL OR json_valid(response_json))
+);
+CREATE TRIGGER personal_memory_command AFTER INSERT ON personal_memory_operations BEGIN
+  INSERT INTO personal_memory_conversations(project_id,person_id,conversation_id,title,state_json,updated_at,operation_id)
+    SELECT NEW.project_id,NEW.person_id,json_extract(NEW.request_json,'$.id'),json_extract(NEW.request_json,'$.title'),
+      json_extract(NEW.request_json,'$.state'),NEW.at,NEW.operation_id WHERE NEW.command='keep'
+    ON CONFLICT(project_id,person_id,conversation_id) DO UPDATE SET title=excluded.title,state_json=excluded.state_json,
+      updated_at=excluded.updated_at,operation_id=excluded.operation_id;
+  DELETE FROM personal_memory_conversations WHERE NEW.command='remove' AND project_id=NEW.project_id AND person_id=NEW.person_id
+    AND conversation_id=json_extract(NEW.request_json,'$.id');
+  DELETE FROM personal_memory_conversations WHERE NEW.command='keep' AND project_id=NEW.project_id AND person_id=NEW.person_id
+    AND conversation_id IN (SELECT conversation_id FROM personal_memory_conversations WHERE project_id=NEW.project_id AND person_id=NEW.person_id
+      ORDER BY updated_at DESC,operation_id DESC,conversation_id LIMIT -1 OFFSET 50);
+  UPDATE personal_memory_operations SET response_json=(SELECT json_object('task',json_extract(payload_json,'$.task'),
+      'from',json_extract(payload_json,'$.from')) FROM personal_memory_tasks WHERE project_id=NEW.project_id AND person_id=NEW.person_id
+      AND consumed_operation IS NULL ORDER BY task_id LIMIT 1) WHERE operation_id=NEW.operation_id AND NEW.command='take';
+  UPDATE personal_memory_tasks SET consumed_operation=NEW.operation_id WHERE NEW.command='take' AND project_id=NEW.project_id AND person_id=NEW.person_id
+    AND task_id=(SELECT task_id FROM personal_memory_tasks WHERE project_id=NEW.project_id AND person_id=NEW.person_id
+      AND consumed_operation IS NULL ORDER BY task_id LIMIT 1);
+  UPDATE personal_memory_operations SET response_json=COALESCE(response_json,'null') WHERE operation_id=NEW.operation_id AND NEW.command='take';
+  UPDATE personal_memory_operations SET response_json=(SELECT json_group_array(json_object('id',conversation_id,'title',title,'updatedAt',updated_at))
+    FROM (SELECT conversation_id,title,updated_at FROM personal_memory_conversations WHERE project_id=NEW.project_id AND person_id=NEW.person_id
+      ORDER BY updated_at DESC,operation_id DESC,conversation_id)) WHERE operation_id=NEW.operation_id AND NEW.command IN ('keep','remove');
+END;
+CREATE TRIGGER personal_memory_operation_immutable BEFORE UPDATE OF operation_id,project_id,person_id,command,request_digest,request_json,at
+  ON personal_memory_operations BEGIN SELECT RAISE(ABORT,'personal operation is immutable'); END;
+` },
+  { name: '0035_project_provisioning', sql: `-- Existing projects stay ready. New Root creations use active + a separate serving hold.
+ALTER TABLE projects ADD COLUMN ready INTEGER NOT NULL DEFAULT 1 CHECK (ready IN (0,1));
+-- No project FK: retained requests/tombstones must never resurrect a deleted project or cascade.
+CREATE TABLE project_creations (
+  id TEXT PRIMARY KEY,
+  request_id TEXT NOT NULL,
+  person_id TEXT NOT NULL REFERENCES users(id),
+  project_id TEXT NOT NULL UNIQUE,
+  template_project_id TEXT NOT NULL,
+  request_digest TEXT NOT NULL,
+  request_json TEXT NOT NULL CHECK(json_valid(request_json)),
+  project_json TEXT NOT NULL CHECK(json_valid(project_json)),
+  template_json TEXT NOT NULL CHECK(json_valid(template_json)),
+  template_manifest_json TEXT CHECK(template_manifest_json IS NULL OR json_valid(template_manifest_json)),
+  template_digest TEXT,
+  source_key TEXT NOT NULL,
+  source_generation INTEGER NOT NULL,
+  proof_json TEXT NOT NULL CHECK(json_valid(proof_json)),
+  source_policy_json TEXT NOT NULL CHECK(json_valid(source_policy_json)),
+  nonce TEXT NOT NULL UNIQUE,
+  state TEXT NOT NULL CHECK(state IN ('running','uncertain','completed')),
+  created_at_ms INTEGER NOT NULL,
+  completed_at_ms INTEGER,
+  result_json TEXT CHECK(result_json IS NULL OR json_valid(result_json)),
+  UNIQUE(person_id,request_id)
+);
+CREATE INDEX project_creations_by_template ON project_creations(template_project_id);
+CREATE INDEX project_creations_held_by_person ON project_creations(person_id,state);
+CREATE TABLE project_creation_steps (
+  creation_id TEXT NOT NULL REFERENCES project_creations(id),
+  step_id TEXT NOT NULL,
+  nonce TEXT NOT NULL UNIQUE,
+  request_digest TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('claimed','completed')),
+  result_json TEXT CHECK(result_json IS NULL OR json_valid(result_json)),
+  PRIMARY KEY(creation_id,step_id)
+);
+CREATE TRIGGER project_creation_immutable BEFORE UPDATE OF id,request_id,person_id,project_id,template_project_id,request_digest,request_json,project_json,template_json,source_key,source_generation,proof_json,source_policy_json,nonce,created_at_ms ON project_creations BEGIN
+ SELECT RAISE(ABORT,'Project creation intent is immutable');
+END;
+CREATE TRIGGER project_creation_manifest_immutable BEFORE UPDATE OF template_manifest_json,template_digest ON project_creations
+WHEN OLD.template_digest IS NOT NULL BEGIN SELECT RAISE(ABORT,'Template manifest is immutable'); END;
+CREATE TRIGGER project_creation_step_immutable BEFORE UPDATE OF creation_id,step_id,nonce,request_digest ON project_creation_steps BEGIN
+ SELECT RAISE(ABORT,'Project creation step is immutable');
+END;
+
+CREATE TRIGGER project_creation_retained BEFORE DELETE ON project_creations BEGIN SELECT RAISE(ABORT,'Project creation receipts are retained'); END;
+CREATE TRIGGER project_creation_step_retained BEFORE DELETE ON project_creation_steps BEGIN SELECT RAISE(ABORT,'Project creation steps are retained'); END;
+CREATE TRIGGER project_creation_transition BEFORE UPDATE OF state ON project_creations
+WHEN OLD.state <> 'running' AND NEW.state <> OLD.state BEGIN SELECT RAISE(ABORT,'Project creation cannot be restarted'); END;
+CREATE TRIGGER project_creation_step_transition BEFORE UPDATE OF state ON project_creation_steps
+WHEN OLD.state = 'completed' AND NEW.state <> OLD.state BEGIN SELECT RAISE(ABORT,'Project creation step cannot be replayed'); END;
+
+-- Readiness is a one-way bootstrap latch. Pause/retirement uses status, never a new hold.
+CREATE TRIGGER project_ready_monotone BEFORE UPDATE OF ready ON projects
+WHEN OLD.ready=1 AND NEW.ready<>1 BEGIN SELECT RAISE(ABORT,'Project readiness cannot be reset'); END;
+` },
+  { name: '0036_project_io', sql: `-- Root-only project operations. No credential, arbitrary application SQL or secret payload is stored.
+CREATE TABLE project_io_operations (
+  operation_id TEXT PRIMARY KEY,
+  nonce TEXT NOT NULL,
+  capability_hash TEXT NOT NULL,
+  project_id TEXT NOT NULL REFERENCES projects(id),
+  target_name TEXT NOT NULL,
+  permission TEXT NOT NULL CHECK (permission IN ('code.edit','code.release','services.manage','services.defaults')),
+  source_key TEXT NOT NULL,
+  source_generation INTEGER NOT NULL,
+  provider_generation TEXT NOT NULL,
+  payload_digest TEXT NOT NULL,
+  credential_key TEXT NOT NULL,
+  original_proof TEXT NOT NULL CHECK (json_valid(original_proof)),
+  source_policy TEXT CHECK (source_policy IS NULL OR json_valid(source_policy)),
+  credential_end_ms INTEGER NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('active','uncertain','completed')),
+  created_at_ms INTEGER NOT NULL
+);
+CREATE INDEX project_io_project_state ON project_io_operations(project_id,state,target_name);
+CREATE TABLE project_io_steps (
+  operation_id TEXT NOT NULL REFERENCES project_io_operations(operation_id),
+  step_id TEXT NOT NULL,
+  nonce TEXT NOT NULL,
+  request_digest TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('claimed','confirmed','uncertain')),
+  started_at_ms INTEGER NOT NULL,
+  result_status INTEGER,
+  PRIMARY KEY(operation_id,step_id)
+);
+CREATE TRIGGER project_io_operation_identity BEFORE UPDATE OF
+  nonce,capability_hash,project_id,target_name,permission,source_key,source_generation,provider_generation,
+  payload_digest,credential_key,original_proof,source_policy,credential_end_ms,created_at_ms
+ON project_io_operations BEGIN SELECT RAISE(ABORT,'project I/O identity is immutable'); END;
+CREATE TRIGGER project_io_step_identity BEFORE UPDATE OF nonce,request_digest,started_at_ms
+ON project_io_steps BEGIN SELECT RAISE(ABORT,'project I/O step is immutable'); END;
+
+-- A pending permission-defining publish blocks every attached consumer, not only its publisher.
+CREATE TABLE project_io_catalogues (
+  operation_id TEXT PRIMARY KEY REFERENCES project_io_operations(operation_id),
+  brand TEXT,
+  authority_json TEXT NOT NULL CHECK(json_valid(authority_json)),
+  deadline_ms INTEGER NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('pending','uncertain','completed'))
+);
+CREATE TABLE project_io_catalogue_projects (
+  operation_id TEXT NOT NULL REFERENCES project_io_catalogues(operation_id),
+  project_id TEXT NOT NULL REFERENCES projects(id),
+  source_key TEXT,
+  previous_generation INTEGER NOT NULL,
+  next_generation INTEGER NOT NULL,
+  PRIMARY KEY(operation_id,project_id),
+  CHECK(next_generation=previous_generation+1)
+);
+CREATE INDEX project_io_catalogue_project ON project_io_catalogue_projects(project_id,operation_id);
+CREATE TABLE project_io_assert(required INTEGER NOT NULL);
+-- No consumer can enter/leave an unsettled publish's affected set.
+CREATE TRIGGER project_io_attachment_insert BEFORE INSERT ON palette_attachments
+WHEN EXISTS(SELECT 1 FROM project_io_catalogues t WHERE t.brand=NEW.brand AND t.state<>'completed')
+BEGIN SELECT RAISE(ABORT,'palette publication pending'); END;
+CREATE TRIGGER project_io_attachment_delete BEFORE DELETE ON palette_attachments
+WHEN EXISTS(SELECT 1 FROM project_io_catalogues t WHERE t.brand=OLD.brand AND t.state<>'completed')
+BEGIN SELECT RAISE(ABORT,'palette publication pending'); END;
+CREATE TRIGGER project_io_attachment_update BEFORE UPDATE ON palette_attachments
+WHEN EXISTS(SELECT 1 FROM project_io_catalogues t WHERE t.brand IN(OLD.brand,NEW.brand) AND t.state<>'completed')
+BEGIN SELECT RAISE(ABORT,'palette publication pending'); END;
+CREATE TABLE project_io_palette_ensures (
+  operation_id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id),
+  brand TEXT NOT NULL,
+  credential_key TEXT NOT NULL,
+  source_key TEXT,
+  previous_generation INTEGER NOT NULL,
+  next_generation INTEGER,
+  authority_json TEXT NOT NULL CHECK(json_valid(authority_json)),
+  created_at_ms INTEGER NOT NULL
+);
+CREATE TRIGGER project_io_palette_ensure AFTER INSERT ON project_io_palette_ensures BEGIN
+  INSERT INTO tile_palettes(brand,project_id,created_at) VALUES(NEW.brand,NEW.project_id,NEW.created_at_ms)
+    ON CONFLICT(brand) DO NOTHING;
+  INSERT INTO project_io_assert(required) SELECT NULL WHERE NOT EXISTS(SELECT 1 FROM tile_palettes WHERE brand=NEW.brand AND project_id=NEW.project_id);
+  INSERT INTO palette_attachments(project_id,brand,attached_at) VALUES(NEW.project_id,NEW.brand,NEW.created_at_ms)
+    ON CONFLICT(project_id,brand) DO NOTHING;
+  UPDATE project_io_palette_ensures SET next_generation=(SELECT source_generation FROM project_resource_catalogues WHERE project_id=NEW.project_id)
+    WHERE operation_id=NEW.operation_id;
+  INSERT INTO project_io_assert(required) SELECT NULL WHERE NOT EXISTS(SELECT 1 FROM project_io_palette_ensures WHERE operation_id=NEW.operation_id
+    AND next_generation IN(previous_generation,previous_generation+1));
+END;
+
+CREATE TABLE project_io_configuration_steps (
+  operation_id TEXT NOT NULL REFERENCES project_io_operations(operation_id),
+  step_id TEXT NOT NULL,
+  previous_generation INTEGER NOT NULL,
+  next_generation INTEGER NOT NULL,
+  PRIMARY KEY(operation_id,step_id),
+  CHECK(next_generation IN(previous_generation,previous_generation+1))
+);
+CREATE TRIGGER project_io_operations_retained BEFORE DELETE ON project_io_operations BEGIN SELECT RAISE(ABORT,'Project I/O history is retained'); END;
+CREATE TRIGGER project_io_steps_retained BEFORE DELETE ON project_io_steps BEGIN SELECT RAISE(ABORT,'Project I/O history is retained'); END;
+CREATE TRIGGER project_io_catalogues_retained BEFORE DELETE ON project_io_catalogues BEGIN SELECT RAISE(ABORT,'Project I/O history is retained'); END;
+CREATE TRIGGER project_io_catalogue_projects_retained BEFORE DELETE ON project_io_catalogue_projects BEGIN SELECT RAISE(ABORT,'Project I/O history is retained'); END;
+CREATE TRIGGER project_io_palette_ensures_retained BEFORE DELETE ON project_io_palette_ensures BEGIN SELECT RAISE(ABORT,'Project I/O history is retained'); END;
+CREATE TRIGGER project_io_configuration_steps_retained BEFORE DELETE ON project_io_configuration_steps BEGIN SELECT RAISE(ABORT,'Project I/O history is retained'); END;
+` },
+  { name: '0037_project_retirements', sql: `-- Root-only nondestructive retirement. The existing deleting status is terminal only with this tombstone.
+CREATE TABLE project_retirements (
+ project_id TEXT PRIMARY KEY REFERENCES projects(id),
+ retirement_id TEXT NOT NULL UNIQUE,
+ nonce TEXT NOT NULL UNIQUE,
+ person_id TEXT NOT NULL REFERENCES users(id),
+ credential_key TEXT NOT NULL,
+ original_proof TEXT NOT NULL CHECK(json_valid(original_proof)),
+ authority_json TEXT NOT NULL CHECK(json_valid(authority_json)),
+ request_digest TEXT NOT NULL,
+ descriptor_json TEXT NOT NULL CHECK(json_valid(descriptor_json)),
+ subdomain TEXT NOT NULL,
+ namespace TEXT NOT NULL,
+ retired_at_ms INTEGER NOT NULL
+);
+CREATE INDEX project_retirements_actor ON project_retirements(person_id,retired_at_ms);
+CREATE TRIGGER project_retirements_immutable BEFORE UPDATE ON project_retirements BEGIN SELECT RAISE(ABORT,'Project retirement is immutable'); END;
+CREATE TRIGGER project_retirements_retained BEFORE DELETE ON project_retirements BEGIN SELECT RAISE(ABORT,'Project retirement is retained'); END;
+CREATE TRIGGER project_retired_no_restore BEFORE UPDATE OF status ON projects
+WHEN EXISTS(SELECT 1 FROM project_retirements WHERE project_id=OLD.id) AND NEW.status<>'deleting'
+BEGIN SELECT RAISE(ABORT,'Retired project cannot be restored'); END;
+CREATE TRIGGER project_retired_no_rebind BEFORE UPDATE OF id,subdomain,namespace,storage_bucket,storage_prefix,mode,public_origin ON projects
+WHEN EXISTS(SELECT 1 FROM project_retirements WHERE project_id=OLD.id)
+ AND (NEW.id IS NOT OLD.id OR NEW.subdomain IS NOT OLD.subdomain OR NEW.namespace IS NOT OLD.namespace
+ OR NEW.storage_bucket IS NOT OLD.storage_bucket OR NEW.storage_prefix IS NOT OLD.storage_prefix
+ OR NEW.mode IS NOT OLD.mode OR NEW.public_origin IS NOT OLD.public_origin)
+BEGIN SELECT RAISE(ABORT,'Retired project address and storage are retained'); END;
+CREATE TRIGGER project_retired_no_delete BEFORE DELETE ON projects
+WHEN EXISTS(SELECT 1 FROM project_retirements WHERE project_id=OLD.id)
+BEGIN SELECT RAISE(ABORT,'Retired project is retained'); END;
+CREATE TRIGGER project_retirement_commit AFTER INSERT ON project_retirements BEGIN
+ UPDATE projects SET status='deleting' WHERE id=NEW.project_id AND status='active' AND ready=1;
+ SELECT CASE WHEN changes()<>1 THEN RAISE(ABORT,'Retirement requires an active ready project') END;
+ -- Same original authority after the status/source-generation transition, in this transaction.
+ SELECT CASE WHEN NOT EXISTS (
+WITH RECURSIVE
+input(authority, intent, nonce, credential_key) AS (SELECT NEW.authority_json,json_object('projectId',NEW.project_id),NEW.nonce,NEW.credential_key),
+clock(now_ms) AS (SELECT (CAST(strftime('%s', 'now') AS INTEGER) * 1000 + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER))),
+chain AS (
+  SELECT g.*, 0 AS depth, json_array(g.id) AS visited FROM identity_grants g, input i
+    WHERE g.id = json_extract(i.authority, '$.proof.grantId')
+  UNION ALL
+  SELECT p.*, c.depth + 1, json_insert(c.visited, '$[#]', p.id) FROM identity_grants p JOIN chain c ON p.id = c.parent_id
+    WHERE c.depth < 8 AND NOT EXISTS (SELECT 1 FROM json_each(c.visited) WHERE value = p.id)
+)
+ SELECT 1 FROM input i,clock t JOIN projects p ON p.id=NEW.project_id
+ JOIN project_resource_catalogues c ON c.project_id=p.id JOIN project_access_versions v ON v.project_id=p.id
+ JOIN identity_sessions s ON s.id=json_extract(i.authority,'$.proof.sessionId')
+ WHERE p.ready=1 AND p.mode='shared' AND p.subdomain=NEW.subdomain AND COALESCE(p.namespace,p.subdomain)=NEW.namespace
+ AND p.storage_bucket IS json_extract(NEW.descriptor_json,'$.storage.bucket')
+ AND p.storage_prefix=json_extract(NEW.descriptor_json,'$.storage.prefix')
+ AND json_extract(i.authority,'$.sourcePolicy.slot')='platform'
+ AND EXISTS(SELECT 1 FROM identities human WHERE human.user_id=NEW.person_id AND human.subject IS NOT NULL)
+ AND (1=1  AND (json_type(i.authority, '$.sourcePolicy') IS NULL OR EXISTS (
+ SELECT 1 FROM root_source_deployments d JOIN root_source_pins pin ON pin.deployment_id = d.deployment_id
+ WHERE d.deployment_id = json_extract(i.authority, '$.sourcePolicy.deploymentId')
+ AND d.revision = json_extract(i.authority, '$.sourcePolicy.revision') AND d.enabled = 1
+ AND pin.slot = json_extract(i.authority, '$.sourcePolicy.slot')
+ AND pin.pin_id = json_extract(i.authority, '$.sourcePolicy.pinId') AND pin.enabled = 1))
+ AND NOT EXISTS(SELECT 1 FROM project_io_catalogues transition WHERE transition.state<>'completed' AND (transition.brand IS NULL OR EXISTS(SELECT 1 FROM project_io_catalogue_projects affected WHERE affected.operation_id=transition.operation_id AND affected.project_id=p.id) OR EXISTS(SELECT 1 FROM palette_attachments attachment WHERE attachment.project_id=p.id AND attachment.brand=transition.brand))) AND p.status = 'deleting'
+ AND c.source_key = json_extract(i.authority, '$.catalogue.sourceKey')
+ AND c.source_generation = json_extract(i.authority, '$.catalogue.sourceGeneration') + 1
+ AND c.revision = json_extract(i.authority, '$.catalogue.revision')
+ AND c.operations_hash IS NULL AND c.operations_json IS NULL
+
+ AND v.revision = json_extract(i.authority, '$.accessRevision')
+ AND json_extract(i.authority, '$.checkedAtMs') <= t.now_ms
+ AND json_extract(i.authority, '$.sourceDeadlineMs') > t.now_ms
+ AND (json_extract(i.authority, '$.cacheable') = 0 OR json_extract(i.authority, '$.decisionDeadlineMs') > t.now_ms)
+ AND json_extract(i.authority, '$.proof.expiresAt') * 1000 > t.now_ms
+ AND s.person_id = json_extract(i.authority, '$.proof.personId') AND s.revoked_at IS NULL
+ AND s.created_at <= json_extract(i.authority, '$.proof.issuedAt') AND s.expires_at * 1000 > t.now_ms
+ AND s.expires_at >= json_extract(i.authority, '$.proof.expiresAt')) AND (1=1  AND ((json_extract(i.authority, '$.proof.kind') = 'session' AND s.kind = 'session' AND s.grant_id IS NULL)
+   OR (json_extract(i.authority, '$.proof.kind') IN ('program', 'delegated')
+     AND (json_extract(i.authority, '$.proof.kind') <> 'program' OR (s.kind = 'program' AND s.grant_id = json_extract(i.authority, '$.proof.grantId')))
+     AND EXISTS (SELECT 1 FROM chain g WHERE g.depth = 0 AND g.kind = json_extract(i.authority, '$.proof.kind')
+       AND g.audience = json_extract(i.authority, '$.proof.audience') AND g.parent_token_id IS json_extract(i.authority, '$.proof.parentTokenId'))
+     AND NOT EXISTS (SELECT 1 FROM chain g WHERE g.person_id <> s.person_id OR g.session_id <> s.id OR g.revoked_at IS NOT NULL
+       OR g.expires_at * 1000 <= t.now_ms OR g.expires_at < json_extract(i.authority, '$.proof.expiresAt')
+       OR g.issued_at > json_extract(i.authority, '$.proof.issuedAt') OR g.expires_at > s.expires_at)
+     AND EXISTS (SELECT 1 FROM chain root WHERE root.parent_id IS NULL
+       AND ((s.kind = 'program' AND root.kind = 'program' AND root.id = s.grant_id) OR (s.kind = 'session' AND root.kind = 'delegated')))))) AND (1=1
+ AND NOT EXISTS(SELECT 1 FROM resource_ownership r WHERE r.project_id IN (SELECT p.id UNION SELECT a.project_id FROM palette_attachments a JOIN tile_palettes own ON own.brand=a.brand WHERE own.project_id=p.id) AND r.active_operation_id IS NOT NULL)
+ AND NOT EXISTS(SELECT 1 FROM resource_mutations m WHERE m.project_id IN (SELECT p.id UNION SELECT a.project_id FROM palette_attachments a JOIN tile_palettes own ON own.brand=a.brand WHERE own.project_id=p.id) AND m.state IN ('reserved','uncertain'))
+ AND NOT EXISTS(SELECT 1 FROM resource_execution e JOIN resource_mutations m ON m.operation_id=e.operation_id WHERE m.project_id IN (SELECT p.id UNION SELECT a.project_id FROM palette_attachments a JOIN tile_palettes own ON own.brand=a.brand WHERE own.project_id=p.id) AND e.state IN ('owned','uncertain'))
+ AND NOT EXISTS(SELECT 1 FROM resource_initializations x WHERE x.project_id IN (SELECT p.id UNION SELECT a.project_id FROM palette_attachments a JOIN tile_palettes own ON own.brand=a.brand WHERE own.project_id=p.id) AND x.state='pending')
+ AND NOT EXISTS(SELECT 1 FROM project_creations creation WHERE creation.state<>'completed' AND (creation.project_id IN (SELECT p.id UNION SELECT a.project_id FROM palette_attachments a JOIN tile_palettes own ON own.brand=a.brand WHERE own.project_id=p.id) OR creation.template_project_id IN (SELECT p.id UNION SELECT a.project_id FROM palette_attachments a JOIN tile_palettes own ON own.brand=a.brand WHERE own.project_id=p.id)))
+ AND NOT EXISTS(SELECT 1 FROM projects candidate WHERE candidate.id IN (SELECT p.id UNION SELECT a.project_id FROM palette_attachments a JOIN tile_palettes own ON own.brand=a.brand WHERE own.project_id=p.id) AND NOT(1=1  AND NOT EXISTS(SELECT 1 FROM project_io_operations io WHERE io.project_id=candidate.id AND io.state<>'completed') AND NOT EXISTS(SELECT 1 FROM project_io_catalogues transition WHERE transition.state<>'completed' AND (transition.brand IS NULL OR EXISTS(SELECT 1 FROM project_io_catalogue_projects affected WHERE affected.operation_id=transition.operation_id AND affected.project_id=candidate.id) OR EXISTS(SELECT 1 FROM palette_attachments attachment WHERE attachment.project_id=candidate.id AND attachment.brand=transition.brand))))))
+ ) THEN RAISE(ABORT,'Retirement authority changed') END;
+END;
+` },
+  { name: '0038_service_technical_io', sql: `-- Root-only technical HMAC intents. These are never human sessions/grants.
+CREATE TABLE service_technical_attempts (
+ proof_digest TEXT PRIMARY KEY,
+ consumer_project_id TEXT REFERENCES projects(id),
+ consumer_source_key TEXT,
+ consumer_generation INTEGER,
+ publisher_project_id TEXT REFERENCES projects(id),
+ publisher_source_key TEXT,
+ publisher_generation INTEGER,
+ consumer_origin TEXT NOT NULL,
+ publisher_origin TEXT NOT NULL,
+ brand TEXT NOT NULL,
+ version TEXT NOT NULL,
+ grant_json TEXT NOT NULL CHECK(json_valid(grant_json)),
+ expires_at_ms INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN('active','uncertain','completed')),
+ publisher_state TEXT NOT NULL CHECK(publisher_state IN('none','claimed','completed','uncertain')),
+ installation_id TEXT,
+ CHECK(consumer_project_id IS NOT NULL OR publisher_project_id IS NOT NULL),
+ CHECK((consumer_project_id IS NULL AND consumer_source_key IS NULL AND consumer_generation IS NULL) OR (consumer_project_id IS NOT NULL AND consumer_source_key IS NOT NULL AND consumer_generation IS NOT NULL)),
+ CHECK((publisher_project_id IS NULL AND publisher_source_key IS NULL AND publisher_generation IS NULL) OR (publisher_project_id IS NOT NULL AND publisher_source_key IS NOT NULL AND publisher_generation IS NOT NULL))
+);
+CREATE INDEX service_technical_consumer ON service_technical_attempts(consumer_project_id,state);
+CREATE INDEX service_technical_publisher ON service_technical_attempts(publisher_project_id,state);
+CREATE UNIQUE INDEX service_technical_pending_pair ON service_technical_attempts(consumer_origin,publisher_origin,brand) WHERE state<>'completed';
+CREATE TRIGGER service_technical_identity BEFORE UPDATE OF proof_digest,consumer_project_id,consumer_source_key,consumer_generation,publisher_project_id,publisher_source_key,publisher_generation,consumer_origin,publisher_origin,brand,version,grant_json,expires_at_ms ON service_technical_attempts
+ BEGIN SELECT RAISE(ABORT,'Technical intent is immutable'); END;
+CREATE TRIGGER service_technical_retained BEFORE DELETE ON service_technical_attempts
+ BEGIN SELECT RAISE(ABORT,'Technical intent history is retained'); END;
+CREATE TRIGGER service_technical_terminal BEFORE UPDATE OF state ON service_technical_attempts
+ WHEN OLD.state<>'active' AND NEW.state<>OLD.state BEGIN SELECT RAISE(ABORT,'Technical intent cannot restart'); END;
+CREATE TRIGGER service_technical_publisher_terminal BEFORE UPDATE OF publisher_state ON service_technical_attempts
+ WHEN NEW.publisher_state<>OLD.publisher_state AND NOT(
+ (OLD.publisher_state='none' AND NEW.publisher_state='claimed') OR
+ (OLD.publisher_state='claimed' AND NEW.publisher_state IN('completed','uncertain')))
+ BEGIN SELECT RAISE(ABORT,'Technical publisher claim cannot restart'); END;
+CREATE TRIGGER service_technical_retirement BEFORE UPDATE OF status ON projects
+ WHEN NEW.status='deleting' AND OLD.status<>'deleting' BEGIN
+ SELECT CASE WHEN EXISTS(SELECT 1 FROM service_technical_attempts t WHERE t.state<>'completed'
+ AND (t.consumer_project_id IN(SELECT OLD.id UNION SELECT a.project_id FROM palette_attachments a JOIN tile_palettes own ON own.brand=a.brand WHERE own.project_id=OLD.id)
+ OR t.publisher_project_id IN(SELECT OLD.id UNION SELECT a.project_id FROM palette_attachments a JOIN tile_palettes own ON own.brand=a.brand WHERE own.project_id=OLD.id)))
+ THEN RAISE(ABORT,'Technical service I/O is pending') END;
+END;
+CREATE TRIGGER service_technical_source BEFORE UPDATE OF source_key,source_generation ON project_resource_catalogues
+ WHEN (NEW.source_key IS NOT OLD.source_key OR NEW.source_generation<>OLD.source_generation)
+ AND EXISTS(SELECT 1 FROM service_technical_attempts t WHERE t.state<>'completed'
+ AND (t.consumer_project_id=OLD.project_id OR t.publisher_project_id=OLD.project_id))
+ BEGIN SELECT RAISE(ABORT,'Technical source is busy'); END;
+` },
+  { name: '0039_media_storage_bindings', sql: `-- Root-managed physical media storage is a lifetime project fact, not a catalogue epoch.
+CREATE TABLE project_media_storage_bindings (
+ project_id TEXT PRIMARY KEY REFERENCES projects(id),
+ binding_id TEXT NOT NULL UNIQUE,
+ profile_id TEXT NOT NULL,
+ physical_fingerprint TEXT NOT NULL CHECK(length(physical_fingerprint)=64),
+ endpoint TEXT NOT NULL,
+ private_bucket TEXT NOT NULL,
+ private_prefix TEXT NOT NULL CHECK(private_prefix<>''),
+ public_bucket TEXT NOT NULL,
+ public_prefix TEXT NOT NULL CHECK(public_prefix<>''),
+ public_base TEXT NOT NULL,
+ created_at_ms INTEGER NOT NULL,
+ CHECK(private_bucket<>public_bucket)
+);
+CREATE TRIGGER media_storage_binding_immutable BEFORE UPDATE ON project_media_storage_bindings BEGIN
+ SELECT RAISE(ABORT,'Media physical binding cannot change');
+END;
+CREATE TRIGGER media_storage_binding_retained BEFORE DELETE ON project_media_storage_bindings BEGIN
+ SELECT RAISE(ABORT,'Media physical binding is retained');
+END;
+CREATE TRIGGER media_ticket_known_storage BEFORE INSERT ON media_upload_tickets
+ WHEN NOT EXISTS(SELECT 1 FROM project_media_storage_bindings b WHERE b.project_id=NEW.project_id) BEGIN
+ SELECT RAISE(ABORT,'Media requires a known physical binding');
+END;
+` },
 ];

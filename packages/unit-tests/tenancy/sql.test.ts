@@ -3,18 +3,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { SqlAccess, SqlGithubInstallations, SqlRegistry } from '../../tenancy/src/tenancy';
-import { describeAccessContract } from './accessContract';
+import { SqlGithubInstallations, SqlRegistry } from '../../tenancy/src/tenancy';
 import { describeRegistryContract, steppingClock } from './registryContract';
 import { d1Like, migrated, migrations } from './sqlite';
 
 describeRegistryContract('SqlRegistry over SQLite', () => new SqlRegistry(d1Like(migrated()), steppingClock()));
-describeAccessContract('SqlAccess over SQLite', async () => {
-  const db = d1Like(migrated());
-  const registry = new SqlRegistry(db, steppingClock());
-  return { access: new SqlAccess(db, steppingClock()), alice: await registry.personAt('github', 'Alice'), bob: await registry.personAt('github', 'bob') };
-});
-
 describe('people by the platform\'s own id — what the registry held by login is carried over', () => {
   const BY_ID = '0014_people_by_id.sql';
 
@@ -34,7 +27,6 @@ describe('people by the platform\'s own id — what the registry held by login i
     for (const file of fs.readdirSync(migrations).filter((f) => f.endsWith('.sql') && f >= BY_ID).sort()) raw.exec(fs.readFileSync(path.join(migrations, file), 'utf8'));
     const db = d1Like(raw);
     const registry = new SqlRegistry(db, steppingClock());
-    const access = new SqlAccess(db, steppingClock());
 
     const members = await registry.members('p1');
     expect(members.map((m) => [m.user.login, m.roleId])).toEqual([['alice', 'owner'], ['bob', 'editor']]);
@@ -45,11 +37,11 @@ describe('people by the platform\'s own id — what the registry held by login i
     expect(await registry.user(bob), 'nobody set his').toMatchObject({ login: 'bob', projectLimit: null });
     expect((await registry.listFor(alice)).map((m) => m.project.subdomain)).toEqual(['acme']);
 
-    expect(await access.tokenByHash('h1')).toMatchObject({ id: 't1', user: alice, label: 'CLI' });
-    const carols = await access.tokenByHash('h2');
-    expect(carols, 'named by a token alone — a person all the same').toMatchObject({ user: { via: 'github', login: 'carol' }, scope: 'palette:acme' });
+    expect(raw.prepare('SELECT id, user_id, label FROM access_tokens WHERE hash = ?').get('h1')).toMatchObject({ id: 't1', user_id: alice.id, label: 'CLI' });
+    const archived = raw.prepare('SELECT t.scope, u.login FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.hash = ?').get('h2');
+    expect(archived).toMatchObject({ login: 'carol', scope: 'palette:acme' });
     expect((await new SqlGithubInstallations(db).list(bob)).map((i) => i.installationId)).toEqual([7]);
-    expect(await access.signInRequest('BCDF-GHJK', '2026-09-05T00:01:00.000Z'), 'an open request is asked again').toBeNull();
+    expect(raw.prepare('SELECT user_code FROM sign_in_requests WHERE user_code = ?').get('BCDF-GHJK')).toBeUndefined();
 
     // Legacy people require an explicit verified binding during cutover, never a name guess.
     const came = await registry.signIn({ issuer: 'github', subject: '583231', login: 'Alice' });

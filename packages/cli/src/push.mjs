@@ -103,7 +103,7 @@ export async function push(root, {
 } = {}) {
   const where = publishTargetOf(root, target);
   if (!where.api || !where.target) throw new Error(`push: publish.${target} in ${path.join(root, 'mosetta.json')} names no "api" and "target"`);
-  const held = tokenFor(where.cabinet, { env, ...(dir ? { dir } : {}) });
+  const held = await tokenFor(where.cabinet, { env, fetchImpl, destination: new URL(where.api).origin, ...(dir ? { dir } : {}) });
   if (!held) throw new Error(`push: not signed in to ${where.cabinet} — mosetta login${target === 'default' ? '' : ` --target ${target}`}`);
   const build = builtDistribution(path.join(root, 'dist'));
   const manifest = await manifestOf(build, provenance);

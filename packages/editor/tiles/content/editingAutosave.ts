@@ -11,6 +11,7 @@
 // as it does for a panel's own mutation.
 import { DiContainer, SingleDiToken } from '@mosetta/di';
 import { ContentKind, EditingSession, IPageDoc } from '@mosetta/content';
+import type { IContentMutationTarget } from '@mosetta/content';
 import { fullServerTileId } from '@mosetta/server-action/core';
 import {
   ensureServerActionClient,
@@ -23,7 +24,7 @@ import { ContentActionResult, savePageDraftToken } from './contentCommon';
 /** how long the session has to stay still before the draft is worth writing */
 const LULL_MS = 1000;
 
-type TSaveInput = { name: string; draftId: string; page: IPageDoc; kind?: ContentKind };
+type TSaveInput = { name: string; target: IContentMutationTarget; draftId: string; page: IPageDoc; kind?: ContentKind };
 type TSaveOutput = ContentActionResult<{ warnings: string[] }>;
 
 export class EditingAutosave {
@@ -58,7 +59,7 @@ export class EditingAutosave {
    */
   private readonly onSessionChanged = (): void => {
     const state = this.session.snapshot();
-    if (!state.dirty || !state.doc || this.sent) return;
+    if (!state.dirty || !state.doc || !state.target || this.sent) return;
     // a broken write chain (someone else saved this draft) cannot be retried into submission —
     // saving stays parked until the conflict is resolved (fork or rollback re-opens the page)
     if (state.saveFailure === 'CONFLICT') return;
@@ -68,8 +69,8 @@ export class EditingAutosave {
 
   private readonly save = (): void => {
     this.timer = null;
-    const { doc, kind, pageName, draftId, seq, dirty } = this.session.snapshot();
-    if (!dirty || !doc || pageName === null || draftId === null) return;
+    const { doc, kind, pageName, target, draftId, seq, dirty } = this.session.snapshot();
+    if (!dirty || !doc || target === null || pageName === null || draftId === null) return;
     this.sent = doc;
     // the wire copy carries the NEXT link of the draft's write chain; the working doc itself is
     // untouched (its identity is how markSaved knows what landed). A refused chain = CONFLICT.
@@ -79,7 +80,7 @@ export class EditingAutosave {
       markSaved: this.session.markSaved.bind(this.session),
       markSaveFailed: this.session.markSaveFailed.bind(this.session),
     };
-    this.handle.snapshot().start!({ name: pageName, draftId, page: { ...doc, seq: this.sentSeq }, kind });
+    this.handle.snapshot().start!({ name: pageName, target, draftId, page: { ...doc, seq: this.sentSeq }, kind });
   };
 
   private readonly onSaveSettled = (): void => {

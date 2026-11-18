@@ -34,7 +34,7 @@
 
 // Image node. Its looks live in image.styles.css (plain css, scoped by the pipeline) — the
 // consumer-side styling path when the library's utility set isn't needed.
-import { defineComponentSide, useStyler } from '@mosetta/react';
+import { defineComponentSide, useStyler, useMediaSource } from '@mosetta/react';
 import { useSettings } from '@mosetta/react';
 import { IImageSettings } from './imageCommon';
 import './image.styles.css';
@@ -43,10 +43,11 @@ export default defineComponentSide<IImageSettings>({
   Component() {
     const styler = useStyler();
     const { src, alt, rounded } = useSettings<IImageSettings>();
+    const source = useMediaSource(src);
     if (!src) return <div className="ui-image-placeholder">no image set</div>;
     return <img {...styler.part('root')}
                 className={rounded ? 'ui-image ui-image-rounded' : 'ui-image'}
-                src={src}
+                src={source}
                 alt={alt} />;
   },
   // may be linked to a provider (i18n) instead of holding the text itself

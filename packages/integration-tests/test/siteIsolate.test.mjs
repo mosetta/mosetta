@@ -15,6 +15,7 @@ import { nodeBinding } from './harness/buildBinding.mjs';
 import { freePort } from './harness/freePort.mjs';
 import { signedFetch } from './harness/sign.mjs';
 import { editorId } from './harness/editorVersion.mjs';
+import { devEditorSession } from './harness/devEditorSession.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'editorapp');
@@ -37,6 +38,7 @@ function publish(contentRoot, kind, name, doc) {
 describe('the site isolate', () => {
   let dev = null;
   let contentRoot = '';
+  let session = null;
   const get = (p) => fetch(`${dev.origin}${p}`);
 
   beforeAll(async () => {
@@ -133,13 +135,36 @@ describe('the site isolate', () => {
     expect((await get('/framed')).status, 'the main engine\'s pages are still its own').toBe(200);
   });
 
+  it('a draft selector and forged local cookies confer no preview access', async () => {
+    for (const headers of [{}, { cookie: 'mosetta_dev_content=forged', 'sec-fetch-site': 'same-origin' }]) {
+      const denied = await fetch(`${dev.origin}/framed?previewToken=framed.draft-preview1`, { headers });
+      expect(denied.status).toBe(404);
+      expect(await denied.text()).not.toContain('Only in the draft');
+      expect((await fetch(`${dev.origin}/__mosetta__/preview/open?previewToken=framed.draft-preview1&path=/framed`, { headers, redirect: 'manual' })).status).toBe(403);
+    }
+  });
+
   it('the preview of a draft is the site\'s too: read per request, never the live page', async () => {
-    const res = await get('/framed?previewToken=framed.draft-preview1');
+    session = await devEditorSession(dev);
+    const opened = await session.fetch('/__mosetta__/preview/open?previewToken=framed.draft-preview1&path=/framed', { redirect: 'manual' });
+    expect(opened.status).toBe(302);
+    const res = await session.fetch(opened.headers.get('location'));
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html, 'the preview mark').toContain('window.__mosettaPreview=true');
     expect(html, 'the draft, server-rendered').toContain('Only in the draft');
     expect(html, 'not the live page').not.toContain('Inside the frame');
+  });
+
+  it('a revoked local session cannot reopen or read the draft, while published SSR stays anonymous', async () => {
+    expect((await session.fetch('/__mosetta__/dev/session/revoke', { method: 'POST' })).status).toBe(200);
+    const denied = await session.fetch('/framed?previewToken=framed.draft-preview1');
+    expect(denied.status).toBe(404);
+    expect(await denied.text()).not.toContain('Only in the draft');
+    expect((await session.fetch('/__mosetta__/preview/open?previewToken=framed.draft-preview1&path=/framed')).status).toBe(403);
+    const published = await get('/framed');
+    expect(published.status).toBe(200);
+    expect(await published.text()).toContain('Inside the frame');
   });
 
   it('the robots are the site\'s answer', async () => {

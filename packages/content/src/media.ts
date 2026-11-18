@@ -1,8 +1,7 @@
 // MEDIA: pictures and videos an author uploads from a settings form. They live in the project's
-// PUBLIC media store (its CDN folder) under `media/…` — a public asset like a module's css. The
-// browser puts the file there itself, through an address the Worker signed for exactly that key,
-// type and size (a video does not travel through a server action). The rules are pure data: what
-// may go up, how big, and under which key.
+// private staging bucket first. A signed PUT grants no public asset. Root separately verifies
+// the actual stored bytes and fresh publication rights before streaming to its fixed media/ key.
+// These types/rules carry no authorization claims, credentials or general store operations.
 const IMAGE_TYPES: Record<string, string> = {
   'image/png': 'png',
   'image/jpeg': 'jpg',
@@ -66,4 +65,72 @@ export function mediaObjectKey(name: string, type: string, now: Date = new Date(
   const yyyy = now.getUTCFullYear();
   const mm = String(now.getUTCMonth() + 1).padStart(2, '0');
   return `${MEDIA_PREFIX}${yyyy}/${mm}/${stamp}-${base}.${ext}`;
+}
+
+/** A PUT only fills private staging. Publication is a separate, freshly authorized operation. */
+export const MEDIA_FINALIZE_PATH = '/__mosetta__/media/finalize';
+export const MEDIA_TICKET_LIFETIME_MS = 5 * 60 * 1000;
+
+export interface IMediaUploadInput {
+  readonly scopeId: string;
+  readonly name: string;
+  readonly type: string;
+  readonly size: number;
+  /** SHA-256 of the file bytes, lowercase hex; the storage engine must verify it. */
+  readonly sha256: string;
+}
+export interface IMediaUploadTicket {
+  readonly ticket: string;
+  readonly expiresAtMs: number;
+  readonly upload: { readonly method: 'PUT'; readonly url: string; readonly headers: Readonly<Record<string, string>> };
+}
+export interface IMediaPublished { readonly url: string }
+/** Per-event private Root port; no store operations, credentials or authorization claims. */
+export interface IMediaUploadPort {
+  issue(input: IMediaUploadInput): Promise<IMediaUploadTicket>;
+  finalize(input: { readonly ticket: string }): Promise<IMediaPublished>;
+}
+
+export const MEDIA_COMPLETE_PATH = '/__mosetta__/media/complete';
+export const MEDIA_PUBLISH_PATH = '/__mosetta__/media/publish';
+export const MEDIA_SHARE_PATH = '/__mosetta__/media/share';
+export const MEDIA_RESOURCE_PATH = '/__mosetta__/media/resource/';
+/** Reserved to Root, even when a deployment uses its existing private working bucket. */
+export const PRIVATE_MEDIA_PREFIX = '__mosetta_media__/';
+
+export interface IMediaResourceTarget { readonly resourceId: string; readonly incarnation: string }
+export interface IMediaSaved extends IMediaResourceTarget { readonly reference: string; readonly size: number; readonly type: string }
+export interface IMediaResourcePort {
+  issue(input: IMediaUploadInput): Promise<IMediaUploadTicket>;
+  complete(input: { readonly ticket: string }): Promise<IMediaSaved>;
+  publish(input: IMediaResourceTarget): Promise<IMediaPublished>;
+  /** Root controller only. A media lease is an explicit technical read transfer, never identity. */
+  read(input: IMediaResourceTarget & { readonly range?: string; readonly head?: boolean; readonly grant?: string }): Promise<Response>;
+  /** The Root reads the actual target document; callers cannot supply a reference whitelist. */
+  share(input: { readonly previewToken: string; readonly expiresAtMs: number }): Promise<{ readonly grant: string | null }>;
+}
+const MEDIA_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+export const isMediaTarget = (value: IMediaResourceTarget): boolean => Boolean(value && MEDIA_UUID.test(value.resourceId) && MEDIA_UUID.test(value.incarnation));
+export const mediaReference = (value: IMediaResourceTarget): string => {
+  if (!isMediaTarget(value)) throw new Error('Invalid media reference');
+  return `${MEDIA_RESOURCE_PATH}${value.resourceId}/${value.incarnation}`;
+};
+/** Only an exact canonical relative reference; arbitrary URLs and embedded text are not capabilities. */
+export function parseMediaReference(value: string): IMediaResourceTarget | null {
+  if (typeof value !== 'string' || !value.startsWith(MEDIA_RESOURCE_PATH)) return null;
+  const parts = value.slice(MEDIA_RESOURCE_PATH.length).split('/');
+  const target = { resourceId: parts[0], incarnation: parts[1] };
+  return parts.length === 2 && isMediaTarget(target) ? target : null;
+}
+/** JSON documents only, bounded independently from their transport's byte limit. */
+export function mediaReferences(document: unknown): IMediaResourceTarget[] {
+  const refs = new Map<string, IMediaResourceTarget>(); let visited = 0;
+  const visit = (value: unknown, depth: number): void => {
+    if (++visited > 100_000 || depth > 128) throw new Error('Media reference scan limit');
+    if (typeof value === 'string') {
+      const target = parseMediaReference(value); if (target) refs.set(mediaReference(target), target);
+    } else if (Array.isArray(value)) for (const child of value) visit(child, depth + 1);
+    else if (value && typeof value === 'object') for (const child of Object.values(value)) visit(child, depth + 1);
+  };
+  visit(document, 0); if (refs.size > 128) throw new Error('Too many media references'); return [...refs.values()];
 }

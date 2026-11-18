@@ -12,6 +12,7 @@
     ".": "./mosetta.json"
   },
   "dependencies": {
+    "@mosetta/identity": "workspace:*",
     "@mosetta/content": "workspace:*",
     "@mosetta/core": "workspace:*",
     "@mosetta/di": "workspace:*",

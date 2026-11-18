@@ -2,10 +2,12 @@
 // before the stream begins (a refusal is the usual 4xx), a throw along the way ends the stream with
 // an error the reader gets, a stream with no end frame was cut, and a reader that goes away stops
 // the action — its signal aborts, its later emits go nowhere.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { IDENTITY_HEADER, readServerActionStream, ServerActionStreamToken, ServerActionToken } from '../../server-action/src/core/core';
 import { streamServerAction } from '../../server-action/src/client/stream';
-import { defineServerSide, describeServices, DiServerAction, DiServerStreamAction, ServerAction, ServerStreamAction } from '../../server-action/src/server/server';
+import { defineServerSide, describeServices, DiInject, DiServerAction, DiServerStreamAction, ServerAction, ServerStreamAction, SITE_TOKEN } from '../../server-action/src/server/server';
+import type { ISiteOfCall } from '../../server-action/src/core/core';
+import { HostProjectMemory } from '../../content/src/projectMemory';
 import type { ICreateSchema, IServerActionAccess, IServerStreamPayload } from '../../server-action/src/server/server';
 
 interface ICount { readonly upTo: number; readonly failAt?: number }
@@ -71,7 +73,27 @@ class PlainAction extends ServerAction<{ readonly id: string }, { readonly id: s
   }
 }
 
-const module = defineServerSide({ services: [CountAction, WaitAction, PlainAction] });
+@DiServerStreamAction(new ServerActionStreamToken<{}, ITick>({ actionName: 'memory' }))
+class MemoryStreamAction extends ServerStreamAction<{}, ITick> {
+  constructor(@DiInject(SITE_TOKEN) private readonly site: ISiteOfCall) {
+    super();
+  }
+
+  authorize() {
+    return true;
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    return builder.object({}).strict();
+  }
+
+  async stream({ emit }: IServerStreamPayload<{}, ITick>) {
+    emit({ n: 1 });
+    await new HostProjectMemory(this.site).readNotes();
+  }
+}
+
+const module = defineServerSide({ services: [CountAction, WaitAction, PlainAction, MemoryStreamAction] });
 const FULL_ID = '_ns_demo_t_server_n_counter_v_1';
 
 /** the module as a site answers it: `fetch` of the action's address */
@@ -121,6 +143,21 @@ describe('a streaming action', () => {
     expect(end.error).toEqual({ code: 'SERVER_ACTION_FAILED', message: 'no 3 here' });
   });
 
+  it.each([{ status: 403, code: 'FORBIDDEN' }, { status: 503, code: 'IDENTITY_UNAVAILABLE' }])('preserves private callback status $status in its terminal frame without retrying or changing HTTP 200', async ({ status, code }) => {
+    const outbound = { fetch: vi.fn((request: Request) => {
+      expect(new URL(request.url).pathname).toBe('/__mosetta__/project-memory');
+      return Promise.resolve(Response.json({ error: { code }, private: 'must not be echoed' }, { status }));
+    }) };
+    const answer = await module.fetch(new Request(`https://site.example/api/server-action/${FULL_ID}/memory`, { method: 'POST', body: '{}' }), { CALLER_OUTBOUND: outbound });
+    expect(answer.status).toBe(200);
+    const events: ITick[] = [];
+    const end = await readServerActionStream<ITick>(answer.body!, event => events.push(event));
+    expect(events).toEqual([{ n: 1 }]);
+    expect(end.error).toEqual({ code, status, message: 'The project memory request could not be completed' });
+    expect(JSON.stringify(end)).not.toContain('must not be echoed');
+    expect(outbound.fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('stops when its reader stops: the signal aborts and what it emits after goes nowhere', async () => {
     const stop = new AbortController();
     const events: ITick[] = [];
@@ -167,6 +204,11 @@ describe('reading a stream', () => {
     const end = await readServerActionStream(bodyOf('data: {"n":1}\n\n'), (e) => events.push(e));
     expect(events).toEqual([{ n: 1 }]);
     expect(end.error?.code).toBe('SERVER_ACTION_STREAM_CUT');
+  });
+
+  it.each([200, 399, 600, 403.5, '403', null])('ignores an invalid optional callback status %s', async status => {
+    const end = await readServerActionStream(bodyOf(`event: error\ndata: ${JSON.stringify({ code: 'FORBIDDEN', status })}\n\n`), () => undefined);
+    expect(end).toEqual({ error: { code: 'FORBIDDEN' } });
   });
 
   it('reads the error frame as the failure it says', async () => {

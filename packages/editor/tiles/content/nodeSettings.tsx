@@ -42,7 +42,7 @@ import type { IOutdatedNode } from './blockUpgrades';
 import { noticesOf } from './editingNotices';
 import type { IPrefabPart } from './prefabParts';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
-import { announceProjectIcon } from '../workbench/projectInfo';
+import { announceProjectIcon, useHostDescription } from '../workbench/projectInfo';
 import { basePathOf, DISTRIBUTIONS_SEGMENT } from '../workbench/workbenchAddress';
 import { useFeedThemeVariables } from './themeVariables';
 import { FORM_HOST_CLASS, INSPECTOR_TAB_ATTRIBUTE, tabOf } from '../canvas/settingsTabs';
@@ -692,7 +692,8 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
   useFeedThemeVariables(state);
   const self = useComponent().reference;
   // the media uploader the hosted forms find through the parent chain
-  ensureMediaUpload(di);
+  const host = useHostDescription();
+  ensureMediaUpload(di, host.info?.capabilities.media ?? null);
   // shares the palette's cache entry (same token+input) — no extra request
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
   const project = useProjectPrefabs();
@@ -725,7 +726,7 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
   // a block of a disconnected distribution has no form to show: the site leaves it out
   const disconnection = useDisconnection();
   const offNamespace = node && state.doc && node.id !== state.doc.id ? disconnectedOf(node.reference, disconnection.disabled) : null;
-  const hosted = Boolean(shown && state.doc && (part || shown.id !== state.doc.id) && entry?.hasEditor && !offNamespace);
+  const hosted = Boolean(host.known && shown && state.doc && (part || shown.id !== state.doc.id) && entry?.hasEditor && !offNamespace);
 
   // the root that will mount the form: the block's own library ships one → it renders its own
   // blocks and their forms; otherwise ours

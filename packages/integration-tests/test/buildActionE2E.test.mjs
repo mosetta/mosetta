@@ -34,9 +34,11 @@ describe('build action e2e', () => {
   let out = null;
 
   function postBuild(body) {
+    // Do not pool the outer test connection across CPU-heavy archive/local builds.
+    // Worker Loader keeps the composed isolate warm independently of this HTTP connection.
     return fetch(`http://127.0.0.1:${port}/api/server-action/${FULL}/build`, {
       method: 'POST',
-      headers: { 'content-type': 'application/octet-stream' },
+      headers: { 'content-type': 'application/octet-stream', connection: 'close' },
       body,
     });
   }

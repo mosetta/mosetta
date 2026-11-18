@@ -11,6 +11,7 @@
       "@mosetta/core",
       "@mosetta/di",
       "@mosetta/framework",
+      "@mosetta/identity",
       "@mosetta/stores",
       "@mosetta/react",
       "@mosetta/router",

@@ -59,6 +59,8 @@ export interface IProjectStorage {
 }
 
 export interface IProjectRecord {
+  /** Authoritative retained logical removal; raw status remains deleting. */
+  readonly retired?: boolean;
   readonly id: string;
   /** the author name of the project's own prefabs (and modules): given from the subdomain at
    *  creation, kept through a rename */
@@ -66,6 +68,8 @@ export interface IProjectRecord {
   /** `<subdomain>.<platform domain>` — unique, the project's address */
   readonly subdomain: string;
   readonly status: TProjectStatus;
+  /** SQL always supplies this flag; false holds a new project outside ordinary serving. */
+  readonly ready?: boolean;
   readonly mode: TProjectMode;
   readonly storage: IProjectStorage;
   readonly createdAt: string;

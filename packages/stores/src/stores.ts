@@ -33,3 +33,5 @@ export {
   StoreCapabilityCore,
 } from './capability';
 export type { ICapabilityGrant, IStoreCapability, TCapabilityGrant } from './capability';
+
+export { isPersonalMemoryKey } from './capability';

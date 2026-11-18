@@ -548,6 +548,9 @@ importers:
       '@mosetta/stores':
         specifier: workspace:*
         version: link:../stores
+      fast-sha256:
+        specifier: 1.3.0
+        version: 1.3.0
     devDependencies:
       zod:
         specifier: ^3
@@ -570,6 +573,9 @@ importers:
 
   packages/editor:
     dependencies:
+      '@mosetta/identity':
+        specifier: workspace:*
+        version: link:../identity
       '@mosetta/content':
         specifier: workspace:*
         version: link:../content
@@ -829,6 +835,9 @@ importers:
       '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
+      '@mosetta/settings':
+        specifier: workspace:*
+        version: link:../settings
       '@mosetta/stores':
         specifier: workspace:*
         version: link:../stores

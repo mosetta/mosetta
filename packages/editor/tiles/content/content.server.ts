@@ -1,9 +1,10 @@
+import { CONTENT_REUSE_TOKEN, CONTENT_MUTATIONS_TOKEN, ManagedContentSnapshot, mutationValue } from '@mosetta/content';
+import type { IContentMutationPort, IContentMutationTarget, IContentReusePort } from '@mosetta/content';
+import { ContentMutationAction, mutationTargetSchema, EditorContentMutations, EditorContentReuse } from './contentBase';
 // The editor's content persistence server module: the real API behind the visual editor.
 // Runs in a Worker Loader isolate; all disk access goes through the opt-in content transport to the
-// provider. This module is the TRUSTED writer: it includes DevContentTransport in its
-// services — that line IS the write capability (the framework blesses nothing by default).
+// provider. Mutations use the host's private typed command door; the isolate receives no raw writer.
 import {
-  ContentError,
   ContentRepository,
   ContentSchemas,
   CONTENT_REPOSITORY_TOKEN,
@@ -11,20 +12,17 @@ import {
   ICatalogEntry,
   IDistributionEntry,
   ILibraryPrefabEntry,
-  IBlueprintNodeDoc,
   ILoadedContent,
   ILoadedDraft,
   IPageDoc,
-  IPrefabDoc,
   prefabAsPage,
 } from '@mosetta/content';
-import type { ContentKind, IContentTransport } from '@mosetta/content';
+import type { IContentTransport } from '@mosetta/content';
 import { CONTENT_TRANSPORT_TOKEN } from '@mosetta/content';
 import { CONFIG_PATH } from '@mosetta/content/paths';
 import { DiInject, DiServerAction, defineServerSide, ICreateSchema } from '@mosetta/server-action/server';
 import type { ZodType } from 'zod';
 import { isEndpointDoc } from '@mosetta/content';
-import { homeFrameOf, PAGE_PRESET, startedPage } from './pagePreset';
 import type { TPageStart } from './pagePreset';
 import {
   createPageDraftToken,
@@ -45,8 +43,10 @@ import {
   paletteDraftsToken,
   paletteRolesToken,
   prefabTreesToken,
+  publishedPrefabsToken,
   projectConfigToken,
   publishPageToken,
+  movePageToken,
   refreshLiveSiteToken,
   savePageDraftToken,
 } from './contentCommon';
@@ -54,14 +54,10 @@ import {
   CATALOG_TOKEN,
   CatalogService,
   CONTENT_PUBLISH,
-  CONTENT_EDIT,
-  CONTENT_DELETE,
   ContentAction,
   editedFormOf,
   endpointIssues,
   pageReferences,
-  Publisher,
-  PUBLISHER_TOKEN,
   referenceIssues,
   storedFormOf,
 } from './contentBase';
@@ -71,7 +67,7 @@ import { CONTENT_TOOLS } from './contentTools';
 
 @DiServerAction(listPagesToken)
 class ListPagesAction extends ContentAction<IKindInput & { scopeId?: string }, { pages: IPageListEntry[] }> {
-  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository, @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport) {
     super(content);
   }
 
@@ -83,12 +79,15 @@ class ListPagesAction extends ContentAction<IKindInput & { scopeId?: string }, {
   // off the publish markers (the route table itself), a draft's comes with its summary — one
   // listing and the entities side by side, no document opened twice. A prefab has no route.
   protected async run({ kind = 'pages', scopeId }: IKindInput & { scopeId?: string }) {
+    const snapshot = new ManagedContentSnapshot(this.transport);
+    const content = new ContentRepository(snapshot);
     const [entities, live] = await Promise.all([
-      this.content.list(kind),
-      kind === 'pages' ? this.content.livePatterns().catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>()),
+      content.list(kind),
+      kind === 'pages' ? content.livePatterns().catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>()),
     ]);
     const pages: IPageListEntry[] = entities.filter((entity) => (scopeId === undefined || entity.meta.scopeId === scopeId) && this.readable(entity.meta)).map((entity) => ({
       name: entity.name,
+      target: snapshot.target(kind, entity.name),
       meta: entity.meta,
       drafts: entity.drafts.map(({ pattern, ...draft }): IPageDraftListItem => ({ ...draft, pattern: kind === 'pages' ? pattern ?? null : null })),
       livePattern: kind === 'pages' && entity.meta.live != null ? live.get(entity.name) ?? null : null,
@@ -100,8 +99,8 @@ class ListPagesAction extends ContentAction<IKindInput & { scopeId?: string }, {
 type TLoadInput = { name: string; rev?: number } & IKindInput;
 
 @DiServerAction(loadPageToken)
-class LoadPageAction extends ContentAction<TLoadInput, { page: ILoadedContent<IPageDoc> }> {
-  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
+class LoadPageAction extends ContentAction<TLoadInput, { page: ILoadedContent<IPageDoc>; target: IContentMutationTarget }> {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository, @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport) {
     super(content);
   }
 
@@ -110,16 +109,17 @@ class LoadPageAction extends ContentAction<TLoadInput, { page: ILoadedContent<IP
   }
 
   protected async run({ name, rev, kind = 'pages' }: TLoadInput) {
-    const loaded = await this.content.load<unknown>(kind, name, rev);
-    return { page: { ...loaded, doc: editedFormOf(kind, loaded.doc) } };
+    const snapshot = new ManagedContentSnapshot(this.transport);
+    const loaded = await new ContentRepository(snapshot).load<unknown>(kind, name, rev);
+    return { page: { ...loaded, doc: editedFormOf(kind, loaded.doc) }, target: snapshot.target(kind, name) };
   }
 }
 
 type TDraftInput = { name: string; draftId: string } & IKindInput;
 
 @DiServerAction(loadPageDraftToken)
-class LoadPageDraftAction extends ContentAction<TDraftInput, { draft: ILoadedDraft<IPageDoc> }> {
-  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
+class LoadPageDraftAction extends ContentAction<TDraftInput, { draft: ILoadedDraft<IPageDoc>; target: IContentMutationTarget }> {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository, @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport) {
     super(content);
   }
 
@@ -128,166 +128,125 @@ class LoadPageDraftAction extends ContentAction<TDraftInput, { draft: ILoadedDra
   }
 
   protected async run({ name, draftId, kind = 'pages' }: TDraftInput) {
-    const loaded = await this.content.loadDraft<unknown>(kind, name, draftId);
-    return { draft: { ...loaded, doc: editedFormOf(kind, loaded.doc) } };
+    const snapshot = new ManagedContentSnapshot(this.transport);
+    const loaded = await new ContentRepository(snapshot).loadDraft<unknown>(kind, name, draftId);
+    return { draft: { ...loaded, doc: editedFormOf(kind, loaded.doc) }, target: snapshot.target(kind, name) };
   }
 }
 
 type TPageInput = { name: string; page: IPageDoc; preset?: boolean } & IKindInput;
 
 @DiServerAction(createPageToken)
-class CreatePageAction extends ContentAction<TPageInput & { scopeId: string }, { draftId: string; started?: TPageStart }> {
-  protected override readonly targetScope = true;
-
-  protected override readonly permission = CONTENT_EDIT;
-
-  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
+class CreatePageAction extends ContentMutationAction<TPageInput & { scopeId: string }, { draftId: string; target: IContentMutationTarget; started?: TPageStart }> {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) content: ContentRepository, @DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {
     super(content);
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
-    return builder.object({ scopeId: builder.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/), name: s.entityName, page: s.pageDoc, preset: builder.boolean().optional(), kind: s.contentKind.optional() }) as unknown as ZodType<TPageInput & { scopeId: string }>;
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas) {
+    return builder.object({ name: schemas.entityName, page: schemas.pageDoc, scopeId: builder.string().min(1).max(200), preset: builder.boolean().optional(), kind: schemas.contentKind.optional() }) as unknown as ZodType<TPageInput & { scopeId: string }>;
   }
 
-  // with `preset`, a page starts as the site's pages do (pagePreset.ts): its blocks go into the
-  // site's page preset, or into its home page's frame
-  protected async run({ name, page, scopeId, preset = false, kind = 'pages' }: TPageInput & { scopeId: string }) {
-    const start = preset && kind === 'pages' ? await this.startOf() : null;
-    const placed = start ? startedPage(start.blocks, page.children ?? []) : null;
-    const made = placed?.started ? { ...page, children: placed.children } : page;
-    const draftId = await this.content.create(kind, name, storedFormOf(kind, made), scopeId, kind === 'prefabs' ? 'unit' : undefined);
-    return { draftId, ...(placed?.started ? { started: start!.from } : {}) };
-  }
-
-  /** what a new page of this site starts with: its preset, else its home page's frame; null — neither */
-  private async startOf(): Promise<{ from: TPageStart; blocks: IBlueprintNodeDoc[] } | null> {
-    const published = async (kind: ContentKind, name: string): Promise<IPageDoc | null> => {
-      try {
-        return editedFormOf(kind, (await this.content.load<unknown>(kind, name)).doc);
-      } catch (e) {
-        if (e instanceof ContentError) return null;
-        throw e;
-      }
-    };
-    const preset = await published('prefabs', PAGE_PRESET);
-    if (preset) return { from: 'pagePreset', blocks: preset.children ?? [] };
-    const home = await published('pages', 'home');
-    const frame = home ? homeFrameOf(home.children ?? []) : [];
-    return frame.length ? { from: 'home', blocks: frame } : null;
+  protected async run({ name, page, scopeId, preset, kind = 'pages' }: TPageInput & { scopeId: string }) {
+    return mutationValue(await this.mutations.create({ name, kind, scopeId, document: storedFormOf(kind, page), preset, ...(kind === 'prefabs' ? { type: 'unit' as const } : {}) }));
   }
 }
 
-type TSaveInput = { name: string; draftId: string; page: IPageDoc } & IKindInput;
+type TSaveInput = { target: IContentMutationTarget; name: string; draftId: string; page: IPageDoc } & IKindInput;
 
 @DiServerAction(savePageDraftToken)
-class SavePageDraftAction extends ContentAction<TSaveInput, { warnings: string[] }> {
-  protected override readonly permission = CONTENT_EDIT;
-
-  constructor(
-    @DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository,
-    @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
-  ) {
+class SavePageDraftAction extends ContentMutationAction<TSaveInput, { warnings: string[] }> {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) content: ContentRepository, @DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort, @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService) {
     super(content);
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
-    return builder.object({
-      name: s.entityName,
-      draftId: s.draftId,
-      page: s.pageDoc,
-      kind: s.contentKind.optional(),
-    }) as unknown as ZodType<TSaveInput>;
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas) {
+    return builder.object({ target: mutationTargetSchema(builder), name: schemas.entityName, draftId: schemas.draftId, page: schemas.pageDoc, kind: schemas.contentKind.optional() }) as unknown as ZodType<TSaveInput>;
   }
 
-  // save is SOFT on referential integrity (a draft may be half-done, a module may not be built yet):
-  // unknown references come back as warnings; publish is where they become errors. Concurrency is
-  // NOT soft: a page whose seq does not follow the stored draft's comes back as CONFLICT.
-  protected async run({ name, draftId, page, kind = 'pages' }: TSaveInput) {
+  protected async run({ name, target, draftId, page, kind = 'pages' }: TSaveInput) {
+    mutationValue(await this.mutations.save({ target, draftId, document: storedFormOf(kind, page) }));
     const warnings = kind === 'pages' && isEndpointDoc(page) ? endpointIssues(page) : referenceIssues(pageReferences(page), await this.catalog.knownReferences(), kind, name);
-    await this.content.saveDraft(kind, name, draftId, storedFormOf(kind, page));
     return { warnings };
   }
 }
 
-type TCreateDraftInput = { name: string; fromRev?: number } & IKindInput;
+type TCreateDraftInput = { target: IContentMutationTarget; name: string; fromRev?: number } & IKindInput;
 
 @DiServerAction(createPageDraftToken)
-class CreatePageDraftAction extends ContentAction<TCreateDraftInput, { draftId: string; page: IPageDoc }> {
-  protected override readonly requireRead = true;
-
-  protected override readonly permission = CONTENT_EDIT;
-
-  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
+class CreatePageDraftAction extends ContentMutationAction<TCreateDraftInput, { draftId: string; target: IContentMutationTarget }> {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) content: ContentRepository, @DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {
     super(content);
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
-    return builder.object({ name: s.entityName, fromRev: s.revision.optional(), kind: s.contentKind.optional() });
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas) {
+    return builder.object({ target: mutationTargetSchema(builder), name: schemas.entityName, fromRev: schemas.revision.optional(), kind: schemas.contentKind.optional() });
   }
 
-  protected async run({ name, fromRev, kind = 'pages' }: TCreateDraftInput) {
-    const { id, doc } = await this.content.createDraft(kind, name, fromRev);
-    return { draftId: id, page: editedFormOf(kind, doc) };
+  protected async run({ target, fromRev }: TCreateDraftInput) {
+    return { ...mutationValue(await this.mutations.fork({ target, source: { revision: fromRev } })), target };
   }
 }
 
 @DiServerAction(forkPageDraftToken)
-class ForkPageDraftAction extends ContentAction<TPageInput, { draftId: string; page: IPageDoc }> {
-  protected override readonly permission = CONTENT_EDIT;
-
-  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
+class ForkPageDraftAction extends ContentMutationAction<TPageInput & { target: IContentMutationTarget }, { draftId: string; target: IContentMutationTarget }> {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) content: ContentRepository, @DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {
     super(content);
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
-    return builder.object({ name: s.entityName, page: s.pageDoc, kind: s.contentKind.optional() }) as unknown as ZodType<TPageInput>;
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas) {
+    return builder.object({ target: mutationTargetSchema(builder), name: schemas.entityName, page: schemas.pageDoc, kind: schemas.contentKind.optional() }) as unknown as ZodType<TPageInput & { target: IContentMutationTarget }>;
   }
 
-  protected async run({ name, page, kind = 'pages' }: TPageInput) {
-    const { id, doc } = await this.content.forkDraft(kind, name, storedFormOf(kind, page));
-    return { draftId: id, page: editedFormOf(kind, doc) };
+  protected async run({ target, page, kind = 'pages' }: TPageInput & { target: IContentMutationTarget }) {
+    return { ...mutationValue(await this.mutations.fork({ target, source: { document: storedFormOf(kind, page) } })), target };
   }
 }
 
-type TPublishInput = TDraftInput & { title?: string };
+type TPublishInput = TDraftInput & { target: IContentMutationTarget; title?: string };
 
 @DiServerAction(publishPageToken)
-class PublishPageAction extends ContentAction<TPublishInput, { live: number }> {
-  protected override readonly permission = CONTENT_PUBLISH;
-
-  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository, @DiInject(PUBLISHER_TOKEN) private readonly publisher: Publisher) {
-    super(accessContent);
+class PublishPageAction extends ContentMutationAction<TPublishInput, { live: number }> {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) content: ContentRepository, @DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {
+    super(content);
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
-    return builder.object({ name: s.entityName, draftId: s.draftId, kind: s.contentKind.optional(), title: builder.string().max(80).optional() });
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas) {
+    return builder.object({ target: mutationTargetSchema(builder), name: schemas.entityName, draftId: schemas.draftId, title: builder.string().max(80).optional(), kind: schemas.contentKind.optional() });
   }
 
-  protected async run(input: TPublishInput) {
-    return { live: await this.publisher.publish(this.schemas, input) };
+  protected async run({ target, draftId, title }: TPublishInput) {
+    return mutationValue(await this.mutations.publish({ target, draftId, title }));
+  }
+}
+
+@DiServerAction(publishedPrefabsToken)
+class PublishedPrefabsAction extends ContentAction<{}, { namespace: string | null; prefabs: readonly { name: string; rev: number }[] }> {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) content: ContentRepository, @DiInject(CONTENT_REUSE_TOKEN) private readonly reuse: IContentReusePort) {
+    super(content);
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder']) {
+    return builder.object({});
+  }
+
+  protected run() {
+    return this.reuse.publishedPrefabs({});
   }
 }
 
 @DiServerAction(prefabTreesToken)
 class PrefabTreesAction extends ContentAction<{ names: string[] }, { prefabs: IPrefabTree[] }> {
-  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) content: ContentRepository, @DiInject(CONTENT_REUSE_TOKEN) private readonly reuse: IContentReusePort) {
     super(content);
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
-    return builder.object({ names: builder.array(s.entityName).max(100) });
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas) {
+    return builder.object({ names: builder.array(schemas.entityName).max(100) });
   }
 
   protected async run({ names }: { names: string[] }) {
-    const loaded = await Promise.all([...new Set(names)].map(async (name): Promise<IPrefabTree | null> => {
-      try {
-        const { rev, doc } = await this.content.load<IPrefabDoc>('prefabs', name);
-        return { name, rev, doc: prefabAsPage(doc) };
-      } catch {
-        return null; // not there, or never published: nothing to show for it
-      }
-    }));
-    return { prefabs: loaded.filter((p): p is IPrefabTree => p !== null) };
+    const result = await this.reuse.publishedPrefabs({ names });
+    return { prefabs: result.prefabs.flatMap(({ name, rev, doc }): IPrefabTree[] => doc ? [{ name, rev, doc: prefabAsPage(doc) }] : []) };
   }
 }
 
@@ -328,40 +287,49 @@ class RefreshLiveSiteAction extends ContentAction<{}, { refreshed: boolean }> {
 }
 
 @DiServerAction(discardPageDraftToken)
-class DiscardPageDraftAction extends ContentAction<TDraftInput, {}> {
-  protected override readonly permission = CONTENT_EDIT;
-
-  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
+class DiscardPageDraftAction extends ContentMutationAction<TDraftInput & { target: IContentMutationTarget }, {}> {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) content: ContentRepository, @DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {
     super(content);
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
-    return builder.object({ name: s.entityName, draftId: s.draftId, kind: s.contentKind.optional() });
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas) {
+    return builder.object({ target: mutationTargetSchema(builder), name: schemas.entityName, draftId: schemas.draftId, kind: schemas.contentKind.optional() });
   }
 
-  protected async run({ name, draftId, kind = 'pages' }: TDraftInput) {
-    await this.content.discardDraft(kind, name, draftId);
-    return {};
+  protected async run({ target, draftId }: TDraftInput & { target: IContentMutationTarget }) {
+    return mutationValue(await this.mutations.discard({ target, draftId }));
   }
 }
 
 type TNameInput = { name: string } & IKindInput;
 
 @DiServerAction(deletePageToken)
-class DeletePageAction extends ContentAction<TNameInput, {}> {
-  protected override readonly permission = CONTENT_DELETE;
-
-  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) private readonly content: ContentRepository) {
+class DeletePageAction extends ContentMutationAction<TNameInput & { target: IContentMutationTarget }, {}> {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) content: ContentRepository, @DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {
     super(content);
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas) {
-    return builder.object({ name: s.entityName, kind: s.contentKind.optional() });
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas) {
+    return builder.object({ target: mutationTargetSchema(builder), name: schemas.entityName, kind: schemas.contentKind.optional() });
   }
 
-  protected async run({ name, kind = 'pages' }: TNameInput) {
-    await this.content.delete(kind, name);
-    return {};
+  protected async run({ target }: TNameInput & { target: IContentMutationTarget }) {
+    return mutationValue(await this.mutations.delete({ target }));
+  }
+}
+
+@DiServerAction(movePageToken)
+class MovePageAction extends ContentMutationAction<TNameInput & { target: IContentMutationTarget; scopeId: string; newName?: string }, { target: IContentMutationTarget }> {
+  constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) content: ContentRepository, @DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {
+    super(content);
+  }
+
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas) {
+    return builder.object({ target: mutationTargetSchema(builder), name: schemas.entityName, kind: schemas.contentKind.optional(), scopeId: builder.string().min(1).max(200), newName: schemas.entityName.optional() });
+  }
+
+  protected async run({ target, scopeId, newName }: TNameInput & { target: IContentMutationTarget; scopeId: string; newName?: string }) {
+    return mutationValue(await this.mutations.move({ target, scopeId, ...(newName === undefined ? {} : { name: newName }) }));
   }
 }
 
@@ -413,11 +381,13 @@ class PaletteDraftsAction extends ContentAction<{}, { palettes: IPaletteDrafts[]
   }
 }
 
-// DevContentTransport in `services` is the OPT-IN write capability:
-// the editor is the trusted writer; a module without this line cannot resolve the transport.
+// Protected resource writes use the event-bound typed host port. Managed transport is read-only.
 export default defineServerSide({
   services: [
     DevContentTransport,
+    EditorContentMutations,
+    EditorContentReuse,
+    PublishedPrefabsAction,
     ContentRepository,
     CatalogService,
     ListPagesAction,
@@ -433,10 +403,10 @@ export default defineServerSide({
     PrefabTreesAction,
     DiscardPageDraftAction,
     DeletePageAction,
+    MovePageAction,
     ListComponentsAction,
     PaletteDraftsAction,
     PaletteRolesAction,
-    Publisher,
     // the same work as an assistant's tools — what a site's MCP address offers (contentTools.ts)
     ...CONTENT_TOOLS,
   ],
