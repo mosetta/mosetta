@@ -9,6 +9,8 @@ export class PublicAccessKeysCache {
 
   private loading: { readonly until: number } | null = null;
 
+  private waiters = 0;
+
   private nextAttempt = 0;
 
   private retryAfter = 0;
@@ -54,18 +56,36 @@ export class PublicAccessKeysCache {
     if (!AccessPassPolicy.text(kid, 128)) throw new IdentityError('INVALID_PASS');
     const started = this.now();
     if (!Number.isSafeInteger(started) || started < 0) throw new IdentityError('INVALID_CONFIG');
-    const held = this.held;
-    const valid = held && held.checkedAt <= started && held.expiresAt > started;
-    if (valid && held.keys.jwks().keys.some((key) => key.kid === kid)) return this.key(held.keys, kid);
-    if (started < this.retryAfter) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    if (valid && started < this.nextAttempt) throw new IdentityError('INVALID_PASS');
-    // Other requests cannot borrow this request's pending RPC promise. A bounded busy marker
-    // prevents cold or expired-key traffic from starting parallel reads, including with TTL zero.
-    if (this.loading && this.loading.until > started) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    if (!valid) this.held = null;
-    const loaded = await this.load(read, started);
-    if (this.ttlMs > 0 && started + this.ttlMs <= this.now()) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    return this.key(loaded, kid);
+    const waitUntil = Date.now() + this.cooldownMs;
+    let waiting = false;
+    try {
+      while (true) {
+        const checked = this.now();
+        const held = this.held;
+        const valid = held && held.checkedAt <= checked && held.expiresAt > checked;
+        if (valid && held.keys.jwks().keys.some((key) => key.kid === kid)) return this.key(held.keys, kid);
+        if (checked < this.retryAfter) throw new IdentityError('IDENTITY_UNAVAILABLE');
+        if (valid && checked < this.nextAttempt) throw new IdentityError('INVALID_PASS');
+        if (this.loading && this.loading.until > checked) {
+          if (!waiting && this.waiters >= 256) throw new IdentityError('IDENTITY_UNAVAILABLE');
+          if (!waiting) {
+            this.waiters++; waiting = true;
+          }
+          const remaining = waitUntil - Date.now();
+          if (remaining <= 0) throw new IdentityError('IDENTITY_UNAVAILABLE');
+          // The timer belongs to this request. Only completed public data crosses requests.
+          await new Promise<void>((resolve) => setTimeout(resolve, Math.min(25, remaining)));
+          continue;
+        }
+        if (waiting && Date.now() >= waitUntil) throw new IdentityError('IDENTITY_UNAVAILABLE');
+        if (!valid) this.held = null;
+        const loaded = await this.load(read, started);
+        if (this.ttlMs > 0 && started + this.ttlMs <= this.now()) throw new IdentityError('IDENTITY_UNAVAILABLE');
+        return this.key(loaded, kid);
+      }
+    } finally {
+      if (waiting) this.waiters--;
+    }
   }
 
   private async key(keys: AccessKeyRepository, kid: string): Promise<CryptoKey> {

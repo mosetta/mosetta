@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { exportJWK, generateKeyPair } from 'jose';
 import { AccessKeyRepository, PublicAccessKeysCache } from '../../identity/src/identity';
 import type { JWK } from 'jose';
@@ -75,27 +75,116 @@ describe('public key data with request-local transports', () => {
       await expect(new PublicAccessKeysCache().using(() => Promise.resolve(value)).resolve('first')).rejects.toMatchObject({ status: 503 });
   });
 
-  it('bounds concurrent cold reads without sharing a request promise, while TTL zero stays uncached', async () => {
-    for (const ttl of [0, 100]) {
-      const cache = new PublicAccessKeysCache(() => 0, ttl, 10);
-      let reads = 0;
-      let finish!: (value: unknown) => void;
-      const pending = cache.using(() => {
-        reads += 1;
-        return new Promise((resolve) => {
-          finish = resolve;
+  it('waits for completed cold public data without sharing a request promise, while TTL zero performs its own read', async () => {
+    vi.useFakeTimers();
+    try {
+      for (const ttl of [0, 100]) {
+        let now = 0;
+        const cache = new PublicAccessKeysCache(() => now, ttl, 1000);
+        const reads: string[] = [];
+        let active = 0, maxActive = 0, closed = false, settled = false;
+        let finish!: (value: unknown) => void;
+        const pending = cache.using(() => {
+          if (closed) throw new Error('The first request transport is closed');
+          reads.push('first'); active++; maxActive = Math.max(maxActive, active);
+          return new Promise((resolve) => {
+            finish = resolve;
+          }).finally(() => {
+            active--;
+          });
+        }).resolve('first');
+        const other = cache.using(() => {
+          reads.push('second'); active++; maxActive = Math.max(maxActive, active); active--;
+          return Promise.resolve(new AccessKeyRepository({ keys: [first] }).jwks());
         });
-      }).resolve('first');
+        const waiting = other.resolve('first').then((key) => {
+          settled = true; return key;
+        });
+        await vi.advanceTimersByTimeAsync(25);
+        expect(settled).toBe(false); expect(reads).toEqual(['first']); expect(active).toBe(1);
+        now = 50;
+        finish(new AccessKeyRepository({ keys: [first] }).jwks());
+        await pending; closed = true;
+        await vi.advanceTimersByTimeAsync(25);
+        await expect(waiting).resolves.toBeTruthy();
+        expect(reads).toEqual(ttl === 0 ? ['first', 'second'] : ['first']);
+        expect(maxActive).toBe(1);
+        if (ttl > 0) {
+          now = 100;
+          let freshReads = 0;
+          await expect(cache.using(() => {
+            freshReads++; return Promise.reject(new Error('Expired source unavailable'));
+          }).resolve('first')).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+          expect(freshReads).toBe(1); // Waiting did not restart the first load's TTL at now=50.
+        }
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('bounds an abandoned cold load wait without starting a parallel request reader', async () => {
+    vi.useFakeTimers();
+    try {
+      const cache = new PublicAccessKeysCache(() => 0, 1000, 50);
+      let finish!: (value: unknown) => void;
+      const owner = cache.using(() => new Promise(resolve => {
+        finish = resolve;
+      })).resolve('first');
+      let otherReads = 0;
+      const failed = expect(cache.using(() => {
+        otherReads++; return Promise.resolve(new AccessKeyRepository({ keys: [first] }).jwks());
+      }).resolve('first')).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE', status: 503 });
+      await vi.advanceTimersByTimeAsync(50);
+      await failed; expect(otherReads).toBe(0);
+      finish(new AccessKeyRepository({ keys: [first] }).jwks()); await owner;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('limits concurrent cold waiters to 256 without additional public-key reads', async () => {
+    vi.useFakeTimers();
+    try {
+      const cache = new PublicAccessKeysCache(() => 0, 1000, 1000);
+      let finish!: (value: unknown) => void;
+      const owner = cache.using(() => new Promise(resolve => {
+        finish = resolve;
+      })).resolve('first');
+      let otherReads = 0;
       const other = cache.using(() => {
-        reads += 1;
-        return Promise.resolve(new AccessKeyRepository({ keys: [first] }).jwks());
+        otherReads++; return Promise.reject(new Error('A waiter must not use another transport'));
       });
+      const waiting = Promise.all(Array.from({ length: 256 }, () => other.resolve('first')));
       await expect(other.resolve('first')).rejects.toMatchObject({ status: 503 });
-      expect(reads).toBe(1);
-      finish(new AccessKeyRepository({ keys: [first] }).jwks());
-      await pending;
-      await expect(other.resolve('first')).resolves.toBeTruthy();
-      expect(reads).toBe(ttl === 0 ? 2 : 1);
+      expect(otherReads).toBe(0);
+      finish(new AccessKeyRepository({ keys: [first] }).jwks()); await owner;
+      await vi.advanceTimersByTimeAsync(25);
+      expect(await waiting).toHaveLength(256); expect(otherReads).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('propagates a failed cold load and retry cooldown to waiters without their own retry', async () => {
+    vi.useFakeTimers();
+    try {
+      const cache = new PublicAccessKeysCache(() => 0, 1000, 1000);
+      let finish!: (value: unknown) => void;
+      const owner = expect(cache.using(() => new Promise(resolve => {
+        finish = resolve;
+      })).resolve('first')).rejects.toMatchObject({ status: 503 });
+      let otherReads = 0;
+      const other = cache.using(() => {
+        otherReads++; return Promise.resolve(new AccessKeyRepository({ keys: [first] }).jwks());
+      });
+      const waiting = expect(other.resolve('first')).rejects.toMatchObject({ status: 503 });
+      finish({ keys: [first] }); // Private material is rejected before any cache publication.
+      await owner; await vi.advanceTimersByTimeAsync(25); await waiting;
+      await expect(other.resolve('first')).rejects.toMatchObject({ status: 503 });
+      expect(otherReads).toBe(0);
+    } finally {
+      vi.useRealTimers();
     }
   });
 
