@@ -206,7 +206,9 @@ export async function spawnWorkerd({ binPath, configPath, port, timeoutMs = 1500
   while (Date.now() < deadline) {
     if (exited) throw new Error(`workerd exited early (code=${exited.code} signal=${exited.signal})`);
     try {
-      await fetch(url); // any HTTP response (incl. 404) means the socket is up
+      // Do not leave a readiness socket in Node's pool for the first real command to reuse.
+      const response = await fetch(url, { headers: { connection: 'close' } });
+      await response.body?.cancel(); // any HTTP response (incl. 404) means the socket is up
       return child;
     } catch {
       await new Promise((r) => setTimeout(r, 100));
