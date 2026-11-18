@@ -149,6 +149,10 @@ export default {
       const bob = await manager.open({ personId: 'bob', kind: 'program', label: 'Native Bob', grant: { id: crypto.randomUUID(), ceiling: [
         { projectId: PROJECT, permission: 'assistant.use', scopeId: 'blog' }, { projectId: PROJECT, permission: 'content.read', scopeId: 'blog' },
       ] } });
+      // Establish readiness through the real public-key RPC before the parallel service scenario.
+      // The key cache deliberately rejects overlapping cold reads; its separate tests cover that policy.
+      const ready = await identityConsumerOf(env).identity(new Request(SHOP, { headers: { authorization: 'Bearer ' + alice.accessToken } }));
+      if (ready?.person.id !== 'alice') throw new Error('The native identity fixture is not ready');
       return Response.json({ alice: { token: alice.accessToken, tokenId: (await verifier.verify(alice.accessToken)).tokenId },
         bob: { token: bob.accessToken, tokenId: (await verifier.verify(bob.accessToken)).tokenId } });
     }

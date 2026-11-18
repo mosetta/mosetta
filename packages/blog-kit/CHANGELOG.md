@@ -1,5 +1,9 @@
 # @mosetta/blog-kit
 
+## 0.0.5
+
+- Ship the existing blocks with the identity and scoped content framework under a new immutable release.
+
 ## 0.0.4
 
 - Every block has its page — what it is for, its settings, how to use it — shipped beside the block and named in the catalog. Nothing a page shows changed.

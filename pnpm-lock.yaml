@@ -490,7 +490,7 @@ importers:
         version: 6.15.1
       workerd:
         specifier: ^1.20260630.1
-        version: 1.20260719.1
+        version: 1.20260921.1
 
   packages/cloudflare:
     dependencies:
