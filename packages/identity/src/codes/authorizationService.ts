@@ -8,7 +8,7 @@ import { AccessPolicy, ProjectAllowances } from '../authorization/policy';
 import { GrantCeilings } from '../grants/ceilings';
 import { IdentityRedirects } from '../oauth/redirectUris';
 import type { IAccessProof } from '../access/model';
-import type { ICurrentProjectAccessReader } from '../authorization/currentModel';
+import type { ICurrentProjectAccess, ICurrentProjectAccessReader } from '../authorization/currentModel';
 import type { IIdentityAuthorizationRequest, IIdentityConsentTemplate } from './authorizationModel';
 
 export interface IIdentityConsentSource {
@@ -99,25 +99,47 @@ export class IdentityAuthorizationService {
     if (!chosen.length && !atomic.length || chosen.some((one) => !one) || atomic.some((one) => !one)) throw new IdentityError('INVALID_REQUEST');
     const may = GrantCeilings.parse(ProjectAllowances.unique([...chosen.flatMap((one) => one!.may), ...atomic]));
     if (!may?.length) throw new IdentityError('INVALID_REQUEST');
+    let ordinal = 0;
     for (const projectId of new Set(may.map((one) => one.projectId))) {
-      const current = await this.current.read(proof, projectId, { fresh: true });
+      ordinal += 1;
+      const started = Date.now();
+      let current: ICurrentProjectAccess;
+      try {
+        current = await this.current.read(proof, projectId, { fresh: true });
+      } catch (error) {
+        console.warn('Consent current access rejected', { ordinal, elapsedMs: Math.max(0, Date.now() - started),
+          code: error instanceof IdentityError ? error.code : 'IDENTITY_UNAVAILABLE' });
+        throw error;
+      }
       if (!new AccessPolicy(projectId, current.scopeIds).covers(current, may.filter((one) => one.projectId === projectId))) throw new IdentityError('FORBIDDEN');
     }
     return may;
   }
 
   async approve(nonce: string, token: string, selected: readonly string[], operations: readonly { readonly template: number; readonly index: number }[] = []): Promise<string> {
-    const proof = await this.proof(token);
-    const request = await this.requests.read(nonce);
-    if (request.view?.personId !== proof.personId || request.view.sessionId !== proof.sessionId) throw new IdentityError('INVALID_PASS');
-    const ceiling = await this.ceiling(request, proof, selected, operations);
-    const taken = await this.requests.take(nonce, proof);
-    const issued = await this.codes.issue({ mode: taken.mode, clientId: taken.clientId, redirectUri: taken.redirectUri,
-      challenge: taken.challenge, personId: proof.personId, sessionId: proof.sessionId, label: taken.label, ceiling });
-    const callback = new URL(taken.redirectUri);
-    callback.searchParams.set('code', issued.code);
-    callback.searchParams.set('state', taken.state);
-    return callback.href;
+    const started = Date.now();
+    let phase = 'proof';
+    try {
+      const proof = await this.proof(token);
+      phase = 'request';
+      const request = await this.requests.read(nonce);
+      if (request.view?.personId !== proof.personId || request.view.sessionId !== proof.sessionId) throw new IdentityError('INVALID_PASS');
+      phase = 'ceiling';
+      const ceiling = await this.ceiling(request, proof, selected, operations);
+      phase = 'take';
+      const taken = await this.requests.take(nonce, proof);
+      phase = 'issue';
+      const issued = await this.codes.issue({ mode: taken.mode, clientId: taken.clientId, redirectUri: taken.redirectUri,
+        challenge: taken.challenge, personId: proof.personId, sessionId: proof.sessionId, label: taken.label, ceiling });
+      const callback = new URL(taken.redirectUri);
+      callback.searchParams.set('code', issued.code);
+      callback.searchParams.set('state', taken.state);
+      return callback.href;
+    } catch (error) {
+      console.warn('Consent approval rejected', { phase, elapsedMs: Math.max(0, Date.now() - started),
+        code: error instanceof IdentityError ? error.code : 'IDENTITY_UNAVAILABLE' });
+      throw error;
+    }
   }
 
   async deny(nonce: string, token: string): Promise<string> {

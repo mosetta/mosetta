@@ -1,13 +1,15 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { exportJWK, generateKeyPair } from 'jose';
 import { AccessKeyRepository, AccessPassPolicy, AccessPassVerifier, CurrentIdentity, CurrentProjectAccess, IdentityAuthorizationCodes,
-  IdentityAuthorizationRequests, IdentityAuthorizationService, IdentityCodeExchange, IdentityOAuthClients, IdentitySessionManager,
+  IdentityAuthorizationRequests, IdentityAuthorizationService, IdentityCodeExchange, IdentityError, IdentityOAuthClients, IdentitySessionManager,
   MemoryIdentityAuthorizationRequests, MemoryIdentityCodes, MemoryIdentityOAuthClients, MemoryIdentitySessions } from '../../identity/src/identity';
 import type { IIdentityConsentTemplate } from '../../identity/src/identity';
 import type { IProjectAllowance } from '../../identity/src/authorization';
 
 let keys: AccessKeyRepository;
 const policy = new AccessPassPolicy({ issuer: 'https://identity.test', audience: 'mosetta:test' });
+
+afterEach(() => vi.restoreAllMocks());
 
 beforeAll(async () => {
   keys = new AccessKeyRepository({ keys: [{ ...await exportJWK((await generateKeyPair('ES256', { extractable: true })).privateKey), kid: 'consent' }] }, 'consent');
@@ -49,10 +51,11 @@ describe('authorization consent from actual interactive credentials', () => {
       return request;
     }
     return { service, sessions, manager, verifier, requests, exchange, codes, clients, client, root, input, pkce, may,
-      templates, fresh, allowedBrowsers, prepared, proposals: () => proposals };
+      templates, current, fresh, allowedBrowsers, prepared, proposals: () => proposals };
   }
 
   it('issues only the saved selected ceiling, preserves callback state and rechecks current access freshly', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const f = await fixture();
     const request = await f.prepared();
     f.templates.push({ ...f.templates[0], id: 'project:publisher', may: [{ projectId: 'project', permission: 'content.publish', scopeId: 'blog' }] });
@@ -68,6 +71,7 @@ describe('authorization consent from actual interactive credentials', () => {
     expect(proof.kind).toBe('program');
     expect(await f.sessions.grant(proof.grantId!)).toMatchObject({ ceiling: [{ projectId: 'project', permission: 'content.read', scopeId: 'common' }] });
     expect(f.fresh).toEqual([true]);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('rejects tampered or repeated selections and never accepts posted grants or browser mode', async () => {
@@ -144,5 +148,52 @@ describe('authorization consent from actual interactive credentials', () => {
     const tokens = await f.exchange.browser({ code: callback.searchParams.get('code')!, clientId: 'browser:https://site.test',
       redirectUri: 'https://site.test/__mosetta__/identity/callback', verifier: f.pkce });
     expect(tokens.sessionId).toBe(f.root.sessionId);
+  });
+
+  it('logs only safe ordinal and timings for a fresh current failure, preserves its object and does not consume consent', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    const f = await fixture();
+    f.templates.push({ id: 'private-second-role', name: 'Second', projectId: 'private-second-project', projectName: 'Private second',
+      may: [{ projectId: 'private-second-project', permission: 'content.read', scopeId: 'common' }] });
+    const request = await f.prepared();
+    const failure = new IdentityError('IDENTITY_UNAVAILABLE');
+    Object.assign(failure, { detail: 'private-provider-failure', token: f.root.accessToken, nonce: request.nonce });
+    const read = f.current.read.bind(f.current);
+    vi.spyOn(f.current, 'read').mockImplementation((proof, projectId, options) => {
+      if (projectId === 'private-second-project') {
+        clock.mockReturnValue(1042);
+        return Promise.reject(failure);
+      }
+      return read(proof, projectId, options);
+    });
+    const take = vi.spyOn(f.requests, 'take');
+    const issue = vi.spyOn(f.codes, 'issue');
+    await expect(f.service.approve(request.nonce, f.root.accessToken, ['project:reader', 'private-second-role'])).rejects.toBe(failure);
+    expect(warn.mock.calls).toEqual([
+      ['Consent current access rejected', { ordinal: 2, elapsedMs: 42, code: 'IDENTITY_UNAVAILABLE' }],
+      ['Consent approval rejected', { phase: 'ceiling', elapsedMs: 42, code: 'IDENTITY_UNAVAILABLE' }],
+    ]);
+    const logged = JSON.stringify(warn.mock.calls);
+    for (const value of [request.nonce, f.root.accessToken, 'private-provider-failure', 'private-second-project', 'private-second-role', f.client.id]) expect(logged).not.toContain(value);
+    expect(f.current.read).toHaveBeenNthCalledWith(2, expect.anything(), 'private-second-project', { fresh: true });
+    expect(take).not.toHaveBeenCalled();
+    expect(issue).not.toHaveBeenCalled();
+    expect((await f.requests.read(request.nonce)).view).not.toBeNull();
+  });
+
+  it.each(['proof', 'issue'])('preserves the original %s error and logs no untrusted detail', async phase => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(Date, 'now').mockReturnValue(2000);
+    const f = await fixture();
+    const request = await f.prepared();
+    const failure = phase === 'proof' ? new IdentityError('INVALID_PASS') : new Error('private-issuer-token-detail');
+    if (phase === 'proof') vi.spyOn(f.verifier, 'verify').mockRejectedValueOnce(failure);
+    else vi.spyOn(f.codes, 'issue').mockRejectedValueOnce(failure);
+    await expect(f.service.approve(request.nonce, f.root.accessToken, ['project:reader'])).rejects.toBe(failure);
+    expect(warn.mock.calls).toEqual([['Consent approval rejected', { phase, elapsedMs: 0,
+      code: phase === 'proof' ? 'INVALID_PASS' : 'IDENTITY_UNAVAILABLE' }]]);
+    const logged = JSON.stringify(warn.mock.calls);
+    for (const value of [request.nonce, f.root.accessToken, 'private-issuer-token-detail', f.client.id]) expect(logged).not.toContain(value);
   });
 });
