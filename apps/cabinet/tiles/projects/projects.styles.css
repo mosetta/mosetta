@@ -65,29 +65,100 @@
 }
 
 .cab-who {
+  position: relative;
+  min-width: 0;
+}
+
+.cab-who__trigger {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
+  min-height: 40px;
   gap: 10px;
+  padding: 7px 11px;
+  border: 1px solid var(--cab-line);
+  border-radius: 10px;
+  background: var(--cab-surface);
+  list-style: none;
+  text-decoration: none;
   font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cab-who__trigger::-webkit-details-marker {
+  display: none;
+}
+
+.cab-who__trigger:hover,
+.cab-who[open] .cab-who__trigger {
+  border-color: var(--cab-muted);
+}
+
+.cab-who__trigger:not(.cab-who__trigger--link)::after {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: -3px 2px 0 3px;
+  border: solid var(--cab-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
 }
 
 .cab-who__tile {
+  flex: none;
   border-radius: 6px;
 }
 
 .cab-who__login {
-  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.cab-who__out {
-  color: var(--cab-muted) !important;
+.cab-who__panel {
+  position: absolute;
+  z-index: 5;
+  inset: calc(100% + 7px) 0 auto auto;
+  display: grid;
+  width: 208px;
+  padding: 5px;
+  border: 1px solid var(--cab-line);
+  border-radius: 12px;
+  background: var(--cab-surface);
+  box-shadow: 0 8px 24px rgb(27 31 51 / 10%);
+}
+
+.cab-who__action {
+  display: block;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  color: inherit;
+  text-align: left;
   text-decoration: none;
-  padding-left: 10px;
-  border-left: 1px solid var(--cab-line);
+  cursor: pointer;
 }
 
-.cab-who__out:hover {
-  color: var(--cab-ink) !important;
+.cab-who__action:hover:not([aria-disabled='true']) {
+  background: var(--cab-canvas);
+}
+
+.cab-who__action[aria-disabled='true'] {
+  color: var(--cab-muted);
+  cursor: wait;
+}
+
+.cab-who__error {
+  margin: 0;
+  padding: 5px 10px;
+  color: var(--cab-danger);
+  font-size: 13px;
 }
 
 /* ---- the page ---- */

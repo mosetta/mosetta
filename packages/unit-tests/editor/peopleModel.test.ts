@@ -19,12 +19,12 @@ describe('People wire model', () => {
     expect(sitePeopleOf({ ...body, roles: [{ ...body.roles[0], projectId: 'foreign' }] })).toBeNull();
   });
 
-  it('shows stable references using the current role and scope titles', () => {
+  it('shows stable references using the current role, operation and scope titles', () => {
     const list = sitePeopleOf(body)!;
     expect(heldRoleLabel({ roleId: 'owner' }, list.roles)).toBe('Owner');
     expect(heldRoleLabel({ roleId: 'absent' }, list.roles)).toBe('absent');
-    expect(roleSummary(list.roles[0], list.scopes, list.roles)).toBe('everything · all scopes');
-    expect(roleSummary({ projectId: 'project', id: 'reviewer', title: 'Reviewer', includes: ['owner'], allowances: [{ permission: 'content.read', scopeId: 'blog' }], protected: false }, list.scopes, list.roles))
-      .toBe('all of Owner, content.read · Blog');
+    expect(roleSummary(list.roles[0], list.scopes, list.roles, list.permissions)).toBe('Full access to the project and all of its scopes.');
+    expect(roleSummary({ projectId: 'project', id: 'reviewer', title: 'Reviewer', includes: ['owner'], allowances: [{ permission: 'content.read', scopeId: 'blog' }], protected: false }, list.scopes, list.roles, list.permissions))
+      .toBe('Includes Owner, Read · Blog');
   });
 });

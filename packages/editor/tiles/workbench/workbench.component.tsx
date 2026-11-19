@@ -118,6 +118,53 @@ const PrefabsIcon = (
   </svg>
 );
 
+const ScopesIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M5.5 2.75H3v2.5m7.5-2.5H13v2.5m0 5.5v2.5h-2.5m-5 0H3v-2.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+          strokeLinejoin="round" />
+    <circle cx="8"
+            cy="8"
+            r="2"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3" />
+  </svg>
+);
+
+const PeopleIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <circle cx="6"
+            cy="5"
+            r="2.2"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4" />
+    <path d="M2 13v-1a4 4 0 0 1 8 0v1m.5-10a2.2 2.2 0 0 1 0 4.3m1.5 2a3.5 3.5 0 0 1 2 3.2v.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round" />
+  </svg>
+);
+
+const RolesIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M8 2.4 12.7 4v3.5c0 2.7-2.1 4.5-4.7 6.1C5.4 12 3.3 10.2 3.3 7.5V4zm-2 5.4 1.4 1.4 2.6-2.6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+          strokeLinejoin="round" />
+  </svg>
+);
+
 const FoldIcon = (
   <svg viewBox="0 0 16 16"
        aria-hidden="true">
@@ -190,12 +237,13 @@ function writeFlag(key: string, value: boolean): void {
 const projectNameOf = (host: string): string => host.split(':')[0].split('.')[0] || host;
 
 /** a line of the sidebar's navigation: a link, moving in place */
-function NavItem({ active, href, icon, children, testId, tooltip }: { active: boolean; href: string; icon: ReactNode; children: ReactNode; testId: string; tooltip?: string }) {
+function NavItem({ active, href, icon, children, testId, tooltip }: { active: boolean; href: string; icon: ReactNode; children: string; testId: string; tooltip?: string }) {
   return (
     <Link className={`workbench__nav-item${active ? ' workbench__nav-item--active' : ''}`}
           href={href}
           data-test-id={testId}
           data-tooltip={tooltip}
+          aria-label={children}
           aria-current={active ? 'page' : undefined}>
       <span className="workbench__nav-icon">{icon}</span>
       <span className="workbench__nav-label">{children}</span>
@@ -222,6 +270,15 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
     || (view.view === 'editor' && view.kind === kind);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
+  const accountMenu = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const closeOutside = (event: PointerEvent) => {
+      const menu = accountMenu.current;
+      if (menu?.open && !event.composedPath().includes(menu)) menu.open = false;
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, []);
   const signOutHere = async () => {
     if (signingOut) return;
     setSigningOut(true);
@@ -240,6 +297,13 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
     }
   };
   const signOut = Boolean(project.signedIn && project.authOrigin);
+  const accountLogin = project.signedIn?.login ?? (project.described ? 'Not signed in' : 'Local workbench');
+  const accountFace = <>
+    <Mosaic seed={project.signedIn?.login.toLowerCase() ?? 'mosetta'}
+            size={28}
+            className="workbench__account-mosaic" />
+    <span className="workbench__account-login">{accountLogin}</span>
+  </>;
   const name = projectNameOf(project.host);
   const pathTo = (target: 'home' | 'distributions' | 'studio' | 'api' | 'scopes' | 'people' | 'roles' | ContentKind): string => scopeHref(pathOfView(base, target === 'home' || target === 'distributions' || target === 'studio' || target === 'api' || target === 'scopes' || target === 'people' || target === 'roles'
     ? { view: target }
@@ -264,6 +328,7 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
         <Link className="workbench__project"
               href={pathTo('home')}
               data-test-id="workbench-project"
+              aria-label={`${name} — Home`}
               data-tooltip={compact ? `${name} — Home` : undefined}>
           {project.icon ? (
             <img className="workbench__project-icon"
@@ -349,18 +414,18 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
         {project.capabilities.scopes ? <NavItem active={view.view === 'scopes'}
                                                 href={pathTo('scopes')}
                                                 testId="workbench-nav-scopes"
-                                                icon={PrefabsIcon}
+                                                icon={ScopesIcon}
                                                 tooltip={compact ? 'Scopes' : undefined}>Scopes</NavItem> : null}
         {project.capabilities.members ? <>
           <NavItem active={view.view === 'people'}
                    href={pathTo('people')}
                    testId="workbench-nav-people"
-                   icon={HomeIcon}
+                   icon={PeopleIcon}
                    tooltip={compact ? 'People' : undefined}>People</NavItem>
           <NavItem active={view.view === 'roles'}
                    href={pathTo('roles')}
                    testId="workbench-nav-roles"
-                   icon={PrefabsIcon}
+                   icon={RolesIcon}
                    tooltip={compact ? 'Roles' : undefined}>Roles</NavItem>
         </> : null}
         {assistant ? (
@@ -391,29 +456,37 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
         </div>
       ) : null}
       <div className="workbench__account"
-           data-test-id="workbench-account"
-           data-tooltip={compact ? (project.signedIn?.login ?? (project.described ? 'Not signed in' : 'Local workbench')) : undefined}>
-        {project.signedIn ? (
-          <>
-            <Mosaic seed={project.signedIn.login.toLowerCase()}
-                    size={28}
-                    className="workbench__account-mosaic" />
-            <span className="workbench__account-login">{project.signedIn.login}</span>
-            {project.accountUrl ? <a className="workbench__account-out"
-                                     href={project.accountUrl}>Sessions and keys</a> : null}
-            {signOut ? <button type="button"
-                               className="workbench__account-out"
-                               disabled={signingOut}
-                               onClick={() => void signOutHere()}>Sign out</button> : null}
-            {signOutError ? <span role="alert">{signOutError}</span> : null}
-          </>
+           data-test-id="workbench-account">
+        {project.signedIn && (project.accountUrl || signOut) ? (
+          <details className="workbench__account-menu"
+                   ref={accountMenu}
+                   onBlur={(event) => {
+                     if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+                   }}
+                   onKeyDown={(event) => {
+                     if (event.key !== 'Escape' || !event.currentTarget.open) return;
+                     event.stopPropagation();
+                     event.currentTarget.open = false;
+                     event.currentTarget.querySelector('summary')?.focus();
+                   }}>
+            <summary className="workbench__account-face workbench__account-trigger"
+                     aria-label={`Account: ${accountLogin}`}>
+              {accountFace}
+            </summary>
+            <div className="workbench__account-panel">
+              {project.accountUrl ? <a className="workbench__account-action"
+                                       href={project.accountUrl}>Sessions and keys</a> : null}
+              {signOut ? <button type="button"
+                                 className="workbench__account-action"
+                                 aria-disabled={signingOut}
+                                 onClick={() => void signOutHere()}>{signingOut ? 'Signing out…' : 'Sign out'}</button> : null}
+              {signOutError ? <p className="workbench__account-error"
+                                 role="alert">{signOutError}</p> : null}
+            </div>
+          </details>
         ) : (
-          <>
-            <Mosaic seed="mosetta"
-                    size={28}
-                    className="workbench__account-mosaic" />
-            <span className="workbench__account-login">{project.described ? 'Not signed in' : 'Local workbench'}</span>
-          </>
+          <div className="workbench__account-face"
+               data-tooltip={compact ? accountLogin : undefined}>{accountFace}</div>
         )}
       </div>
     </nav>
@@ -528,15 +601,21 @@ function Shell() {
     if (router?.active) void router.navigate(path);
     else window.location.assign(path);
   }, [base, router]);
-  // the editor wants the room: entering it folds the sidebar to its icons, leaving it unfolds —
-  // unless the sidebar is pinned open; a fold or unfold by hand holds until the next crossing
+  // The editor and narrow viewports fold the sidebar to its icons unless it is pinned.
   const [pinned, setPinned] = useState(() => readFlag(SIDEBAR_PINNED_KEY, false));
-  const [compact, setCompact] = useState(() => editor && !pinned);
+  const [compact, setCompact] = useState(() => !pinned && (editor || window.innerWidth <= 640));
   const [wasEditor, setWasEditor] = useState(editor);
   if (wasEditor !== editor) {
     setWasEditor(editor);
-    if (!pinned) setCompact(editor);
+    if (!pinned) setCompact(editor || window.innerWidth <= 640);
   }
+  useEffect(() => {
+    if (pinned || editor) return undefined;
+    const narrow = window.matchMedia?.('(max-width: 640px)');
+    const update = (event: MediaQueryListEvent) => setCompact(event.matches);
+    narrow?.addEventListener('change', update);
+    return () => narrow?.removeEventListener('change', update);
+  }, [pinned, editor]);
   const recent = useRecent();
   const onPinned = useCallback((next: boolean): void => {
     setPinned(next);

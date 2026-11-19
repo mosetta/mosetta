@@ -1,7 +1,7 @@
 // What the cabinet's pages share: the person's account as the cabinet's own code reads it from the
 // registry (`myAccount`, projects.server.ts), the bar on top, the sign-in, and the settings of a
 // site — the pages are the list of sites (projects) and one site's settings (site).
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAddToHead } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
 import { Mosaic } from '@mosetta/ui';
@@ -187,6 +187,15 @@ export function useAccount(): { load: TLoad; auth: string | null | undefined; ac
 export function TopBar({ account, auth, accountUrl }: { account: IAccount | null; auth: string | null | undefined; accountUrl?: string | null }) {
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
+  const accountMenu = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const closeOutside = (event: PointerEvent) => {
+      const menu = accountMenu.current;
+      if (menu?.open && !event.composedPath().includes(menu)) menu.open = false;
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, []);
   const signOutHere = async () => {
     if (signingOut) return;
     setSigningOut(true);
@@ -213,22 +222,40 @@ export function TopBar({ account, auth, accountUrl }: { account: IAccount | null
                 size={22} />
         <span className="cab-brand__name">mosetta</span>
       </a>
-      {accountUrl ? <a className="cab-who__out"
-                       data-test-id="cab-account-link"
-                       href={accountUrl}>Sessions and keys</a> : null}
-      {account && auth && (
-        <div className="cab-who">
-          <Mosaic seed={account.login.toLowerCase()}
-                  size={22}
-                  className="cab-who__tile" />
-          <span className="cab-who__login">{account.login}</span>
-          <button type="button"
-                  className="cab-who__out"
-                  disabled={signingOut}
-                  onClick={() => void signOutHere()}>Sign out</button>
-          {signOutError ? <span role="alert">{signOutError}</span> : null}
-        </div>
-      )}
+      {account && auth ? (
+        <details className="cab-who"
+                 ref={accountMenu}
+                 onBlur={(event) => {
+                   if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+                 }}
+                 onKeyDown={(event) => {
+                   if (event.key !== 'Escape' || !event.currentTarget.open) return;
+                   event.stopPropagation();
+                   event.currentTarget.open = false;
+                   event.currentTarget.querySelector('summary')?.focus();
+                 }}>
+          <summary className="cab-who__trigger"
+                   aria-label={`Account: ${account.login}`}>
+            <Mosaic seed={account.login.toLowerCase()}
+                    size={24}
+                    className="cab-who__tile" />
+            <span className="cab-who__login">{account.login}</span>
+          </summary>
+          <div className="cab-who__panel">
+            {accountUrl ? <a className="cab-who__action"
+                             data-test-id="cab-account-link"
+                             href={accountUrl}>Sessions and keys</a> : null}
+            <button type="button"
+                    className="cab-who__action"
+                    aria-disabled={signingOut}
+                    onClick={() => void signOutHere()}>{signingOut ? 'Signing out…' : 'Sign out'}</button>
+            {signOutError ? <p className="cab-who__error"
+                               role="alert">{signOutError}</p> : null}
+          </div>
+        </details>
+      ) : accountUrl ? <a className="cab-who__trigger cab-who__trigger--link"
+                          data-test-id="cab-account-link"
+                          href={accountUrl}>Sessions and keys</a> : null}
     </header>
   );
 }

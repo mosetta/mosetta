@@ -11,6 +11,7 @@ import { useHostDescription } from '../workbench/projectInfo';
 import { basePathOf, NEW_ITEM, pathOfView } from '../workbench/workbenchAddress';
 import { scopeHref, useSelectedScope } from '../workbench/selectedScope';
 import './workbenchPage.css';
+import '../workbenchHome/workbenchAccess.css';
 
 const SCOPES_CHANGED = 'mosetta:scopes-changed';
 
@@ -88,7 +89,7 @@ export function ScopesView() {
   const base = useScopeBase();
   const { data, problem, reload } = useScopes();
   const selected = useSelectedScope();
-  return <section className="wb-page"
+  return <section className="wb-page wb-access"
                   data-test-id="workbench-scopes">
     <header className="wb-page__header">
       <div><h1 className="wb-page__heading">Scopes</h1><p className="wb-page__intro">Group resources and give roles access to each group.</p></div>
@@ -96,25 +97,31 @@ export function ScopesView() {
                             href={scopeHref(scopesHref(base, NEW_ITEM), selected)}
                             data-test-id="scope-create">Create scope</Link> : null}
     </header>
-    {problem ? <div className="wb-problem"
-                    role="alert">{problem} <button type="button"
-                                                   className="wb-button"
-                                                   onClick={() => void reload().catch(() => undefined)}>Reload</button></div> : null}
-    {!data && !problem ? <p className="wb-note">Loading scopes…</p> : null}
-    <ul className="wb-cards">
-      {data?.scopes.map((scope) => <li className="wb-card"
-                                       key={scope.id}
-                                       data-test-id="scope-card"
-                                       data-scope-id={scope.id}>
-        <div className="wb-card__top"><Link className="wb-card__title"
-                                            href={scopeHref(scopesHref(base, scope.id), selected)}>{scope.title}</Link>{scope.id === 'common' ? <span className="wb-pill">Default</span> : null}</div>
+    {problem ? <div className="wb-problem wb-actions"
+                    role="alert"><span>{problem}</span><button type="button"
+                                                               className="wb-button"
+                                                               onClick={() => void reload().catch(() => undefined)}>Reload</button></div> : null}
+    {!data && !problem ? <p className="wb-note"
+                            role="status">Loading scopes…</p> : null}
+    {data?.scopes.length ? <ul className="wb-cards">
+      {data.scopes.map((scope) => <li className="wb-card"
+                                      key={scope.id}
+                                      data-test-id="scope-card"
+                                      data-scope-id={scope.id}>
+        <div className="wb-card__top">
+          <Link className="wb-card__title"
+                href={scopeHref(scopesHref(base, scope.id), selected)}>{scope.title}</Link>
+          {scope.id === 'common' ? <span className="wb-pill">Default</span> : null}
+        </div>
         {scope.description ? <p className="wb-card__lead">{scope.description}</p> : null}
-        <div className="wb-card__foot"><Link className="wb-button"
-                                             href={scopeHref(pathOfView(base, { view: 'list', kind: 'pages' }).pathname, scope.id)}>Open resources</Link>
-        <Link className="wb-button"
-              href={scopeHref(scopesHref(base, scope.id), selected)}>{scope.manage ? 'Settings' : 'Details'}</Link></div>
+        <div className="wb-card__foot">
+          <Link className="wb-button"
+                href={scopeHref(pathOfView(base, { view: 'list', kind: 'pages' }).pathname, scope.id)}>Open resources</Link>
+          <Link className="wb-button"
+                href={scopeHref(scopesHref(base, scope.id), selected)}>{scope.manage ? 'Settings' : 'Details'}</Link>
+        </div>
       </li>)}
-    </ul>
+    </ul> : data ? <div className="wb-empty"><p>No scopes available.</p></div> : null}
   </section>;
 }
 
@@ -158,14 +165,17 @@ export function ScopePage({ id }: { id: string }) {
       setBusy(false);
     }
   };
-  return <section className={`wb-page wb-page--narrow${busy ? ' wb-busy' : ''}`}
+  return <section className={`wb-page wb-page--narrow wb-access${busy ? ' wb-busy' : ''}`}
                   data-test-id="workbench-scope-page"
                   aria-busy={busy}
                   data-frozen={busy || undefined}>
     <Link className="wb-back"
           href={scopeHref(scopesHref(base), selected)}>Scopes</Link>
-    <header className="wb-page__header"><div><h1 className="wb-page__heading">{creating ? 'Create scope' : scope?.title ?? 'Scope'}</h1>
-      <p className="wb-page__intro">Roles control access to the resources placed in this scope.</p></div></header>
+    <header className="wb-page__header">
+      <div><h1 className="wb-page__heading">{creating ? 'Create scope' : scope?.title ?? 'Scope'}</h1>
+        <p className="wb-page__intro">Roles control access to the resources in this scope.</p></div>
+      {scope?.id === 'common' ? <span className="wb-pill">Default</span> : null}
+    </header>
     {state.problem || problem ? <p className="wb-problem"
                                    role="alert">{problem ?? state.problem}</p> : null}
     {stale ? <button type="button"
@@ -177,28 +187,39 @@ export function ScopePage({ id }: { id: string }) {
                        setTitle(null);
                        setDescription(null);
                      }).catch((error: unknown) => setProblem(Errors.toError(error).message))}>Reload current settings</button> : null}
-    {!state.data ? <p className="wb-note">Loading scope…</p> : !creating && !scope ? <p className="wb-note">This scope is unavailable.</p> : <form className="wb-panel"
-                                                                                                                                                   onSubmit={(event) => {
-                                                                                                                                                     event.preventDefault();
-                                                                                                                                                     void save();
-                                                                                                                                                   }}>
-      <label>Title<input className="wb-input"
-                         data-test-id="scope-title"
-                         required
-                         maxLength={80}
-                         value={title ?? scope?.title ?? ''}
-                         disabled={!permitted || stale}
-                         onChange={(event) => setTitle(event.target.value)} /></label>
-      <div><span>Description</span><Composer size="roomy"
-                                             maxLength={1000}
-                                             rows={3}
-                                             value={description ?? scope?.description ?? ''}
-                                             disabled={!permitted || stale}
-                                             onChange={setDescription} /></div>
-      {permitted ? <div className="wb-actions"><button type="submit"
-                                                       className="wb-button wb-button--main"
-                                                       data-test-id="scope-save"
-                                                       disabled={stale || !(title ?? scope?.title ?? '').trim()}>{busy ? 'Working…' : creating ? 'Create scope' : 'Save settings'}</button></div> : <p className="wb-note">Your roles allow viewing these settings.</p>}
-    </form>}
+    {!state.data && !state.problem ? <p className="wb-note"
+                                        role="status">Loading scope…</p> : null}
+    {state.data && !creating && !scope ? <div className="wb-empty"><p>This scope is unavailable.</p></div> : null}
+    {state.data && (creating || scope) ? <form className="wb-panel"
+                                               onSubmit={(event) => {
+                                                 event.preventDefault();
+                                                 void save();
+                                               }}>
+      <h2 className="wb-panel__title">Scope details</h2>
+      <label className="wb-access__field">Title<input className="wb-input"
+                                                      data-test-id="scope-title"
+                                                      required
+                                                      maxLength={80}
+                                                      value={title ?? scope?.title ?? ''}
+                                                      disabled={!permitted || stale || busy}
+                                                      onChange={(event) => setTitle(event.target.value)} /></label>
+      <div className="wb-access__field"
+           role="group"
+           aria-labelledby="scope-description-label">
+        <span id="scope-description-label">Description</span>
+        <Composer size="roomy"
+                  maxLength={1000}
+                  rows={3}
+                  value={description ?? scope?.description ?? ''}
+                  disabled={!permitted || stale || busy}
+                  onChange={setDescription} />
+      </div>
+      {permitted ? <div className="wb-actions">
+        <button type="submit"
+                className="wb-button wb-button--main"
+                data-test-id="scope-save"
+                disabled={busy || stale || !(title ?? scope?.title ?? '').trim()}>{busy ? 'Working…' : creating ? 'Create scope' : 'Save settings'}</button>
+      </div> : <p className="wb-access__note">You can view these settings.</p>}
+    </form> : null}
   </section>;
 }

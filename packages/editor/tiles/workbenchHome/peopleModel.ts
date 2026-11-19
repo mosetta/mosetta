@@ -74,11 +74,14 @@ export function heldRoleLabel(held: IHeldRole, roles: readonly ISiteRole[]): str
   return roles.find((role) => role.id === held.roleId)?.title ?? held.roleId;
 }
 
-export function roleSummary(role: ISiteRole, scopes: readonly IScopeShown[], roles: readonly ISiteRole[] = []): string {
-  const included = role.includes.map((id) => `all of ${roles.find((one) => one.id === id)?.title ?? id}`);
+export function roleSummary(role: ISiteRole, scopes: readonly IScopeShown[], roles: readonly ISiteRole[], permissions: readonly IPermissionShown[]): string {
+  if (role.protected) return 'Full access to the project and all of its scopes.';
+  const included = role.includes.map((id) => `Includes ${roles.find((one) => one.id === id)?.title ?? id}`);
   const own = role.allowances.map(({ permission, scopeId }) => {
-    const scope = scopeId === '*' ? 'all scopes' : scopes.find((one) => one.id === scopeId)?.title ?? scopeId;
-    return `${permission === '*' ? 'everything' : permission} · ${scope}`;
+    const operation = permissions.find((one) => one.name === permission);
+    const scope = operation?.target === 'project' ? 'entire project'
+      : scopeId === '*' ? 'all scopes' : scopes.find((one) => one.id === scopeId)?.title ?? scopeId;
+    return `${permission === '*' ? 'Everything' : operation?.title ?? permission} · ${scope}`;
   });
   return [...included, ...own].join(', ') || 'No capabilities';
 }

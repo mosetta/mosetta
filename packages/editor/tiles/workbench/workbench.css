@@ -12,6 +12,7 @@
   display: flex;
   width: 100%;
   height: 100vh;
+  height: 100dvh;
   min-height: 0;
   overflow: hidden;
   font: var(--mosetta-wb-font)/1.45 ui-sans-serif, system-ui, sans-serif;
@@ -144,6 +145,13 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.workbench__nav > * {
+  flex-shrink: 0;
 }
 
 /* ---- compact: the icons alone, every word in a tooltip ---------------------------------------- */
@@ -168,7 +176,7 @@
 .workbench__sidebar--compact .workbench__project-name,
 .workbench__sidebar--compact .workbench__nav-label,
 .workbench__sidebar--compact .workbench__account-login,
-.workbench__sidebar--compact .workbench__account-out {
+.workbench__sidebar--compact .workbench__account-trigger::after {
   display: none;
 }
 
@@ -186,9 +194,17 @@
 }
 
 .workbench__sidebar--compact .workbench__account {
-  justify-content: center;
   width: 100%;
   padding: 8px 0 0;
+}
+
+.workbench__sidebar--compact .workbench__account-face {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.workbench__sidebar--compact .workbench__account-panel {
+  inset: auto auto 0 calc(100% + 8px);
 }
 
 .workbench__nav-item,
@@ -275,12 +291,49 @@
 
 /* the account at the bottom, as every dashboard has it */
 .workbench__account {
-  display: flex;
-  align-items: center;
-  gap: 9px;
+  flex: none;
   margin-top: auto;
-  padding: 8px 8px 0;
+  padding-top: 8px;
   border-top: 1px solid var(--wb-border);
+}
+
+.workbench__account-menu {
+  position: relative;
+}
+
+.workbench__account-face {
+  display: flex;
+  box-sizing: border-box;
+  align-items: center;
+  min-height: 40px;
+  gap: 9px;
+  padding: 6px 8px;
+  border-radius: 7px;
+}
+
+.workbench__account-trigger {
+  list-style: none;
+  cursor: pointer;
+}
+
+.workbench__account-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.workbench__account-trigger:hover,
+.workbench__account-menu[open] .workbench__account-trigger {
+  background: #efeff1;
+}
+
+.workbench__account-trigger::after {
+  content: '';
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin: 3px 3px 0 auto;
+  border: solid var(--wb-muted);
+  border-width: 1.5px 0 0 1.5px;
+  transform: rotate(45deg);
 }
 
 .workbench__account-mosaic {
@@ -296,16 +349,56 @@
   font-weight: 500;
 }
 
-.workbench__account-out {
-  margin-left: auto;
-  font-size: var(--mosetta-wb-font-xs);
-  color: var(--wb-muted);
-  text-decoration: none;
+.workbench__account-panel {
+  position: absolute;
+  z-index: 15;
+  inset: auto 0 calc(100% + 6px) 0;
+  display: grid;
+  min-width: 184px;
+  padding: 5px;
+  border: 1px solid var(--wb-border);
+  border-radius: var(--wb-tab-radius);
+  background: #fff;
+  box-shadow: 0 8px 20px rgb(24 24 27 / 10%);
 }
 
-.workbench__account-out:hover {
+.workbench__account-action {
+  display: block;
+  box-sizing: border-box;
+  min-height: 36px;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: var(--mosetta-wb-font-sm);
   color: var(--wb-ink);
-  text-decoration: underline;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.workbench__account-action:hover:not([aria-disabled='true']) {
+  background: #efeff1;
+}
+
+.workbench__account-action[aria-disabled='true'] {
+  color: var(--wb-muted);
+  cursor: wait;
+}
+
+.workbench__nav-item:focus-visible,
+.workbench__account-trigger:focus-visible,
+.workbench__account-action:focus-visible {
+  outline: 2px solid var(--wb-blue);
+  outline-offset: -2px;
+}
+
+.workbench__account-error {
+  margin: 0;
+  padding: 5px 9px;
+  color: #b42318;
+  font-size: var(--mosetta-wb-font-sm);
 }
 
 /* ---- the content ---------------------------------------------------------------------------- */

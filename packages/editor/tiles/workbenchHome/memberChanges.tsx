@@ -42,11 +42,13 @@ export function MemberChangeProblem({ mutation, list, reload }: {
   return <>
     {mutation.problem ? <p className="wb-problem"
                            role="alert">{mutation.problem}</p> : null}
-    {mutation.uses.length ? <div className="wb-panel"><h2>Used by</h2><ul>
-      {mutation.uses.map((use) => <li key={`${use.kind}:${use.id}`}>{use.kind === 'member'
-        ? list.people.find((person) => person.id === use.id)?.login ?? 'A project participant'
-        : use.kind === 'role' ? `Role: ${list.roles.find((role) => role.id === use.id)?.title ?? 'Unavailable role'}` : 'An active invitation'}</li>)}
-    </ul></div> : null}
+    {mutation.uses.length ? <div className="wb-panel wb-access__references">
+      <h2 className="wb-panel__title">Used by</h2><ul className="wb-access__summary">
+        {mutation.uses.map((use) => <li key={`${use.kind}:${use.id}`}>{use.kind === 'member'
+          ? list.people.find((person) => person.id === use.id)?.login ?? 'A project participant'
+          : use.kind === 'role' ? `Role: ${list.roles.find((role) => role.id === use.id)?.title ?? 'Unavailable role'}` : 'An active invitation'}</li>)}
+      </ul>
+    </div> : null}
     {mutation.stale ? <button className="wb-button"
                               type="button"
                               disabled={mutation.busy}
