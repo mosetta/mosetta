@@ -136,6 +136,37 @@ describe('bounded WHO data across real signed API requests', () => {
     await expect(f.who()).rejects.toMatchObject({ status: 503 });
   });
 
+  it('rechecks a fresh profile once after an unavailable reply and keeps the new reply’s original stamp', async () => {
+    const f = await fixture();
+    const start = f.now();
+    f.transform((profile) => {
+      if (f.profileReads() !== 1) return profile;
+      f.advance(500);
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    });
+    const access = identityConsumerOf(f.env);
+    const caller = await access.caller(f.request(), f.project.id, { fresh: true });
+    expect(caller?.person.login).toBe('Alice');
+    expect(caller?.current.expiresAtMs).toBe(start + 10_000);
+    expect(f.profileReads()).toBe(2);
+    f.advance(10_000);
+    f.offline();
+    await expect(f.who()).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('keeps fresh profile denials terminal and stops after the second unavailable reply', async () => {
+    const f = await fixture();
+    const access = identityConsumerOf(f.env);
+    f.transform(() => {
+      throw new IdentityError('INVALID_PASS');
+    });
+    await expect(access.identity(f.request())).rejects.toMatchObject({ status: 401 });
+    expect(f.profileReads()).toBe(1);
+    f.offline();
+    await expect(access.identity(f.request())).rejects.toMatchObject({ status: 503 });
+    expect(f.profileReads()).toBe(3);
+  });
+
   it.each([[3000, 10_000], [10_000, 2000]])('clamps original lifetime by server %s and client %s TTL', async (serverTtl, clientTtl) => {
     const f = await fixture(serverTtl, clientTtl);
     await f.who();
