@@ -28,6 +28,7 @@ export interface IWorkerStub {
 }
 export interface IWorkerLoader {
   get(name: string, factory: () => IWorkerCode | Promise<IWorkerCode>): IWorkerStub;
+  load?(code: IWorkerCode): IWorkerStub;
 }
 
 // Worker env (bindings). DEFAULT_PROVIDER_ORIGIN: the app's provider when no trusted-layer headers

@@ -13,7 +13,7 @@ import { IDENTITY_HEADER, CALLER_OUTBOUND_BINDING, PERSONAL_MEMORY_BINDING, PLAT
 import type { IMaterializedStoreAsset } from '../storeBoundary';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { ILineInstruction, IArtifactRef } from '@mosetta/router/core';
-import type { IResponseCache, IWorkerLoader, TWorkerModule } from '../types';
+import type { IResponseCache, IWorkerCode, IWorkerLoader, TWorkerModule } from '../types';
 import { ServerTiming } from '../serverTiming';
 import { ARTIFACT_LRU, ARTIFACT_STORE_CONTROL, COMPAT_DATE, COMPAT_FLAGS, COMPOSE_WAIT_MS, ENTITY_ID_RE, MODULE_PATH_RE, RECOMPOSE_MAX_BYTES, RECOMPOSE_REFS_MAX, RECOMPOSE_REFS_MAX_BYTES, SAFE_NAME_RE, StoreResolver, asDescriptor, engineOf, errorJson, isLiveSite, isSiteIsolate, msg, readCapped, siteOf, sriOf, text, toBase64 } from './shared';
 import { databaseEnv, grantedEnv, secretsEnv } from './shared';
@@ -23,6 +23,9 @@ import type { IGrants, ILocated, IPrivateDescriptor, TStoreView } from './shared
 import { instructionSourceIdentity } from './sourceIdentity';
 
 class ArtifactIntegrityMismatch extends Error {}
+
+// These immutable Cabinet renderers retain the first request's store capability in module state.
+const REQUEST_LOCAL_CABINET_RENDERERS = new Set(['_ns_cabinet_t_ssr_n_main_v_0_0_34', '_ns_cabinet_t_ssr_n_main_v_0_0_41']);
 
 export class LineRunner {
   constructor(
@@ -297,7 +300,7 @@ export class LineRunner {
       return withExtra(composed);
     };
     const site = isSiteIsolate(iso);
-    const isolate = this.loader!.get(name + '+assets:' + assetIdentity, async () => {
+    const workerCode = async (): Promise<IWorkerCode> => {
       const composedModules = await modules();
       return {
         compatibilityDate: COMPAT_DATE,
@@ -321,7 +324,12 @@ export class LineRunner {
           } : {}),
         },
       };
-    });
+    };
+    const loader = this.loader!;
+    const loadOnce = isLiveSite(iso) && REQUEST_LOCAL_CABINET_RENDERERS.has(engineOf(iso.cacheId));
+    const workerName = name + '+assets:' + assetIdentity;
+    const isolate = loadOnce && loader.load ? loader.load(await workerCode())
+      : loader.get(loadOnce ? workerName + '+request:' + crypto.randomUUID() : workerName, workerCode);
     try {
       // the ORIGINAL request — with its body — goes to the target; the response streams through
       const view: TStoreView = iso.cacheId.startsWith('sa:') ? 'action' : isLiveSite(iso) ? 'public' : 'preview';

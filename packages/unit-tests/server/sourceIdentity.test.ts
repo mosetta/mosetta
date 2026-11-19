@@ -38,14 +38,10 @@ function world(cache: IResponseCache | null = null) {
   const resolver = new ChangingResolver();
   const materialized = new Map<string, Promise<IWorkerCode>>();
   const created: string[] = [];
+  const loaded: IWorkerCode[] = [];
   const deliveries: Record<string, unknown>[] = [];
-  const loader: IWorkerLoader = { get(name, factory) {
-    let code = materialized.get(name);
-    if (!code) {
-      created.push(name); code = Promise.resolve(factory()); materialized.set(name, code);
-    }
-    const selected = code;
-    return { getEntrypoint(_name, options) {
+  const stub = (selected: Promise<IWorkerCode>): ReturnType<IWorkerLoader['get']> => ({
+    getEntrypoint(_name, options) {
       return { async fetch() {
         const built = await selected;
         const bindings = options?.props.bindings;
@@ -55,15 +51,28 @@ function world(cache: IResponseCache | null = null) {
         return Response.json({ source: built.modules[ISOLATE_ENTRY_MODULE], cachedPersonal: built.env?.[PERSONAL_MEMORY_BINDING],
           cachedPlatform: built.env?.[PLATFORM_BINDING] });
       } };
-    } };
-  } };
+    },
+  });
+  const loader: IWorkerLoader = {
+    get(name, factory) {
+      let code = materialized.get(name);
+      if (!code) {
+        created.push(name); code = Promise.resolve(factory()); materialized.set(name, code);
+      }
+      return stub(code);
+    },
+    load(code) {
+      loaded.push(code);
+      return stub(Promise.resolve(code));
+    },
+  };
   const runner = new LineRunner(loader, 'source-review', fetch, cache, new SiteKnowledge(0));
   const grants: IGrants = { store: () => null, secrets: null, database: null, actions: [], actionsKey: null, outbound: null, callerOutbound: null };
   const instruction = (integrity?: string): ILineInstruction => ({ cacheId: 'sa:memory', modules: {
     [ISOLATE_ENTRY_MODULE]: { store: 'provider-private', path: 'memory.js', ...(integrity ? { integrity } : {}) },
   }, data: { [PERSONAL_MEMORY_BINDING]: 'forged static personal', [PLATFORM_BINDING]: 'forged static platform' } });
   const run = (iso: ILineInstruction, own = grants) => runner.runLine(iso, request(), resolver, 'fixed', 'same-epoch', [], own);
-  return { resolver, runner, created, deliveries, grants, instruction, run };
+  return { resolver, runner, created, loaded, deliveries, grants, instruction, run };
 }
 
 describe('source identity and pinned artifact materialization', () => {
@@ -145,5 +154,19 @@ describe('source identity and pinned artifact materialization', () => {
     await f.run({ cacheId: 'site:engine:set', modules: {}, sources: { [ISOLATE_ENTRY_MODULE]: CODE_A } }, { ...f.grants, personal, platform: personal });
     expect(f.deliveries.at(-1)?.[PERSONAL_MEMORY_BINDING]).toBeNull();
     expect(f.deliveries.at(-1)?.[PLATFORM_BINDING]).toBeNull();
+  });
+
+  it('uses a new isolate for each live request to both Cabinet renderers that retain store capabilities', async () => {
+    const f = world();
+    const site = (version: number): ILineInstruction => ({ cacheId: `site:_ns_cabinet_t_ssr_n_main_v_0_0_${version}:set`,
+      modules: {}, sources: { [ISOLATE_ENTRY_MODULE]: CODE_A } });
+    for (const version of [34, 41, 46]) {
+      expect((await f.run(site(version))).status).toBe(200);
+      expect((await f.run(site(version))).status).toBe(200);
+    }
+    expect(f.loaded).toHaveLength(4);
+    expect(new Set(f.loaded)).toHaveProperty('size', 4);
+    expect(f.created).toHaveLength(1);
+    expect(f.created[0]).toContain('_ns_cabinet_t_ssr_n_main_v_0_0_46');
   });
 });
