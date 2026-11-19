@@ -1,5 +1,9 @@
 # @mosetta/cabinet
 
+## 0.0.46
+
+- Open sessions and sign out from the keyboard-accessible account menu.
+
 ## 0.0.45
 
 - Use WorkOS-backed installation sign-in, stable people and project membership.

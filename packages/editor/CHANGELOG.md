@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.85
+
+- Browse people, invitations, roles and scopes in responsive Workbench layouts.
+- Open sessions and sign out from the account menu, including in the folded sidebar.
+
 ## 0.0.84
 
 - Manage project scopes, scoped roles, people, invitations and sessions from the workbench.
