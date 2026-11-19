@@ -89,11 +89,12 @@ export class IdentityRequestAccess {
     return identity;
   }
 
-  /** Server-only native binding. Same selected credential, fresh global identity, no raw getter. */
-  async bindInvocation<T extends IIdentityPrivatePort>(request: Request, create: TIdentityInvocationFactory<T>): Promise<T | null> {
+  /** Server-only native binding. A Root factory with its own fresh family check may reuse the bounded display profile. */
+  async bindInvocation<T extends IIdentityPrivatePort>(request: Request, create: TIdentityInvocationFactory<T>,
+    options: { readonly freshProfile?: boolean } = {}): Promise<T | null> {
     const token = await this.credential(request);
     if (token === null) return null;
-    const access = await this.client.identity(token);
+    const access = await this.client.cachedIdentity(token, { fresh: options.freshProfile !== false });
     return create({ credential: token, proof: access.proof, person: access.person });
   }
 

@@ -1,7 +1,6 @@
 import { AccessPassVerifier } from '../access/accessPass';
 import { CurrentProjectAccessCache } from '../authorization/currentCache';
 import { IdentityProfiles } from './identityProfiles';
-import { IdentityError } from '../errors/identityError';
 import type { IAccessProof } from '../access/model';
 import type { ICurrentProjectAccess } from '../authorization/currentModel';
 import type { IIdentityPerson, IIdentityProfile } from '../server/identityService';
@@ -40,14 +39,8 @@ export class IdentityClient {
 
   private async identified(token: string, options: { readonly fresh?: boolean }) {
     const proof = await this.verifier.verify(token);
-    const load = () => this.transport.profile(token);
-    try {
-      return { proof, profile: await this.profiles.read(proof, load, options) };
-    } catch (error) {
-      if (options.fresh !== true || !(error instanceof IdentityError) || error.code !== 'IDENTITY_UNAVAILABLE') throw error;
-      // An explicit fresh read is safe to repeat once. Validate the new reply with its own deadline.
-      return { proof, profile: await this.profiles.read(proof, load, options) };
-    }
+    const profile = await this.profiles.read(proof, () => this.transport.profile(token), options);
+    return { proof, profile };
   }
 
   async identity(token: string): Promise<IIdentityPersonAccess> {
