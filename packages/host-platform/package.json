@@ -1,0 +1,27 @@
+{
+  "name": "@mosetta/host-platform",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "Portable Mosetta platform host doors and project authorization services: permission catalogues, members and scopes HTTP doors, registry consent templates, and secret-authenticated internal HTTP transport.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/host-platform.ts",
+    "./internal": "./src/internal/internalAuth.ts",
+    "./permissions": "./src/permissions/projectPermissions.ts"
+  },
+  "dependencies": {
+    "@mosetta/content": "workspace:*",
+    "@mosetta/core": "workspace:*",
+    "@mosetta/identity": "workspace:*",
+    "@mosetta/server-action": "workspace:*",
+    "@mosetta/stores": "workspace:*",
+    "@mosetta/tenancy": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}
