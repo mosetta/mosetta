@@ -202,7 +202,8 @@ export class PortableRootProjectCreation {
       const snapshot = await step('read-template', () => readProjectTemplate(template, this.runtime.schemas, this.runtime.providers, readFetch));
       await this.#ledger.sealTemplate(handle, snapshot.entities.map(({ document: _document, ...entity }) => entity), snapshot.digest);
       const permissions = new ProjectPermissionCatalogues(readFetch, Date.now, 0);
-      const config: IPortableProjectMemoryRuntime = { ...this.runtime, database, permissions };
+      // Bootstrap mutations never cache authorization decisions; ttlMs: 0 avoids a 10s decisionDeadlineMs cliff on multi-entity templates.
+      const config: IPortableProjectMemoryRuntime = { ...this.runtime, database, permissions, ttlMs: 0 };
       let policyVerified = false;
       const resource = await rootResourceRuntime(config, id, this.#token, {
         reuseMaterializedSnapshot: true,
