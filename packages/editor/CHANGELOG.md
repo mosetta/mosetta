@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.87
+
+- Match the exact `pushBodyOf` tar layout (`public/` and `private/` paths with `{ catalogs, files, provenance }`) when uploading browser-built drafts to `/__mosetta__/forge/draft`.
+
 ## 0.0.86
 
 - Run palette type-checking (`check_code`) and draft builds (`build_draft`) directly inside the browser via a Web Worker, Cache API package store, and null-origin sandbox, falling back to the server build container automatically when needed.

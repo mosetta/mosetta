@@ -40,6 +40,7 @@ interface IForgeDraftReply {
 
 const FORGE_BASE = '/__mosetta__/forge';
 const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
 function defaultForgeAssets(baseUrl: string): IBrowserForgeAssets {
   const base = `${baseUrl.replace(/\/+$/, '')}/assets`;
@@ -90,23 +91,34 @@ async function packDraftTar(
   files: readonly IForgeBuildArtifact[],
   meta: { readonly snapshot: number; readonly note?: string },
 ): Promise<Uint8Array> {
-  const manifestFiles = await Promise.all(files.map(async ({ path, data }) => ({
-    path,
-    size: data.byteLength,
-    sha256: await sha256Hex(data),
-  })));
-  const releaseJson = JSON.stringify({
-    files: manifestFiles,
-    trace: {
+  const sides = {
+    public: [] as { key: string; size: number; sha256: string }[],
+    private: [] as { key: string; size: number; sha256: string }[],
+  };
+  const catalogs: Record<'public' | 'private', unknown> = { public: [], private: [] };
+  const sorted = [...files].sort((a, b) => a.path.localeCompare(b.path));
+  const included: { name: string; data: Uint8Array }[] = [];
+  for (const { path, data } of sorted) {
+    const side = path.startsWith('public/') ? 'public' : path.startsWith('private/') ? 'private' : null;
+    if (!side) continue;
+    const key = path.slice(side.length + 1);
+    sides[side].push({ key, size: data.byteLength, sha256: await sha256Hex(data) });
+    if (key === 'modules.json') catalogs[side] = JSON.parse(decoder.decode(data));
+    included.push({ name: path, data });
+  }
+  const manifest = {
+    catalogs,
+    files: sides,
+    provenance: {
       snapshot: meta.snapshot,
       built: 'browser',
       dirty: false,
       ...(meta.note ? { note: meta.note } : {}),
     },
-  });
+  };
   return writeTar([
-    { name: 'release.json', data: encoder.encode(releaseJson) },
-    ...files.map(({ path, data }) => ({ name: `out/${path}`, data })),
+    { name: 'release.json', data: encoder.encode(JSON.stringify(manifest)) },
+    ...included,
   ]);
 }
 
