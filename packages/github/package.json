@@ -1,0 +1,17 @@
+{
+  "name": "@mosetta/github",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "Zero-dependency GitHub App (Web Crypto RS256), OAuth, and read-only repository client.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/github.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}
