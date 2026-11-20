@@ -1,0 +1,29 @@
+{
+  "name": "@mosetta/mcp",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "Portable Mosetta Model Context Protocol (MCP) Streamable HTTP server and site content, code, memory, and notes tools.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/mcp.ts"
+  },
+  "dependencies": {
+    "@mosetta/auth-service": "workspace:*",
+    "@mosetta/content": "workspace:*",
+    "@mosetta/host-platform": "workspace:*",
+    "@mosetta/identity": "workspace:*",
+    "@mosetta/server": "workspace:*",
+    "@mosetta/server-action": "workspace:*",
+    "@mosetta/settings": "workspace:*",
+    "@mosetta/tar": "workspace:*",
+    "@mosetta/tenancy": "workspace:*",
+    "@mosetta/web-scout": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}
