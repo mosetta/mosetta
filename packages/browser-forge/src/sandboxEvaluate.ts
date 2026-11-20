@@ -7,7 +7,7 @@
 
 export interface IEvalRequest {
   readonly id: number;
-  readonly kind: 'exports' | 'describeServer';
+  readonly kind: 'exports' | 'describeSettings' | 'describeServer';
   readonly jsCode: string;
 }
 
@@ -54,6 +54,10 @@ async function runModule(jsCode, kind) {
   const url = URL.createObjectURL(new Blob([jsCode], { type: 'text/javascript' }));
   try {
     const mod = await import(url);
+    if (kind === 'describeSettings') {
+      if (!mod?.settings || typeof mod.settingsJsonSchema !== 'function') return null;
+      return cloneSafe(mod.settingsJsonSchema(mod.settings));
+    }
     if (kind === 'describeServer') {
       const fetchOf = mod?.default?.fetch;
       if (typeof fetchOf !== 'function') return null;
@@ -64,7 +68,6 @@ async function runModule(jsCode, kind) {
       if (!res.ok) return null;
       return await res.json();
     }
-    // Settings schema modules: execute describe/schema exports if present, return JSON-safe values
     const out = {};
     for (const [k, v] of Object.entries(mod)) {
       if (typeof v === 'function') continue;
@@ -173,10 +176,17 @@ export function createPortEvaluate(port: MessagePort, timeoutMs = 10_000): (jsCo
   });
 
   return async (jsCode: string): Promise<Record<string, unknown>> => {
-    // Support both settings schemas (`describeSettings` reads exported properties directly)
-    // and server modules (`offersOf` calls `mod.default.fetch` with `x-mosetta-describe: 1`).
-    const isServerDescribe = jsCode.includes('x-mosetta-describe');
-    if (isServerDescribe) {
+    // 1. Settings schema bundle (`describeSettings` exports `settings` + `settingsJsonSchema`)
+    if (jsCode.includes('settingsJsonSchema')) {
+      const schema = await ask('describeSettings', jsCode);
+      if (!schema) return {};
+      return {
+        settings: schema,
+        settingsJsonSchema: (s: unknown) => s,
+      };
+    }
+    // 2. Server action monolith (`offersOf` calls `mod.default.fetch` with `x-mosetta-describe: 1`)
+    if (jsCode.includes('x-mosetta-describe')) {
       const described = await ask('describeServer', jsCode);
       if (!described) return {};
       return {

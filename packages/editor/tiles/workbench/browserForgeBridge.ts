@@ -41,6 +41,16 @@ interface IForgeDraftReply {
 const FORGE_BASE = '/__mosetta__/forge';
 const encoder = new TextEncoder();
 
+function defaultForgeAssets(baseUrl: string): IBrowserForgeAssets {
+  const base = `${baseUrl.replace(/\/+$/, '')}/assets`;
+  return {
+    workerUrl: `${base}/worker.bundle.mjs`,
+    esbuildWasmUrl: `${base}/esbuild.wasm`,
+    typescriptUrl: `${base}/typescript.esm.mjs`,
+    tsLibsUrl: `${base}/ts-libs.tgz`,
+  };
+}
+
 function configuredForgeAssets(): IBrowserForgeAssets | null {
   if (typeof window === 'undefined') return null;
   const globalAssets = (window as unknown as { __MOSETTA_FORGE_ASSETS__?: Partial<IBrowserForgeAssets> }).__MOSETTA_FORGE_ASSETS__;
@@ -108,14 +118,42 @@ async function packDraftTar(
 export class WorkbenchForgeBridge {
   private client: BrowserForgeClient | null = null;
 
-  private readonly assets: IBrowserForgeAssets | null;
+  private assets: IBrowserForgeAssets | null;
+
+  private probed: Promise<boolean> | null = null;
+
+  private probeOk = false;
 
   constructor(private readonly baseUrl = FORGE_BASE, assets?: IBrowserForgeAssets | null) {
     this.assets = assets ?? configuredForgeAssets();
+    if (this.assets !== null) this.probeOk = true;
   }
 
   get available(): boolean {
-    return this.assets !== null && BrowserForgeClient.isSupported();
+    return this.probeOk && this.assets !== null && BrowserForgeClient.isSupported();
+  }
+
+  /**
+   * Checks once per session whether same-origin forge assets (`/__mosetta__/forge/assets/worker.bundle.mjs`)
+   * are deployed on this site. When absent (404), silently disables browser forge so assistant turns
+   * stay on the server container with zero errors.
+   */
+  probe(): Promise<boolean> {
+    if (!BrowserForgeClient.isSupported()) return Promise.resolve(false);
+    if (this.assets !== null && this.probeOk) return Promise.resolve(true);
+    if (this.probed) return this.probed;
+    const candidate = defaultForgeAssets(this.baseUrl);
+    this.probed = fetch(candidate.workerUrl, { method: 'HEAD' })
+      .then((res) => {
+        if (res.ok) {
+          this.assets = candidate;
+          this.probeOk = true;
+          return true;
+        }
+        return false;
+      })
+      .catch(() => false);
+    return this.probed;
   }
 
   dispose(): void {

@@ -571,7 +571,8 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
     let changed = false;
     try {
       const bridge = forgeBridge.current ?? (forgeBridge.current = new WorkbenchForgeBridge());
-      const advertisedTools = bridge.available ? BROWSER_FORGE_TOOLS : undefined;
+      const forgeReady = await bridge.probe();
+      const advertisedTools = forgeReady ? BROWSER_FORGE_TOOLS : undefined;
       let nextBody: Record<string, unknown> = {
         history: chat.history,
         input: {

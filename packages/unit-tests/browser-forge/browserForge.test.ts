@@ -292,12 +292,21 @@ describe('@mosetta/browser-forge: sandboxEvaluate', () => {
       const { id, kind } = ev.data as { id: number; kind: string };
       if (kind === 'describeServer') {
         port2.postMessage({ id, ok: true, value: { actions: [{ name: 'ping' }], handlers: [] } });
+      } else if (kind === 'describeSettings') {
+        port2.postMessage({ id, ok: true, value: { type: 'object', properties: { title: { type: 'string' } } } });
       } else {
         port2.postMessage({ id, ok: true, value: { schema: { type: 'object' } } });
       }
     };
 
     const evaluate = createPortEvaluate(port1, 2000);
+    const settingsBundle = await evaluate('export const settings = {}; export function settingsJsonSchema(s) { return s; }');
+    expect(typeof settingsBundle.settingsJsonSchema).toBe('function');
+    expect((settingsBundle.settingsJsonSchema as (s: unknown) => unknown)(settingsBundle.settings)).toEqual({
+      type: 'object',
+      properties: { title: { type: 'string' } },
+    });
+
     const settingsRes = await evaluate('export const schema = { type: "object" };');
     expect(settingsRes).toEqual({ schema: { type: 'object' } });
 

@@ -30,6 +30,14 @@ export { edgeCache, PROJECT_PATH, VISITOR_BODY_MAX, withDisabledDistributions, w
 
 export const FORGE_PREFIX = '/__mosetta__/forge';
 
+const FORGE_ASSET_MIME: Readonly<Record<string, string>> = {
+  'worker.bundle.mjs': 'text/javascript; charset=utf-8',
+  'bindings_wasm_bg.wasm': 'application/wasm',
+  'esbuild.wasm': 'application/wasm',
+  'typescript.esm.mjs': 'text/javascript; charset=utf-8',
+  'ts-libs.tgz': 'application/gzip',
+};
+
 function forgeTargetUrl(pathname: string, method: string, apiOrigin: string, palette: string): string | null {
   const rel = pathname.slice(FORGE_PREFIX.length);
   if (rel === '/sources' && method === 'GET') return `${apiOrigin}/v1/palettes/${palette}/sources`;
@@ -41,12 +49,31 @@ function forgeTargetUrl(pathname: string, method: string, apiOrigin: string, pal
   return null;
 }
 
+async function handleForgeAsset(request: Request, config: IProjectConfig, fileName: string): Promise<Response> {
+  const mime = FORGE_ASSET_MIME[fileName];
+  if (!mime || (request.method !== 'GET' && request.method !== 'HEAD')) {
+    return Response.json({ error: { code: 'NOT_FOUND', message: 'no such forge asset' } }, { status: 404 });
+  }
+  const base = (config.forgeAssetsOrigin ?? `${config.providerOrigin.replace(/\/+$/, '')}/forge`).replace(/\/+$/, '');
+  const fetchImpl = config.siteFetch ?? ((input, init) => fetch(input, init));
+  const upstream = await fetchImpl(`${base}/${fileName}`, { method: request.method });
+  if (!upstream.ok) return new Response(null, { status: upstream.status, headers: { 'cache-control': 'no-store' } });
+  const headers = new Headers();
+  headers.set('content-type', mime);
+  headers.set('cache-control', 'public, max-age=31536000, immutable');
+  return new Response(request.method === 'HEAD' ? null : upstream.body, { status: 200, headers });
+}
+
 async function handleForgeProxy(request: Request, config: IProjectConfig, allowed: boolean): Promise<Response> {
   if (!allowed) return Response.json({ error: { code: 'FORBIDDEN', message: 'code.edit permission required' } }, { status: 403 });
+  const url = new URL(request.url);
+  const rel = url.pathname.slice(FORGE_PREFIX.length);
+  if (rel.startsWith('/assets/')) {
+    return handleForgeAsset(request, config, rel.slice('/assets/'.length));
+  }
   if (!config.siteCode || !config.projectId || !config.identity?.delegate) {
     return Response.json({ error: { code: 'NO_FORGE', message: 'this site has no browser forge configured' } }, { status: 501 });
   }
-  const url = new URL(request.url);
   const upstreamUrl = forgeTargetUrl(url.pathname, request.method, config.siteCode.api.replace(/\/+$/, ''), config.siteCode.palette);
   if (!upstreamUrl) {
     return Response.json({ error: { code: 'NOT_FOUND', message: 'no such forge endpoint' } }, { status: 404 });
@@ -81,6 +108,8 @@ export interface IProjectConfig extends IHostConfig {
   readonly scopes?: IScopesHere | null;
   /** the person's projects and creating new ones — the platform's cabinet only; null elsewhere */
   readonly provisioning: IProvisioning | null;
+  /** Optional base URL where browser forge static assets (`worker.bundle.mjs`, wasm, TS) live; defaults to `<providerOrigin>/forge`. */
+  readonly forgeAssetsOrigin?: string | null;
 }
 
 /** what the platform keeps for the editor beyond the host's own — only what this project has */

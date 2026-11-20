@@ -5,8 +5,8 @@ import { rollup } from '@rollup/browser';
 import * as esbuild from 'esbuild-wasm/esm/browser.min.js';
 import { build, INERT_BUILD_CONFIG } from '../../build/src/build.mjs';
 import { ArtifactCache } from '../../build/src/artifactCache.mjs';
-import { PackagesResolver } from '../../build/src/packagesResolver.mjs';
-import { scanCatalog } from '../../build/src/scanner.mjs';
+import { FRAMEWORK_RESOLUTIONS, PackagesResolver } from '../../build/src/packagesResolver.mjs';
+import { BUILD_CONFIG_FILE, scanCatalog } from '../../build/src/scanner.mjs';
 import { gunzip, parseTar } from '@mosetta/tar';
 import { parseLockPackages } from '../src/lockResolver.ts';
 import { MutableMemoryFileSystem } from '../src/mutableMemoryFileSystem.ts';
@@ -88,9 +88,54 @@ function frameworkDirOf(lockPackages) {
   return buildPkg ? path.join(ROOT, buildPkg.dirRel) : ROOT;
 }
 
+/**
+ * Populates `catalog.framework` (`FRAMEWORK_RESOLUTIONS`) purely from the hydrated virtual FS,
+ * without Node `createRequire`, so loaders, bootstrap and default SSR facets resolve identically
+ * to `@mosetta/build/node`.
+ */
+function resolveVirtualFramework(fileSystem, catalog, frameworkDir, lockPackages) {
+  const bootstrapResolver = new PackagesResolver({ fileSystem, catalog });
+  const framework = {};
+  for (const spec of FRAMEWORK_RESOLUTIONS) {
+    try {
+      framework[spec] = bootstrapResolver.resolve(spec, frameworkDir, ['import']);
+      continue;
+    } catch {
+      // fall back to resolving directly from the lock package dir in the virtual FS
+    }
+    const parts = spec.split('/');
+    const pkgName = spec.startsWith('@') ? `${parts[0]}/${parts[1]}` : parts[0];
+    const subPath = spec.slice(pkgName.length).replace(/^\/+/, '');
+    const match = lockPackages.find((p) => p.name === pkgName);
+    if (!match) continue;
+    const pkgDir = path.join(ROOT, match.dirRel);
+    if (subPath) {
+      const direct = path.join(pkgDir, subPath);
+      if (fileSystem.exists(direct)) {
+        framework[spec] = direct;
+        continue;
+      }
+    }
+    try {
+      framework[spec] = bootstrapResolver.resolve(spec, pkgDir, ['import']);
+    } catch {
+      // leave unresolved if optional for this palette
+    }
+  }
+  return framework;
+}
+
 async function buildPalette(payload) {
   const started = performance.now();
   const files = payload.files ?? {};
+  if (files[BUILD_CONFIG_FILE] !== undefined) {
+    return {
+      ok: false,
+      stage: 'lock',
+      output: `palette uses custom ${BUILD_CONFIG_FILE} — deferring build to container`,
+      times: { totalMs: +(performance.now() - started).toFixed(1) },
+    };
+  }
   const lockYaml = files['pnpm-lock.yaml'];
   if (!lockYaml) {
     return {
@@ -105,10 +150,9 @@ async function buildPalette(payload) {
   const lockPackages = parseLockPackages(lockYaml);
 
   const tHydrate = performance.now();
-  if (payload.frameworkBundleUrl) {
-    await packageStore.warmFrameworkBundle(payload.frameworkBundleUrl);
-  }
-  const hydration = await packageStore.hydratePackages(fs, ROOT, lockPackages);
+  const hydration = await packageStore.hydratePackages(fs, ROOT, lockPackages, {
+    frameworkBundleUrl: payload.frameworkBundleUrl ?? null,
+  });
   const hydrateMs = +(performance.now() - tHydrate).toFixed(1);
 
   const lockChanged = lockYaml !== lastLock;
@@ -123,7 +167,8 @@ async function buildPalette(payload) {
       includeDev: mode !== 'production',
       log: () => {},
     });
-    lastResolver = new PackagesResolver({ fileSystem: fs, catalog });
+    const framework = resolveVirtualFramework(fs, catalog, frameworkDir, lockPackages);
+    lastResolver = new PackagesResolver({ fileSystem: fs, catalog: { ...catalog, framework } });
     lastLock = lockYaml;
     if (checker) {
       checker.dispose();

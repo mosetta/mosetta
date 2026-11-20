@@ -20,6 +20,7 @@ export {
 export type { ISnapshot, ISourceStore, IWriteInput, TWriteResult } from './palettes/paletteSources';
 export {
   createDefaultForgeCache,
+  createStoreForgeCache,
   frameworkBundleKeyOf,
   parseFrameworkBundleKey,
   parseFrameworkBundleRoute,
@@ -29,4 +30,4 @@ export {
   serveForgeFrameworkBundle,
   serveForgeNpmTarball,
 } from './palettes/forgeProxy';
-export type { IForgeArtifactCache, IForgeProxyOptions } from './palettes/forgeProxy';
+export type { IForgeArtifactCache, IForgePersistentStore, IForgeProxyOptions } from './palettes/forgeProxy';

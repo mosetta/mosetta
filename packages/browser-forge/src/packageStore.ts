@@ -160,7 +160,7 @@ export class PackageStore {
     fs: MutableMemoryFileSystem,
     rootDir: string,
     packages: readonly ILockPackageEntry[],
-    { concurrency = 8 }: { readonly concurrency?: number } = {},
+    { concurrency = 8, frameworkBundleUrl = this.options.frameworkBundleUrl }: { readonly concurrency?: number; readonly frameworkBundleUrl?: string | null } = {},
   ): Promise<IHydrationReport> {
     let fromCache = 0;
     let fromBundle = 0;
@@ -188,8 +188,8 @@ export class PackageStore {
 
     // If anything is missing and a framework bundle URL is configured, warm it once
     const stillMissing: ILockPackageEntry[] = [];
-    if (missing.length && this.options.frameworkBundleUrl && this.bundleLoadedUrl !== this.options.frameworkBundleUrl) {
-      await this.warmFrameworkBundle(this.options.frameworkBundleUrl);
+    if (missing.length && frameworkBundleUrl && this.bundleLoadedUrl !== frameworkBundleUrl) {
+      await this.warmFrameworkBundle(frameworkBundleUrl);
       for (const entry of missing) {
         const cached = await this.getTarball(entry.name, entry.version);
         if (cached) {
@@ -226,11 +226,11 @@ export class PackageStore {
       await Promise.all(Array.from({ length: workers }, () => worker()));
     }
 
-    // Unpack tarballs into MutableMemoryFileSystem at exact .pnpm paths (+ @types mirror for TS)
+    // Unpack tarballs into MutableMemoryFileSystem at exact .pnpm paths (+ @types & csstype mirrors for TS)
     for (const { entry, bytes } of ready) {
       const targetDir = path.join(rootDir, entry.dirRel);
-      const isTypesPkg = entry.name.startsWith('@types/');
-      const typesMirrorDir = isTypesPkg ? path.join(rootDir, 'node_modules', entry.name) : null;
+      const mirrorTypes = entry.name.startsWith('@types/') || entry.name === 'csstype';
+      const typesMirrorDir = mirrorTypes ? path.join(rootDir, 'node_modules', entry.name) : null;
       const tarBytes = await gunzip(bytes);
       for (const file of parseTar(tarBytes)) {
         if (!file.name || file.name.endsWith('/')) continue;

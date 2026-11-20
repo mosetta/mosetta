@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseTar } from '../../tar/src/tar.mjs';
 import {
+  createStoreForgeCache,
   frameworkBundleKeyOf,
   parseFrameworkBundleKey,
   parseNpmTarballRoute,
@@ -9,7 +10,7 @@ import {
   serveForgeFrameworkBundle,
   serveForgeNpmTarball,
 } from '../../host-platform/src/palettes';
-import type { IForgeArtifactCache } from '../../host-platform/src/palettes';
+import type { IForgeArtifactCache, IForgePersistentStore } from '../../host-platform/src/palettes';
 
 class MapForgeCache implements IForgeArtifactCache {
   readonly data = new Map<string, Uint8Array>();
@@ -128,5 +129,56 @@ describe('@mosetta/host-platform: forgeProxy', () => {
     ], '0.0.2');
     expect(meta.frameworkBundleKey).toBe('fw-0.0.35_r-19.2.0_ui-0.0.7.tar');
     expect(meta.nextVersion).toBe('0.0.2');
+  });
+
+  it('persists tarballs through createStoreForgeCache (L3) and deduplicates concurrent fetches', async () => {
+    const backing = new Map<string, { bytes: Uint8Array; contentType: string }>();
+    let backingGets = 0;
+    const persistentStore: IForgePersistentStore = {
+      get(key) {
+        backingGets++;
+        const hit = backing.get(key);
+        if (!hit) return Promise.resolve(new Response(null, { status: 404 }));
+        return Promise.resolve(new Response(new Uint8Array(hit.bytes), { status: 200, headers: { 'content-type': hit.contentType } }));
+      },
+      put(key, body, options) {
+        const bytes = body instanceof Uint8Array ? new Uint8Array(body) : new Uint8Array(body);
+        backing.set(key, { bytes, contentType: options?.contentType ?? 'application/octet-stream' });
+        return Promise.resolve(new Response(null, { status: 200 }));
+      },
+    };
+
+    const cache1 = createStoreForgeCache(persistentStore, { prefix: 'forge-cache/' });
+    let upstreamHits = 0;
+    const tgz = new Uint8Array([1, 2, 3, 4, 5]);
+    const fetchImpl = async (): Promise<Response> => {
+      upstreamHits++;
+      await new Promise((r) => setTimeout(r, 15));
+      return new Response(new Uint8Array(tgz), { status: 200 });
+    };
+
+    // Five concurrent cold requests deduplicate into ONE upstream npm fetch
+    const replies = await Promise.all(
+      Array.from({ length: 5 }, () => serveForgeNpmTarball('/v1/forge/npm/dedupe-pkg/1.0.0.tgz', {
+        cache: cache1,
+        registryUrl: 'https://dedupe-registry.test',
+        fetchImpl,
+      })),
+    );
+    expect(replies.every((r) => r.status === 200)).toBe(true);
+    expect(upstreamHits).toBe(1);
+    expect(backing.has('forge-cache/npm/dedupe-pkg@1.0.0.tgz')).toBe(true);
+
+    // A fresh cold process (empty L1) hits L3 persistent store with ZERO upstream fetches
+    const cache2 = createStoreForgeCache(persistentStore, { prefix: 'forge-cache/' });
+    const afterRestart = await serveForgeNpmTarball('/v1/forge/npm/dedupe-pkg/1.0.0.tgz', {
+      cache: cache2,
+      registryUrl: 'https://dedupe-registry.test',
+      fetchImpl,
+    });
+    expect(afterRestart.status).toBe(200);
+    expect(new Uint8Array(await afterRestart.arrayBuffer())).toEqual(tgz);
+    expect(upstreamHits).toBe(1);
+    expect(backingGets).toBeGreaterThanOrEqual(1);
   });
 });
