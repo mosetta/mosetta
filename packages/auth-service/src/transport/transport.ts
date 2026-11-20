@@ -10,8 +10,10 @@ import type {
   IPublicAccessKey,
   TIdentityErrorCode,
 } from '@mosetta/identity';
-import { asFetch, INTERNAL_SECRET_HEADER, normalizeBaseUrl, normalizeInternalSecret } from '@mosetta/host-platform/internal';
-import type { TInternalFetch } from '@mosetta/host-platform/internal';
+import { asFetch, IdentityReplies, INTERNAL_SECRET_HEADER, normalizeBaseUrl, normalizeInternalSecret } from '@mosetta/host-platform/internal';
+import type { TIdentityReply, TInternalFetch } from '@mosetta/host-platform/internal';
+export { IdentityReplies };
+export type { TIdentityReply };
 
 export interface IBrowserLoginInput {
   readonly origin: string;
@@ -44,8 +46,6 @@ export interface IIdentityBrowserCallback {
   readonly code: string;
 }
 
-export type TIdentityReply<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly code: TIdentityErrorCode };
-
 export interface IIdentityServiceBinding {
   invitationCommand?(token: string, projectId: string, command: unknown): Promise<TIdentityReply<unknown>>;
   publicKeys(): Promise<TIdentityReply<{ readonly keys: readonly IPublicAccessKey[] }>>;
@@ -58,23 +58,6 @@ export interface IIdentityServiceBinding {
   browserAccess(origin: string, cookie: string): Promise<TIdentityReply<string>>;
   revokeBrowser(origin: string, cookie: string): Promise<TIdentityReply<boolean>>;
   delegate(token: string, request: IIdentityDelegationRequest): Promise<TIdentityReply<IIdentityDelegatedAccess>>;
-}
-
-/** An explicit data envelope preserves safe error codes across transport boundaries. */
-export class IdentityReplies {
-  static async capture<T>(read: () => Promise<T>): Promise<TIdentityReply<T>> {
-    try {
-      return { ok: true, value: await read() };
-    } catch (error) {
-      return { ok: false, code: error instanceof IdentityError ? error.code : 'IDENTITY_UNAVAILABLE' };
-    }
-  }
-
-  static value<T>(reply: TIdentityReply<T>): T {
-    if (!reply || typeof reply !== 'object' || typeof reply.ok !== 'boolean') throw new IdentityError('IDENTITY_UNAVAILABLE');
-    if (reply.ok) return reply.value;
-    throw IdentityError.fromCode(reply.code);
-  }
 }
 
 /** Runtime transport only; the binding itself is never included in a palette's environment. */

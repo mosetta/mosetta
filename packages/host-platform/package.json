@@ -11,13 +11,18 @@
   "exports": {
     ".": "./src/host-platform.ts",
     "./internal": "./src/internal/internalAuth.ts",
-    "./permissions": "./src/permissions/projectPermissions.ts"
+    "./permissions": "./src/permissions/projectPermissions.ts",
+    "./tokens": "./src/tokens/tokens.ts",
+    "./bridges": "./src/bridges.ts",
+    "./authorities": "./src/authorities.ts"
   },
   "dependencies": {
     "@mosetta/content": "workspace:*",
     "@mosetta/core": "workspace:*",
     "@mosetta/identity": "workspace:*",
+    "@mosetta/server": "workspace:*",
     "@mosetta/server-action": "workspace:*",
+    "@mosetta/settings": "workspace:*",
     "@mosetta/stores": "workspace:*",
     "@mosetta/tenancy": "workspace:*"
   },

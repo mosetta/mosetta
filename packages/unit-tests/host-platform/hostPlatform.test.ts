@@ -12,7 +12,10 @@ import {
   handleMembers,
   handleScopes,
   projectHostOf,
+  stripInternalHeaders,
 } from '../../host-platform/src/host-platform';
+import { PLATFORM_INTERNAL_PREFIX, PlatformInternalClient } from '../../host-platform/src/bridges';
+import { PlatformInternalHttp } from '../../host-platform/src/authorities';
 import { MemoryRegistry } from '../../tenancy/src/memory';
 import { ProjectScopeRegistry } from '../../tenancy/src/scopeRegistry';
 import { SITE_PERMISSIONS } from '../../content/src/access';
@@ -118,5 +121,130 @@ describe('@mosetta/host-platform portable host services (no Cloudflare)', () => 
     const scopesData = await scopesRes.json() as { create: boolean; scopes: { id: string }[] };
     expect(scopesData.create).toBe(true);
     expect(scopesData.scopes.some((scope) => scope.id === 'common')).toBe(true);
+  });
+
+  it('routes all 7 platform authority domains over secret-guarded /internal/platform/* HTTP without Cloudflare RPC', async () => {
+    const secret = 'platform-internal-http-secret';
+    const guard = new InternalSecretGuard(secret);
+    const tagged = new Request('https://api.internal/v1/test', {
+      headers: { [INTERNAL_SECRET_HEADER]: secret, 'x-custom': 'keep' },
+    });
+    expect(guard.matches(tagged)).toBe(true);
+    expect(guard.matches(new Request('https://api.internal/v1/test'))).toBe(false);
+    const stripped = stripInternalHeaders(tagged);
+    expect(stripped.headers.has(INTERNAL_SECRET_HEADER)).toBe(false);
+    expect(stripped.headers.get('x-custom')).toBe('keep');
+
+    const admission = {
+      slot: 'content' as const,
+      seal: { deploymentId: 'dep-1', revision: 1, pinId: 'pin-1' },
+      admission: { mode: 'release' as const, moduleId: 'm1', sourceUrl: 'https://code.invalid/m1.js', source: { store: 'provider-private' as const, path: 'm1.js', integrity: 'sha256-' + 'A'.repeat(43) + '=' } },
+    };
+    const seen: string[] = [];
+    const server = new PlatformInternalHttp({
+      content: {
+        bindContent: () => Promise.resolve(admission),
+        command: (projectId, pass, body) => Promise.resolve({ status: 200, body: { ok: true, projectId, pass, body } }),
+        siteIcon: (projectId, pass, body) => Promise.resolve({ status: 200, body: { ok: true, icon: projectId, pass, body } }),
+      },
+      projectMemory: {
+        bindProjectMemory: () => Promise.resolve(admission),
+        command: (projectId, pass, body) => Promise.resolve({ status: 200, body: { ok: true, memory: projectId, pass, body } }),
+      },
+      personal: {
+        admit: () => Promise.resolve({ ok: true, value: { ...admission, slot: 'personal' } }),
+        check: (bound) => Promise.resolve({ ok: true, value: bound }),
+        invoke: (props, req) => {
+          seen.push('personal:' + props.personId + ':' + req.url);
+          return Promise.resolve(Response.json({ ok: true, via: 'personal' }));
+        },
+      },
+      control: {
+        admit: () => Promise.resolve({ ok: true, value: { ...admission, slot: 'platform' } }),
+        check: (bound) => Promise.resolve({ ok: true, value: bound }),
+        invoke: (props, req) => {
+          seen.push('control:' + props.personId + ':' + req.url);
+          return Promise.resolve(Response.json({ ok: true, via: 'control' }));
+        },
+      },
+      resourceRead: {
+        bind: (projectId, originalPass) => Promise.resolve({
+          ok: true,
+          value: { projectId, originalPass, invocationId: 'inv-1', credentialExpiresAtMs: Date.now() + 60_000, original: {} as never },
+        }),
+        fetch: (props, req) => Promise.resolve(new Response(`read:${props.projectId}:${new URL(req.url).pathname}`)),
+      },
+      preview: {
+        issue: (_projectId, _pass, previewToken) => Promise.resolve({ ok: true, value: { ticket: 't:' + previewToken } as never }),
+        open: (projectId, previewToken) => Promise.resolve({
+          ok: true,
+          value: {
+            props: {
+              claims: {
+                type: 'mosetta.resource-preview.v1',
+                projectId,
+                kind: 'pages',
+                lookupKey: 'pages/home',
+                resourceId: 'r1',
+                incarnation: 'i1',
+                accessVersion: 1,
+                sourceKey: 'a'.repeat(64),
+                sourceGeneration: 1,
+                expiresAtMs: Date.now() + 60_000,
+                previewToken,
+                nonce: 'n1',
+              },
+            },
+            isolationKey: 'iso-1',
+          },
+        }),
+        fetch: (props, req) => Promise.resolve(new Response(`preview:${props.claims.projectId}:${new URL(req.url).pathname}`)),
+      },
+      media: {
+        bind: (projectId, source) => Promise.resolve({ ok: true, value: { projectId, source } }),
+        fetch: (req, props) => Promise.resolve(Response.json({ path: new URL(req.url).pathname, projectId: props?.projectId ?? null })),
+      },
+    }, secret);
+
+    // Rejects unauthenticated calls with 401
+    const unauth = await server.handle(new Request(`https://platform.internal${PLATFORM_INTERNAL_PREFIX}/content/bind`, { method: 'POST', body: '{}' }));
+    expect(unauth?.status).toBe(401);
+
+    const client = new PlatformInternalClient({
+      baseUrl: 'https://platform.internal',
+      secret,
+      fetch: { fetch: async (req) => (await server.handle(req)) ?? new Response(null, { status: 404 }) },
+    });
+
+    expect(await client.contentAuthority().bindContent({} as never)).toEqual(admission);
+    expect(await client.contentAuthority().command('p1', 'tok', '{"a":1}')).toEqual({ status: 200, body: { ok: true, projectId: 'p1', pass: 'tok', body: '{"a":1}' } });
+    expect(await client.contentAuthority().siteIcon!('p1', 'tok', '{}')).toEqual({ status: 200, body: { ok: true, icon: 'p1', pass: 'tok', body: '{}' } });
+    expect(await client.projectMemoryAuthority().projectMemory('p1', 'tok', '{}', admission)).toEqual({ status: 200, body: { ok: true, memory: 'p1', pass: 'tok', body: '{}' } });
+
+    const personalRes = await client.personalAuthority().invoke({ credential: 'tok', expiresAtMs: 1, projectId: 'p1', personId: 'u1', sessionId: 's1', tokenId: 't1', admission: admission.admission, sourcePolicy: { ...admission, slot: 'personal' } }, new Request('https://personal-memory.invalid/v1/personal-memory', { method: 'POST', body: '{}' }));
+    expect(await personalRes.json()).toEqual({ ok: true, via: 'personal' });
+
+    const controlRes = await client.platformAuthority().invoke({ credential: 'tok', expiresAtMs: 1, projectId: 'p1', personId: 'u1', sessionId: 's1', tokenId: 't1', admission: admission.admission, sourcePolicy: { ...admission, slot: 'platform' } }, new Request('https://platform.internal/account', { method: 'POST', body: '{}' }));
+    expect(await controlRes.json()).toEqual({ ok: true, via: 'control' });
+
+    const storePort = await client.resourceReadAuthority().bindStore('p1', 'tok');
+    expect(await (await storePort.fetch(new Request('https://store.internal/pages/home'))).text()).toBe('read:p1:/pages/home');
+
+    const previewOpened = await client.previewAuthority().open('p1', 'home.d1', { ticket: 't:home.d1' } as never);
+    expect(previewOpened.ok).toBe(true);
+    if (previewOpened.ok) {
+      expect(previewOpened.value.isolationKey).toBe('iso-1');
+      expect(await (await previewOpened.value.reader.fetch(new Request('https://preview.internal/doc'))).text()).toBe('preview:p1:/doc');
+    }
+
+    const mediaBound = await client.mediaAuthority().bindMedia('p1', admission);
+    expect(await (await mediaBound.fetch(new Request('https://site.invalid/__mosetta__/private/media/p1/__mosetta__/media/upload', { method: 'POST', body: '{}' }))).json()).toEqual({
+      path: '/__mosetta__/private/media/p1/__mosetta__/media/upload',
+      projectId: 'p1',
+    });
+    expect(seen).toEqual([
+      'personal:u1:https://personal-memory.invalid/v1/personal-memory',
+      'control:u1:https://platform.internal/account',
+    ]);
   });
 });

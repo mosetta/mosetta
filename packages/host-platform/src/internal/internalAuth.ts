@@ -1,6 +1,71 @@
 import { IdentityError } from '@mosetta/identity';
+import type { TIdentityErrorCode } from '@mosetta/identity';
+
+export type TIdentityReply<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly code: TIdentityErrorCode };
+
+/** An explicit data envelope preserves safe error codes across transport boundaries. */
+export class IdentityReplies {
+  static async capture<T>(read: () => Promise<T>): Promise<TIdentityReply<T>> {
+    try {
+      return { ok: true, value: await read() };
+    } catch (error) {
+      return { ok: false, code: error instanceof IdentityError ? error.code : 'IDENTITY_UNAVAILABLE' };
+    }
+  }
+
+  static value<T>(reply: TIdentityReply<T>): T {
+    if (!reply || typeof reply !== 'object' || typeof reply.ok !== 'boolean') throw new IdentityError('IDENTITY_UNAVAILABLE');
+    if (reply.ok) return reply.value;
+    throw IdentityError.fromCode(reply.code);
+  }
+}
+
+export function identityFailureResponse(error: unknown): Response {
+  const failure = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
+  return new Response(JSON.stringify({ error: { code: failure.code, message: failure.message } }), {
+    status: failure.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  });
+}
 
 export const INTERNAL_SECRET_HEADER = 'x-mosetta-internal-secret';
+export const INTERNAL_PROPS_HEADER = 'x-mosetta-internal-props';
+export const INTERNAL_URL_HEADER = 'x-mosetta-internal-url';
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+export function encodeInternalProps(value: unknown): string {
+  const bytes = textEncoder.encode(JSON.stringify(value));
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function decodeInternalProps<T>(header: string | null): T | null {
+  if (!header || header.length > 65_536) return null;
+  try {
+    const padded = header.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (header.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return JSON.parse(textDecoder.decode(bytes)) as T;
+  } catch {
+    return null;
+  }
+}
+
+export function stripInternalHeaders(request: Request): Request {
+  if (
+    !request.headers.has(INTERNAL_SECRET_HEADER)
+    && !request.headers.has(INTERNAL_PROPS_HEADER)
+    && !request.headers.has(INTERNAL_URL_HEADER)
+  ) return request;
+  const headers = new Headers(request.headers);
+  headers.delete(INTERNAL_SECRET_HEADER);
+  headers.delete(INTERNAL_PROPS_HEADER);
+  headers.delete(INTERNAL_URL_HEADER);
+  return new Request(request, { headers });
+}
 
 export interface IHttpFetcher {
   fetch(request: Request): Promise<Response>;
@@ -56,6 +121,12 @@ export class InternalSecretGuard {
 
   get configured(): boolean {
     return this.expected !== null;
+  }
+
+  matches(request: Request): boolean {
+    if (!this.expected) return false;
+    const presented = request.headers.get(INTERNAL_SECRET_HEADER);
+    return Boolean(presented && constantTimeEqual(presented, this.expected));
   }
 
   /** Returns null when authorized, or a fail-closed 401/503 Response when rejected. */
