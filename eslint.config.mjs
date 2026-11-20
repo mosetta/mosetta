@@ -274,7 +274,7 @@ export default [
     languageOptions: {
       ...tsParser,
       parserOptions: {
-        project: true,
+        projectService: true,
         ecmaVersion: 'latest',
         sourceType: 'module',
       },

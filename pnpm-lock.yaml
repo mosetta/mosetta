@@ -69,9 +69,6 @@ importers:
 
   apps/assistant:
     dependencies:
-      '@mosetta/cloudflare':
-        specifier: workspace:*
-        version: link:../../packages/cloudflare
       '@mosetta/content':
         specifier: workspace:*
         version: link:../../packages/content
@@ -81,12 +78,27 @@ importers:
       '@mosetta/di':
         specifier: workspace:*
         version: link:../../packages/di
+      '@mosetta/github':
+        specifier: workspace:*
+        version: link:../../packages/github
+      '@mosetta/host-platform':
+        specifier: workspace:*
+        version: link:../../packages/host-platform
+      '@mosetta/mcp':
+        specifier: workspace:*
+        version: link:../../packages/mcp
+      '@mosetta/models':
+        specifier: workspace:*
+        version: link:../../packages/models
       '@mosetta/server-action':
         specifier: workspace:*
         version: link:../../packages/server-action
       '@mosetta/tenancy':
         specifier: workspace:*
         version: link:../../packages/tenancy
+      '@mosetta/web-scout':
+        specifier: workspace:*
+        version: link:../../packages/web-scout
       ai:
         specifier: 7.0.162
         version: 7.0.162(zod@3.25.76)
@@ -115,9 +127,6 @@ importers:
 
   apps/cabinet:
     dependencies:
-      '@mosetta/cloudflare':
-        specifier: workspace:*
-        version: link:../../packages/cloudflare
       '@mosetta/content':
         specifier: workspace:*
         version: link:../../packages/content
@@ -130,6 +139,12 @@ importers:
       '@mosetta/editor':
         specifier: workspace:*
         version: link:../../packages/editor
+      '@mosetta/github':
+        specifier: workspace:*
+        version: link:../../packages/github
+      '@mosetta/host-platform':
+        specifier: workspace:*
+        version: link:../../packages/host-platform
       '@mosetta/react':
         specifier: workspace:*
         version: link:../../packages/react
@@ -512,12 +527,6 @@ importers:
 
   packages/cloudflare:
     dependencies:
-      '@ai-sdk/anthropic':
-        specifier: 4.0.96
-        version: 4.0.96(zod@3.25.76)
-      '@ai-sdk/openai':
-        specifier: 4.0.108
-        version: 4.0.108(zod@3.25.76)
       '@mosetta/auth-service':
         specifier: workspace:*
         version: link:../auth-service
@@ -527,15 +536,24 @@ importers:
       '@mosetta/core':
         specifier: workspace:*
         version: link:../core
+      '@mosetta/github':
+        specifier: workspace:*
+        version: link:../github
       '@mosetta/host-platform':
         specifier: workspace:*
         version: link:../host-platform
       '@mosetta/identity':
         specifier: workspace:*
         version: link:../identity
+      '@mosetta/mcp':
+        specifier: workspace:*
+        version: link:../mcp
       '@mosetta/media':
         specifier: workspace:*
         version: link:../media
+      '@mosetta/models':
+        specifier: workspace:*
+        version: link:../models
       '@mosetta/server':
         specifier: workspace:*
         version: link:../server
@@ -545,9 +563,6 @@ importers:
       '@mosetta/services':
         specifier: workspace:*
         version: link:../services
-      '@mosetta/settings':
-        specifier: workspace:*
-        version: link:../settings
       '@mosetta/stores':
         specifier: workspace:*
         version: link:../stores
@@ -557,12 +572,9 @@ importers:
       '@mosetta/tenancy':
         specifier: workspace:*
         version: link:../tenancy
-      '@openrouter/ai-sdk-provider':
-        specifier: 3.1.0
-        version: 3.1.0(ai@7.0.162(zod@3.25.76))(zod@3.25.76)
-      ai:
-        specifier: 7.0.162
-        version: 7.0.162(zod@3.25.76)
+      '@mosetta/web-scout':
+        specifier: workspace:*
+        version: link:../web-scout
 
   packages/content:
     dependencies:
@@ -669,6 +681,8 @@ importers:
         specifier: '*'
         version: 5.9.3
 
+  packages/github: {}
+
   packages/host-platform:
     dependencies:
       '@mosetta/content':
@@ -677,9 +691,15 @@ importers:
       '@mosetta/core':
         specifier: workspace:*
         version: link:../core
+      '@mosetta/github':
+        specifier: workspace:*
+        version: link:../github
       '@mosetta/identity':
         specifier: workspace:*
         version: link:../identity
+      '@mosetta/models':
+        specifier: workspace:*
+        version: link:../models
       '@mosetta/server':
         specifier: workspace:*
         version: link:../server
@@ -692,9 +712,15 @@ importers:
       '@mosetta/stores':
         specifier: workspace:*
         version: link:../stores
+      '@mosetta/tar':
+        specifier: workspace:*
+        version: link:../tar
       '@mosetta/tenancy':
         specifier: workspace:*
         version: link:../tenancy
+      '@mosetta/web-scout':
+        specifier: workspace:*
+        version: link:../web-scout
 
   packages/i18n-kit:
     dependencies:
@@ -830,6 +856,39 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/node@26.1.1)(jiti@2.7.0)(jsdom@29.1.1)(lightningcss@1.32.0)(yaml@2.9.0)
 
+  packages/mcp:
+    dependencies:
+      '@mosetta/auth-service':
+        specifier: workspace:*
+        version: link:../auth-service
+      '@mosetta/content':
+        specifier: workspace:*
+        version: link:../content
+      '@mosetta/host-platform':
+        specifier: workspace:*
+        version: link:../host-platform
+      '@mosetta/identity':
+        specifier: workspace:*
+        version: link:../identity
+      '@mosetta/server':
+        specifier: workspace:*
+        version: link:../server
+      '@mosetta/server-action':
+        specifier: workspace:*
+        version: link:../server-action
+      '@mosetta/settings':
+        specifier: workspace:*
+        version: link:../settings
+      '@mosetta/tar':
+        specifier: workspace:*
+        version: link:../tar
+      '@mosetta/tenancy':
+        specifier: workspace:*
+        version: link:../tenancy
+      '@mosetta/web-scout':
+        specifier: workspace:*
+        version: link:../web-scout
+
   packages/media:
     dependencies:
       '@mosetta/content':
@@ -850,6 +909,21 @@ importers:
       '@mosetta/tenancy':
         specifier: workspace:*
         version: link:../tenancy
+
+  packages/models:
+    dependencies:
+      '@ai-sdk/anthropic':
+        specifier: 4.0.96
+        version: 4.0.96(zod@3.25.76)
+      '@ai-sdk/openai':
+        specifier: 4.0.108
+        version: 4.0.108(zod@3.25.76)
+      '@openrouter/ai-sdk-provider':
+        specifier: 3.1.0
+        version: 3.1.0(ai@7.0.162(zod@3.25.76))(zod@3.25.76)
+      ai:
+        specifier: 7.0.162
+        version: 7.0.162(zod@3.25.76)
 
   packages/react:
     dependencies:
@@ -1084,6 +1158,8 @@ importers:
       zod:
         specifier: ^3
         version: 3.25.76
+
+  packages/web-scout: {}
 
 packages:
 

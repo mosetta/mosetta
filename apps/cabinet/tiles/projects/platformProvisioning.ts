@@ -5,9 +5,9 @@
 // remove and read sites (projects, start); never imported by a block.
 import { SqlRegistry } from '@mosetta/tenancy';
 import { parseStoreConnectors, publicBaseOf } from '@mosetta/stores';
-import { contentStoreOf, platformDistributionsOf, providersFor, removalStoresOf } from '@mosetta/cloudflare/provisioning';
-import { projectPermissions } from '@mosetta/cloudflare/projectPermissions';
-import type { IPlatformDistribution, IProvisioning } from '@mosetta/cloudflare/provisioning';
+import { contentStoreOf, platformDistributionsOf, providersFor, removalStoresOf } from '@mosetta/host-platform/platform';
+import type { IPlatformDistribution, IProvisioning } from '@mosetta/host-platform/platform';
+import { projectPermissions } from '@mosetta/host-platform/permissions';
 import type { IDatabase, ISecrets } from '@mosetta/server-action/server';
 
 const DISTRIBUTIONS_TTL_MS = 60_000;

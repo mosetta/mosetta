@@ -4,10 +4,9 @@
 // memory takes them in on first reading — RESOURCES_SEED_KEY, the editor's memory module), its first
 // notes and the task for its workbench's assistant (TASK_KEY — the site's memory hands it to the
 // person who started it, once); and its icon — never the reason the site is not made.
-import { hostOf, provision } from '@mosetta/cloudflare/provisioning';
-import type { IProvisioning } from '@mosetta/cloudflare/provisioning';
-import { onboardingNotes, onboardingOf, onboardingResources, waitingTaskOf } from '@mosetta/cloudflare/onboarding';
-import { writeNotes } from '@mosetta/cloudflare/notes';
+import { hostOf, onboardingNotes, onboardingOf, onboardingResources, provision, waitingTaskOf } from '@mosetta/host-platform/platform';
+import type { IProvisioning } from '@mosetta/host-platform/platform';
+import { writeNotes } from '@mosetta/host-platform/notes';
 import type { IGithubInstallations, IProjectRecord, IPerson } from '@mosetta/tenancy';
 
 /** where the new site's memory finds what it links, to take in once — the editor's own name for it (memoryLogic.ts) */

@@ -13,11 +13,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@mosetta/cloudflare": "workspace:*",
     "@mosetta/content": "workspace:*",
     "@mosetta/core": "workspace:*",
     "@mosetta/di": "workspace:*",
     "@mosetta/editor": "workspace:*",
+    "@mosetta/github": "workspace:*",
+    "@mosetta/host-platform": "workspace:*",
     "@mosetta/react": "workspace:*",
     "@mosetta/runtime": "workspace:*",
     "@mosetta/server-action": "workspace:*",

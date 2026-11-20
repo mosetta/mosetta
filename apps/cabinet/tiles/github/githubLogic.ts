@@ -4,8 +4,8 @@
 // for them kept, asked with their own token (an installation id in an address proves nothing). The
 // state that rides to GitHub and back is signed and names the person and where they go back to; it is
 // taken back only by the same person, so nobody's GitHub ends up under somebody else's account.
-import { authorizePage, backOf, GithubError, installationRepositories, installPage, userInstallations, userToken } from '@mosetta/cloudflare/github';
-import { signSession, verifySession } from '@mosetta/cloudflare/session';
+import { authorizePage, backOf, GithubError, installationRepositories, installPage, userInstallations, userToken } from '@mosetta/github';
+import { signSession, verifySession } from '@mosetta/host-platform/tokens';
 import type { IGithubInstallations, IPerson } from '@mosetta/tenancy';
 import type { IGithubDone, IGithubGo, IGithubStatus, IRepository, TGithubTo } from './githubCommon';
 
