@@ -533,12 +533,18 @@ importers:
       '@mosetta/identity':
         specifier: workspace:*
         version: link:../identity
+      '@mosetta/media':
+        specifier: workspace:*
+        version: link:../media
       '@mosetta/server':
         specifier: workspace:*
         version: link:../server
       '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
+      '@mosetta/services':
+        specifier: workspace:*
+        version: link:../services
       '@mosetta/settings':
         specifier: workspace:*
         version: link:../settings
@@ -674,9 +680,15 @@ importers:
       '@mosetta/identity':
         specifier: workspace:*
         version: link:../identity
+      '@mosetta/server':
+        specifier: workspace:*
+        version: link:../server
       '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
+      '@mosetta/settings':
+        specifier: workspace:*
+        version: link:../settings
       '@mosetta/stores':
         specifier: workspace:*
         version: link:../stores
@@ -818,6 +830,27 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/node@26.1.1)(jiti@2.7.0)(jsdom@29.1.1)(lightningcss@1.32.0)(yaml@2.9.0)
 
+  packages/media:
+    dependencies:
+      '@mosetta/content':
+        specifier: workspace:*
+        version: link:../content
+      '@mosetta/host-platform':
+        specifier: workspace:*
+        version: link:../host-platform
+      '@mosetta/identity':
+        specifier: workspace:*
+        version: link:../identity
+      '@mosetta/server':
+        specifier: workspace:*
+        version: link:../server
+      '@mosetta/stores':
+        specifier: workspace:*
+        version: link:../stores
+      '@mosetta/tenancy':
+        specifier: workspace:*
+        version: link:../tenancy
+
   packages/react:
     dependencies:
       '@mosetta/core':
@@ -917,6 +950,30 @@ importers:
       '@types/react':
         specifier: ^19
         version: 19.2.17
+
+  packages/services:
+    dependencies:
+      '@mosetta/content':
+        specifier: workspace:*
+        version: link:../content
+      '@mosetta/host-platform':
+        specifier: workspace:*
+        version: link:../host-platform
+      '@mosetta/identity':
+        specifier: workspace:*
+        version: link:../identity
+      '@mosetta/media':
+        specifier: workspace:*
+        version: link:../media
+      '@mosetta/server':
+        specifier: workspace:*
+        version: link:../server
+      '@mosetta/server-action':
+        specifier: workspace:*
+        version: link:../server-action
+      '@mosetta/tenancy':
+        specifier: workspace:*
+        version: link:../tenancy
 
   packages/settings:
     dependencies:

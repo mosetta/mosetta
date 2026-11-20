@@ -59,7 +59,7 @@
   // the platform's API: a site's own code reaches it through here, and a service a site granted its
   // code (the assistant) gets a key there for one call — to that site's palette alone
   "services": [
-    { "binding": "API", "service": "mosetta-api", "entrypoint": "FromPlatform" },
+    { "binding": "API", "service": "mosetta-api" },
     { "binding": "IDENTITY_AUTHORITY", "service": "mosetta-auth" }
   ],
   "vars": {
@@ -135,7 +135,7 @@
         }
       ],
       "services": [
-        { "binding": "API", "service": "mosetta-api-stage", "entrypoint": "FromPlatform" },
+        { "binding": "API", "service": "mosetta-api-stage" },
         { "binding": "IDENTITY_AUTHORITY", "service": "mosetta-auth-stage" }
       ],
       "vars": {

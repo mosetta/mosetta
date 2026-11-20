@@ -21,14 +21,7 @@
   // the platform's shared Worker, which serves the landing behind the front door like any site
   "services": [
     { "binding": "PLATFORM", "service": "mosetta-platform" },
-    { "binding": "IDENTITY_AUTHORITY", "service": "mosetta-auth" },
-    { "binding": "CONTENT_AUTHORITY", "service": "mosetta-platform", "entrypoint": "ContentAuthority" },
-    { "binding": "PROJECT_MEMORY_AUTHORITY", "service": "mosetta-platform", "entrypoint": "ProjectMemoryAuthorityPort" },
-    { "binding": "PERSONAL_MEMORY_AUTHORITY", "service": "mosetta-platform", "entrypoint": "RootPersonalAuthority" },
-    { "binding": "RESOURCE_READ_AUTHORITY", "service": "mosetta-platform", "entrypoint": "ResourceReadAuthority" },
-    { "binding": "PREVIEW_AUTHORITY", "service": "mosetta-platform", "entrypoint": "PreviewAuthority" },
-    { "binding": "PLATFORM_CONTROL_AUTHORITY", "service": "mosetta-platform", "entrypoint": "RootPlatformAuthority" },
-    { "binding": "MEDIA_AUTHORITY", "service": "mosetta-platform", "entrypoint": "MediaBinding" }
+    { "binding": "IDENTITY_AUTHORITY", "service": "mosetta-auth" }
   ],
   // the projects' databases (ADR-0087) — the platform Worker's class; the registry is read from the
   // cabinet project's one when the explicit REGISTRY_OBJECT binding selects it (registryDatabase.ts)
@@ -103,14 +96,7 @@
       ],
       "services": [
         { "binding": "PLATFORM", "service": "mosetta-platform-stage" },
-        { "binding": "IDENTITY_AUTHORITY", "service": "mosetta-auth-stage" },
-        { "binding": "CONTENT_AUTHORITY", "service": "mosetta-platform-stage", "entrypoint": "ContentAuthority" },
-        { "binding": "PROJECT_MEMORY_AUTHORITY", "service": "mosetta-platform-stage", "entrypoint": "ProjectMemoryAuthorityPort" },
-        { "binding": "PERSONAL_MEMORY_AUTHORITY", "service": "mosetta-platform-stage", "entrypoint": "RootPersonalAuthority" },
-        { "binding": "RESOURCE_READ_AUTHORITY", "service": "mosetta-platform-stage", "entrypoint": "ResourceReadAuthority" },
-        { "binding": "PREVIEW_AUTHORITY", "service": "mosetta-platform-stage", "entrypoint": "PreviewAuthority" },
-        { "binding": "PLATFORM_CONTROL_AUTHORITY", "service": "mosetta-platform-stage", "entrypoint": "RootPlatformAuthority" },
-        { "binding": "MEDIA_AUTHORITY", "service": "mosetta-platform-stage", "entrypoint": "MediaBinding" }
+        { "binding": "IDENTITY_AUTHORITY", "service": "mosetta-auth-stage" }
       ],
       "worker_loaders": [
         { "binding": "LOADER" }
