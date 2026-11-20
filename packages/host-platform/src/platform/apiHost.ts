@@ -548,7 +548,6 @@ async function serveAvailableApi(request: Request, host: IApiHost, _now: Date): 
           const files = await filesOf(readStore, head.snapshot);
           currentVersion = versionOf(files['package.json']) ?? currentVersion;
         }
-        await readStore.abandon();
       }
       return json(200, releasedMetadataOf(brand, released, nextVersion(brand, released, currentVersion)));
     }
