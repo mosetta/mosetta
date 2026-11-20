@@ -1,0 +1,17 @@
+{
+  "name": "@mosetta/web-scout",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "Zero-dependency site scouting, readable HTML-to-markdown extraction, and provider-neutral browser screenshot orchestration.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/web-scout.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}

@@ -1,0 +1,32 @@
+export {
+  ScoutError,
+  colorsOf,
+  fontsOf,
+  hostOf,
+  outlineOf,
+  platformOf,
+  scoutSite,
+  siteAddress,
+} from './scout/scout';
+export type { IScoutFacts } from './scout/scout';
+export { absoluteUrl, decodeEntities, readablePage } from './page/webPage';
+export type { IWebPage } from './page/webPage';
+export {
+  PICTURE_SIDE_MAX,
+  ScreenshotError,
+  browserBindingPhotographer,
+  browserOverRest,
+  cloudflareBrowserPhotographer,
+  firstScreen,
+  jpegSize,
+  photograph,
+} from './screenshots/screenshots';
+export type {
+  IBrowserBinding,
+  ICloudflareBrowserRest,
+  IPagePhotographer,
+  IScreenshotClip,
+  IScreenshotRequest,
+  IShot,
+  TDevice,
+} from './screenshots/screenshots';
