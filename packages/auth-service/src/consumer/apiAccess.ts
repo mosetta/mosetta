@@ -1,19 +1,14 @@
 import { IdentityError } from '@mosetta/identity';
 import type { IIdentityRequestCaller, IdentityRequestAccess, IIdentityPrivatePort, TIdentityInvocationFactory } from '@mosetta/identity';
 import type { IMembership, IPerson, IProjectRegistry, IUserRef } from '@mosetta/tenancy';
+import type { IApiIdentity } from '@mosetta/host-platform/host';
 import { identityConsumerOf } from './consumer';
 import type { IIdentityConsumerEnv } from './consumer';
 import { BLOCK_GIVEN_HEADER, DRAFT_ACCESS_HEADER, IDENTITY_HEADER, PUBLISH_TARGET_HEADER, SERVICE_CALL_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
 import { AccessPolicy, PROJECT_ACCESS_HEADER } from '@mosetta/server-action/access';
 
-/** Trusted API-only transport; never give this request-local port to a tile. */
-export interface IApiIdentity {
-  person(): Promise<IPerson>;
-  caller(projectId: string, options?: { readonly fresh?: boolean }): Promise<IIdentityRequestCaller>;
-  bindInvocation<T extends IIdentityPrivatePort>(create: TIdentityInvocationFactory<T>): Promise<T | null>;
-  sites(registry: IProjectRegistry, user: IUserRef): Promise<readonly IMembership[]>;
-  forward(request: Request, send: (request: Request) => Promise<Response>): Promise<Response>;
-}
+export { apiCallerJson, apiIdentityFailure } from '@mosetta/host-platform/host';
+export type { IApiIdentity } from '@mosetta/host-platform/host';
 
 const ROUTING = [IDENTITY_HEADER, SITE_HEADER, SERVICE_CALL_HEADER, BLOCK_GIVEN_HEADER, PROJECT_ACCESS_HEADER, PUBLISH_TARGET_HEADER, DRAFT_ACCESS_HEADER];
 
@@ -77,12 +72,6 @@ export class IdentityApiAccess implements IApiIdentity {
   }
 }
 
-export function apiIdentityFailure(error: unknown, request?: Request): Response | null {
-  if (!(error instanceof IdentityError)) return null;
-  return Response.json({ error: { code: error.code, message: error.message } }, { status: error.status,
-    headers: { 'cache-control': 'no-store', ...(error.status === 401 ? { 'www-authenticate': `Bearer error="invalid_token"${request ? `, resource_metadata="${new URL('/.well-known/oauth-protected-resource/mcp', request.url)}"` : ''}` } : {}) } });
-}
-
 /** Public metadata obtains no credential and never reads an identity binding. */
 export function apiIdentityDiscovery(request: Request, issuer: string | null): Response | null {
   const url = new URL(request.url);
@@ -91,11 +80,4 @@ export function apiIdentityDiscovery(request: Request, issuer: string | null): R
   if (!issuer) return Response.json({ error: { code: 'INVALID_CONFIG' } }, { status: 500 });
   return Response.json({ resource: url.origin + '/mcp', authorization_servers: [issuer], bearer_methods_supported: ['header'] },
     { headers: { 'cache-control': 'public, max-age=300' } });
-}
-
-/** Headers accept ByteString; ASCII JSON round-trips Unicode display metadata. */
-export function apiCallerJson(caller: IIdentityRequestCaller): string {
-  const { person, proof, current } = caller;
-  return JSON.stringify({ ...person, kind: proof.kind, sessionId: proof.sessionId, tokenId: proof.tokenId, through: [...proof.via], may: current.may })
-    .replace(/[\u007f-\uffff]/g, (letter) => `\\u${letter.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }

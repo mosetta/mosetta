@@ -1,0 +1,90 @@
+import { IdentityError, IdentitySecrets } from '@mosetta/identity';
+import type { IIdentityRequestCaller } from '@mosetta/identity';
+import { SqlProjectIo, SqlRegistry, ensureProjectPalette } from '@mosetta/tenancy';
+import type { IProjectIoOperation, IProjectIoTarget } from '@mosetta/tenancy';
+import type { ICallerFetch } from '@mosetta/server-action/core';
+import type { IHostContext } from '@mosetta/server/storeCapability';
+import type { IApiIdentity } from '../platform/apiAccess';
+import type { IPublishTarget } from '../platform/apiHost';
+import { codeIoPermission, codeProviderGeneration, mutableCodeIo } from './codeIo';
+import type { TCodeIoOperation } from './codeIo';
+import { codeIoFetch } from './codeIoProtocol';
+import { rootCodeIoRuntime } from './codeIoRuntime';
+import type { IRootCodeIoConfig, TCodeIoProps } from './codeIoRuntime';
+import { FixedCredentialProjectAuthority } from './projectIoAuthority';
+import { rootResourceRuntime } from './resourceRuntime';
+import type { IRootSourceAdmission } from './sourcePolicy';
+
+export interface IApiCodeIoConfig extends IRootCodeIoConfig { readonly captures: Map<string, IProjectIoTarget> }
+
+interface IBoundCodeIo {
+  readonly port: ICallerFetch;
+  readonly caller: IIdentityRequestCaller;
+}
+
+/** The selected credential is visible only inside the trusted host's private binding factory. */
+export async function apiCodeIoPort(config: IApiCodeIoConfig, identity: IApiIdentity, target: IPublishTarget,
+  operation: TCodeIoOperation, payloadDigest: string, ctx?: IHostContext,
+  admission?: IRootSourceAdmission): Promise<IBoundCodeIo> {
+  let caller: IIdentityRequestCaller | undefined;
+  const port = await identity.bindInvocation(async (selected) => {
+    const registry = new SqlRegistry(config.database);
+    const project = target.palette ? await registry.byNamespace(target.palette) : await registry.byId(config.cabinetProjectId);
+    if (!project || project.status !== 'active' || project.ready !== true || target.palette && (project.namespace !== target.palette || target.name !== 'palettes/' + target.palette)) throw new IdentityError('FORBIDDEN');
+    const sourcePolicy = admission ? async () => {
+      if (admission.slot !== 'platform') throw new IdentityError('FORBIDDEN');
+      await config.sources.check(admission); return { slot: 'platform' as const, ...admission.seal };
+    } : undefined;
+    const runtime = await rootResourceRuntime(config, project.id, selected.credential, { ...(sourcePolicy ? { sourcePolicy } : {}) });
+    const pair = config.target(runtime.source.project, target.name);
+    if (!pair) throw new IdentityError('FORBIDDEN');
+    const operatorPermission = (config.operatorPermission ?? '').trim();
+    if (!target.palette && !operatorPermission) throw new IdentityError('FORBIDDEN');
+    const permission = codeIoPermission(operation), authority = new FixedCredentialProjectAuthority(selected.credential, project.id, permission,
+      config.verifier, runtime.current, sourcePolicy, target.palette ? [] : [operatorPermission]);
+    let { check, current } = await authority.resolve();
+    const targetPin: IProjectIoTarget = { projectId: project.id, name: target.name, sourceKey: check.catalogue.sourceKey, sourceGeneration: check.catalogue.sourceGeneration, providerGeneration: await codeProviderGeneration([pair.public, pair.private]) };
+    const captured = config.captures.get(target.name);
+    if (captured && JSON.stringify(captured) !== JSON.stringify(targetPin)) throw new IdentityError('FORBIDDEN');
+    config.captures.set(target.name, Object.freeze(targetPin));
+    const record: IProjectIoOperation = { id: crypto.randomUUID(), nonce: crypto.randomUUID(), capability: IdentitySecrets.random(),
+      target: targetPin, permission, payloadDigest,
+      credentialKey: await IdentitySecrets.hash(selected.credential), originalProof: selected.proof,
+      ...(check.sourcePolicy ? { sourcePolicy: check.sourcePolicy } : {}) };
+    const executor = new SqlProjectIo(config.database, async () => {
+      ({ check, current } = await authority.resolve(record.target));
+      return check;
+    });
+    if (mutableCodeIo(operation)) await executor.open(record);
+    const props: TCodeIoProps = { credential: selected.credential, expiresAtMs: selected.proof.expiresAt * 1000, operation: record, codeOperation: operation,
+      ...(admission ? { mode: 'source', sourceAdmission: admission } : { mode: 'root-route' }) };
+    caller = { person: selected.person, proof: check.proof, current };
+    if (admission) {
+      const create = ctx?.exports?.CodeIo;
+      if (typeof create !== 'function') throw new IdentityError('INVALID_CONFIG');
+      return (create as (options: { props: TCodeIoProps }) => ICallerFetch)({ props });
+    }
+    return { fetch: (request: Request) => codeIoFetch(request, () => rootCodeIoRuntime(config, props)) };
+  });
+  if (!port || !caller) throw new IdentityError('INVALID_PASS');
+  return { port, caller };
+}
+
+/** Record only the generation transition actually performed by the guarded SQL producer. */
+export async function apiEnsurePalette(config: IApiCodeIoConfig, identity: IApiIdentity, brand: string, permission: 'code.edit' | 'code.release'): Promise<boolean> {
+  const port = await identity.bindInvocation(async (selected) => {
+    const registry = new SqlRegistry(config.database), project = await registry.byNamespace(brand);
+    if (!project || project.status !== 'active' || project.ready !== true || project.namespace !== brand) throw new IdentityError('FORBIDDEN');
+    const runtime = await rootResourceRuntime(config, project.id, selected.credential);
+    const authority = new FixedCredentialProjectAuthority(selected.credential, project.id, permission, config.verifier, runtime.current);
+    const name = 'palettes/' + brand, captured = config.captures.get(name);
+    if (captured && (captured.projectId !== project.id || captured.sourceKey !== runtime.source.sourceKey || captured.sourceGeneration !== runtime.source.sourceGeneration)) throw new IdentityError('FORBIDDEN');
+    const result = await ensureProjectPalette(config.database, () => authority.read(captured), project.id, brand, await IdentitySecrets.hash(selected.credential));
+    if (captured) {
+      if (result.previous !== captured.sourceGeneration || ![result.previous, result.previous + 1].includes(result.next)) throw new IdentityError('FORBIDDEN');
+      config.captures.set(name, Object.freeze({ ...captured, sourceGeneration: result.next }));
+    }
+    return { fetch: () => Promise.resolve(new Response(null, { status: 204 })) };
+  });
+  if (!port) throw new IdentityError('INVALID_PASS'); return true;
+}

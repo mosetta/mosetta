@@ -39,6 +39,8 @@ export {
 export type { IAuthConsumerCaches, IIdentityConsumerEnv } from './consumer/consumer';
 export { hostSessionOf } from './consumer/hostIdentity';
 export type { IHostIdentity, IHostSession } from './consumer/hostIdentity';
+export { IdentityHostAccess } from './consumer/hostAccess';
+export type { IIdentityHostOptions } from './consumer/hostAccess';
 export { HOST_RESOURCE_METADATA_PATH, hostResourceMetadata, isHostResourceMetadata } from './consumer/hostDiscovery';
 export { IdentityApiAccess, apiCallerJson, apiIdentityDiscovery, apiIdentityFailure } from './consumer/apiAccess';
 export type { IApiIdentity } from './consumer/apiAccess';

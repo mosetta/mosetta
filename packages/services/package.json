@@ -13,6 +13,7 @@
     "./protocol": "./src/protocolEntry.ts"
   },
   "dependencies": {
+    "@mosetta/auth-service": "workspace:*",
     "@mosetta/content": "workspace:*",
     "@mosetta/host-platform": "workspace:*",
     "@mosetta/identity": "workspace:*",

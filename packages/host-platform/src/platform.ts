@@ -50,3 +50,35 @@ export type {
 } from './platform/onboardingPlanSchema';
 export { REPOSITORIES_PATH, handleRepositories } from './platform/resources';
 export type { IRepositoryReach } from './platform/resources';
+export { apiCallerJson, apiIdentityFailure } from './platform/apiAccess';
+export type { IApiIdentity } from './platform/apiAccess';
+export { SITE_WORD_RE, frontDoorOf, serveFrontDoor, serveSiteFront, siteFrontOf } from './platform/frontDoor';
+export type { IFrontDoor, ISiteFront, TSiteForward } from './platform/frontDoor';
+export { DISTRIBUTIONS_PATH, handlePalettesSwitch } from './platform/palettesSwitch';
+export type { IPalettesHere } from './platform/palettesSwitch';
+export {
+  PROJECT_PATH,
+  VISITOR_BODY_MAX,
+  declaredCapabilities,
+  edgeCache,
+  needsEditors,
+  platformRoutes,
+  serveProject,
+  withDisabledDistributions,
+  withDraftAccess,
+  withPublicOrigin,
+} from './platform/project';
+export type { IProjectConfig } from './platform/project';
+export {
+  ApiConfigError,
+  ApiModules,
+  PALETTES_KEY,
+  apiPaletteProject,
+  codePublishPhase,
+  paletteTarget,
+  paletteTargetName,
+  parsePaletteTemplate,
+  parsePublishTargets,
+  serveApi,
+} from './platform/apiHost';
+export type { IApiHost, IPublishTarget } from './platform/apiHost';

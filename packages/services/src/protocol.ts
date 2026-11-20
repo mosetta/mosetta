@@ -19,8 +19,10 @@ import { signToken, verifyToken } from '@mosetta/host-platform/tokens';
 import type { ISession } from '@mosetta/host-platform/tokens';
 import type { IServiceInvocationPort } from './serviceInvocation';
 
-export const SERVICES_PATH = '/__mosetta__/services';
-export const INSTALLATIONS_PATH = '/.well-known/mosetta/installations';
+import { INSTALLATIONS_PATH, REPOSITORIES_GRANT, SERVICES_PATH } from '@mosetta/host-platform/host';
+import type { IDefaultService, IServiceConnection, IServicesComposition } from '@mosetta/host-platform/host';
+export { INSTALLATIONS_PATH, REPOSITORIES_GRANT, SERVICES_PATH };
+export type { IDefaultService, IServiceConnection, IServicesComposition };
 /** a connection's key, as the publisher gave it: `msi_<installation>.<secret>` */
 export const INSTALLATION_KEY_PREFIX = 'msi_';
 /** Reserved legacy HTTP word: stripped at admission, never a human identity source. */
@@ -44,7 +46,6 @@ export const MEDIA_GRANT = '@media';
 /** The connection permits code callbacks; the child's code.edit/code.release still gate every API call. */
 export const CODE_GRANT = '@code';
 /** the person's own repositories the platform's GitHub app reads — the site's door, for that person */
-export const REPOSITORIES_GRANT = '@repositories';
 /** Reserved legacy code-key word; private invocation carries only safe code routing metadata. */
 export const SERVICE_CODE_HEADER = 'x-mosetta-service-code';
 
@@ -109,23 +110,6 @@ function personOf(value: unknown): IServicePerson | null {
 
 // ---- what the host gives the services ----------------------------------------------------------
 
-/** a palette this site takes as a service: whose, the connection, the key — held by the host only */
-export interface IServiceConnection {
-  readonly brand: string;
-  /** the publisher's origin */
-  readonly publisher: string;
-  readonly installation: string;
-  readonly key: string;
-  /** the palette's version it was connected at */
-  readonly version: string;
-  /** what the publisher may call here, as the person a call comes from */
-  readonly grant: readonly string[];
-  readonly at: string;
-  readonly by: string;
-  /** the parts it plays in the site's workbench, as its publisher offered it — the assistant's turn, dictation: `<tile>.<action>` */
-  readonly workbench?: IWorkbenchRoles;
-}
-
 /** the consumer's connections, kept where no code of the site reads them */
 export interface IServiceConnections {
   list(): Promise<IServiceConnection[]>;
@@ -159,16 +143,6 @@ export interface IInstallations {
   /** every installation, the newest first — who uses the site's services */
   list(): Promise<IInstallation[]>;
   setStatus(id: string, status: string): Promise<void>;
-}
-
-/**
- * Where the site's composition takes a palette connected as a service: its blocks (its public code)
- * join the site's, its server stays at its publisher — the platform keeps it as a palette attachment.
- */
-export interface IServicesComposition {
-  /** false — this composition cannot take that palette (not one it knows) */
-  attach(connection: IServiceConnection): Promise<boolean>;
-  detach(brand: string): Promise<void>;
 }
 
 /** what the services need of the host serving them */
@@ -629,11 +603,6 @@ export async function handleServices(request: Request, host: IServicesHost, sess
 }
 
 /** a service every site of a host takes (the platform's assistant): whose, and which palette */
-export interface IDefaultService {
-  readonly publisher: string;
-  readonly brand: string;
-}
-
 /** how long a default service that could not be connected is left alone before it is tried again */
 const DEFAULT_RETRY_MS = 5 * 60_000;
 const defaultsTried = new Map<string, number>();

@@ -16,9 +16,11 @@
     "./notes": "./src/notes.ts",
     "./palettes": "./src/palettes.ts",
     "./bridges": "./src/bridges.ts",
+    "./host": "./src/host.ts",
     "./authorities": "./src/authorities.ts",
     "./platform": "./src/platform.ts",
-    "./ai": "./src/ai.ts"
+    "./ai": "./src/ai.ts",
+    "./orchestrators": "./src/orchestrators.ts"
   },
   "dependencies": {
     "@mosetta/content": "workspace:*",

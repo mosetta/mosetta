@@ -1,0 +1,187 @@
+import { IdentityBodies, IdentityError } from '@mosetta/identity';
+import { IdentityReplies } from '@mosetta/host-platform/internal';
+import type { IIdentityPersonAccess, IIdentityRequestCaller, IdentityRequestAccess, IIdentityDelegationRequest, IIdentityDelegatedAccess, IIdentityPrivatePort, TIdentityInvocationFactory } from '@mosetta/identity';
+import { BROWSER_SESSION_COOKIE } from '@mosetta/server-action/core';
+import { ProjectAccess } from '@mosetta/server-action/access';
+import { splitPath } from '@mosetta/server/routes';
+import { cookieValues } from '@mosetta/host-platform/tokens';
+import { hostSessionOf, withIdentity } from '@mosetta/host-platform/host';
+import type { IHostConfig, IHostIdentity, IHostSession } from '@mosetta/host-platform/host';
+import { IdentityBrowserHttp, BROWSER_IDENTITY_PATH } from '../browser/browserHttp';
+import { identityConsumerOf, resolveAuthorityBinding } from './consumer';
+import type { IIdentityConsumerEnv } from './consumer';
+export type { IHostSession };
+
+export interface IIdentityHostOptions {
+  /** Trusted page routes, with the same decoded-segment reading as the host's page router. */
+  readonly editPages?: readonly string[];
+}
+
+type TCredentialSource = 'explicit' | 'browser' | 'anonymous';
+const browserPaths = new Set(['start', 'callback', 'logout', 'signed-out'].map((tail) => BROWSER_IDENTITY_PATH + '/' + tail));
+const pagePath = (pathname: string): string => '/' + splitPath(pathname).join('/');
+
+/** Lives for one inbound event. Only credential selection is frozen; current decisions keep their original TTL. */
+export class IdentityHostAccess implements IHostIdentity {
+  private source: TCredentialSource | null = null;
+
+  private consumer: IdentityRequestAccess | null = null;
+
+  private browser: IdentityBrowserHttp | null = null;
+
+  private readonly editPages: readonly string[];
+
+  private readonly credentialRequest: Request;
+
+  constructor(private readonly request: Request, private readonly projectId: string,
+    private readonly env: IIdentityConsumerEnv, options: IIdentityHostOptions = {}) {
+    this.editPages = (options.editPages ?? []).map(pagePath);
+    // Keep credential headers independent of later admission/header rewriting. No body is needed
+    // for selection, and the original Request remains available for the browser protocol.
+    this.credentialRequest = new Request(request.url, { method: request.method, headers: request.headers });
+  }
+
+  private browserOf(): IdentityBrowserHttp {
+    if (!this.browser) {
+      const authority = resolveAuthorityBinding(this.env.IDENTITY_AUTHORITY, this.env.IDENTITY_ISSUER, this.env.IDENTITY_INTERNAL_SECRET);
+      this.browser = new IdentityBrowserHttp({ origin: new URL(this.request.url).origin, projectId: this.projectId, authority });
+    }
+    return this.browser;
+  }
+
+  private consumerOf(): IdentityRequestAccess {
+    this.consumer ??= identityConsumerOf(this.env, { access: (request) => this.browserOf().access(request) });
+    return this.consumer;
+  }
+
+  private firstParty(): boolean {
+    const request = this.credentialRequest;
+    const origin = request.headers.get('origin');
+    if (origin !== null) return origin === new URL(request.url).origin;
+    return request.headers.get('sec-fetch-site') === 'same-origin';
+  }
+
+  private cookieAllowed(): boolean {
+    const request = this.credentialRequest;
+    const url = new URL(request.url);
+    const origin = request.headers.get('origin');
+    if (this.firstParty()) return true;
+    if (origin !== null && origin !== url.origin) return false;
+    // A return to a known editor page may be a cross-site top-level navigation. Arbitrary GET
+    // handlers do not get this exception: they may make changing callbacks during execution.
+    if (!['GET', 'HEAD'].includes(request.method) || request.headers.get('sec-fetch-mode') !== 'navigate'
+      || request.headers.get('sec-fetch-dest') !== 'document') return false;
+    const path = pagePath(url.pathname);
+    return this.editPages.some((page) => path === page || path.startsWith((page === '/' ? '' : page) + '/'));
+  }
+
+  private selectedSource(): TCredentialSource {
+    if (this.source === null) {
+      this.source = this.credentialRequest.headers.has('authorization') ? 'explicit'
+        : this.cookieAllowed() && cookieValues(this.credentialRequest, BROWSER_SESSION_COOKIE).length ? 'browser' : 'anonymous';
+    }
+    return this.source;
+  }
+
+  /** Check exact BFF paths before constructing a browser adapter or touching the Root binding. */
+  handleBrowser(): Promise<Response | null> {
+    if (!browserPaths.has(new URL(this.request.url).pathname)) return Promise.resolve(null);
+    return this.browserOf().handle(this.request);
+  }
+
+  caller(): Promise<IIdentityRequestCaller | null> {
+    if (this.selectedSource() === 'anonymous') return Promise.resolve(null);
+    return this.consumerOf().caller(this.credentialRequest, this.projectId);
+  }
+
+  /** Callback authority excludes the known editor navigation exception. */
+  callbackCaller(): Promise<IIdentityRequestCaller | null> {
+    if (this.selectedSource() === 'browser' && !this.firstParty()) return Promise.resolve(null);
+    return this.caller();
+  }
+
+  browserSession(): Promise<IIdentityPersonAccess | null> {
+    if (this.selectedSource() !== 'browser') return Promise.resolve(null);
+    return this.consumerOf().interactive(this.credentialRequest);
+  }
+
+  interactive(): Promise<IIdentityPersonAccess | null> {
+    if (this.selectedSource() === 'anonymous') return Promise.resolve(null);
+    return this.consumerOf().interactive(this.credentialRequest);
+  }
+
+  /** Source-qualified native ports exclude the editor cross-site navigation exception. */
+  bindInvocation<T extends IIdentityPrivatePort>(create: TIdentityInvocationFactory<T>): Promise<T | null> {
+    const source = this.selectedSource();
+    if (source === 'anonymous') return Promise.resolve(null);
+    if (source === 'browser' && !this.firstParty()) return Promise.resolve(null);
+    return this.consumerOf().bindInvocation(this.credentialRequest, create);
+  }
+
+  /** Trusted module callbacks only; editor navigation does not grant callback authority. */
+  delegate(selection: IIdentityDelegationRequest): Promise<IIdentityDelegatedAccess> {
+    const source = this.selectedSource();
+    if (source === 'anonymous') return Promise.reject(new IdentityError('INVALID_PASS'));
+    if (source === 'browser' && !this.firstParty()) return Promise.reject(new IdentityError('FORBIDDEN'));
+    return this.consumerOf().delegate(this.credentialRequest, selection);
+  }
+
+  /** Trusted destination-bound Worker proxy only. The destination is fixed by host configuration. */
+  forward(target: Request, send: (request: Request) => Promise<Response>): Promise<Response> {
+    if (this.selectedSource() === 'anonymous') {
+      const headers = new Headers(target.headers);
+      headers.delete('authorization');
+      headers.delete('cookie');
+      return send(new Request(target, { headers, redirect: 'manual' }));
+    }
+    // A known editor's top-level return may cross origins. It may reach the configured trusted
+    // Worker, while delegate() and inward() still refuse cookie authority for arbitrary callbacks.
+    return this.consumerOf().forward(this.credentialRequest, target, send);
+  }
+
+  /** Root command bridge bound to this host project and this event's frozen original credential. */
+  async invitationCommand(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (!['GET', 'POST'].includes(request.method)) return new Response(null, { status: 405 });
+    if (request.method === 'POST' && request.headers.get('origin') !== url.origin) throw new IdentityError('FORBIDDEN');
+    const command = request.method === 'GET' ? { do: 'list' } : await IdentityBodies.json(request);
+    const binding = this.env.IDENTITY_AUTHORITY
+      ? resolveAuthorityBinding(this.env.IDENTITY_AUTHORITY, this.env.IDENTITY_ISSUER, this.env.IDENTITY_INTERNAL_SECRET)
+      : null;
+    if (!binding?.invitationCommand || !this.env.IDENTITY_ISSUER) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    // The target is configuration, not a URL or project from a request body.
+    const target = new Request(new URL('/v1/invitations', this.env.IDENTITY_ISSUER), { method: 'POST' });
+    return this.forward(target, async (outbound) => {
+      const match = /^Bearer ([^\s]+)$/i.exec(outbound.headers.get('authorization') ?? '');
+      if (!match) throw new IdentityError('INVALID_PASS');
+      const value = IdentityReplies.value(await binding.invitationCommand!(match[1], this.projectId, command));
+      return Response.json(value, { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
+    });
+  }
+
+  static session = hostSessionOf;
+
+  /** Use the selected credential's current may even when the person owns the project. */
+  async bounded<C extends IHostConfig>(config: C): Promise<C> {
+    if (config.projectId !== this.projectId) throw new IdentityError('INVALID_CONFIG');
+    const caller = await this.caller();
+    return { ...config, people: new Map(caller ? [[caller.person.id, caller.current.may]] : []),
+      scopeIds: caller?.current.scopeIds ?? [], identity: this };
+  }
+
+  /** Called only after routing selects a protected action or custom handler for execution. */
+  async inward(request: Request): Promise<Request> {
+    // The editor navigation exception never grants callback authority to a custom handler
+    // matched at an editor URL. Explicit Bearer selection remains independent of cookies.
+    const caller = await this.callbackCaller();
+    return ProjectAccess.withContext(withIdentity(request, hostSessionOf(caller), caller?.current.may),
+      { projectId: this.projectId, scopeIds: caller?.current.scopeIds ?? [] });
+  }
+
+  static failure(error: unknown): Response {
+    const failure = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
+    return new Response(JSON.stringify({ error: { code: failure.code, message: failure.message } }), {
+      status: failure.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    });
+  }
+}

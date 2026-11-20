@@ -1,7 +1,7 @@
 import type { IRootSourceAdmission } from '@mosetta/host-platform/bridges';
 import { IdentityError } from '@mosetta/identity';
+import { parseMediaReference } from '@mosetta/content/media';
 import { MEDIA_BRIDGE_PATH } from './mediaPaths';
-import { MEDIA_UPLOAD_PATH, MEDIA_COMPLETE_PATH, MEDIA_PUBLISH_PATH, MEDIA_SHARE_PATH, parseMediaReference } from '@mosetta/content/media';
 import { cookieValues, verifyViewGrant } from '@mosetta/host-platform/tokens';
 export interface IMediaAuthorityBinding {
   fetch(request: Request): Promise<Response>;
@@ -10,7 +10,8 @@ export interface IMediaAuthorityFactory extends IMediaAuthorityBinding { bindMed
 export interface IHostMediaIdentity {
   forward(request: Request, send: (request: Request) => Promise<Response>): Promise<Response>;
 }
-export const hostMediaPath = (pathname: string) => [MEDIA_UPLOAD_PATH, MEDIA_COMPLETE_PATH, MEDIA_PUBLISH_PATH, MEDIA_SHARE_PATH].includes(pathname) || parseMediaReference(pathname) !== null;
+import { hostMediaPath } from '@mosetta/host-platform/host';
+export { hostMediaPath };
 async function sharedMediaGrants(request: Request, secret: string | null): Promise<readonly string[]> {
   if (!secret)
     return [];

@@ -16,6 +16,7 @@
     "@mosetta/core": "workspace:*",
     "@mosetta/host-platform": "workspace:*",
     "@mosetta/identity": "workspace:*",
+    "@mosetta/server": "workspace:*",
     "@mosetta/server-action": "workspace:*",
     "@mosetta/tenancy": "workspace:*"
   },
