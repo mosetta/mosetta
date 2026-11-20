@@ -1,4 +1,5 @@
 import { IdentityError } from '../errors/identityError';
+import { normalizeRemoteStamp } from '../clock';
 import { ProjectAccessRevisions } from './accessRevision';
 import { ProjectAllowances } from './policy';
 import type { IProjectAllowance } from './policy';
@@ -48,17 +49,19 @@ export class CurrentProjectAccessCache implements ICurrentProjectAccessReader {
     if (!value || typeof value !== 'object' || Array.isArray(value)
       || value.personId !== proof.personId || value.sessionId !== proof.sessionId || value.tokenId !== proof.tokenId
       || value.kind !== proof.kind || value.grantId !== proof.grantId || value.audience !== proof.audience || value.projectId !== projectId
-      || typeof value.cacheable !== 'boolean' || !Number.isSafeInteger(value.checkedAtMs) || value.checkedAtMs > this.now()
-      || !Number.isSafeInteger(value.expiresAtMs) || value.expiresAtMs < value.checkedAtMs
+      || typeof value.cacheable !== 'boolean'
       || !Array.isArray(value.scopeIds) || !value.scopeIds.every(ProjectAllowances.isId)
       || new Set(value.scopeIds).size !== value.scopeIds.length || !Array.isArray(value.may)
       || ProjectAllowances.of({ may: value.may }).length !== value.may.length
       || value.may.some((one: IProjectAllowance) => one.projectId !== projectId || one.scopeId !== '*' && !value.scopeIds.includes(one.scopeId))) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    const checked = this.now();
+    const stamp = normalizeRemoteStamp(value.checkedAtMs, value.expiresAtMs, checked);
     ProjectAccessRevisions.require(value.accessRevision);
-    if (proof.expiresAt * 1000 <= this.now()) throw new IdentityError('INVALID_PASS');
+    if (proof.expiresAt * 1000 <= checked) throw new IdentityError('INVALID_PASS');
     const result = CurrentProjectAccessCache.copy({ ...value, cacheable: value.cacheable && this.ttlMs > 0,
-      expiresAtMs: Math.min(value.expiresAtMs, value.checkedAtMs + this.ttlMs, proof.expiresAt * 1000) });
-    if (result.cacheable && result.expiresAtMs <= this.now()) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      checkedAtMs: stamp.checkedAtMs,
+      expiresAtMs: Math.min(stamp.expiresAtMs, stamp.checkedAtMs + this.ttlMs, proof.expiresAt * 1000) });
+    if (result.cacheable && result.expiresAtMs <= checked) throw new IdentityError('IDENTITY_UNAVAILABLE');
     if (result.cacheable) {
       if (this.kept.size >= this.maxEntries) this.kept.delete(this.kept.keys().next().value!);
       this.kept.set(key, CurrentProjectAccessCache.copy(result));

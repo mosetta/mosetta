@@ -78,7 +78,22 @@
     "AUTH_ORIGIN": "https://auth.mosetta.org",
     "EDIT_PAGES": "/workbench",
     // the services every site takes: the assistant, from its own site (ADR-0090) — connected as an editor opens the workbench
-    "DEFAULT_SERVICES": "[{\"publisher\":\"https://assistant.mosetta.app\",\"brand\":\"assistant\"}]"
+    "DEFAULT_SERVICES": "[{\"publisher\":\"https://assistant.mosetta.app\",\"brand\":\"assistant\"}]",
+    // operator-pinned template entities copied when creating a project via PlatformControl
+    "ROOT_PROJECT_TEMPLATE": {
+      "templateSubdomain": "template",
+      "templateEntities": [
+        { "kind": "prefabs", "name": "theme" },
+        { "kind": "pages", "name": "home" },
+        { "kind": "pages", "name": "mcp" },
+        { "kind": "pages", "name": "workbench", "locked": true },
+        { "kind": "pages", "name": "workbenchEditor", "locked": true },
+        { "kind": "pages", "name": "workbenchList", "locked": true }
+      ],
+      "configurationId": "mosetta-template-v1",
+      "storageBucket": null,
+      "newcomerLimit": 1
+    }
   },
   // MEDIA_MANAGED_PROFILE is an operator-provided installation profile; known projects also need their immutable primary media binding.
   // secrets (wrangler secret put): PLATFORM_PROVIDERS (the store template —
@@ -153,7 +168,22 @@
         "AUTH_ORIGIN": "https://auth.mosetta.dev",
         "EDIT_PAGES": "/workbench",
         // the services every site takes: the assistant, from its own site (ADR-0090) — connected as an editor opens the workbench
-        "DEFAULT_SERVICES": "[{\"publisher\":\"https://assistant.mosetta.dev\",\"brand\":\"assistant\"}]"
+        "DEFAULT_SERVICES": "[{\"publisher\":\"https://assistant.mosetta.dev\",\"brand\":\"assistant\"}]",
+        // operator-pinned template entities copied when creating a project via PlatformControl
+        "ROOT_PROJECT_TEMPLATE": {
+          "templateSubdomain": "template",
+          "templateEntities": [
+            { "kind": "prefabs", "name": "theme" },
+            { "kind": "pages", "name": "home" },
+            { "kind": "pages", "name": "mcp" },
+            { "kind": "pages", "name": "workbench", "locked": true },
+            { "kind": "pages", "name": "workbenchEditor", "locked": true },
+            { "kind": "pages", "name": "workbenchList", "locked": true }
+          ],
+          "configurationId": "mosetta-template-v1",
+          "storageBucket": null,
+          "newcomerLimit": 1
+        }
       }
     }
   }

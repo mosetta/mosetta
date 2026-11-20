@@ -1,4 +1,5 @@
 import { IdentityError } from '../errors/identityError';
+import { normalizeRemoteStamp } from '../clock';
 import { AccessPassPolicy } from '../access/policy';
 import type { IAccessProof } from '../access/model';
 import type { IIdentityPerson, IIdentityProfile } from '../server/identityService';
@@ -46,15 +47,15 @@ export class IdentityProfiles {
     // Custom transports without status cannot claim a locally invented positive lifetime.
     if (provided === 0) return person;
     if (provided !== fields.length || !fields.every((field) => Object.hasOwn(value, field))
-      || typeof value.cacheable !== 'boolean' || !Number.isSafeInteger(value.checkedAtMs) || value.checkedAtMs! < 0 || value.checkedAtMs! > checked
-      || !Number.isSafeInteger(value.expiresAtMs) || value.expiresAtMs! < value.checkedAtMs!) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    if (value.cacheable && value.expiresAtMs! <= checked) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    const expiresAtMs = Math.min(value.expiresAtMs!, value.checkedAtMs! + this.ttlMs, proof.expiresAt * 1000);
+      || typeof value.cacheable !== 'boolean') throw new IdentityError('IDENTITY_UNAVAILABLE');
+    const stamp = normalizeRemoteStamp(value.checkedAtMs, value.expiresAtMs, checked);
+    if (value.cacheable && stamp.expiresAtMs <= checked) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    const expiresAtMs = Math.min(stamp.expiresAtMs, stamp.checkedAtMs + this.ttlMs, proof.expiresAt * 1000);
     if (value.cacheable && this.ttlMs > 0) {
       if (expiresAtMs <= checked) throw new IdentityError('IDENTITY_UNAVAILABLE');
       if (this.kept.size >= this.maxEntries) this.kept.delete(this.kept.keys().next().value!);
-      this.kept.set(key, { person: { ...person }, checkedAtMs: value.checkedAtMs!, expiresAtMs });
+      this.kept.set(key, { person: { ...person }, checkedAtMs: stamp.checkedAtMs, expiresAtMs });
     }
-    return { ...person, cacheable: value.cacheable && this.ttlMs > 0, checkedAtMs: value.checkedAtMs!, expiresAtMs };
+    return { ...person, cacheable: value.cacheable && this.ttlMs > 0, checkedAtMs: stamp.checkedAtMs, expiresAtMs };
   }
 }

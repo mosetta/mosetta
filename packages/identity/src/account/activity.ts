@@ -1,3 +1,4 @@
+import { MAX_CLOCK_SKEW_MS } from '../clock';
 import type { IAccessProof } from '../access/model';
 
 export type TIdentityVerifiedUse = (proof: IAccessProof, checkedAtMs: number) => Promise<void>;
@@ -10,7 +11,7 @@ export class IdentityActivitySamples {
 
   async observe(proof: IAccessProof, checkedAtMs: number, write: () => Promise<void>): Promise<void> {
     const time = this.now();
-    if (!Number.isSafeInteger(time) || !Number.isSafeInteger(checkedAtMs) || checkedAtMs < 0 || checkedAtMs > time) return;
+    if (!Number.isSafeInteger(time) || !Number.isSafeInteger(checkedAtMs) || checkedAtMs < 0 || checkedAtMs > time + MAX_CLOCK_SKEW_MS) return;
     const key = JSON.stringify([proof.issuer, proof.audience, proof.personId, proof.sessionId]);
     if ((this.next.get(key) ?? 0) > time) return;
     this.next.delete(key);

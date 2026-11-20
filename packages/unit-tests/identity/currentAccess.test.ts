@@ -334,15 +334,45 @@ describe('bounded capabilities caches across APIs', () => {
     await expect(f.rootCache.read(proof, 'project')).rejects.toMatchObject({ status: 401 });
   });
 
-  it('rejects a response for another caller, project or future source epoch', async () => {
+  it('rejects a response for another caller, project or far-future source epoch', async () => {
     const f = fixture();
     const { proof } = await f.open();
     const current = await f.authority.read(proof, 'project');
-    for (const changed of [{ personId: 'someone-else' }, { projectId: 'another-project' }, { checkedAtMs: start + 1 },
+    for (const changed of [{ personId: 'someone-else' }, { projectId: 'another-project' }, { checkedAtMs: start + 5_001 },
       { may: [{ projectId: 'another-project', permission: '*', scopeId: '*' }] }]) {
       const cache = new CurrentProjectAccessCache({ read: () => Promise.resolve({ ...current, ...changed }) }, f.clock);
       await expect(cache.read(proof, 'project')).rejects.toMatchObject({ status: 503 });
     }
+  });
+
+  it('normalizes bounded cross-isolate clock skew without extending capability TTL', async () => {
+    const f = fixture();
+    const { proof } = await f.open();
+    // Upstream project source slightly ahead of authority clock (+50ms): accepted and clamped.
+    f.oldCatalogue(50);
+    const fromSkewedSource = await f.authority.read(proof, 'project');
+    expect(fromSkewedSource.checkedAtMs).toBe(start);
+    expect(fromSkewedSource.expiresAtMs).toBe(start + 10_000);
+    // Upstream project source beyond max clock skew (+5001ms): rejected fail-closed.
+    f.oldCatalogue(5_001);
+    await expect(f.authority.read(proof, 'project')).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE', status: 503 });
+    // Consumer cache receiving response stamped +50ms ahead: clamped, cacheable, expires on exact remaining TTL.
+    let reads = 0;
+    const skewedUpstream = {
+      read: () => {
+        reads += 1;
+        return Promise.resolve({ ...fromSkewedSource, checkedAtMs: start + 50, expiresAtMs: start + 10_050 });
+      },
+    };
+    const cache = new CurrentProjectAccessCache(skewedUpstream, f.clock);
+    const cached = await cache.read(proof, 'project');
+    expect(cached.checkedAtMs).toBe(start);
+    expect(cached.expiresAtMs).toBe(start + 10_000);
+    f.time(9_999);
+    expect((await cache.read(proof, 'project')).checkedAtMs).toBe(start);
+    expect(reads).toBe(1);
+    f.time(10_000);
+    await expect(new CurrentProjectAccessCache({ read: () => Promise.resolve({ ...fromSkewedSource, checkedAtMs: start + 10_000 + 5_001, expiresAtMs: start + 20_000 }) }, f.clock).read(proof, 'project')).rejects.toMatchObject({ status: 503 });
   });
 });
 

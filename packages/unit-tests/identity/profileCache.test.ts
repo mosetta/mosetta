@@ -171,13 +171,40 @@ describe('bounded WHO data across real signed API requests', () => {
     { cacheable: true }, { checkedAtMs: 1 }, { expiresAtMs: 2 },
     { cacheable: 'true', checkedAtMs: 1_800_000_000_000, expiresAtMs: 1_800_000_001_000 },
     { cacheable: true, checkedAtMs: -1, expiresAtMs: 1 },
-    { cacheable: true, checkedAtMs: 1_800_000_000_001, expiresAtMs: 1_800_000_001_000 },
+    { cacheable: true, checkedAtMs: 1_800_000_005_001, expiresAtMs: 1_800_000_015_000 },
     { cacheable: true, checkedAtMs: 1_800_000_000_000, expiresAtMs: 1_799_999_999_999 },
     { cacheable: true, checkedAtMs: 1_800_000_000_000, expiresAtMs: Infinity },
   ])('refuses partial or malformed authoritative profile timing %#', async (stamp) => {
     const f = await fixture();
     f.transform(({ id, login, via }) => ({ id, login, via, ...stamp }));
     await expect(f.who()).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('normalizes bounded cross-isolate clock skew on WHO and caller profiles without extending TTL', async () => {
+    const f = await fixture();
+    f.transform((profile) => ({
+      ...profile,
+      checkedAtMs: (profile.checkedAtMs ?? f.now()) + 50,
+      expiresAtMs: (profile.expiresAtMs ?? f.now() + 10_000) + 50,
+    }));
+    const person = await f.who();
+    expect(person).toEqual({ id: f.person.id, login: 'Alice', via: 'test' });
+    // Cached hit succeeds immediately and expires at exact remaining 10_000ms (not +50ms).
+    f.advance(9_999);
+    f.offline();
+    expect((await f.who()).login).toBe('Alice');
+    expect(f.profileReads()).toBe(1);
+    f.advance(1);
+    await expect(f.who()).rejects.toMatchObject({ status: 503 });
+    // Caller profile path also normalizes bounded forward skew.
+    const f2 = await fixture();
+    f2.transform((profile) => ({
+      ...profile,
+      checkedAtMs: (profile.checkedAtMs ?? f2.now()) + 50,
+      expiresAtMs: (profile.expiresAtMs ?? f2.now() + 10_000) + 50,
+    }));
+    const caller = await identityConsumerOf(f2.env).caller(f2.request(), f2.project.id);
+    expect(caller?.person.login).toBe('Alice');
   });
 
   it('uses the current event binding on a miss rather than retaining an old loader or RPC promise', async () => {

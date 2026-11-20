@@ -1,4 +1,5 @@
 import { IdentityError } from '../errors/identityError';
+import { normalizeRemoteStamp } from '../clock';
 import { AccessPassPolicy } from '../access/policy';
 import type { IResolvedAccess } from './identityClient';
 import type { IIdentityPerson, IIdentityProfile } from '../server/identityService';
@@ -38,12 +39,11 @@ export class IdentityCallerProfiles {
     const result = { id: person.id, login: person.login, via: person.via };
     const fields = ['cacheable', 'checkedAtMs', 'expiresAtMs'] as const;
     const supplied = fields.some((field) => field in person);
-    if (supplied && (!fields.every((field) => Object.hasOwn(person, field)) || typeof person.cacheable !== 'boolean'
-      || !Number.isSafeInteger(person.checkedAtMs) || person.checkedAtMs! < 0 || person.checkedAtMs! > checked
-      || !Number.isSafeInteger(person.expiresAtMs) || person.expiresAtMs! < person.checkedAtMs!)) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    if (person.cacheable && person.expiresAtMs! <= checked) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    if (current.cacheable && person.cacheable) {
-      const expiresAtMs = Math.min(current.expiresAtMs, person.expiresAtMs!, proof.expiresAt * 1000);
+    if (supplied && (!fields.every((field) => Object.hasOwn(person, field)) || typeof person.cacheable !== 'boolean')) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    const stamp = supplied ? normalizeRemoteStamp(person.checkedAtMs, person.expiresAtMs, checked) : null;
+    if (stamp && person.cacheable && stamp.expiresAtMs <= checked) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    if (current.cacheable && stamp && person.cacheable) {
+      const expiresAtMs = Math.min(current.expiresAtMs, stamp.expiresAtMs, proof.expiresAt * 1000);
       if (this.kept.size >= this.maxEntries) this.kept.delete(this.kept.keys().next().value!);
       this.kept.set(key, { person: { ...result }, checkedAtMs: current.checkedAtMs, currentExpiresAtMs: current.expiresAtMs, expiresAtMs });
     }
