@@ -1,0 +1,34 @@
+{
+  "name": "@mosetta/browser-forge",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "Browser-side tile forge: in-worker Mosetta palette builder, warm TypeScript language service, Cache API tarball store, null-origin sandbox evaluator, and portable pnpm-lock v9 resolver.",
+  "type": "module",
+  "files": [
+    "src",
+    "scripts"
+  ],
+  "exports": {
+    ".": "./src/browser-forge.ts",
+    "./lock": "./src/lockResolver.ts",
+    "./node-api": "./src/nodeApiBrowser.ts",
+    "./fs": "./src/mutableMemoryFileSystem.ts",
+    "./cache": "./src/packageStore.ts",
+    "./ts": "./src/tsLanguageService.ts",
+    "./sandbox": "./src/sandboxEvaluate.ts",
+    "./client": "./src/client.ts"
+  },
+  "dependencies": {
+    "@mosetta/tar": "workspace:*",
+    "yaml": "^2.9.0"
+  },
+  "devDependencies": {
+    "typescript": "^5"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
