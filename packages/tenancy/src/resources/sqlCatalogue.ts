@@ -68,9 +68,9 @@ export class SqlProjectResourceCatalogues {
     const canonical = ProjectCataloguePolicy.operations(operations);
     const hash = await ProjectCataloguePolicy.digest(expectedSourceKey, canonical);
     const row = await this.db.prepare('UPDATE project_resource_catalogues SET revision = revision + CASE WHEN operations_hash IS ? THEN 0 ELSE 1 END, '
-      + 'operations_hash = ?, operations_json = ?, checked_at_ms = ?, expires_at_ms = ? '
+      + `operations_hash = ?, operations_json = ?, checked_at_ms = MIN(?, ${RESOURCE_SQL_NOW}), expires_at_ms = ? `
       + 'WHERE project_id = ? AND source_generation = ? AND revision = ? AND source_key = ? '
-      + `AND NOT EXISTS(SELECT 1 FROM project_io_catalogues transition WHERE transition.state<>'completed' AND (transition.brand IS NULL OR EXISTS(SELECT 1 FROM project_io_catalogue_projects affected WHERE affected.operation_id=transition.operation_id AND affected.project_id=project_resource_catalogues.project_id) OR EXISTS(SELECT 1 FROM palette_attachments attachment WHERE attachment.project_id=project_resource_catalogues.project_id AND attachment.brand=transition.brand))) AND ? <= ${RESOURCE_SQL_NOW} AND ? > ${RESOURCE_SQL_NOW} AND EXISTS (SELECT 1 FROM projects p WHERE p.id = project_id AND p.status = 'active') `
+      + `AND NOT EXISTS(SELECT 1 FROM project_io_catalogues transition WHERE transition.state<>'completed' AND (transition.brand IS NULL OR EXISTS(SELECT 1 FROM project_io_catalogue_projects affected WHERE affected.operation_id=transition.operation_id AND affected.project_id=project_resource_catalogues.project_id) OR EXISTS(SELECT 1 FROM palette_attachments attachment WHERE attachment.project_id=project_resource_catalogues.project_id AND attachment.brand=transition.brand))) AND ? <= ${RESOURCE_SQL_NOW} + 5000 AND ? > ${RESOURCE_SQL_NOW} AND EXISTS (SELECT 1 FROM projects p WHERE p.id = project_id AND p.status = 'active') `
       + 'RETURNING source_key, source_generation, revision, operations_hash, operations_json, checked_at_ms, expires_at_ms')
       .bind(hash, hash, JSON.stringify(canonical), checkedAtMs, expiresAtMs, source.project.id, source.sourceGeneration, source.revision, expectedSourceKey, checkedAtMs, expiresAtMs)
       .first<ICatalogueRow>();

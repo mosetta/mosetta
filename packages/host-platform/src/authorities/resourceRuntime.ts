@@ -1,5 +1,5 @@
 import { CurrentProjectAccess, IdentityError } from '@mosetta/identity';
-import type { AccessPassVerifier } from '@mosetta/identity';
+import type { AccessPassVerifier, IProjectAuthorizationSnapshot, IProjectAuthorizationSource } from '@mosetta/identity';
 import { SqlRegistry, SqlIdentitySessions, SqlProjectResourceCatalogues } from '@mosetta/tenancy';
 import type { IProjectRecord, ISqlDatabase, IResourceSourcePolicy, IResourceAuthorityChallenge } from '@mosetta/tenancy';
 import type { IStoreConnector } from '@mosetta/stores';
@@ -17,6 +17,8 @@ export interface IRootResourceRuntimeOptions {
   readonly metadataPermission?: (challenge: IResourceAuthorityChallenge) => { readonly permission: string; readonly scopeId: string };
   /** Root-only fresh source policy checker. Primary SQL repeats its exact seal in the atomic guard. */
   readonly sourcePolicy?: () => Promise<IResourceSourcePolicy>;
+  /** For ready=0 project bootstrap only: materialize the permission catalogue once per creation request while SQL still enforces every live guard. */
+  readonly reuseMaterializedSnapshot?: boolean;
 }
 
 /** Event-local composition only; never cache this result or expose its registry/current/provider ports. */
@@ -27,7 +29,27 @@ export async function rootResourceRuntime(config: IRootResourceRuntimeConfig, pr
   if (source.project.status !== 'active' || !source.sourceKey) throw new IdentityError('IDENTITY_UNAVAILABLE');
   const registry = new SqlRegistry(config.database);
   const sessions = new SqlIdentitySessions(config.database);
-  const projects = new MaterializedProjectAuthorization(catalogues, registry, source.sourceKey, config.providers, config.permissions);
+  const materialized = new MaterializedProjectAuthorization(catalogues, registry, source.sourceKey, config.providers, config.permissions);
+  let heldSnapshot: { readonly key: string; readonly value: IProjectAuthorizationSnapshot } | null = null;
+  const projects: IProjectAuthorizationSource = options.reuseMaterializedSnapshot
+    ? {
+      async read(personId: string, targetProjectId: string, fresh: boolean): Promise<IProjectAuthorizationSnapshot> {
+        const key = `${personId}\0${targetProjectId}`;
+        if (heldSnapshot && heldSnapshot.key === key && heldSnapshot.value.expiresAtMs > Date.now()) {
+          return {
+            ...heldSnapshot.value,
+            scopeIds: [...heldSnapshot.value.scopeIds],
+            operations: [...heldSnapshot.value.operations],
+            may: heldSnapshot.value.may.map((one) => ({ ...one })),
+            checkedAtMs: Math.min(Date.now(), heldSnapshot.value.checkedAtMs),
+          };
+        }
+        const value = await materialized.read(personId, targetProjectId, fresh);
+        heldSnapshot = { key, value };
+        return value;
+      },
+    }
+    : materialized;
   const current = new CurrentProjectAccess(sessions, sessions, projects, Date.now, config.ttlMs);
   const authority = new FixedCredentialResourceAuthority(originalPass, config.verifier, current, options.metadataPermission, options.sourcePolicy).authority;
   return { source, registry, sessions, projects, current, authority, providers: config.providers(source.project) };

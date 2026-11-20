@@ -1,6 +1,6 @@
 import { AccessPolicy, RolePolicy } from '@mosetta/identity/authorization';
 import { CurrentProjectAccess, IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
-import type { AccessPassVerifier, IProjectAuthorizationSnapshot, IProjectAuthorizationSource } from '@mosetta/identity';
+import type { AccessPassVerifier, IAccessProof, IProjectAuthorizationSnapshot, IProjectAuthorizationSource } from '@mosetta/identity';
 import { ResourceReservationAuthority, SqlProjectResourceCatalogues } from '@mosetta/tenancy';
 import type { IProjectRegistry, IProjectRecord, IResourceAuthorityChallenge, IResourceSourcePolicy } from '@mosetta/tenancy';
 import type { IStoreConnector } from '@mosetta/stores';
@@ -34,16 +34,19 @@ export class FixedCredentialResourceAuthority {
 
   readonly #token: string;
 
-  #original: string | null = null;
+  #proof: IAccessProof | null = null;
 
   constructor(token: string, verifier: AccessPassVerifier, current: CurrentProjectAccess,
     metadataPermission?: (challenge: IResourceAuthorityChallenge) => { readonly permission: string; readonly scopeId: string }, sourcePolicy?: () => Promise<IResourceSourcePolicy>) {
     this.#token = token;
     this.authority = new ResourceReservationAuthority(async (challenge) => {
-      const proof = await verifier.verify(this.#token);
-      const key = JSON.stringify(proof);
-      if (this.#original !== null && this.#original !== key) throw new IdentityError('INVALID_PASS');
-      this.#original = key;
+      let proof = this.#proof;
+      if (!proof) {
+        proof = await verifier.verify(this.#token);
+        this.#proof = proof;
+      } else if (proof.expiresAt * 1000 <= Date.now()) {
+        throw new IdentityError('INVALID_PASS');
+      }
       const { intent, ownership } = challenge;
       if (intent.projectId !== ownership.projectId || intent.resourceId !== ownership.resourceId || ownership.scopeId === null || ownership.state !== 'live') throw new IdentityError('FORBIDDEN');
       const result = await current.readForMutation(proof, intent.projectId);

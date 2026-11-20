@@ -120,7 +120,7 @@ async function buffered(response: Response): Promise<Response> {
   const bytes = new Uint8Array(total); let offset = 0; for (const chunk of chunks) {
     bytes.set(chunk, offset); offset += chunk.length;
   }
-  return new Response(bytes, { status: response.status, statusText: response.statusText, headers: response.headers });
+  return new Response([101, 204, 205, 304].includes(response.status) ? null : bytes, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 
 /** One request event. Only typed data/results leave Root; credentials and execution handles stay private. */
@@ -203,13 +203,22 @@ export class PortableRootProjectCreation {
       await this.#ledger.sealTemplate(handle, snapshot.entities.map(({ document: _document, ...entity }) => entity), snapshot.digest);
       const permissions = new ProjectPermissionCatalogues(readFetch, Date.now, 0);
       const config: IPortableProjectMemoryRuntime = { ...this.runtime, database, permissions };
-      const resource = await rootResourceRuntime(config, id, this.#token, { sourcePolicy: async () => {
-        await this.runtime.sourcePolicy.check(this.source); return { slot: 'platform', ...this.source.seal };
-      } });
-      const binding = contentStoreBinding(resource.source, this.runtime.providers, send);
-      const store = binding.open((_request, _init, operation) => operation());
+      let policyVerified = false;
+      const resource = await rootResourceRuntime(config, id, this.#token, {
+        reuseMaterializedSnapshot: true,
+        sourcePolicy: async () => {
+          if (!policyVerified) {
+            await this.runtime.sourcePolicy.check(this.source);
+            policyVerified = true;
+          }
+          return { slot: 'platform', ...this.source.seal };
+        },
+      });
+      const configBinding = contentStoreBinding(resource.source, this.runtime.providers, send);
+      const store = configBinding.open((_request, _init, operation) => operation());
       const configured = await store.put('config.json', JSON.stringify({ namespace: project.namespace }), { contentType: 'application/json', ifNoneMatch: '*' });
       if (!configured.ok) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      const binding = contentStoreBinding(resource.source, this.runtime.providers, readFetch);
       let cachedDescriptors: Promise<readonly IModuleDescriptor[]> | null = null;
       const executor = new RootContentExecutor({ database, authority: resource.authority, binding, schemas: this.runtime.schemas, catalogue: { descriptors: () => {
         cachedDescriptors ??= step('read-catalogue', async () => {
@@ -235,6 +244,7 @@ export class PortableRootProjectCreation {
       await this.#ledger.complete(handle);
       const receipt = await this.#ledger.inspect(wanted.requestId); if (!receipt) throw new IdentityError('IDENTITY_UNAVAILABLE'); return { ok: true, createdNow: true, receipt };
     } catch (error) {
+      console.error('RootProjectCreation failed', error instanceof IdentityError ? error.code : error instanceof Error ? `${error.name}: ${error.message}` : String(error));
       await this.#ledger.uncertain(handle); throw error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
     }
   }
