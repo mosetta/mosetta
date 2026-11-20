@@ -59,6 +59,7 @@
     "REGISTRY_OBJECT_NAME": "bd52403a-7e1f-4c19-aa6e-2f4f36a2537c",
     "CABINET_PROJECT": "bd52403a-7e1f-4c19-aa6e-2f4f36a2537c",
     "OPERATOR_PERMISSION": "cabinet.operate",
+    "ROOT_SOURCE_MODE": "origin",
     // the builder's version — the image tag above: a build goes to a container named with it, so a
     // new image is used at once, not after the containers of the old one fall asleep
     "BUILDER_VERSION": "0.0.11",
@@ -117,6 +118,7 @@
         "REGISTRY_OBJECT_NAME": "e049e0f9-7736-47b3-9b77-cc4466829a7b",
         "CABINET_PROJECT": "e049e0f9-7736-47b3-9b77-cc4466829a7b",
         "OPERATOR_PERMISSION": "cabinet.operate",
+    "ROOT_SOURCE_MODE": "origin",
         "PLATFORM_CODE": "https://code.mosetta.dev/platform/"
       }
     }

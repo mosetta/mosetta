@@ -77,6 +77,7 @@
     "GITHUB_APP_ID": "5611824",
     "AUTH_ORIGIN": "https://auth.mosetta.org",
     "EDIT_PAGES": "/workbench",
+    "ROOT_SOURCE_MODE": "origin",
     // the services every site takes: the assistant, from its own site (ADR-0090) — connected as an editor opens the workbench
     "DEFAULT_SERVICES": "[{\"publisher\":\"https://assistant.mosetta.app\",\"brand\":\"assistant\"}]",
     // operator-pinned template entities copied when creating a project via PlatformControl
@@ -167,6 +168,7 @@
         "GITHUB_APP_ID": "5611824",
         "AUTH_ORIGIN": "https://auth.mosetta.dev",
         "EDIT_PAGES": "/workbench",
+    "ROOT_SOURCE_MODE": "origin",
         // the services every site takes: the assistant, from its own site (ADR-0090) — connected as an editor opens the workbench
         "DEFAULT_SERVICES": "[{\"publisher\":\"https://assistant.mosetta.dev\",\"brand\":\"assistant\"}]",
         // operator-pinned template entities copied when creating a project via PlatformControl

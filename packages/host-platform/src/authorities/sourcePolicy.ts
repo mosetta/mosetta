@@ -1,12 +1,117 @@
 import { IdentityError } from '@mosetta/identity';
 import { SqlRootSourcePolicies, rootSourcePinId } from '@mosetta/tenancy';
-import type { IRootSourcePin, TRootSourceSlot } from '@mosetta/tenancy';
+import type { IRootSourcePin, ISqlDatabase, TRootSourceSlot } from '@mosetta/tenancy';
 import type { IExecutionTarget } from '@mosetta/server/factoryGate';
 import { PersonalMemoryReleases } from '../bridges/personalMemory';
+import type { IPersonalMemoryReleasePin } from '../bridges/personalMemory';
 export type { IRootSourcePolicySeal, TRootSourceSlot } from '@mosetta/tenancy';
 
 import type { IRootSourceAdmission, IRootSourcePolicyPort } from '../bridges/sourcePolicyPort';
 export type { IRootSourceAdmission, IRootSourcePolicyPort } from '../bridges/sourcePolicyPort';
+
+export const ORIGIN_POLICY_DEPLOYMENT_ID = 'origin-policy-v1';
+
+export const ORIGIN_SLOT_PIN_IDS: Readonly<Record<TRootSourceSlot, string>> = {
+  content: '0000000000000000000000000000000000000000000000000000000000000001',
+  personal: '0000000000000000000000000000000000000000000000000000000000000002',
+  platform: '0000000000000000000000000000000000000000000000000000000000000003',
+};
+
+export interface IOriginSourceRule {
+  readonly slot: TRootSourceSlot;
+  /** Trusted private-code S3/R2 base URL prefix ending with `/` (derived from operator provider config). */
+  readonly storePrefix: string;
+  /** Expected `target.source.provider` (`undefined` for the primary operator store, or a brand name such as `'cabinet'`). */
+  readonly provider?: string;
+  /** Allowed server module ID pattern (e.g. `/^_ns_mosetta-editor_t_server_n_content_v_[0-9_]+$/`). */
+  readonly modulePattern: RegExp;
+}
+
+const SRI_RE = /^sha256-[A-Za-z0-9+/]{43}=$/;
+
+function versionedSourceUrl(base: string, integrity: string): string {
+  const token = integrity.slice('sha256-'.length).replace(/\+/g, '-').replace(/\//g, '_').slice(0, 16);
+  return base + (base.includes('?') ? '&' : '?') + 'v=' + token;
+}
+
+/**
+ * Trust-by-origin source policy: admits any version of an allowed operator server module loaded from
+ * its operator-owned private-code store without per-release SHA-256 Worker env pins.
+ */
+export class OriginSourcePolicies implements IRootSourcePolicyPort {
+  constructor(private readonly db: () => ISqlDatabase, private readonly rules: readonly IOriginSourceRule[]) {}
+
+  private matchPin(target: IExecutionTarget, resolvedSourceUrl: string, slot: TRootSourceSlot): IPersonalMemoryReleasePin | null {
+    if (target.endpoint !== null || target.source.store !== 'provider-private') return null;
+    const integrity = target.source.integrity;
+    if (typeof integrity !== 'string' || !SRI_RE.test(integrity)) return null;
+    const expectedPath = `modules/${target.moduleId}/${target.moduleId}.js`;
+    if (target.source.path !== expectedPath) return null;
+    for (const rule of this.rules) {
+      if (rule.slot !== slot) continue;
+      if (rule.provider !== target.source.provider) continue;
+      if (!rule.modulePattern.test(target.moduleId)) continue;
+      const prefix = rule.storePrefix.endsWith('/') ? rule.storePrefix : `${rule.storePrefix}/`;
+      const baseUrl = `${prefix}${expectedPath}`;
+      if (resolvedSourceUrl === baseUrl || resolvedSourceUrl === versionedSourceUrl(baseUrl, integrity)) {
+        return {
+          moduleId: target.moduleId,
+          path: expectedPath,
+          ...(rule.provider === undefined ? {} : { provider: rule.provider }),
+          integrity,
+          sourceUrl: baseUrl,
+        };
+      }
+    }
+    return null;
+  }
+
+  private async activeRevision(slot: TRootSourceSlot): Promise<number | null> {
+    const pinId = ORIGIN_SLOT_PIN_IDS[slot];
+    try {
+      const row = await this.db().prepare(
+        'SELECT d.revision FROM root_source_deployments d JOIN root_source_pins p ON p.deployment_id = d.deployment_id '
+        + 'WHERE d.deployment_id = ? AND d.enabled = 1 AND p.slot = ? AND p.pin_id = ? AND p.enabled = 1',
+      ).bind(ORIGIN_POLICY_DEPLOYMENT_ID, slot, pinId).first<{ revision: number }>();
+      return row && Number.isSafeInteger(row.revision) && row.revision >= 1 ? row.revision : null;
+    } catch (error) {
+      throw error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+
+  async bind(target: IExecutionTarget, slot: TRootSourceSlot): Promise<IRootSourceAdmission | null> {
+    if (!target.sourceUrl || target.endpoint !== null) return null;
+    const pin = this.matchPin(target, target.sourceUrl, slot);
+    if (!pin) return null;
+    const revision = await this.activeRevision(slot);
+    if (revision === null) throw new IdentityError('FORBIDDEN');
+    const admission = new PersonalMemoryReleases([pin]).admit(target, target.sourceUrl);
+    return Object.freeze({
+      slot,
+      seal: Object.freeze({ deploymentId: ORIGIN_POLICY_DEPLOYMENT_ID, revision, pinId: ORIGIN_SLOT_PIN_IDS[slot] }),
+      admission,
+    });
+  }
+
+  async check(bound: IRootSourceAdmission): Promise<PersonalMemoryReleases> {
+    if (bound.seal.deploymentId !== ORIGIN_POLICY_DEPLOYMENT_ID || bound.seal.pinId !== ORIGIN_SLOT_PIN_IDS[bound.slot]) {
+      throw new IdentityError('FORBIDDEN');
+    }
+    const target: IExecutionTarget = {
+      moduleId: bound.admission.moduleId,
+      source: { ...bound.admission.source },
+      endpoint: null,
+      sourceUrl: bound.admission.sourceUrl,
+    };
+    const pin = this.matchPin(target, bound.admission.sourceUrl, bound.slot);
+    if (!pin) throw new IdentityError('FORBIDDEN');
+    const revision = await this.activeRevision(bound.slot);
+    if (revision !== bound.seal.revision) throw new IdentityError('FORBIDDEN');
+    const releases = new PersonalMemoryReleases([pin]);
+    releases.require(bound.admission);
+    return releases;
+  }
+}
 
 export interface IRootSourceDeployment {
   readonly deploymentId: string;
