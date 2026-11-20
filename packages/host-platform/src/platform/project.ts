@@ -67,10 +67,6 @@ async function handleForgeAsset(request: Request, config: IProjectConfig, fileNa
 async function handleForgeProxy(request: Request, config: IProjectConfig, allowed: boolean): Promise<Response> {
   if (!allowed) return Response.json({ error: { code: 'FORBIDDEN', message: 'code.edit permission required' } }, { status: 403 });
   const url = new URL(request.url);
-  const rel = url.pathname.slice(FORGE_PREFIX.length);
-  if (rel.startsWith('/assets/')) {
-    return handleForgeAsset(request, config, rel.slice('/assets/'.length));
-  }
   if (!config.siteCode || !config.projectId || !config.identity?.delegate) {
     return Response.json({ error: { code: 'NO_FORGE', message: 'this site has no browser forge configured' } }, { status: 501 });
   }
@@ -131,12 +127,16 @@ export const platformRoutes: IHostExtension<IProjectConfig> = {
     platformOrigin: config.cabinetOrigin ?? (config.platformDomain ? `https://${config.platformDomain}` : null),
     ...(config.siteCode ? { forge: FORGE_PREFIX } : {}),
   }),
-  needsEditors: (pathname) => [REPOSITORIES_PATH, DISTRIBUTIONS_PATH, MEMBERS_PATH, SCOPES_PATH, '/__mosetta__/invitations'].includes(pathname) || pathname.startsWith(`${FORGE_PREFIX}/`),
+  needsEditors: (pathname) => [REPOSITORIES_PATH, DISTRIBUTIONS_PATH, MEMBERS_PATH, SCOPES_PATH, '/__mosetta__/invitations'].includes(pathname)
+    || (pathname.startsWith(`${FORGE_PREFIX}/`) && !pathname.startsWith(`${FORGE_PREFIX}/assets/`)),
   async serve(request, config) {
     const { pathname } = new URL(request.url);
     if (pathname === '/__mosetta__/invitations') {
       return config.identity?.invitationCommand ? config.identity.invitationCommand(request)
         : new Response(null, { status: 503, headers: { 'cache-control': 'no-store' } });
+    }
+    if (pathname.startsWith(`${FORGE_PREFIX}/assets/`)) {
+      return handleForgeAsset(request, config, pathname.slice(`${FORGE_PREFIX}/assets/`.length));
     }
     if (pathname.startsWith(`${FORGE_PREFIX}/`)) {
       return editorsOnly(request, config, (session) => handleForgeProxy(request, config, mayHere(config, session.sub, 'code.edit')));

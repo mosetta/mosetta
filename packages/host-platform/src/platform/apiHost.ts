@@ -616,7 +616,8 @@ async function serveAvailableApi(request: Request, host: IApiHost, _now: Date): 
 export async function serveApi(request: Request, host: IApiHost, now = new Date()): Promise<Response> {
   try {
     const response = await serveAvailableApi(request, host, now);
-    const headers = new Headers(response.headers); headers.set('cache-control', 'private, no-store');
+    const headers = new Headers(response.headers);
+    if (!headers.get('cache-control')?.includes('immutable')) headers.set('cache-control', 'private, no-store');
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   } catch (error) {
     const identityFailure = apiIdentityFailure(error, request);
