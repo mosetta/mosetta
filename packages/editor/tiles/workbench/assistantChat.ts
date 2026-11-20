@@ -79,6 +79,7 @@ export type TChatEvent
   = | { readonly type: 'message'; readonly message: { readonly role: string } }
   | { readonly type: 'text'; readonly delta: string }
   | { readonly type: 'tool'; readonly id: string; readonly name: string; readonly args: unknown }
+  | { readonly type: 'client_tool'; readonly id: string; readonly name: string; readonly args: unknown }
   | { readonly type: 'tool_result'; readonly id: string; readonly name: string; readonly ok: boolean; readonly text: string; readonly pictures?: readonly IPicture[] }
   | { readonly type: 'writing'; readonly id: string; readonly name: string; readonly chars: number }
   | { readonly type: 'thinking' }

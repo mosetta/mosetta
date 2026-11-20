@@ -18,3 +18,15 @@ export {
   writeSnapshot,
 } from './palettes/paletteSources';
 export type { ISnapshot, ISourceStore, IWriteInput, TWriteResult } from './palettes/paletteSources';
+export {
+  createDefaultForgeCache,
+  frameworkBundleKeyOf,
+  parseFrameworkBundleKey,
+  parseFrameworkBundleRoute,
+  parseNpmTarballRoute,
+  releasedMetadataOf,
+  resolvePaletteLockFiles,
+  serveForgeFrameworkBundle,
+  serveForgeNpmTarball,
+} from './palettes/forgeProxy';
+export type { IForgeArtifactCache, IForgeProxyOptions } from './palettes/forgeProxy';

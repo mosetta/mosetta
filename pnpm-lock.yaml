@@ -438,6 +438,19 @@ importers:
         specifier: '*'
         version: 5.9.3
 
+  packages/browser-forge:
+    dependencies:
+      '@mosetta/tar':
+        specifier: workspace:*
+        version: link:../tar
+      yaml:
+        specifier: ^2.9.0
+        version: 2.9.0
+    devDependencies:
+      typescript:
+        specifier: ^5
+        version: 5.9.3
+
   packages/build:
     dependencies:
       '@mosetta/router':
@@ -612,6 +625,9 @@ importers:
 
   packages/editor:
     dependencies:
+      '@mosetta/browser-forge':
+        specifier: workspace:*
+        version: link:../browser-forge
       '@mosetta/content':
         specifier: workspace:*
         version: link:../content
@@ -639,6 +655,9 @@ importers:
       '@mosetta/stores':
         specifier: workspace:*
         version: link:../stores
+      '@mosetta/tar':
+        specifier: workspace:*
+        version: link:../tar
       '@mosetta/ui':
         specifier: workspace:*
         version: link:../ui
@@ -682,6 +701,9 @@ importers:
 
   packages/host-platform:
     dependencies:
+      '@mosetta/browser-forge':
+        specifier: workspace:*
+        version: link:../browser-forge
       '@mosetta/content':
         specifier: workspace:*
         version: link:../content

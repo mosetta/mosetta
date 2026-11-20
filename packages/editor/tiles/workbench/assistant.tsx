@@ -26,6 +26,7 @@ import '@mosetta/ui/composer.css';
 import { WORKSPACE_TOKEN } from './workspace';
 import { basePathOf, pathOfView, SCOPE_PARAM } from './workbenchAddress';
 import type { IOpenDoc } from './workbenchAddress';
+import { BROWSER_FORGE_TOOLS, WorkbenchForgeBridge } from './browserForgeBridge';
 import {
   changesContent,
   chatEvents,
@@ -432,6 +433,11 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
   // over Home and the lists the island folds to its input when the person wants the page back
   const [folded, setFolded] = useState(false);
   const abort = useRef<AbortController | null>(null);
+  const forgeBridge = useRef<WorkbenchForgeBridge | null>(null);
+  useEffect(() => () => {
+    forgeBridge.current?.dispose();
+    forgeBridge.current = null;
+  }, []);
   const list = useRef<HTMLDivElement>(null);
   const composer = useRef<IComposerHandle>(null);
   // speech written out by a palette that plays the part; else the browser's own recognition
@@ -564,33 +570,62 @@ export function AssistantPanel({ placement, host, onClose, onWorking, starter, o
     const calls = new Map<string, { name: string; args: unknown }>();
     let changed = false;
     try {
-      const res = await fetch(host.assistant, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
-        // while a site is being moved in, its turns ask to count against what moving it may spend —
-        // the assistant decides (the build's model, more steps) by what it keeps for this site;
-        // it picks the model: it starts small and hands a hard task to a stronger one
-        body: JSON.stringify({ history: chat.history, input: { text: message, context: contextNow(), ...(onboarding ? { onboarding: true } : {}) } }),
-        signal: controller.signal,
-      });
-      if (!res.ok || !res.body) {
-        const failure = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
-        state = chatReduce(state, { type: 'error', message: failure?.error?.message ?? `the assistant answered ${res.status}` });
-        setChat(state);
-        return;
-      }
-      for await (const event of chatEvents(res.body)) {
-        state = chatReduce(state, event);
-        setChat(state);
-        if (event.type === 'tool') {
-          calls.set(event.id, { name: event.name, args: event.args });
-          aboutToTouch(event.name, event.args);
+      const bridge = forgeBridge.current ?? (forgeBridge.current = new WorkbenchForgeBridge());
+      const advertisedTools = bridge.available ? BROWSER_FORGE_TOOLS : undefined;
+      let nextBody: Record<string, unknown> = {
+        history: chat.history,
+        input: {
+          text: message,
+          context: contextNow(),
+          ...(onboarding ? { onboarding: true } : {}),
+          ...(advertisedTools ? { clientTools: advertisedTools } : {}),
+        },
+      };
+
+      for (let round = 0; round < 32; round++) {
+        const res = await fetch(host.assistant, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+          body: JSON.stringify(nextBody),
+          signal: controller.signal,
+        });
+        if (!res.ok || !res.body) {
+          const failure = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+          state = chatReduce(state, { type: 'error', message: failure?.error?.message ?? `the assistant answered ${res.status}` });
+          setChat(state);
+          return;
         }
-        if (event.type === 'tool_result' && event.ok && changesContent(event.name)) {
-          changed = true;
-          const call = calls.get(event.id);
-          await follow(call ? draftTouched(call.name, call.args, event.text) : null, event.text);
+        let pendingClient: { readonly id: string; readonly name: string; readonly args: unknown } | null = null;
+        for await (const event of chatEvents(res.body)) {
+          state = chatReduce(state, event);
+          setChat(state);
+          if (event.type === 'tool') {
+            calls.set(event.id, { name: event.name, args: event.args });
+            aboutToTouch(event.name, event.args);
+          }
+          if (event.type === 'client_tool') {
+            pendingClient = { id: event.id, name: event.name, args: event.args };
+          }
+          if (event.type === 'tool_result' && event.ok && changesContent(event.name)) {
+            changed = true;
+            const call = calls.get(event.id);
+            await follow(call ? draftTouched(call.name, call.args, event.text) : null, event.text);
+          }
         }
+        if (!pendingClient) break;
+        const outcome = await bridge.run(pendingClient.name, pendingClient.args);
+        const resume = outcome.handled
+          ? { callId: pendingClient.id, name: pendingClient.name, ok: outcome.ok, text: outcome.text }
+          : { callId: pendingClient.id, name: pendingClient.name, fallback: true };
+        nextBody = {
+          history: state.history,
+          input: {
+            context: contextNow(),
+            ...(onboarding ? { onboarding: true } : {}),
+            ...(advertisedTools ? { clientTools: advertisedTools } : {}),
+            resume,
+          },
+        };
       }
     } catch (e) {
       if (!controller.signal.aborted) {

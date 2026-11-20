@@ -7,6 +7,16 @@ import { BLOCK_GIVEN_HEADER, DRAFT_ACCESS_HEADER, IDENTITY_HEADER, PUBLISH_TARGE
 import { writeTar } from '@mosetta/tar';
 import type { IProjectRecord, IProjectRegistry } from '@mosetta/tenancy';
 import type { TCodeIoOperation } from '../authorities/codeIo';
+import {
+  createDefaultForgeCache,
+  parseFrameworkBundleRoute,
+  parseNpmTarballRoute,
+  releasedMetadataOf,
+  resolvePaletteLockFiles,
+  serveForgeFrameworkBundle,
+  serveForgeNpmTarball,
+} from '../palettes/forgeProxy';
+import type { IForgeProxyOptions } from '../palettes/forgeProxy';
 import { forgeAnswerOf, forgeRequestOf, nextVersion, pushBodyOf, versionOf, withVersion } from '../palettes/paletteRelease';
 import type { IForgeReport } from '../palettes/paletteRelease';
 import { filesOf, readHead, writeSnapshot } from '../palettes/paletteSources';
@@ -193,6 +203,8 @@ export interface IApiHost {
    * the site signs for them, asked of the site as `request`'s caller; null — none could be made
    */
   lookLink?: ((brand: string, override: string, request: Request) => Promise<string | null>) | null;
+  /** Optional cache/registry/fetch overrides for browser forge npm proxy, framework bundle, and lock resolver. */
+  readonly forge?: IForgeProxyOptions | null;
 }
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}): Response => new Response(JSON.stringify(body), {
@@ -207,7 +219,8 @@ const TARGET = '(palettes/[a-z0-9][a-z0-9-]{0,62}|[a-z][a-z0-9-]{0,31})';
 const CODE_PATH_RE = new RegExp(`^/v1/code/${TARGET}/([A-Za-z][A-Za-z0-9]{0,63})$`);
 const BUILD_PATH_RE = new RegExp(`^/v1/builds/${TARGET}$`);
 const MODULE_PATH_RE = /^\/v1\/([a-z][a-z0-9-]{0,31})\/([A-Za-z][A-Za-z0-9]{0,63})$/;
-const SOURCES_PATH_RE = /^\/v1\/palettes\/([a-z0-9][a-z0-9-]{0,62})\/(sources|check|release|draft)$/;
+const SOURCES_PATH_RE = /^\/v1\/palettes\/([a-z0-9][a-z0-9-]{0,62})\/(sources|check|release|draft|lock|released)$/;
+const sharedForgeCache = createDefaultForgeCache();
 
 /** the request as the API's action gets it: its own action address, the host's word on who and where */
 async function inward(request: Request, fullId: string, action: string, _identity: { id: string; via: string; login: string }, target: IPublishTarget | null, tokenId: string, caller: IIdentityRequestCaller): Promise<Request> {
@@ -438,6 +451,56 @@ async function draftSources(request: Request, host: IApiHost, target: IPublishTa
   return json(made.status, { ...(outcome ?? { ok: false }), version, snapshot: head.snapshot.n, build: { ms: report.ms ?? null, times: report.times ?? {}, output: report.output ?? '' } });
 }
 
+/** Resolves `pnpm-lock.yaml` v9 via pure JS over abbreviated npm metadata without waking the build container. */
+async function lockSources(
+  request: Request,
+  host: IApiHost,
+  target: IPublishTarget,
+  store: ISourceStore & { finish(): Promise<void>; abandon(): Promise<void> },
+  caller: ICallerOf,
+): Promise<Response> {
+  const brand = target.palette!;
+  const asked = await bodyOf(request) ?? {};
+  const head = await readHead(store);
+  if (!head) {
+    await store.abandon();
+    return fail(404, 'NO_SOURCES', `the palette ${brand} has no sources here — write some first`);
+  }
+  if (asked.snapshot !== undefined && asked.snapshot !== head.snapshot.n) {
+    await store.abandon();
+    return fail(409, 'BASE_MOVED', `the sources are at ${head.snapshot.n} — lock that one`);
+  }
+  const files = await filesOf(store, head.snapshot);
+  const resolved = await resolvePaletteLockFiles(files, { cache: sharedForgeCache, ...host.forge });
+  if (!resolved.ok) {
+    await store.abandon();
+    if (resolved.fallback) return json(200, { ok: false, fallback: true, reason: resolved.reason, snapshot: head.snapshot.n });
+    return json(422, { ok: false, fallback: false, error: resolved.error, snapshot: head.snapshot.n });
+  }
+  if (!resolved.changed) {
+    await store.abandon();
+    return json(200, { ok: true, changed: false, snapshot: head.snapshot.n, lockYaml: resolved.lockYaml });
+  }
+  const written = await writeSnapshot(store, {
+    base: head.snapshot.n,
+    write: { 'pnpm-lock.yaml': resolved.lockYaml },
+    by: `${caller.user.via}:${caller.user.login}`.toLowerCase(),
+    note: 'resolve lock',
+  });
+  if (!written.ok) {
+    await store.abandon();
+    return json(written.code === 'BASE_MOVED' ? 409 : 400, { error: { code: written.code, message: written.message } });
+  }
+  await store.finish();
+  return json(200, {
+    ok: true,
+    changed: true,
+    snapshot: written.snapshot.n,
+    lockYaml: resolved.lockYaml,
+    packageCount: resolved.packageCount,
+  });
+}
+
 async function serveAvailableApi(request: Request, host: IApiHost, _now: Date): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === '/' && request.method === 'GET') {
@@ -447,13 +510,23 @@ async function serveAvailableApi(request: Request, host: IApiHost, _now: Date): 
       mcp: 'POST /mcp (Model Context Protocol, Streamable HTTP) with Authorization: Bearer <access pass>',
     });
   }
+  const forgeNpm = parseNpmTarballRoute(url.pathname);
+  const forgeFramework = forgeNpm ? null : parseFrameworkBundleRoute(url.pathname);
+  if (forgeNpm || forgeFramework) {
+    if (request.method !== 'GET') return fail(405, 'METHOD', 'GET only');
+    await host.identity.person();
+    const forgeOpts: IForgeProxyOptions = { cache: sharedForgeCache, ...host.forge };
+    return forgeNpm
+      ? serveForgeNpmTarball(url.pathname, forgeOpts)
+      : serveForgeFrameworkBundle(url.pathname, forgeOpts);
+  }
   const sources = SOURCES_PATH_RE.exec(url.pathname);
   const code = sources ? null : CODE_PATH_RE.exec(url.pathname);
   const builds = code || sources ? null : BUILD_PATH_RE.exec(url.pathname);
   const other = code || builds || sources ? null : MODULE_PATH_RE.exec(url.pathname);
   if (!code && !builds && !other && !sources) return fail(404, 'NOT_HERE', 'no such address on the API');
-  const readsSources = sources?.[2] === 'sources' && request.method === 'GET';
-  if (request.method !== 'POST' && !readsSources) return fail(405, 'METHOD', sources?.[2] === 'sources' ? 'GET or POST' : 'POST only');
+  const readsSources = (sources?.[2] === 'sources' || sources?.[2] === 'released') && request.method === 'GET';
+  if (request.method !== 'POST' && !readsSources) return fail(405, 'METHOD', sources?.[2] === 'sources' ? 'GET or POST' : sources?.[2] === 'released' ? 'GET only' : 'POST only');
 
   // Validate the original bearer before looking up any protected target or reading its stores.
   if (code) await codePublishPhase('VERIFY_PERSON', () => host.identity.person());
@@ -465,9 +538,29 @@ async function serveAvailableApi(request: Request, host: IApiHost, _now: Date): 
     if (!target) return fail(404, 'NO_SUCH_TARGET', `no project's palette is called ${brand} here`);
     if (target.palette !== brand || target.name !== paletteTargetName(brand)) throw new IdentityError('FORBIDDEN');
     const identity = await intoTarget(host, target, what === 'release' ? 'code.release' : 'code.edit');
+    if (what === 'released') {
+      const released = host.releasedOf ? await host.releasedOf(target) : [];
+      let currentVersion = '0.0.1';
+      if (host.sourcesOf) {
+        const readStore = await host.sourcesOf(target, 'sources.read');
+        const head = await readHead(readStore);
+        if (head) {
+          const files = await filesOf(readStore, head.snapshot);
+          currentVersion = versionOf(files['package.json']) ?? currentVersion;
+        }
+        await readStore.abandon();
+      }
+      return json(200, releasedMetadataOf(brand, released, nextVersion(brand, released, currentVersion)));
+    }
     if (!host.sourcesOf) return fail(501, 'NO_SOURCES_HERE', 'this API keeps no palette sources');
-    const store = await host.sourcesOf(target, what === 'release' ? 'release.sources' : what === 'sources' && request.method === 'POST' ? 'sources.write' : 'sources.read');
+    const storeOp = what === 'release'
+      ? 'release.sources'
+      : (what === 'sources' && request.method === 'POST') || what === 'lock'
+        ? 'sources.write'
+        : 'sources.read';
+    const store = await host.sourcesOf(target, storeOp);
     if (what === 'sources') return serveSources(request, host, target, store, identity.user.id);
+    if (what === 'lock') return lockSources(request, host, target, store, identity);
     if (what === 'draft') return draftSources(request, host, target, store, identity);
     return what === 'check' ? checkSources(request, host, target, store) : releaseSources(request, host, target, store, identity);
   }

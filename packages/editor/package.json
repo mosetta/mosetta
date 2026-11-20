@@ -12,11 +12,13 @@
     ".": "./mosetta.json"
   },
   "dependencies": {
+    "@mosetta/browser-forge": "workspace:*",
     "@mosetta/identity": "workspace:*",
     "@mosetta/content": "workspace:*",
     "@mosetta/core": "workspace:*",
     "@mosetta/di": "workspace:*",
     "@mosetta/stores": "workspace:*",
+    "@mosetta/tar": "workspace:*",
     "@mosetta/react": "workspace:*",
     "@mosetta/runtime": "workspace:*",
     "@mosetta/server-action": "workspace:*",

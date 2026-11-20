@@ -23,6 +23,7 @@
     "./orchestrators": "./src/orchestrators.ts"
   },
   "dependencies": {
+    "@mosetta/browser-forge": "workspace:*",
     "@mosetta/content": "workspace:*",
     "@mosetta/core": "workspace:*",
     "@mosetta/github": "workspace:*",

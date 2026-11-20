@@ -28,6 +28,42 @@ import type { IRepositoryReach } from './resources';
 
 export { edgeCache, PROJECT_PATH, VISITOR_BODY_MAX, withDisabledDistributions, withDraftAccess, withPublicOrigin } from '../host/host';
 
+export const FORGE_PREFIX = '/__mosetta__/forge';
+
+function forgeTargetUrl(pathname: string, method: string, apiOrigin: string, palette: string): string | null {
+  const rel = pathname.slice(FORGE_PREFIX.length);
+  if (rel === '/sources' && method === 'GET') return `${apiOrigin}/v1/palettes/${palette}/sources`;
+  if (rel === '/released' && method === 'GET') return `${apiOrigin}/v1/palettes/${palette}/released`;
+  if (rel === '/lock' && method === 'POST') return `${apiOrigin}/v1/palettes/${palette}/lock`;
+  if (rel === '/draft' && method === 'POST') return `${apiOrigin}/v1/code/palettes/${palette}/draft`;
+  if (rel.startsWith('/npm/') && method === 'GET') return `${apiOrigin}/v1/forge${rel}`;
+  if (rel.startsWith('/framework/') && method === 'GET') return `${apiOrigin}/v1/forge${rel}`;
+  return null;
+}
+
+async function handleForgeProxy(request: Request, config: IProjectConfig, allowed: boolean): Promise<Response> {
+  if (!allowed) return Response.json({ error: { code: 'FORBIDDEN', message: 'code.edit permission required' } }, { status: 403 });
+  if (!config.siteCode || !config.projectId || !config.identity?.delegate) {
+    return Response.json({ error: { code: 'NO_FORGE', message: 'this site has no browser forge configured' } }, { status: 501 });
+  }
+  const url = new URL(request.url);
+  const upstreamUrl = forgeTargetUrl(url.pathname, request.method, config.siteCode.api.replace(/\/+$/, ''), config.siteCode.palette);
+  if (!upstreamUrl) {
+    return Response.json({ error: { code: 'NOT_FOUND', message: 'no such forge endpoint' } }, { status: 404 });
+  }
+  const delegated = await config.identity.delegate({
+    via: 'workbench:forge',
+    projects: [{ projectId: config.projectId }],
+  });
+  const headers = new Headers();
+  headers.set('authorization', `Bearer ${delegated.accessToken}`);
+  const contentType = request.headers.get('content-type');
+  if (contentType) headers.set('content-type', contentType);
+  const fetchImpl = config.siteFetch ?? ((input, init) => fetch(input, init));
+  const body = request.method === 'POST' ? await request.arrayBuffer() : undefined;
+  return fetchImpl(new Request(upstreamUrl, { method: request.method, headers, ...(body !== undefined ? { body } : {}) }));
+}
+
 /** the platform's config over the host's: a project of the platform's, with its registry and its services */
 export interface IProjectConfig extends IHostConfig {
   /** the cabinet — the person's projects; null — the platform's own domain, if any */
@@ -62,13 +98,19 @@ function platformCapabilitiesOf(config: IProjectConfig): THostCapabilities {
 export const platformRoutes: IHostExtension<IProjectConfig> = {
   capabilities: platformCapabilitiesOf,
   // the platform's own site — its projects list, where the workbench's way back leads
-  describe: (config) => ({ platformOrigin: config.cabinetOrigin ?? (config.platformDomain ? `https://${config.platformDomain}` : null) }),
-  needsEditors: (pathname) => [REPOSITORIES_PATH, DISTRIBUTIONS_PATH, MEMBERS_PATH, SCOPES_PATH, '/__mosetta__/invitations'].includes(pathname),
+  describe: (config) => ({
+    platformOrigin: config.cabinetOrigin ?? (config.platformDomain ? `https://${config.platformDomain}` : null),
+    ...(config.siteCode ? { forge: FORGE_PREFIX } : {}),
+  }),
+  needsEditors: (pathname) => [REPOSITORIES_PATH, DISTRIBUTIONS_PATH, MEMBERS_PATH, SCOPES_PATH, '/__mosetta__/invitations'].includes(pathname) || pathname.startsWith(`${FORGE_PREFIX}/`),
   async serve(request, config) {
     const { pathname } = new URL(request.url);
     if (pathname === '/__mosetta__/invitations') {
       return config.identity?.invitationCommand ? config.identity.invitationCommand(request)
         : new Response(null, { status: 503, headers: { 'cache-control': 'no-store' } });
+    }
+    if (pathname.startsWith(`${FORGE_PREFIX}/`)) {
+      return editorsOnly(request, config, (session) => handleForgeProxy(request, config, mayHere(config, session.sub, 'code.edit')));
     }
     // the person's own repositories, to link one to the project (the platform's GitHub app) — for its editors
     // (a service the site granted them reads them for the person whose call it serves)

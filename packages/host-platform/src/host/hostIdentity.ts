@@ -1,4 +1,4 @@
-import type { IIdentityPersonAccess, IIdentityRequestCaller, TAccessKind } from '@mosetta/identity';
+import type { IIdentityDelegatedAccess, IIdentityDelegationRequest, IIdentityPersonAccess, IIdentityRequestCaller, TAccessKind } from '@mosetta/identity';
 
 export interface ISessionIdentity {
   readonly sub: string;
@@ -25,6 +25,7 @@ export interface IHostSession extends ISession {
 /** A request-local port. It carries no Root implementation or registry dependency. */
 export interface IHostIdentity {
   invitationCommand?(request: Request): Promise<Response>;
+  delegate?(selection: IIdentityDelegationRequest): Promise<IIdentityDelegatedAccess>;
   caller(): Promise<IIdentityRequestCaller | null>;
   inward(request: Request): Promise<Request>;
   /** Only a selected browser cookie, never an explicit Authorization header. */
