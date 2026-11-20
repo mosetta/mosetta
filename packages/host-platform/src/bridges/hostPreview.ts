@@ -6,6 +6,8 @@ import { parsePreviewToken } from '@mosetta/server/previewToken';
 import { BLOCK_ORIGIN_HEADER } from '@mosetta/server-action/core';
 import { cookieValues, verifyViewGrant } from '../tokens/tokens';
 
+export { PREVIEW_SHARE_PATH } from '../internal/internalAuth';
+
 /** Private native Root service. A claimed tuple cannot substitute for either original pass or Root MAC. */
 export interface IPreviewAuthorityBinding {
   issue(projectId: string, originalPass: string, previewToken: string, expiresAtMs: number): Promise<TIdentityReply<IPreviewResourceGrant>>;

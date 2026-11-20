@@ -13,18 +13,26 @@
     "./internal": "./src/internal/internalAuth.ts",
     "./permissions": "./src/permissions/projectPermissions.ts",
     "./tokens": "./src/tokens/tokens.ts",
+    "./notes": "./src/notes.ts",
+    "./palettes": "./src/palettes.ts",
     "./bridges": "./src/bridges.ts",
-    "./authorities": "./src/authorities.ts"
+    "./authorities": "./src/authorities.ts",
+    "./platform": "./src/platform.ts",
+    "./ai": "./src/ai.ts"
   },
   "dependencies": {
     "@mosetta/content": "workspace:*",
     "@mosetta/core": "workspace:*",
+    "@mosetta/github": "workspace:*",
     "@mosetta/identity": "workspace:*",
+    "@mosetta/models": "workspace:*",
     "@mosetta/server": "workspace:*",
     "@mosetta/server-action": "workspace:*",
     "@mosetta/settings": "workspace:*",
     "@mosetta/stores": "workspace:*",
-    "@mosetta/tenancy": "workspace:*"
+    "@mosetta/tar": "workspace:*",
+    "@mosetta/tenancy": "workspace:*",
+    "@mosetta/web-scout": "workspace:*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

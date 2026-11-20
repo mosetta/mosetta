@@ -30,6 +30,8 @@ export function identityFailureResponse(error: unknown): Response {
 export const INTERNAL_SECRET_HEADER = 'x-mosetta-internal-secret';
 export const INTERNAL_PROPS_HEADER = 'x-mosetta-internal-props';
 export const INTERNAL_URL_HEADER = 'x-mosetta-internal-url';
+/** Public share-link path for preview tokens minted by a host's gate keeper. */
+export const PREVIEW_SHARE_PATH = '/__mosetta__/preview/share';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();

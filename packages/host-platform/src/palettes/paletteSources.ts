@@ -1,0 +1,172 @@
+// A TILE PALETTE'S SOURCES on the platform: the palette as its author left it — every file of it,
+// `package.json` and the lock included — kept as a line of SNAPSHOTS in the palette's own private
+// code store, beside its code (`sources/`). Files lie by the hash of their bytes, so a snapshot that
+// changes one file stores one file.
+//
+//   sources/head.json            the last snapshot, whole — written over exactly the copy read
+//   sources/snapshots/<n>.json   every snapshot, written once after it became the head
+//   sources/blobs/<sha256>       the files
+//
+// The head is where a write commits: two writers of one palette learn of each other (412), as two
+// editors of one draft do, and the loser reads again. Text files only, within limits a palette of
+// blocks never reaches.
+import type { IPutMeta } from '@mosetta/stores';
+
+/** the slice of a store the sources are kept in */
+export interface ISourceStore {
+  get(key: string): Promise<Response>;
+  put(key: string, body: string | Uint8Array, meta?: IPutMeta): Promise<Response>;
+}
+
+export interface ISnapshot {
+  readonly n: number;
+  /** the snapshot it was made from; null — the first */
+  readonly base: number | null;
+  readonly at: string;
+  /** `<via>:<login>` of whoever made it */
+  readonly by: string;
+  /** what made it, when not an edit (`release 0.0.4`) */
+  readonly note?: string;
+  /** path → SHA-256 of its bytes (hex) */
+  readonly files: Readonly<Record<string, string>>;
+}
+
+export const SOURCE_LIMITS = { files: 500, fileBytes: 256 * 1024 };
+
+const HEAD = 'sources/head.json';
+const snapshotKey = (n: number): string => `sources/snapshots/${n}.json`;
+const blobKey = (sha: string): string => `sources/blobs/${sha}`;
+const JSON_TYPE = 'application/json; charset=utf-8';
+
+/** why a path cannot be a palette's file, or null when it can */
+export function sourcePathIssue(path: string): string | null {
+  if (!path || path.length > 256) return 'a path of 1 to 256 characters';
+  if (path.startsWith('/') || path.includes('\\')) return 'a relative path with forward slashes';
+  const parts = path.split('/');
+  if (parts.some((part) => !part || part === '.' || part === '..')) return 'no empty, "." or ".." parts';
+  if (parts[0] === 'node_modules' || parts[0] === 'dist' || parts[0] === '.git') return `${parts[0]}/ is not a palette's source`;
+  return null;
+}
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder('utf-8', { fatal: true });
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.slice().buffer));
+  return [...digest].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** the head — the last snapshot and the ETag a write goes over — or null: the palette has no sources yet */
+export async function readHead(store: ISourceStore): Promise<{ snapshot: ISnapshot; etag: string } | null> {
+  const res = await store.get(HEAD);
+  if (res.status === 404) {
+    await res.body?.cancel();
+    return null;
+  }
+  if (!res.ok) throw new Error(`palette sources: reading the head failed (${res.status})`);
+  const etag = (res.headers.get('etag') ?? '').replace(/^W\//, '');
+  return { snapshot: (await res.json()) as ISnapshot, etag };
+}
+
+/** snapshot `n` — the head's when it is the head — or null */
+export async function readSnapshot(store: ISourceStore, n: number): Promise<ISnapshot | null> {
+  const head = await readHead(store);
+  if (head?.snapshot.n === n) return head.snapshot;
+  const res = await store.get(snapshotKey(n));
+  if (!res.ok) {
+    await res.body?.cancel();
+    return null;
+  }
+  return (await res.json()) as ISnapshot;
+}
+
+/** a snapshot's files, by path, as text */
+export async function filesOf(store: ISourceStore, snapshot: ISnapshot): Promise<Record<string, string>> {
+  const entries = await Promise.all(Object.entries(snapshot.files).map(async ([path, sha]) => {
+    const res = await store.get(blobKey(sha));
+    if (!res.ok) throw new Error(`palette sources: ${path} (${sha}) is missing from the store (${res.status})`);
+    return [path, decoder.decode(new Uint8Array(await res.arrayBuffer()))] as const;
+  }));
+  return Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b)));
+}
+
+export interface IWriteInput {
+  /** the snapshot the change was made over; null — over nothing (the palette's first) */
+  readonly base: number | null;
+  /** files written whole, by path */
+  readonly write?: Readonly<Record<string, string>>;
+  readonly remove?: readonly string[];
+  readonly by: string;
+  readonly note?: string;
+  /** a first snapshot's files before the change (a new palette's template) */
+  readonly start?: Readonly<Record<string, string>>;
+  readonly now?: Date;
+}
+
+export type TWriteResult
+  = | { readonly ok: true; readonly snapshot: ISnapshot }
+  | { readonly ok: false; readonly code: 'BASE_MOVED' | 'BAD_SOURCES'; readonly message: string; readonly head?: number | null };
+
+/**
+ * A new snapshot: `base` with `write` and `remove` applied. Refused when `base` is not the head any
+ * more (somebody wrote meanwhile — read again), or when the files are not a palette's (a path, a
+ * size, not text).
+ */
+export async function writeSnapshot(store: ISourceStore, input: IWriteInput): Promise<TWriteResult> {
+  const head = await readHead(store);
+  const headN = head?.snapshot.n ?? null;
+  if (headN !== input.base) {
+    return { ok: false, code: 'BASE_MOVED', message: `the sources are at ${headN ?? 'nothing'}, not ${input.base ?? 'nothing'} — read them again`, head: headN };
+  }
+  const bad = (message: string): TWriteResult => ({ ok: false, code: 'BAD_SOURCES', message });
+  const files: Record<string, string> = { ...(head?.snapshot.files ?? {}) };
+  const blobs = new Map<string, Uint8Array>();
+  const put = async (path: string, text: unknown): Promise<string | null> => {
+    const issue = sourcePathIssue(path);
+    if (issue) return `${path}: ${issue}`;
+    if (typeof text !== 'string') return `${path}: a file is text`;
+    const bytes = encoder.encode(text);
+    if (bytes.byteLength > SOURCE_LIMITS.fileBytes) return `${path}: at most ${SOURCE_LIMITS.fileBytes} bytes`;
+    const sha = await sha256Hex(bytes);
+    files[path] = sha;
+    blobs.set(sha, bytes);
+    return null;
+  };
+  if (!head) {
+    for (const [path, text] of Object.entries(input.start ?? {})) {
+      const issue = await put(path, text);
+      if (issue) return bad(issue);
+    }
+  }
+  for (const path of input.remove ?? []) delete files[path];
+  for (const [path, text] of Object.entries(input.write ?? {})) {
+    const issue = await put(path, text);
+    if (issue) return bad(issue);
+  }
+  if (Object.keys(files).length > SOURCE_LIMITS.files) return bad(`at most ${SOURCE_LIMITS.files} files`);
+  // the new files lie before the snapshot naming them; one already there is the same bytes
+  await Promise.all([...blobs].map(async ([sha, bytes]) => {
+    const res = await store.put(blobKey(sha), bytes, { contentType: 'application/octet-stream', ifNoneMatch: '*' });
+    await res.body?.cancel();
+    if (!res.ok && res.status !== 412) throw new Error(`palette sources: writing a file failed (${res.status})`);
+  }));
+  const snapshot: ISnapshot = {
+    n: (headN ?? 0) + 1,
+    base: headN,
+    at: (input.now ?? new Date()).toISOString(),
+    by: input.by,
+    ...(input.note ? { note: input.note } : {}),
+    files: Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b))),
+  };
+  const body = JSON.stringify(snapshot, null, 2);
+  const committed = await store.put(HEAD, body, { contentType: JSON_TYPE, ...(head ? { ifMatch: head.etag } : { ifNoneMatch: '*' }) });
+  await committed.body?.cancel();
+  if (committed.status === 412) {
+    return { ok: false, code: 'BASE_MOVED', message: 'somebody wrote the sources meanwhile — read them again', head: headN };
+  }
+  if (!committed.ok) throw new Error(`palette sources: writing the head failed (${committed.status})`);
+  // the history — written once; the head holds the snapshot should this fail
+  const kept = await store.put(snapshotKey(snapshot.n), body, { contentType: JSON_TYPE, ifNoneMatch: '*' });
+  await kept.body?.cancel();
+  return { ok: true, snapshot };
+}

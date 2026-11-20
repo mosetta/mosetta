@@ -1,0 +1,192 @@
+// A TILE PALETTE RELEASED FROM ITS SOURCES: the pieces the API's host puts together — the files a
+// new palette starts with, the version a release takes, the build container's answer read, and the
+// push a release is (the very body `mosetta push` sends, so the release rules are the ones every
+// publisher runs).
+import { parseTar, writeTar } from '@mosetta/tar';
+
+/** the versions a new palette starts on */
+export interface IFrameworkVersions {
+  /** the framework set (`@mosetta/react`, `@mosetta/build`, …) */
+  readonly framework: string;
+  /** the UI kit (`@mosetta/ui-kit-react`); null — the platform has none */
+  readonly uiKit: string | null;
+  readonly react: string;
+}
+
+const VERSION_RE = /_v_(\d+)_(\d+)_(\d+)$/;
+
+const versionKey = (v: string): number[] => v.split('.').map((x) => Number.parseInt(x, 10) || 0);
+
+function newer(a: string, b: string): boolean {
+  const [x, y] = [versionKey(a), versionKey(b)];
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+}
+
+/** the newest X.Y.Z among the ids that start with `prefix` */
+function newestOf(ids: readonly string[], prefix: string): string | null {
+  let best: string | null = null;
+  for (const id of ids) {
+    if (!id.startsWith(prefix)) continue;
+    const m = VERSION_RE.exec(id);
+    if (!m) continue;
+    const version = `${m[1]}.${m[2]}.${m[3]}`;
+    if (!best || newer(version, best)) best = version;
+  }
+  return best;
+}
+
+/**
+ * What a new palette is built on: the newest framework, UI kit and React the platform's tile host
+ * descriptor holds — the versions the platform's pages run, so a new palette's tiles share them.
+ */
+export function frameworkVersionsOf(ids: readonly string[]): IFrameworkVersions | null {
+  const framework = newestOf(ids, '_ns_package_t_package_n_a_mosetta_react_v_');
+  const react = newestOf(ids, '_ns_package_t_package_n_react_v_');
+  if (!framework || !react) return null;
+  return { framework, react, uiKit: newestOf(ids, '_ns_mosetta-ui_t_distribution_n_mosetta-ui_v_') };
+}
+
+/** the files a new palette of `brand` starts with */
+export function paletteTemplate(brand: string, versions: IFrameworkVersions): Record<string, string> {
+  const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+  const v = versions.framework;
+  return {
+    'package.json': json({
+      name: brand,
+      version: '0.0.1',
+      private: true,
+      dependencies: {
+        '@mosetta/core': v,
+        '@mosetta/react': v,
+        '@mosetta/server-action': v,
+        '@mosetta/settings': v,
+        ...(versions.uiKit ? { '@mosetta/ui-kit-react': versions.uiKit } : {}),
+        react: versions.react,
+        // a portal (a drawer, a dialog) is React DOM's: the platform's pages hold it at React's version
+        'react-dom': versions.react,
+      },
+      devDependencies: {
+        // the build its tiles are built by, at the framework's version
+        '@mosetta/build': v,
+        '@types/react': '^19',
+        '@types/react-dom': '^19',
+        typescript: '^5',
+      },
+    }),
+    'mosetta.json': json({
+      brand,
+      type: 'library',
+      ...(versions.uiKit ? { libraries: ['@mosetta/ui-kit-react'] } : {}),
+    }),
+    'tsconfig.json': json({
+      compilerOptions: {
+        target: 'ESNext',
+        module: 'esnext',
+        moduleResolution: 'bundler',
+        jsx: 'react-jsx',
+        lib: ['dom', 'dom.iterable', 'esnext'],
+        strict: true,
+        skipLibCheck: true,
+        esModuleInterop: true,
+        allowSyntheticDefaultImports: true,
+        resolveJsonModule: true,
+        isolatedModules: true,
+        experimentalDecorators: true,
+        emitDecoratorMetadata: true,
+        noEmit: true,
+      },
+      include: ['tiles'],
+    }),
+  };
+}
+
+/**
+ * The version a release of `brand` takes: the patch after the newest released (by its palette
+ * descriptor's ids), or `current` (its package.json's) when none is released or `current` is newer.
+ */
+export function nextVersion(brand: string, releasedIds: readonly string[], current: string): string {
+  const released = newestOf(releasedIds, `_ns_${brand}_t_distribution_n_${brand}_v_`);
+  if (!released || newer(current, released)) return current;
+  const [x, y, z] = versionKey(released);
+  return `${x}.${y}.${z + 1}`;
+}
+
+/** package.json's text with `version` set — its other fields and their order kept */
+export function withVersion(packageJson: string, version: string): string {
+  const pkg = JSON.parse(packageJson) as Record<string, unknown>;
+  return `${JSON.stringify({ ...pkg, version }, null, 2)}\n`;
+}
+
+/** the version package.json names, or null */
+export function versionOf(packageJson: string | undefined): string | null {
+  try {
+    const version = (JSON.parse(packageJson ?? '') as { version?: unknown }).version;
+    return typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version) ? version : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface IForgeReport {
+  readonly ok: boolean;
+  readonly stage?: string;
+  readonly output?: string;
+  readonly ms?: number;
+  /** how long each stage took — install, typecheck, build — in ms */
+  readonly times?: Readonly<Record<string, number>>;
+}
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/**
+ * The body a build from sources is asked with: the palette's files, what the target holds — and
+ * whether it is a CHECK, built all the same and answered with no files.
+ */
+export function forgeRequestOf(files: Readonly<Record<string, string>>, released: readonly string[], { check = false }: { check?: boolean } = {}): ReturnType<typeof writeTar> {
+  return writeTar([
+    ...Object.entries(files).map(([path, text]) => ({ name: `sources/${path}`, data: encoder.encode(text) })),
+    { name: 'released.json', data: encoder.encode(JSON.stringify(released)) },
+    { name: 'options.json', data: encoder.encode(JSON.stringify({ mode: 'production', check })) },
+  ]);
+}
+
+/** the build container's answer: its report, the lock its install wrote (if it moved), the built files */
+export function forgeAnswerOf(bytes: Uint8Array): { report: IForgeReport; lock: string | null; files: Map<string, Uint8Array> } {
+  let report: IForgeReport = { ok: false, stage: 'build', output: 'the build container gave no report' };
+  let lock: string | null = null;
+  const files = new Map<string, Uint8Array>();
+  for (const entry of parseTar(bytes) as { name: string; data: Uint8Array }[]) {
+    if (entry.name === 'report.json') report = JSON.parse(decoder.decode(entry.data)) as IForgeReport;
+    else if (entry.name === 'pnpm-lock.yaml') lock = decoder.decode(entry.data);
+    else if (entry.name.startsWith('out/')) files.set(entry.name.slice('out/'.length), entry.data);
+  }
+  return { report, lock, files };
+}
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.slice().buffer));
+  return [...digest].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * What `mosetta push` sends, made of a build's files (`public/…`, `private/…`): the manifest
+ * (both descriptors, every file with its size and SHA-256, `provenance`) and the files.
+ */
+export async function pushBodyOf(files: ReadonlyMap<string, Uint8Array>, provenance: Record<string, unknown>): Promise<ReturnType<typeof writeTar>> {
+  const sides = { public: [] as { key: string; size: number; sha256: string }[], private: [] as { key: string; size: number; sha256: string }[] };
+  const catalogs: Record<'public' | 'private', unknown> = { public: [], private: [] };
+  for (const [name, data] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
+    const side = name.startsWith('public/') ? 'public' : name.startsWith('private/') ? 'private' : null;
+    if (!side) continue;
+    const key = name.slice(side.length + 1);
+    sides[side].push({ key, size: data.byteLength, sha256: await sha256Hex(data) });
+    if (key === 'modules.json') catalogs[side] = JSON.parse(decoder.decode(data));
+  }
+  const manifest = { catalogs, files: sides, provenance };
+  return writeTar([
+    { name: 'release.json', data: encoder.encode(JSON.stringify(manifest)) },
+    ...[...files].filter(([name]) => name.startsWith('public/') || name.startsWith('private/')).map(([name, data]) => ({ name, data })),
+  ]);
+}
