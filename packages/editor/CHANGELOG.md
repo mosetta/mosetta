@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.86
+
+- Run palette type-checking (`check_code`) and draft builds (`build_draft`) directly inside the browser via a Web Worker, Cache API package store, and null-origin sandbox, falling back to the server build container automatically when needed.
+
 ## 0.0.85
 
 - Browse people, invitations, roles and scopes in responsive Workbench layouts.
