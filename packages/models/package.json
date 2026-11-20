@@ -1,0 +1,24 @@
+{
+  "name": "@mosetta/models",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "Portable LLM provider routing, usage cost calculation, lazy AI SDK client factory, and provider-neutral speech transcription.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/models.ts",
+    "./client": "./src/client.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/anthropic": "4.0.96",
+    "@ai-sdk/openai": "4.0.108",
+    "@openrouter/ai-sdk-provider": "3.1.0",
+    "ai": "7.0.162"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}
