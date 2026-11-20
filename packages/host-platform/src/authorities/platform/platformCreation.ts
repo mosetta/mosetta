@@ -198,9 +198,12 @@ export class PortableRootProjectCreation {
       return buffered(await this.runtime.fetch(request, init));
     };
     const database = this.guardedDatabase();
+    let phase = 'read-template';
     try {
       const snapshot = await step('read-template', () => readProjectTemplate(template, this.runtime.schemas, this.runtime.providers, readFetch));
+      phase = 'seal-template';
       await this.#ledger.sealTemplate(handle, snapshot.entities.map(({ document: _document, ...entity }) => entity), snapshot.digest);
+      phase = 'resource-runtime';
       const permissions = new ProjectPermissionCatalogues(readFetch, Date.now, 0);
       // Bootstrap mutations never cache authorization decisions; ttlMs: 0 avoids a 10s decisionDeadlineMs cliff on multi-entity templates.
       const config: IPortableProjectMemoryRuntime = { ...this.runtime, database, permissions, ttlMs: 0 };
@@ -215,6 +218,7 @@ export class PortableRootProjectCreation {
           return { slot: 'platform', ...this.source.seal };
         },
       });
+      phase = 'config-put';
       const configBinding = contentStoreBinding(resource.source, this.runtime.providers, send);
       const store = configBinding.open((_request, _init, operation) => operation());
       const configured = await store.put('config.json', JSON.stringify({ namespace: project.namespace }), { contentType: 'application/json', ifNoneMatch: '*' });
@@ -233,19 +237,36 @@ export class PortableRootProjectCreation {
         });
         return cachedDescriptors;
       } }, assertPublishedMedia: (document) => this.runtime.assertPublishedMedia(database, id, document) });
+      const toLock: IProjectCreationResource[] = [];
       for (const entity of snapshot.entities) {
         const document = remapTemplateDocument(entity.kind, entity.document, template.source.project.namespace, project.namespace);
+        phase = `create:${entity.kind}/${entity.name}`;
         const made = await step('content-create', () => executor.create({ kind: entity.kind, name: entity.name, scopeId: 'common', document, ...(entity.type ? { type: entity.type } : {}) }), (value) => value);
-        if (!made.ok) throw new IdentityError('IDENTITY_UNAVAILABLE');
+        if (!made.ok) {
+          console.error('RootProjectCreation entity create failed', phase, JSON.stringify(made));
+          throw new IdentityError('IDENTITY_UNAVAILABLE');
+        }
+        phase = `publish:${entity.kind}/${entity.name}`;
         const published = await step('content-publish', () => executor.publish({ target: made.target, draftId: made.draftId }), (value) => value);
-        if (!published.ok) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        if (entity.locked) await this.lockTemplateEntry(handle, digest, resource.source, { ...made.target, kind: entity.kind, lookupKey: entity.kind + '/' + entity.name });
+        if (!published.ok) {
+          console.error('RootProjectCreation entity publish failed', phase, JSON.stringify(published));
+          throw new IdentityError('IDENTITY_UNAVAILABLE');
+        }
+        if (entity.locked) toLock.push({ ...made.target, kind: entity.kind, lookupKey: entity.kind + '/' + entity.name });
       }
+      // Lock pinned system entries only after all template routes are published so catch-all locked routes (e.g. /workbench/{...rest}) do not block sibling locked routes (/workbench/{kind}).
+      for (const target of toLock) {
+        phase = `lock:${target.lookupKey}`;
+        await this.lockTemplateEntry(handle, digest, resource.source, target);
+      }
+      phase = 'initialize';
       await this.initialize(project, creationId, createdAt, person.id, plan, config, step);
+      phase = 'complete';
       await this.#ledger.complete(handle);
+      phase = 'inspect';
       const receipt = await this.#ledger.inspect(wanted.requestId); if (!receipt) throw new IdentityError('IDENTITY_UNAVAILABLE'); return { ok: true, createdNow: true, receipt };
     } catch (error) {
-      console.error('RootProjectCreation failed', error instanceof IdentityError ? error.code : error instanceof Error ? `${error.name}: ${error.message}` : String(error));
+      console.error('RootProjectCreation failed', phase, error instanceof IdentityError ? error.code : error instanceof Error ? `${error.name}: ${error.message}` : String(error));
       await this.#ledger.uncertain(handle); throw error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
     }
   }
