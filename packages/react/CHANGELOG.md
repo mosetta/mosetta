@@ -1,5 +1,16 @@
 # @mosetta/react
 
+## 0.0.36
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/core@0.0.36
+  - @mosetta/server-action@0.0.36
+  - @mosetta/di@0.0.36
+  - @mosetta/runtime@0.0.36
+  - @mosetta/server@0.0.36
+
 ## 0.0.35
 
 - Align framework dependencies with the identity and scoped content release.

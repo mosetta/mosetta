@@ -1,5 +1,13 @@
 # @mosetta/identity
 
+## 0.0.36
+
+### Patch Changes
+
+- Align identity and server-action runtime updates for the 0.0.36 framework release.
+- Updated dependencies
+  - @mosetta/core@0.0.36
+
 ## 0.0.35
 
 - Provide portable ES256 access passes, OIDC sign-in, JWKS verification and bounded token exchange.

@@ -1,5 +1,17 @@
 # @mosetta/server-action
 
+## 0.0.36
+
+### Patch Changes
+
+- Align identity and server-action runtime updates for the 0.0.36 framework release.
+- Updated dependencies
+  - @mosetta/identity@0.0.36
+  - @mosetta/di@0.0.36
+  - @mosetta/runtime@0.0.36
+  - @mosetta/stores@0.0.36
+  - @mosetta/router@0.0.36
+
 ## 0.0.35
 
 - Use installation identity and scoped permission contracts for protected actions and tools.

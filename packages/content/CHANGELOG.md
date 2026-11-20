@@ -1,5 +1,15 @@
 # @mosetta/content
 
+## 0.0.36
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/core@0.0.36
+  - @mosetta/server-action@0.0.36
+  - @mosetta/di@0.0.36
+  - @mosetta/stores@0.0.36
+
 ## 0.0.35
 
 - Expose typed content, media and project-memory commands with saved resource identity and scope.

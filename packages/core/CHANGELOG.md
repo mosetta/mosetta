@@ -1,5 +1,11 @@
 # @mosetta/core
 
+## 0.0.36
+
+### Patch Changes
+
+- Align identity and server-action runtime updates for the 0.0.36 framework release.
+
 ## 0.0.35
 
 - Align framework dependencies with the identity and scoped content release.

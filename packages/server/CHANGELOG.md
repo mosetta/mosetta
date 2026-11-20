@@ -1,5 +1,19 @@
 # @mosetta/server
 
+## 0.0.36
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/core@0.0.36
+  - @mosetta/server-action@0.0.36
+  - @mosetta/content@0.0.36
+  - @mosetta/runtime@0.0.36
+  - @mosetta/settings@0.0.36
+  - @mosetta/stores@0.0.36
+  - @mosetta/router@0.0.36
+  - @mosetta/tar@0.0.36
+
 ## 0.0.35
 
 - Carry private caller, content and service capabilities through composed handlers.

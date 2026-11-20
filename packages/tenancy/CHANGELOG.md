@@ -1,5 +1,14 @@
 # @mosetta/tenancy
 
+## 0.0.36
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/identity@0.0.36
+  - @mosetta/server-action@0.0.36
+  - @mosetta/content@0.0.36
+
 ## 0.0.35
 
 - Persist scopes, role grants, resource ownership and checked execution state.

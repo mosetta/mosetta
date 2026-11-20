@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/identity",
-  "version": "0.0.35",
+  "version": "0.0.36",
   "license": "MIT",
   "description": "Portable Mosetta identity protocol: signed installation access passes and OIDC sign-in over Web APIs.",
   "type": "module",

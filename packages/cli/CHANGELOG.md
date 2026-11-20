@@ -1,5 +1,14 @@
 # @mosetta/cli
 
+## 0.0.36
+
+### Patch Changes
+
+- @mosetta/runtime@0.0.36
+- @mosetta/server@0.0.36
+- @mosetta/build@0.0.36
+- @mosetta/stores@0.0.36
+
 ## 0.0.35
 
 - Sign programs in through the installation identity authority with bounded permissions and refresh sessions.

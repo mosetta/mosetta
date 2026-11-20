@@ -1,5 +1,7 @@
 # @mosetta/router
 
+## 0.0.36
+
 ## 0.0.35
 
 - Align framework dependencies with the identity and scoped content release.

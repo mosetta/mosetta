@@ -1,5 +1,16 @@
 # @mosetta/build
 
+## 0.0.36
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/server-action@0.0.36
+  - @mosetta/runtime@0.0.36
+  - @mosetta/server@0.0.36
+  - @mosetta/router@0.0.36
+  - @mosetta/tar@0.0.36
+
 ## 0.0.35
 
 - Compile the identity, scoped content and private service contracts into distribution metadata.
