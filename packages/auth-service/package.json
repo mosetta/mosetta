@@ -1,0 +1,25 @@
+{
+  "name": "@mosetta/auth-service",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "Portable Mosetta identity authority HTTP service, browser BFF, OIDC sign-in, consent and account UI, and secret-authenticated internal HTTP transport.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/auth-service.ts",
+    "./consumer": "./src/consumerEntry.ts"
+  },
+  "dependencies": {
+    "@mosetta/core": "workspace:*",
+    "@mosetta/host-platform": "workspace:*",
+    "@mosetta/identity": "workspace:*",
+    "@mosetta/server-action": "workspace:*",
+    "@mosetta/tenancy": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}

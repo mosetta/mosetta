@@ -1,0 +1,66 @@
+import { IdentityError } from '@mosetta/identity';
+import type { SqlProjectInvitations } from '@mosetta/tenancy';
+import type { IBrowserSessionNamespace } from '../browser/browserSessionStore';
+import { IdentityAccountHttp } from './accountHttp';
+import { AuthInternalHttp } from './authInternalHttp';
+import { IdentityAuthorizeHttp } from './authorizeHttp';
+import { IdentityDeviceHttp } from './deviceHttp';
+import { IdentityInvitationHttp } from './invitationHttp';
+import type { IIdentityRuntime } from './runtime';
+import { IdentitySignIn } from './signIn';
+import type { IIdentitySignInConfig } from './signIn';
+
+export interface IAuthServiceHttpDependencies {
+  readonly origin: string;
+  readonly internalSecret: string | undefined;
+  readonly runtime: () => IIdentityRuntime;
+  readonly sessions: () => IBrowserSessionNamespace;
+  readonly invitations: (token: string) => SqlProjectInvitations;
+  readonly signInConfig: (runtime: IIdentityRuntime) => IIdentitySignInConfig;
+}
+
+/** Unified portable HTTP server for the Mosetta identity authority (public OAuth/UI + secret-guarded /internal/*). */
+export class AuthServiceHttp {
+  private readonly internal: AuthInternalHttp;
+
+  constructor(private readonly deps: IAuthServiceHttpDependencies) {
+    this.internal = new AuthInternalHttp({
+      origin: deps.origin,
+      runtime: deps.runtime,
+      sessions: deps.sessions,
+      invitations: deps.invitations,
+    }, deps.internalSecret);
+  }
+
+  async handle(request: Request): Promise<Response> {
+    try {
+      const internalResponse = await this.internal.handle(request);
+      if (internalResponse) return internalResponse;
+
+      const runtime = this.deps.runtime();
+      const status = await runtime.http.handle(request);
+      if (status) return status;
+      const oauth = await runtime.oauth.handle(request);
+      if (oauth) return oauth;
+      const device = await new IdentityDeviceHttp(runtime.devices.originOf(), runtime.devices).handle(request);
+      if (device) return device;
+      if (new URL(request.url).pathname === '/v1/invitations') {
+        return await new IdentityInvitationHttp(runtime.devices.originOf(), (token) => this.deps.invitations(token)).handle(request)
+          ?? new Response(null, { status: 404 });
+      }
+      const config = this.deps.signInConfig(runtime);
+      const signIn = new IdentitySignIn(config);
+      const invitation = await new IdentityInvitationHttp(config.origin, (token) => this.deps.invitations(token), signIn).handle(request);
+      if (invitation) return invitation;
+      const account = await new IdentityAccountHttp(config.origin, config.home, signIn, runtime.account).handle(request);
+      if (account) return account;
+      const authorize = await new IdentityAuthorizeHttp(config.origin, signIn, runtime.authorization).handle(request);
+      return authorize ?? await signIn.handle(request) ?? new Response(null, { status: 404 });
+    } catch (error) {
+      const failure = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
+      return Response.json({ error: { code: failure.code, message: failure.message } }, {
+        status: failure.status, headers: { 'cache-control': 'no-store' },
+      });
+    }
+  }
+}
