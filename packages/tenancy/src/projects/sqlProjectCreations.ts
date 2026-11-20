@@ -131,16 +131,14 @@ export class SqlProjectCreations {
     const context = this.context(handle); await this.same(context); if (++context.sequence > 8192) throw new IdentityError('INVALID_REQUEST');
     const id = String(context.sequence) + ':' + description; const nonce = crypto.randomUUID(); const gate = this.gate(context, 0, 'running', resource);
     try {
-      const claimed = await this.ports.io(()=>this.db.prepare(`INSERT INTO project_creation_steps(creation_id,step_id,nonce,request_digest,state) SELECT ?,?,?,?,'claimed' WHERE ${gate.sql}`)
-        .bind(context.intent.id, id, nonce, digest, ...gate.values).run());
+      const claimed = await this.db.prepare(`INSERT INTO project_creation_steps(creation_id,step_id,nonce,request_digest,state) SELECT ?,?,?,?,'claimed' WHERE ${gate.sql}`)
+        .bind(context.intent.id, id, nonce, digest, ...gate.values).run();
       if (claimed.meta.changes !== 1) throw new IdentityError('FORBIDDEN');
-      const value = await this.ports.io(async ()=>{
-        const confirmed = await this.db.prepare(`SELECT 1 AS allowed WHERE ${gate.sql}`).bind(...gate.values).first();
-        if (!confirmed) throw new IdentityError('FORBIDDEN'); this.deadline(context); return use();
-      });
+      this.deadline(context);
+      const value = await use();
       await this.same(context);
-      const done = await this.ports.io(()=>this.db.prepare(`UPDATE project_creation_steps SET state='completed',result_json=? WHERE creation_id=? AND step_id=? AND nonce=? AND state='claimed' AND ${gate.sql}`)
-        .bind(JSON.stringify(receipt(value)), context.intent.id, id, nonce, ...gate.values).run());
+      const done = await this.db.prepare(`UPDATE project_creation_steps SET state='completed',result_json=? WHERE creation_id=? AND step_id=? AND nonce=? AND state='claimed' AND ${gate.sql}`)
+        .bind(JSON.stringify(receipt(value)), context.intent.id, id, nonce, ...gate.values).run();
       if (done.meta.changes !== 1) throw new IdentityError('FORBIDDEN'); return value;
     } catch (error) {
       await this.uncertain(handle); throw error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');

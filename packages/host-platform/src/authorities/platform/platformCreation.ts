@@ -193,11 +193,15 @@ export class PortableRootProjectCreation {
     const send: typeof fetch = (request, init) => step('http:' + String(init?.method ?? 'GET'), async () => {
       return buffered(await this.runtime.fetch(request, init));
     }, (response) => ({ status: response.status }));
-    const database = this.guardedDatabase(step);
+    const readFetch: typeof fetch = async (request, init) => {
+      this.#actor.checkpoint();
+      return buffered(await this.runtime.fetch(request, init));
+    };
+    const database = this.guardedDatabase();
     try {
-      const snapshot = await readProjectTemplate(template, this.runtime.schemas, this.runtime.providers, send);
+      const snapshot = await step('read-template', () => readProjectTemplate(template, this.runtime.schemas, this.runtime.providers, readFetch));
       await this.#ledger.sealTemplate(handle, snapshot.entities.map(({ document: _document, ...entity }) => entity), snapshot.digest);
-      const permissions = new ProjectPermissionCatalogues(send, Date.now, 0);
+      const permissions = new ProjectPermissionCatalogues(readFetch, Date.now, 0);
       const config: IPortableProjectMemoryRuntime = { ...this.runtime, database, permissions };
       const resource = await rootResourceRuntime(config, id, this.#token, { sourcePolicy: async () => {
         await this.runtime.sourcePolicy.check(this.source); return { slot: 'platform', ...this.source.seal };
@@ -206,14 +210,18 @@ export class PortableRootProjectCreation {
       const store = binding.open((_request, _init, operation) => operation());
       const configured = await store.put('config.json', JSON.stringify({ namespace: project.namespace }), { contentType: 'application/json', ifNoneMatch: '*' });
       if (!configured.ok) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      const executor = new RootContentExecutor({ database, authority: resource.authority, binding, schemas: this.runtime.schemas, catalogue: { descriptors: async () => {
-        const stores = new StoreConnectors(resource.providers, send);
-        const hosts = await Promise.all(tileHostsOf(resource.providers).map(async (key) => {
-          const selected = stores.pickIn(key, 'public-code', 'get'); if (!selected) throw new IdentityError('IDENTITY_UNAVAILABLE');
-          const response = await selected.get('modules.json'); if (!response.ok) throw new IdentityError('IDENTITY_UNAVAILABLE');
-          const value: unknown = await response.json(); if (!Array.isArray(value)) throw new IdentityError('IDENTITY_UNAVAILABLE');
-          return { key, public: value as IModuleDescriptor[], private: [] };
-        })); return [...mergeTileHosts(hosts).public.entities];
+      let cachedDescriptors: Promise<readonly IModuleDescriptor[]> | null = null;
+      const executor = new RootContentExecutor({ database, authority: resource.authority, binding, schemas: this.runtime.schemas, catalogue: { descriptors: () => {
+        cachedDescriptors ??= step('read-catalogue', async () => {
+          const stores = new StoreConnectors(resource.providers, readFetch);
+          const hosts = await Promise.all(tileHostsOf(resource.providers).map(async (key) => {
+            const selected = stores.pickIn(key, 'public-code', 'get'); if (!selected) throw new IdentityError('IDENTITY_UNAVAILABLE');
+            const response = await selected.get('modules.json'); if (!response.ok) throw new IdentityError('IDENTITY_UNAVAILABLE');
+            const value: unknown = await response.json(); if (!Array.isArray(value)) throw new IdentityError('IDENTITY_UNAVAILABLE');
+            return { key, public: value as IModuleDescriptor[], private: [] };
+          })); return [...mergeTileHosts(hosts).public.entities];
+        });
+        return cachedDescriptors;
       } }, assertPublishedMedia: (document) => this.runtime.assertPublishedMedia(database, id, document) });
       for (const entity of snapshot.entities) {
         const document = remapTemplateDocument(entity.kind, entity.document, template.source.project.namespace, project.namespace);
@@ -243,15 +251,31 @@ export class PortableRootProjectCreation {
     const locked = await store.put(path, JSON.stringify({ ...parsed.data, locked: true }), { ifMatch: etag, contentType: 'application/json' }); if (!locked.ok) throw new IdentityError('IDENTITY_UNAVAILABLE');
   }
 
-  private guardedDatabase(step: <T>(name: string, operation: () => Promise<T>) => Promise<T>): ISqlDatabase {
+  private guardedDatabase(): ISqlDatabase {
     const raw = this.runtime.database; const statements = new WeakMap<ISqlStatement, { sql: string; params: readonly unknown[] }>();
     const statement = (sql: string, params: readonly unknown[] = []): ISqlStatement => {
-      const one: ISqlStatement = { bind: (...values) => statement(sql, values), first: <T>() => step('sql-read', () => raw.prepare(sql).bind(...params).first<T>()),
-        all: <T>() => step('sql-read', () => raw.prepare(sql).bind(...params).all<T>()), run: () => step('sql-write', () => raw.prepare(sql).bind(...params).run()) }; statements.set(one, { sql, params }); return one;
+      const one: ISqlStatement = {
+        bind: (...values) => statement(sql, values),
+        first: <T>() => {
+          this.#actor.checkpoint(); return raw.prepare(sql).bind(...params).first<T>();
+        },
+        all: <T>() => {
+          this.#actor.checkpoint(); return raw.prepare(sql).bind(...params).all<T>();
+        },
+        run: () => {
+          this.#actor.checkpoint(); return raw.prepare(sql).bind(...params).run();
+        },
+      }; statements.set(one, { sql, params }); return one;
     };
-    return { prepare: (sql) => statement(sql), batch: (pending) => step('sql-batch', () => raw.batch(pending.map((one) => {
-      const value = statements.get(one); if (!value) throw new IdentityError('FORBIDDEN'); return raw.prepare(value.sql).bind(...value.params);
-    }))) };
+    return {
+      prepare: (sql) => statement(sql),
+      batch: (pending) => {
+        this.#actor.checkpoint();
+        return raw.batch(pending.map((one) => {
+          const value = statements.get(one); if (!value) throw new IdentityError('FORBIDDEN'); return raw.prepare(value.sql).bind(...value.params);
+        }));
+      },
+    };
   }
 
   private async initialize(project: IProjectRecord, creationId: string, createdAt: string, personId: string, init: IRootProjectInitializationPlan | undefined,

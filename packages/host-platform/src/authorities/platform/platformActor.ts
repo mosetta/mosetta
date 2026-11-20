@@ -1,6 +1,6 @@
-import { CurrentIdentity, IdentityError } from '@mosetta/identity';
+import { IdentityError } from '@mosetta/identity';
 import type { AccessPassVerifier, IAccessProof, IIdentityPersonAccess } from '@mosetta/identity';
-import { SqlIdentitySessions, SqlPlatformIdentity, SqlRegistry } from '@mosetta/tenancy';
+import { SqlPlatformIdentity } from '@mosetta/tenancy';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import type { IRootSourceAdmission, IRootSourcePolicyPort } from '../../bridges/sourcePolicyPort';
 
@@ -8,9 +8,9 @@ import type { IRootSourceAdmission, IRootSourcePolicyPort } from '../../bridges/
 export class PlatformActor {
   readonly #token: string;
 
-  #originalProof: string | null = null;
-
   #proof: IAccessProof | null = null;
+
+  #policyChecked = false;
 
   constructor(token: string, private readonly verifier: AccessPassVerifier, private readonly database: ISqlDatabase,
     readonly source: IRootSourceAdmission, private readonly policies: IRootSourcePolicyPort) {
@@ -20,18 +20,19 @@ export class PlatformActor {
 
   async identity(interactive = false): Promise<IIdentityPersonAccess> {
     try {
-      const proof = await this.verifier.verify(this.#token);
-      const key = JSON.stringify(proof);
-      if (this.#originalProof !== null && key !== this.#originalProof) throw new IdentityError('INVALID_PASS');
-      this.#originalProof = key;
-      this.#proof = proof;
+      let proof = this.#proof;
+      if (!proof) {
+        proof = await this.verifier.verify(this.#token);
+        this.#proof = proof;
+      } else if (proof.expiresAt * 1000 <= Date.now()) {
+        throw new IdentityError('INVALID_PASS');
+      }
       if (interactive && proof.kind !== 'session') throw new IdentityError('FORBIDDEN');
-      const sessions = new SqlIdentitySessions(this.database);
-      await new CurrentIdentity(sessions, sessions).read(proof);
-      const person = await new SqlRegistry(this.database).user({ id: proof.personId });
-      if (!person || person.id !== proof.personId) throw new IdentityError('INVALID_PASS');
-      await this.policies.check(this.source);
-      await new SqlPlatformIdentity(this.database).confirm({ proof, sourcePolicy: this.source.seal }, interactive);
+      if (!this.#policyChecked) {
+        await this.policies.check(this.source);
+        this.#policyChecked = true;
+      }
+      const person = await new SqlPlatformIdentity(this.database).confirm({ proof, sourcePolicy: this.source.seal }, interactive);
       this.checkpoint();
       return { proof, person };
     } catch (error) {
