@@ -12,12 +12,12 @@ describe('initial stored project roles', () => {
     expect(new AccessPolicy('another', ['common']).can(owner, 'content.read', 'common')).toBe(false);
   });
 
-  it('gives Editor four explicit Common capabilities and no code, deletion or management', () => {
+  it('gives Editor three explicit Common capabilities and no code, deletion or management', () => {
     const roles = new PermissionCatalogue().initialRoles('project');
     const editor = { may: new RolePolicy('project', roles, ['common', 'blog'], SITE_PERMISSIONS).expand([{ roleId: 'editor' }]) };
     const access = new AccessPolicy('project', ['common', 'blog']);
     expect(SITE_PERMISSIONS.filter((one) => access.can(editor, one.name, one.target === 'project' ? '*' : 'common')).map((one) => one.name))
-      .toEqual(['content.read', 'content.edit', 'content.publish', 'assistant.use']);
+      .toEqual(['content.read', 'content.edit', 'content.publish']);
     expect(access.can(editor, 'content.edit', 'blog')).toBe(false);
     expect(access.can(editor, 'content.delete', 'common')).toBe(false);
   });

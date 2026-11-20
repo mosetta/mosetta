@@ -186,7 +186,7 @@ describe('durable project invitation primary transaction', () => {
   });
   it('keeps the finite issuing floor when an offered role grows and rejects a revoked programme ancestor', async () => {
     const f = await fixture();
-    const finite = ['roles.assign', 'content.read', 'content.edit', 'content.publish', 'assistant.use'].map((permission) => ({ projectId: f.projectId, permission, scopeId: 'common' }));
+    const finite = ['roles.assign', 'content.read', 'content.edit', 'content.publish'].map((permission) => ({ projectId: f.projectId, permission, scopeId: 'common' }));
     const rootId = crypto.randomUUID();
     const program = await f.runtime.manager.open({ personId: f.issuer.id, kind: 'program', label: 'Finite', grant: { id: rootId, ceiling: finite } });
     const port = f.port(program.accessToken); const made = await port.create(f.projectId, f.revision(), ['editor']);
@@ -203,7 +203,7 @@ describe('durable project invitation primary transaction', () => {
   });
   it('accepts a finite programme intent after natural expiry, but checks every delegated ancestor for explicit revocation', async () => {
     const f = await fixture();
-    const finite = ['roles.assign', 'content.read', 'content.edit', 'content.publish', 'assistant.use'].map((permission) => ({ projectId: f.projectId, permission, scopeId: 'common' }));
+    const finite = ['roles.assign', 'content.read', 'content.edit', 'content.publish'].map((permission) => ({ projectId: f.projectId, permission, scopeId: 'common' }));
     const rootId = crypto.randomUUID();
     const program = await f.runtime.manager.open({ personId: f.issuer.id, kind: 'program', label: 'Finite', grant: { id: rootId, ceiling: finite } });
     const made = await f.port(program.accessToken).create(f.projectId, f.revision(), ['editor']);
@@ -252,7 +252,7 @@ describe('durable project invitation primary transaction', () => {
     const f = await fixture(); const made = await f.create();
     if (state === 'revoked') await f.first.revoke(f.projectId, f.revision(), made.id);
     if (state === 'accepted') await f.accept(made.secret);
-    const source = await f.env.PROJECT_AUTHORIZATION!.mutationSnapshot!(f.issuer.id, f.projectId);
+    const source = await (f.env.PROJECT_AUTHORIZATION as import('../../host-platform/src/host-platform').IProjectAuthorizationBinding).mutationSnapshot!(f.issuer.id, f.projectId);
     const proof = await f.runtime.verifier.verify(f.one.accessToken);
     const schema = (await f.sql.prepare(PROJECT_DELETION_SCHEMA_SQL).first<{ schema_json: string }>())!.schema_json;
     const deletion = new SqlProjectDeletion(f.sql, () => Promise.resolve({ proof, catalogue: source.catalogue!, accessRevision: source.accessRevision,

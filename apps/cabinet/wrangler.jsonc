@@ -21,7 +21,7 @@
   // the platform's shared Worker, which serves the landing behind the front door like any site
   "services": [
     { "binding": "PLATFORM", "service": "mosetta-platform" },
-    { "binding": "IDENTITY_AUTHORITY", "service": "mosetta-auth", "entrypoint": "IdentityAuthority" },
+    { "binding": "IDENTITY_AUTHORITY", "service": "mosetta-auth" },
     { "binding": "CONTENT_AUTHORITY", "service": "mosetta-platform", "entrypoint": "ContentAuthority" },
     { "binding": "PROJECT_MEMORY_AUTHORITY", "service": "mosetta-platform", "entrypoint": "ProjectMemoryAuthorityPort" },
     { "binding": "PERSONAL_MEMORY_AUTHORITY", "service": "mosetta-platform", "entrypoint": "RootPersonalAuthority" },
@@ -103,7 +103,7 @@
       ],
       "services": [
         { "binding": "PLATFORM", "service": "mosetta-platform-stage" },
-        { "binding": "IDENTITY_AUTHORITY", "service": "mosetta-auth-stage", "entrypoint": "IdentityAuthority" },
+        { "binding": "IDENTITY_AUTHORITY", "service": "mosetta-auth-stage" },
         { "binding": "CONTENT_AUTHORITY", "service": "mosetta-platform-stage", "entrypoint": "ContentAuthority" },
         { "binding": "PROJECT_MEMORY_AUTHORITY", "service": "mosetta-platform-stage", "entrypoint": "ProjectMemoryAuthorityPort" },
         { "binding": "PERSONAL_MEMORY_AUTHORITY", "service": "mosetta-platform-stage", "entrypoint": "RootPersonalAuthority" },

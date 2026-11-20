@@ -51,7 +51,7 @@ describe('project permission catalogue', () => {
     (first[1].allowances as unknown[]).push({ permission: 'content.delete', scopeId: '*' });
     const second = catalogue.initialRoles('project-b');
     expect(second[1].projectId).toBe('project-b');
-    expect(second[1].allowances).toHaveLength(4);
+    expect(second[1].allowances).toHaveLength(3);
   });
 
   const descriptor = (version: string, permissions?: unknown) => ({

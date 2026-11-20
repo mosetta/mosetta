@@ -60,7 +60,7 @@
   // code (the assistant) gets a key there for one call — to that site's palette alone
   "services": [
     { "binding": "API", "service": "mosetta-api", "entrypoint": "FromPlatform" },
-    { "binding": "IDENTITY_AUTHORITY", "service": "mosetta-auth", "entrypoint": "IdentityAuthority" }
+    { "binding": "IDENTITY_AUTHORITY", "service": "mosetta-auth" }
   ],
   "vars": {
     "PROJECTS_DOMAIN": "mosetta.app",
@@ -136,7 +136,7 @@
       ],
       "services": [
         { "binding": "API", "service": "mosetta-api-stage", "entrypoint": "FromPlatform" },
-        { "binding": "IDENTITY_AUTHORITY", "service": "mosetta-auth-stage", "entrypoint": "IdentityAuthority" }
+        { "binding": "IDENTITY_AUTHORITY", "service": "mosetta-auth-stage" }
       ],
       "vars": {
         "PROJECTS_DOMAIN": "mosetta.dev",

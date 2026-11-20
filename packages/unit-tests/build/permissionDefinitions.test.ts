@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { distributionDescriptor, permissionDefinitionsOf } from '../../build/src/build.mjs';
+import { distributionDescriptor, mergePermissionDefinitions, permissionDefinitionsOf } from '../../build/src/build.mjs';
 import { PermissionCatalogue } from '../../content/src/permissionCatalogue';
+import { describeServices, DiServerAction, DiServerEndpoint, ServerAction, ServerEndpoint } from '../../server-action/src/server/server';
+import { ServerActionToken } from '../../server-action/src/core/core';
 
 const declaration = { name: 'reviews.approve', title: 'Approve', about: 'Approve a reviewed document', target: 'resource' };
 
@@ -30,5 +32,60 @@ describe('palette permission declarations', () => {
     expect(() => permissionDefinitionsOf('reviews', {})).toThrow(/array/);
     expect(() => permissionDefinitionsOf('reviews', Array(201).fill(declaration))).toThrow(/at most 200/);
     expect(permissionDefinitionsOf('reviews', undefined)).toEqual([]);
+  });
+
+  it('collects declarative permissions from server actions and endpoints and merges them with mosetta.json', () => {
+    const approve = new ServerActionToken<{}, { ok: boolean }>({ actionName: 'approve' });
+    const publish = new ServerActionToken<{}, { ok: boolean }>({ actionName: 'publish' });
+    const publishPermission = { name: 'reviews.publish', title: 'Publish review', about: 'Publish an approved review', target: 'resource' as const };
+
+    @DiServerAction(approve, { description: 'Approve a review', permission: declaration as typeof publishPermission })
+    class ApproveAction extends ServerAction<{}, { ok: boolean }> {
+      authorize() {
+        return false;
+      }
+
+      createSchema({ builder }: { builder: { object: (v: Record<string, never>) => unknown } }) {
+        return builder.object({}) as never;
+      }
+
+      action() {
+        return Promise.resolve({ ok: true });
+      }
+    }
+
+    @DiServerAction(publish, { description: 'Publish a review', permission: publishPermission })
+    class PublishAction extends ServerAction<{}, { ok: boolean }> {
+      authorize() {
+        return true;
+      }
+
+      createSchema({ builder }: { builder: { object: (v: Record<string, never>) => unknown } }) {
+        return builder.object({}) as never;
+      }
+
+      action() {
+        return Promise.resolve({ ok: true });
+      }
+    }
+
+    @DiServerEndpoint('feed', { description: 'Export reviews', permission: declaration as typeof publishPermission })
+    class FeedEndpoint extends ServerEndpoint {
+      authorize() {
+        return true;
+      }
+
+      handle() {
+        return Promise.resolve(new Response('ok'));
+      }
+    }
+
+    const described = describeServices([ApproveAction, PublishAction, FeedEndpoint]);
+    expect(described.permissions).toEqual([declaration, publishPermission]);
+
+    const merged = mergePermissionDefinitions('reviews', [declaration], [...(described.permissions ?? [])]);
+    expect(merged).toEqual([declaration, publishPermission]);
+    expect(() => mergePermissionDefinitions('reviews', [declaration], [{ ...declaration, title: 'Different' }])).toThrow(/conflicts/);
+    expect(() => mergePermissionDefinitions('reviews', [], [{ ...declaration, name: 'other.op' }])).toThrow(/under reviews/);
   });
 });

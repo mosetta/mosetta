@@ -146,7 +146,7 @@ import {
   streamErrorFrame,
   streamEventFrame,
 } from '../core/core';
-import type { IBlock, ICaller, IDescribedAction, IDescribedHandler, IEndpointCall, IModuleDescription, ISiteOfCall } from '../core/core';
+import type { IBlock, ICaller, IDescribedAction, IDescribedHandler, IDescribedPermission, IEndpointCall, IModuleDescription, ISiteOfCall } from '../core/core';
 import { jsonSchemaOf } from './jsonSchema';
 import { DATABASE_TOKEN, databaseOf } from './database';
 import { PLATFORM_TOKEN, platformOf } from './platform';
@@ -329,6 +329,11 @@ export interface IServerActionAbout {
    * API without a handler. `route` — the one it suggests
    */
   readonly address?: boolean | { readonly route?: string };
+  /**
+   * operation this action declares for its palette's permission catalogue: collected at build time
+   * into the distribution descriptor; runtime enforcement remains explicit in `authorize()`.
+   */
+  readonly permission?: IDescribedPermission;
 }
 
 /** what a handler says about itself where its editors pick it */
@@ -344,6 +349,11 @@ export interface IServerEndpointAbout {
    * `Endpoint`, else a form drawn from this schema), the handler reads them as `endpoint.settings`
    */
   readonly settings?: (builder: typeof z) => ZodType<unknown>;
+  /**
+   * operation this handler declares for its palette's permission catalogue: collected at build time
+   * into the distribution descriptor; runtime enforcement remains explicit in `authorize()`.
+   */
+  readonly permission?: IDescribedPermission;
 }
 
 const ACTION_ABOUT = Symbol.for('mosetta.server-action.about');
@@ -369,10 +379,14 @@ export function DiServerAction<TIn extends {}, TOut>(serverActionToken: ServerAc
  * A streaming action of this module, by its token's name. `about.description` says what it does;
  * it is offered neither as a tool nor at an address — an assistant and a route take one answer.
  */
-export function DiServerStreamAction<TIn extends {}, TEvent>(token: ServerActionStreamToken<TIn, TEvent>, about?: Pick<IServerActionAbout, 'description'>) {
+export function DiServerStreamAction<TIn extends {}, TEvent>(token: ServerActionStreamToken<TIn, TEvent>, about?: Pick<IServerActionAbout, 'description' | 'permission'>) {
   return function DiServerStreamActionDecorator(target: Constructable<ServerStreamAction<TIn, TEvent>>) {
     DiService(__createSyntheticServerActionToken(token.actionName))(target as unknown as Constructable<ServerAction<TIn, unknown>>);
-    (target as unknown as IMarkedAction)[ACTION_ABOUT] = { name: token.actionName, about: about ? { description: about.description } : null, stream: true };
+    (target as unknown as IMarkedAction)[ACTION_ABOUT] = {
+      name: token.actionName,
+      about: about ? { description: about.description, ...(about.permission ? { permission: about.permission } : {}) } : null,
+      stream: true,
+    };
   };
 }
 
@@ -428,12 +442,32 @@ function inputSchemaOf(target: unknown): Record<string, unknown> {
 export function describeServices(services: readonly unknown[]): IModuleDescription {
   const actions: IDescribedAction[] = [];
   const handlers: IDescribedHandler[] = [];
+  const declared = new Map<string, IDescribedPermission>();
+  const collectPermission = (permission: IDescribedPermission | undefined) => {
+    if (!permission) return;
+    const existing = declared.get(permission.name);
+    if (existing) {
+      if (existing.target !== permission.target || existing.title !== permission.title || existing.about !== permission.about) {
+        throw new Error(`conflicting permission declaration for "${permission.name}"`);
+      }
+      return;
+    }
+    declared.set(permission.name, { name: permission.name, target: permission.target, title: permission.title, about: permission.about });
+  };
   for (const service of services) {
     const action = (service as IMarkedAction | null)?.[ACTION_ABOUT];
     if (action?.stream) {
-      actions.push({ name: action.name, description: action.about?.description ?? '', input: inputSchemaOf(service), stream: true });
+      collectPermission(action.about?.permission);
+      actions.push({
+        name: action.name,
+        description: action.about?.description ?? '',
+        input: inputSchemaOf(service),
+        stream: true,
+        ...(action.about?.permission ? { permission: action.about.permission } : {}),
+      });
     } else if (action) {
       const tool = action.about?.tool;
+      collectPermission(action.about?.permission);
       actions.push({
         name: action.name,
         description: action.about?.description ?? '',
@@ -441,6 +475,7 @@ export function describeServices(services: readonly unknown[]): IModuleDescripti
         ...(tool ? { tool: typeof tool === 'object' && tool.name ? tool.name : action.name } : {}),
         ...(action.about?.readOnly ? { readOnly: true } : {}),
         ...(action.about?.address ? { address: typeof action.about.address === 'object' && action.about.address.route ? { route: action.about.address.route } : {} } : {}),
+        ...(action.about?.permission ? { permission: action.about.permission } : {}),
       });
     }
     const endpoint = (service as IMarkedEndpoint | null)?.[ENDPOINT_ABOUT];
@@ -451,16 +486,19 @@ export function describeServices(services: readonly unknown[]): IModuleDescripti
       } catch {
         settings = null;
       }
+      collectPermission(endpoint.about?.permission);
       handlers.push({
         name: endpoint.name,
         ...(endpoint.about?.title ? { title: endpoint.about.title } : {}),
         description: endpoint.about?.description ?? '',
         ...(endpoint.about?.route ? { route: endpoint.about.route } : {}),
         ...(settings ? { settings } : {}),
+        ...(endpoint.about?.permission ? { permission: endpoint.about.permission } : {}),
       });
     }
   }
-  return { actions, handlers };
+  const permissions = [...declared.values()];
+  return { actions, handlers, ...(permissions.length ? { permissions } : {}) };
 }
 
 export interface IServerSideDefinition {
@@ -713,7 +751,7 @@ export function defineServerSide({ services }: IServerSideDefinition): IServerSi
 
 export { BLOCK_TOKEN, CALLER_TOKEN, IDENTITY_HEADER, parseCaller, ServerActionStreamToken, siteOfRequest } from '../core/core';
 export type { ISiteCode, ISiteOfCall } from '../core/core';
-export type { IBlock, ICaller, IDescribedAction, IDescribedHandler, IEndpointCall, IModuleDescription } from '../core/core';
+export type { IBlock, ICaller, IDescribedAction, IDescribedHandler, IDescribedPermission, IEndpointCall, IModuleDescription } from '../core/core';
 export { jsonSchemaOf } from './jsonSchema';
 
 export { CodeIoStore, CodeIoSession, CodeIoRefused, CODE_IO_ORIGIN, CODE_IO_ERROR, CODE_IO_META } from './codeIo';

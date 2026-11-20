@@ -31,7 +31,6 @@ export const SITE_PERMISSIONS: readonly IPermissionDefinition[] = [
   { name: 'roles.manage', target: 'resource', title: 'Define roles', about: 'Create and change role definitions within the permissions you hold' },
   { name: 'scopes.manage', target: 'resource', title: 'Manage scopes', about: 'Rename, describe or remove an empty scope' },
   { name: 'scopes.create', target: 'project', title: 'Create scopes', about: 'Create resource scopes for this project' },
-  { name: 'assistant.use', target: 'resource', title: 'Use assistants', about: 'Ask assistants to work within your permissions in this scope' },
   { name: 'code.edit', target: 'project', title: 'Edit code', about: 'Read, change and build the project\'s own tile sources' },
   { name: 'code.release', target: 'project', title: 'Release code', about: 'Release the project\'s own tiles, affecting every page that uses them' },
   { name: 'services.manage', target: 'project', title: 'Manage services', about: 'Connect, disconnect, stop and resume services' },
@@ -115,7 +114,7 @@ export class PermissionCatalogue {
         projectId,
         id: 'editor',
         title: 'Editor',
-        allowances: ['content.read', 'content.edit', 'content.publish', 'assistant.use']
+        allowances: ['content.read', 'content.edit', 'content.publish']
           .map((permission) => ({ permission, scopeId: COMMON_SCOPE })),
         includes: [],
       },

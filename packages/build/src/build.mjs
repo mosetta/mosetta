@@ -83,9 +83,12 @@ async function offersOf(jsCode, evaluate) {
     if (!res.ok) return null;
     const said = await res.json();
     if (!Array.isArray(said?.actions) || !Array.isArray(said?.handlers)) return null;
-    // every action, with what it offers (a tool, an address) — the site's editors may bind any of them
+    // every action, with what it offers (a tool, an address, declared permissions) — the site's editors may bind any of them
     // to an address, those that offer themselves first
-    return said.actions.length || said.handlers.length ? { actions: said.actions, handlers: said.handlers } : null;
+    const permissions = Array.isArray(said.permissions) && said.permissions.length ? said.permissions : null;
+    return said.actions.length || said.handlers.length || permissions
+      ? { actions: said.actions, handlers: said.handlers, ...(permissions ? { permissions } : {}) }
+      : null;
   } catch {
     return null;
   }
@@ -372,6 +375,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   // title, description, icon, cover and where its source lives. The descriptor is the root's
   // mosetta.json; the description falls back to package.json's, the source to its `repository`
   // (url + directory). Files ship in the entity's folder under names of their content.
+  const distributionByNamespace = new Map();
   for (const r of builtRoots) {
     // the APP's own prefabs are its site's content (the picker's "prefabs of this site"), not a
     // distribution: the app counts only for blocks of its own
@@ -408,6 +412,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
     }
     out.set(`${PUB}/modules/${descriptor.id}/${descriptor.id}.json`, JSON.stringify(descriptor, null, 2));
     entityDescriptors.push(descriptor);
+    distributionByNamespace.set(r.namespace, { root: r, descriptor });
   }
 
   // 4) manifests + prefabs (namespaces.json is dead — namespaces derive from the catalog).
@@ -437,8 +442,6 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
     });
   }
 
-  const entityCatalog = [...moduleResults.map((r) => r.descriptor), ...entityDescriptors];
-  out.set(`${PUB}/modules.json`, JSON.stringify(entityCatalog, null, 2));
   const pages = discoverPagesIn(fileSystem, root, log);
   for (const pg of pages) out.set(`${PUB}/pages/${pg.name}.json`, JSON.stringify(pg.json, null, 2));
 
@@ -467,6 +470,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
     privateDescriptors.push(descriptor);
   };
   const serverMods = builtRoots.flatMap((r) => discoverServerModulesIn(fileSystem, r));
+  const actionPermissionsByNamespace = new Map();
   let serverCount = 0;
   for (const sm of serverMods) {
     try {
@@ -484,6 +488,11 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
       for (const [assetName, srcFile] of s.wasmAssets) {
         out.set(`private/modules/${s.full}/${assetName}`, fileSystem.readFile(srcFile));
       }
+      if (s.offers?.permissions?.length) {
+        const list = actionPermissionsByNamespace.get(sm.namespace) ?? [];
+        list.push(...s.offers.permissions);
+        actionPermissionsByNamespace.set(sm.namespace, list);
+      }
       recordPrivate(s.full, { namespace: sm.namespace, name: sm.name, type: 'server', version: sm.version },
         s.offers ? { offers: s.offers } : {}, [...s.wasmAssets.keys()]);
       record(sm, 'server', s.jsCode.length, 'private'
@@ -494,6 +503,22 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
         + ` — skipped; needs @mosetta/server-action Web-API port`);
     }
   }
+  for (const [namespace, declared] of actionPermissionsByNamespace) {
+    let entry = distributionByNamespace.get(namespace);
+    if (!entry) {
+      const matchedRoot = builtRoots.find((r) => r.namespace === namespace);
+      if (!matchedRoot) continue;
+      const descriptor = distributionDescriptor(fileSystem, matchedRoot, () => null);
+      entityDescriptors.push(descriptor);
+      entry = { root: matchedRoot, descriptor };
+      distributionByNamespace.set(namespace, entry);
+    }
+    const merged = mergePermissionDefinitions(namespace, entry.descriptor.permissions, declared);
+    if (merged.length) entry.descriptor.permissions = merged;
+    out.set(`${PUB}/modules/${entry.descriptor.id}/${entry.descriptor.id}.json`, JSON.stringify(entry.descriptor, null, 2));
+  }
+  const entityCatalog = [...moduleResults.map((r) => r.descriptor), ...entityDescriptors];
+  out.set(`${PUB}/modules.json`, JSON.stringify(entityCatalog, null, 2));
   // no glue artifacts anymore: the UNIVERSAL glue is embedded in the runner and
   // composed with every isolate — monoliths carry their aspects themselves.
 
@@ -605,12 +630,12 @@ export function workbenchOf(raw) {
 }
 
 /** Operations a palette declares under its own brand for a project's role catalogue. */
-export function permissionDefinitionsOf(brand, raw) {
+export function permissionDefinitionsOf(brand, raw, source = 'mosetta.json') {
   if (raw === undefined) return [];
-  if (!Array.isArray(raw) || raw.length > 200) throw new Error(`mosetta.json: ${brand} permissions must be an array of at most 200 operations`);
+  if (!Array.isArray(raw) || raw.length > 200) throw new Error(`${source}: ${brand} permissions must be an array of at most 200 operations`);
   const seen = new Set();
   return raw.map((permission, index) => {
-    const at = `mosetta.json: ${brand} permissions[${index}]`;
+    const at = `${source}: ${brand} permissions[${index}]`;
     if (!permission || typeof permission !== 'object' || Array.isArray(permission)
       || Object.keys(permission).some((key) => !['name', 'title', 'about', 'target'].includes(key))) {
       throw new Error(`${at} requires name, title, about and target`);
@@ -625,6 +650,40 @@ export function permissionDefinitionsOf(brand, raw) {
     seen.add(name);
     return { name, title: title.trim(), about: about.trim(), target };
   });
+}
+
+/** Merge palette permissions declared in mosetta.json and on server actions/endpoints. */
+export function mergePermissionDefinitions(brand, configured = [], fromActions = []) {
+  const merged = new Map();
+  for (const permission of permissionDefinitionsOf(brand, configured, 'mosetta.json')) {
+    merged.set(permission.name, permission);
+  }
+  const normalizedActions = fromActions.map((entry, index) => {
+    const at = `server actions: ${brand} permissions[${index}]`;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)
+      || Object.keys(entry).some((key) => !['name', 'title', 'about', 'target'].includes(key))) {
+      throw new Error(`${at} requires name, title, about and target`);
+    }
+    const { name, title, about, target } = entry;
+    if (typeof name !== 'string' || name.length > 200 || !/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*$/.test(name)
+      || !name.startsWith(`${brand}.`)) throw new Error(`${at} name must be an explicit operation under ${brand}.`);
+    if (typeof title !== 'string' || !title.trim() || title.length > 160
+      || typeof about !== 'string' || !about.trim() || about.length > 2000) throw new Error(`${at} requires a title and description`);
+    if (target !== 'resource' && target !== 'project') throw new Error(`${at} target must be resource or project`);
+    return { name, title: title.trim(), about: about.trim(), target };
+  });
+  for (const permission of normalizedActions) {
+    const existing = merged.get(permission.name);
+    if (existing) {
+      if (existing.target !== permission.target || existing.title !== permission.title || existing.about !== permission.about) {
+        throw new Error(`server actions: ${brand} conflicts with existing permission ${permission.name}`);
+      }
+      continue;
+    }
+    if (merged.size >= 200) throw new Error(`${brand} permissions must have at most 200 operations`);
+    merged.set(permission.name, permission);
+  }
+  return [...merged.values()];
 }
 
 /**

@@ -121,7 +121,7 @@ describe('typed content commands and closed raw endpoints (real dev worker)', ()
     }
     expect(await rawStatus('pages/home/page.json', { method: 'POST', body: '{}' })).toBe(403);
     await conflict('create', { kind: 'pages', name: 'Home', scopeId: 'common', document: page }, 'INVALID_INPUT');
-    expect(fs.existsSync(path.join(contentRoot, 'pages', 'Home'))).toBe(false);
+    expect(fs.readdirSync(path.join(contentRoot, 'pages'))).not.toContain('Home');
   });
 
   it('keeps publication markers derived and denies direct marker mutation', async () => {

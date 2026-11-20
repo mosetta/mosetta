@@ -36,7 +36,7 @@ CREATE INDEX grants_by_user ON grants (user_id);
 
 INSERT INTO project_access_versions (project_id, revision) SELECT id, 1 FROM projects;
 INSERT INTO project_roles (project_id, id, title, allowances, includes) SELECT id, 'owner', 'Owner', '[{"permission":"*","scopeId":"*"}]', '[]' FROM projects;
-INSERT INTO project_roles (project_id, id, title, allowances, includes) SELECT id, 'editor', 'Editor', '[{"permission":"content.read","scopeId":"common"},{"permission":"content.edit","scopeId":"common"},{"permission":"content.publish","scopeId":"common"},{"permission":"assistant.use","scopeId":"common"}]', '[]' FROM projects;
+INSERT INTO project_roles (project_id, id, title, allowances, includes) SELECT id, 'editor', 'Editor', '[{"permission":"content.read","scopeId":"common"},{"permission":"content.edit","scopeId":"common"},{"permission":"content.publish","scopeId":"common"}]', '[]' FROM projects;
 INSERT INTO grants (project_id, user_id, role_id) SELECT project_id, user_id, role FROM old_role_grants;
 DROP TABLE old_role_grants;
 

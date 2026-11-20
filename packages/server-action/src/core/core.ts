@@ -290,6 +290,14 @@ export function parseEndpoint(header: string | null | undefined): IEndpointCall 
 // in its palette, what an assistant's address lists as its tools.
 export const DESCRIBE_HEADER = 'x-mosetta-describe';
 
+/** a permission operation declared by an action or endpoint for its palette's catalogue */
+export interface IDescribedPermission {
+  readonly name: string;
+  readonly target: 'resource' | 'project';
+  readonly title: string;
+  readonly about: string;
+}
+
 /** an action as its module says it: what it does, what it takes, whether it offers itself as a tool */
 export interface IDescribedAction {
   readonly name: string;
@@ -305,6 +313,8 @@ export interface IDescribedAction {
   readonly address?: { readonly route?: string };
   /** it answers with a stream of events, not one result — offered neither as a tool nor at an address */
   readonly stream?: boolean;
+  /** operation this action declares for its palette's permission catalogue (build-time catalog only) */
+  readonly permission?: IDescribedPermission;
 }
 
 /** a handler as its module says it: what it does, the route it suggests, what an address of it sets */
@@ -317,12 +327,16 @@ export interface IDescribedHandler {
   readonly route?: string;
   /** what an address pointed at it keeps in its settings, as JSON Schema */
   readonly settings?: Readonly<Record<string, unknown>>;
+  /** operation this handler declares for its palette's permission catalogue (build-time catalog only) */
+  readonly permission?: IDescribedPermission;
 }
 
 /** a module's answer to the runner's question */
 export interface IModuleDescription {
   readonly actions: readonly IDescribedAction[];
   readonly handlers: readonly IDescribedHandler[];
+  /** unique operations declared across this module's actions and handlers */
+  readonly permissions?: readonly IDescribedPermission[];
 }
 
 // ---- canonical naming ----
