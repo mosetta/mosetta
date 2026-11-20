@@ -1,0 +1,50 @@
+// Validates every monorepo package manifest (`packages/**/package.json`, excluding integration
+// fixtures) against Mosetta's package manifest invariants.
+import fs from 'node:fs';
+import path from 'node:path';
+
+const root = process.cwd();
+const packagesDir = path.join(root, 'packages');
+const NAME_RE = /^@mosetta\/[^/]+$/;
+const errors = [];
+
+function walk(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.wrangler') continue;
+    const full = path.join(dir, entry.name);
+    const rel = path.relative(root, full).split(path.sep).join('/');
+    if (rel.startsWith('packages/integration-tests/test/fixtures')) continue;
+    if (entry.isDirectory()) {
+      walk(full);
+    } else if (entry.name === 'package.json') {
+      let pkg;
+      try {
+        pkg = JSON.parse(fs.readFileSync(full, 'utf8'));
+      } catch (e) {
+        errors.push(`${rel}: invalid JSON (${e.message})`);
+        continue;
+      }
+      if ('main' in pkg) errors.push(`${rel}: "main" is disallowed (use "exports")`);
+      if (typeof pkg.name !== 'string' || !NAME_RE.test(pkg.name)) {
+        errors.push(`${rel}: "name" must match ^@mosetta\\/[^/]+$ (got ${JSON.stringify(pkg.name)})`);
+      }
+      if (typeof pkg.description !== 'string' || !pkg.description.length) {
+        errors.push(`${rel}: "description" must be a non-empty string`);
+      }
+      if (pkg.type !== undefined && pkg.type !== 'module' && pkg.type !== 'commonjs') {
+        errors.push(`${rel}: "type" must be "module" or "commonjs"`);
+      }
+      if (pkg.exports !== undefined && (typeof pkg.exports !== 'object' || pkg.exports === null || Array.isArray(pkg.exports))) {
+        errors.push(`${rel}: "exports" must be an object`);
+      } else if (pkg.exports && '.' in pkg.exports && typeof pkg.exports['.'] !== 'string') {
+        errors.push(`${rel}: "exports['.']" must be a string`);
+      }
+    }
+  }
+}
+
+walk(packagesDir);
+if (errors.length) {
+  console.error(errors.join('\n'));
+  process.exit(1);
+}

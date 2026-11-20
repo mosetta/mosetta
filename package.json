@@ -5,8 +5,8 @@
   "description": "mosetta monorepo: open protocol for granular micro-frontends",
   "license": "MIT",
   "scripts": {
-    "lint": "eslint .",
-    "lint:fix": "eslint . --fix --cache",
+    "lint": "oxlint --type-aware -c .oxlintrc.json . && node tools/lint/checkPackages.mjs",
+    "lint:fix": "oxlint --type-aware --fix -c .oxlintrc.json . && node tools/lint/checkPackages.mjs",
     "typecheck": "pnpm -r run typecheck",
     "test:unit": "vitest run --config vitest.unit.config.mjs --project unit",
     "test:integration": "vitest run --project integration",
@@ -22,11 +22,7 @@
   },
   "dependencies": {
     "@stylistic/eslint-plugin": "^5.5.0",
-    "eslint": "^9.38.0",
-    "eslint-plugin-json-schema-validator": "^5.4.1",
-    "eslint-plugin-react": "^7.37.5",
     "typescript": "^5",
-    "typescript-eslint": "^8.46.2",
     "vitest": "^3.2.0"
   },
   "pnpm": {
@@ -40,6 +36,8 @@
   "devDependencies": {
     "@anthropic-ai/sdk": "0.137.0",
     "@changesets/cli": "^2.31.1",
+    "oxlint": "^1.94.0",
+    "oxlint-tsgolint": "^7.0.2007",
     "wrangler": "4.136.1"
   }
 }
