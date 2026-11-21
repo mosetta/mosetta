@@ -31,15 +31,26 @@ export interface IProjectInfo {
   readonly icon: string | null;
 }
 
-// asked once a page: the shell, Home and the palettes all read the same answer
-let described: Promise<IProjectInfo | null> | null = null;
+// asked once a page across separate tile bundles: the shell, Home and the palettes all read the same answer
+const PROJECT_INFO_SYMBOL = Symbol.for('mosetta.workbench.projectInfo');
+type TProjectInfoHolder = { described: Promise<IProjectInfo | null> | null };
+function projectInfoHolder(): TProjectInfoHolder {
+  const host = globalThis as Record<symbol, TProjectInfoHolder | undefined>;
+  let holder = host[PROJECT_INFO_SYMBOL];
+  if (!holder) {
+    holder = { described: null };
+    host[PROJECT_INFO_SYMBOL] = holder;
+  }
+  return holder;
+}
 
 /** the project's icon changed in this tab — every face of the project shown follows */
 export const PROJECT_ICON_EVENT = 'mosetta:project-icon';
 
 export function announceProjectIcon(icon: string | null): void {
   // the description kept for this page follows: a view mounted later shows the new icon too
-  described = described?.then((found) => (found ? { ...found, icon } : found)) ?? null;
+  const holder = projectInfoHolder();
+  holder.described = holder.described?.then((found) => (found ? { ...found, icon } : found)) ?? null;
   window.dispatchEvent(new CustomEvent(PROJECT_ICON_EVENT, { detail: icon }));
   // the tab's own icon follows at once, as the next page load would show it
   const link = document.head.querySelector<HTMLLinkElement>('link[rel="icon"]');
@@ -61,7 +72,8 @@ const fromLocation = (): IProjectInfo => ({
 });
 
 function describedHost(): Promise<IProjectInfo | null> {
-  described ??= fetch(PROJECT_INFO_PATH, { headers: { accept: 'application/json' } })
+  const holder = projectInfoHolder();
+  holder.described ??= fetch(PROJECT_INFO_PATH, { headers: { accept: 'application/json' } })
     .then(async (res) => {
       if (!res.ok) return null;
       const body = (await res.json()) as Partial<IProjectInfo> & { capabilities?: unknown };
@@ -82,7 +94,7 @@ function describedHost(): Promise<IProjectInfo | null> {
       };
     })
     .catch(() => null); // no description behind this host: the address bar's words stand
-  return described;
+  return holder.described;
 }
 
 /** the description, asked once; until it arrives — and where there is none — the address bar's */

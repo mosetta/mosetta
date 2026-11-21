@@ -32,14 +32,25 @@ interface IServicesCacheEntry {
   listeners: Set<() => void>;
 }
 
-const SERVICES_CACHE = new Map<string, IServicesCacheEntry>();
+const SERVICES_CACHE_SYMBOL = Symbol.for('mosetta.workbench.servicesCache');
 const SERVICES_RETRY_DELAY_MS = 1200;
 
+function servicesCache(): Map<string, IServicesCacheEntry> {
+  const host = globalThis as Record<symbol, Map<string, IServicesCacheEntry> | undefined>;
+  let map = host[SERVICES_CACHE_SYMBOL];
+  if (!map) {
+    map = new Map<string, IServicesCacheEntry>();
+    host[SERVICES_CACHE_SYMBOL] = map;
+  }
+  return map;
+}
+
 function entryOf(path: string): IServicesCacheEntry {
-  let entry = SERVICES_CACHE.get(path);
+  const cache = servicesCache();
+  let entry = cache.get(path);
   if (!entry) {
     entry = { state: 'loading', services: [], failed: null, inFlight: null, listeners: new Set() };
-    SERVICES_CACHE.set(path, entry);
+    cache.set(path, entry);
   }
   return entry;
 }
@@ -88,7 +99,7 @@ function loadTakenServices(path: string, force = false, fetchImpl: typeof fetch 
 
 /** Clear cached services state for tests or explicit refresh. */
 export function resetTakenServicesCache(): void {
-  SERVICES_CACHE.clear();
+  servicesCache().clear();
 }
 
 /** Force a fresh read of connected services for this site. */
