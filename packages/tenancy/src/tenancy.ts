@@ -71,6 +71,8 @@ export { SqlResourceExecution } from './resources/sqlExecution';
 export { SqlIdentityDevices } from './identity/sqlDevices';
 
 export { SqlResourceInitializations } from './resources/sqlInitializations';
+export { SqlResourceReconciler, DEFAULT_UNCERTAIN_WITHOUT_PLAN_MS, DEFAULT_RESERVED_WITHOUT_PLAN_MS, DEFAULT_WITH_PLAN_MS } from './resources/sqlReconciler';
+export type { IStaleContentMutation, IStaleContentPlan, IStaleContentPlanStep, IReconcileTimingPolicy } from './resources/sqlReconciler';
 export type { IResourceContentPlanSeal } from './resources/model';
 export { SqlProjectDeletion, PROJECT_DELETION_SCHEMA_SQL } from './sqlProjectDeletion';
 export type { IProjectDeletion } from './sqlProjectDeletion';

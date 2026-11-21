@@ -14,6 +14,7 @@ export * from './authorities/content/contentController';
 export * from './authorities/content/contentExecutor';
 export * from './authorities/content/contentIo';
 export * from './authorities/content/contentPlanning';
+export * from './authorities/content/contentReconciler';
 export * from './authorities/content/contentStore';
 export * from './authorities/content/contentRuntime';
 export * from './authorities/projectMemory/projectMemoryAuthority';

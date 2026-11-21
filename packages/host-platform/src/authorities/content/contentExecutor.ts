@@ -32,6 +32,8 @@ export interface IRootContentExecutorInput {
   readonly assertPublishedMedia?: (document: unknown) => Promise<void>;
   /** Read-only disclosure after definite cancellation. Absent or refused means generic failure. */
   readonly validationDetails?: (ownership: IResourceOwnership, original: IResourceAuthorityCheck, issues: readonly string[]) => Promise<readonly string[] | undefined>;
+  /** Lazy self-healing hook invoked on reservation/lookup conflict to settle stale locks before failing. */
+  readonly reconcileStale?: () => Promise<number>;
 }
 
 /** Private event-local Root implementation. Only its typed methods become an invocation RPC binding. */
@@ -132,7 +134,12 @@ export class RootContentExecutor implements IContentMutationPort {
           || input.type !== undefined && input.type !== 'page' && input.type !== 'unit') return { ok: false, code: 'INVALID_INPUT' };
         ownership = { projectId: this.#state.binding.projectId, resourceId: crypto.randomUUID(), incarnation: crypto.randomUUID(), accessVersion: 1,
           kind: input.kind, lookupKey: `${input.kind}/${input.name as string}`, scopeId: input.scopeId, state: 'live', activeOperationId: null };
-        if (await this.#ownership.lookup(ownership.projectId, ownership.kind, ownership.lookupKey)) throw new ContentError('ALREADY_EXISTS', 'Resource exists');
+        let existing = await this.#ownership.lookup(ownership.projectId, ownership.kind, ownership.lookupKey);
+        if (existing?.activeOperationId && this.#state.reconcileStale) {
+          const reconciled = await this.#state.reconcileStale();
+          if (reconciled > 0) existing = await this.#ownership.lookup(ownership.projectId, ownership.kind, ownership.lookupKey);
+        }
+        if (existing) throw new ContentError('ALREADY_EXISTS', 'Resource exists');
       } else ownership = await this.#target(input.target);
       savedTarget = Object.freeze({ ...ownership });
       const { kind, name } = this.#location(ownership);
@@ -178,7 +185,13 @@ export class RootContentExecutor implements IContentMutationPort {
       const intent = { operationId, projectId: ownership.projectId, ...target,
         operation: action === 'publish' || action === 'delete' || action === 'move' ? action : 'save' as const,
         payloadDigest: commandDigest, recovery: { stagingRef }, ...(destination ? { move: destination } : {}) };
-      const reserved = created ? await this.#initializations.reserveNew({ ...ownership, scopeId: ownership.scopeId! }, intent) : await this.#reservations.reserve(intent);
+      let reserved = created ? await this.#initializations.reserveNew({ ...ownership, scopeId: ownership.scopeId! }, intent) : await this.#reservations.reserve(intent);
+      if (!reserved.ok && this.#state.reconcileStale) {
+        const reconciled = await this.#state.reconcileStale();
+        if (reconciled > 0) {
+          reserved = created ? await this.#initializations.reserveNew({ ...ownership, scopeId: ownership.scopeId! }, intent) : await this.#reservations.reserve(intent);
+        }
+      }
       if (!reserved.ok) {
         logTelemetry('warn', 'content.mutation.conflict', { projectId: ownership.projectId, action, kind, name, operationId, durationMs: Date.now() - started });
         return { ok: false, code: 'CONFLICT' };

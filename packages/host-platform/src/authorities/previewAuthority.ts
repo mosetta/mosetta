@@ -12,6 +12,7 @@ import { captureResourceRead } from './resourceReadRuntime';
 import { rootResourceRuntime } from './resourceRuntime';
 import type { IRootResourceRuntimeConfig } from './resourceRuntime';
 import { FixedCredentialStoreReadAuthority } from './resourceStore';
+import { ContentMutationReconciler, contentReconcilerStoreOpener } from './content/contentReconciler';
 import { logTelemetry } from '../platform/telemetry';
 
 export type { IPreviewInvocationProps };
@@ -24,9 +25,25 @@ function checkpoint(expiresAtMs: number, stage: string, claims?: Pick<IPreviewCl
     throw new IdentityError('FORBIDDEN');
   }
 }
-async function confirm(config: IRootPreviewReadConfig, claims: IPreviewClaims, stage: string): Promise<void> {
+async function reconcileProjectForPreview(config: IRootPreviewReadConfig, projectId: string, fetchImpl?: typeof fetch): Promise<number> {
+  try {
+    const reconciler = new ContentMutationReconciler({
+      database: config.database,
+      openStore: contentReconcilerStoreOpener(config.database, config.providers, fetchImpl),
+    });
+    return (await reconciler.reconcile({ projectId })).reconciled;
+  } catch {
+    return 0;
+  }
+}
+async function confirm(config: IRootPreviewReadConfig, claims: IPreviewClaims, stage: string, fetchImpl?: typeof fetch): Promise<void> {
   checkpoint(claims.expiresAtMs, stage, claims);
-  const allowed = await new SqlPreviewReads(config.database).confirm(claims);
+  const reads = new SqlPreviewReads(config.database);
+  let allowed = await reads.confirm(claims);
+  if (!allowed && (await reconcileProjectForPreview(config, claims.projectId, fetchImpl)) > 0) {
+    checkpoint(claims.expiresAtMs, stage, claims);
+    allowed = await reads.confirm(claims);
+  }
   checkpoint(claims.expiresAtMs, stage, claims);
   if (!allowed) {
     logTelemetry('warn', 'preview.refused', { stage, reason: 'confirm_failed', projectId: claims.projectId, kind: claims.kind, lookupKey: claims.lookupKey, resourceId: claims.resourceId });
@@ -43,7 +60,10 @@ export async function issuePreview(config: IRootPreviewConfig, projectId: string
   const bound = await captureResourceRead(config, projectId, originalPass);
   const runtime = await rootResourceRuntime(config, projectId, originalPass); const primary = new SqlResourceReadGuard(config.database);
   const authority = await FixedCredentialStoreReadAuthority.resume(projectId, originalPass, config.verifier, runtime.current, primary, bound.original, new CurrentIdentity(runtime.sessions, runtime.sessions));
-  const held = await primary.lookup(projectId, target.kind, target.kind + '/' + target.page);
+  let held = await primary.lookup(projectId, target.kind, target.kind + '/' + target.page);
+  if (held?.activeOperationId && (await reconcileProjectForPreview(config, projectId)) > 0) {
+    held = await primary.lookup(projectId, target.kind, target.kind + '/' + target.page);
+  }
   if (!held) {
     logTelemetry('warn', 'preview.refused', { stage: 'issue', reason: 'ownership_not_found', projectId, kind: target.kind, lookupKey: target.kind + '/' + target.page });
     throw new IdentityError('FORBIDDEN');
@@ -107,9 +127,9 @@ export async function previewFetch(config: IRootPreviewReadConfig, props: IPrevi
     logTelemetry('error', 'preview.refused', { stage: 'fetch', reason: 'no_content_provider', projectId: claims.projectId, kind: claims.kind, lookupKey: claims.lookupKey });
     throw new IdentityError('IDENTITY_UNAVAILABLE');
   }
-  await confirm(config, claims, 'fetch_before_store');
+  await confirm(config, claims, 'fetch_before_store', fetchImpl);
   const raw = new StoreCapabilityCore({ provider, mode: 'read' }, async (url, init) => {
-    await confirm(config, claims, 'fetch_send'); checkpoint(claims.expiresAtMs, 'fetch_send', claims); return fetchImpl(url, init);
+    await confirm(config, claims, 'fetch_send', fetchImpl); checkpoint(claims.expiresAtMs, 'fetch_send', claims); return fetchImpl(url, init);
   });
   const response = path === '/get' ? await raw.conditionalGet(key, input.etag as string | null) : await raw.get(key);
   const reader = response.body?.getReader(); const chunks: Uint8Array[] = []; let size = 0;
@@ -118,7 +138,7 @@ export async function previewFetch(config: IRootPreviewReadConfig, props: IPrevi
       await reader.cancel(); throw new IdentityError('IDENTITY_UNAVAILABLE');
     } chunks.push(next.value);
   }
-  await confirm(config, claims, 'fetch_after_read'); checkpoint(claims.expiresAtMs, 'fetch_after_read', claims);
+  await confirm(config, claims, 'fetch_after_read', fetchImpl); checkpoint(claims.expiresAtMs, 'fetch_after_read', claims);
   if (path === '/list') return Response.json(response.ok ? [{ key, etag: response.headers.get('etag') ?? '', size, target: targetOf(claims) }] : []);
   const bytes = new Uint8Array(size); let offset = 0; for (const chunk of chunks) {
     bytes.set(chunk, offset); offset += chunk.byteLength;

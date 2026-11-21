@@ -4,6 +4,7 @@ import { rootResourceRuntime } from '../resourceRuntime';
 import type { IRootResourceRuntimeConfig } from '../resourceRuntime';
 import type { IRootSourceAdmission, IRootSourcePolicyPort } from '../../bridges/sourcePolicyPort';
 import { contentStoreBinding } from '../content/contentStore';
+import { ContentMutationReconciler, contentReconcilerStoreOpener } from '../content/contentReconciler';
 import { RootSiteIconExecutor, SITE_ICON_KIND, SITE_ICON_LOOKUP } from './siteIconExecutor';
 import type { IRootSiteIconBrief } from './siteIconExecutor';
 import { RootSiteIconController } from './siteIconController';
@@ -27,9 +28,16 @@ async function siteIconPort(projectId: string, originalPass: string, config: IRo
   } });
   // Ordinary icon changes never participate in a held creation bootstrap.
   if (state.source.project.ready !== true) throw new IdentityError('FORBIDDEN');
+  const send = config.fetch ?? fetch.bind(globalThis);
+  const reconciler = new ContentMutationReconciler({
+    database: config.database,
+    openStore: contentReconcilerStoreOpener(config.database, config.providers, send),
+  });
   return new RootSiteIconExecutor({ database: config.database, authority: state.authority,
-    binding: contentStoreBinding(state.source, config.providers, config.fetch ?? fetch.bind(globalThis)),
-    fetch: config.fetch ?? fetch.bind(globalThis), name: state.source.project.subdomain, ...(config.draw ? { draw: config.draw } : {}) });
+    binding: contentStoreBinding(state.source, config.providers, send),
+    fetch: send, name: state.source.project.subdomain,
+    reconcileStale: async () => (await reconciler.reconcile({ projectId })).reconciled,
+    ...(config.draw ? { draw: config.draw } : {}) });
 }
 
 /** HTTP uses the actual selected bearer; native editor callbacks additionally require content Source33. */

@@ -27,6 +27,8 @@ export interface IRootSiteIconInput {
   readonly fetch: typeof fetch;
   /** Root-owned model adapter. Every physical request, including retries, must use the supplied fetch. */
   readonly draw?: (brief: IRootSiteIconBrief, fetchImpl: typeof fetch) => Promise<string | null>;
+  /** Lazy self-healing hook invoked on reservation conflict to settle stale locks before failing. */
+  readonly reconcileStale?: () => Promise<number>;
 }
 
 /** Fixed project/Common metadata only. This capability never exposes ownership, claims, SQL or raw bytes. */
@@ -169,17 +171,23 @@ export class RootSiteIconExecutor implements ISiteIconPort {
 
   async set(input: ISiteIconAsk): Promise<ISiteIconResult> {
     const ask = RootSiteIconExecutor.ask(input);
-    let operation: IResourceMutation | null = null; let handle: object | null = null; let planning: ContentPlanningTransport | null = null; let sealed = false;
+    let operation: IResourceMutation | null = null; let handle: object | null = null; let io: ContentExecutionIo | null = null; let planning: ContentPlanningTransport | null = null; let sealed = false;
     try {
       const ownership = await this.#resource();
       const commandDigest = await ProjectCataloguePolicy.hash(JSON.stringify({ projectId: ownership.projectId, resourceId: ownership.resourceId, incarnation: ownership.incarnation, accessVersion: ownership.accessVersion, ask }));
       const operationId = crypto.randomUUID(); const stagingRef = `__mosetta_mutations__/${operationId}/plan.json`;
-      const result = await this.#reservations.reserve({ operationId, projectId: ownership.projectId, resourceId: ownership.resourceId, incarnation: ownership.incarnation,
-        accessVersion: ownership.accessVersion, operation: 'metadata', payloadDigest: commandDigest, recovery: { stagingRef } });
+      const reserveIntent = { operationId, projectId: ownership.projectId, resourceId: ownership.resourceId, incarnation: ownership.incarnation,
+        accessVersion: ownership.accessVersion, operation: 'metadata' as const, payloadDigest: commandDigest, recovery: { stagingRef } };
+      let result = await this.#reservations.reserve(reserveIntent);
+      if (!result.ok && this.config.reconcileStale) {
+        const reconciled = await this.config.reconcileStale();
+        if (reconciled > 0) result = await this.#reservations.reserve(reserveIntent);
+      }
       if (!result.ok) throw new SiteIconCommandError('CONFLICT'); operation = result.mutation; this.#binding(operation);
       handle = await this.#execution.claim(operation.operationId, operation.nonce); if (!handle) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      const io = new ContentExecutionIo(this.config.binding, this.#execution, handle);
-      planning = new ContentPlanningTransport(() => io.planning(), (key, method) => method === 'put' && (key === ICON_PATH || key === GENERATION_PATH || /^icons\/[a-f0-9]{12}\.json$/.test(key)), (read) => io.catalogue(read));
+      const executionIo = new ContentExecutionIo(this.config.binding, this.#execution, handle);
+      io = executionIo;
+      planning = new ContentPlanningTransport(() => executionIo.planning(), (key, method) => method === 'put' && (key === ICON_PATH || key === GENERATION_PATH || /^icons\/[a-f0-9]{12}\.json$/.test(key)), (read) => executionIo.catalogue(read));
       const pointer = await planning.read(ICON_PATH);
       // A generic failed first click must not turn legacy bytes into trusted ownership on its next attempt.
       const provenance = await this.config.database.prepare('SELECT NOT EXISTS (SELECT 1 FROM resource_initializations WHERE project_id = ? AND resource_id = ?) '
@@ -221,7 +229,7 @@ export class RootSiteIconExecutor implements ISiteIconPort {
     } catch (error) {
       if (operation && !sealed && (error instanceof SiteIconCommandError || error instanceof SiteIconError) && !planning?.failed) {
         try {
-          if (handle) await this.#execution.finish(handle);
+          if (handle) await ((io?.steps ?? 0) === 0 ? this.#execution.abortBeforeSteps(handle) : this.#execution.finish(handle));
           await this.#reservations.markUncertain(operation.operationId, operation.nonce);
           if (!await this.#reservations.recover(operation.operationId, operation.nonce, false, 'Definite icon planning refusal; all physical reads confirmed and no sealed writes')) throw new IdentityError('IDENTITY_UNAVAILABLE');
         } catch {

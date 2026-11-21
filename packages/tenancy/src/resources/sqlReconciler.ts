@@ -1,0 +1,279 @@
+import { AccessPassPolicy, IdentityError } from '@mosetta/identity';
+import type { ISqlDatabase } from '../sql';
+import type { TResourceOperation } from './model';
+import { RESOURCE_SQL_NOW } from './reserveSql';
+
+export const CONTENT_STAGING_LIKE = '__mosetta_mutations__/%/plan.json';
+export const DEFAULT_UNCERTAIN_WITHOUT_PLAN_MS = 0;
+export const DEFAULT_RESERVED_WITHOUT_PLAN_MS = 30_000;
+export const DEFAULT_WITH_PLAN_MS = 60_000;
+
+export interface IStaleContentPlanStep {
+  readonly method: 'put' | 'delete';
+  readonly key: string;
+  readonly bodyDigest: string | null;
+  readonly requestDigest: string;
+}
+
+export interface IStaleContentPlan {
+  readonly commandDigest: string;
+  readonly planDigest: string;
+  readonly stagingRef: string;
+  readonly stageRequestDigest: string;
+  readonly steps: readonly IStaleContentPlanStep[];
+  readonly createdAtMs: number;
+}
+
+export interface IStaleContentMutation {
+  readonly operationId: string;
+  readonly nonce: string;
+  readonly projectId: string;
+  readonly resourceId: string;
+  readonly incarnation: string;
+  readonly accessVersion: number;
+  readonly operation: TResourceOperation;
+  readonly state: 'reserved' | 'uncertain';
+  readonly stagingRef: string;
+  readonly projection: boolean;
+  readonly createdAtMs: number;
+  readonly lastActivityMs: number;
+  readonly hasPendingInit: boolean;
+  readonly plan: IStaleContentPlan | null;
+  readonly hasApplyStep: boolean;
+  readonly completedApplySteps: readonly string[];
+}
+
+export interface IReconcileTimingPolicy {
+  /** Inactivity threshold for uncertain mutations without a sealed plan (default 0 ms). */
+  readonly uncertainWithoutPlanMs?: number;
+  /** Inactivity threshold for reserved mutations without a sealed plan (default 30_000 ms). */
+  readonly reservedWithoutPlanMs?: number;
+  /** Inactivity threshold for mutations that already sealed a content plan (default 60_000 ms). */
+  readonly withPlanMs?: number;
+}
+
+interface ICandidateRow {
+  operation_id: string;
+  nonce: string;
+  project_id: string;
+  resource_id: string;
+  incarnation: string;
+  access_version: number;
+  operation: TResourceOperation;
+  state: 'reserved' | 'uncertain';
+  staging_ref: string;
+  projection: number;
+  created_at_ms: number;
+  last_activity_ms: number;
+  has_pending_init: number;
+  plan_command_digest: string | null;
+  plan_digest: string | null;
+  plan_staging_ref: string | null;
+  plan_stage_request_digest: string | null;
+  plan_steps_json: string | null;
+  plan_created_at_ms: number | null;
+  has_apply_step: number;
+  completed_apply_steps_json: string;
+}
+
+const EXCLUDE_MEDIA = 'NOT EXISTS (SELECT 1 FROM media_upload_tickets t WHERE t.issue_operation_id = m.operation_id OR t.publish_operation_id = m.operation_id)';
+
+const CANDIDATE_SELECT = `SELECT
+  m.operation_id, m.nonce, m.project_id, m.resource_id, m.incarnation, m.access_version,
+  m.operation, m.state, m.staging_ref, m.projection, m.created_at_ms,
+  MAX(
+    m.created_at_ms,
+    COALESCE(e.claimed_at_ms, 0),
+    COALESCE((SELECT MAX(s.claimed_at_ms) FROM resource_execution_steps s WHERE s.operation_id = m.operation_id), 0),
+    COALESCE(p.created_at_ms, 0)
+  ) AS last_activity_ms,
+  EXISTS (SELECT 1 FROM resource_initializations x WHERE x.operation_id = m.operation_id AND x.state = 'pending') AS has_pending_init,
+  p.command_digest AS plan_command_digest,
+  p.plan_digest AS plan_digest,
+  p.staging_ref AS plan_staging_ref,
+  p.stage_request_digest AS plan_stage_request_digest,
+  p.steps_json AS plan_steps_json,
+  p.created_at_ms AS plan_created_at_ms,
+  EXISTS (SELECT 1 FROM resource_execution_steps s WHERE s.operation_id = m.operation_id AND s.step_id LIKE 'apply-%') AS has_apply_step,
+  COALESCE((SELECT json_group_array(s.step_id) FROM resource_execution_steps s WHERE s.operation_id = m.operation_id AND s.step_id LIKE 'apply-%' AND s.state = 'completed'), '[]') AS completed_apply_steps_json
+FROM resource_mutations m
+LEFT JOIN resource_execution e ON e.operation_id = m.operation_id
+LEFT JOIN resource_content_plans p ON p.operation_id = m.operation_id`;
+
+function parseCandidate(row: ICandidateRow): IStaleContentMutation {
+  const plan: IStaleContentPlan | null = row.plan_digest !== null && row.plan_command_digest !== null
+    && row.plan_staging_ref !== null && row.plan_stage_request_digest !== null && row.plan_steps_json !== null && row.plan_created_at_ms !== null
+    ? {
+      commandDigest: row.plan_command_digest,
+      planDigest: row.plan_digest,
+      stagingRef: row.plan_staging_ref,
+      stageRequestDigest: row.plan_stage_request_digest,
+      steps: JSON.parse(row.plan_steps_json) as IStaleContentPlanStep[],
+      createdAtMs: row.plan_created_at_ms,
+    }
+    : null;
+  return {
+    operationId: row.operation_id,
+    nonce: row.nonce,
+    projectId: row.project_id,
+    resourceId: row.resource_id,
+    incarnation: row.incarnation,
+    accessVersion: row.access_version,
+    operation: row.operation,
+    state: row.state,
+    stagingRef: row.staging_ref,
+    projection: row.projection === 1,
+    createdAtMs: row.created_at_ms,
+    lastActivityMs: row.last_activity_ms,
+    hasPendingInit: row.has_pending_init === 1,
+    plan,
+    hasApplyStep: row.has_apply_step === 1,
+    completedApplySteps: JSON.parse(row.completed_apply_steps_json) as string[],
+  };
+}
+
+/**
+ * Primary SQL primitive for safely fencing and settling stale content/icon mutations.
+ * Strictly scopes to __mosetta_mutations__/* content plans and excludes media upload tickets.
+ */
+export class SqlResourceReconciler {
+  constructor(private readonly db: ISqlDatabase) {}
+
+  async listStale(options: {
+    readonly projectId?: string;
+    readonly limit?: number;
+    readonly policy?: IReconcileTimingPolicy;
+    readonly nowMs?: number;
+  } = {}): Promise<IStaleContentMutation[]> {
+    const uncertainWithoutPlanMs = options.policy?.uncertainWithoutPlanMs ?? DEFAULT_UNCERTAIN_WITHOUT_PLAN_MS;
+    const reservedWithoutPlanMs = options.policy?.reservedWithoutPlanMs ?? DEFAULT_RESERVED_WITHOUT_PLAN_MS;
+    const withPlanMs = options.policy?.withPlanMs ?? DEFAULT_WITH_PLAN_MS;
+    const limit = Math.max(1, Math.min(options.limit ?? 20, 100));
+    const useClock = options.nowMs === undefined;
+    const nowExpr = useClock ? RESOURCE_SQL_NOW : '?';
+    const lastActivityExpr = `MAX(
+      m.created_at_ms,
+      COALESCE(e.claimed_at_ms, 0),
+      COALESCE((SELECT MAX(s.claimed_at_ms) FROM resource_execution_steps s WHERE s.operation_id = m.operation_id), 0),
+      COALESCE(p.created_at_ms, 0)
+    )`;
+    const bindings: unknown[] = [];
+    let where = `WHERE m.state IN ('reserved', 'uncertain') AND m.staging_ref LIKE ? AND ${EXCLUDE_MEDIA}`;
+    bindings.push(CONTENT_STAGING_LIKE);
+    if (options.projectId !== undefined) {
+      where += ' AND m.project_id = ?';
+      bindings.push(options.projectId);
+    }
+    where += ` AND (
+      (p.operation_id IS NULL AND m.state = 'uncertain' AND (${nowExpr} - ${lastActivityExpr}) >= ?)
+      OR (p.operation_id IS NULL AND m.state = 'reserved' AND (${nowExpr} - ${lastActivityExpr}) >= ?)
+      OR (p.operation_id IS NOT NULL AND (${nowExpr} - ${lastActivityExpr}) >= ?)
+    )`;
+    if (useClock) {
+      bindings.push(uncertainWithoutPlanMs, reservedWithoutPlanMs, withPlanMs, limit);
+    } else {
+      bindings.push(options.nowMs, uncertainWithoutPlanMs, options.nowMs, reservedWithoutPlanMs, options.nowMs, withPlanMs, limit);
+    }
+    const result = await this.db.prepare(`${CANDIDATE_SELECT} ${where} ORDER BY m.created_at_ms ASC LIMIT ?`).bind(...bindings).all<ICandidateRow>();
+    return result.results.map(parseCandidate);
+  }
+
+  /** Inspect an active/uncertain content mutation after fencing (returns null once already settled). */
+  async inspect(operationId: string): Promise<IStaleContentMutation | null> {
+    const row = await this.db.prepare(`${CANDIDATE_SELECT} WHERE m.operation_id = ? AND m.state IN ('reserved', 'uncertain') AND m.staging_ref LIKE ? AND ${EXCLUDE_MEDIA}`)
+      .bind(operationId, CONTENT_STAGING_LIKE).first<ICandidateRow>();
+    return row ? parseCandidate(row) : null;
+  }
+
+  /**
+   * Atomically fences a reserved mutation by flipping it to uncertain (which fires
+   * resource_execution_uncertain, cutting off any zombie worker from further SQL steps),
+   * then re-reads the authoritative post-fence snapshot.
+   */
+  async fence(operationId: string, nonce: string): Promise<IStaleContentMutation | null> {
+    await this.db.prepare('UPDATE resource_mutations SET state = \'uncertain\' '
+      + 'WHERE operation_id = ? AND nonce = ? AND state = \'reserved\' '
+      + 'AND staging_ref LIKE ? '
+      + 'AND NOT EXISTS (SELECT 1 FROM media_upload_tickets t WHERE t.issue_operation_id = resource_mutations.operation_id OR t.publish_operation_id = resource_mutations.operation_id)')
+      .bind(operationId, nonce, CONTENT_STAGING_LIKE).run();
+    const current = await this.inspect(operationId);
+    if (!current || current.nonce !== nonce || current.state !== 'uncertain') return null;
+    return current;
+  }
+
+  /**
+   * Cancel a fenced uncertain mutation that never claimed any apply-* write step.
+   * Safe for both existing live resources and pending resource_initializations (tombstones cleanly).
+   */
+  async cancelBeforeApply(operationId: string, nonce: string, evidence: string): Promise<boolean> {
+    if (!AccessPassPolicy.text(evidence, 2048)) throw new IdentityError('INVALID_REQUEST');
+    const gate = 'EXISTS (SELECT 1 FROM resource_mutations m WHERE m.operation_id = ? AND m.nonce = ? AND m.state = \'cancelled\')';
+    try {
+      const result = await this.db.batch([
+        this.db.prepare('UPDATE resource_mutations SET state = \'cancelled\', result_json = \'{"applied":false}\', recovery_evidence = ? '
+          + 'WHERE operation_id = ? AND nonce = ? AND state = \'uncertain\' '
+          + 'AND staging_ref LIKE ? '
+          + 'AND NOT EXISTS (SELECT 1 FROM media_upload_tickets t WHERE t.issue_operation_id = resource_mutations.operation_id OR t.publish_operation_id = resource_mutations.operation_id) '
+          + 'AND NOT EXISTS (SELECT 1 FROM resource_execution_steps s WHERE s.operation_id = resource_mutations.operation_id AND s.step_id LIKE \'apply-%\')')
+          .bind(evidence, operationId, nonce, CONTENT_STAGING_LIKE),
+        this.db.prepare(`UPDATE resource_initializations SET state = 'aborted' WHERE operation_id = ? AND state = 'pending' AND ${gate}`)
+          .bind(operationId, operationId, nonce),
+        this.db.prepare('UPDATE resource_ownership SET state = \'tombstone\', scope_id = NULL, access_version = access_version + 1, active_operation_id = NULL '
+          + 'WHERE active_operation_id = ? AND EXISTS (SELECT 1 FROM resource_mutations m WHERE m.operation_id = ? AND m.nonce = ? AND m.state = \'cancelled\' AND m.operation = \'save\') '
+          + 'AND EXISTS (SELECT 1 FROM resource_initializations x WHERE x.project_id = resource_ownership.project_id AND x.resource_id = resource_ownership.resource_id AND x.operation_id = ? AND x.state = \'aborted\')')
+          .bind(operationId, operationId, nonce, operationId),
+        this.db.prepare(`UPDATE resource_ownership SET active_operation_id = NULL WHERE active_operation_id = ? AND ${gate}`)
+          .bind(operationId, operationId, nonce),
+        this.db.prepare(`DELETE FROM resource_projection_locks WHERE operation_id = ? AND ${gate}`)
+          .bind(operationId, operationId, nonce),
+        this.db.prepare(`DELETE FROM resource_lookup_locks WHERE operation_id = ? AND ${gate}`)
+          .bind(operationId, operationId, nonce),
+        this.db.prepare(`UPDATE resource_execution SET state = 'finished' WHERE operation_id = ? AND state <> 'finished' AND ${gate}`)
+          .bind(operationId, operationId, nonce),
+      ]);
+      return result[0].meta.changes === 1;
+    } catch {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+
+  /**
+   * Complete a fenced uncertain mutation after all writes from its sealed content plan have been
+   * verified/applied in R2. Applies move/delete ownership transitions and commits pending initializations.
+   */
+  async completeAfterApply(operationId: string, nonce: string, evidence: string): Promise<boolean> {
+    if (!AccessPassPolicy.text(evidence, 2048)) throw new IdentityError('INVALID_REQUEST');
+    const gate = 'EXISTS (SELECT 1 FROM resource_mutations m WHERE m.operation_id = ? AND m.nonce = ? AND m.state = \'completed\')';
+    try {
+      const result = await this.db.batch([
+        this.db.prepare('UPDATE resource_mutations SET state = \'completed\', result_json = \'{"applied":true}\', recovery_evidence = ? '
+          + 'WHERE operation_id = ? AND nonce = ? AND state = \'uncertain\' '
+          + 'AND staging_ref LIKE ? '
+          + 'AND EXISTS (SELECT 1 FROM resource_content_plans p WHERE p.operation_id = resource_mutations.operation_id) '
+          + 'AND EXISTS (SELECT 1 FROM resource_ownership r WHERE r.project_id = resource_mutations.project_id AND r.resource_id = resource_mutations.resource_id '
+          + 'AND r.incarnation = resource_mutations.incarnation AND r.access_version = resource_mutations.access_version '
+          + 'AND r.state = \'live\' AND r.active_operation_id = resource_mutations.operation_id) '
+          + 'AND (projection = 0 OR EXISTS (SELECT 1 FROM resource_projection_locks l WHERE l.operation_id = resource_mutations.operation_id))')
+          .bind(evidence, operationId, nonce, CONTENT_STAGING_LIKE),
+        this.db.prepare('UPDATE resource_ownership SET '
+          + 'lookup_key = CASE WHEN (SELECT operation FROM resource_mutations WHERE operation_id = ?) = \'move\' THEN (SELECT json_extract(intent_json, \'$.move.lookupKey\') FROM resource_mutations WHERE operation_id = ?) ELSE lookup_key END, '
+          + 'scope_id = CASE WHEN (SELECT operation FROM resource_mutations WHERE operation_id = ?) = \'delete\' THEN NULL WHEN (SELECT operation FROM resource_mutations WHERE operation_id = ?) = \'move\' THEN (SELECT json_extract(intent_json, \'$.move.scopeId\') FROM resource_mutations WHERE operation_id = ?) ELSE scope_id END, '
+          + 'access_version = access_version + CASE WHEN (SELECT operation FROM resource_mutations WHERE operation_id = ?) IN (\'move\', \'delete\') THEN 1 ELSE 0 END, '
+          + 'state = CASE WHEN (SELECT operation FROM resource_mutations WHERE operation_id = ?) = \'delete\' THEN \'tombstone\' ELSE state END, active_operation_id = NULL '
+          + `WHERE active_operation_id = ? AND ${gate}`)
+          .bind(operationId, operationId, operationId, operationId, operationId, operationId, operationId, operationId, operationId, nonce),
+        this.db.prepare(`DELETE FROM resource_projection_locks WHERE operation_id = ? AND ${gate}`)
+          .bind(operationId, operationId, nonce),
+        this.db.prepare(`DELETE FROM resource_lookup_locks WHERE operation_id = ? AND ${gate}`)
+          .bind(operationId, operationId, nonce),
+        this.db.prepare(`UPDATE resource_initializations SET state = 'committed' WHERE operation_id = ? AND state = 'pending' AND ${gate}`)
+          .bind(operationId, operationId, nonce),
+        this.db.prepare(`UPDATE resource_execution SET state = 'finished' WHERE operation_id = ? AND state <> 'finished' AND ${gate}`)
+          .bind(operationId, operationId, nonce),
+      ]);
+      return result[0].meta.changes === 1;
+    } catch {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+}

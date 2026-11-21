@@ -12,6 +12,7 @@ import { rootResourceRuntime } from '../resourceRuntime';
 import type { IRootResourceRuntimeConfig } from '../resourceRuntime';
 import type { IPermissionCatalogueSnapshot, ProjectPermissionCatalogues } from '../../permissions/projectPermissions';
 import { RootContentExecutor } from './contentExecutor';
+import { ContentMutationReconciler, contentReconcilerStoreOpener } from './contentReconciler';
 import { contentStoreBinding } from './contentStore';
 import { RootContentController } from './contentController';
 
@@ -70,7 +71,12 @@ export function rootContentController(projectId: string, config: IRootContentRun
     const { source, authority, providers, current, sessions } = await rootResourceRuntime(scopedConfig, projectId, originalPass, { sourcePolicy });
     if (source.project.ready !== true) throw new IdentityError('FORBIDDEN');
     const send = config.fetch ?? fetch.bind(globalThis);
+    const reconciler = new ContentMutationReconciler({
+      database: config.database,
+      openStore: contentReconcilerStoreOpener(config.database, config.providers, send),
+    });
     return new RootContentExecutor({ database: config.database, authority, binding: contentStoreBinding(source, config.providers, send), schemas: config.schemas,
+      reconcileStale: async () => (await reconciler.reconcile({ projectId: actualProjectId })).reconciled,
       ...(config.assertPublishedMedia ? { assertPublishedMedia: (document) => config.assertPublishedMedia!(config.database, actualProjectId, document) } : {}),
       validationDetails: async (ownership, original, issues) => {
         if (!sourcePolicy || !original.sourcePolicy) return undefined;
